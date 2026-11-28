@@ -169,15 +169,21 @@ export function Conversations(props: {
     if (props.reviewing) setOpen(props.reviewing);
   }, [props.reviewing]);
 
+  // The filters now, for a page that comes back after they changed.
+  const latest = useRef(filters);
+  latest.current = filters;
   const more = (): void => {
     if (!cursor) return;
+    const asked = filters;
     setLoadingMore(true);
     call<{ items: Summary[]; cursor?: string }>('conversations', { ...query, cursor })
       .then((page) => {
+        // A page of the list before the filters changed doesn't belong to this one.
+        if (latest.current !== asked) return;
         setItems((current) => [...(current ?? []), ...page.items]);
         setCursor(page.cursor);
       })
-      .catch((failure: unknown) => setError(describeError(failure)))
+      .catch((failure: unknown) => latest.current === asked && setError(describeError(failure)))
       .finally(() => setLoadingMore(false));
   };
 

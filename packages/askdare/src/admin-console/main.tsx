@@ -11,7 +11,7 @@ import { call, setToken, whenSignedOut } from './api';
 import { Bots } from './bots';
 import { Conversations } from './conversations';
 import { Dashboard } from './dashboard';
-import { Doctor } from './doctor';
+import { Doctor, forgetDoctorRun } from './doctor';
 import { BoldareLogo, Orb } from './marks';
 import { Playground } from './playground';
 import { SignIn } from './sign-in';
@@ -164,6 +164,7 @@ function App() {
   useEffect(
     () =>
       whenSignedOut(() => {
+        forgetDoctorRun();
         setNotice('Your session has ended. Sign in again to carry on.');
         setSignedIn(false);
       }),
@@ -173,6 +174,7 @@ function App() {
     <Console
       onSignOut={() => {
         setToken(undefined);
+        forgetDoctorRun();
         setNotice('You’re signed out.');
         setSignedIn(false);
       }}

@@ -25,6 +25,8 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
   const [messages, setMessages] = useState<readonly Message[]>([]);
   const [busy, setBusy] = useState(false);
   const conversation = useRef<string | undefined>(undefined);
+  /** Counts forgotten conversations: a turn started before a forget no longer owns the thread. */
+  const generation = useRef(0);
   const thread = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bot = props.bots.find((candidate) => candidate.id === botId);
@@ -35,6 +37,7 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
   const forget = (keepalive = false): void => {
     const reference = conversation.current;
     conversation.current = undefined;
+    generation.current += 1;
     // Best effort: retention removes what this misses.
     if (reference) void send('delete', { conversation: reference }, keepalive).catch(() => {});
   };
@@ -65,6 +68,7 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
   };
 
   const ask = async (text: string): Promise<void> => {
+    const asked = generation.current;
     setBusy(true);
     setMessages((current) => [
       ...current.map((message) => (message.replies ? { ...message, replies: undefined } : message)),
@@ -84,6 +88,15 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
         'message',
         { botId, text, ...(conversation.current ? { conversation: conversation.current } : {}) },
         (event) => {
+          if (generation.current !== asked) {
+            // The view was left or restarted mid-answer: delete the conversation this turn made,
+            // and keep its events out of the next one.
+            const reference = event['resumeToken'];
+            if (event.type === 'message.end' && typeof reference === 'string') {
+              void send('delete', { conversation: reference }, true).catch(() => {});
+            }
+            return;
+          }
           switch (event.type) {
             case 'text.delta':
               patch((m) => ({ ...m, text: m.text + String(event['delta']) }));
@@ -142,9 +155,11 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
         },
       );
     } catch (failure) {
-      setMessages((current) => [...current, { role: 'error', text: describeError(failure) }]);
+      if (generation.current === asked) {
+        setMessages((current) => [...current, { role: 'error', text: describeError(failure) }]);
+      }
     } finally {
-      patch((m) => (m.pending ? { ...m, pending: false } : m));
+      if (generation.current === asked) patch((m) => (m.pending ? { ...m, pending: false } : m));
       setBusy(false);
     }
   };
@@ -164,6 +179,7 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
           <span>Bot</span>
           <select
             value={botId}
+            disabled={busy}
             onChange={(event) => {
               forget();
               setMessages([]);

@@ -14,32 +14,34 @@ interface Renderer {
 }
 let renderer: Renderer | undefined;
 let loading: Promise<Renderer> | undefined;
+/** Everything on screen waiting for the renderer, told when any load of it succeeds. */
+const waiting = new Set<(ready: Renderer) => void>();
+
+/** Loads the chunk, unless a load is under way; a failed load lets the next call try again. */
+function load(): void {
+  loading ??= import('./markdown').then((module) => {
+    renderer = { Markdown: module.Markdown as unknown as MarkdownView, safeUrl: module.safeUrl };
+    for (const notify of waiting) notify(renderer);
+    return renderer;
+  });
+  loading.catch(() => {
+    loading = undefined;
+  });
+}
 
 /**
  * The chat's own Markdown renderer and link allowlist (src/react/markdown.tsx), loaded on first
- * use from their own chunk (./markdown.ts). Undefined until then; if the chunk can't load, it stays
- * undefined and the next use tries again.
+ * use from their own chunk (./markdown.ts). Undefined until then. If a load fails, what is on
+ * screen stays plain text until a later load (by the next answer) succeeds, then all of it renders.
  */
 function useRenderer(): Renderer | undefined {
   const [loaded, setLoaded] = useState(() => renderer);
   useEffect(() => {
     if (loaded) return;
-    let live = true;
-    loading ??= import('./markdown').then((module) => {
-      renderer = {
-        Markdown: module.Markdown as unknown as MarkdownView,
-        safeUrl: module.safeUrl,
-      };
-      return renderer;
-    });
-    loading.then(
-      (ready) => live && setLoaded(ready),
-      () => {
-        loading = undefined;
-      },
-    );
+    waiting.add(setLoaded);
+    load();
     return () => {
-      live = false;
+      waiting.delete(setLoaded);
     };
   }, [loaded]);
   return loaded;

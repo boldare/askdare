@@ -583,10 +583,18 @@ export function createAdminConsole(
     const { store } = requireStore();
     const body = await readJson(request, referenceBody);
     const id = await openReference(session, body.conversation);
-    const records = await store.transcript(id, request.signal);
+    // Both reads at once, so the markers cost no extra wait: the history either gives them to
+    // the transcript records or, without records, is the review itself.
+    const [records, read] = await Promise.all([
+      store.transcript(id, request.signal),
+      readHistory(id, request.signal).then(
+        (messages) => ({ messages }),
+        (error: unknown) => ({ error }),
+      ),
+    ]);
     if (records.length > 0) {
       // Best effort: a review without the markers is still a review.
-      const history = await readHistory(id, request.signal).catch(() => undefined);
+      const history = 'messages' in read ? read.messages : undefined;
       const marked = new Map(
         (history ?? []).map((message) => [message.id, reviewMarkers(message)] as const),
       );
@@ -597,7 +605,8 @@ export function createAdminConsole(
         })),
       });
     }
-    const history = await readHistory(id, request.signal);
+    if ('error' in read) throw read.error;
+    const history = read.messages;
     if (!history) return json({ transcript: [] });
     return json({
       messages: history.map((message) => ({

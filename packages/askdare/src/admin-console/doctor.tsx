@@ -3,7 +3,7 @@
  * Doctor from the page: the shared store checks, then each bot's, as the server finishes them.
  * Bots are checked one at a time with a few OpenAI requests each, so a run takes a while.
  */
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { ConsoleError, stream } from './api';
 import type { BotView } from './types';
 import {
@@ -109,42 +109,72 @@ function Group(props: {
   );
 }
 
-export function Doctor(props: { readonly bots: readonly BotView[] }) {
-  const [run, setRun] = useState<Run>();
-  const start = async (): Promise<void> => {
-    setRun({ running: true, bots: {} });
-    try {
-      await stream('doctor', { stream: true }, (event) => {
-        if (event.type === 'stores') {
-          setRun((current) => current && { ...current, stores: event['checks'] as Check[] });
-        } else if (event.type === 'bot') {
-          const id = String(event['id']);
-          setRun(
-            (current) =>
-              current && {
-                ...current,
-                bots: { ...current.bots, [id]: event['checks'] as Check[] },
-              },
-          );
-        } else if (event.type === 'error') {
-          const code = String(event['code']);
-          setRun(
-            (current) =>
-              current && {
-                ...current,
-                error:
-                  code === 'rate_limited'
-                    ? 'Doctor is already running or ran too often. Wait a moment, then run it again.'
-                    : describeError(new ConsoleError({ code, message: String(event['message']) })),
-              },
-          );
-        }
-      });
-    } catch (failure) {
-      setRun((current) => current && { ...current, error: describeError(failure) });
-    } finally {
-      setRun((current) => current && { ...current, running: false });
+/**
+ * The latest run, kept outside the view: leaving Doctor while it runs doesn't lose it, and coming
+ * back shows it as it went on. In memory only, cleared on sign-out.
+ */
+let saved: Run | undefined;
+const listeners = new Set<(run: Run | undefined) => void>();
+const update = (change: (run: Run) => Run): void => {
+  if (!saved) return;
+  saved = change(saved);
+  for (const listener of listeners) listener(saved);
+};
+
+/** Forgets the latest run, so the next admin to sign in on this page doesn't see it. */
+export function forgetDoctorRun(): void {
+  saved = undefined;
+}
+
+async function startRun(): Promise<void> {
+  saved = { running: true, bots: {} };
+  for (const listener of listeners) listener(saved);
+  let ended = false;
+  try {
+    await stream('doctor', { stream: true }, (event) => {
+      if (event.type === 'stores') {
+        update((run) => ({ ...run, stores: event['checks'] as Check[] }));
+      } else if (event.type === 'bot') {
+        const id = String(event['id']);
+        update((run) => ({ ...run, bots: { ...run.bots, [id]: event['checks'] as Check[] } }));
+      } else if (event.type === 'done') {
+        ended = true;
+      } else if (event.type === 'error') {
+        ended = true;
+        const code = String(event['code']);
+        const error =
+          code === 'rate_limited'
+            ? 'Doctor is already running or ran too often. Wait a moment, then run it again.'
+            : describeError(new ConsoleError({ code, message: String(event['message']) }));
+        update((run) => ({ ...run, error }));
+      }
+    });
+    // A stream cut short (a proxy's timeout, a dropped connection) ends without `done`.
+    if (!ended) {
+      update((run) => ({
+        ...run,
+        error:
+          'Doctor stopped before it finished, so the bots still waiting weren’t checked. Run it again; if it keeps stopping, the route’s time limit may be shorter than the run.',
+      }));
     }
+  } catch (failure) {
+    update((run) => ({ ...run, error: describeError(failure) }));
+  } finally {
+    update((run) => ({ ...run, running: false }));
+  }
+}
+
+export function Doctor(props: { readonly bots: readonly BotView[] }) {
+  const [run, setRun] = useState<Run | undefined>(() => saved);
+  useEffect(() => {
+    listeners.add(setRun);
+    setRun(saved);
+    return () => {
+      listeners.delete(setRun);
+    };
+  }, []);
+  const start = (): void => {
+    void startRun();
   };
 
   const ids = props.bots.map((bot) => bot.id);
@@ -156,12 +186,7 @@ export function Doctor(props: { readonly bots: readonly BotView[] }) {
   return (
     <div class="ac-doctor">
       <div class="ac-toolbar">
-        <button
-          type="button"
-          class="ac-btn ac-primary"
-          onClick={() => void start()}
-          disabled={run?.running}
-        >
+        <button type="button" class="ac-btn ac-primary" onClick={start} disabled={run?.running}>
           {run?.running ? (
             <Spinner label="Running…" />
           ) : (
