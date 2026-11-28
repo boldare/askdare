@@ -43,6 +43,8 @@ const consoleAssets: ConsoleAssets = {
   ADMIN_CSS: 'body{}',
   ADMIN_JS_FILE: 'console.0123456789ab.js',
   ADMIN_CSS_FILE: 'console.ba9876543210.css',
+  ADMIN_CHUNKS: { 'shared.00112233aabb.js': 'export{}', 'markdown.44556677ccdd.js': 'export{}' },
+  ADMIN_PRELOAD_FILE: 'shared.00112233aabb.js',
 };
 
 const bot = createBot({
@@ -244,6 +246,21 @@ describe('the admin console route', () => {
     expect((await handler(new Request(`${BASE}/admin/api/config`))).status).toBe(404);
   });
 
+  it('serves the script chunks and preloads the shared one', async () => {
+    const { handler } = setup();
+    const html = await (await handler(new Request(`${BASE}/admin`))).text();
+    expect(html).toContain(
+      `<link rel="modulepreload" href="/api/chat/admin/${consoleAssets.ADMIN_PRELOAD_FILE}">`,
+    );
+    for (const file of Object.keys(consoleAssets.ADMIN_CHUNKS)) {
+      const chunk = await handler(new Request(`${BASE}/admin/${file}`));
+      expect(chunk.status).toBe(200);
+      expect(chunk.headers.get('content-type')).toContain('text/javascript');
+      expect(chunk.headers.get('cache-control')).toContain('immutable');
+    }
+    expect((await handler(new Request(`${BASE}/admin/other.0123456789ab.js`))).status).toBe(404);
+  });
+
   it('refuses every API request without an admin token, with the console headers', async () => {
     const { handler } = setup();
     for (const action of ['config', 'doctor', 'message', 'conversations', 'conversation']) {
@@ -396,6 +413,26 @@ describe('the admin console route', () => {
       bots: { checks: { title: string }[] }[];
     };
     expect(report.bots[0]?.checks.map((check) => check.title)).toContain(
+      'The admin store "memory" keeps its retention.',
+    );
+  });
+
+  it('streams doctor: the store checks, then each bot, then done', async () => {
+    const { handler } = setup();
+    const { token } = await signIn(handler);
+    const response = await handler(post('/admin/api/doctor', { stream: true }, bearer(token)));
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    const frames = (await response.text())
+      .split('\n\n')
+      .filter((frame) => frame.startsWith('data:'))
+      .map((frame) => JSON.parse(frame.slice(5)) as { type: string; checks?: { title: string }[] });
+    expect(frames.map((frame) => frame.type)).toEqual(['stores', 'bot', 'bot', 'done']);
+    expect(frames[0]?.checks?.map((check) => check.title)).toContain(
+      'The admin store "memory" keeps its retention.',
+    );
+    // A bot's own checks, without the stores' repeated.
+    expect(frames[1]?.checks?.map((check) => check.title)).not.toContain(
       'The admin store "memory" keeps its retention.',
     );
   });

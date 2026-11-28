@@ -1,0 +1,296 @@
+/** @jsxImportSource preact */
+/**
+ * The admin store's conversations and a review of one (ADR-0032, decisions 5 and 8). The list
+ * holds sealed references, never conversation IDs; the review reads by reference.
+ */
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { call } from './api';
+import { type Message, Thread } from './thread';
+import type { Citation, Markers } from './types';
+import { describeError, Empty, ErrorNotice, formatDate, formatNumber, Icon, Spinner } from './ui';
+
+interface Summary {
+  readonly reference: string;
+  readonly bot: string;
+  readonly firstAt: number;
+  readonly lastAt: number;
+  readonly turns: number;
+  readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
+  readonly up: number;
+  readonly down: number;
+}
+interface TranscriptTurn extends Markers {
+  readonly input: string;
+  readonly answer?: string | undefined;
+  readonly at: number;
+  readonly attachments?: number | undefined;
+  readonly citations?: readonly Citation[] | undefined;
+  readonly check?: string | undefined;
+  readonly reason?: string | undefined;
+}
+interface Review {
+  readonly transcript?: readonly TranscriptTurn[];
+  readonly messages?: readonly (Markers & {
+    readonly role: 'user' | 'assistant';
+    readonly text: string;
+    readonly attachments?: number;
+    readonly citations?: readonly Citation[];
+  })[];
+}
+interface Filters {
+  readonly order: 'latest' | 'tokens';
+  readonly rated: '' | 'down';
+  readonly source: 'chat' | 'console' | 'all';
+}
+
+const NOTE: Readonly<Record<string, string>> = {
+  replaced: 'The output check replaced this answer.',
+  withheld: 'The output check withheld this answer.',
+  max_steps: 'The answer stopped at the step limit.',
+  max_output_tokens: 'The answer stopped at the output token limit.',
+  timeout: 'The answer timed out.',
+  content_filter: 'OpenAI’s content filter stopped the answer.',
+  aborted: 'The visitor stopped the answer.',
+};
+
+/** A review as one thread, from transcript records or the conversation store's history. */
+function threadOf(review: Review): Message[] {
+  if (review.transcript?.length) {
+    return review.transcript.flatMap((turn): Message[] => [
+      { role: 'user', text: turn.input, at: turn.at, attachments: turn.attachments },
+      {
+        role: 'assistant',
+        text: turn.answer ?? '',
+        citations: turn.citations,
+        handoff: turn.handoff,
+        forms: turn.forms,
+        note:
+          (turn.check && NOTE[turn.check]) ??
+          (turn.reason && NOTE[turn.reason]) ??
+          (turn.answer === undefined ? 'No answer was stored.' : undefined),
+      },
+    ]);
+  }
+  return (review.messages ?? []).map((message) => ({ ...message }));
+}
+
+function ReviewPane(props: {
+  readonly reference: string;
+  readonly summary: Summary | undefined;
+  readonly onClose: () => void;
+}) {
+  const [review, setReview] = useState<Review>();
+  const [error, setError] = useState<string>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    let live = true;
+    setReview(undefined);
+    setError(undefined);
+    heading.current?.focus();
+    call<Review>('conversation', { conversation: props.reference }).then(
+      (data) => live && setReview(data),
+      (failure: unknown) => live && setError(describeError(failure)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [props.reference]);
+  const messages = review ? threadOf(review) : [];
+  const { summary } = props;
+  return (
+    <section class="ac-card ac-review" aria-labelledby="ac-review-title">
+      <div class="ac-card-head">
+        <button type="button" class="ac-btn ac-ghost ac-small" onClick={props.onClose}>
+          <Icon name="back" />
+          All conversations
+        </button>
+      </div>
+      <h2 id="ac-review-title" ref={heading} tabIndex={-1}>
+        {summary ? `Conversation with ${summary.bot}` : 'Conversation'}
+      </h2>
+      {summary && (
+        <p class="ac-muted">
+          Started {formatDate(summary.firstAt)} · {formatNumber(summary.turns)} turn
+          {summary.turns === 1 ? '' : 's'} ·{' '}
+          {formatNumber(summary.usage.inputTokens + summary.usage.outputTokens)} tokens
+        </p>
+      )}
+      {error && <ErrorNotice>{error}</ErrorNotice>}
+      {!review && !error && <Spinner label="Loading the conversation…" />}
+      {review &&
+        (messages.length > 0 ? (
+          <Thread label="Transcript" messages={messages} />
+        ) : (
+          <Empty title="Nothing is stored for this conversation">
+            <p class="ac-muted">
+              Its text was never kept (admin.transcripts is off) and the conversation store no
+              longer has it.
+            </p>
+          </Empty>
+        ))}
+    </section>
+  );
+}
+
+export function Conversations(props: {
+  readonly retentionDays: number;
+  /** A review the dashboard asked for. */
+  readonly reviewing?: string | undefined;
+}) {
+  const [filters, setFilters] = useState<Filters>({ order: 'latest', rated: '', source: 'chat' });
+  const [items, setItems] = useState<readonly Summary[]>();
+  const [cursor, setCursor] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [open, setOpen] = useState<string | undefined>(props.reviewing);
+  const query = {
+    order: filters.order,
+    source: filters.source,
+    ...(filters.rated ? { rated: filters.rated } : {}),
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `query` is derived from `filters`
+  useEffect(() => {
+    let live = true;
+    setItems(undefined);
+    setError(undefined);
+    call<{ items: Summary[]; cursor?: string }>('conversations', query).then(
+      (page) => {
+        if (!live) return;
+        setItems(page.items);
+        setCursor(page.cursor);
+      },
+      (failure: unknown) => live && setError(describeError(failure)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [filters]);
+  useEffect(() => {
+    if (props.reviewing) setOpen(props.reviewing);
+  }, [props.reviewing]);
+
+  const more = (): void => {
+    if (!cursor) return;
+    setLoadingMore(true);
+    call<{ items: Summary[]; cursor?: string }>('conversations', { ...query, cursor })
+      .then((page) => {
+        setItems((current) => [...(current ?? []), ...page.items]);
+        setCursor(page.cursor);
+      })
+      .catch((failure: unknown) => setError(describeError(failure)))
+      .finally(() => setLoadingMore(false));
+  };
+
+  const select =
+    <K extends keyof Filters>(key: K) =>
+    (event: Event): void =>
+      setFilters({ ...filters, [key]: (event.currentTarget as HTMLSelectElement).value });
+
+  return (
+    <div class={`ac-conversations${open ? ' ac-reviewing' : ''}`}>
+      <div class="ac-list-pane">
+        <div class="ac-toolbar">
+          <label class="ac-field ac-inline">
+            <span>From</span>
+            <select value={filters.source} onChange={select('source')}>
+              <option value="chat">Visitors</option>
+              <option value="console">The playground</option>
+              <option value="all">Both</option>
+            </select>
+          </label>
+          <label class="ac-field ac-inline">
+            <span>Show</span>
+            <select value={filters.rated} onChange={select('rated')}>
+              <option value="">All</option>
+              <option value="down">Rated 👎</option>
+            </select>
+          </label>
+          <label class="ac-field ac-inline">
+            <span>Order</span>
+            <select value={filters.order} onChange={select('order')}>
+              <option value="latest">Latest first</option>
+              <option value="tokens">Most tokens first</option>
+            </select>
+          </label>
+        </div>
+        {error && <ErrorNotice>{error}</ErrorNotice>}
+        {!items && !error && <Spinner label="Loading conversations…" />}
+        {items?.length === 0 && (
+          <Empty title="No conversations here yet">
+            <p class="ac-muted">
+              Conversations of the last {props.retentionDays} days show here once visitors chat.
+            </p>
+          </Empty>
+        )}
+        {items && items.length > 0 && (
+          <div class="ac-card ac-table-card">
+            <table class="ac-table">
+              <caption class="ac-sr">Conversations</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Last message</th>
+                  <th scope="col">Bot</th>
+                  <th scope="col" class="ac-right">
+                    Turns
+                  </th>
+                  <th scope="col" class="ac-right">
+                    Tokens
+                  </th>
+                  <th scope="col" class="ac-right">
+                    Ratings
+                  </th>
+                  <th scope="col">
+                    <span class="ac-sr">Review</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr
+                    key={item.reference}
+                    class={item.reference === open ? 'ac-current' : undefined}
+                  >
+                    <td>{formatDate(item.lastAt)}</td>
+                    <td>
+                      <span class="ac-chip">{item.bot}</span>
+                    </td>
+                    <td class="ac-right ac-num">{formatNumber(item.turns)}</td>
+                    <td class="ac-right ac-num">
+                      {formatNumber(item.usage.inputTokens + item.usage.outputTokens)}
+                    </td>
+                    <td class="ac-right ac-num">
+                      👍 {item.up} · 👎 {item.down}
+                    </td>
+                    <td class="ac-right">
+                      <button
+                        type="button"
+                        class="ac-btn ac-ghost ac-small"
+                        aria-current={item.reference === open ? 'true' : undefined}
+                        onClick={() => setOpen(item.reference)}
+                      >
+                        Review
+                        <span class="ac-sr"> the conversation of {formatDate(item.lastAt)}</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {cursor && items && (
+          <button type="button" class="ac-btn ac-ghost" onClick={more} disabled={loadingMore}>
+            {loadingMore ? <Spinner label="Loading…" /> : 'Load more'}
+          </button>
+        )}
+      </div>
+      {open && (
+        <ReviewPane
+          reference={open}
+          summary={items?.find((item) => item.reference === open)}
+          onClose={() => setOpen(undefined)}
+        />
+      )}
+    </div>
+  );
+}

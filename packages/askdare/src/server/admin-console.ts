@@ -13,7 +13,8 @@ import { itemHistory } from '../conversations/history';
 import type { ConversationStoreCheck } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
 import { AskdareError, toAskdareError } from '../errors';
-import type { DoctorReport } from '../protocol/doctor';
+import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
+import type { HistoryMessage } from '../protocol/history';
 import type { AdminGrant } from '../security/tokens';
 import type { AdminWriter } from './admin-records';
 import { explain } from './explain';
@@ -34,6 +35,10 @@ export interface ConsoleAssets {
   readonly ADMIN_CSS: string;
   readonly ADMIN_JS_FILE: string;
   readonly ADMIN_CSS_FILE: string;
+  /** The script's chunks by published name: Preact, shared, and the Markdown renderer. */
+  readonly ADMIN_CHUNKS: Readonly<Record<string, string>>;
+  /** The chunk the script imports at once, preloaded beside it. */
+  readonly ADMIN_PRELOAD_FILE: string;
 }
 
 export interface AdminConsoleConfig {
@@ -53,16 +58,25 @@ export interface AdminHandlerConfig {
   readonly console?: AdminConsoleConfig | undefined;
 }
 
-/** Headers of the page and every API answer (ADR-0032, decision 8). */
+/**
+ * Headers of the page and every API answer (ADR-0032, decision 8). `font-src 'self'` lets the page
+ * use the brand font the chat route already serves from `<basePath>/assets/`, as the chat's own
+ * page does; nothing else may load.
+ */
 export const CONSOLE_HEADERS: Readonly<Record<string, string>> = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'X-Robots-Tag': 'noindex',
 };
+
+/** askdare's orb (the site's icon) as the tab's icon: a data URL, which the CSP's img-src allows. */
+const CONSOLE_ICON = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><radialGradient id="o" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#f3dcff"/><stop offset=".5" stop-color="#b8a1f6"/><stop offset="1" stop-color="#6b52e0"/></radialGradient></defs><path d="M16 2a13 13 0 1 1-6.9 24.02L3.6 29.2a.6.6 0 0 1-.86-.7l1.8-5.6A13 13 0 0 1 16 2z" fill="url(#o)"/><ellipse cx="11.5" cy="9.5" rx="4.6" ry="3" fill="#fff" opacity=".7"/></svg>',
+)}`;
 
 const signInBody = z.union([
   z.object({ secret: z.string().min(1).max(512) }).strict(),
@@ -82,6 +96,22 @@ const conversationsBody = z.object({
   cursor: z.string().min(1).max(1024).optional(),
 });
 const anyBody = z.unknown();
+const doctorBody = z.object({ stream: z.boolean().optional() });
+
+/** What the console's doctor streams while it runs: the shared store checks, then each bot's own. */
+export type DoctorProgress =
+  | { readonly type: 'stores'; readonly checks: readonly DoctorCheck[] }
+  | { readonly type: 'bot'; readonly id: string; readonly checks: readonly DoctorCheck[] };
+
+/** Where a handoff or a form happened under an answer, without the handles that would act on it. */
+function reviewMarkers(message: HistoryMessage): Record<string, unknown> {
+  return {
+    ...(message.handoff ? { handoff: message.handoff.state } : {}),
+    ...(message.forms?.length
+      ? { forms: message.forms.map(({ name, purpose, state }) => ({ name, purpose, state })) }
+      : {}),
+  };
+}
 
 /** Compares two strings in constant time for their length, through their SHA-256 digests. */
 async function sameSecret(given: string, expected: string): Promise<boolean> {
@@ -216,7 +246,7 @@ export interface AdminConsoleDependencies {
   readonly console: AdminConsoleConfig;
   readonly findBot: (botId: string) => Bot;
   readonly report: (error: AskdareError) => void;
-  readonly doctor: () => Promise<DoctorReport>;
+  readonly doctor: (onProgress?: (event: DoctorProgress) => void) => Promise<DoctorReport>;
   /** Deletes a conversation the caller checked: admin records, the conversation, then its files. */
   readonly deleteConversation: (conversationId: string, signal: AbortSignal) => Promise<void>;
 }
@@ -494,9 +524,27 @@ export function createAdminConsole(
     return json(page.cursor ? { items, cursor: page.cursor } : { items });
   };
 
+  /** The conversation store's latest history page, or undefined for an unknown conversation. */
+  const readHistory = async (
+    id: string,
+    signal: AbortSignal,
+  ): Promise<readonly HistoryMessage[] | undefined> => {
+    const info = await config.conversations.info(id, signal);
+    const bot = info ? config.bots.find((candidate) => candidate.id === info.botId) : undefined;
+    if (!info || !bot) return undefined;
+    const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
+    const history = await read(id, {
+      signal,
+      checked: checksOutput(bot.guardrails),
+      knowledge: bot.knowledge?.index,
+    });
+    return history.messages;
+  };
+
   /**
    * One conversation's review (ADR-0032, decision 5): its transcript records, or without them the
-   * conversation store's history.
+   * conversation store's history. Either way, answers say where a handoff or a form happened, as
+   * far as the store's history still holds them.
    */
   const readConversation = async (request: Request, session: Session): Promise<Response> => {
     const { store } = requireStore();
@@ -504,26 +552,70 @@ export function createAdminConsole(
     const id = await openReference(session, body.conversation);
     const records = await store.transcript(id, request.signal);
     if (records.length > 0) {
+      // Best effort: a review without the markers is still a review.
+      const history = await readHistory(id, request.signal).catch(() => undefined);
+      const marked = new Map(
+        (history ?? []).map((message) => [message.id, reviewMarkers(message)] as const),
+      );
       return json({
-        transcript: records.map(({ conversationId: _id, visitor: _visitor, ...record }) => record),
+        transcript: records.map(({ conversationId: _id, visitor: _visitor, ...record }) => ({
+          ...record,
+          ...(record.itemId ? marked.get(record.itemId) : {}),
+        })),
       });
     }
-    const info = await config.conversations.info(id, request.signal);
-    const bot = info ? config.bots.find((candidate) => candidate.id === info.botId) : undefined;
-    if (!info || !bot) return json({ transcript: [] });
-    const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
-    const history = await read(id, {
-      signal: request.signal,
-      checked: checksOutput(bot.guardrails),
-      knowledge: bot.knowledge?.index,
-    });
+    const history = await readHistory(id, request.signal);
+    if (!history) return json({ transcript: [] });
     return json({
-      messages: history.messages.map((message) => ({
+      messages: history.map((message) => ({
         role: message.role,
         text: message.text,
         attachments: message.attachments,
         citations: message.citations,
+        ...reviewMarkers(message),
       })),
+    });
+  };
+
+  /**
+   * Doctor from the page. With `stream`, an SSE stream of each finished part (`stores`, then a
+   * `bot` per bot), then `done`, or an `error`: seven bots take about 40 seconds, one at a time.
+   */
+  const runDoctor = async (request: Request): Promise<Response> => {
+    const body = await readJson(request, doctorBody);
+    if (!body.stream) return json(await dependencies.doctor());
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (event: unknown): void => {
+          try {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+          } catch {
+            // The page left; the run finishes, as a JSON one would.
+          }
+        };
+        try {
+          await dependencies.doctor(send);
+          send({ type: 'done' });
+        } catch (error) {
+          const failure = toAskdareError(error);
+          if (failure.status >= 500) report(failure);
+          send({
+            type: 'error',
+            code: failure.code,
+            message: failure.message,
+            ...(failure.retryAfterMs ? { retryAfterMs: failure.retryAfterMs } : {}),
+          });
+        }
+        try {
+          controller.close();
+        } catch {
+          // Already cancelled by the page.
+        }
+      },
+    });
+    return new Response(stream, {
+      headers: { ...STREAM_HEADERS, ...CONSOLE_HEADERS, 'Cache-Control': 'no-store, no-transform' },
     });
   };
 
@@ -563,11 +655,13 @@ export function createAdminConsole(
         ? { content: built.ADMIN_JS, type: 'text/javascript; charset=utf-8' }
         : file === built.ADMIN_CSS_FILE
           ? { content: built.ADMIN_CSS, type: 'text/css; charset=utf-8' }
-          : dashboard && files && file === files.script
-            ? { content: dashboard.script, type: 'text/javascript; charset=utf-8' }
-            : dashboard && files && file === files.style
-              ? { content: dashboard.style, type: 'text/css; charset=utf-8' }
-              : undefined;
+          : Object.hasOwn(built.ADMIN_CHUNKS, file)
+            ? { content: built.ADMIN_CHUNKS[file] ?? '', type: 'text/javascript; charset=utf-8' }
+            : dashboard && files && file === files.script
+              ? { content: dashboard.script, type: 'text/javascript; charset=utf-8' }
+              : dashboard && files && file === files.style
+                ? { content: dashboard.style, type: 'text/css; charset=utf-8' }
+                : undefined;
     if (!body) throw new AskdareError('not_found');
     // The same for every install and holding no configuration, so they may be cached.
     return new Response(body.content, {
@@ -591,12 +685,15 @@ export function createAdminConsole(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
 <title>askdare console</title>
+<link rel="icon" href="${CONSOLE_ICON}">
 <link rel="stylesheet" href="${base}/${built.ADMIN_CSS_FILE}">
+<link rel="modulepreload" href="${base}/${built.ADMIN_PRELOAD_FILE}">
 <script type="module" src="${base}/${built.ADMIN_JS_FILE}"></script>
 </head>
 <body>
-<main id="askdare-console" data-dashboard="${files ? `${files.script} ${files.style}` : ''}"><noscript>The askdare console needs JavaScript.</noscript></main>
+<div id="askdare-console" data-dashboard="${files ? `${files.script} ${files.style}` : ''}"><noscript>The askdare console needs JavaScript.</noscript></div>
 </body>
 </html>
 `;
@@ -624,7 +721,7 @@ export function createAdminConsole(
         } else if (action === 'config') {
           return configView();
         } else if (action === 'doctor') {
-          return json(await dependencies.doctor());
+          return runDoctor(request);
         } else if (action === 'message') {
           return sendMessage(request, session);
         } else if (action === 'delete') {

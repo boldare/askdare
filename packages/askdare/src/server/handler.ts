@@ -40,7 +40,12 @@ import { type ColorScheme, type ResolvedTheme, resolveTheme } from '../theme/the
 import { readToolReplies, readToolUi } from '../tools/define-tool';
 import { readSuggestedReplies } from '../tools/suggest-replies';
 import { detectAudio, languageHints, maxAudioBytes, worstCaseSeconds } from '../voice/audio';
-import { type AdminHandlerConfig, adminStoreChecks, createAdminConsole } from './admin-console';
+import {
+  type AdminHandlerConfig,
+  adminStoreChecks,
+  createAdminConsole,
+  type DoctorProgress,
+} from './admin-console';
 import {
   documentLanguage,
   type EmbedAssets,
@@ -1314,8 +1319,13 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     return jsonResponse(await doctorReport(), 200, NO_STORE);
   };
 
-  /** The checks behind `askdare doctor` and the console's doctor. */
-  const doctorReport = async (): Promise<DoctorReport> => {
+  /**
+   * The checks behind `askdare doctor` and the console's doctor. `onProgress` hears the store
+   * checks, then each bot's own checks as they finish, so the console can show them while it runs.
+   */
+  const doctorReport = async (
+    onProgress?: (event: DoctorProgress) => void,
+  ): Promise<DoctorReport> => {
     // The kill switch stops it too, and the shared store bounds runs across instances.
     await config.limits.checkDoctor();
     if (doctorRunning) throw new AskdareError('rate_limited', { retryAfterMs: 5_000 });
@@ -1350,6 +1360,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           )),
         );
       }
+      onProgress?.({ type: 'stores', checks: storeChecks });
       const bots: DoctorReport['bots'][number][] = [];
       for (const bot of config.bots) {
         const checks = gateway
@@ -1386,6 +1397,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               ]
             : []),
         ];
+        onProgress?.({ type: 'bot', id: bot.id, checks: [...checks, ...handoffChecks] });
         bots.push({
           id: bot.id,
           checks: [...checks, ...handoffChecks, ...storeChecks],

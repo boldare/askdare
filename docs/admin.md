@@ -113,10 +113,10 @@ Either way, the console then holds a session token for 15 minutes, in memory, se
 
 | View | What it shows |
 | --- | --- |
-| **Bots** | Each bot's resolved configuration: the model, the instructions as the model gets them, tool names, knowledge, limits, guardrails, origins, widget settings and texts per language. Built from a fixed list of fields: secrets, keys, hooks and environment values never appear |
-| **Doctor** | The same checks as `npx @boldare/askdare doctor` |
-| **Playground** | A chat with any bot, through the normal path with the bot's limits and budgets. Its turns reach your `onUsage` and are recorded as the console's, so the dashboard leaves them out. Its conversation is deleted when you leave the page, as far as the browser allows; retention removes the rest |
-| **Conversations** | With an admin store: conversations by date or by tokens, or only those with a 👎. Open one to read it, from its stored transcript or, without one, from the conversation store |
+| **Bots** | Each bot's resolved configuration, one bot at a time: the model, the instructions as the model gets them, tool names, knowledge, limits, guardrails, origins, widget settings and texts per language, in sections you open. Built from a fixed list of fields: secrets, keys, hooks and environment values never appear |
+| **Doctor** | The same checks as `npx @boldare/askdare doctor`, shown bot by bot as each is checked |
+| **Playground** | A chat with any bot, through the normal path with the bot's limits and budgets, its answers rendered as the chat renders them. Its turns reach your `onUsage` and are recorded as the console's, so the dashboard leaves them out. Its conversation is deleted when you start a new one or leave, as far as the browser allows; retention removes the rest |
+| **Conversations** | With an admin store: visitors' or the playground's conversations, by date or by tokens, or only those with a 👎. Open one to read it, from its stored transcript or, without one, from the conversation store, with where a handoff or a form happened while the conversation store still has it |
 | **Dashboard** | With `@boldare/askdare-admin` (next step) |
 
 The browser never gets a conversation's ID: lists carry references sealed to your session, which stop working when it ends. Every text from a conversation is shown as text, never as HTML.
@@ -211,7 +211,7 @@ See [Privacy](privacy.md#admin-store) for the list to put in your notice.
 
 ## Security
 
-- **Headers** on the console page and every answer: `Cache-Control: no-store`, a Content Security Policy that allows only the console's own scripts, styles and requests (`frame-ancestors 'none'`, so no site can frame it), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin` and `X-Robots-Tag: noindex`.
+- **Headers** on the console page and every answer: `Cache-Control: no-store`, a Content Security Policy that allows only the console's own scripts, styles, fonts and requests (`frame-ancestors 'none'`, so no site can frame it), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin` and `X-Robots-Tag: noindex`.
 - **No cookies, no browser storage:** the session token lives in the page's memory for 15 minutes.
 - **No raw conversation IDs** reach the browser, the owner's included.
 - **Nothing for visitors:** the widget and the React chat never load the console's code, and apps without `admin.console` never evaluate it.
