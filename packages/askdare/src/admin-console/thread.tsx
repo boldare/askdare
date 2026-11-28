@@ -4,7 +4,7 @@
  * go through the chat's sanitized Markdown renderer; sources, tools, handoffs and forms are text.
  */
 import type { Citation, Markers } from './types';
-import { formatDate, Icon, Markdown, safeUrl } from './ui';
+import { formatDate, Icon, Markdown, SourceLink } from './ui';
 
 export interface Message extends Markers {
   readonly role: 'user' | 'assistant' | 'error';
@@ -44,20 +44,11 @@ function Sources(props: { readonly citations: readonly Citation[] }) {
     <div class="ac-sources">
       <p class="ac-meta">Sources</p>
       <ol>
-        {props.citations.map((citation) => {
-          const href = citation.url ? safeUrl(citation.url) : '';
-          return (
-            <li key={citation.index} value={citation.index}>
-              {href ? (
-                <a href={href} target="_blank" rel="noopener noreferrer nofollow">
-                  {citation.title}
-                </a>
-              ) : (
-                citation.title
-              )}
-            </li>
-          );
-        })}
+        {props.citations.map((citation) => (
+          <li key={citation.index} value={citation.index}>
+            <SourceLink title={citation.title} url={citation.url} />
+          </li>
+        ))}
       </ol>
     </div>
   );

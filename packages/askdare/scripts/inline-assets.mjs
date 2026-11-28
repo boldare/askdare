@@ -17,7 +17,7 @@ const CSS_BUDGET_BYTES = 8 * 1024;
  */
 const CONSOLE_BUDGET_BYTES = 30 * 1024;
 /** The console's Markdown renderer (marked's Lexer and src/react/markdown.tsx), loaded on first use. */
-const CONSOLE_MARKDOWN_BUDGET_BYTES = 16 * 1024;
+const CONSOLE_MARKDOWN_BUDGET_BYTES = 14 * 1024;
 /** Fonts a preset downloads (Latin and Latin Extended), at most (ADR-0008). */
 const FONT_BUDGET_BYTES = 82 * 1024;
 

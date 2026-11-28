@@ -8,48 +8,63 @@ import { useEffect, useState } from 'preact/hooks';
 import { ConsoleError } from './api';
 
 type MarkdownView = FunctionComponent<{ readonly text: string }>;
-let renderer: MarkdownView | undefined;
-let loading: Promise<MarkdownView> | undefined;
+interface Renderer {
+  readonly Markdown: MarkdownView;
+  readonly safeUrl: (url: string) => string;
+}
+let renderer: Renderer | undefined;
+let loading: Promise<Renderer> | undefined;
 
 /**
- * An answer, through the chat's own Markdown renderer (src/react/markdown.tsx): marked only
- * tokenizes and each token becomes an element, so HTML in an answer is dropped, links are http(s)
- * or mailto only and images never load (ADR-0004). It loads on first use (./markdown.ts); until
- * then, or if it can't load, the answer shows as plain text.
+ * The chat's own Markdown renderer and link allowlist (src/react/markdown.tsx), loaded on first
+ * use from their own chunk (./markdown.ts). Undefined until then; if the chunk can't load, it stays
+ * undefined and the next use tries again.
  */
-export function Markdown(props: { readonly text: string }) {
-  const [View, setView] = useState(() => renderer);
+function useRenderer(): Renderer | undefined {
+  const [loaded, setLoaded] = useState(() => renderer);
   useEffect(() => {
-    if (View) return;
+    if (loaded) return;
     let live = true;
     loading ??= import('./markdown').then((module) => {
-      renderer = module.Markdown as unknown as MarkdownView;
+      renderer = {
+        Markdown: module.Markdown as unknown as MarkdownView,
+        safeUrl: module.safeUrl,
+      };
       return renderer;
     });
     loading.then(
-      (loaded) => live && setView(() => loaded),
+      (ready) => live && setLoaded(ready),
       () => {
-        // Plain text it stays; the next answer tries again.
         loading = undefined;
       },
     );
     return () => {
       live = false;
     };
-  }, [View]);
-  return View ? <View text={props.text} /> : <p class="ac-plain">{props.text}</p>;
+  }, [loaded]);
+  return loaded;
 }
 
-const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+/**
+ * An answer, through the chat's Markdown renderer: marked only tokenizes and each token becomes an
+ * element, so HTML in an answer is dropped, links are http(s) or mailto only and images never load
+ * (ADR-0004). Plain text while the renderer loads, or if it can't.
+ */
+export function Markdown(props: { readonly text: string }) {
+  const loaded = useRenderer();
+  return loaded ? <loaded.Markdown text={props.text} /> : <p class="ac-plain">{props.text}</p>;
+}
 
-/** A source's link, kept only for http(s) and mailto, as the chat's renderer does. */
-export function safeUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return SAFE_PROTOCOLS.has(parsed.protocol) ? parsed.href : '';
-  } catch {
-    return '';
-  }
+/** A source: a link through the chat renderer's own allowlist once it has loaded, else its title. */
+export function SourceLink(props: { readonly title: string; readonly url?: string | undefined }) {
+  const href = useRenderer()?.safeUrl(props.url ?? '') ?? '';
+  return href ? (
+    <a href={href} target="_blank" rel="noopener noreferrer nofollow">
+      {props.title}
+    </a>
+  ) : (
+    props.title
+  );
 }
 
 export type CheckStatus = 'ok' | 'warn' | 'fail';
