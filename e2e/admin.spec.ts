@@ -110,6 +110,12 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(limits.getByText('Max output tokens')).toBeHidden();
   await limits.locator('summary').click();
   await expect(limits.getByText('Max output tokens')).toBeVisible();
+  // A form's fields read as a table, one row per field.
+  const forms = page
+    .locator('details')
+    .filter({ has: page.locator('summary', { hasText: /^Forms/ }) });
+  await forms.locator('summary').click();
+  await expect(forms.getByRole('rowheader', { name: 'email' }).first()).toBeVisible();
   expect(await axe(page)).toEqual([]);
 
   // Doctor shows each bot as it is checked, then a summary.

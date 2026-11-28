@@ -1351,7 +1351,7 @@ input[aria-invalid="true"] {
   font-weight: 700;
 }
 
-.ac-table tbody tr:last-child td {
+.ac-table tbody tr:last-child > * {
   border-bottom: 0;
 }
 
@@ -1545,4 +1545,20 @@ input[aria-invalid="true"] {
 
 .ac-plain {
   white-space: pre-wrap;
+}
+
+/* Same-shaped groups, such as a form's fields, as a table. */
+.ac-grid {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.ac-grid .ac-table th,
+.ac-grid .ac-table td {
+  padding: 8px 12px;
+}
+
+.ac-grid tbody th {
+  font-weight: 600;
 }

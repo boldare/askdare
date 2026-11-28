@@ -114,6 +114,15 @@ test('the admin console views', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await expect(page).toHaveScreenshot('admin-console-bots-phone.png');
 
+  // The handoff and the forms, opened: settings, then a form's fields as a table.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const section = (name: string) =>
+    page.locator('details').filter({ has: page.locator('summary', { hasText: name }) });
+  for (const name of ['Handoff', 'Forms']) {
+    await section(name).locator('summary').click();
+    await expect(section(name)).toHaveScreenshot(`admin-console-bots-${name.toLowerCase()}.png`);
+  }
+
   await page.setViewportSize({ width: 1280, height: 900 });
   await page
     .getByRole('navigation', { name: 'Console', exact: true })

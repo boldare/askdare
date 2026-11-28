@@ -48,11 +48,61 @@ function Leaf(props: { readonly value: unknown }) {
       </ol>
     );
   }
-  if (isObject(value)) return <Fields value={value} />;
+  if (isObject(value)) return columns(value) ? <Grid value={value} /> : <Fields value={value} />;
   const text = String(value);
   if (text === '') return <span class="ac-none">Empty</span>;
   return (
     <span class={text.length > 80 || text.includes('\n') ? 'ac-long' : undefined}>{text}</span>
+  );
+}
+
+/**
+ * The shared keys when every entry is a group of single values with the same keys, such as a
+ * form's fields: those read best as a table, one row per entry.
+ */
+function columns(value: Json): readonly string[] | undefined {
+  const rows = Object.values(value);
+  const first = rows[0];
+  if (rows.length < 2 || !isObject(first)) return undefined;
+  const keys = Object.keys(first);
+  const same = rows.every(
+    (row) =>
+      isObject(row) &&
+      Object.keys(row).join() === keys.join() &&
+      Object.values(row).every((cell) => cell === null || typeof cell !== 'object'),
+  );
+  return same && keys.length > 0 ? keys : undefined;
+}
+
+function Grid(props: { readonly value: Json }) {
+  const keys = columns(props.value) ?? [];
+  return (
+    <div class="ac-grid">
+      <table class="ac-table">
+        <thead>
+          <tr>
+            <td />
+            {keys.map((key) => (
+              <th key={key} scope="col">
+                {humanize(key)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {Object.entries(props.value).map(([name, row]) => (
+            <tr key={name}>
+              <th scope="row">{name}</th>
+              {keys.map((key) => (
+                <td key={key}>
+                  <Leaf value={(row as Json)[key]} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
