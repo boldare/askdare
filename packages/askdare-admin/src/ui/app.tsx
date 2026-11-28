@@ -402,12 +402,12 @@ function ReviewButton({
   onReview: (ref: string) => void;
 }) {
   if (item.transcript === false && !host.review) return null;
+  // The console's own review, when it has one: answers rendered as the chat shows them, with
+  // where a handoff or a form happened. This one is the fallback.
   return (
     <button
       type="button"
-      onClick={() =>
-        item.transcript === false && host.review ? host.review(item.ref) : onReview(item.ref)
-      }
+      onClick={() => (host.review ? host.review(item.ref) : onReview(item.ref))}
     >
       Review
     </button>

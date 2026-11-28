@@ -1,106 +1,178 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: grouped by part of the dashboard, which reads better than ordering by specificity */
+/*
+ * The dashboard inside the admin console: it takes the console's own tokens (askdare's Aura
+ * palette, light and dark, and its font), so the two read as one product. The values after each
+ * `var()` are only for a console that doesn't set them.
+ */
 .askdare-dashboard {
-  --ad-fg: #1b1d22;
-  --ad-muted: #5d6370;
-  --ad-bg: #ffffff;
-  --ad-surface: #f4f5f7;
-  --ad-line: #dfe2e7;
-  --ad-accent: #3b5bdb;
-  --ad-error: #b42318;
+  --ad-fg: var(--ink, #242424);
+  --ad-muted: var(--muted, #5f5a68);
+  --ad-card: var(--card, #ffffff);
+  --ad-inset: var(--inset, #f6f2f7);
+  --ad-line: var(--line, #2424241a);
+  --ad-line-strong: var(--line-strong, #24242433);
+  --ad-accent: var(--accent, #a3285a);
+  --ad-accent-soft: var(--accent-soft, #c2386f14);
+  --ad-button: var(--button, linear-gradient(115deg, #c2386f, #6b52e0));
+  --ad-error: var(--fail, #b42318);
+  --ad-shadow: var(--shadow, none);
+  display: grid;
+  gap: 16px;
   color: var(--ad-fg);
-  background: var(--ad-bg);
-  font:
-    14px / 1.45 system-ui,
-    sans-serif;
+  font: inherit;
 }
-@media (prefers-color-scheme: dark) {
-  .askdare-dashboard {
-    --ad-fg: #e8eaee;
-    --ad-muted: #a2a8b4;
-    --ad-bg: #15171b;
-    --ad-surface: #1f2228;
-    --ad-line: #343842;
-    --ad-accent: #8ea4ff;
-    --ad-error: #ff8a80;
-  }
+.askdare-dashboard > section,
+.askdare-dashboard section {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+}
+.askdare-dashboard section > label {
+  justify-self: start;
 }
 .askdare-dashboard h3 {
-  font-size: 15px;
-  margin: 24px 0 8px;
+  margin: 12px 0 0;
+  font-size: 1rem;
+  font-weight: 700;
 }
-.askdare-dashboard button,
-.askdare-dashboard select {
-  font: inherit;
+.askdare-dashboard p {
+  margin: 0;
+}
+.askdare-dashboard button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 14px;
+  border: 1px solid var(--ad-line-strong);
+  border-radius: 999px;
+  background: var(--ad-card);
   color: inherit;
-  background: var(--ad-surface);
-  border: 1px solid var(--ad-line);
-  border-radius: 6px;
-  padding: 4px 10px;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
-.askdare-dashboard button:focus-visible,
-.askdare-dashboard select:focus-visible {
-  outline: 2px solid var(--ad-accent);
-  outline-offset: 1px;
+.askdare-dashboard button:hover {
+  border-color: color-mix(in srgb, var(--ad-accent) 50%, var(--ad-line-strong));
+  background: var(--ad-accent-soft);
 }
-.askdare-dashboard button[aria-pressed="true"] {
-  border-color: var(--ad-accent);
-  color: var(--ad-accent);
+.askdare-dashboard :focus-visible {
+  outline: 2px solid var(--ad-accent);
+  outline-offset: 2px;
+}
+.askdare-dashboard label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ad-muted);
+  font-size: 0.9rem;
 }
 .ad-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 12px 16px;
+  align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
 }
-.ad-tabs,
+/* The views as a segmented control, like the console's own. */
+.ad-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--ad-line);
+  border-radius: 999px;
+  background: var(--ad-card);
+  overflow-x: auto;
+}
+.askdare-dashboard .ad-tabs button {
+  border: 0;
+  background: none;
+  color: var(--ad-muted);
+}
+.askdare-dashboard .ad-tabs button:hover {
+  background: var(--ad-accent-soft);
+  color: var(--ad-fg);
+}
+.askdare-dashboard .ad-tabs button[aria-pressed="true"] {
+  background: var(--ad-button);
+  color: #fff;
+}
 .ad-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px;
   align-items: center;
 }
 .ad-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 12px;
 }
 .ad-tile {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 12px;
-  background: var(--ad-surface);
-  border-radius: 8px;
+  padding: 16px;
+  border: 1px solid var(--ad-line);
+  border-radius: 16px;
+  background: var(--ad-card);
+  box-shadow: var(--ad-shadow);
+}
+.ad-tile > span {
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 .ad-tile strong {
-  font-size: 18px;
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+}
+.ad-tile small {
+  font-size: 0.8rem;
 }
 .ad-muted {
   color: var(--ad-muted);
 }
 .ad-error {
   color: var(--ad-error);
+  font-weight: 500;
 }
 .ad-scroll {
+  border: 1px solid var(--ad-line);
+  border-radius: 16px;
+  background: var(--ad-card);
+  box-shadow: var(--ad-shadow);
   overflow-x: auto;
 }
 .askdare-dashboard table {
-  border-collapse: collapse;
   width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
   font-variant-numeric: tabular-nums;
 }
 .askdare-dashboard th,
 .askdare-dashboard td {
-  text-align: left;
-  padding: 6px 8px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--ad-line);
+  text-align: left;
   white-space: nowrap;
+}
+.askdare-dashboard tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.askdare-dashboard tbody tr:hover {
+  background: var(--ad-accent-soft);
 }
 .askdare-dashboard thead th {
   color: var(--ad-muted);
-  font-weight: 500;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.askdare-dashboard tbody th {
+  font-weight: 600;
 }
 .ad-bar-cell {
   position: relative;
@@ -110,25 +182,29 @@
 .ad-bar-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  background: var(--ad-accent);
-  opacity: 0.18;
-  border-radius: 3px;
+  border-radius: 6px;
+  background: var(--ad-button);
+  opacity: 0.22;
 }
 .ad-bar-cell > span:last-child {
   position: relative;
-  padding: 0 4px;
+  padding: 0 6px;
 }
 .ad-list {
-  list-style: none;
-  padding: 0;
-  margin: 12px 0;
   display: grid;
   gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .ad-list > li {
-  padding: 12px;
-  background: var(--ad-surface);
-  border-radius: 8px;
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--ad-line);
+  border-radius: 16px;
+  background: var(--ad-card);
+  box-shadow: var(--ad-shadow);
 }
 .ad-row {
   display: flex;
@@ -139,19 +215,19 @@
 .ad-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  margin: 6px 0;
 }
 .ad-visitor {
   font-weight: 600;
 }
 .ad-sources {
-  margin: 4px 0 0;
-  padding-left: 18px;
+  margin: 0;
+  padding-left: 20px;
   color: var(--ad-muted);
+  font-size: 0.88rem;
   overflow-wrap: anywhere;
 }
-.ad-more {
-  margin-top: 12px;
+.askdare-dashboard .ad-more {
+  justify-self: start;
 }
 .ad-hidden {
   position: absolute;
@@ -159,4 +235,11 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .askdare-dashboard button {
+    transition:
+      background-color 0.16s ease,
+      border-color 0.16s ease;
+  }
 }
