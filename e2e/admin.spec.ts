@@ -88,6 +88,15 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(page.locator('[data-ask-part="form-done"]')).toContainText('Done.');
 
   await page.goto(CONSOLE);
+  // The eye shows what was typed, and hides it again.
+  const secret = page.getByLabel('Admin secret');
+  const reveal = page.getByRole('button', { name: 'Show secret' });
+  await secret.fill('typed');
+  await reveal.click();
+  await expect(secret).toHaveAttribute('type', 'text');
+  await expect(reveal).toHaveAttribute('aria-pressed', 'true');
+  await reveal.click();
+  await expect(secret).toHaveAttribute('type', 'password');
   await signInWithSecret(page, 'not-the-admin-secret-but-just-as-long-1234');
   // Says what to check, and nothing about the secret itself.
   await expect(page.getByRole('alert')).toHaveText(/That secret didn’t work\. Check ADMIN_SECRET/);

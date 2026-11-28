@@ -6,7 +6,20 @@
  */
 import { useState } from 'preact/hooks';
 import type { BotView, ConfigView, Json } from './types';
-import { formatNumber, humanize } from './ui';
+import { formatNumber, humanize, type IconName, TileIcon } from './ui';
+
+/** Icons of the sections the configuration has today; a later one gets the general icon. */
+const SECTION_ICONS: Readonly<Record<string, IconName>> = {
+  limits: 'gauge',
+  knowledge: 'book',
+  attachments: 'clip',
+  voice: 'mic',
+  guardrails: 'shield',
+  security: 'lock',
+  handoff: 'person',
+  forms: 'form',
+  widget: 'chat',
+};
 
 /** Shown in the bot's header or its own card, so left out of the sections. */
 const OWN_PLACE = new Set(['id', 'model', 'instructions', 'instructionsLocale']);
@@ -129,7 +142,7 @@ function Fields(props: { readonly value: Json }) {
 
 /** A collapsed card per group of settings, with how many it holds. */
 function Section(props: {
-  readonly title: string;
+  readonly name: string;
   readonly value: unknown;
   readonly open?: boolean;
 }) {
@@ -137,7 +150,10 @@ function Section(props: {
   return (
     <details class="ac-card ac-section" open={props.open}>
       <summary>
-        <span class="ac-section-title">{props.title}</span>
+        <span class="ac-section-title">
+          <TileIcon name={SECTION_ICONS[props.name] ?? 'sliders'} />
+          {humanize(props.name)}
+        </span>
         <span class="ac-muted">
           {settings} setting{settings === 1 ? '' : 's'}
         </span>
@@ -178,7 +194,10 @@ function Instructions(props: { readonly bot: BotView }) {
   return (
     <section class="ac-card" aria-labelledby="ac-instructions">
       <div class="ac-card-head">
-        <h3 id="ac-instructions">Instructions</h3>
+        <h3 id="ac-instructions">
+          <TileIcon name="doc" />
+          Instructions
+        </h3>
         {typeof locale === 'string' && (
           <span class="ac-muted">As an anonymous visitor in {locale} sees them</span>
         )}
@@ -222,9 +241,9 @@ function Bot(props: { readonly bot: BotView }) {
         </dl>
       </header>
       <Instructions bot={bot} />
-      <Section title="General" value={general} open />
+      <Section name="general" value={general} open />
       {groups.map(([key, value]) => (
-        <Section key={key} title={humanize(key)} value={value} />
+        <Section key={key} name={key} value={value} />
       ))}
     </article>
   );

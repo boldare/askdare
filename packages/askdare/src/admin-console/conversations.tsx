@@ -121,7 +121,7 @@ function ReviewPane(props: {
         (messages.length > 0 ? (
           <Thread label="Transcript" messages={messages} />
         ) : (
-          <Empty title="Nothing is stored for this conversation">
+          <Empty title="Nothing is stored for this conversation" icon="inbox">
             <p class="ac-muted">
               Its text was never kept (admin.transcripts is off) and the conversation store no
               longer has it.
@@ -216,7 +216,7 @@ export function Conversations(props: {
         {error && <ErrorNotice>{error}</ErrorNotice>}
         {!items && !error && <Spinner label="Loading conversations…" />}
         {items?.length === 0 && (
-          <Empty title="No conversations here yet">
+          <Empty title="No conversations here yet" icon="inbox">
             <p class="ac-muted">
               Conversations of the last {props.retentionDays} days show here once visitors chat.
             </p>
@@ -280,7 +280,14 @@ export function Conversations(props: {
         )}
         {cursor && items && (
           <button type="button" class="ac-btn ac-ghost" onClick={more} disabled={loadingMore}>
-            {loadingMore ? <Spinner label="Loading…" /> : 'Load more'}
+            {loadingMore ? (
+              <Spinner label="Loading…" />
+            ) : (
+              <>
+                <Icon name="down" />
+                Load more
+              </>
+            )}
           </button>
         )}
       </div>

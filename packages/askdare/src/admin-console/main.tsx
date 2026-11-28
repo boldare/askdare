@@ -16,7 +16,7 @@ import { BoldareLogo, Orb } from './marks';
 import { Playground } from './playground';
 import { SignIn } from './sign-in';
 import type { ConfigView } from './types';
-import { describeError, ErrorNotice, Spinner } from './ui';
+import { describeError, ErrorNotice, Icon, type IconName, Spinner } from './ui';
 import './console.css';
 
 const root = document.getElementById('askdare-console');
@@ -24,6 +24,13 @@ const [dashboardScript, dashboardStyle] = (root?.dataset['dashboard'] ?? '').spl
 
 const VIEWS = ['Bots', 'Doctor', 'Playground', 'Conversations', 'Dashboard'] as const;
 type View = (typeof VIEWS)[number];
+const VIEW_ICONS: Readonly<Record<View, IconName>> = {
+  Bots: 'bots',
+  Doctor: 'doctor',
+  Playground: 'chat',
+  Conversations: 'inbox',
+  Dashboard: 'chart',
+};
 
 function intro(view: View, config: ConfigView): ComponentChildren {
   switch (view) {
@@ -101,12 +108,14 @@ function Console(props: { readonly onSignOut: () => void }) {
                 go(name);
               }}
             >
+              <Icon name={VIEW_ICONS[name]} />
               {name}
             </button>
           ))}
         </nav>
         <button type="button" class="ac-btn ac-ghost ac-small ac-signout" onClick={props.onSignOut}>
-          Sign out
+          <Icon name="signOut" />
+          <span class="ac-signout-text">Sign out</span>
         </button>
       </header>
       <main class="ac-main" id="ac-content">

@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ConsoleError, call, setToken } from './api';
 import { BoldareLogo, Orb } from './marks';
-import { describeError, ErrorNotice, Spinner } from './ui';
+import { describeError, ErrorNotice, Icon, Spinner } from './ui';
 
 /** The identity token the app's admin page links with, taken off the address bar at once. */
 function takeIdentity(): string | undefined {
@@ -90,13 +90,16 @@ export function SignIn(props: {
               aria-describedby="ac-secret-hint"
               aria-invalid={error ? true : undefined}
             />
+            {/* One name, its state in aria-pressed: "Show secret, pressed" while it shows. */}
             <button
               type="button"
-              class="ac-btn ac-ghost ac-small"
+              class="ac-reveal"
+              aria-label="Show secret"
+              title={shown ? 'Hide secret' : 'Show secret'}
               aria-pressed={shown}
               onClick={() => setShown(!shown)}
             >
-              {shown ? 'Hide' : 'Show'}
+              <Icon name={shown ? 'eyeOff' : 'eye'} />
             </button>
           </div>
           <p id="ac-secret-hint" class="ac-hint">
@@ -105,7 +108,14 @@ export function SignIn(props: {
         </div>
         {error && <ErrorNotice>{error}</ErrorNotice>}
         <button type="submit" class="ac-btn ac-primary" disabled={busy}>
-          {busy ? <Spinner label="Signing in…" /> : 'Sign in'}
+          {busy ? (
+            <Spinner label="Signing in…" />
+          ) : (
+            <>
+              Sign in
+              <Icon name="send" />
+            </>
+          )}
         </button>
       </form>
       <p class="ac-signin-foot">

@@ -6,7 +6,17 @@
 import { useState } from 'preact/hooks';
 import { ConsoleError, stream } from './api';
 import type { BotView } from './types';
-import { type CheckStatus, describeError, Empty, ErrorNotice, Spinner, StatusBadge } from './ui';
+import {
+  type CheckStatus,
+  describeError,
+  Empty,
+  ErrorNotice,
+  Icon,
+  type IconName,
+  Spinner,
+  StatusBadge,
+  TileIcon,
+} from './ui';
 
 interface Check {
   readonly status: CheckStatus;
@@ -57,6 +67,7 @@ function Checks(props: { readonly checks: readonly Check[] }) {
 /** One bot's (or the stores') row: waiting, checking, or its checks, open when something's wrong. */
 function Group(props: {
   readonly title: string;
+  readonly icon: IconName;
   readonly subtitle?: string;
   readonly checks: readonly Check[] | undefined;
   readonly state: 'waiting' | 'checking' | 'done';
@@ -65,7 +76,10 @@ function Group(props: {
   if (!checks) {
     return (
       <div class={`ac-card ac-group-row ac-${props.state}`}>
-        <span class="ac-section-title">{props.title}</span>
+        <span class="ac-section-title">
+          <TileIcon name={props.icon} />
+          {props.title}
+        </span>
         {props.state === 'checking' ? (
           <Spinner label="Checking…" />
         ) : (
@@ -79,6 +93,7 @@ function Group(props: {
     <details class={`ac-card ac-section ac-result-${status}`} open={status !== 'ok'}>
       <summary>
         <span class="ac-section-title">
+          <TileIcon name={props.icon} />
           {props.title}
           {props.subtitle && <small class="ac-muted"> {props.subtitle}</small>}
         </span>
@@ -147,7 +162,14 @@ export function Doctor(props: { readonly bots: readonly BotView[] }) {
           onClick={() => void start()}
           disabled={run?.running}
         >
-          {run?.running ? <Spinner label="Running…" /> : run ? 'Run again' : 'Run doctor'}
+          {run?.running ? (
+            <Spinner label="Running…" />
+          ) : (
+            <>
+              {run ? <Icon name="again" /> : <Icon name="play" class="ac-play" />}
+              {run ? 'Run again' : 'Run doctor'}
+            </>
+          )}
         </button>
         {run && (
           <div class="ac-progress-wrap">
@@ -171,7 +193,7 @@ export function Doctor(props: { readonly bots: readonly BotView[] }) {
         </p>
       )}
       {!run ? (
-        <Empty title="Not run yet">
+        <Empty title="Not run yet" icon="doctor">
           <p class="ac-muted">
             Doctor checks each bot’s model, knowledge, voice and attachments with your OpenAI key,
             and the conversation and admin stores. It makes a few OpenAI requests per bot, one bot
@@ -183,6 +205,7 @@ export function Doctor(props: { readonly bots: readonly BotView[] }) {
           {run.stores?.length !== 0 && (
             <Group
               title="Stores"
+              icon="inbox"
               subtitle="shared by every bot"
               checks={run.stores}
               state={run.stores ? 'done' : run.running ? 'checking' : 'waiting'}
@@ -192,6 +215,7 @@ export function Doctor(props: { readonly bots: readonly BotView[] }) {
             <Group
               key={id}
               title={id}
+              icon="bots"
               checks={run.bots[id]}
               state={run.bots[id] ? 'done' : id === checking && run.stores ? 'checking' : 'waiting'}
             />

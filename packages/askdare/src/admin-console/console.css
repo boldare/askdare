@@ -639,18 +639,45 @@ input[aria-invalid="true"] {
   font-size: 0.86rem;
 }
 
+/* The secret's field, with the eye that shows or hides it inside, at its end. */
 .ac-secret {
+  position: relative;
   display: flex;
-  gap: 8px;
 }
 
 .ac-secret input {
   flex: 1;
   min-width: 0;
+  min-height: 44px;
+  padding-right: 48px;
 }
 
-.ac-secret .ac-btn {
-  min-height: 40px;
+.ac-reveal {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.ac-reveal:hover,
+.ac-reveal[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ac-reveal .ac-icon {
+  width: 20px;
+  height: 20px;
 }
 
 .ac-signin > .ac-primary {
@@ -1561,4 +1588,90 @@ input[aria-invalid="true"] {
 
 .ac-grid tbody th {
   font-weight: 600;
+}
+
+/* ---------- Icons beside words ---------- */
+
+.ac-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ac-tabs .ac-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.ac-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* A section's icon in a soft tile, in the brand's accent. */
+.ac-section-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ac-section-icon .ac-icon {
+  width: 17px;
+  height: 17px;
+}
+
+.ac-card-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ac-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ac-empty-icon .ac-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.ac-play {
+  fill: currentColor;
+  stroke-width: 1.5;
+}
+
+@media (max-width: 600px) {
+  /* On a phone the views keep their words; the icons give way. */
+  .ac-tabs .ac-icon {
+    display: none;
+  }
+
+  /* Sign out keeps its icon beside the logo; its word stays for screen readers. */
+  .ac-signout {
+    width: 40px;
+    min-height: 40px;
+    padding: 0;
+  }
+
+  .ac-signout-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
