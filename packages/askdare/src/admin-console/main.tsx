@@ -89,34 +89,40 @@ function Console(props: { readonly onSignOut: () => void }) {
         Skip to content
       </a>
       <header class="ac-bar">
-        <div class="ac-brand">
-          <BoldareLogo />
-          <span class="ac-product">
-            askdare
-            <small class="ac-gradient-text">Admin console</small>
-          </span>
+        <div class="ac-bar-inner">
+          <div class="ac-brand">
+            <BoldareLogo />
+            <span class="ac-product">
+              askdare
+              <small class="ac-gradient-text">Admin console</small>
+            </span>
+          </div>
+          <nav class="ac-tabs" aria-label="Console">
+            {views.map((name) => (
+              <button
+                key={name}
+                type="button"
+                aria-current={view === name ? 'page' : undefined}
+                onClick={(event) => {
+                  // On a phone the views scroll sideways: keep the chosen one in sight.
+                  event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                  go(name);
+                }}
+              >
+                <Icon name={VIEW_ICONS[name]} />
+                {name}
+              </button>
+            ))}
+          </nav>
+          <button
+            type="button"
+            class="ac-btn ac-ghost ac-small ac-signout"
+            onClick={props.onSignOut}
+          >
+            <Icon name="signOut" />
+            <span class="ac-signout-text">Sign out</span>
+          </button>
         </div>
-        <nav class="ac-tabs" aria-label="Console">
-          {views.map((name) => (
-            <button
-              key={name}
-              type="button"
-              aria-current={view === name ? 'page' : undefined}
-              onClick={(event) => {
-                // On a phone the views scroll sideways: keep the chosen one in sight.
-                event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                go(name);
-              }}
-            >
-              <Icon name={VIEW_ICONS[name]} />
-              {name}
-            </button>
-          ))}
-        </nav>
-        <button type="button" class="ac-btn ac-ghost ac-small ac-signout" onClick={props.onSignOut}>
-          <Icon name="signOut" />
-          <span class="ac-signout-text">Sign out</span>
-        </button>
       </header>
       <main class="ac-main" id="ac-content">
         <header class="ac-page-head">

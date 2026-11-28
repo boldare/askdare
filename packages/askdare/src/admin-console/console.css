@@ -33,6 +33,9 @@
   --shadow: 0 1px 2px #2424240a, 0 8px 24px -16px #24242433;
   --radius: 16px;
   --bar: 64px;
+  /* One width and one gutter for the bar, the content and the footer: the site's own width. */
+  --content: 1320px;
+  --gutter: clamp(16px, 3vw, 32px);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -724,14 +727,20 @@ input[aria-invalid="true"] {
   position: sticky;
   top: 0;
   z-index: 50;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+/* The bar spans the window; its row keeps the content's width, so their edges line up. */
+.ac-bar-inner {
   display: flex;
   align-items: center;
   gap: 16px 24px;
   min-height: var(--bar);
-  padding: 10px clamp(16px, 3vw, 32px);
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(14px);
+  max-width: var(--content);
+  margin: 0 auto;
+  padding: 10px var(--gutter);
 }
 
 .ac-brand {
@@ -815,9 +824,9 @@ input[aria-invalid="true"] {
   gap: 20px;
   flex: 1;
   width: 100%;
-  max-width: 1200px;
+  max-width: var(--content);
   margin: 0 auto;
-  padding: clamp(24px, 4vw, 40px) clamp(16px, 3vw, 32px) 48px;
+  padding: clamp(24px, 4vw, 40px) var(--gutter) 48px;
 }
 
 .ac-page-head {
@@ -841,7 +850,10 @@ input[aria-invalid="true"] {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 20px 16px 28px;
+  width: 100%;
+  max-width: var(--content);
+  margin: 0 auto;
+  padding: 20px var(--gutter) 28px;
   color: var(--muted);
   font-size: 0.8rem;
 }
@@ -1424,7 +1436,7 @@ input[aria-invalid="true"] {
 }
 
 @media (max-width: 900px) {
-  .ac-bar {
+  .ac-bar-inner {
     flex-wrap: wrap;
   }
 
@@ -1454,8 +1466,8 @@ input[aria-invalid="true"] {
 
   .ac-side {
     position: static;
-    margin: 0 calc(-1 * clamp(16px, 3vw, 32px));
-    padding: 0 clamp(16px, 3vw, 32px);
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 0 var(--gutter);
     overflow-x: auto;
     scrollbar-width: none;
   }
