@@ -370,6 +370,7 @@ The questions left open in the first draft, all settled as recommended:
 - **The console is the first browser page that shows server configuration** and stored transcripts. It gets `/security-review` before c5 merges, and `THREAT_MODEL.md` its section (drafted here, finished in c5).
 - **Upstash keeps aggregates at write time,** so a dashboard query is a handful of reads, but adding a new query later means a backfill or a "from this version on" note. The fixed query list is the price of supporting a key-value store.
 - **The dashboard's numbers are tokens priced by the app.** Owners who don't pass prices see tokens only.
+- **One level of access in 0.7:** everyone who signs in may do everything. Roles (`viewer`, `reviewer`, `developer`, `owner`) and a scope to some bots, assigned in `admin.console.allow` and carried by the admin token, are proposed in [ADR-0034](0034-console-roles.md) for 0.8.
 
 ## Alternatives considered
 
