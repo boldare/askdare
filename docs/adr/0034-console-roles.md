@@ -1,6 +1,6 @@
 # ADR-0034: Roles and a bot scope in the admin console
 
-- **Status:** Proposed. Waiting on the maintainer for the open questions below; each has a recommendation, and the decision is written as recommended.
+- **Status:** Accepted on 2026-11-29: the maintainer settled every question as recommended ("Settled with the maintainer", below). 0.8-a1, a2 and e1 amend it where building shows otherwise.
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0032](0032-admin-store.md), decisions 7 to 9 (the console's routes, its admin token and sealed references, the dashboard's handlers), and [ADR-0016](0016-admin.md), which stays accepted: no accounts, no hosted dashboard, the app's own sign-in for identity.
 - **Built by:** 0.8-a1 (roles and scope), 0.8-a2 (an owner deletes a conversation), 0.8-e1 (the site's demo). They amend this ADR where building shows otherwise.
@@ -31,7 +31,7 @@ The shipped console has these actions (`packages/askdare/src/server/admin-consol
 | Role | Adds | Spends tokens | Changes or erases data |
 |---|---|---|---|
 | `viewer` | The dashboard's daily totals per bot, day and model: cost, turns, failed and unanswered turns, new conversations, 👍 and 👎 counts, leads, handoffs by state, resolution rate. Nothing about one conversation or one visitor. | No | No |
-| `reviewer` | The conversations: lists (with their pseudonyms and counts), reviews, stored transcripts and the ratings with their comments. The bots' configuration, read-only (open question 1). | No | No |
+| `reviewer` | The conversations: lists (with their pseudonyms and counts), reviews, stored transcripts and the ratings with their comments. The bots' configuration, read-only (settled question 1). | No | No |
 | `developer` | `doctor` and the playground, and deleting its own playground conversations (as in 0.7). | Yes, within each bot's limits and budgets, as in 0.7 (T37) | Only its own playground conversations |
 | `owner` | Deleting any conversation (0.8-a2), and any later action that erases or changes stored data. | Yes | Yes |
 
@@ -51,7 +51,7 @@ One permission table in `server/admin-console.ts`, checked in `route` after the 
 |---|---|---|
 | `GET admin`, `GET admin/<asset>` | none: they hold no data | — |
 | `POST admin/api/session` (sign in) | none: it decides the role | — |
-| `config` | `reviewer` (open question 1) | only bots in scope |
+| `config` | `reviewer` (settled question 1) | only bots in scope |
 | `doctor` | `developer` | the shared store checks, then only bots in scope |
 | `message` (playground) | `developer` | the bot must be in scope |
 | `delete` (own playground conversation) | `developer` | already limited to the admin's own conversations |
@@ -65,8 +65,8 @@ One permission table in `server/admin-console.ts`, checked in `route` after the 
 | any other `dashboard/<action>` | the role the dashboard declares for it, else `owner` | the store view is scoped either way |
 
 - **What every role needs to draw the page** comes with the sign-in answer, not with `config`: the user's role, the IDs of the configured bots in scope, whether there is an admin store, whether it keeps transcripts, the retention, and whether there is a dashboard. `config` is then the bots' configuration only, and a `viewer` never calls it.
-- **The dashboard declares its handlers' roles** (open question 7). `AdminDashboard` gains `roles`, a map from action to least role. Core reads it and checks it like its own table. An action the map doesn't name needs `owner`, so a newer add-on with an older core, or a handler added without a role, fails closed.
-- **A refused request answers `404 not_found`,** like an action that doesn't exist, whether the role is too low or the bot is outside the scope (open question 6). It is the answer an unknown bot or conversation already gets (T31), and it needs no new error code in the protocol. The page never sends these requests, since it hides what the role can't use, so a 404 means a stale page or someone probing.
+- **The dashboard declares its handlers' roles** (settled question 7). `AdminDashboard` gains `roles`, a map from action to least role. Core reads it and checks it like its own table. An action the map doesn't name needs `owner`, so a newer add-on with an older core, or a handler added without a role, fails closed.
+- **A refused request answers `404 not_found`,** like an action that doesn't exist, whether the role is too low or the bot is outside the scope (settled question 6). It is the answer an unknown bot or conversation already gets (T31), and it needs no new error code in the protocol. The page never sends these requests, since it hides what the role can't use, so a 404 means a stale page or someone probing.
 - **The page only hides.** The console and the dashboard hide the views and buttons a role can't use, and the dashboard's mount gets the role and the bots in scope for that (`host`, an internal contract). Every refusal that matters is the server's.
 
 ### 3. The bot scope
@@ -79,7 +79,7 @@ A user may be limited to some bots. The scope is a list of bot IDs; without one,
 - **A review** checks the conversation's bot: from its transcript records, or, without them, from the conversation store's `info()`. A bot outside the scope answers 404, as an unknown conversation does.
 - **The dashboard's handlers get a scoped, read-only store view,** not the store (`AdminDashboardRequest.store`). Core builds it per request from the session:
   - `days`: with a `bot` in scope, passed through; with a `bot` outside it, empty; without a `bot`, one query per bot in scope, rows put together. Daily rows are already per bot, so nothing is merged.
-  - `conversations` and `ratings`: with a scope of one bot, that bot is set as `bot`. With a scope of several, the query must name one of them (the console's bot picker does; open question 5). A `bot` outside the scope gives an empty page.
+  - `conversations` and `ratings`: with a scope of one bot, that bot is set as `bot`. With a scope of several, the query must name one of them (the console's bot picker does; settled question 5). A `bot` outside the scope gives an empty page.
   - `transcript`: records of a bot outside the scope are returned as none, as for an unknown conversation.
   - Writes, `deleteConversation`, `sweep` and `diagnose` are not on the view. A dashboard handler reads; core alone writes and deletes (ADR-0032, decision 3).
 
@@ -121,13 +121,13 @@ interface ChatHandlerAdminUser {
 readonly allow?: readonly string[] | Readonly<Record<string, ChatHandlerAdminRole | ChatHandlerAdminUser>>;
 ```
 
-- **The 0.7 array stays accepted** and gives each listed user `developer`, unscoped (open question 2). That is exactly what everyone could do in 0.7, so upgrading changes nobody's access and grants no one the new delete. The array is a shorthand, not deprecated.
+- **The 0.7 array stays accepted** and gives each listed user `developer`, unscoped (settled question 2). That is exactly what everyone could do in 0.7, so upgrading changes nobody's access and grants no one the new delete. The array is a shorthand, not deprecated.
 - **The map is read as own keys only.** It is copied into a `Map` once, so a `sub` such as `__proto__` or `constructor` can't match anything through the prototype.
 - **Checked on the console's first request,** like the rest of its setup (ADR-0032, "As built in 0.7"), so `next build` needs nothing:
   - an unknown role, or `bots: []`, is a setup error, since either is a mistake and failing closed is better than guessing;
   - a bot ID that no bot has is warned about once. The user sees nothing for it, but records of a removed bot stay reachable by its ID, and one typo doesn't lock every user out.
 - **`ADMIN_SECRET` signs in as an unscoped `owner`.** It is the way in when the app's own sign-in is down or not built yet, and the one that can always erase. An app that doesn't want it leaves it unset; it is not configurable to a lower role.
-- **No role claim in the identity token** (open question 3). The app's server signs the token, so a claim would work, but:
+- **No role claim in the identity token** (settled question 3). The app's server signs the token, so a claim would work, but:
   - the allowlist would no longer be the one place that says who may do what. A role would come from whatever code signs tokens, and with `IDENTITY_SECRET` that is the same code that signs visitors' chat identity tokens;
   - a bug that lets a user influence the claims, or a token minted for one purpose and reused, becomes a privilege escalation, while with the map a token only says who someone is;
   - a role in the token is fixed for its 10 minutes and the session's 15, and only removing the user from `allow` ends it. With the map, any change ends the session at the next request (decision 5);
@@ -146,12 +146,12 @@ readonly allow?: readonly string[] | Readonly<Record<string, ChatHandlerAdminRol
 
 askdare has no user list, invitations, role editing or "team" page inside the console. Each would need accounts and storage that ADR-0016 rejected, and a second place where access is granted, beside the app's own sign-in.
 - **The app manages users** in its own sign-in, and grants console access by editing `allow` and deploying, as in 0.7.
-- **The "super admin" is an unscoped `owner`.** `ADMIN_SECRET` is one. There is no role above it and no askdare-level administrator. An `owner` may be scoped to some bots, and then erases only their conversations (open question 8).
+- **The "super admin" is an unscoped `owner`.** `ADMIN_SECRET` is one. There is no role above it and no askdare-level administrator. An `owner` may be scoped to some bots, and then erases only their conversations (settled question 8).
 - **askdare keeps no sessions on the server,** so there is no list of who is signed in. A session ends when its token expires (15 minutes) or when the configuration changes (decision 5).
 
 ### 7. The public demo (0.8-e1)
 
-The demo console on askdare's site is a `reviewer` on fictional data (open question 4): one `allow` entry, `{ demo: 'reviewer' }`, in a handler of its own with its own bots and a seeded `memoryAdminStore()`, signed in by a site route that signs a short-lived identity token, as `docs/admin.md` shows for any app. A `reviewer` can open every view that only reads, the dashboard, the conversations, the reviews and the bots' configuration, and can't run `doctor` or the playground or delete anything. The demo needs nothing else from the library.
+The demo console on askdare's site is a `reviewer` on fictional data (settled question 4): one `allow` entry, `{ demo: 'reviewer' }`, in a handler of its own with its own bots and a seeded `memoryAdminStore()`, signed in by a site route that signs a short-lived identity token, as `docs/admin.md` shows for any app. A `reviewer` can open every view that only reads, the dashboard, the conversations, the reviews and the bots' configuration, and can't run `doctor` or the playground or delete anything. The demo needs nothing else from the library.
 
 The rule that keeps the demo safe is e1's, not a role's: the demo handler never reaches the site's real conversation or admin store. A role limits what a user can do with a store; it doesn't make a real store's contents fit to publish.
 
@@ -162,33 +162,33 @@ The rule that keeps the demo safe is e1's, not a role's: the demo handler never 
 - **Lists across several bots in one query,** if a multi-bot scope's per-bot lists (decision 3) prove awkward: `bots` in `AdminRange`, a port change every store implements.
 - **A function form of `allow`** (decision 4), if teams ask.
 
-## Open questions
+## Settled with the maintainer (2026-11-29)
 
-For the maintainer to settle. Each is written into the decision as recommended; settling it otherwise changes the decision and, where noted, a task brief.
+The questions left open in the draft, all settled as recommended. The alternative each one weighed is kept here.
 
 1. **Which role sees the bots' configuration?**
-   - **Recommended: `reviewer`.** It spends nothing and holds no secrets (the view is an allowlist, ADR-0032 decision 7, and instructions hold none, T7). Someone reviewing a bad answer needs the instructions to tell a prompt problem from a knowledge problem. It also lets the demo show the Bots view.
+   - **Settled: `reviewer`.** It spends nothing and holds no secrets (the view is an allowlist, ADR-0032 decision 7, and instructions hold none, T7). Someone reviewing a bad answer needs the instructions to tell a prompt problem from a knowledge problem. It also lets the demo show the Bots view.
    - **The alternative, `developer`** (the x1 brief's proposal), keeps the instructions from support staff and agency clients who may not need them.
 2. **What does the 0.7 `allow` array mean?**
-   - **Recommended: `developer`,** which is exactly what everyone could do in 0.7. An upgrade grants nobody the new delete, and the array still needs no change.
+   - **Settled: `developer`,** which is exactly what everyone could do in 0.7. An upgrade grants nobody the new delete, and the array still needs no change.
    - **The alternative, `owner`,** keeps "everyone can do everything", but quietly gives every listed user the power to erase visitors' data in a minor release.
 3. **How are roles assigned?**
-   - **Recommended: the `allow` map only,** no role claim in the identity token (decision 4 gives the reasons).
+   - **Settled: the `allow` map only,** no role claim in the identity token (decision 4 gives the reasons).
    - **The alternatives:** a role claim, which lets the app's own roles flow in without a deploy; or a function form of `allow`, which does the same while keeping the check in askdare. The function form can come later as an additive option.
 4. **The demo: `reviewer` or `viewer`?**
-   - **Recommended: `reviewer`.** It is still read-only and spends nothing, and the demo then shows what the console is for: conversations, reviews with transcripts, the 👎 comments and the bots' configuration. Changes e1's brief from `viewer`.
+   - **Settled: `reviewer`.** It is still read-only and spends nothing, and the demo then shows what the console is for: conversations, reviews with transcripts, the 👎 comments and the bots' configuration. e1's brief changed from `viewer`.
    - **The alternative, `viewer`,** shows only the dashboard's totals, and leaves out the seeded conversations and transcripts the e1 brief plans.
 5. **A scope of several bots: lists per bot, or across them?**
-   - **Recommended: per bot in 0.8.** A list names one bot from the scope; the dashboard's totals still sum the whole scope. It needs no port change.
+   - **Settled: per bot in 0.8.** A list names one bot from the scope; the dashboard's totals still sum the whole scope. It needs no port change.
    - **The alternative:** add `bots` to `AdminRange`, so one list spans the scope. Postgres finds that easy; Upstash needs a merge of per-bot sorted sets with a composite cursor, and every store needs a contract test.
 6. **What does a refused request answer?**
-   - **Recommended: `404 not_found`,** as for an unknown action, bot or conversation. No protocol change, and nothing tells a prober whether an action or bot exists.
+   - **Settled: `404 not_found`,** as for an unknown action, bot or conversation. No protocol change, and nothing tells a prober whether an action or bot exists.
    - **The alternative:** a new `forbidden` error code (403). Clearer while debugging, but `ErrorCode` is part of the public protocol, which gains a code only the console uses.
 7. **How does core know a dashboard action's role?**
-   - **Recommended: `AdminDashboard.roles`,** declared by the add-on, additive, with `owner` for an action it doesn't name.
+   - **Settled: `AdminDashboard.roles`,** declared by the add-on, additive, with `owner` for an action it doesn't name.
    - **The alternatives:** core keeps a table of the add-on's action names, which ties core to the add-on's internals; or handler values become `{ role, handle }`, a breaking change to a public type.
 8. **May an `owner` be scoped?**
-   - **Recommended: yes.** An agency's client can then answer deletion requests for their own bot. The super admin is an unscoped `owner` (decision 6).
+   - **Settled: yes.** An agency's client can then answer deletion requests for their own bot. The super admin is an unscoped `owner` (decision 6).
    - **The alternative:** `owner` always unscoped, so only the app's own team can erase, and a scoped user's deletion request goes through them.
 
 ## Consequences

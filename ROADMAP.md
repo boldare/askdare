@@ -54,9 +54,9 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 - **Model settings:** reasoning effort and verbosity, passed through and checked per model, with no model IDs in the library.
 - **Attachments in your own storage:** a file store port with an S3-compatible add-on, so attachments are sent inline and kept in your own bucket instead of OpenAI Files, closing the last "kept at OpenAI" exception (see Known gaps).
 - **The console for teams** (planned 2026-11-29): roles and a public demo, in this order:
-  - [`0.8-x1`](tasks/0.8-x1-console-roles-adr.md): [ADR-0034](docs/adr/0034-console-roles.md) (Proposed), roles (`viewer`, `reviewer`, `developer`, `owner`) and an optional scope to some bots, assigned in `admin.console.allow`; users and invitations stay in the app (ADR-0016), and `owner` is the super admin;
+  - 0.8-x1, done: [ADR-0034](docs/adr/0034-console-roles.md), accepted 2026-11-29, roles (`viewer`, `reviewer`, `developer`, `owner`) and an optional scope to some bots, assigned in `admin.console.allow`; users and invitations stay in the app (ADR-0016), and `owner` is the super admin;
   - [`0.8-a1`](tasks/0.8-a1-console-roles.md): roles and bot scope built, checked on the server for every console and dashboard action;
-  - [`0.8-a2`](tasks/0.8-a2-console-delete-conversation.md) and [`0.8-e1`](tasks/0.8-e1-console-demo.md), in parallel after a1: an owner deletes a conversation from its review, for deletion requests; a one-click, read-only demo console on the site, a `reviewer` on fictional data that never reaches the site's real conversations (ADR-0034, open question 4);
+  - [`0.8-a2`](tasks/0.8-a2-console-delete-conversation.md) and [`0.8-e1`](tasks/0.8-e1-console-demo.md), in parallel after a1: an owner deletes a conversation from its review, for deletion requests; a one-click, read-only demo console on the site, a `reviewer` on fictional data that never reaches the site's real conversations (ADR-0034, decision 7);
   - [`0.8-s1`](tasks/0.8-s1-site-console-sign-in.md), independent of the others: the site's own console opened with a Google account on `ADMIN_ALLOW`, no passwords and no open sign-up, as ADR-0034 leaves accounts to the app;
   - `npx @boldare/askdare init` can turn the console on, with a generated `ADMIN_SECRET` (a task when the CLI's next change is planned).
 - **Follow-ups from 0.7:**
