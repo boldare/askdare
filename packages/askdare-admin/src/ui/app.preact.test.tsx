@@ -70,4 +70,24 @@ describe('dashboard app', () => {
     expect(root.querySelector('script, b')).toBeNull();
     render(null, root);
   });
+
+  it('opens the console review when it has one, and comes back to the same view', async () => {
+    const reviewed: string[] = [];
+    const withReview: DashboardHost = { ...host, review: (ref) => reviewed.push(ref) };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={withReview} />, root));
+    await flush();
+    await act(() => click(root, '👎 answers'));
+    await flush();
+    await act(() => click(root, 'Review'));
+    expect(reviewed).toEqual(['r1']);
+    // The console unmounts the dashboard for its review, then mounts it again.
+    render(null, root);
+    await act(() => render(<App host={withReview} />, root));
+    await flush();
+    const pressed = root.querySelector('button[aria-pressed="true"]');
+    expect(pressed?.textContent).toBe('👎 answers');
+    render(null, root);
+  });
 });

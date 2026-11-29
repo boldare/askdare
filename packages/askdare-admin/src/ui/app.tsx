@@ -26,6 +26,17 @@ interface Props {
 
 const RANGES = [7, 30, 90] as const;
 
+/**
+ * The admin's choices, in memory while the page lives: the console's own review unmounts the
+ * dashboard, and coming back returns to the same view, range, bot and order.
+ */
+const remembered: { days: number; bot: string; view: View; order: 'tokens' | 'latest' } = {
+  days: 30,
+  bot: '',
+  view: 'overview',
+  order: 'tokens',
+};
+
 /** Loads `action` with `input` whenever `key` changes. */
 function useQuery<T>(host: DashboardHost, action: string, input: unknown, key: string) {
   const [state, setState] = useState<{ data?: T; error?: string }>({});
@@ -47,9 +58,12 @@ function useQuery<T>(host: DashboardHost, action: string, input: unknown, key: s
 const tokenSum = (tokens: WireTokens): number => tokens.input + tokens.output;
 
 export function App({ host }: Props) {
-  const [days, setDays] = useState<number>(30);
-  const [bot, setBot] = useState<string>('');
-  const [view, setView] = useState<View>('overview');
+  const [days, setDays] = useState<number>(remembered.days);
+  const [bot, setBot] = useState<string>(remembered.bot);
+  const [view, setView] = useState<View>(remembered.view);
+  remembered.days = days;
+  remembered.bot = bot;
+  remembered.view = view;
   const [review, setReview] = useState<string | undefined>();
   const filter: Filter = { ...lastDays(days), ...(bot ? { bot } : {}) };
   const overview = useQuery<WireDays>(host, 'days', filter, JSON.stringify(filter));
@@ -333,7 +347,8 @@ interface ListProps {
 }
 
 function Conversations({ host, filter, onReview }: ListProps) {
-  const [order, setOrder] = useState<'tokens' | 'latest'>('tokens');
+  const [order, setOrder] = useState<'tokens' | 'latest'>(remembered.order);
+  remembered.order = order;
   const list = usePaged<WireConversation>(host, 'conversations', { ...filter, order });
   return (
     <section>
@@ -402,12 +417,12 @@ function ReviewButton({
   onReview: (ref: string) => void;
 }) {
   if (item.transcript === false && !host.review) return null;
+  // The console's own review, when it has one: answers rendered as the chat shows them, with
+  // where a handoff or a form happened. This one is the fallback.
   return (
     <button
       type="button"
-      onClick={() =>
-        item.transcript === false && host.review ? host.review(item.ref) : onReview(item.ref)
-      }
+      onClick={() => (host.review ? host.review(item.ref) : onReview(item.ref))}
     >
       Review
     </button>

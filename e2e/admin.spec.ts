@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { ADMIN_SECRET, ADMIN_USER, IDENTITY_SECRET } from './support/admin';
 
@@ -18,11 +19,34 @@ function adminToken(user: string, audience = 'askdare:admin'): string {
 }
 
 async function signInWithSecret(page: Page, secret: string): Promise<void> {
-  await page.getByLabel('ADMIN_SECRET').fill(secret);
+  await page.getByLabel('Admin secret').fill(secret);
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
-const consoleHeader = (page: Page): Locator => page.locator('.ac-header');
+/** The console's views, there only once signed in. */
+const consoleHeader = (page: Page): Locator =>
+  page.getByRole('navigation', { name: 'Console', exact: true });
+const view = (page: Page, name: string): Promise<void> =>
+  consoleHeader(page).getByRole('button', { name, exact: true }).click();
+
+/** axe's findings up to WCAG 2.2 AA (as e2e/a11y.spec.ts), in light and dark. */
+async function axe(page: Page): Promise<string[]> {
+  const found: string[] = [];
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
+      .analyze();
+    found.push(
+      ...violations.map(
+        (violation) =>
+          `${colorScheme} ${violation.id}: ${violation.nodes.map((node) => node.target.join(' ')).join(', ')}`,
+      ),
+    );
+  }
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: null });
+  return found;
+}
 
 test('the console page and its API refuse what has no session', async ({ page, request }) => {
   const response = await page.goto(CONSOLE);
@@ -30,7 +54,7 @@ test('the console page and its API refuse what has no session', async ({ page, r
   expect(headers['cache-control']).toContain('no-store');
   expect(headers['content-security-policy']).toContain("frame-ancestors 'none'");
   expect(headers['x-robots-tag']).toBe('noindex');
-  await expect(page.getByRole('heading', { name: 'askdare console' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'askdare Admin console' })).toBeVisible();
 
   // Every API request needs the admin token: there is no GET that returns data.
   const config = await request.post(`${CONSOLE}/api/config`, {
@@ -64,18 +88,83 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(page.locator('[data-ask-part="form-done"]')).toContainText('Done.');
 
   await page.goto(CONSOLE);
+  // The eye shows what was typed, and hides it again.
+  const secret = page.getByLabel('Admin secret');
+  const reveal = page.getByRole('button', { name: 'Show secret' });
+  await secret.fill('typed');
+  await reveal.click();
+  await expect(secret).toHaveAttribute('type', 'text');
+  await expect(reveal).toHaveAttribute('aria-pressed', 'true');
+  await reveal.click();
+  await expect(secret).toHaveAttribute('type', 'password');
   await signInWithSecret(page, 'not-the-admin-secret-but-just-as-long-1234');
-  await expect(page.locator('.ac-error')).toBeVisible();
+  // Says what to check, and nothing about the secret itself.
+  await expect(page.getByRole('alert')).toHaveText(/That secret didn’t work\. Check ADMIN_SECRET/);
   await expect(consoleHeader(page)).toHaveCount(0);
   // The field is emptied, so the secret doesn't stay on the page.
-  await expect(page.getByLabel('ADMIN_SECRET')).toHaveValue('');
+  await expect(page.getByLabel('Admin secret')).toHaveValue('');
 
   await signInWithSecret(page, ADMIN_SECRET);
   await expect(consoleHeader(page)).toBeVisible();
-  // The resolved configuration of each bot, the handoff and forms included.
+  // The resolved configuration, one bot at a time: the first, then another from the bot list.
   await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Bots' })
+    .getByRole('button', { name: /^sage/ })
+    .click();
+  await expect(page.getByRole('heading', { name: 'sage', exact: true })).toBeVisible();
+  const limits = page
+    .locator('details')
+    .filter({ has: page.locator('summary', { hasText: /^Limits/ }) });
+  await expect(limits.getByText('Max output tokens')).toBeHidden();
+  await limits.locator('summary').click();
+  await expect(limits.getByText('Max output tokens')).toBeVisible();
+  // A form's fields read as a table, one row per field.
+  const forms = page
+    .locator('details')
+    .filter({ has: page.locator('summary', { hasText: /^Forms/ }) });
+  await forms.locator('summary').click();
+  await expect(forms.getByRole('rowheader', { name: 'email' }).first()).toBeVisible();
+  expect(await axe(page)).toEqual([]);
 
-  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  // Doctor shows each bot as it is checked, then a summary.
+  await view(page, 'Doctor');
+  await page.getByRole('button', { name: 'Run doctor' }).click();
+  await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^Checked (\d+) of \1 bots$/)).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: /checks out|need attention/ }),
+  ).toBeVisible();
+  expect(await axe(page)).toEqual([]);
+
+  // The playground renders answers as the chat does: Markdown, never HTML (the mock echoes).
+  await view(page, 'Playground');
+  await page.getByLabel('Message to support').fill('Is **this** bold? <b>raw</b>');
+  await page.getByLabel('Message to support').press('Enter');
+  const answer = page.locator('.ac-msg-assistant').last();
+  await expect(answer.locator('strong')).toHaveText('this');
+  await expect(answer).toContainText('raw');
+  await expect(answer.locator('b')).toHaveCount(0);
+  expect(await axe(page)).toEqual([]);
+
+  // The visitor's conversation above, with where the handoff happened.
+  await view(page, 'Conversations');
+  const rows = page.getByRole('row').filter({ has: page.getByText('sage', { exact: true }) });
+  await expect(rows.first()).toBeVisible();
+  const review = page.getByRole('region', { name: /Conversation with sage/ });
+  for (let index = 0; index < (await rows.count()); index += 1) {
+    await rows
+      .nth(index)
+      .getByRole('button', { name: /Review/ })
+      .click();
+    await expect(review.getByRole('list', { name: 'Transcript' })).toBeVisible();
+    if ((await review.getByText('Is there a free plan?', { exact: true }).count()) > 0) break;
+  }
+  await expect(review.getByText('Is there a free plan?', { exact: true })).toBeVisible();
+  await expect(review.getByText(/^Handoff /)).toBeVisible();
+  expect(await axe(page)).toEqual([]);
+
+  await view(page, 'Dashboard');
   const dashboard = page.locator('.askdare-dashboard');
   await expect(dashboard.getByRole('navigation', { name: 'Dashboard views' })).toBeVisible();
   const tile = (label: string) =>
@@ -84,13 +173,13 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(tile('Turns').locator('strong')).not.toHaveText('0');
 
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByLabel('ADMIN_SECRET')).toBeVisible();
+  await expect(page.getByLabel('Admin secret')).toBeVisible();
 });
 
 test('an identity token signs in a listed user only', async ({ page }) => {
   // Someone the app signed in, but not in `admin.console.allow`.
   await page.goto(`${CONSOLE}#identity=${adminToken('someone-else')}`);
-  await expect(page.locator('.ac-error')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveText(/This sign-in link didn’t work/);
   await expect(consoleHeader(page)).toHaveCount(0);
   // The token leaves the address bar at once.
   expect(new URL(page.url()).hash).toBe('');
