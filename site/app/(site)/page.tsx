@@ -1,9 +1,12 @@
 import { getChatConfig } from '@boldare/askdare/next';
+import Image from 'next/image';
+import type { ReactNode } from 'react';
 import { bots, DEMO_BOTS } from '@/askdare.config';
 import { HeroShape } from './_shape/hero-shape';
 import { ChatScript } from './chat-script';
 import { VERCEL_DEPLOY_URL } from './deploy/clone-url';
 import { EventsDemo } from './events-demo';
+import { LoopVideo } from './loop-video';
 import { ProjectLinks } from './project-links';
 import { ShapeIcon } from './shape-icon';
 import { SiteFooter, SiteHeader, VercelIcon } from './site-chrome';
@@ -85,7 +88,14 @@ const FEATURES = [
 ] as const;
 
 /** What the latest release added. Update it with each minor release. */
-const NEW = [
+const NEW: readonly {
+  readonly title: string;
+  readonly text: string;
+  readonly href: string;
+  readonly more: string;
+  /** A screenshot or video under the text, made by tools/recording. */
+  readonly media?: ReactNode;
+}[] = [
   {
     title: 'Handoff to a person',
     text: 'Visitors ask with "Talk to a person", or the bot decides a person should take over. Each request goes to your webhook or inbox; askdare keeps none of it.',
@@ -100,15 +110,33 @@ const NEW = [
   },
   {
     title: 'An admin console',
-    text: "Each bot's resolved configuration, doctor, a playground and the conversations, served by the chat route behind a secret or your own sign-in.",
+    text: "For you and your team, not your visitors: each bot's resolved configuration, doctor, a playground and the conversations, served by the chat route behind a secret or your own sign-in.",
     href: '/docs/admin',
     more: 'Admin console',
+    media: (
+      <LoopVideo
+        src="/admin-console.mp4"
+        poster="/admin-console.jpg"
+        width={1280}
+        height={800}
+        label="The admin console in 31 seconds: signing in, a bot's configuration, doctor checking every bot, a question in the playground, a conversation with a lead form and a handoff, and the dashboard."
+      />
+    ),
   },
   {
     title: 'A dashboard',
-    text: 'Add @boldare/askdare-admin for cost per bot and model, ratings, unanswered questions, leads, handoffs and the resolution rate.',
+    text: 'Add @boldare/askdare-admin and the console shows you cost per bot and model, ratings, unanswered questions, leads, handoffs and the resolution rate.',
     href: '/docs/admin#4-add-the-dashboard',
     more: 'The dashboard',
+    media: (
+      <Image
+        src="/console/dashboard.png"
+        width={1280}
+        height={800}
+        sizes="(max-width: 900px) 100vw, 560px"
+        alt="The dashboard: cost, new conversations, turns, ratings, unanswered questions, leads, handoffs and the resolution rate, then a table by day."
+      />
+    ),
   },
   {
     title: 'Records in your database',
@@ -268,6 +296,7 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
                 <span className="dot" aria-hidden="true" />
                 <h3>{feature.title}</h3>
                 <p>{feature.text}</p>
+                {feature.media && <div className="feature-media">{feature.media}</div>}
                 <a className="more" href={feature.href}>
                   {feature.more} <span className="arrow">→</span>
                 </a>
