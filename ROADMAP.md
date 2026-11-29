@@ -95,6 +95,11 @@ What 0.6 and 0.7 leave open, found by their tasks and reviews. Each line names w
 - **The REST proxy's CI image is pinned by tag** (`hiett/serverless-redis-http:0.0.10`, in `.github/workflows/ci.yml` and `packages/askdare-upstash/docker-compose.yml`), not by digest, so a re-pushed tag changes what the Upstash tests run against. 0.7.x, a hygiene patch.
 - **Auto-merge is off in the repository.** A note for the maintainer, not a task: pull requests are merged by hand until the maintainer changes the setting.
 
+**Stores that survive a deploy:**
+- `doctor` warns about an in-memory admin store in production, but not about in-memory rate limits or an in-memory turn log, which reset on every deploy and differ per instance. A check for each store `createChatHandler` falls back to in memory. 0.8.
+- Rotating `CHAT_SECRET` changes visitor pseudonyms and invalidates sealed references, so the dashboard counts returning visitors as new and old review links stop opening; records stay. Document how to rotate, and decide whether pseudonyms get a key of their own that outlives a rotation (an ADR if so). 0.8 for the docs, the key split if someone needs it.
+- Exporting or backing up admin records (the dashboard's history) is left to the store's own backups (Postgres, or Upstash's paid plans). Later, on request.
+
 **Smaller items:**
 - A message sent at the moment a compaction is stored gets a "please wait" error (documented in [ADR-0029](docs/adr/0029-compaction-for-item-stores.md)). Later.
 - A note that `POST /handoff` or `POST /forms` appends while a turn on an item store is still running can make that turn's next append conflict, and the visitor sees "conversation busy" (ADR-0030, "As built"). 0.8.
