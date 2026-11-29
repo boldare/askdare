@@ -55,13 +55,13 @@ const chars = (value: unknown, max: number): value is string =>
   [...value].length <= max;
 const label = (value: unknown): value is string => chars(value, MAX_FORM_LABEL);
 
-/** Each item mapped, or undefined when one is invalid, the count is off or a key repeats. */
+/** Each item mapped, or undefined when one is invalid, the count is off or a `key` field repeats. */
 function listOf<T>(
   value: unknown,
   min: number,
   max: number,
   item: (value: unknown) => T | undefined,
-  key?: (item: T) => unknown,
+  key?: keyof T & string,
 ): T[] | undefined {
   if (!Array.isArray(value) || value.length < min || value.length > max) return undefined;
   const items: T[] = [];
@@ -70,7 +70,9 @@ function listOf<T>(
     if (parsed === undefined) return undefined;
     items.push(parsed);
   }
-  return !key || new Set(items.map(key)).size === items.length ? items : undefined;
+  return !key || new Set(items.map((parsed) => parsed[key])).size === items.length
+    ? items
+    : undefined;
 }
 
 /*
@@ -91,7 +93,7 @@ const pattern = (regex: RegExp): Parse =>
 const list =
   (item: Parse, min: number, max = Number.POSITIVE_INFINITY, unique?: string): Parse =>
   (value) =>
-    listOf(value, min, max, item, unique ? (parsed) => (parsed as Fields)[unique] : undefined);
+    listOf(value, min, max, item as (value: unknown) => Fields | undefined, unique);
 
 /**
  * A fresh object with the fields that pass their parsers and no others, or undefined when one
@@ -124,9 +126,9 @@ const feedback = object({
 /** An absolute http(s) URL as the server sends it; stricter than a browser's lenient parsing. */
 const httpUrl = is((value) => {
   if (typeof value !== 'string' || !/^https?:\/\/[^\s/?#]+[^\s]*$/i.test(value)) return false;
+  // It starts with http(s)://, so a URL that parses has that protocol.
   try {
-    const { protocol } = new URL(value);
-    return protocol === 'http:' || protocol === 'https:';
+    return Boolean(new URL(value));
   } catch {
     return false;
   }
@@ -207,7 +209,7 @@ function formFieldOf(value: unknown): ChatFormField | undefined {
         record(option) && chars(option['value'], MAX_FORM_OPTION_VALUE) && label(option['label'])
           ? { value: option['value'], label: option['label'] }
           : undefined,
-      (option) => option.value,
+      'value',
     );
     return options ? { ...field, type, options } : undefined;
   }
@@ -234,7 +236,7 @@ function formOf(value: unknown): ChatForm | undefined {
   const { submit, done } = value;
   if (submit !== undefined && !label(submit)) return undefined;
   if (done !== undefined && !chars(done, MAX_FORM_DONE)) return undefined;
-  const fields = listOf(value['fields'], 1, MAX_FORM_FIELDS, formFieldOf, (field) => field.name);
+  const fields = listOf(value['fields'], 1, MAX_FORM_FIELDS, formFieldOf, 'name');
   return fields
     ? {
         name: value['name'],
@@ -248,7 +250,7 @@ function formOf(value: unknown): ChatForm | undefined {
 
 /** The `forms` of a bot's public configuration, or undefined when they break the protocol. */
 export function parseForms(value: unknown): readonly ChatForm[] | undefined {
-  return listOf(value, 1, MAX_FORMS, formOf, (form) => form.name);
+  return listOf(value, 1, MAX_FORMS, formOf, 'name');
 }
 
 /** The answer of `POST /handoff`, or undefined when it breaks the protocol. */

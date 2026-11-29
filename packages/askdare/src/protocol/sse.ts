@@ -96,8 +96,13 @@ export class SseParser {
         this.#eventType = '';
         this.#dataLines = [];
       } else if (!line.startsWith(':')) {
-        // The field up to the first colon, the value after it without one leading space.
-        const [, field, value = ''] = /^([^:]*):? ?(.*)$/s.exec(line) ?? [];
+        // The field up to the first colon, the value after it without one leading space. The
+        // pattern matches any line, with both groups.
+        const [, field, value] = /^([^:]*):? ?(.*)$/s.exec(line) as unknown as [
+          string,
+          string,
+          string,
+        ];
         if (field === 'event') this.#eventType = value;
         else if (field === 'data') this.#dataLines.push(value);
         else if (field === 'id' && !value.includes('\0')) this.#lastEventId = value;
