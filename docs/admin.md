@@ -8,6 +8,48 @@ askdare can keep a record of how your bots are used and show it to you in a cons
 | The console | A page at `<basePath>/admin`: bots, doctor, playground, conversations | `admin.console`, and `ADMIN_SECRET` or a list of allowed users |
 | The dashboard | Charts and lists inside the console | `@boldare/askdare-admin`, and an admin store |
 
+## Try it locally
+
+Is the chat already running on your machine with `npm run dev`? Then the console takes about two minutes, with the memory admin store, which forgets its records when the server restarts:
+
+1. Make an admin secret and add it to `.env.local`:
+
+   ```bash
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+   ```bash
+   # .env.local
+   ADMIN_SECRET=…
+   ```
+
+2. Turn on the console where you create the chat handler, in `app/api/chat/[...path]/route.ts` if `init` made it:
+
+   ```ts
+   import { memoryAdminStore } from '@boldare/askdare';
+   import { createChatHandler } from '@boldare/askdare/next';
+   import { bots } from '../../../../askdare.config';
+
+   export const maxDuration = 300;
+
+   export const { GET, POST, DELETE } = createChatHandler({
+     bots,
+     admin: { store: memoryAdminStore(), console: {} },
+   });
+   ```
+
+3. Restart `npm run dev`, open http://localhost:3000/api/chat/admin, paste the secret and press **Sign in**. Then try each view:
+   - **Bots:** what each bot runs with, as the server resolved it.
+   - **Doctor:** press **Run doctor** to check every bot with your OpenAI key.
+   - **Playground:** ask a bot something. Its conversation is deleted when you leave the view.
+   - **Conversations:** chat a few times with the button on http://localhost:3000, then come back to read them.
+
+Next, each covered further down:
+- **Keep the records:** a Postgres or Upstash admin store ([step 1](#1-choose-an-admin-store)).
+- **Keep what visitors wrote, for reviews:** `admin.transcripts: true` ([what the admin store keeps](#what-the-admin-store-keeps)).
+- **Sign in with your app's own users:** `console.allow` ([step 3](#3-sign-in)).
+- **Cost, ratings and unanswered questions:** the dashboard ([step 4](#4-add-the-dashboard)).
+
 ## 1. Choose an admin store
 
 askdare writes the records itself, from the same reports your `onUsage`, `onFeedback` and `onTranscript` hooks get, after the response, so they never delay an answer. Your hooks keep working as before. Deleting a conversation deletes its records, and `sweep()` applies the retention ([step 5](#5-sweep-on-a-schedule)).
