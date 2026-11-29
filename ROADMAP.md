@@ -40,6 +40,12 @@ Built on `release/0.7` between 2026-11-26 and 2026-11-27 (tasks x1 to x4, p1 to 
 
 **Decided not to do in 0.7,** and where each piece went (ADR-0030 to ADR-0033, settled with the maintainer on 2026-11-26): live agent chat and stopping the bot after a handoff (0.9); a form that triggers an answer, finer admin metrics and the greeting following a language switch (0.8); lead values in the admin store (0.9, only if ADR-0031 is revisited); provider email adapters, prefilled form fields and bot-defined handoff reasons (Later). Testing the greeting in Firefox, WebKit, a screen reader and with reduced motion, and checking it never covers a focused control, stay in 0.7 (l2 and e1).
 
+## 0.7.x: showing the admin console
+
+The console works only for whoever runs askdare, so a visitor to the site can't see it, and a developer has to read the whole guide before trying it. Two docs tasks, in parallel, after the console redesign (#226) merges:
+- [`0.7-d2`](tasks/0.7-d2-console-screenshots-and-video.md): screenshots of every view and a short video, in `docs/admin.md` and on the site's console and dashboard cards, recorded with `tools/recording/` on the e2e mock;
+- [`0.7-d3`](tasks/0.7-d3-console-quick-start.md): "Try it locally", the console on your own machine in two minutes, linked from getting started and the site.
+
 ## 0.8: quality and reach
 
 - **`askdare eval`:** regression tests for answers and citations, run in CI. 👎 conversations from admin become test cases. OpenAI's own Evals go read-only on 2026-11-30. It starts from spike S8's questions and grading (`spikes/s8-retrieval/`), plus a harder set: 100 or more documents, questions across languages, multi-turn follow-ups and PDFs. S8's set showed parity between `file_search` and our own retrieval, not a margin.
@@ -47,6 +53,11 @@ Built on `release/0.7` between 2026-11-26 and 2026-11-27 (tasks x1 to x4, p1 to 
 - **More tools:** remote MCP tools, an `httpTool` preset, `web_search` as a fallback when `file_search` finds nothing, and approving a tool call in the chat.
 - **Model settings:** reasoning effort and verbosity, passed through and checked per model, with no model IDs in the library.
 - **Attachments in your own storage:** a file store port with an S3-compatible add-on, so attachments are sent inline and kept in your own bucket instead of OpenAI Files, closing the last "kept at OpenAI" exception (see Known gaps).
+- **The console for teams** (planned 2026-11-29): roles and a public demo, in this order:
+  - [`0.8-x1`](tasks/0.8-x1-console-roles-adr.md): ADR-0034, roles (`viewer`, `reviewer`, `developer`, `owner`) and an optional scope to some bots, assigned in `admin.console.allow`; users and invitations stay in the app (ADR-0016), and `owner` is the super admin;
+  - [`0.8-a1`](tasks/0.8-a1-console-roles.md): roles and bot scope built, checked on the server for every console and dashboard action;
+  - [`0.8-a2`](tasks/0.8-a2-console-delete-conversation.md) and [`0.8-e1`](tasks/0.8-e1-console-demo.md), in parallel after a1: an owner deletes a conversation from its review, for deletion requests; a one-click, read-only demo console on the site, a `viewer` on fictional data that never reaches the site's real conversations;
+  - `npx @boldare/askdare init` can turn the console on, with a generated `ADMIN_SECRET` (a task when the CLI's next change is planned).
 - **Follow-ups from 0.7:**
   - **size headroom, a risk:** after 0.7 the React entry has 538 bytes left of its 34 KB and the headless case (`Root` and `useChat`) 86 of its 12 KB (gzipped, on `release/0.7` in CI; 501 and 86 with a local Node's zlib). A 0.8 feature that reaches the chat, such as approving a tool call, makes room first (ADR-0028, decision 3) or comes with an ADR that raises a budget;
   - the console's test questions per bot (ADR-0016), which ADR-0032 left without a configuration surface; they fit `askdare eval`'s test cases;
@@ -89,6 +100,7 @@ What 0.6 and 0.7 leave open, found by their tasks and reviews. Each line names w
 ## Later
 
 Ordered when a release is planned:
+- the console for teams, after 0.8's roles: a record of who opened which transcript; a CSV export of costs and conversations; alerts when a budget runs low or 👎 ratings jump; notes and a status on a conversation ("reviewed", a tag); erasure across all of a signed-in visitor's conversations, which needs an `AdminStore` query by visitor (ADR-0034, when written);
 - other channels (Slack, Teams, WhatsApp) through a chat SDK;
 - voice conversations;
 - native adapters for other model providers (ADR-0026);
@@ -139,6 +151,6 @@ New ADRs written at the same time take numbers reserved in their task files (003
 | Loader | `embed/loader.ts`, which no other task changes | Its own |
 | Core | Work on hot files, in the order a release sets | **Yes** |
 
-Every 0.7 task is merged into `release/0.7`; 0.8's lanes and order come with its tasks, once it is planned.
+Every 0.7 task is merged into `release/0.7`. 0.8's console tasks (x1, a1, a2, e1) are planned above; the rest of 0.8's lanes, order and base branch come with its tasks, once it is planned.
 
 **Branches.** Patches land on `main` with `--no-ff` and ship as they are ready. Every 0.7 task targeted the integration branch `release/0.7` ([RELEASING.md](RELEASING.md)), created from `main` on 2026-11-26 and holding every 0.6.x patch; task y1 merges it into `main`.
