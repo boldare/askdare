@@ -1,18 +1,19 @@
-const integer = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-const money = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 4,
-});
-const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 });
+// In English, as the rest of the dashboard and the console, whatever the browser's language: a
+// Polish browser would otherwise show decimal commas next to English labels. Times stay in the
+// reader's own time zone.
+const LOCALE = 'en';
+const integer = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
+const money = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const percent = new Intl.NumberFormat(LOCALE, { style: 'percent', maximumFractionDigits: 0 });
+const time = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'short' });
 
 export const formatInteger = (value: number): string => integer.format(value);
-/** A cost in the app's own currency, which the dashboard doesn't know. */
+/** A cost in the app's own currency, which the dashboard doesn't know: a number, no symbol. */
 export const formatCost = (value: number | null): string =>
   value === null ? 'no price' : money.format(value);
 export const formatRate = (value: number | null): string =>
   value === null ? '–' : percent.format(value);
-export const formatTime = (at: number): string =>
-  new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+export const formatTime = (at: number): string => time.format(at);
 
 const DAY_MS = 86_400_000;
 export const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10);
