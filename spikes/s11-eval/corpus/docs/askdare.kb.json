@@ -1,0 +1,94 @@
+{
+  "pdf/datasheets/aq-1.pdf": {
+    "title": "AQ-1 Air Quality Monitor datasheet",
+    "url": "https://help.norrfield.example/datasheets/aq-1.pdf"
+  },
+  "pdf/datasheets/aq-2.pdf": {
+    "title": "AQ-2 Air Quality Monitor datasheet",
+    "url": "https://help.norrfield.example/datasheets/aq-2.pdf"
+  },
+  "pdf/datasheets/ds-1.pdf": {
+    "title": "DS-1 Door and Window Sensor datasheet",
+    "url": "https://help.norrfield.example/datasheets/ds-1.pdf"
+  },
+  "pdf/datasheets/ds-2.pdf": {
+    "title": "DS-2 Door and Window Sensor datasheet",
+    "url": "https://help.norrfield.example/datasheets/ds-2.pdf"
+  },
+  "pdf/datasheets/h1.pdf": {
+    "title": "H1 Hub datasheet",
+    "url": "https://help.norrfield.example/datasheets/h1.pdf"
+  },
+  "pdf/datasheets/h2-mini.pdf": {
+    "title": "H2 Mini Hub datasheet",
+    "url": "https://help.norrfield.example/datasheets/h2-mini.pdf"
+  },
+  "pdf/datasheets/h2.pdf": {
+    "title": "H2 Hub datasheet",
+    "url": "https://help.norrfield.example/datasheets/h2.pdf"
+  },
+  "pdf/datasheets/ls-1.pdf": {
+    "title": "LS-1 Leak Sensor datasheet",
+    "url": "https://help.norrfield.example/datasheets/ls-1.pdf"
+  },
+  "pdf/datasheets/ms-1.pdf": {
+    "title": "MS-1 Motion Sensor datasheet",
+    "url": "https://help.norrfield.example/datasheets/ms-1.pdf"
+  },
+  "pdf/datasheets/ms-2.pdf": {
+    "title": "MS-2 Motion Sensor datasheet",
+    "url": "https://help.norrfield.example/datasheets/ms-2.pdf"
+  },
+  "pdf/datasheets/nt-1.pdf": {
+    "title": "NT-1 Thermostat datasheet",
+    "url": "https://help.norrfield.example/datasheets/nt-1.pdf"
+  },
+  "pdf/datasheets/nt-2-pro.pdf": {
+    "title": "NT-2 Pro Thermostat datasheet",
+    "url": "https://help.norrfield.example/datasheets/nt-2-pro.pdf"
+  },
+  "pdf/datasheets/nt-2.pdf": {
+    "title": "NT-2 Thermostat datasheet",
+    "url": "https://help.norrfield.example/datasheets/nt-2.pdf"
+  },
+  "pdf/datasheets/nt-3-pro.pdf": {
+    "title": "NT-3 Pro Thermostat datasheet",
+    "url": "https://help.norrfield.example/datasheets/nt-3-pro.pdf"
+  },
+  "pdf/datasheets/nt-3.pdf": {
+    "title": "NT-3 Thermostat datasheet",
+    "url": "https://help.norrfield.example/datasheets/nt-3.pdf"
+  },
+  "pdf/datasheets/rv-1.pdf": {
+    "title": "RV-1 Radiator Valve datasheet",
+    "url": "https://help.norrfield.example/datasheets/rv-1.pdf"
+  },
+  "pdf/datasheets/rv-2.pdf": {
+    "title": "RV-2 Radiator Valve datasheet",
+    "url": "https://help.norrfield.example/datasheets/rv-2.pdf"
+  },
+  "pdf/datasheets/sa-1.pdf": {
+    "title": "SA-1 Smoke Alarm datasheet",
+    "url": "https://help.norrfield.example/datasheets/sa-1.pdf"
+  },
+  "pdf/datasheets/sp-1.pdf": {
+    "title": "SP-1 Smart Plug datasheet",
+    "url": "https://help.norrfield.example/datasheets/sp-1.pdf"
+  },
+  "pdf/datasheets/sp-2.pdf": {
+    "title": "SP-2 Smart Plug datasheet",
+    "url": "https://help.norrfield.example/datasheets/sp-2.pdf"
+  },
+  "pdf/h2-installation-manual.pdf": {
+    "title": "H2 Hub installation manual",
+    "url": "https://help.norrfield.example/downloads/h2-installation-manual.pdf"
+  },
+  "pdf/price-list-2026-01.pdf": {
+    "title": "Price list, valid 1 January to 30 June 2026",
+    "url": "https://help.norrfield.example/downloads/price-list-2026-01.pdf"
+  },
+  "pdf/price-list-2026-07.pdf": {
+    "title": "Price list, valid from 1 July 2026",
+    "url": "https://help.norrfield.example/downloads/price-list-2026-07.pdf"
+  }
+}
