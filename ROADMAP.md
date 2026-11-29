@@ -92,7 +92,6 @@ What 0.6 and 0.7 leave open, found by their tasks and reviews. Each line names w
 - **No model request without OpenAI** until another provider path exists. 0.9 ([ADR-0026](docs/adr/0026-provider-path.md)).
 
 **Release and CI:**
-- **The REST proxy's CI image is pinned by tag** (`hiett/serverless-redis-http:0.0.10`, in `.github/workflows/ci.yml` and `packages/askdare-upstash/docker-compose.yml`), not by digest, so a re-pushed tag changes what the Upstash tests run against. 0.7.x, a hygiene patch.
 - **Auto-merge is off in the repository.** A note for the maintainer, not a task: pull requests are merged by hand until the maintainer changes the setting.
 
 **Smaller items:**
