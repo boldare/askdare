@@ -126,7 +126,6 @@ export class SessionRefused extends Error {
 export class ChatClient {
   readonly #options: ChatClientOptions;
   readonly #fetch: typeof fetch;
-  readonly #botId: string;
   /** The visitor's language, sent with each message; it changes when the page switches it. */
   #locale: string;
   #session: Session | undefined;
@@ -151,7 +150,6 @@ export class ChatClient {
   constructor(options: ChatClientOptions) {
     this.#options = options;
     this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
-    this.#botId = options.botId;
     this.#locale = options.locale;
   }
 
@@ -175,7 +173,7 @@ export class ChatClient {
     const query = new URLSearchParams({ lang: locale });
     try {
       const response = await this.#fetch(
-        `${this.#options.basePath}/config/${encodeURIComponent(this.#botId)}?${query}`,
+        `${this.#options.basePath}/config/${encodeURIComponent(this.#options.botId)}?${query}`,
       );
       if (!response.ok) return undefined;
       const body = (await response.json()) as {
@@ -248,7 +246,7 @@ export class ChatClient {
    * visits, so signing out or in never hands a conversation to someone else, nor loses it.
    */
   #resumeKey(): string {
-    const base = `askdare:${this.#botId}:resume`;
+    const base = `askdare:${this.#options.botId}:resume`;
     return this.#identityKey ? `${base}:${this.#identityKey}` : base;
   }
 
@@ -327,7 +325,7 @@ export class ChatClient {
   }
 
   #ratingsKey(): string {
-    return `askdare:${this.#botId}:ratings`;
+    return `askdare:${this.#options.botId}:ratings`;
   }
 
   /**
@@ -350,7 +348,7 @@ export class ChatClient {
       );
       return response.ok ? undefined : (await this.#errorFromResponse(response, false)).message;
     } catch (error) {
-      return this.#failure(error, 'upstream_error').message;
+      return this.#failure(error).message;
     }
   }
 
@@ -380,7 +378,7 @@ export class ChatClient {
           : { error: (await this.#errorFromResponse(response, false, read)).message }),
       };
     } catch (error) {
-      return { status: 0, error: this.#failure(error, 'upstream_error').message };
+      return { status: 0, error: this.#failure(error).message };
     }
   }
 
@@ -418,7 +416,7 @@ export class ChatClient {
       }
       return { ok: true, file: { id: uploaded.id, kind: uploaded.kind, name: uploaded.name } };
     } catch (error) {
-      return { ok: false, message: this.#failure(error, 'upstream_error').message };
+      return { ok: false, message: this.#failure(error).message };
     }
   }
 
@@ -445,7 +443,7 @@ export class ChatClient {
             message: this.#error('upstream_error', 'error.transcriptionFailed').message,
           };
     } catch (error) {
-      return { ok: false, message: this.#failure(error, 'upstream_error').message };
+      return { ok: false, message: this.#failure(error).message };
     }
   }
 
@@ -469,7 +467,7 @@ export class ChatClient {
     let answer: string | undefined;
     let seq = 0;
     let ended = false;
-    let lost = this.#connectionError('upstream_error');
+    let lost = this.#failure();
     let path = '/messages';
     let request = (): RequestBody => {
       const resumeToken = this.#options.storage.get(this.#resumeKey());
@@ -670,13 +668,14 @@ export class ChatClient {
     }
   }
 
-  /** What to show for a request that threw: the server's reason for refusing a session, if any. */
-  #failure(error: unknown, code: ErrorCode): ErrorEvent {
-    return error instanceof SessionRefused ? error.event : this.#connectionError(code);
-  }
-
-  #connectionError(code: ErrorCode): ErrorEvent {
-    return this.#error(code, 'error.connection');
+  /**
+   * What to show for a request that threw (or, without `error`, for an answer lost on the way):
+   * the server's reason for refusing a session, if any, else a connection error.
+   */
+  #failure(error?: unknown): ErrorEvent {
+    return error instanceof SessionRefused
+      ? error.event
+      : this.#error('upstream_error', 'error.connection');
   }
 
   /** The error a refused request shows; `read` is its body, when the caller has read it already. */
