@@ -41,6 +41,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0035](0035-eval.md) | `askdare eval`: regression tests for a bot's answers | Accepted (task 0.8-x2, spike s11; `--version` from ADR-0039) |
 | [0036](0036-model-settings.md) | Model settings: reasoning effort and verbosity | Accepted (task 0.8-x3; built by the model settings task) |
 | [0037](0037-file-store.md) | Attachments in your own storage: the `FileStore` port and `@boldare/askdare-s3` | Accepted (task 0.8-x4; built by the file store tasks) |
+| [0038](0038-tools.md) | More tools: remote MCP, `httpTool`, web search, and approving a call | Proposed |
 
 ## Template
 
