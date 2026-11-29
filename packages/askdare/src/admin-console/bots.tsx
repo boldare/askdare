@@ -192,9 +192,11 @@ function Instructions(props: { readonly bot: BotView }) {
   const long = instructions.split('\n').length > 12 || instructions.length > 900;
   const locale = props.bot['instructionsLocale'];
   return (
-    <section class="ac-card" aria-labelledby="ac-instructions">
+    // No aria-labelledby to the headings inside (here and on the article): Firefox crashes on an
+    // element labelled by a heading inside it (seen with axe in CI, Playwright 1.65).
+    <section class="ac-card">
       <div class="ac-card-head">
-        <h3 id="ac-instructions">
+        <h3>
           <TileIcon name="doc" />
           Instructions
         </h3>
@@ -228,9 +230,9 @@ function Bot(props: { readonly bot: BotView }) {
     else general[key] = value;
   }
   return (
-    <article class="ac-bot" aria-labelledby="ac-bot-title">
+    <article class="ac-bot">
       <header class="ac-card ac-bot-head">
-        <h2 id="ac-bot-title">{bot.id}</h2>
+        <h2>{bot.id}</h2>
         <dl class="ac-facts">
           {facts(bot).map(([label, value]) => (
             <div key={label}>

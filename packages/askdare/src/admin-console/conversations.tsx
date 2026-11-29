@@ -97,16 +97,19 @@ function ReviewPane(props: {
   }, [props.reference]);
   const messages = review ? threadOf(review) : [];
   const { summary } = props;
+  const title = summary ? `Conversation with ${summary.bot}` : 'Conversation';
   return (
-    <section class="ac-card ac-review" aria-labelledby="ac-review-title">
+    // Named with aria-label, not aria-labelledby to its heading: Firefox crashes on an element
+    // labelled by a heading inside it (seen with axe in CI, Playwright 1.65).
+    <section class="ac-card ac-review" aria-label={title}>
       <div class="ac-card-head">
         <button type="button" class="ac-btn ac-ghost ac-small" onClick={props.onClose}>
           <Icon name="back" />
           All conversations
         </button>
       </div>
-      <h2 id="ac-review-title" ref={heading} tabIndex={-1}>
-        {summary ? `Conversation with ${summary.bot}` : 'Conversation'}
+      <h2 ref={heading} tabIndex={-1}>
+        {title}
       </h2>
       {summary && (
         <p class="ac-muted">

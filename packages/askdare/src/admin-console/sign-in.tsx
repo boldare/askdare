@@ -56,9 +56,12 @@ export function SignIn(props: {
   }, []);
   return (
     <main class="ac-signin-page">
+      {/*
+        No aria-labelledby: <main> is the landmark already, and a form labelled by the heading
+        inside it crashes Firefox (seen with axe in CI's Firefox, Playwright 1.65).
+      */}
       <form
         class="ac-card ac-signin"
-        aria-labelledby="ac-signin-title"
         onSubmit={(event) => {
           event.preventDefault();
           const input = (event.currentTarget as HTMLFormElement).elements.namedItem(
