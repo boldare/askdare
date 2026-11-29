@@ -9,96 +9,25 @@
 // APP_URL is the freshly deployed starter for the chat shot (default: the askdare demo).
 // Frames land in out/<shot>/ with their timestamps; edit.mjs turns them into the video.
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import {
+  caption,
+  clickOn,
+  HERE,
+  overlay,
+  pause,
+  screencast,
+  smoothScroll,
+  speed,
+  VIEWPORT,
+} from './rec.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const OUT = join(HERE, 'out');
 const SITE = process.env.SITE_URL ?? 'https://askdare.vercel.app';
 const APP = process.env.APP_URL ?? SITE;
 const QUESTION = process.env.QUESTION ?? 'What can you help me with?';
-const VIEWPORT = { width: 1280, height: 800 };
-const overlay = await readFile(join(HERE, 'overlay.js'), 'utf8');
-
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/** Captions of the shot being recorded, with their start times; edit.mjs draws them. */
-let marks = [];
-/** Playback speeds from a moment on (waiting is sped up in the edit). */
-let speeds = [];
-
-/** Records every painted frame of `page` (JPEG, 2x) until the returned stop() is called. */
-async function screencast(page, shot) {
-  const dir = join(OUT, shot);
-  await rm(dir, { recursive: true, force: true });
-  await mkdir(dir, { recursive: true });
-  const cdp = await page.context().newCDPSession(page);
-  const frames = [];
-  const writes = [];
-  marks = [];
-  speeds = [];
-  cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
-    const file = `${String(frames.length).padStart(5, '0')}.jpg`;
-    frames.push({ file, t: metadata.timestamp });
-    writes.push(writeFile(join(dir, file), Buffer.from(data, 'base64')));
-    cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
-  });
-  await cdp.send('Page.startScreencast', {
-    format: 'jpeg',
-    quality: 92,
-    maxWidth: VIEWPORT.width * 2,
-    maxHeight: VIEWPORT.height * 2,
-  });
-  return async () => {
-    const end = Date.now() / 1000;
-    await cdp.send('Page.stopScreencast').catch(() => {});
-    await Promise.all(writes);
-    await writeFile(
-      join(dir, 'frames.json'),
-      JSON.stringify({ frames, end, captions: marks, speeds }, null, 1),
-    );
-    console.log(`${shot}: ${frames.length} frames`);
-  };
-}
-
-/** Glides the drawn pointer to an element's centre, then clicks it there. */
-async function clickOn(page, locator, { ms = 800, click = true } = {}) {
-  await locator.scrollIntoViewIfNeeded();
-  const box = await locator.boundingBox();
-  if (!box) throw new Error(`Not visible: ${locator}`);
-  const x = Math.round(box.x + box.width / 2);
-  const y = Math.round(box.y + box.height / 2);
-  await page.evaluate(([x, y, ms]) => window.__rec.moveTo(x, y, ms), [x, y, ms]);
-  await pause(150);
-  if (click) await page.mouse.click(x, y, { delay: 90 });
-}
-
-/** Starts a caption under the window from now on (null ends it). */
-const caption = (_page, html) => marks.push({ t: Date.now() / 1000, html });
-/** From now on, the edit plays the shot `factor` times faster than its base speed. */
-const speed = (factor) => speeds.push({ t: Date.now() / 1000, factor });
-
-async function smoothScroll(page, y, ms = 900) {
-  await page.evaluate(
-    ([y, ms]) =>
-      new Promise((done) => {
-        const from = scrollY;
-        const start = performance.now();
-        const step = (now) => {
-          const k = Math.min(1, (now - start) / ms);
-          const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-          scrollTo(0, from + (y - from) * e);
-          if (k < 1) requestAnimationFrame(step);
-          else done();
-        };
-        requestAnimationFrame(step);
-      }),
-    [y, ms],
-  );
-}
 
 const SHOTS = {
   /** The home page hero, then the click to /deploy. */

@@ -1,9 +1,10 @@
-// Turns the recorded shots (out/<shot>/) into the deploy video: each shot in a browser window
-// on an askdare backdrop, captions under the window, cross-fades, an end card.
+// Turns the recorded shots (out/<shot>/) into a video: each shot in a browser window on an
+// askdare backdrop, captions under the window, cross-fades, an end card.
 //
-//   pnpm --filter askdare-recording edit
+//   pnpm --filter askdare-recording edit           the deploy video (record.mjs)
+//   pnpm --filter askdare-recording edit:console   the admin console's (console.spec.mjs)
 //
-// Writes site/public/deploy-flow.mp4, its poster and .github/assets/deploy-flow.gif.
+// Writes site/public/<name>.mp4, its poster and .github/assets/<name>.gif.
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -34,7 +35,7 @@ const APP_HOST = new URL(process.env.APP_URL ?? 'https://askdare-chat.vercel.app
  * The cut. `from`/`to` trim the shot (seconds from its start, `to` from its end when negative),
  * `speed` plays it faster (times the factors the recording marked). Shots without frames are skipped, so the cut works before Vercel is in.
  */
-const CUT = [
+const DEPLOY_CUT = [
   { shot: 'home', url: 'askdare.vercel.app', from: 0.4, to: -0.2, speed: 1.1 },
   { shot: 'deploy', url: 'askdare.vercel.app/deploy', from: 0.3, to: 0, speed: 1.15 },
   { shot: 'vercel', url: 'vercel.com/new', from: 0, to: 0, speed: 1.6, minFrames: 30 },
@@ -60,6 +61,17 @@ const CUT = [
     },
   },
   { shot: 'chat', url: APP_HOST, from: 0.3, to: 0, speed: 1.25 },
+];
+
+/** The console video: every shot in the same app, whose address is a placeholder. */
+const CONSOLE_URL = 'your-app.com/api/chat/admin';
+const CONSOLE_CUT = [
+  { shot: 'console-sign-in', url: CONSOLE_URL, from: 0.3, to: 0, speed: 1.2 },
+  { shot: 'console-bots', url: CONSOLE_URL, from: 0, to: 0, speed: 1.1 },
+  { shot: 'console-doctor', url: CONSOLE_URL, from: 0, to: 0, speed: 1.2 },
+  { shot: 'console-playground', url: CONSOLE_URL, from: 0, to: 0, speed: 1.2 },
+  { shot: 'console-review', url: CONSOLE_URL, from: 0, to: 0, speed: 1.1 },
+  { shot: 'console-dashboard', url: CONSOLE_URL, from: 0, to: 0, speed: 1 },
 ];
 const END_CARD = 2.6;
 
@@ -113,14 +125,19 @@ const captionHtml = (
   <div style="padding:11px 24px;border-radius:999px;background:#17121c;color:#fff;font-size:21px;font-weight:600;letter-spacing:-.01em;
     box-shadow:0 10px 24px -10px rgb(23 18 28 / .6)">${html.replaceAll('<b>', '<b style="color:#ffd84d">')}</div></body></html>`;
 
-const endCardHtml = `<!doctype html><html><head>${FONT_FACE}</head><body style="margin:0;width:${W}px;height:${H}px;${BACKDROP}${FONT}
+const endCardHtml = (
+  kicker,
+  title,
+  accent,
+  link,
+) => `<!doctype html><html><head>${FONT_FACE}</head><body style="margin:0;width:${W}px;height:${H}px;${BACKDROP}${FONT}
   display:grid;place-items:center;text-align:center;color:#17121c">
   <div>
-    <div style="font-size:22px;font-weight:600;color:#8a3fa0;letter-spacing:.02em">askdare by Boldare</div>
+    <div style="font-size:22px;font-weight:600;color:#8a3fa0;letter-spacing:.02em">${kicker}</div>
     <div style="margin-top:14px;font-size:64px;font-weight:800;letter-spacing:-.03em;line-height:1.05">
-      Your own AI chatbot<br><span style="background:linear-gradient(90deg,#c2306f,#6d4ce6);-webkit-background-clip:text;color:transparent">online in five minutes</span></div>
+      ${title}<br><span style="background:linear-gradient(90deg,#c2306f,#6d4ce6);-webkit-background-clip:text;color:transparent">${accent}</span></div>
     <div style="margin-top:34px;display:inline-block;padding:14px 28px;border-radius:999px;color:#fff;font-size:24px;font-weight:700;
-      background:linear-gradient(90deg,#c2306f,#6d4ce6);box-shadow:0 16px 30px -14px rgb(109 76 230 / .7)">askdare.vercel.app/deploy</div>
+      background:linear-gradient(90deg,#c2306f,#6d4ce6);box-shadow:0 16px 30px -14px rgb(109 76 230 / .7)">${link}</div>
   </div></body></html>`;
 
 async function renderPngs(jobs) {
@@ -234,6 +251,39 @@ async function buildShot(cut, i) {
   return { clip, length };
 }
 
+const VIDEOS = {
+  deploy: {
+    cut: DEPLOY_CUT,
+    endCard: endCardHtml(
+      'askdare by Boldare',
+      'Your own AI chatbot',
+      'online in five minutes',
+      'askdare.vercel.app/deploy',
+    ),
+    name: 'deploy-flow',
+    // The poster is the end card.
+    posterFromEnd: 1,
+    gif: { fps: 10, width: 800 },
+  },
+  console: {
+    cut: CONSOLE_CUT,
+    endCard: endCardHtml(
+      'askdare by Boldare',
+      'The admin console',
+      'for your site’s owner',
+      'askdare.vercel.app/docs/admin',
+    ),
+    name: 'admin-console',
+    // The poster is the dashboard, just before the end card.
+    posterFromEnd: END_CARD + 1,
+    // Calm pages: fewer frames keep the README's GIF small.
+    gif: { fps: 6, width: 720 },
+  },
+};
+const VIDEO = VIDEOS[process.argv[2] ?? 'deploy'];
+if (!VIDEO) throw new Error(`No video "${process.argv[2]}": ${Object.keys(VIDEOS).join(', ')}`);
+const CUT = VIDEO.cut;
+
 await rm(WORK, { recursive: true, force: true });
 await mkdir(WORK, { recursive: true });
 
@@ -294,7 +344,7 @@ for (const [i, cut] of CUT.entries()) {
 }
 
 const endPng = join(WORK, 'end.png');
-await renderPngs([{ html: endCardHtml, file: endPng }]);
+await renderPngs([{ html: VIDEO.endCard, file: endPng }]);
 const endClip = join(WORK, '9-end.mp4');
 await ff([
   '-loop',
@@ -345,8 +395,8 @@ await ff([
 ]);
 
 // The site's video: small H.264 that starts at once (faststart), plus a poster from the end card.
-const mp4 = join(ROOT, 'site/public/deploy-flow.mp4');
-const poster = join(ROOT, 'site/public/deploy-flow.jpg');
+const mp4 = join(ROOT, `site/public/${VIDEO.name}.mp4`);
+const poster = join(ROOT, `site/public/${VIDEO.name}.jpg`);
 await ff([
   '-i',
   master,
@@ -365,11 +415,21 @@ await ff([
   '-an',
   mp4,
 ]);
-await ff(['-sseof', '-1', '-i', master, '-frames:v', '1', '-q:v', '4', poster]);
+await ff([
+  '-sseof',
+  String(-VIDEO.posterFromEnd),
+  '-i',
+  master,
+  '-frames:v',
+  '1',
+  '-q:v',
+  '4',
+  poster,
+]);
 
 // The README's GIF: smaller and slower, one palette for the whole clip.
-const gif = join(ROOT, '.github/assets/deploy-flow.gif');
-const gifFilter = `fps=${process.env.GIF_FPS ?? 10},scale=${process.env.GIF_WIDTH ?? 800}:-1:flags=lanczos`;
+const gif = join(ROOT, `.github/assets/${VIDEO.name}.gif`);
+const gifFilter = `fps=${process.env.GIF_FPS ?? VIDEO.gif.fps},scale=${process.env.GIF_WIDTH ?? VIDEO.gif.width}:-1:flags=lanczos`;
 const palette = join(WORK, 'palette.png');
 await ff(['-i', master, '-vf', `${gifFilter},palettegen=max_colors=128:stats_mode=diff`, palette]);
 await ff([
