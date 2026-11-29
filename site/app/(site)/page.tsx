@@ -81,7 +81,7 @@ const FEATURES = [
   },
   {
     title: 'No database required',
-    text: 'Conversations live in OpenAI by default. Deploy to Vercel or Heroku with two environment variables.',
+    text: 'Conversations live in OpenAI by default. Deploy to Vercel or Heroku with two environment variables. Add Postgres or Upstash only when you want your own data or the dashboard.',
     href: '/docs/deployment',
     more: 'Deployment',
   },
