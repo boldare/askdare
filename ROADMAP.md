@@ -22,27 +22,15 @@ askdare is the website chatbot a team owns in code: self-hosted in their Next.js
 - **0.5.0, compliance-ready:** the AI notice everywhere with the `Disclosure` primitive, WCAG 2.2 AA with a conformance statement, opt-in moderation and guardrails (ADR-0019, ADR-0022), an optional Turnstile human check and `limits.requireSharedStore` (ADR-0023), built-in Czech, German, Spanish, French and Italian, a compliance guide, and the public API clean-up: `BotHandle`, exported `ERROR_CODES`, Node.js 26 (ADR-0020, ADR-0021). Also the 0.4.x hygiene: error logs without visitor text, faster streaming Markdown, `doctor` warning about model shutdown dates, and a clear error for context overflow.
 
 - **0.6.0, own your data:** a `ConversationStore` port with OpenAI Conversations as the default, `memoryConversations()` and the Postgres add-on `@boldare/askdare-postgres`, so turns replay with `store: false` and zero-data-retention setups work (ADR-0024); a retrieval port with pgvector behind the `search_knowledge` tool and `askdare kb sync` to either index (ADR-0025); both split out of `ModelGateway` (ADR-0026); history paged beyond 100 items; resuming an answer after a dropped connection, with the Upstash turn log (ADR-0027); opt-in compaction for your own store (ADR-0029); the `onTranscript` hook (ADR-0016).
+- **0.7.0, support-grade** (2026-11-29, with `@boldare/askdare-admin` 0.1.0, `@boldare/askdare-postgres` 0.2.0, `@boldare/askdare-upstash` 0.3.0 and `@boldare/askdare-otel` 0.1.5): handoff to a person with `onHandoff`, `webhookHandoff` and `emailHandoff` (ADR-0030); forms and leads with `defineForm` and `onLead` (ADR-0031); the admin console, the `AdminStore` port with memory, Postgres and Upstash stores, `sweep()` and the dashboard add-on (ADR-0032), redesigned in askdare's look before the release; a greeting next to the launcher and an unread badge, in a smaller loader that works under Trusted Types (ADR-0033). Checked live before it shipped: the Upstash stores against Upstash, `handoff` and `show_form` against the OpenAI API, the console end to end, and the greeting with VoiceOver on macOS (not NVDA or iOS). Left for later, with a release each: live chat and stopping the bot after a handoff (0.9); a form that triggers an answer, finer admin metrics and the greeting following a language switch (0.8); lead values in the admin store (0.9, only if ADR-0031 is revisited); email adapters, prefilled fields and bot-defined handoff reasons (Later).
 
 ## 0.6.x: patches
 
-What the 0.6 review left open and fit in a patch, from "Known gaps" below, done in parallel before the 0.7 tasks and merged into `main`: h1, resume after sign-in (#192); h2, no rating for a replaced answer (#196); h3, `doctor`'s store timeout (#193); h4, an index for the Postgres compaction lookup (#190); h5, regional endpoints documented (#194); h6, the chat-client half of h1: the live stream no longer hands back an anonymous resume token after sign-in (#201). They ship as 0.6.1 (the "Version packages" pull request #191 on `main`) or, if that hasn't merged by then, inside 0.7.0; `release/0.7` holds them either way, and [`0.7-y1`](tasks/0.7-y1-release.md) says how their changesets combine with 0.7's. One piece stays open in "Known gaps": a contract run against the EU endpoint, which needs a key from an EU-residency project.
-
-## Ready to release: 0.7.0, support-grade
-
-Built on `release/0.7` between 2026-11-26 and 2026-11-27 (tasks x1 to x4, p1 to p3, a1 to a3, b1, l1, l2, c1 to c5, d1, e1 and z1), with ADR-0030 to ADR-0033 accepted as built; [`0.7-y1`](tasks/0.7-y1-release.md) releases it. The features buyers compare against Intercom Fin and Chatbase:
-- **Handoff to a human** (ADR-0030): a `handoff` tool and a "Talk to a person" button, a "connecting you" state in the chat, and an `onHandoff` hook with `webhookHandoff` and `emailHandoff`. One-way: a person answers by email.
-- **Forms in the chat** (ADR-0031): `defineForm` and leads into `onLead`, with fields defined and validated on the server and drawn by the widget without the site's code. A handoff with nobody available falls back to its form.
-- **Admin** (ADR-0016, extended by ADR-0032): the console at `<basePath>/admin` (configuration, `doctor`, the playground, conversation reviews), an `AdminStore` port with memory, Postgres and Upstash stores, and the dashboard add-on `@boldare/askdare-admin`: cost per bot, day and model, ratings, unanswered questions, leads, handoffs and resolution rate. Deleting a conversation, by the visitor or `sweep()`, deletes its admin records too.
-- **A greeting next to the launcher and an unread badge** (ADR-0033), in a loader made smaller first: 5,284 of its new 5,632-byte budget, with the launcher now shown on pages that enforce Trusted Types.
-- **The 0.6.x patches** shipped first, in 0.6.1 (2026-11-27), so 0.7.0 doesn't list them again.
-
-**Checked live before the release (y1, 2026-11-28):** the Upstash admin store and turn log against a real Upstash database (all 61 tests; a test's expiry bound now allows for the clock skew between the machine and Upstash); `handoff` and `show_form` against the live OpenAI API (`gpt-6.1-terra`); the admin console, its doctor, playground, reviews and dashboard, and the cron route calling `sweep()`, on the site run locally; the launcher greeting and the unread badge with VoiceOver in Safari on macOS (never takes focus, read just before the launcher, Esc dismisses it, "new messages" on the launcher). NVDA and VoiceOver on iOS were not checked.
-
-**Decided not to do in 0.7,** and where each piece went (ADR-0030 to ADR-0033, settled with the maintainer on 2026-11-26): live agent chat and stopping the bot after a handoff (0.9); a form that triggers an answer, finer admin metrics and the greeting following a language switch (0.8); lead values in the admin store (0.9, only if ADR-0031 is revisited); provider email adapters, prefilled form fields and bot-defined handoff reasons (Later). Testing the greeting in Firefox, WebKit, a screen reader and with reduced motion, and checking it never covers a focused control, stay in 0.7 (l2 and e1).
+What the 0.6 review left open and fit in a patch, from "Known gaps" below, done in parallel before the 0.7 tasks and merged into `main`: h1, resume after sign-in (#192); h2, no rating for a replaced answer (#196); h3, `doctor`'s store timeout (#193); h4, an index for the Postgres compaction lookup (#190); h5, regional endpoints documented (#194); h6, the chat-client half of h1: the live stream no longer hands back an anonymous resume token after sign-in (#201). They shipped as 0.6.1 on 2026-11-27. One piece stays open in "Known gaps": a contract run against the EU endpoint, which needs a key from an EU-residency project.
 
 ## 0.7.x: showing the admin console
 
-The console works only for whoever runs askdare, so a visitor to the site can't see it, and a developer has to read the whole guide before trying it. Two docs tasks, in parallel, after the console redesign (#226) merges:
+The console works only for whoever runs askdare, so a visitor to the site can't see it, and a developer has to read the whole guide before trying it. Two docs tasks, in parallel, now that the console redesign (#226) shipped in 0.7.0:
 - `0.7-d2`, done: screenshots of every view in `docs/admin.md`, a 31-second video on the site's console card and in the README, and the dashboard on its card, recorded with `tools/recording/` (`record:console`, then `edit:console`) on the e2e mock;
 - [`0.7-d3`](tasks/0.7-d3-console-quick-start.md): "Try it locally", the console on your own machine in two minutes, linked from getting started and the site.
 
@@ -58,6 +46,22 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
   - [`0.8-a1`](tasks/0.8-a1-console-roles.md): roles and bot scope built, checked on the server for every console and dashboard action;
   - [`0.8-a2`](tasks/0.8-a2-console-delete-conversation.md) and [`0.8-e1`](tasks/0.8-e1-console-demo.md), in parallel after a1: an owner deletes a conversation from its review, for deletion requests; a one-click, read-only demo console on the site, a `viewer` on fictional data that never reaches the site's real conversations;
   - `npx @boldare/askdare init` can turn the console on, with a generated `ADMIN_SECRET` (a task when the CLI's next change is planned).
+- **Order** (planned 2026-11-29). Decisions first, all at once; each implementation task is written when its ADR is accepted, so it builds what was decided:
+
+  ```
+  Ready now:  x1 · x2 · x3 · x4 · x5 · x6 · s11 · b1
+  x1 ───────────→ a1 → a2 · e1            console roles (ADR-0034)
+  x2 + s11 ─────→ eval tasks              askdare eval (ADR-0035)
+  x3 ───────────→ model settings task     reasoning effort, verbosity (ADR-0036)
+  x4 ───────────→ file store port → S3 add-on   attachments in your bucket (ADR-0037)
+  x5 + b1 ──────→ one task per tool kind  MCP, httpTool, web search, approval (ADR-0038)
+  x6 ───────────→ prompt versions task    (ADR-0039)
+  everything ───→ z1 → y1
+  ```
+
+  - **Decisions:** [`x1`](tasks/0.8-x1-console-roles-adr.md) roles, [`x2`](tasks/0.8-x2-eval-adr.md) eval with spike [`s11`](tasks/0.8-s11-eval-spike.md), [`x3`](tasks/0.8-x3-model-settings-adr.md) model settings, [`x4`](tasks/0.8-x4-file-store-adr.md) file store, [`x5`](tasks/0.8-x5-tools-adr.md) tools, [`x6`](tasks/0.8-x6-prompt-versions-adr.md) prompt versions. ADR numbers 0034 to 0039 are reserved in that order.
+  - **Room first:** [`b1`](tasks/0.8-b1-make-room.md) frees space in the React entry and the headless case before approving a tool call adds to the chat.
+  - **Hot files in 0.8:** `bot/define-bot.ts` takes model settings, prompt versions and the tool presets one after another, in that order; the protocol, `chat/*` and `react/headless.ts` change only for approving a tool call. Ports and add-ons (eval's runner, the file store and its S3 add-on, the console's roles) run beside them.
 - **Follow-ups from 0.7:**
   - **size headroom, a risk:** after 0.7 the React entry has 538 bytes left of its 34 KB and the headless case (`Root` and `useChat`) 86 of its 12 KB (gzipped, on `release/0.7` in CI; 501 and 86 with a local Node's zlib). A 0.8 feature that reaches the chat, such as approving a tool call, makes room first (ADR-0028, decision 3) or comes with an ADR that raises a budget;
   - the console's test questions per bot (ADR-0016), which ADR-0032 left without a configuration surface; they fit `askdare eval`'s test cases;
@@ -96,6 +100,9 @@ What 0.6 and 0.7 leave open, found by their tasks and reviews. Each line names w
 - A note that `POST /handoff` or `POST /forms` appends while a turn on an item store is still running can make that turn's next append conflict, and the visitor sees "conversation busy" (ADR-0030, "As built"). 0.8.
 - No browser event when a handoff is requested or a form is sent: the headless budget had no room for the 78 bytes. Later, if analytics asks for them.
 - The console's playground doesn't show a turn's usage, which reaches `onUsage` only after the stream closes. Later.
+- The console's playground never offers the `handoff` and `show_form` tools: its turns don't pass them to the model, so a bot's handoff and forms can't be tried there. 0.7.x.
+- The dashboard (`@boldare/askdare-admin`) formats numbers in the browser's locale inside an English UI, so a Polish browser shows decimal commas. 0.7.x.
+- The launcher greeting and the unread badge were checked with VoiceOver on macOS only, not NVDA or VoiceOver on iOS. 0.7.x, before the next greeting change.
 
 ## Later
 
@@ -151,6 +158,6 @@ New ADRs written at the same time take numbers reserved in their task files (003
 | Loader | `embed/loader.ts`, which no other task changes | Its own |
 | Core | Work on hot files, in the order a release sets | **Yes** |
 
-Every 0.7 task is merged into `release/0.7`. 0.8's console tasks (x1, a1, a2, e1) are planned above; the rest of 0.8's lanes, order and base branch come with its tasks, once it is planned.
+0.7 was merged through `release/0.7`, and that branch is done. 0.8's decisions, spike and docs land on `main`; its code lands on an integration branch `release/0.8`, created from `main` when the first code task starts (creating it needs the maintainer's yes), and its y1 merges it into `main`. 0.7.x patches keep landing on `main` meanwhile, and `release/0.8` merges `main` in after each.
 
 **Branches.** Patches land on `main` with `--no-ff` and ship as they are ready. Every 0.7 task targeted the integration branch `release/0.7` ([RELEASING.md](RELEASING.md)), created from `main` on 2026-11-26 and holding every 0.6.x patch; task y1 merges it into `main`.
