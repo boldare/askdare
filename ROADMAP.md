@@ -40,7 +40,8 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 - **Prompt versions and A/B tests** in `defineBot`.
 - **More tools:** remote MCP tools, an `httpTool` preset, `web_search` as a fallback when `file_search` finds nothing, and approving a tool call in the chat.
 - **Model settings** ([ADR-0036](docs/adr/0036-model-settings.md), accepted 2026-11-30): reasoning effort and verbosity, passed through and checked per model, with no model IDs in the library.
-- **Attachments in your own storage:** a file store port with an S3-compatible add-on, so attachments are sent inline and kept in your own bucket instead of OpenAI Files, closing the last "kept at OpenAI" exception (see Known gaps).
+- **Attachments in your own storage:** a file store port with an S3-compatible add-on, so attachments are sent inline and kept in your own bucket instead of OpenAI Files, closing the last "kept at OpenAI" exception (see Known gaps). [ADR-0037](docs/adr/0037-file-store.md), proposed 2026-11-29: bytes sent inline, not as signed URLs, and only with an item store.
+- **Model settings:** reasoning effort and verbosity, passed through and checked per model, with no model IDs in the library.
 - **The console for teams** (planned 2026-11-29): roles and a public demo, in this order:
   - 0.8-x1, done: [ADR-0034](docs/adr/0034-console-roles.md), accepted 2026-11-29, roles (`viewer`, `reviewer`, `developer`, `owner`) and an optional scope to some bots, assigned in `admin.console.allow`; users and invitations stay in the app (ADR-0016), and `owner` is the super admin;
   - [`0.8-a1`](tasks/0.8-a1-console-roles.md): roles and bot scope built, checked on the server for every console and dashboard action;
