@@ -6,10 +6,18 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const LOADER_BUDGET_BYTES = 5 * 1024;
+/** The host-page loader, gzipped, measured with the look placeholder (5.5 KB, ADR-0033). */
+const LOADER_BUDGET_BYTES = 5632;
 /** The iframe app, gzipped: Preact, the markdown lexer and our code (ADR-0001; was 174 KB on React). */
 const WIDGET_BUDGET_BYTES = 50 * 1024;
 const CSS_BUDGET_BYTES = 8 * 1024;
+/**
+ * The admin console as its page loads it: its script, the shared chunk and styles, gzipped
+ * together (ADR-0032, decision 7).
+ */
+const CONSOLE_BUDGET_BYTES = 30 * 1024;
+/** The console's Markdown renderer (marked's Lexer and src/react/markdown.tsx), loaded on first use. */
+const CONSOLE_MARKDOWN_BUDGET_BYTES = 14 * 1024;
 /** Fonts a preset downloads (Latin and Latin Extended), at most (ADR-0008). */
 const FONT_BUDGET_BYTES = 82 * 1024;
 
@@ -33,13 +41,18 @@ const PRESET_FONTS = {
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 const hash = (content) => createHash('sha256').update(content).digest('hex').slice(0, 12);
 
-const [loaderJs, widgetJs, widgetCss, skinCss] = await Promise.all([
-  read('.assets/loader/loader.js'),
-  read('.assets/widget/widget.js'),
-  read('.assets/widget/widget.css'),
-  // The default look without the iframe's document rules, for a chat inside a page (ADR-0011).
-  read('.assets/skin/skin.css'),
-]);
+const [loaderJs, widgetJs, widgetCss, skinCss, consoleJs, consoleCss, sharedJs, markdownJs] =
+  await Promise.all([
+    read('.assets/loader/loader.js'),
+    read('.assets/widget/widget.js'),
+    read('.assets/widget/widget.css'),
+    // The default look without the iframe's document rules, for a chat inside a page (ADR-0011).
+    read('.assets/skin/skin.css'),
+    read('.assets/admin/console.js'),
+    read('.assets/admin/console.css'),
+    read('.assets/admin/shared.js'),
+    read('.assets/admin/markdown.js'),
+  ]);
 
 const require = createRequire(import.meta.url);
 const fontFaces = [];
@@ -70,6 +83,37 @@ for (const [preset, families] of Object.entries(PRESET_FONTS)) {
   }
 }
 const fontsCss = fontFaces.join('\n');
+// The console's brand font, the site's Plus Jakarta Sans: the files the chat route already serves
+// at <basePath>/assets/, which the console's stylesheet at <basePath>/admin/ reaches as ../assets/.
+const consoleFonts = fontFaces
+  .filter((face) => face.includes("'Plus Jakarta Sans Variable'"))
+  .map((face) => face.replace(/url\(\.\//g, 'url(../assets/').replace(/\s+/g, ' '));
+if (consoleFonts.length === 0) {
+  console.error('The console needs Plus Jakarta Sans among the self-hosted fonts.');
+  process.exit(1);
+}
+const adminCss = consoleFonts.join('') + consoleCss;
+
+/**
+ * The console's chunks get content-hashed names, and each file's imports are pointed at them:
+ * `shared` (Preact) imports nothing, `markdown` imports `shared`, the console imports both.
+ */
+const pointAt = (code, from, to) => {
+  const pattern = new RegExp(`(["'\`])\\./${from.replace('.', '\\.')}\\1`, 'g');
+  if (!pattern.test(code)) {
+    console.error(`The console's build no longer imports ./${from} where expected.`);
+    process.exit(1);
+  }
+  return code.replace(pattern, `$1./${to}$1`);
+};
+if (/["'`]\.\/[a-z]+\.js["'`]/.test(sharedJs)) {
+  console.error("The console's shared chunk must import nothing.");
+  process.exit(1);
+}
+const sharedFile = `shared.${hash(sharedJs)}.js`;
+const adminMarkdownJs = pointAt(markdownJs, 'shared.js', sharedFile);
+const markdownFile = `markdown.${hash(adminMarkdownJs)}.js`;
+const adminJs = pointAt(pointAt(consoleJs, 'shared.js', sharedFile), 'markdown.js', markdownFile);
 
 // The server swaps this token for each bot's launcher look; it must survive minification once.
 if ((loaderJs.match(/(['"`])__ASKDARE_LAUNCHERS__\1/g) ?? []).length !== 1) {
@@ -80,12 +124,17 @@ if ((loaderJs.match(/(['"`])__ASKDARE_LAUNCHERS__\1/g) ?? []).length !== 1) {
 const loaderGzip = gzipSync(loaderJs).length;
 const widgetGzip = gzipSync(widgetJs).length;
 const cssGzip = gzipSync(widgetCss).length;
+const consoleGzip =
+  gzipSync(adminJs).length + gzipSync(sharedJs).length + gzipSync(adminCss).length;
+const markdownGzip = gzipSync(adminMarkdownJs).length;
 // What a visitor downloads: the loader on every page, the chat app when they open it.
 for (const [what, size, budget] of [
   ['Loader', loaderGzip, LOADER_BUDGET_BYTES],
   ['Chat app', widgetGzip, WIDGET_BUDGET_BYTES],
   ['Chat styles', cssGzip, CSS_BUDGET_BYTES],
   ['Skin styles', gzipSync(skinCss).length, CSS_BUDGET_BYTES],
+  ['Admin console', consoleGzip, CONSOLE_BUDGET_BYTES],
+  ['Admin console Markdown', markdownGzip, CONSOLE_MARKDOWN_BUDGET_BYTES],
 ]) {
   if (size > budget) {
     console.error(`${what} is ${size} B gzipped; the budget is ${budget} B.`);
@@ -116,6 +165,23 @@ export const SKIN_CSS_FILE: string = ${JSON.stringify(`skin.${hash(skinCss)}.css
 await mkdir(new URL('../src/generated/', import.meta.url), { recursive: true });
 await writeFile(new URL('../src/generated/assets.ts', import.meta.url), source);
 await writeFile(new URL('../src/generated/asset-names.ts', import.meta.url), names);
+// Its own module, imported dynamically only when `admin.console` is on.
+await writeFile(
+  new URL('../src/generated/admin-console.ts', import.meta.url),
+  `// Generated by scripts/inline-assets.mjs. Do not edit.
+export const ADMIN_JS: string = ${JSON.stringify(adminJs)};
+export const ADMIN_CSS: string = ${JSON.stringify(adminCss)};
+export const ADMIN_JS_FILE: string = ${JSON.stringify(`console.${hash(adminJs)}.js`)};
+export const ADMIN_CSS_FILE: string = ${JSON.stringify(`console.${hash(adminCss)}.css`)};
+/** The script's chunks by published name: the shared one it imports, and the Markdown one. */
+export const ADMIN_CHUNKS: Readonly<Record<string, string>> = ${JSON.stringify({
+    [sharedFile]: sharedJs,
+    [markdownFile]: adminMarkdownJs,
+  })};
+/** What the page preloads beside the script: the chunk it imports at once. */
+export const ADMIN_PRELOAD_FILE: string = ${JSON.stringify(sharedFile)};
+`,
+);
 console.log(
-  `inline-assets: loader ${loaderGzip} B gz, widget ${widgetGzip} B gz, css ${cssGzip} B gz, fonts ${Object.keys(fontFiles).length} files`,
+  `inline-assets: loader ${loaderGzip} B gz, widget ${widgetGzip} B gz, css ${cssGzip} B gz, console ${consoleGzip} B gz (+${markdownGzip} B gz Markdown), fonts ${Object.keys(fontFiles).length} files`,
 );

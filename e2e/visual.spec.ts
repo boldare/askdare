@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { ADMIN_SECRET } from './support/admin';
 
 // Every preset in both schemes and every state the gallery renders (ADR-0008).
 const APP = 'http://localhost:3100/api/chat/embed/support';
@@ -14,6 +15,9 @@ const STATES = [
   'feedback',
   'replies',
   'replies-composer',
+  'handoff',
+  'form',
+  'form-errors',
 ];
 
 async function render(page: Page, query: Record<string, string>): Promise<void> {
@@ -78,4 +82,53 @@ test('a tool card inside a page', async ({ page }) => {
   await expect(reply).toHaveScreenshot('inline-tool-card.png', {
     mask: [reply.locator('[data-card-time]'), reply.locator('[data-ask-part="bubble"]')],
   });
+});
+
+// The owners' console (ADR-0032) as it opens, before sign-in: the page the site's ADMIN_SECRET
+// turns on, in light and dark.
+test('the admin console sign-in', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 640 });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto('http://localhost:3100/api/chat/admin');
+    await expect(page.getByLabel('Admin secret')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page).toHaveScreenshot(
+      colorScheme === 'light' ? 'admin-console-sign-in.png' : 'admin-console-sign-in-dark.png',
+    );
+  }
+});
+
+// Signed in: the bots' configuration (the same on every run) on a laptop and a phone, and a doctor
+// run against the mock. Conversations and the dashboard show dates and live counts, which
+// e2e/admin.spec.ts checks instead. One sign-in, under the console's limit of 5 a minute.
+test('the admin console views', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('http://localhost:3100/api/chat/admin');
+  await page.getByLabel('Admin secret').fill(ADMIN_SECRET);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page).toHaveScreenshot('admin-console-bots.png');
+
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(page).toHaveScreenshot('admin-console-bots-phone.png');
+
+  // The handoff and the forms, opened: settings, then a form's fields as a table.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const section = (name: string) =>
+    page.locator('details').filter({ has: page.locator('summary', { hasText: name }) });
+  for (const name of ['Handoff', 'Forms']) {
+    await section(name).locator('summary').click();
+    await expect(section(name)).toHaveScreenshot(`admin-console-bots-${name.toLowerCase()}.png`);
+  }
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page
+    .getByRole('navigation', { name: 'Console', exact: true })
+    .getByRole('button', { name: 'Doctor', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Run doctor' }).click();
+  await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible({ timeout: 60_000 });
+  await expect(page).toHaveScreenshot('admin-console-doctor.png');
 });
