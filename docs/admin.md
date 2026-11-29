@@ -42,6 +42,48 @@ It follows the system's light or dark mode, and works on a phone.
 
 All the screenshots are of the [askdare website](https://askdare.vercel.app)'s demo bots, for Brightloop, a fictional company, with made-up conversations.
 
+## Try it locally
+
+Is the chat already running on your machine with `npm run dev`? Then the console takes about two minutes, with the memory admin store, which forgets its records when the server restarts:
+
+1. Make an admin secret and add it to `.env.local`:
+
+   ```bash
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+   ```bash
+   # .env.local
+   ADMIN_SECRET=…
+   ```
+
+2. Turn on the console where you create the chat handler, in `app/api/chat/[...path]/route.ts` if `init` made it:
+
+   ```ts
+   import { memoryAdminStore } from '@boldare/askdare';
+   import { createChatHandler } from '@boldare/askdare/next';
+   import { bots } from '../../../../askdare.config';
+
+   export const maxDuration = 300;
+
+   export const { GET, POST, DELETE } = createChatHandler({
+     bots,
+     admin: { store: memoryAdminStore(), console: {} },
+   });
+   ```
+
+3. Restart `npm run dev`, open http://localhost:3000/api/chat/admin, paste the secret and press **Sign in**. Then try each view:
+   - **Bots:** what each bot runs with, as the server resolved it.
+   - **Doctor:** press **Run doctor** to check every bot with your OpenAI key.
+   - **Playground:** ask a bot something. Its conversation is deleted when you leave the view.
+   - **Conversations:** chat a few times with the button on http://localhost:3000, then come back to read them.
+
+Next, each covered further down:
+- **Keep the records:** a Postgres or Upstash admin store ([step 1](#1-choose-an-admin-store)).
+- **Keep what visitors wrote, for reviews:** `admin.transcripts: true` ([what the admin store keeps](#what-the-admin-store-keeps)).
+- **Sign in with your app's own users:** `console.allow` ([step 3](#3-sign-in)).
+- **Cost, ratings and unanswered questions:** the dashboard ([step 4](#4-add-the-dashboard)).
+
 ## 1. Choose an admin store
 
 askdare writes the records itself, from the same reports your `onUsage`, `onFeedback` and `onTranscript` hooks get, after the response, so they never delay an answer. Your hooks keep working as before. Deleting a conversation deletes its records, and `sweep()` applies the retention ([step 5](#5-sweep-on-a-schedule)).
@@ -149,7 +191,7 @@ Either way, the console then holds a session token for 15 minutes, in memory, se
 | --- | --- |
 | **Bots** | Each bot's resolved configuration, one bot at a time: the model, the instructions as the model gets them, tool names, knowledge, limits, guardrails, origins, widget settings and texts per language, in sections you open. Built from a fixed list of fields: secrets, keys, hooks and environment values never appear |
 | **Doctor** | The same checks as `npx @boldare/askdare doctor`, shown bot by bot as each is checked |
-| **Playground** | A chat with any bot, through the normal path with the bot's limits and budgets, its answers rendered as the chat renders them. Its turns reach your `onUsage` and are recorded as the console's, so the dashboard leaves them out. Its conversation is deleted when you start a new one or leave, as far as the browser allows; retention removes the rest |
+| **Playground** | A chat with any bot, through the normal path with the bot's limits and budgets, its answers rendered as the chat renders them. Its turns reach your `onUsage` and are recorded as the console's, so the dashboard leaves them out. The bot can hand off and show forms as in the chat, but nothing reaches your `onHandoff` or `onLead`: a handoff shows what `onHandoff` would have got, and a form shows read-only, since forms are sent from the chat. Its conversation is deleted when you start a new one or leave, as far as the browser allows; retention removes the rest |
 | **Conversations** | With an admin store: visitors' or the playground's conversations, by date or by tokens, or only those with a 👎. Open one to read it, from its stored transcript or, without one, from the conversation store, with where a handoff or a form happened while the conversation store still has it |
 | **Dashboard** | With `@boldare/askdare-admin` (next step) |
 

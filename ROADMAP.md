@@ -32,7 +32,7 @@ What the 0.6 review left open and fit in a patch, from "Known gaps" below, done 
 
 The console works only for whoever runs askdare, so a visitor to the site can't see it, and a developer has to read the whole guide before trying it. Two docs tasks, in parallel, now that the console redesign (#226) shipped in 0.7.0:
 - `0.7-d2`, done: screenshots of every view in `docs/admin.md`, a 31-second video on the site's console card and in the README, and the dashboard on its card, recorded with `tools/recording/` (`record:console`, then `edit:console`) on the e2e mock;
-- [`0.7-d3`](tasks/0.7-d3-console-quick-start.md): "Try it locally", the console on your own machine in two minutes, linked from getting started and the site.
+- `0.7-d3`, done: ["Try it locally"](docs/admin.md#try-it-locally), the console on your own machine in two minutes, linked from getting started and the site.
 
 ## 0.8: quality and reach
 
@@ -42,9 +42,10 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 - **Model settings:** reasoning effort and verbosity, passed through and checked per model, with no model IDs in the library.
 - **Attachments in your own storage:** a file store port with an S3-compatible add-on, so attachments are sent inline and kept in your own bucket instead of OpenAI Files, closing the last "kept at OpenAI" exception (see Known gaps).
 - **The console for teams** (planned 2026-11-29): roles and a public demo, in this order:
-  - [`0.8-x1`](tasks/0.8-x1-console-roles-adr.md): ADR-0034, roles (`viewer`, `reviewer`, `developer`, `owner`) and an optional scope to some bots, assigned in `admin.console.allow`; users and invitations stay in the app (ADR-0016), and `owner` is the super admin;
+  - 0.8-x1, done: [ADR-0034](docs/adr/0034-console-roles.md), accepted 2026-11-29, roles (`viewer`, `reviewer`, `developer`, `owner`) and an optional scope to some bots, assigned in `admin.console.allow`; users and invitations stay in the app (ADR-0016), and `owner` is the super admin;
   - [`0.8-a1`](tasks/0.8-a1-console-roles.md): roles and bot scope built, checked on the server for every console and dashboard action;
-  - [`0.8-a2`](tasks/0.8-a2-console-delete-conversation.md) and [`0.8-e1`](tasks/0.8-e1-console-demo.md), in parallel after a1: an owner deletes a conversation from its review, for deletion requests; a one-click, read-only demo console on the site, a `viewer` on fictional data that never reaches the site's real conversations;
+  - [`0.8-a2`](tasks/0.8-a2-console-delete-conversation.md) and [`0.8-e1`](tasks/0.8-e1-console-demo.md), in parallel after a1: an owner deletes a conversation from its review, for deletion requests; a one-click, read-only demo console on the site, a `reviewer` on fictional data that never reaches the site's real conversations (ADR-0034, decision 7);
+  - [`0.8-s1`](tasks/0.8-s1-site-console-sign-in.md), independent of the others: the site's own console opened with a Google account on `ADMIN_ALLOW`, no passwords and no open sign-up, as ADR-0034 leaves accounts to the app;
   - `npx @boldare/askdare init` can turn the console on, with a generated `ADMIN_SECRET` (a task when the CLI's next change is planned).
 - **Order** (planned 2026-11-29). Decisions first, all at once; each implementation task is written when its ADR is accepted, so it builds what was decided:
 
@@ -92,7 +93,6 @@ What 0.6 and 0.7 leave open, found by their tasks and reviews. Each line names w
 - **No model request without OpenAI** until another provider path exists. 0.9 ([ADR-0026](docs/adr/0026-provider-path.md)).
 
 **Release and CI:**
-- **The REST proxy's CI image is pinned by tag** (`hiett/serverless-redis-http:0.0.10`, in `.github/workflows/ci.yml` and `packages/askdare-upstash/docker-compose.yml`), not by digest, so a re-pushed tag changes what the Upstash tests run against. 0.7.x, a hygiene patch.
 - **Auto-merge is off in the repository.** A note for the maintainer, not a task: pull requests are merged by hand until the maintainer changes the setting.
 
 **Smaller items:**

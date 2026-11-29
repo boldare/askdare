@@ -29,6 +29,8 @@ interface TranscriptTurn extends Markers {
   readonly reason?: string | undefined;
 }
 interface Review {
+  /** `console` for the playground's conversations, whose handoffs were never delivered. */
+  readonly source?: 'chat' | 'console' | undefined;
   readonly transcript?: readonly TranscriptTurn[];
   readonly messages?: readonly (Markers & {
     readonly role: 'user' | 'assistant';
@@ -122,7 +124,11 @@ function ReviewPane(props: {
       {!review && !error && <Spinner label="Loading the conversation…" />}
       {review &&
         (messages.length > 0 ? (
-          <Thread label="Transcript" messages={messages} />
+          <Thread
+            label="Transcript"
+            messages={messages}
+            fromConsole={review.source === 'console'}
+          />
         ) : (
           <Empty title="Nothing is stored for this conversation" icon="inbox">
             <p class="ac-muted">

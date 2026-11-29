@@ -41,9 +41,9 @@ jobs:
       # @boldare/askdare-upstash's tests against Redis behind Upstash's REST proxy, as in the
       # package's docker-compose.yml.
       redis:
-        image: redis:7.4-alpine
+        image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
       redis-rest:
-        image: hiett/serverless-redis-http:0.0.10
+        image: hiett/serverless-redis-http:0.0.10@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678
         env:
           SRH_MODE: env
           SRH_TOKEN: askdare-ci-token

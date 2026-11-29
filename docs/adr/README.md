@@ -35,8 +35,9 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0029](0029-compaction-for-item-stores.md) | Compaction for conversations in our own store | Accepted (spike S9, task 4) |
 | [0030](0030-handoff.md) | Handoff to a human | Accepted (tasks p1, c1 to c4; amended as built) |
 | [0031](0031-forms-and-leads.md) | Forms in the chat and leads | Accepted (tasks p3, c1 to c4; amended as built) |
-| [0032](0032-admin-store.md) | The admin console and the `AdminStore` port | Accepted (tasks p2, a1 to a3, c5; amended as built) |
+| [0032](0032-admin-store.md) | The admin console and the `AdminStore` port | Accepted (tasks p2, a1 to a3, c5; amended as built; roles and bot scope added by ADR-0034) |
 | [0033](0033-greeting-and-loader-budget.md) | A proactive greeting and an unread badge in the loader, and its budget | Accepted (spike S10, tasks l1 and l2; amended as built) |
+| [0034](0034-console-roles.md) | Roles and a bot scope in the admin console | Accepted (task 0.8-x1; built by a1, a2, e1) |
 
 ## Template
 

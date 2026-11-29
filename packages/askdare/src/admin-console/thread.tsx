@@ -3,7 +3,8 @@
  * A conversation as the playground and the review show it. The visitor's words are text; answers
  * go through the chat's sanitized Markdown renderer; sources, tools, handoffs and forms are text.
  */
-import type { Citation, Markers } from './types';
+import { useId } from 'preact/hooks';
+import type { Citation, FormSpec, HandoffPreview, Markers } from './types';
 import { formatDate, Icon, Markdown, SourceLink } from './ui';
 
 export interface Message extends Markers {
@@ -18,6 +19,13 @@ export interface Message extends Markers {
   /** Something about the answer worth saying, such as why it stopped. */
   readonly note?: string | undefined;
   readonly pending?: boolean | undefined;
+  /** The playground's stand-in for a handoff's delivery: what `onHandoff` would have got. */
+  readonly preview?: HandoffPreview | undefined;
+}
+
+/** The playground's bot, for its forms' fields; absent in the review. */
+export interface PlaygroundForms {
+  readonly forms: Readonly<Record<string, FormSpec>>;
 }
 
 const HANDOFF: Readonly<Record<string, string>> = {
@@ -54,8 +62,91 @@ function Sources(props: { readonly citations: readonly Citation[] }) {
   );
 }
 
+/** A form as the playground shows it: its fields, read-only, since it is sent from the chat. */
+function ReadOnlyForm(props: {
+  readonly name: string;
+  readonly purpose: string;
+  readonly spec: FormSpec | undefined;
+}) {
+  const fields = Object.entries(props.spec?.fields ?? {});
+  const id = useId();
+  return (
+    <fieldset class="ac-pg-form" disabled>
+      <legend>
+        {PURPOSE[props.purpose] ?? 'Form'} <code>{props.name}</code>
+      </legend>
+      {fields.map(([name, field]) => {
+        const control = `${id}-${name}`;
+        return (
+          <div key={name} class={field.type === 'consent' ? 'ac-field ac-pg-consent' : 'ac-field'}>
+            <label for={control}>
+              <code>{name}</code> {field.type}
+              {field.required ? ', required' : ''}
+              {field.toModel ? ', to the model' : ''}
+            </label>
+            {field.type === 'textarea' ? (
+              <textarea id={control} rows={2} />
+            ) : field.type === 'select' ? (
+              <select id={control} />
+            ) : field.type === 'consent' ? (
+              <input id={control} type="checkbox" />
+            ) : (
+              <input id={control} type="text" />
+            )}
+          </div>
+        );
+      })}
+      <p class="ac-note">
+        Read-only: forms are filled in and sent from the chat, where they reach onLead or onHandoff.
+        Nothing is sent from the playground.
+      </p>
+    </fieldset>
+  );
+}
+
+/** What `onHandoff` would have got, in place of delivering it. */
+function Preview(props: { readonly preview: HandoffPreview }) {
+  const { preview } = props;
+  return (
+    <div class="ac-pg-preview">
+      <p class="ac-meta">What onHandoff would get</p>
+      <dl>
+        <dt>Trigger</dt>
+        <dd>{preview.trigger}</dd>
+        <dt>Reason</dt>
+        <dd>
+          <code>{preview.reason}</code>
+        </dd>
+        <dt>Available</dt>
+        <dd>{preview.available ? 'yes' : 'no'}</dd>
+        {preview.contact && (
+          <>
+            <dt>Contact</dt>
+            <dd>{preview.contact.join(', ')}</dd>
+          </>
+        )}
+        {preview.summary && (
+          <>
+            <dt>Summary</dt>
+            <dd>{preview.summary}</dd>
+          </>
+        )}
+        {preview.transcript !== undefined && (
+          <>
+            <dt>Transcript</dt>
+            <dd>
+              {preview.transcript} message{preview.transcript === 1 ? '' : 's'}
+            </dd>
+          </>
+        )}
+      </dl>
+      <p class="ac-note">Not delivered: the playground never calls onHandoff.</p>
+    </div>
+  );
+}
+
 /** Tools, handoffs and forms of one answer, as small labels under it. */
-function Events(props: { readonly message: Message }) {
+function Events(props: { readonly message: Message; readonly playground: boolean }) {
   const { tools, handoff, forms } = props.message;
   if (!tools?.length && !handoff && !forms?.length) return null;
   return (
@@ -71,7 +162,14 @@ function Events(props: { readonly message: Message }) {
           {FORM_STATE[form.state] ? ` · ${FORM_STATE[form.state]}` : ''}
         </li>
       ))}
-      {handoff && <li class="ac-event ac-event-handoff">Handoff {HANDOFF[handoff] ?? handoff}</li>}
+      {handoff && (
+        <li class="ac-event ac-event-handoff">
+          Handoff{' '}
+          {props.playground && handoff === 'sent'
+            ? 'ready to send (not delivered)'
+            : (HANDOFF[handoff] ?? handoff)}
+        </li>
+      )}
     </ul>
   );
 }
@@ -81,7 +179,12 @@ export function Thread(props: {
   readonly label: string;
   /** Lets a suggested reply be sent with a click (the playground). */
   readonly onReply?: ((text: string) => void) | undefined;
+  /** The playground's bot: its forms show read-only, and a handoff as what would be sent. */
+  readonly playground?: PlaygroundForms | undefined;
+  /** A review of a playground conversation: its handoffs were previews, never delivered. */
+  readonly fromConsole?: boolean | undefined;
 }) {
+  const { playground } = props;
   return (
     <ol class="ac-thread" aria-label={props.label}>
       {props.messages.map((message, index) => {
@@ -124,7 +227,20 @@ export function Thread(props: {
                 {message.attachments} file{message.attachments === 1 ? '' : 's'} attached
               </p>
             ) : null}
-            <Events message={message} />
+            <Events
+              message={message}
+              playground={playground !== undefined || props.fromConsole === true}
+            />
+            {playground &&
+              message.forms?.map((form) => (
+                <ReadOnlyForm
+                  key={`form-${form.name}`}
+                  name={form.name}
+                  purpose={form.purpose}
+                  spec={playground.forms[form.name]}
+                />
+              ))}
+            {message.preview && <Preview preview={message.preview} />}
             {message.citations?.length ? <Sources citations={message.citations} /> : null}
             {message.note && <p class="ac-note">{message.note}</p>}
             {message.replies?.length && props.onReply ? (

@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { send, stream } from './api';
 import { type Message, Thread } from './thread';
-import type { BotView, Citation } from './types';
+import type { BotView, Citation, FormSpec, HandoffPreview } from './types';
 import { describeError, Icon } from './ui';
 
 const STOPPED: Readonly<Record<string, string>> = {
@@ -33,6 +33,7 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
   const widget = widgetOf(bot);
   const starters = Array.isArray(widget['starters']) ? (widget['starters'] as string[]) : [];
   const greeting = typeof widget['greeting'] === 'string' ? widget['greeting'] : '';
+  const forms = (bot?.['forms'] as Record<string, FormSpec> | null | undefined) ?? {};
 
   const forget = (keepalive = false): void => {
     const reference = conversation.current;
@@ -126,6 +127,11 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
             case 'handoff':
               patch((m) => ({ ...m, handoff: String(event['state']) }));
               break;
+            case 'console.handoff': {
+              const { type: _type, ...preview } = event;
+              patch((m) => ({ ...m, preview: preview as unknown as HandoffPreview }));
+              break;
+            }
             case 'form': {
               const form = {
                 name: String(event['name']),
@@ -233,6 +239,7 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
               label={`Conversation with ${botId}`}
               messages={messages}
               onReply={busy ? undefined : (reply) => void ask(reply)}
+              playground={{ forms }}
             />
           )}
         </div>

@@ -110,9 +110,9 @@ const NEW: readonly {
   },
   {
     title: 'An admin console',
-    text: "For you and your team, not your visitors: each bot's resolved configuration, doctor, a playground and the conversations, served by the chat route behind a secret or your own sign-in.",
-    href: '/docs/admin',
-    more: 'Admin console',
+    text: "For the site's owner, not its visitors: each bot's configuration, doctor, a playground and the conversations, behind a secret or your own sign-in. Two minutes to try.",
+    href: '/docs/admin#try-it-locally',
+    more: 'Try it locally',
     media: (
       <LoopVideo
         src="/admin-console.mp4"
