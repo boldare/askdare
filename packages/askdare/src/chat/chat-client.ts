@@ -2,7 +2,7 @@ import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { ChatForm } from '../protocol/forms';
 import type { HistoryResponse } from '../protocol/history';
 import { decodeEvent, SseParser } from '../protocol/sse';
-import { parseHistory } from '../protocol/validate';
+import { parseEvent, parseHistory } from '../protocol/validate';
 import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../protocol/version';
 import type { ChatWidget } from './config';
 import type { SafeStorage } from './storage';
@@ -692,12 +692,9 @@ export class ChatClient {
       // Not JSON: fall through to a generic error.
     }
     if (forgetMissing && response.status === 404 && body.error?.code === 'not_found') this.reset();
-    const result = decodeEvent({
-      event: 'error',
-      data: JSON.stringify({ type: 'error', ...body.error }),
-    });
-    return result.ok && result.event.type === 'error'
-      ? this.#localize(result.event)
+    const event = parseEvent({ type: 'error', ...body.error });
+    return event?.type === 'error'
+      ? this.#localize(event)
       : this.#error('upstream_error', 'error.upstream_error');
   }
 

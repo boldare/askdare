@@ -286,13 +286,15 @@ export function parseFormFieldErrors(value: unknown): FormFieldErrors | undefine
   return fields;
 }
 
+/** Whether a type is one of the protocol's events (`PROTOCOL_EVENT_TYPES`). */
+export const isEventType = (type: string): type is ProtocolEvent['type'] =>
+  Object.hasOwn(EVENTS, type);
+
 /** A protocol event received over the wire, or undefined when it breaks the protocol. */
 export function parseEvent(value: unknown): ProtocolEvent | undefined {
   const type = record(value) ? value['type'] : undefined;
   const fields =
-    typeof type === 'string' && Object.hasOwn(EVENTS, type)
-      ? shape(value, EVENTS[type as ProtocolEvent['type']])
-      : undefined;
+    typeof type === 'string' && isEventType(type) ? shape(value, EVENTS[type]) : undefined;
   return fields && ({ type, ...fields } as ProtocolEvent);
 }
 

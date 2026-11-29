@@ -1,5 +1,5 @@
-import { PROTOCOL_EVENT_TYPES, type ProtocolEvent } from './events';
-import { parseEvent } from './validate';
+import type { ProtocolEvent } from './events';
+import { isEventType, parseEvent } from './validate';
 
 /** One event as framed on the wire, before protocol validation. */
 export interface RawSseEvent {
@@ -35,14 +35,12 @@ export function encodeComment(text: string): string {
   return `: ${text.replaceAll(/[\r\n]/g, ' ')}\n\n`;
 }
 
-const KNOWN_TYPES: ReadonlySet<string> = new Set(PROTOCOL_EVENT_TYPES);
-
 /**
  * Validates a framed event against the protocol. Unknown event types are reported, not thrown,
  * so older clients keep working when newer servers add events.
  */
 export function decodeEvent(raw: RawSseEvent): DecodeResult {
-  if (!KNOWN_TYPES.has(raw.event)) {
+  if (!isEventType(raw.event)) {
     return { ok: false, reason: 'unknown_type', type: raw.event };
   }
   let json: unknown;

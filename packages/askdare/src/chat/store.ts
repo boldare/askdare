@@ -183,12 +183,6 @@ export function focusRequests(): {
   };
 }
 
-const MICROPHONE_MESSAGES: Readonly<Record<MicrophoneError['reason'], TextKey>> = {
-  blocked: 'microphone.blocked',
-  missing: 'microphone.missing',
-  failed: 'microphone.failed',
-};
-
 /** As the server's limit for a rating's comment. */
 const MAX_COMMENT = 500;
 
@@ -583,7 +577,7 @@ export function createChatStore(
         started = await recorder.startRecording(voice.maxSeconds);
       } catch (error) {
         set({
-          error: t(MICROPHONE_MESSAGES[error instanceof MicrophoneError ? error.reason : 'failed']),
+          error: t(`microphone.${error instanceof MicrophoneError ? error.reason : 'failed'}`),
         });
         return;
       } finally {
