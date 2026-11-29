@@ -1,8 +1,23 @@
 // Minimal stand-in for the OpenAI API used by end-to-end tests. The starter reaches it through
 // OPENAI_BASE_URL, so no real API call (or key) is ever involved.
 import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const PORT = Number(process.env.MOCK_OPENAI_PORT ?? 4010);
+/**
+ * Only for the console video (tools/recording): a module whose default export maps a visitor's
+ * exact message to `{ text, form?, usage? }`, answered instead of the echo. The tests set neither.
+ */
+const ANSWERS = process.env.MOCK_OPENAI_ANSWERS
+  ? new Map(
+      Object.entries(
+        (await import(pathToFileURL(resolve(process.env.MOCK_OPENAI_ANSWERS)).href)).default,
+      ),
+    )
+  : new Map();
+/** Milliseconds each of doctor's requests takes, so the recording can watch it progress. */
+const DOCTOR_DELAY = Number(process.env.MOCK_OPENAI_DOCTOR_DELAY_MS ?? 0);
 let nextConversation = 1;
 /** Stored items per conversation, oldest first, as the Conversations API keeps them. */
 const conversations = new Map();
@@ -89,9 +104,12 @@ const handoffCall = (body, text, id) => {
   };
 };
 
-/** A lead form (ADR-0031) under the answer to a message with "[form]", as `suggest_replies` is. */
-const formCall = (body, text, id) =>
-  text.includes('[form]') && offers(body, 'show_form')
+/**
+ * A lead form (ADR-0031) under the answer to a message with "[form]" (or a scripted answer with
+ * `form`), as `suggest_replies` is.
+ */
+const formCall = (body, text, id, scripted = false) =>
+  (scripted || text.includes('[form]')) && offers(body, 'show_form')
     ? {
         id: `fc_${id}`,
         type: 'function_call',
@@ -146,7 +164,14 @@ const danglingCall = (items, input) => {
  * A response's stream. `output` is the terminal event's `response.output`, which only a stateless
  * turn reads (it stores those items itself); the Conversations API keeps them for the others.
  */
-async function streamResponse(response, text, itemId = 'msg', call = undefined, output = []) {
+async function streamResponse(
+  response,
+  text,
+  itemId = 'msg',
+  call = undefined,
+  output = [],
+  usage = { input: 10, output: 5 },
+) {
   const reply = { text, outcome: 'streaming' };
   replies.push(reply);
   response.on('close', () => {
@@ -189,11 +214,11 @@ async function streamResponse(response, text, itemId = 'msg', call = undefined, 
       incomplete_details: null,
       output,
       usage: {
-        input_tokens: 10,
+        input_tokens: usage.input,
         input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
-        output_tokens: 5,
+        output_tokens: usage.output,
         output_tokens_details: { reasoning_tokens: 0 },
-        total_tokens: 15,
+        total_tokens: usage.input + usage.output,
       },
     },
   });
@@ -239,7 +264,9 @@ function statelessResponse(response, body) {
     };
     return streamResponse(response, '', undefined, clock, [clock]);
   }
-  const reply = `You said: ${userText} (stateless, visitor message ${visitor.length})`;
+  const scripted = ANSWERS.get(userText);
+  const reply =
+    scripted?.text ?? `You said: ${userText} (stateless, visitor message ${visitor.length})`;
   const message = {
     id: `msg_stateless_${n}`,
     type: 'message',
@@ -247,7 +274,7 @@ function statelessResponse(response, body) {
     status: 'completed',
     content: [{ type: 'output_text', text: reply, annotations: [], logprobs: [] }],
   };
-  return streamResponse(response, reply, message.id, undefined, [message]);
+  return streamResponse(response, reply, message.id, undefined, [message], scripted?.usage);
 }
 
 createServer(async (request, response) => {
@@ -268,11 +295,13 @@ createServer(async (request, response) => {
   // What `askdare doctor` checks: the model exists, and a short response outside a conversation.
   const modelPath = /^\/v1\/models\/([^/]+)$/.exec(pathname);
   if (request.method === 'GET' && modelPath) {
+    await sleep(DOCTOR_DELAY);
     return json(response, 200, { id: modelPath[1], object: 'model', created: 0, owned_by: 'mock' });
   }
   if (request.method === 'POST' && pathname === '/v1/responses') {
     const body = await readJson(request);
     if (!body.conversation && !body.stream) {
+      await sleep(DOCTOR_DELAY);
       return json(response, 200, {
         id: 'resp_doctor',
         object: 'response',
@@ -329,7 +358,10 @@ createServer(async (request, response) => {
         (part) => part.type === 'input_text' && !part.text.startsWith('[askdare:page-context]'),
       )?.text ?? '';
     const attached = parts.filter((part) => part.file_id).length;
-    const reply = `You said: ${userText} (in ${body.conversation})${attached ? ` [${attached} files]` : ''}`;
+    const scripted = ANSWERS.get(userText);
+    const reply =
+      scripted?.text ??
+      `You said: ${userText} (in ${body.conversation})${attached ? ` [${attached} files]` : ''}`;
     if (userText.includes('[long]') && items.length === 0) items.push(...earlierTurns());
     items.push({
       id: `msg_${items.length}`,
@@ -364,7 +396,7 @@ createServer(async (request, response) => {
           arguments: JSON.stringify({ items: OPTIONS }),
           status: 'completed',
         }
-      : formCall(body, userText, items.length);
+      : formCall(body, userText, items.length, Boolean(scripted?.form));
     if (call && userText.includes('[options-first]')) {
       items.push(call);
       return streamResponse(response, '', undefined, call);
@@ -382,6 +414,8 @@ createServer(async (request, response) => {
       reply,
       items.findLast((item) => item.type === 'message').id,
       call,
+      [],
+      scripted?.usage,
     );
   }
   const itemsPath = /^\/v1\/conversations\/([^/]+)\/items$/.exec(pathname);
