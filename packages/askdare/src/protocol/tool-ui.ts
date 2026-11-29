@@ -58,6 +58,9 @@ function wireJson(value: unknown): string | undefined {
   return new TextEncoder().encode(json).length <= MAX_TOOL_UI_BYTES ? json : undefined;
 }
 
+/** A payload's data as it goes over the wire: plain JSON within the size and depth limits. */
+export const isToolUiData = (value: unknown): boolean => wireJson(value) !== undefined;
+
 /**
  * The payload as it goes over the wire: a fresh copy of plain JSON within the limits, or
  * undefined when it breaks one. A payload is sent whole or not at all, never cut.
@@ -77,7 +80,7 @@ export function isToolUi(value: unknown): value is ToolUi {
     callId.length <= 128 &&
     typeof name === 'string' &&
     TOOL_NAME.test(name) &&
-    wireJson(data) !== undefined
+    isToolUiData(data)
   );
 }
 

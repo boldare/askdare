@@ -1,11 +1,4 @@
-import {
-  ERROR_CODES,
-  type ErrorCode,
-  type FeedbackHandle,
-  MESSAGE_END_REASONS,
-  type MessageEndReason,
-  type ProtocolEvent,
-} from './events';
+import { ERROR_CODES, MESSAGE_END_REASONS, type ProtocolEvent } from './events';
 import {
   type ChatForm,
   type ChatFormField,
@@ -17,7 +10,6 @@ import {
   FORM_STATES,
   type FormFieldErrors,
   type FormResponse,
-  type HistoryForm,
   MAX_FORM_DONE,
   MAX_FORM_FIELDS,
   MAX_FORM_HANDLE,
@@ -29,14 +21,9 @@ import {
   MIN_FORM_OPTIONS,
 } from './forms';
 import { HANDOFF_STATES, type HandoffResponse, type HandoffState } from './handoff';
-import {
-  HISTORY_CURSOR_MAX,
-  type HistoryCitation,
-  type HistoryMessage,
-  type HistoryResponse,
-} from './history';
+import { HISTORY_CURSOR_MAX, type HistoryResponse } from './history';
 import { isReplyList } from './replies';
-import { isToolUi, isToolUiList } from './tool-ui';
+import { isToolUiData, MAX_TOOL_UI, TOOL_NAME } from './tool-ui';
 
 /*
  * The browser's protocol check: the rules of ./schemas.ts (zod, for the server and tests), at a
@@ -54,7 +41,6 @@ const integer = (value: unknown, min: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
 const oneOf = <T extends string>(value: unknown, options: readonly T[]): value is T =>
   options.includes(value as T);
-const messageId = (value: unknown): value is string => text(value, 1, 128);
 const handoffState = (value: unknown): value is HandoffState => oneOf(value, HANDOFF_STATES);
 const formName = (value: unknown): value is string =>
   typeof value === 'string' && FORM_NAME.test(value);
@@ -75,7 +61,7 @@ function listOf<T>(
   min: number,
   max: number,
   item: (value: unknown) => T | undefined,
-  key: (item: T) => unknown,
+  key?: (item: T) => unknown,
 ): T[] | undefined {
   if (!Array.isArray(value) || value.length < min || value.length > max) return undefined;
   const items: T[] = [];
@@ -84,21 +70,59 @@ function listOf<T>(
     if (parsed === undefined) return undefined;
     items.push(parsed);
   }
-  return new Set(items.map(key)).size === items.length ? items : undefined;
+  return !key || new Set(items.map(key)).size === items.length ? items : undefined;
 }
 
-/** A rating handle, or undefined when the value breaks the protocol. */
-function feedbackOf(value: unknown): FeedbackHandle | undefined {
-  return record(value) &&
-    text(value['handle'], 1, 4096) &&
-    typeof value['key'] === 'string' &&
-    /^[0-9a-f]{16,64}$/.test(value['key'])
-    ? { handle: value['handle'], key: value['key'] }
-    : undefined;
-}
+/*
+ * Events and history are read by tables of fields: each field's parser returns what to keep (a
+ * fresh copy of objects and lists) or undefined to refuse the whole value.
+ */
+type Parse = (value: unknown) => unknown;
 
+/** Keeps a value that passes `test`, as it is. */
+const is =
+  (test: (value: unknown) => boolean): Parse =>
+  (value) =>
+    test(value) ? value : undefined;
+const string = (min: number, max?: number): Parse => is((value) => text(value, min, max));
+const among = (options: readonly string[]): Parse => is((value) => oneOf(value, options));
+const pattern = (regex: RegExp): Parse =>
+  is((value) => typeof value === 'string' && regex.test(value));
+const list =
+  (item: Parse, min: number, max = Number.POSITIVE_INFINITY, unique?: string): Parse =>
+  (value) =>
+    listOf(value, min, max, item, unique ? (parsed) => (parsed as Fields)[unique] : undefined);
+
+/**
+ * A fresh object with the fields that pass their parsers and no others, or undefined when one
+ * doesn't pass. A field whose name ends in `?` may be missing (but not null); then it stays out.
+ */
+function shape(value: unknown, fields: Readonly<Record<string, Parse>>): Fields | undefined {
+  if (!record(value)) return undefined;
+  const parsed: Fields = {};
+  for (const [key, parse] of Object.entries(fields)) {
+    const name = key.replace('?', '');
+    if (name !== key && value[name] === undefined) continue;
+    const kept = parse(value[name]);
+    if (kept === undefined) return undefined;
+    parsed[name] = kept;
+  }
+  return parsed;
+}
+const object =
+  (fields: Readonly<Record<string, Parse>>): Parse =>
+  (value) =>
+    shape(value, fields);
+
+/** A message ID or a call ID. */
+const id = string(1, 128);
+/** A rating handle. */
+const feedback = object({
+  handle: string(1, 4096),
+  key: pattern(/^[0-9a-f]{16,64}$/),
+});
 /** An absolute http(s) URL as the server sends it; stricter than a browser's lenient parsing. */
-function httpUrl(value: unknown): value is string {
+const httpUrl = is((value) => {
   if (typeof value !== 'string' || !/^https?:\/\/[^\s/?#]+[^\s]*$/i.test(value)) return false;
   try {
     const { protocol } = new URL(value);
@@ -106,31 +130,66 @@ function httpUrl(value: unknown): value is string {
   } catch {
     return false;
   }
-}
+});
+const CITATION = { index: is((value) => integer(value, 1)), title: string(1), 'url?': httpUrl };
+/** A tool UI payload; `isToolUi` (./tool-ui.ts) for the server. */
+const TOOL_UI = { callId: id, name: pattern(TOOL_NAME), data: is(isToolUiData) };
+const replies: Parse = (value) => (isReplyList(value) ? [...value] : undefined);
+const handoff = among(HANDOFF_STATES);
 
-function citationOf(value: unknown): HistoryCitation | undefined {
-  if (!record(value) || !integer(value['index'], 1) || !text(value['title'], 1)) return undefined;
-  if (value['url'] !== undefined && !httpUrl(value['url'])) return undefined;
-  return {
-    index: value['index'],
-    title: value['title'],
-    ...(value['url'] === undefined ? {} : { url: value['url'] }),
-  };
-}
-
-function paramsOf(value: unknown): Record<string, string | number> | undefined {
+/** Error parameters: up to 32-character keys, short texts and finite numbers. */
+const params: Parse = (value) => {
   if (!record(value)) return undefined;
-  const params: Record<string, string | number> = {};
+  const checked: Fields = {};
   for (const [key, item] of Object.entries(value)) {
     if (
       key.length > 32 ||
       !(text(item, 0, 200) || (typeof item === 'number' && Number.isFinite(item)))
     )
       return undefined;
-    params[key] = item;
+    checked[key] = item;
   }
-  return params;
-}
+  return checked;
+};
+
+/** The fields of each event type, but `type`. */
+const EVENTS: Readonly<Record<ProtocolEvent['type'], Readonly<Record<string, Parse>>>> = {
+  'conversation.created': { resumeToken: string(1) },
+  'user.ack': { messageId: id },
+  'message.start': { messageId: id },
+  reasoning: { messageId: id, state: among(['started', 'done']) },
+  'text.delta': { messageId: id, delta: string(0) },
+  citation: { messageId: id, ...CITATION },
+  'tool.status': {
+    messageId: id,
+    callId: id,
+    name: string(1, 64),
+    state: among(['running', 'done', 'error']),
+  },
+  'tool.ui': { messageId: id, ...TOOL_UI },
+  replies: { messageId: id, items: replies },
+  handoff: { messageId: id, state: handoff },
+  form: {
+    messageId: id,
+    callId: id,
+    name: pattern(FORM_NAME),
+    handle: string(1, MAX_FORM_HANDLE),
+    purpose: among(FORM_PURPOSES),
+  },
+  'message.end': {
+    messageId: id,
+    reason: among(MESSAGE_END_REASONS),
+    'resumeToken?': string(1),
+    'feedback?': feedback,
+  },
+  error: {
+    code: among(ERROR_CODES),
+    message: string(0, 500),
+    'retryAfterMs?': is((value) => integer(value, 0)),
+    'key?': string(0, 64),
+    'params?': params,
+  },
+};
 
 /** One field of a form's description; fields that don't belong to its type are dropped. */
 function formFieldOf(value: unknown): ChatFormField | undefined {
@@ -192,31 +251,6 @@ export function parseForms(value: unknown): readonly ChatForm[] | undefined {
   return listOf(value, 1, MAX_FORMS, formOf, (form) => form.name);
 }
 
-function handoffOf(value: unknown): { state: HandoffState } | undefined {
-  return record(value) && handoffState(value['state']) ? { state: value['state'] } : undefined;
-}
-
-function historyFormOf(value: unknown): HistoryForm | undefined {
-  if (
-    !record(value) ||
-    !text(value['callId'], 1, 128) ||
-    !formName(value['name']) ||
-    !oneOf(value['purpose'], FORM_PURPOSES) ||
-    !oneOf(value['state'], FORM_STATES)
-  ) {
-    return undefined;
-  }
-  const { handle } = value;
-  if (handle !== undefined && !formHandle(handle)) return undefined;
-  return {
-    callId: value['callId'],
-    name: value['name'],
-    purpose: value['purpose'],
-    state: value['state'],
-    ...(handle === undefined ? {} : { handle }),
-  };
-}
-
 /** The answer of `POST /handoff`, or undefined when it breaks the protocol. */
 export function parseHandoffResponse(value: unknown): HandoffResponse | undefined {
   if (!record(value) || !handoffState(value['state'])) return undefined;
@@ -254,165 +288,42 @@ export function parseFormFieldErrors(value: unknown): FormFieldErrors | undefine
 
 /** A protocol event received over the wire, or undefined when it breaks the protocol. */
 export function parseEvent(value: unknown): ProtocolEvent | undefined {
-  if (!record(value)) return undefined;
-  const id = value['messageId'];
-  switch (value['type']) {
-    case 'conversation.created':
-      return text(value['resumeToken'], 1)
-        ? { type: 'conversation.created', resumeToken: value['resumeToken'] }
-        : undefined;
-    case 'user.ack':
-    case 'message.start':
-      return messageId(id) ? { type: value['type'], messageId: id } : undefined;
-    case 'reasoning':
-      return messageId(id) && oneOf(value['state'], ['started', 'done'] as const)
-        ? { type: 'reasoning', messageId: id, state: value['state'] }
-        : undefined;
-    case 'text.delta':
-      return messageId(id) && text(value['delta'])
-        ? { type: 'text.delta', messageId: id, delta: value['delta'] }
-        : undefined;
-    case 'citation': {
-      const citation = citationOf(value);
-      return messageId(id) && citation
-        ? { type: 'citation', messageId: id, ...citation }
-        : undefined;
-    }
-    case 'tool.status':
-      return messageId(id) &&
-        text(value['callId'], 1, 128) &&
-        text(value['name'], 1, 64) &&
-        oneOf(value['state'], ['running', 'done', 'error'] as const)
-        ? {
-            type: 'tool.status',
-            messageId: id,
-            callId: value['callId'],
-            name: value['name'],
-            state: value['state'],
-          }
-        : undefined;
-    case 'tool.ui':
-      // isToolUi checks the call ID, the name and the data's limits.
-      return messageId(id) && isToolUi(value)
-        ? {
-            type: 'tool.ui',
-            messageId: id,
-            callId: value['callId'] as string,
-            name: value['name'] as string,
-            data: value['data'],
-          }
-        : undefined;
-    case 'replies':
-      return messageId(id) && isReplyList(value['items'])
-        ? { type: 'replies', messageId: id, items: [...value['items']] }
-        : undefined;
-    case 'handoff':
-      return messageId(id) && handoffState(value['state'])
-        ? { type: 'handoff', messageId: id, state: value['state'] }
-        : undefined;
-    case 'form':
-      return messageId(id) &&
-        text(value['callId'], 1, 128) &&
-        formName(value['name']) &&
-        formHandle(value['handle']) &&
-        oneOf(value['purpose'], FORM_PURPOSES)
-        ? {
-            type: 'form',
-            messageId: id,
-            callId: value['callId'],
-            name: value['name'],
-            handle: value['handle'],
-            purpose: value['purpose'],
-          }
-        : undefined;
-    case 'message.end': {
-      const { resumeToken } = value;
-      if (!messageId(id) || !oneOf<MessageEndReason>(value['reason'], MESSAGE_END_REASONS)) {
-        return undefined;
-      }
-      if (resumeToken !== undefined && !text(resumeToken, 1)) return undefined;
-      const feedback = value['feedback'] === undefined ? undefined : feedbackOf(value['feedback']);
-      if (value['feedback'] !== undefined && !feedback) return undefined;
-      return {
-        type: 'message.end',
-        messageId: id,
-        reason: value['reason'],
-        ...(typeof resumeToken === 'string' ? { resumeToken } : {}),
-        ...(feedback ? { feedback } : {}),
-      };
-    }
-    case 'error': {
-      const { code, message, retryAfterMs, key, params } = value;
-      if (!oneOf<ErrorCode>(code, ERROR_CODES) || !text(message, 0, 500)) return undefined;
-      if (retryAfterMs !== undefined && !integer(retryAfterMs, 0)) return undefined;
-      if (key !== undefined && !text(key, 0, 64)) return undefined;
-      const checked = params === undefined ? undefined : paramsOf(params);
-      if (params !== undefined && !checked) return undefined;
-      return {
-        type: 'error',
-        code,
-        message,
-        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
-        ...(key === undefined ? {} : { key }),
-        ...(checked ? { params: checked } : {}),
-      };
-    }
-    default:
-      return undefined;
-  }
+  const type = record(value) ? value['type'] : undefined;
+  const fields =
+    typeof type === 'string' && Object.hasOwn(EVENTS, type)
+      ? shape(value, EVENTS[type as ProtocolEvent['type']])
+      : undefined;
+  return fields && ({ type, ...fields } as ProtocolEvent);
 }
 
-function historyMessageOf(value: unknown): HistoryMessage | undefined {
-  if (
-    !record(value) ||
-    !text(value['id'], 1, 256) ||
-    !oneOf(value['role'], ['user', 'assistant'] as const) ||
-    !text(value['text']) ||
-    !Array.isArray(value['citations']) ||
-    !integer(value['attachments'], 0)
-  ) {
-    return undefined;
-  }
-  const citations = value['citations'].map(citationOf);
-  if (citations.some((citation) => citation === undefined)) return undefined;
-  const feedback = value['feedback'] === undefined ? undefined : feedbackOf(value['feedback']);
-  if (value['feedback'] !== undefined && !feedback) return undefined;
-  const { replies } = value;
-  if (replies !== undefined && !isReplyList(replies)) return undefined;
-  const { ui } = value;
-  if (ui !== undefined && !isToolUiList(ui)) return undefined;
-  const handoff = value['handoff'] === undefined ? undefined : handoffOf(value['handoff']);
-  if (value['handoff'] !== undefined && !handoff) return undefined;
-  const forms =
-    value['forms'] === undefined
-      ? undefined
-      : listOf(value['forms'], 1, MAX_MESSAGE_FORMS, historyFormOf, (form) => form.callId);
-  if (value['forms'] !== undefined && !forms) return undefined;
-  return {
-    id: value['id'],
-    role: value['role'],
-    text: value['text'],
-    citations: citations as HistoryCitation[],
-    attachments: value['attachments'],
-    ...(feedback ? { feedback } : {}),
-    ...(replies === undefined ? {} : { replies: [...replies] }),
-    ...(ui === undefined
-      ? {}
-      : { ui: ui.map(({ callId, name, data }) => ({ callId, name, data })) }),
-    ...(handoff ? { handoff } : {}),
-    ...(forms ? { forms } : {}),
-  };
-}
+const historyMessage = object({
+  id: string(1, 256),
+  role: among(['user', 'assistant']),
+  text: string(0),
+  citations: list(object(CITATION), 0),
+  attachments: is((value) => integer(value, 0)),
+  'feedback?': feedback,
+  'replies?': replies,
+  'ui?': list(object(TOOL_UI), 1, MAX_TOOL_UI, 'callId'),
+  'handoff?': object({ state: handoff }),
+  'forms?': list(
+    object({
+      callId: id,
+      name: pattern(FORM_NAME),
+      purpose: among(FORM_PURPOSES),
+      state: among(FORM_STATES),
+      'handle?': string(1, MAX_FORM_HANDLE),
+    }),
+    1,
+    MAX_MESSAGE_FORMS,
+    'callId',
+  ),
+});
 
 /** The answer of `POST /history`, or undefined when it breaks the protocol. */
 export function parseHistory(value: unknown): HistoryResponse | undefined {
-  if (!record(value) || !Array.isArray(value['messages'])) return undefined;
-  const before = value['before'];
-  if (before !== undefined && !text(before, 1, HISTORY_CURSOR_MAX)) return undefined;
-  const messages = value['messages'].map(historyMessageOf);
-  if (messages.some((message) => message === undefined)) return undefined;
-  return {
-    messages: messages as HistoryMessage[],
-    ...(before === undefined ? {} : { before }),
-  };
+  return shape(value, {
+    messages: list(historyMessage, 0),
+    'before?': string(1, HISTORY_CURSOR_MAX),
+  }) as HistoryResponse | undefined;
 }
