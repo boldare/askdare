@@ -1,5 +1,19 @@
 # @boldare/askdare-otel
 
+## 0.1.5
+
+### Patch Changes
+
+- Updated dependencies [16d0e6a]
+- Updated dependencies [6a5145f]
+- Updated dependencies [6a5145f]
+- Updated dependencies [6a5145f]
+- Updated dependencies [c5b0d70]
+- Updated dependencies [6a5145f]
+- Updated dependencies [91c2e87]
+- Updated dependencies [6a5145f]
+  - @boldare/askdare@0.7.0
+
 ## 0.1.4
 
 ### Patch Changes
