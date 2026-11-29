@@ -46,6 +46,22 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
   - [`0.8-a1`](tasks/0.8-a1-console-roles.md): roles and bot scope built, checked on the server for every console and dashboard action;
   - [`0.8-a2`](tasks/0.8-a2-console-delete-conversation.md) and [`0.8-e1`](tasks/0.8-e1-console-demo.md), in parallel after a1: an owner deletes a conversation from its review, for deletion requests; a one-click, read-only demo console on the site, a `viewer` on fictional data that never reaches the site's real conversations;
   - `npx @boldare/askdare init` can turn the console on, with a generated `ADMIN_SECRET` (a task when the CLI's next change is planned).
+- **Order** (planned 2026-11-29). Decisions first, all at once; each implementation task is written when its ADR is accepted, so it builds what was decided:
+
+  ```
+  Ready now:  x1 · x2 · x3 · x4 · x5 · x6 · s11 · b1
+  x1 ───────────→ a1 → a2 · e1            console roles (ADR-0034)
+  x2 + s11 ─────→ eval tasks              askdare eval (ADR-0035)
+  x3 ───────────→ model settings task     reasoning effort, verbosity (ADR-0036)
+  x4 ───────────→ file store port → S3 add-on   attachments in your bucket (ADR-0037)
+  x5 + b1 ──────→ one task per tool kind  MCP, httpTool, web search, approval (ADR-0038)
+  x6 ───────────→ prompt versions task    (ADR-0039)
+  everything ───→ z1 → y1
+  ```
+
+  - **Decisions:** [`x1`](tasks/0.8-x1-console-roles-adr.md) roles, [`x2`](tasks/0.8-x2-eval-adr.md) eval with spike [`s11`](tasks/0.8-s11-eval-spike.md), [`x3`](tasks/0.8-x3-model-settings-adr.md) model settings, [`x4`](tasks/0.8-x4-file-store-adr.md) file store, [`x5`](tasks/0.8-x5-tools-adr.md) tools, [`x6`](tasks/0.8-x6-prompt-versions-adr.md) prompt versions. ADR numbers 0034 to 0039 are reserved in that order.
+  - **Room first:** [`b1`](tasks/0.8-b1-make-room.md) frees space in the React entry and the headless case before approving a tool call adds to the chat.
+  - **Hot files in 0.8:** `bot/define-bot.ts` takes model settings, prompt versions and the tool presets one after another, in that order; the protocol, `chat/*` and `react/headless.ts` change only for approving a tool call. Ports and add-ons (eval's runner, the file store and its S3 add-on, the console's roles) run beside them.
 - **Follow-ups from 0.7:**
   - **size headroom, a risk:** after 0.7 the React entry has 538 bytes left of its 34 KB and the headless case (`Root` and `useChat`) 86 of its 12 KB (gzipped, on `release/0.7` in CI; 501 and 86 with a local Node's zlib). A 0.8 feature that reaches the chat, such as approving a tool call, makes room first (ADR-0028, decision 3) or comes with an ADR that raises a budget;
   - the console's test questions per bot (ADR-0016), which ADR-0032 left without a configuration surface; they fit `askdare eval`'s test cases;
@@ -142,6 +158,6 @@ New ADRs written at the same time take numbers reserved in their task files (003
 | Loader | `embed/loader.ts`, which no other task changes | Its own |
 | Core | Work on hot files, in the order a release sets | **Yes** |
 
-Every 0.7 task is merged into `release/0.7`. 0.8's console tasks (x1, a1, a2, e1) are planned above; the rest of 0.8's lanes, order and base branch come with its tasks, once it is planned.
+0.7 was merged through `release/0.7`, and that branch is done. 0.8's decisions, spike and docs land on `main`; its code lands on an integration branch `release/0.8`, created from `main` when the first code task starts (creating it needs the maintainer's yes), and its y1 merges it into `main`. 0.7.x patches keep landing on `main` meanwhile, and `release/0.8` merges `main` in after each.
 
 **Branches.** Patches land on `main` with `--no-ff` and ship as they are ready. Every 0.7 task targeted the integration branch `release/0.7` ([RELEASING.md](RELEASING.md)), created from `main` on 2026-11-26 and holding every 0.6.x patch; task y1 merges it into `main`.
