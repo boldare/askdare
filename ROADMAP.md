@@ -44,7 +44,7 @@ Built on `release/0.7` between 2026-11-26 and 2026-11-27 (tasks x1 to x4, p1 to 
 
 The console works only for whoever runs askdare, so a visitor to the site can't see it, and a developer has to read the whole guide before trying it. Two docs tasks, in parallel, after the console redesign (#226) merges:
 - [`0.7-d2`](tasks/0.7-d2-console-screenshots-and-video.md): screenshots of every view and a short video, in `docs/admin.md` and on the site's console and dashboard cards, recorded with `tools/recording/` on the e2e mock;
-- [`0.7-d3`](tasks/0.7-d3-console-quick-start.md): "Try it locally", the console on your own machine in two minutes, linked from getting started and the site.
+- `0.7-d3`, done: ["Try it locally"](docs/admin.md#try-it-locally), the console on your own machine in two minutes, linked from getting started and the site.
 
 ## 0.8: quality and reach
 

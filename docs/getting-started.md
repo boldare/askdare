@@ -116,6 +116,7 @@ mkdir -p .claude/skills && cp -R node_modules/@boldare/askdare/skills/askdare .c
 
 | To… | Read |
 |---|---|
+| See your bots, run doctor, try a playground and read conversations in a console, in two minutes | [Admin console: try it locally](admin.md#try-it-locally) |
 | Look up every option of a bot | [Configuration](configuration.md) |
 | Embed the chat on other sites, inline or behind your own button | [Embedding](embedding.md) |
 | Look up a command or its options | [Command line](cli.md) |
