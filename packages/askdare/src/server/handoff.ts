@@ -4,6 +4,7 @@
  * request to `onLead` or `onHandoff` and are gone; nothing here logs them, and a hook's failure is
  * reported by its error's class name only, since its message may quote them.
  */
+import type { AdminSource } from '../admin/port';
 import type { Bot } from '../bot/define-bot';
 import {
   formSentNote,
@@ -60,6 +61,8 @@ export interface HandoffsConfig {
   readonly onError: (error: AskdareError) => void;
   readonly waitUntil?: ((work: Promise<unknown>) => void) | undefined;
   readonly admin?: AdminWriter | undefined;
+  /** Where the admin store's counts say they came from: `console` for the playground's. */
+  readonly source?: AdminSource | undefined;
   /** The visible messages of the conversation's latest history page, for `content: 'transcript'`. */
   readonly transcript: (bot: Bot, conversationId: string) => Promise<readonly ChatHandoffMessage[]>;
 }
@@ -192,6 +195,8 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     );
   };
 
+  const countSource = config.source ?? 'chat';
+
   const subjectOf = (visitor: HandoffVisitor): string =>
     visitor.identity ? `user:${visitor.identity.id}` : visitor.visitorId;
 
@@ -206,7 +211,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       kind: 'handoff',
       bot: bot.id,
       at: Date.now(),
-      source: 'chat',
+      source: countSource,
       state,
     });
     config.waitUntil?.(work);
@@ -488,7 +493,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
                 kind: 'lead',
                 bot: bot.id,
                 at: Date.now(),
-                source: 'chat',
+                source: countSource,
               });
             }
           })().catch((error: unknown) => reportHook('onLead', error));

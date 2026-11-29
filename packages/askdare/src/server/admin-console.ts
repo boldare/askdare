@@ -7,18 +7,20 @@ import { z } from 'zod';
 import { dayOf } from '../admin/bounds';
 import type { AdminDashboard } from '../admin/dashboard';
 import type { AdminConversationSummary } from '../admin/port';
-import type { Bot } from '../bot/define-bot';
+import { type Bot, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
 import { itemHistory } from '../conversations/history';
 import type { ConversationStoreCheck } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
 import { AskdareError, toAskdareError } from '../errors';
+import type { ChatHandoffReport } from '../handoff/report';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
 import type { HistoryMessage } from '../protocol/history';
 import type { AdminGrant } from '../security/tokens';
 import type { AdminWriter } from './admin-records';
 import { explain } from './explain';
 import type { HandlerConfig } from './handler';
+import type { Handoffs, HandoffVisitor } from './handoff';
 import { assertSameOrigin, bearerToken, errorResponse, jsonResponse, readJson } from './http';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
 
@@ -102,6 +104,33 @@ const doctorBody = z.object({ stream: z.boolean().optional() });
 export type DoctorProgress =
   | { readonly type: 'stores'; readonly checks: readonly DoctorCheck[] }
   | { readonly type: 'bot'; readonly id: string; readonly checks: readonly DoctorCheck[] };
+
+/**
+ * What the playground shows in place of a handoff's delivery (ADR-0032, "As built"): the report
+ * `onHandoff` would have got, without its IDs, the visitor's pseudonym or the conversation's ID,
+ * and with the transcript as a count and the contact as field names.
+ */
+export interface ConsoleHandoffFrame {
+  readonly type: 'console.handoff';
+  readonly trigger: ChatHandoffReport['trigger'];
+  readonly reason: ChatHandoffReport['reason'];
+  readonly available: boolean;
+  readonly contact?: readonly string[] | undefined;
+  readonly summary?: string | undefined;
+  readonly transcript?: number | undefined;
+}
+
+export function consoleHandoffFrame(report: ChatHandoffReport): ConsoleHandoffFrame {
+  return {
+    type: 'console.handoff',
+    trigger: report.trigger,
+    reason: report.reason,
+    available: report.available,
+    ...(report.contact ? { contact: Object.keys(report.contact) } : {}),
+    ...(report.summary ? { summary: report.summary } : {}),
+    ...(report.transcript ? { transcript: report.transcript.length } : {}),
+  };
+}
 
 /** Where a handoff or a form happened under an answer, without the handles that would act on it. */
 function reviewMarkers(message: HistoryMessage): Record<string, unknown> {
@@ -282,6 +311,11 @@ export interface AdminConsoleDependencies {
   readonly doctor: (onProgress?: (event: DoctorProgress) => void) => Promise<DoctorReport>;
   /** Deletes a conversation the caller checked: admin records, the conversation, then its files. */
   readonly deleteConversation: (conversationId: string, signal: AbortSignal) => Promise<void>;
+  /**
+   * The handoff steps for playground turns: the chat's, with `preview` in place of the app's
+   * `onHandoff` (when it has one) and no `onLead`, counted as the console's.
+   */
+  readonly playgroundHandoffs: (preview: (report: ChatHandoffReport) => void) => Handoffs;
 }
 
 type Session = AdminGrant & { readonly expiresAt: number };
@@ -465,6 +499,13 @@ export function createAdminConsole(
       locale: body.locale ?? (bot.widget.locale === 'auto' ? 'en' : bot.widget.locale),
     };
     const gateway = config.gateway();
+    // The same reserved tools as the chat (ADR-0030, ADR-0031). A handoff reaches the playground's
+    // preview instead of `onHandoff`; forms can't be sent from here, so no lead reaches `onLead`.
+    let writeFrame: ((frame: ConsoleHandoffFrame) => void) | undefined;
+    const handoffs =
+      bot.handoff?.model || offersForms(bot)
+        ? dependencies.playgroundHandoffs((report) => writeFrame?.(consoleHandoffFrame(report)))
+        : undefined;
     const reservation = await config.limits.beginTurn(bot, {
       clientIp: config.clientIp(request),
       visitorId,
@@ -498,6 +539,27 @@ export function createAdminConsole(
       transcript: config.onTranscript,
       record: writer ? (turn) => writer.turn(bot, 'console', turn) : undefined,
       recordText: writer?.transcripts,
+      consoleFrames: (write) => {
+        writeFrame = write;
+      },
+      actions: handoffs
+        ? async (id) => {
+            // The admin's playground visitor: form handles are bound to it and the conversation.
+            const visitor: HandoffVisitor = {
+              visitorId,
+              key: undefined,
+              identity: undefined,
+              locale: context.locale,
+              clientIp: config.clientIp(request),
+            };
+            return {
+              handoff: await handoffs.forTurn(tokens, bot, visitor, id),
+              showForm: offersForms(bot)
+                ? (name, callId) => handoffs.showForm(tokens, bot, visitor, id, name, callId)
+                : undefined,
+            };
+          }
+        : undefined,
       reserveCall: () => reservation.extend(),
       reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
       lockConversation: checksOutput(bot.guardrails)
@@ -557,11 +619,16 @@ export function createAdminConsole(
     return json(page.cursor ? { items, cursor: page.cursor } : { items });
   };
 
-  /** The conversation store's latest history page, or undefined for an unknown conversation. */
+  /**
+   * The conversation store's latest history page, and whether the playground made the
+   * conversation (its owner is an admin); undefined for an unknown conversation.
+   */
   const readHistory = async (
     id: string,
     signal: AbortSignal,
-  ): Promise<readonly HistoryMessage[] | undefined> => {
+  ): Promise<
+    { readonly messages: readonly HistoryMessage[]; readonly console: boolean } | undefined
+  > => {
     const info = await config.conversations.info(id, signal);
     const bot = info ? config.bots.find((candidate) => candidate.id === info.botId) : undefined;
     if (!info || !bot) return undefined;
@@ -571,7 +638,7 @@ export function createAdminConsole(
       checked: checksOutput(bot.guardrails),
       knowledge: bot.knowledge?.index,
     });
-    return history.messages;
+    return { messages: history.messages, console: info.owner?.startsWith('admin:') === true };
   };
 
   /**
@@ -592,22 +659,25 @@ export function createAdminConsole(
       : undefined;
     const marks = recordBot !== undefined && (recordBot.handoff || recordBot.forms.length > 0);
     const read: {
-      readonly messages?: readonly HistoryMessage[] | undefined;
+      readonly history?: Awaited<ReturnType<typeof readHistory>>;
       readonly error?: unknown;
     } =
       records.length > 0 && !marks
         ? {}
         : await readHistory(id, request.signal).then(
-            (messages) => ({ messages }),
+            (history) => ({ history }),
             (error: unknown) => ({ error }),
           );
     if (records.length > 0) {
       // Best effort: a review without the markers is still a review.
-      const history = 'messages' in read ? read.messages : undefined;
       const marked = new Map(
-        (history ?? []).map((message) => [message.id, reviewMarkers(message)] as const),
+        (read.history?.messages ?? []).map(
+          (message) => [message.id, reviewMarkers(message)] as const,
+        ),
       );
       return json({
+        // The playground's conversations: their handoffs were previews, never delivered.
+        source: records[0]?.source ?? 'chat',
         transcript: records.map(({ conversationId: _id, visitor: _visitor, ...record }) => ({
           ...record,
           ...(record.itemId ? marked.get(record.itemId) : {}),
@@ -615,10 +685,11 @@ export function createAdminConsole(
       });
     }
     if ('error' in read) throw read.error;
-    const history = read.messages;
+    const history = read.history;
     if (!history) return json({ transcript: [] });
     return json({
-      messages: history.map((message) => ({
+      source: history.console ? 'console' : 'chat',
+      messages: history.messages.map((message) => ({
         role: message.role,
         text: message.text,
         attachments: message.attachments,

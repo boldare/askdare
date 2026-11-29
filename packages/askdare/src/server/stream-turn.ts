@@ -106,6 +106,14 @@ export interface StreamTurnOptions {
   readonly actions?:
     | ((conversationId: string) => Promise<Pick<TurnRequest, 'handoff' | 'showForm'>>)
     | undefined;
+  /**
+   * The console's playground only (ADR-0032, "As built"): called once with a writer for frames
+   * outside the protocol, which only the console reads, such as what a handoff would have sent.
+   * They are neither numbered nor logged for a resume. Never set for the chat.
+   */
+  readonly consoleFrames?:
+    | ((write: (frame: { readonly type: `console.${string}` }) => void) => void)
+    | undefined;
   /** Holds the budget for one more model call before a tool round; see `TurnRequest`. */
   readonly reserveCall?: (() => Promise<boolean>) | undefined;
   /**
@@ -204,6 +212,9 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           closed = true;
         }
       };
+      options.consoleFrames?.((frame) =>
+        write(`event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`),
+      );
       // Every event is numbered, for the frame's `id:`, and logged once the turn's key is known,
       // also after the visitor left: a resumed stream continues from the log (ADR-0027).
       let seq = 0;

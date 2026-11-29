@@ -58,7 +58,7 @@ import {
   themeAsset,
 } from './embed-page';
 import type { ChatFeedbackReport } from './feedback-report';
-import { createHandoffs, type HandoffVisitor } from './handoff';
+import { createHandoffs, type HandoffsConfig, type HandoffVisitor } from './handoff';
 import {
   assertSameOrigin,
   bearerToken,
@@ -530,7 +530,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     });
   };
 
-  const handoffs = createHandoffs({
+  const handoffSetup: HandoffsConfig = {
     limits: config.limits,
     conversations: config.conversations,
     onHandoff: config.onHandoff,
@@ -542,7 +542,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       (
         await latestHistory(bot, conversationId, AbortSignal.timeout(DELETE_TIMEOUT_MS))
       ).messages.map(({ role, text }) => ({ role, text })),
-  });
+  };
+  const handoffs = createHandoffs(handoffSetup);
 
   /** The bot's own language, for requests that don't carry the visitor's. */
   const botLocale = (bot: Bot): string => (bot.widget.locale === 'auto' ? 'en' : bot.widget.locale);
@@ -1437,6 +1438,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           report,
           doctor: doctorReport,
           deleteConversation: deleteOwned,
+          // The playground's handoffs reach a preview instead of the app's hooks, and count as
+          // the console's (ADR-0032, "As built").
+          playgroundHandoffs: (preview) =>
+            createHandoffs({
+              ...handoffSetup,
+              onHandoff: config.onHandoff && preview,
+              onLead: undefined,
+              source: 'console',
+            }),
         })
       : undefined;
 
