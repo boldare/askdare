@@ -3,11 +3,13 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminStore } from '../admin/port';
-import { createBot } from '../bot/define-bot';
+import { type Bot, createBot } from '../bot/define-bot';
 import { memoryConversations } from '../conversations/memory';
 import type { ConversationStore } from '../conversations/port';
 import { defineForm } from '../forms/define-form';
+import type { ChatLeadReport } from '../forms/lead-report';
 import type { ModelGateway, TurnRequest } from '../gateway';
+import type { ChatHandoffReport } from '../handoff/report';
 import { createLimits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
 import type { ProtocolEvent } from '../protocol/events';
@@ -77,6 +79,8 @@ const knowledgeBot = createBot({
 
 const turns: TurnRequest[] = [];
 const deletedFiles: string[] = [];
+/** What the fake model does in a turn before it answers; reset by `setup()`. */
+let script: (request: TurnRequest) => Promise<void> = async () => {};
 const gateway: ModelGateway = {
   deleteFiles: async (fileIds) => {
     deletedFiles.push(...fileIds);
@@ -86,6 +90,7 @@ const gateway: ModelGateway = {
   diagnose: async () => [{ status: 'ok', title: 'Model is available.' }],
   runTurn: async (request) => {
     turns.push(request);
+    await script(request);
     request.emit({ type: 'text.delta', messageId: request.messageId, delta: 'Hello!' });
     return {
       reason: 'completed',
@@ -113,6 +118,8 @@ interface Setup {
   readonly usage: ChatUsageReport[];
   readonly errors: string[];
   readonly settled: Promise<unknown>[];
+  readonly handoffs: ChatHandoffReport[];
+  readonly leads: ChatLeadReport[];
 }
 
 function setup(
@@ -127,8 +134,13 @@ function setup(
     onFeedback?: HandlerConfig['onFeedback'];
     /** false: no IDENTITY_SECRET. */
     identity?: false;
+    /** Bots besides `support` and `docs`. */
+    bots?: readonly Bot[];
   } = {},
 ): Setup {
+  script = async () => {};
+  const handoffs: ChatHandoffReport[] = [];
+  const leads: ChatLeadReport[] = [];
   const store = options.store ?? memoryAdminStore();
   const conversations = options.conversations ?? memoryConversations();
   const usage: ChatUsageReport[] = [];
@@ -158,7 +170,7 @@ function setup(
           ...options.admin,
         };
   const handler = createRequestHandler({
-    bots: [bot, knowledgeBot],
+    bots: [bot, knowledgeBot, ...(options.bots ?? [])],
     basePath: '/api/chat',
     assets,
     gateway: () => gateway,
@@ -174,6 +186,12 @@ function setup(
       usage.push(report);
     },
     onFeedback: options.onFeedback,
+    onHandoff: (report) => {
+      handoffs.push(report);
+    },
+    onLead: (report) => {
+      leads.push(report);
+    },
     identity: () =>
       options.identity === false
         ? undefined
@@ -181,7 +199,7 @@ function setup(
     waitUntil: (work) => settled.push(work),
     admin,
   });
-  return { handler, store, conversations, usage, errors, settled };
+  return { handler, store, conversations, usage, errors, settled, handoffs, leads };
 }
 
 function post(path: string, body: unknown, headers: Record<string, string> = {}): Request {
@@ -583,9 +601,179 @@ describe('the playground', () => {
       await handler(
         post('/admin/api/conversation', { conversation: list.items[0]?.reference }, bearer(token)),
       )
-    ).json()) as { transcript: { input: string; answer: string; conversationId?: string }[] };
+    ).json()) as {
+      source: string;
+      transcript: { input: string; answer: string; conversationId?: string }[];
+    };
+    expect(review.source).toBe('console');
     expect(review.transcript).toMatchObject([{ input: 'Hi', answer: 'Hello!' }]);
     expect(review.transcript[0]?.conversationId).toBeUndefined();
+  });
+});
+
+describe("the playground's handoffs and forms", () => {
+  const offer = defineForm({
+    name: 'offer',
+    description: 'Contact details for an offer.',
+    title: 'Get an offer',
+    fields: [
+      { name: 'email', type: 'email', label: 'Email', required: true },
+      { name: 'consent', type: 'consent', label: 'You may contact me.', required: true },
+    ],
+  });
+  const contact = defineForm({
+    name: 'contact',
+    model: false,
+    title: 'Contact',
+    fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+  });
+  const sales = createBot({
+    id: 'sales',
+    model: 'test-model',
+    instructions: 'Sell.',
+    forms: [offer],
+    handoff: { content: 'transcript' },
+  });
+  const desk = createBot({
+    id: 'desk',
+    model: 'test-model',
+    instructions: 'Help.',
+    forms: [contact],
+    handoff: { form: 'contact' },
+  });
+
+  /** A playground turn's protocol events and its console-only frames, by type. */
+  async function playgroundTurn(handler: RequestHandler, token: string | undefined, botId: string) {
+    const text = await (
+      await handler(post('/admin/api/message', { botId, text: 'Hi' }, bearer(token)))
+    ).text();
+    const raw = new SseParser().push(text);
+    return {
+      text,
+      events: raw.flatMap((frame) => {
+        const result = decodeEvent(frame);
+        return result.ok ? [result.event] : [];
+      }),
+      frames: raw
+        .filter((frame) => frame.event.startsWith('console.'))
+        .map((frame) => JSON.parse(frame.data) as Record<string, unknown>),
+    };
+  }
+
+  /** The playground's only conversation today, and the visitor ID its owner implies. */
+  async function playgroundConversation(store: AdminStore, conversations: ConversationStore) {
+    const day = today();
+    const listed = await store.conversations({
+      from: day,
+      to: day,
+      source: 'console',
+      order: 'latest',
+      limit: 10,
+    });
+    const id = listed.items[0]?.conversationId ?? '';
+    const owner = (await conversations.info(id))?.owner ?? '';
+    return { id, visitorId: `v_${owner.slice('admin:'.length, 'admin:'.length + 32)}` };
+  }
+
+  it('offers the reserved tools only to a bot that has them', async () => {
+    const { handler } = setup({ bots: [sales] });
+    const { token } = await signIn(handler);
+    await playgroundTurn(handler, token, 'support');
+    expect(turns.at(-1)?.handoff).toBeUndefined();
+    expect(turns.at(-1)?.showForm).toBeUndefined();
+    await playgroundTurn(handler, token, 'sales');
+    expect(turns.at(-1)?.handoff?.offered).toBe(true);
+    expect(turns.at(-1)?.showForm).toBeTypeOf('function');
+  });
+
+  it('shows what a handoff would send instead of calling onHandoff, counted as the console', async () => {
+    const { handler, store, conversations, settled, handoffs } = setup({ bots: [sales] });
+    const { token } = await signIn(handler);
+    const states: string[] = [];
+    script = async (request) => {
+      const result = await request.handoff?.run({
+        callId: 'call_1',
+        arguments: JSON.stringify({ reason: 'complaint', summary: 'Wants a refund.' }),
+      });
+      states.push(result?.state ?? 'none');
+    };
+    const turn = await playgroundTurn(handler, token, 'sales');
+    await Promise.all(settled);
+    expect(states).toEqual(['sent']);
+    expect(handoffs).toEqual([]);
+    expect(turn.frames).toEqual([
+      {
+        type: 'console.handoff',
+        trigger: 'model',
+        reason: 'complaint',
+        available: true,
+        summary: 'Wants a refund.',
+        transcript: expect.any(Number),
+      },
+    ]);
+    // Neither the conversation's ID, the handoff's nor the visitor's pseudonym reach the page.
+    const { id } = await playgroundConversation(store, conversations);
+    expect(id).not.toBe('');
+    expect(turn.text).not.toContain(id);
+    expect(turn.text).not.toContain('ho_');
+    const day = today();
+    const counted = async (source: 'chat' | 'console') =>
+      (await store.days({ from: day, to: day, source })).bots.find((row) => row.bot === 'sales')
+        ?.handoffs.sent ?? 0;
+    expect(await counted('console')).toBe(1);
+    expect(await counted('chat')).toBe(0);
+
+    // Without transcripts, the review comes from the conversation store, still marked console.
+    const created = turn.events.find((event) => event.type === 'conversation.created');
+    const reference = created?.type === 'conversation.created' ? created.resumeToken : '';
+    const review = (await (
+      await handler(post('/admin/api/conversation', { conversation: reference }, bearer(token)))
+    ).json()) as { source: string; messages: unknown[] };
+    expect(review.source).toBe('console');
+  });
+
+  it("binds a shown form's handle to the playground's visitor and conversation", async () => {
+    const { handler, store, conversations, settled, leads } = setup({ bots: [sales, desk] });
+    const { token } = await signIn(handler);
+    let lead: { readonly handle: string } | undefined;
+    script = async (request) => {
+      lead = await request.showForm?.('offer', 'call_1');
+    };
+    await playgroundTurn(handler, token, 'sales');
+    await Promise.all(settled);
+    const shown = await playgroundConversation(store, conversations);
+    expect(await tokens.verifyForm(lead?.handle ?? '', 'sales')).toMatchObject({
+      visitorId: shown.visitorId,
+      conversationId: shown.id,
+      form: 'offer',
+      purpose: 'lead',
+    });
+    // Another bot can't take it, and no lead was sent.
+    await expect(tokens.verifyForm(lead?.handle ?? '', 'desk')).rejects.toThrow();
+    expect(leads).toEqual([]);
+  });
+
+  it("asks for a handoff's contact form, bound the same way, with nothing sent", async () => {
+    const { handler, store, conversations, settled, handoffs } = setup({ bots: [desk] });
+    const { token } = await signIn(handler);
+    let result: Awaited<ReturnType<NonNullable<TurnRequest['handoff']>['run']>> | undefined;
+    script = async (request) => {
+      result = await request.handoff?.run({
+        callId: 'call_1',
+        arguments: JSON.stringify({ reason: 'cannot_help' }),
+      });
+    };
+    const turn = await playgroundTurn(handler, token, 'desk');
+    await Promise.all(settled);
+    expect(result).toMatchObject({ state: 'requested', form: { name: 'contact' } });
+    const shown = await playgroundConversation(store, conversations);
+    expect(await tokens.verifyForm(result?.form?.handle ?? '', 'desk')).toMatchObject({
+      visitorId: shown.visitorId,
+      conversationId: shown.id,
+      purpose: 'handoff',
+    });
+    expect(turn.frames).toEqual([]);
+    expect(handoffs).toEqual([]);
   });
 });
 

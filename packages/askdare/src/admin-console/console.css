@@ -1312,6 +1312,60 @@ input[aria-invalid="true"] {
 
 /* ---------- Playground ---------- */
 
+/* A form the bot showed, read-only, and what a handoff would send, under the answer. */
+.ac-pg-form,
+.ac-pg-preview {
+  display: grid;
+  gap: 10px;
+  max-width: 420px;
+  margin: 8px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.ac-pg-form legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.ac-pg-form .ac-field > label {
+  font-weight: 400;
+  font-size: 0.86rem;
+}
+
+.ac-pg-consent {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+
+.ac-pg-consent input {
+  order: -1;
+}
+
+.ac-pg-form .ac-note,
+.ac-pg-preview .ac-note,
+.ac-pg-preview .ac-meta {
+  margin: 0;
+}
+
+.ac-pg-preview dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.ac-pg-preview dt {
+  color: var(--muted);
+}
+
+.ac-pg-preview dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .ac-chat {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
