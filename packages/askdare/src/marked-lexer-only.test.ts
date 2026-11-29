@@ -12,6 +12,8 @@ const SAMPLES = [
   '```js\nlet x = 1;\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |',
   '<b>html</b> &amp; &#169; ![image](x.png) www.example.com mail@example.com\n\n---\nline  \nbreak',
   '[ref]: https://example.com\n\n[ref] and [text][ref]',
+  'Title\n===\n\nSub\n---\npara\n- list after it\n| a |\n| - |\n| 1 |\npara\n> quote',
+  '*a **b** c* _d_ __e__ ***f*** foo*bar*baz _a_b_ **"q"** ~one~ ~~two~~ https://x.example/z?q www.a.example',
   '*'.repeat(60),
   '',
 ];
@@ -31,21 +33,23 @@ describe('marked, cut to its lexer', () => {
     }
   });
 
-  it('points the pedantic and breaks rules at GFM and cuts what only they used', async () => {
+  it('points every rule table at GFM and cuts what only the other rules used', async () => {
     const file = createRequire(import.meta.url).resolve('marked');
     const whole = await readFile(file, 'utf8');
     const cut = lexerOnlyMarked(whole);
-    expect(cut.match(/\{normal:[\w$]+,gfm:([\w$]+)(?:,breaks:\1)?,pedantic:\1\}/g)).toHaveLength(2);
+    expect(cut.match(/\{normal:([\w$]+),gfm:\1(?:,breaks:\1)?,pedantic:\1\}/g)).toHaveLength(2);
     // The pedantic rules' own expressions are gone.
     expect(whole).toContain('openQuote');
     expect(cut).not.toContain('openQuote');
   });
 
-  it('cuts only variables the rule tables made unused', () => {
+  it('cuts only rules GFM replaces and variables the cut left unused', () => {
     const code =
-      'var u=g(1),a=g(2),b=g(3),c=h(b),t={normal:a,gfm:a,pedantic:c},i={normal:a,gfm:a,breaks:b,pedantic:a};export{t as T,i as I};';
+      'var u=g(1),a=g(2),b=g(3),c=h(b),n={x:b,y:u},m={...n,x:a},o={p:c,r:u},q={...o,p:a},' +
+      't={normal:n,gfm:m,pedantic:c},i={normal:o,gfm:q,breaks:c,pedantic:o};export{t as T,i as I};';
     expect(dropUnusedRules(code)).toBe(
-      'var u=g(1),a=g(2),t={normal:a,gfm:a,pedantic:a},i={normal:a,gfm:a,breaks:a,pedantic:a};export{t as T,i as I};',
+      'var u=g(1),a=g(2),n={y:u},m={...n,x:a},o={r:u},q={...o,p:a},' +
+        't={normal:m,gfm:m,pedantic:m},i={normal:q,gfm:q,breaks:q,pedantic:q};export{t as T,i as I};',
     );
   });
 
@@ -54,5 +58,11 @@ describe('marked, cut to its lexer', () => {
     expect(() => dropUnusedRules('var a={normal:1,gfm:2};export{a as A};')).toThrow(
       /marked-lexer-only/,
     );
+    // GFM rules that don't extend the normal ones.
+    expect(() =>
+      dropUnusedRules(
+        'var n={x:1},m={x:2},t={normal:n,gfm:m,pedantic:n},i={normal:n,gfm:m,breaks:m,pedantic:n};export{t as T,i as I};',
+      ),
+    ).toThrow(/marked-lexer-only/);
   });
 });

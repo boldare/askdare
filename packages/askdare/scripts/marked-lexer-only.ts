@@ -107,9 +107,11 @@ function objects(node: unknown, found: Node[] = []): Node[] {
 }
 
 /**
- * Points the `pedantic` and `breaks` entries of marked's two rule tables (`{normal, gfm,
- * pedantic}` for blocks, `{normal, gfm, breaks, pedantic}` for inline text) at the GFM rules, then
- * cuts the variables that only they used. Variables unused before stay, so nothing else goes.
+ * Points every entry of marked's two rule tables (`{normal, gfm, pedantic}` for blocks, `{normal,
+ * gfm, breaks, pedantic}` for inline text) at the GFM rules. The GFM rules spread the normal ones
+ * (`{...normal, table: …}`), so the normal rules that GFM replaces are dropped from that base.
+ * Then it cuts the variables that only the dropped rules used. Variables unused before stay, so
+ * nothing else goes.
  */
 export function dropUnusedRules(code: string): string {
   // A spread (`...rules`) has no key.
@@ -122,15 +124,39 @@ export function dropUnusedRules(code: string): string {
     return keys === 'normal,gfm,pedantic' || keys === 'normal,gfm,breaks,pedantic';
   });
   if (tables.length !== 2) throw new Error('marked-lexer-only: no rule tables found');
+  const declarators = new Map(
+    declarations(code).flatMap((statement) =>
+      (statement['declarations'] as Node[]).map(
+        (declarator) => [(declarator['id'] as Node)['name'], declarator['init'] as Node] as const,
+      ),
+    ),
+  );
   const edits = tables.flatMap((table) => {
     const properties = table['properties'] as Node[];
     const gfm = properties.find((property) => keyOf(property) === 'gfm')?.['value'] as Node;
-    return properties
-      .filter((property) => keyOf(property) === 'pedantic' || keyOf(property) === 'breaks')
-      .map((property) => ({
-        node: property['value'] as Node,
-        text: code.slice(gfm.start, gfm.end),
-      }));
+    // `gfm = {...normal, key: …}`: the keys it replaces in `normal`.
+    const rules = declarators.get(gfm['name']);
+    const [spread, ...own] = (rules?.['properties'] ?? []) as Node[];
+    const base = declarators.get((spread?.['argument'] as Node | undefined)?.['name']);
+    if (spread?.type !== 'SpreadElement' || base?.type !== 'ObjectExpression') {
+      throw new Error('marked-lexer-only: the GFM rules no longer extend the normal ones');
+    }
+    const replaced = new Set(own.map(keyOf));
+    const list = base['properties'] as Node[];
+    return [
+      ...properties
+        .filter((property) => keyOf(property) !== 'gfm')
+        .map((property) => ({
+          node: property['value'] as Node,
+          text: code.slice(gfm.start, gfm.end),
+        })),
+      ...list.flatMap((property, index) => {
+        if (!replaced.has(keyOf(property))) return [];
+        // Up to the next property, comma included; a trailing comma left behind is valid.
+        const node = { start: property.start, end: list[index + 1]?.start ?? property.end };
+        return [{ node, text: '' }];
+      }),
+    ];
   });
   const before = unused(code);
   let result = code;
