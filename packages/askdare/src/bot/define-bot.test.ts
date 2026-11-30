@@ -352,7 +352,7 @@ describe('createBot', () => {
         /model\.verbosity Invalid option/,
       );
       expect(() => createBot(definition({ id: 'm', reasoningEffort: 'low' }))).toThrow(
-        /model Unrecognized key: "reasoningEffort"/,
+        /model Unrecognized key: "reasoningEffort"\.$/,
       );
       expect(() =>
         createBot(definition({ id: 'm', reasoning: { effort: 'low', mode: 'pro' } })),

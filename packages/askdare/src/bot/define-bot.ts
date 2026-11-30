@@ -799,6 +799,12 @@ export function compactionWarnings(bots: readonly Bot[], providerStore: boolean)
     );
 }
 
+/** Whether `model` names a model, as a string or as `id`; without one, the hint names ASKDARE_MODEL. */
+function hasModelId(model: unknown): boolean {
+  const id = typeof model === 'object' && model !== null ? (model as { id?: unknown }).id : model;
+  return typeof id === 'string' && id.trim() !== '';
+}
+
 /**
  * Declares a chatbot. Validates eagerly so misconfiguration fails at startup, not on the first
  * visitor's message.
@@ -827,7 +833,7 @@ export function createBot(definition: BotDefinition): Bot {
       .map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`)
       .join('; ');
     // The most common first-run failure: the model comes from an environment variable that isn't set.
-    const hint = parsed.error.issues.some((issue) => /^model(\.id)?$/.test(issue.path.join('.')))
+    const hint = !hasModelId(definition.model)
       ? ' Set the model in the bot definition, usually as model: process.env.ASKDARE_MODEL with ASKDARE_MODEL in .env.local and in every environment that builds or runs the app (on Vercel: Production and Preview).'
       : '';
     throw new TypeError(`[askdare] Invalid bot "${String(definition.id)}": ${issues}.${hint}`);

@@ -19,10 +19,10 @@ export function modelSettingsParams(
 }
 
 /** The request parameters a model may reject, by the name `defineBot` gives them. */
-const SETTING_NAMES: Readonly<Record<string, string>> = {
-  'reasoning.effort': 'model.reasoning.effort',
-  'text.verbosity': 'model.verbosity',
-};
+const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
+  ['reasoning.effort', 'model.reasoning.effort'],
+  ['text.verbosity', 'model.verbosity'],
+]);
 
 /**
  * The `defineBot` name of the setting a model rejected, or undefined for any other error.
@@ -33,5 +33,5 @@ const SETTING_NAMES: Readonly<Record<string, string>> = {
 export function rejectedSetting(error: unknown): string | undefined {
   if (!(error instanceof APIError) || error.status !== 400) return undefined;
   const { param } = error;
-  return typeof param === 'string' ? SETTING_NAMES[param] : undefined;
+  return typeof param === 'string' ? SETTING_NAMES.get(param) : undefined;
 }

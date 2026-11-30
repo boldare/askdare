@@ -424,7 +424,10 @@ describe('the admin console route', () => {
     expect(support['instructions']).toBe('Be brief.');
     expect(support['tools']).toEqual(['lookup']);
     // Unset settings are not sent, so the model's own default applies (ADR-0036).
-    expect(support['modelSettings']).toEqual({ reasoningEffort: null, verbosity: null });
+    expect(support['modelSettings']).toEqual({
+      reasoningEffort: 'model default',
+      verbosity: 'model default',
+    });
     // Hooks are shown as whether they are set, never as code.
     expect(support['guardrails']).toMatchObject({ onInput: true, onOutput: false });
     expect(JSON.stringify(view)).not.toContain('owner-1');
