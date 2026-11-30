@@ -79,8 +79,9 @@ export default async function AdminPage({
           <p>
             Signed in as <strong>{visitor.email}</strong>.
           </p>
-          <OpenConsole token={openConsoleToken} auto={signout === undefined} />
-          <SignOut />
+          <OpenConsole token={openConsoleToken} auto={signout === undefined}>
+            <SignOut />
+          </OpenConsole>
         </Panel>
       );
   }

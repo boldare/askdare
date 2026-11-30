@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { type ReactNode, useEffect, useRef, useState, useTransition } from 'react';
 
 /** The console's address; the token goes in the fragment, which never reaches a server or a log. */
 const CONSOLE = '/api/chat/admin';
@@ -15,13 +15,18 @@ const STAY = '/admin?signout';
  * and open it again. When the server action says no (`null`: the session ended or the account was
  * taken off ADMIN_ALLOW), the browser goes to `/admin?signout`, which shows why and opens nothing by
  * itself, so a page and an action that disagree can't bounce between each other.
+ *
+ * `children` (Sign out) are hidden while the console is opening, so a sign-out can't be overtaken
+ * by the console opening anyway.
  */
 export function OpenConsole({
   token,
   auto = false,
+  children,
 }: {
   readonly token: () => Promise<string | null>;
   readonly auto?: boolean;
+  readonly children?: ReactNode;
 }) {
   const [pending, startTransition] = useTransition();
   const [failed, setFailed] = useState(false);
@@ -44,6 +49,14 @@ export function OpenConsole({
     started.current = true;
     open(true);
   }, []);
+  // Back to this page from the console may restore it as it was, still opening: load it afresh.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', restored);
+    return () => window.removeEventListener('pageshow', restored);
+  }, []);
   return (
     <>
       <button
@@ -59,6 +72,7 @@ export function OpenConsole({
           The console didn't open. Try again.
         </p>
       ) : null}
+      {pending ? null : children}
     </>
   );
 }
