@@ -118,6 +118,7 @@ Without `--env-file`, `doctor` reads the environment the way `next dev` does: va
 | Conversations | Only with `openaiConversations()`, the default: the key can create and delete a conversation. | Write access to conversations |
 | Knowledge base | Only with `knowledge.vectorStoreId`: the vector store exists in the project and hasn't expired. A store without searchable documents, or with documents still indexing or failed, gives a warning. | Vector Stores: Read |
 | Knowledge index | Only with `knowledge.index`: the index's own checks, such as `pgvectorIndex`'s: the database answers, pgvector and the schema are there, the index was synced, and with the bot's embedder. | |
+| Instructions | Every [prompt version](prompt-versions.md)'s instructions resolve for an anonymous visitor in the bot's language: a function that throws, or returns nothing, fails here. A bot with named versions or an experiment also gets a line listing them and their shares. | |
 | Conversation store | Only with a store that checks itself, such as `postgresConversations()`: the database answers and its schema is current. | |
 | Voice input | Only with `voice`: the transcription model is available, and the key can transcribe one second of silence. A transcription model with an announced shutdown gives a warning with the date, like the bot's model. | Model capabilities: Request |
 | Attachments | Only with `attachments`: the key can upload and delete a small file. | Files: Write |

@@ -770,6 +770,27 @@ interface WidgetConfig {
   /** Default `auto`: follows the visitor's system setting. */
   readonly colorScheme?: ColorScheme;
 }
+/** Another version of a bot's instructions (ADR-0039). Everything else is the bot's. */
+interface BotVersion {
+  /** As the bot's `instructions`: a string, or a function of the request's context. */
+  readonly instructions: string | ((context: BotContext) => string);
+}
+/**
+ * Splits new conversations between a bot's versions by visitor (ADR-0039). A conversation keeps the
+ * version it got; changing the split or the name affects new conversations only.
+ */
+interface BotExperiment {
+  /**
+   * Names the experiment, as a version is named: 1-32 lowercase letters, digits or dashes,
+   * starting with a letter. Another name re-buckets every visitor.
+   */
+  readonly name: string;
+  /**
+   * Each version's share of new conversations: integers from 0 to 100 that add up to 100, keyed by
+   * the bot's `version` and the names in `versions`. The shares become ranges in this order.
+   */
+  readonly split: Readonly<Record<string, number>>;
+}
 /** A bot's settings; the guardrail options (`moderation`, `onInput`, …) are in `GuardrailOptions`. */
 interface BotDefinition extends GuardrailOptions {
   /** URL-safe identifier used in the script tag (`widget.js?bot=<id>`) and routes. */
@@ -780,6 +801,18 @@ interface BotDefinition extends GuardrailOptions {
    */
   readonly model: string | BotModel;
   readonly instructions: string | ((context: BotContext) => string);
+  /**
+   * Names `instructions`, for the reports and the admin store (ADR-0039): 1-32 lowercase letters,
+   * digits or dashes, starting with a letter. Default `default`. Change the text, change the name.
+   */
+  readonly version?: string | undefined;
+  /**
+   * Other versions of the instructions by name, at most 9. A version answers new conversations
+   * only through `experiment`; without a share it is still there for the console's playground.
+   */
+  readonly versions?: Readonly<Record<string, BotVersion>> | undefined;
+  /** Splits new conversations between the versions. Off when absent: the bot's own answers. */
+  readonly experiment?: BotExperiment | undefined;
   readonly limits?: BotLimits;
   /** Server-side functions the model may call; see `defineTool`. Keep it under about 20. */
   readonly tools?: readonly Tool[];
@@ -840,7 +873,7 @@ interface BotHandle {
  * visitor's message.
  */
 declare function defineBot(definition: BotDefinition): BotHandle;
-export { ThemeTokens as A, defineForm as B, ToolContext as C, ThemeDefinition as D, ColorScheme as E, HumanVerifier as F, AdminRole as G, AdminDashboard as H, Form as I, FormDefinition as L, VisitorIdentity as M, HumanChallenge as N, defineTheme as O, HumanCheckContext as P, FormField as R, Tool as S, defineTool as T, AdminDashboardHandler as U, FormText as V, AdminDashboardRequest as W, GuardContext as _, BotLimits as a, GuardrailOptions as b, HandoffConfig as c, VoiceConfig as d, WidgetConfig as f, Verbosity as g, ReasoningEffort as h, BotHandle as i, ThemeVariants as j, PresetName as k, HandoffLimits as l, BotModel as m, BotContext as n, BotSecurity as o, defineBot as p, BotDefinition as r, HandoffAvailabilityContext as s, AttachmentConfig as t, KnowledgeConfig as u, GuardHook as v, ToolDefinition as w, ModerationConfig as x, GuardVerdict as y, FormFieldType as z };
+export { defineTheme as A, FormField as B, ModerationConfig as C, defineTool as D, ToolDefinition as E, HumanChallenge as F, AdminDashboardHandler as G, defineForm as H, HumanCheckContext as I, AdminDashboardRequest as K, HumanVerifier as L, ThemeTokens as M, ThemeVariants as N, ColorScheme as O, VisitorIdentity as P, Form as R, GuardrailOptions as S, ToolContext as T, FormText as U, FormFieldType as V, AdminDashboard as W, ReasoningEffort as _, BotHandle as a, GuardHook as b, BotVersion as c, HandoffLimits as d, KnowledgeConfig as f, BotModel as g, defineBot as h, BotExperiment as i, PresetName as j, ThemeDefinition as k, HandoffAvailabilityContext as l, WidgetConfig as m, BotContext as n, BotLimits as o, VoiceConfig as p, AdminRole as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, HandoffConfig as u, Verbosity as v, Tool as w, GuardVerdict as x, GuardContext as y, FormDefinition as z };
 
 // ==== embed.d.ts ====
 
@@ -864,7 +897,7 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { A as ThemeTokens, B as defineForm, C as ToolContext, D as ThemeDefinition, E as ColorScheme, F as HumanVerifier, G as AdminRole, H as AdminDashboard, I as Form, L as FormDefinition, M as VisitorIdentity, N as HumanChallenge, O as defineTheme, P as HumanCheckContext, R as FormField, S as Tool, T as defineTool, U as AdminDashboardHandler, V as FormText, W as AdminDashboardRequest, _ as GuardContext, a as BotLimits, b as GuardrailOptions, c as HandoffConfig, d as VoiceConfig, f as WidgetConfig, g as Verbosity, h as ReasoningEffort, i as BotHandle, j as ThemeVariants, k as PresetName, l as HandoffLimits, m as BotModel, n as BotContext, o as BotSecurity, p as defineBot, r as BotDefinition, s as HandoffAvailabilityContext, t as AttachmentConfig, u as KnowledgeConfig, v as GuardHook, w as ToolDefinition, x as ModerationConfig, y as GuardVerdict, z as FormFieldType } from "./define-bot.js";
+import { A as defineTheme, B as FormField, C as ModerationConfig, D as defineTool, E as ToolDefinition, F as HumanChallenge, G as AdminDashboardHandler, H as defineForm, I as HumanCheckContext, K as AdminDashboardRequest, L as HumanVerifier, M as ThemeTokens, N as ThemeVariants, O as ColorScheme, P as VisitorIdentity, R as Form, S as GuardrailOptions, T as ToolContext, U as FormText, V as FormFieldType, W as AdminDashboard, _ as ReasoningEffort, a as BotHandle, b as GuardHook, c as BotVersion, d as HandoffLimits, f as KnowledgeConfig, g as BotModel, h as defineBot, i as BotExperiment, j as PresetName, k as ThemeDefinition, l as HandoffAvailabilityContext, m as WidgetConfig, n as BotContext, o as BotLimits, p as VoiceConfig, q as AdminRole, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, u as HandoffConfig, v as Verbosity, w as Tool, x as GuardVerdict, y as GuardContext, z as FormDefinition } from "./define-bot.js";
 import { $ as StoredCitation, A as AdminStore, C as AdminHandoffState, D as AdminRatingRecord, E as AdminRatingQuery, F as AdminTurnRecord, G as CompactionModel, H as ErrorCode, I as AdminWriteOptions, J as ConversationOwner, K as ConversationContext, M as AdminSweepOptions, N as AdminTranscriptCitation, O as AdminRecordKey, P as AdminTranscriptRecord, Q as PositionedItem, S as AdminHandoffCounts, T as AdminRange, V as ERROR_CODES, X as ConversationStore, Y as ConversationPage, Z as ConversationStoreCheck, _ as AdminConversationQuery, a as Embedder, b as AdminDayRow, c as KnowledgeCheck, d as KnowledgeIndex, et as StoredItem, f as Passage, g as AdminCheckOutcome, h as AdminBotDayRow, i as RateLimitStore, j as AdminStoredRating, k as AdminSource, l as KnowledgeChunk, m as SyncReport, n as TurnEventLog, nt as VersionConflictError, o as Embeddings, p as SearchOptions, q as ConversationInfo, r as CounterHit, s as KnowledgeCallOptions, t as TurnEvent, tt as StoredPart, u as KnowledgeDocument, v as AdminConversationSummary, w as AdminPage, x as AdminDays, y as AdminCountEvent } from "./turn-log.js";
 import { i as StoredFileInput, n as FileStoreCheck, r as StoredFile, t as FileStore } from "./port.js";
 /**
@@ -973,11 +1006,11 @@ interface TurnstileOptions {
  * ```
  */
 export declare function turnstile(options: TurnstileOptions): HumanVerifier;
-export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
+export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
 
 // ==== next.d.ts ====
 import { A as AdminStore, B as ChatUsageReport, H as ErrorCode, L as ChatCompactionReport, R as ChatTokenUsage, U as MessageEndReason, W as ChatForm, X as ConversationStore, i as RateLimitStore, n as TurnEventLog, z as ChatToolCallReport } from "./turn-log.js";
-import { G as AdminRole, H as AdminDashboard, M as VisitorIdentity, i as BotHandle, j as ThemeVariants, k as PresetName } from "./define-bot.js";
+import { N as ThemeVariants, P as VisitorIdentity, W as AdminDashboard, a as BotHandle, j as PresetName, q as AdminRole } from "./define-bot.js";
 import "zod";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
@@ -1129,6 +1162,8 @@ interface ChatLeadReport {
   /** A random ID for this submission: drop duplicates by it. */
   readonly id: string;
   readonly bot: string;
+  /** The conversation's prompt version (ADR-0039), as `onUsage` reports it. */
+  readonly version: string;
   /** The form's name. */
   readonly form: string;
   readonly locale: string;
@@ -1170,6 +1205,8 @@ interface ChatHandoffReport {
   /** A random ID for this handoff, the same on every retry: drop duplicates by it. */
   readonly id: string;
   readonly bot: string;
+  /** The conversation's prompt version (ADR-0039), as `onUsage` reports it. */
+  readonly version: string;
   readonly locale: string;
   /** When the handoff was accepted, in epoch milliseconds. */
   readonly createdAt: number;
@@ -1295,6 +1332,11 @@ interface ChatTranscriptCitation {
 interface ChatTranscriptReport {
   readonly bot: string;
   /**
+   * The prompt version that answered (ADR-0039): the bot's `version`, `default` unless named, or
+   * the one its experiment gave the conversation.
+   */
+  readonly version: string;
+  /**
    * A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's: the same value `onUsage`
    * and `onFeedback` report.
    */
@@ -1332,6 +1374,8 @@ interface ChatTranscriptReport {
 /** One rating, as `onFeedback` receives it (ADR-0012). */
 interface ChatFeedbackReport {
   readonly bot: string;
+  /** The prompt version that wrote the rated answer (ADR-0039), so the rating counts for it. */
+  readonly version: string;
   /** `null` when the visitor took their rating back. */
   readonly rating: "up" | "down" | null;
   /** What the visitor wrote, up to 500 characters. Treat it as personal data. */
@@ -3161,6 +3205,11 @@ interface ChatCompactionReport {
 interface ChatUsageReport {
   readonly bot: string;
   /**
+   * The prompt version that answered (ADR-0039): the bot's `version`, `default` unless named, or
+   * the one its experiment gave the conversation.
+   */
+  readonly version: string;
+  /**
    * Who ran the turn: a visitor's `chat`, the console's playground (`console`) or `askdare eval`
    * (`eval`), so cost tracking can tell them apart. Always set by askdare since 0.8.
    */
@@ -3215,6 +3264,8 @@ interface AdminRecordKey {
 type AdminCheckOutcome = "allowed" | "replaced" | "withheld";
 /** One turn: counters only, never content. Written for every turn when a store is set. */
 interface AdminTurnRecord extends AdminRecordKey {
+  /** The prompt version that answered (ADR-0039); `default` unless the bot names its own. */
+  readonly version: string;
   readonly model: string;
   readonly durationMs: number;
   readonly outcome: "completed" | "stopped" | "failed";
@@ -3242,6 +3293,11 @@ interface AdminTurnRecord extends AdminRecordKey {
 }
 /** One rating. A later rating of the same answer replaces it; `rating: null` removes it. */
 interface AdminRatingRecord extends AdminRecordKey {
+  /**
+   * The prompt version that wrote the rated answer (ADR-0039). Core always sets it; a record a
+   * store returns without one, written before 0.8, reads as `default`.
+   */
+  readonly version?: string | undefined;
   /** The rated answer. A rating is keyed by its conversation and this ID. */
   readonly itemId: string;
   readonly rating: "up" | "down" | null;
@@ -3260,6 +3316,11 @@ interface AdminTranscriptCitation {
 }
 /** One turn's text: written only with `admin.transcripts: true`. */
 interface AdminTranscriptRecord extends AdminRecordKey {
+  /**
+   * The prompt version that answered (ADR-0039). Core always sets it; a record a store returns
+   * without one, written before 0.8, reads as `default`.
+   */
+  readonly version?: string | undefined;
   readonly itemId?: string | undefined;
   readonly input: string;
   readonly attachments: number;
@@ -3277,12 +3338,16 @@ type AdminHandoffState = "sent" | "saved" | "unavailable" | "failed" | "limited"
 type AdminCountEvent = {
   readonly kind: "handoff";
   readonly bot: string;
+  /** The conversation's prompt version (ADR-0039). */
+  readonly version: string;
   readonly at: number;
   readonly source: AdminSource;
   readonly state: AdminHandoffState;
 } | {
   readonly kind: "lead";
   readonly bot: string;
+  /** The conversation's prompt version (ADR-0039). */
+  readonly version: string;
   readonly at: number;
   readonly source: AdminSource;
 };
@@ -3291,13 +3356,20 @@ interface AdminRange {
   readonly from: string;
   readonly to: string;
   readonly bot?: string | undefined;
+  /**
+   * Only this prompt version's records (ADR-0039); a record without one counts as `default`. Names
+   * are per bot, so it needs `bot`: a query with a version and no bot is refused.
+   */
+  readonly version?: string | undefined;
   /** Default `chat`: playground records are left out. */
   readonly source?: AdminSource | "all" | undefined;
 }
-/** Daily totals per bot and model, kept as counters at write time. */
+/** Daily totals per bot, prompt version and model, kept as counters at write time. */
 interface AdminDayRow {
   readonly day: string;
   readonly bot: string;
+  /** The prompt version (ADR-0039); a row without one, kept before 0.8, reads as `default`. */
+  readonly version?: string | undefined;
   readonly model: string;
   readonly turns: number;
   readonly failed: number;
@@ -3306,17 +3378,22 @@ interface AdminDayRow {
 }
 /** Handoffs per final state. */
 type AdminHandoffCounts = { readonly [State in AdminHandoffState]: number; };
-/** Daily totals per bot, for what has no model: conversations, ratings, leads and handoffs. */
+/**
+ * Daily totals per bot and prompt version, for what has no model: conversations, ratings, leads and
+ * handoffs.
+ */
 interface AdminBotDayRow {
   readonly day: string;
   readonly bot: string;
+  /** The prompt version (ADR-0039); a row without one, kept before 0.8, reads as `default`. */
+  readonly version?: string | undefined;
   readonly conversations: number;
   readonly up: number;
   readonly down: number;
   readonly leads: number;
   readonly handoffs: AdminHandoffCounts;
 }
-/** What `days()` returns: rows ordered by day, then bot, then model. */
+/** What `days()` returns: rows ordered by day, then bot, then version, then model. */
 interface AdminDays {
   readonly turns: readonly AdminDayRow[];
   readonly bots: readonly AdminBotDayRow[];
@@ -3325,6 +3402,11 @@ interface AdminDays {
 interface AdminConversationSummary {
   readonly conversationId: string;
   readonly bot: string;
+  /**
+   * The prompt version of the conversation's first turn (ADR-0039); one without, recorded before
+   * 0.8, reads as `default`.
+   */
+  readonly version?: string | undefined;
   readonly visitor: string;
   readonly firstAt: number;
   readonly lastAt: number;

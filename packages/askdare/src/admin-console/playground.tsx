@@ -28,7 +28,7 @@ const versionNames = (bot: BotView | undefined): readonly string[] =>
 
 export function Playground(props: { readonly bots: readonly BotView[] }) {
   const [botId, setBotId] = useState(props.bots[0]?.id ?? '');
-  /** The prompt version to run; empty for the bot's own. A conversation keeps the one it began with. */
+  /** The prompt version to run, empty for the bot's own. A conversation keeps its first. */
   const [version, setVersion] = useState('');
   const [messages, setMessages] = useState<readonly Message[]>([]);
   const [busy, setBusy] = useState(false);

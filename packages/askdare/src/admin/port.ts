@@ -68,8 +68,8 @@ export interface AdminTurnRecord extends AdminRecordKey {
 /** One rating. A later rating of the same answer replaces it; `rating: null` removes it. */
 export interface AdminRatingRecord extends AdminRecordKey {
   /**
-   * The prompt version that wrote the rated answer (ADR-0039). Core always sets it; a record a store returns
-   * without one, written before 0.8, reads as `default`.
+   * The prompt version that wrote the rated answer (ADR-0039). Core always sets it; a record a
+   * store returns without one, written before 0.8, reads as `default`.
    */
   readonly version?: string | undefined;
   /** The rated answer. A rating is keyed by its conversation and this ID. */
