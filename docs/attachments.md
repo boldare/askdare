@@ -36,6 +36,15 @@ Uploads are limited per visitor and per IP per hour (`limits.uploadsPerVisitorPe
 
 After a page reload the conversation shows how many files a message had, not the files themselves: OpenAI does not let you download `user_data` files.
 
+## Conversations older than 30 days
+
+A conversation can outlive its files: OpenAI deletes them after 30 days, while your conversation store keeps the conversation as long as your retention says. What happens next depends on the store:
+
+- **Your own store** (`memoryConversations()`, `postgresConversations()` or a [custom store](custom-store.md)) sends the whole conversation on every turn, old files included. When OpenAI answers that a file is gone, askdare sends that turn again once, with a short note in the file's place, such as `[An attached PDF is no longer available.]`. The model can't see the file any more, so it answers from what the conversation said about it. The stored conversation doesn't change: each later turn finds the file gone again, which costs one failed request before the answer starts. History still shows that the message had a file.
+- **`openaiConversations()`** (the default) keeps the conversation at OpenAI and sends only each turn's new message, so askdare never sends an old file ID again; the conversation's earlier items, files included, are OpenAI's to handle.
+
+A visitor who needs the file again can attach it again.
+
 ## Privacy
 
 Uploaded files are stored by OpenAI under your project until they expire or are deleted. Mention this in your privacy policy, and keep attachments off for bots that don't need them.

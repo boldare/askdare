@@ -7,7 +7,7 @@ import {
 } from 'openai';
 import { describe, expect, it } from 'vitest';
 import { AskdareError, loggableMessage, TurnAbortedError } from '../errors';
-import { fromOpenAIError } from './errors';
+import { fromOpenAIError, missingFileError } from './errors';
 
 const apiError = (status: number, body: object, headers: Record<string, string> = {}): APIError =>
   APIError.generate(status, { error: body }, undefined, new Headers(headers));
@@ -144,5 +144,35 @@ describe('loggableMessage', () => {
     );
     expect(loggableMessage(`Bad "${'a'.repeat(40)}"`)).toBe('Bad "[…]"');
     expect(loggableMessage('x'.repeat(400))).toHaveLength(301);
+  });
+});
+
+describe('missingFileError', () => {
+  const notFound = (message: string, code: string | null = null): APIError =>
+    apiError(404, { message, type: 'invalid_request_error', param: null, code });
+
+  it('reads every file ID from the recorded 404', () => {
+    expect(missingFileError(notFound('Files [file-a1, file-b2] were not found'))).toEqual([
+      'file-a1',
+      'file-b2',
+    ]);
+    expect(missingFileError(notFound('Files [file-a1] were not found'))).toEqual(['file-a1']);
+  });
+
+  it('knows a 404 about files whose IDs it cannot read', () => {
+    expect(missingFileError(notFound('No such File object: file-a1'))).toEqual([]);
+    expect(missingFileError(notFound('Files [] were not found'))).toEqual([]);
+  });
+
+  it('leaves every other failure alone', () => {
+    expect(
+      missingFileError(notFound('The model does not exist', 'model_not_found')),
+    ).toBeUndefined();
+    expect(missingFileError(notFound("Conversation with id 'conv_1' not found"))).toBeUndefined();
+    expect(missingFileError(notFound('Not found'))).toBeUndefined();
+    expect(
+      missingFileError(apiError(400, { message: 'Files [file-a1] were not found' })),
+    ).toBeUndefined();
+    expect(missingFileError(new Error('Files [file-a1] were not found'))).toBeUndefined();
   });
 });

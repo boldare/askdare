@@ -704,3 +704,201 @@ describe('servers that leave details out', () => {
     expect(result.answerItemId).toBe(items[1]?.id);
   });
 });
+
+describe('attachments that expired at OpenAI', () => {
+  /** What OpenAI answered on 2026-11-30 for deleted files (redacted). */
+  const recorded = JSON.parse(
+    readFileSync(new URL('./testing/fixtures/missing-files.json', import.meta.url), 'utf8'),
+  ) as Record<'responses' | 'retrieve', { status: number; body: { error: { message: string } } }>;
+  const IMAGE = 'file-ExpiredImage00000000000';
+  const PDF = 'file-ExpiredPdf0000000000000';
+
+  /** A 404 for files that are gone, as OpenAI words it; `ids` replace the recorded ones. */
+  const notFound =
+    (message = recorded.responses.body.error.message) =>
+    (): Response =>
+      HttpResponse.json(
+        { error: { ...recorded.responses.body.error, message } },
+        { status: recorded.responses.status },
+      );
+  const filesNotFound = (...ids: string[]) => notFound(`Files [${ids.join(', ')}] were not found`);
+
+  /** `GET /files/:id`: 404 as recorded for the IDs in `gone`, found for any other. */
+  function lookups(gone: readonly string[]): string[] {
+    const asked: string[] = [];
+    server.use(
+      http.get(`${OPENAI_TEST_BASE_URL}/files/:id`, ({ params }) => {
+        const id = String(params['id']);
+        asked.push(id);
+        if (!gone.includes(id)) {
+          return HttpResponse.json({
+            id,
+            object: 'file',
+            purpose: 'user_data',
+            status: 'processed',
+          });
+        }
+        const { body, status } = recorded.retrieve;
+        return HttpResponse.json(
+          { error: { ...body.error, message: `No such File object: ${id}` } },
+          { status },
+        );
+      }),
+    );
+    return asked;
+  }
+
+  /** A conversation whose first message carries these attachments, answered once. */
+  async function withAttachments(attachments: { fileId: string; kind: 'image' | 'pdf' }[]) {
+    const where = await newConversation();
+    serve(textTurnEvents(['Got it.']));
+    await turn(where, { bot: makeBot({ attachments: {} }), text: 'Look', attachments }).result;
+    bodies = [];
+    return where;
+  }
+
+  const userContent = (body: Record<string, unknown> | undefined): unknown =>
+    (inputOf(body)[0] as { content: unknown }).content;
+
+  it.each([
+    ['an image', 'image', IMAGE, '[An attached image is no longer available.]'],
+    ['a PDF', 'pdf', PDF, '[An attached PDF is no longer available.]'],
+  ] as const)(
+    'retries once with a placeholder for %s OpenAI no longer has',
+    async (_, kind, fileId, text) => {
+      const where = await withAttachments([{ fileId, kind }]);
+      const before = await stored(where);
+      serve(filesNotFound(fileId), textTurnEvents(['Still here.']));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { result, events } = turn(where, { text: 'And now?' });
+      expect(await result).toMatchObject({ reason: 'completed' });
+
+      expect(bodies).toHaveLength(2);
+      expect(userContent(bodies[0])).toContainEqual(expect.objectContaining({ file_id: fileId }));
+      expect(userContent(bodies[1])).toEqual([
+        { type: 'input_text', text: 'Look' },
+        { type: 'input_text', text },
+      ]);
+      // Only the file changed: the rest of the request is the same.
+      expect(inputOf(bodies[1]).slice(1)).toEqual(inputOf(bodies[0]).slice(1));
+      expect(events.filter((event) => event.type === 'text.delta')).not.toHaveLength(0);
+      // Logs count the files and never name them.
+      expect(warn).toHaveBeenCalledOnce();
+      expect(String(warn.mock.calls[0]?.[0])).not.toContain(fileId);
+      warn.mockRestore();
+      // Nothing stored is rewritten (ADR-0024, decision 3): the file part stays as it was.
+      expect((await stored(where)).slice(0, before.length)).toEqual(before);
+    },
+  );
+
+  it('replaces every file the recorded error names, and only those', async () => {
+    const where = await withAttachments([
+      { fileId: IMAGE, kind: 'image' },
+      { fileId: 'file-still-there', kind: 'image' },
+      { fileId: PDF, kind: 'pdf' },
+    ]);
+    serve(notFound(), textTurnEvents(['Still here.']));
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    await turn(where, { text: 'And now?' }).result;
+
+    expect(userContent(bodies[1])).toEqual([
+      { type: 'input_text', text: 'Look' },
+      { type: 'input_text', text: '[An attached image is no longer available.]' },
+      { type: 'input_image', file_id: 'file-still-there', detail: 'auto' },
+      { type: 'input_text', text: '[An attached PDF is no longer available.]' },
+    ]);
+  });
+
+  it('sends the same placeholder on every later turn, so the cache matches again', async () => {
+    const where = await withAttachments([{ fileId: IMAGE, kind: 'image' }]);
+    serve(
+      filesNotFound(IMAGE),
+      textTurnEvents(['One.']),
+      filesNotFound(IMAGE),
+      textTurnEvents(['Two.']),
+    );
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await turn(where, { text: 'First?' }).result;
+    await turn(where, { text: 'Second?' }).result;
+    vi.mocked(console.warn).mockRestore();
+
+    const first = inputOf(bodies[1]);
+    const second = inputOf(bodies[3]);
+    expect(second.slice(0, first.length)).toEqual(first);
+  });
+
+  it('looks the files up when the error names none it sent, at most eight', async () => {
+    const sent = Array.from({ length: 10 }, (_, index) => `file-sent${index}`);
+    const where = await withAttachments(sent.map((fileId) => ({ fileId, kind: 'image' })));
+    const asked = lookups(['file-sent1', 'file-sent9']);
+    serve(notFound('Files [file-someone-else] were not found'), textTurnEvents(['Still here.']));
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    await turn(where, { text: 'And now?' }).result;
+
+    // The oldest first: they expire first.
+    expect(asked.toSorted()).toEqual(sent.slice(0, 8).toSorted());
+    const content = userContent(bodies[1]) as { type: string; file_id?: string }[];
+    expect(content.filter((part) => part.type === 'input_text')).toHaveLength(2);
+    expect(content[2]).toEqual({
+      type: 'input_text',
+      text: '[An attached image is no longer available.]',
+    });
+    expect(content.flatMap((part) => part.file_id ?? [])).toEqual(
+      sent.filter((id) => id !== 'file-sent1'),
+    );
+  });
+
+  it('fails as before when the lookup finds every file', async () => {
+    const where = await withAttachments([{ fileId: IMAGE, kind: 'image' }]);
+    lookups([]);
+    serve(notFound('Files [file-someone-else] were not found'));
+    await expect(turn(where, { text: 'And now?' }).result).rejects.toMatchObject({
+      code: 'upstream_error',
+    });
+    expect(bodies).toHaveLength(1);
+  });
+
+  it('retries only once in a turn', async () => {
+    const where = await withAttachments([
+      { fileId: IMAGE, kind: 'image' },
+      { fileId: PDF, kind: 'pdf' },
+    ]);
+    serve(filesNotFound(IMAGE), filesNotFound(PDF));
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    await expect(turn(where, { text: 'And now?' }).result).rejects.toMatchObject({
+      code: 'upstream_error',
+    });
+    expect(bodies).toHaveLength(2);
+  });
+
+  it('keeps the placeholder for the later steps of the turn', async () => {
+    const where = await withAttachments([{ fileId: IMAGE, kind: 'image' }]);
+    serve(filesNotFound(IMAGE), fixture('function-call'), textTurnEvents(['It is 12°C.']));
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    await turn(where, { bot: makeBot({ tools: [weather] }), text: 'Weather?' }).result;
+
+    expect(bodies).toHaveLength(3);
+    expect(JSON.stringify(bodies[2])).not.toContain(IMAGE);
+    expect(userContent(bodies[2])).toEqual(userContent(bodies[1]));
+  });
+
+  it('leaves other 404s alone', async () => {
+    const where = await withAttachments([{ fileId: IMAGE, kind: 'image' }]);
+    serve(() =>
+      HttpResponse.json(
+        {
+          error: {
+            message: 'The model does not exist',
+            type: 'invalid_request_error',
+            code: 'model_not_found',
+          },
+        },
+        { status: 404 },
+      ),
+    );
+    await expect(turn(where, { text: 'And now?' }).result).rejects.toMatchObject({
+      code: 'bot_unavailable',
+    });
+    expect(bodies).toHaveLength(1);
+  });
+});

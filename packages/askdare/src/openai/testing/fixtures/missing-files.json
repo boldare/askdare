@@ -1,0 +1,23 @@
+{
+  "responses": {
+    "status": 404,
+    "body": {
+      "error": {
+        "message": "Files [file-ExpiredImage00000000000, file-ExpiredPdf0000000000000] were not found",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": null
+      }
+    }
+  },
+  "retrieve": {
+    "status": 404,
+    "body": {
+      "error": {
+        "message": "No such File object: file-ExpiredImage00000000000",
+        "type": "invalid_request_error",
+        "code": null
+      }
+    }
+  }
+}

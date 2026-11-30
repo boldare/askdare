@@ -6,6 +6,7 @@ import { contextWindow, newItemId } from '../conversations/items';
 import { type StoredItem, VersionConflictError } from '../conversations/port';
 import type { CompactionRequest, CompactionResult } from '../gateway';
 import { ZERO_USAGE } from '../usage';
+import { missingFiles, replayedFileIds } from './attachments';
 import { fromOpenAIError } from './errors';
 import { guardedInstructions } from './guardrails';
 import { compactionModel, promptCacheKey, replayInput } from './replay';
@@ -42,12 +43,12 @@ export async function compactConversation(
   if (compactionStopped(items)) return { outcome: 'skipped', usage: ZERO_USAGE };
 
   const tools = responseTools(bot);
-  const response = await client.responses
-    .create(
+  const compact = (missing?: ReadonlySet<string>) =>
+    client.responses.create(
       {
         model: bot.model,
         instructions: guardedInstructions(bot, bot.instructions(request.context)),
-        input: [...replayInput(items, model.family), { type: 'compaction_trigger' }],
+        input: [...replayInput(items, model.family, missing), { type: 'compaction_trigger' }],
         // Nothing of the conversation stays at OpenAI, as in the turn (ADR-0024).
         store: false,
         max_output_tokens: COMPACTION_MAX_OUTPUT_TOKENS,
@@ -59,7 +60,14 @@ export async function compactConversation(
           : {}),
       },
       { signal, timeout: COMPACTION_TIMEOUT_MS, maxRetries: 0 },
-    )
+    );
+  const response = await compact()
+    .catch(async (error: unknown) => {
+      // As in a turn: an expired attachment goes in as its placeholder, once.
+      const missing = await missingFiles(client, error, replayedFileIds(items), signal);
+      if (missing.length === 0) throw error;
+      return compact(new Set(missing));
+    })
     // As in a turn: what OpenAI says goes to logs and onError redacted, since it may quote the
     // conversation.
     .catch((error: unknown) => {

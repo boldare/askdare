@@ -1,5 +1,6 @@
 import type { ConversationItem } from 'openai/resources/conversations/items';
 import type { ResponseInputContent, ResponseInputItem } from 'openai/resources/responses/responses';
+import { missingAttachmentText } from '../attachments/missing';
 import { newItemId } from '../conversations/items';
 import type { StoredItem, StoredPart } from '../conversations/port';
 import { type CitationContext, textCitations } from './citations';
@@ -8,7 +9,12 @@ import { PAGE_CONTEXT_MARKER, pageContextPart } from './page-context';
 /** What `pageContextPart` puts before the page's description. */
 const PAGE_CONTEXT_PREFIX = (pageContextPart('') as { text: string }).text;
 
-function inputContent(part: StoredPart): ResponseInputContent | undefined {
+/** File IDs that OpenAI no longer has, which a request sends as a placeholder instead. */
+export type MissingFiles = ReadonlySet<string>;
+
+const NONE: MissingFiles = new Set();
+
+function inputContent(part: StoredPart, missing: MissingFiles): ResponseInputContent | undefined {
   switch (part.type) {
     case 'text':
     case 'refusal':
@@ -16,6 +22,8 @@ function inputContent(part: StoredPart): ResponseInputContent | undefined {
     case 'page_context':
       return pageContextPart(part.text);
     case 'file':
+      if (missing.has(part.fileId))
+        return { type: 'input_text', text: missingAttachmentText(part) };
       return part.kind === 'image'
         ? { type: 'input_image', file_id: part.fileId, detail: 'auto' }
         : { type: 'input_file', file_id: part.fileId };
@@ -27,9 +35,13 @@ function inputContent(part: StoredPart): ResponseInputContent | undefined {
 /**
  * A stored item as Responses API input, for appending to an OpenAI conversation. Deterministic:
  * the same item always gives the same JSON. A message of one plain text part is sent as a string,
- * as askdare always has. Another provider's native items have no OpenAI form.
+ * as askdare always has. Another provider's native items have no OpenAI form. A file in `missing`
+ * goes in as a text placeholder (ADR-0037, decision 6).
  */
-export function toResponseInput(item: StoredItem): ResponseInputItem | undefined {
+export function toResponseInput(
+  item: StoredItem,
+  missing: MissingFiles = NONE,
+): ResponseInputItem | undefined {
   switch (item.type) {
     case 'message': {
       const [only, ...rest] = item.parts;
@@ -55,7 +67,7 @@ export function toResponseInput(item: StoredItem): ResponseInputItem | undefined
       return {
         type: 'message',
         role: item.role,
-        content: item.parts.flatMap((part) => inputContent(part) ?? []),
+        content: item.parts.flatMap((part) => inputContent(part, missing) ?? []),
       };
     }
     case 'call':
