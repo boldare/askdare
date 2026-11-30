@@ -47,6 +47,11 @@ export interface ChatCompactionReport {
  */
 export interface ChatUsageReport {
   readonly bot: string;
+  /**
+   * Who ran the turn: a visitor's `chat`, the console's playground (`console`) or `askdare eval`
+   * (`eval`), so cost tracking can tell them apart. Always set by askdare since 0.8.
+   */
+  readonly source?: 'chat' | 'console' | 'eval' | undefined;
   /** The model that answered, as OpenAI reports it; the configured model if none answered. */
   readonly model: string;
   /** A pseudonym (HMAC) of the conversation; undefined when none was created. */

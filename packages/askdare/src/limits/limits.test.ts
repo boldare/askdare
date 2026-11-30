@@ -568,3 +568,36 @@ describe('compaction budget (ADR-0029)', () => {
     expect(await spent()).toBe(110);
   });
 });
+
+describe('eval turns (ADR-0035)', () => {
+  it('skip the per-visitor and per-IP rates and budgets, but count toward the bot budget', async () => {
+    const { limits, spent } = setup();
+    // Messages per minute (2 per visitor, 3 per IP) and the per-IP budget (600) don't apply.
+    for (let index = 0; index < 8; index += 1) {
+      const reservation = await limits.beginEvalTurn(bot, { inputChars: 20 });
+      await reservation.settle(usage(10, 10), `eval-${index}`);
+    }
+    expect(await spent()).toBe(160);
+    expect(await spent('ask:ti:support:undefined:2026-10-29')).toBe(0);
+    // The bot's daily budget (1,000) stops them.
+    for (let index = 0; index < 7; index += 1) {
+      await limits.beginEvalTurn(bot, { inputChars: 20 });
+    }
+    await expect(limits.beginEvalTurn(bot, { inputChars: 20 })).rejects.toMatchObject({
+      code: 'budget_exceeded',
+    });
+  });
+
+  it('reserve the history of a continued conversation, and stop with the kill switch', async () => {
+    const { limits, spent, disable } = setup();
+    const first = await limits.beginEvalTurn(bot, { inputChars: 20 });
+    await first.settle(usage(300, 10), 'eval-c', 300);
+    const before = await spent();
+    await limits.beginEvalTurn(bot, { conversationId: 'eval-c', inputChars: 20 });
+    expect((await spent()) - before).toBe(410);
+    disable();
+    await expect(limits.beginEvalTurn(bot, { inputChars: 20 })).rejects.toMatchObject({
+      code: 'bot_unavailable',
+    });
+  });
+});

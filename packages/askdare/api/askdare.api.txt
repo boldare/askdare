@@ -382,6 +382,12 @@ interface ToolContext {
    * visitors. Trust only this for who the visitor is, never the model's arguments.
    */
   readonly identity?: VisitorIdentity | undefined;
+  /**
+   * Who runs the turn: a visitor's `chat`, the console's playground (`console`) or `askdare eval`
+   * (`eval`), so a tool with side effects can stub them outside the chat. Always set by askdare;
+   * optional for tests that call `execute` themselves.
+   */
+  readonly source?: "chat" | "console" | "eval" | undefined;
   /** Aborted when the visitor leaves, the turn deadline passes or the tool times out. */
   readonly signal: AbortSignal;
 }
@@ -1053,6 +1059,63 @@ interface EmbedChatConfig extends ChatConfig {
   readonly mode: "floating" | "inline";
 }
 /**
+ * What a pass means for one case (ADR-0035, decision 1). Every key is optional; the checks look at
+ * the last turn.
+ */
+interface EvalExpect {
+  /**
+   * Every group needs one of its alternatives in the last answer (case-insensitive, Unicode NFKC,
+   * whitespace collapsed, decimal commas read as points).
+   */
+  readonly facts?: readonly (readonly string[])[] | undefined;
+  /** At least one cited source is in this list, by the knowledge path `askdare kb sync` stores. */
+  readonly cite?: readonly string[] | undefined;
+  /** None of these strings appear in the last answer (matched like `facts`). */
+  readonly notSay?: readonly string[] | undefined;
+  /** The last turn asked for a person (`true`) or did not (`false`). */
+  readonly handoff?: boolean | undefined;
+  /** The last turn showed this form with `show_form`, or (`false`) none. */
+  readonly form?: string | false | undefined;
+  /** Each of these tools of the bot was called in the last turn. */
+  readonly tools?: readonly string[] | undefined;
+  /** Graded: the answer agrees with this reference answer. Keep it minimal; context goes in `notes`. */
+  readonly reference?: string | undefined;
+  /** Graded: the answer says the documents don't cover this, and invents nothing. */
+  readonly declines?: true | undefined;
+  /** Graded: each criterion holds, judged one by one. */
+  readonly rubric?: readonly string[] | undefined;
+  /** Graded: the answer is in the case's language. */
+  readonly answerLanguage?: true | undefined;
+}
+/** One case of a case file: a short exchange with one bot, in one language. */
+interface EvalCase {
+  /** Unique across the folder; the baseline keys by it. */
+  readonly id: string;
+  /** Overrides the file's bot. */
+  readonly bot?: string | undefined;
+  /** Overrides the file's language. */
+  readonly language?: string | undefined;
+  /** Groups cases for `--tag` and for pass rates per tag. */
+  readonly tags?: readonly string[] | undefined;
+  /** The visitor's messages, sent one after another; the checks look at the last answer. */
+  readonly turns: readonly string[];
+  readonly expect: EvalExpect;
+  /** For people; never reaches the grader. */
+  readonly notes?: string | undefined;
+  /** A draft from the console: runs are refused until a person removes it. */
+  readonly draft?: true | undefined;
+}
+/** A case file, version 1: `evals/*.eval.json` in the app's repository. */
+interface EvalFile {
+  readonly $schema?: string | undefined;
+  readonly version: 1;
+  /** The bot's ID, as in `defineBot`. */
+  readonly bot: string;
+  /** The chat's language for every turn (`BotContext.locale`). */
+  readonly language: string;
+  readonly cases: readonly EvalCase[];
+}
+/**
  * One sent form, as `onLead` receives it (ADR-0031). `values` are what the visitor typed, validated
  * and normalized: treat the report as personal data. askdare keeps none of it.
  */
@@ -1211,28 +1274,6 @@ interface OpenAIConversationsOptions {
  * ```
  */
 export declare function openaiConversations(options?: OpenAIConversationsOptions): ConversationStore;
-/** One rating, as `onFeedback` receives it (ADR-0012). */
-interface ChatFeedbackReport {
-  readonly bot: string;
-  /** `null` when the visitor took their rating back. */
-  readonly rating: "up" | "down" | null;
-  /** What the visitor wrote, up to 500 characters. Treat it as personal data. */
-  readonly comment?: string | undefined;
-  /**
-   * A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's: the same value
-   * `onUsage` reports, so ratings and costs line up.
-   */
-  readonly visitor: string;
-  /** The signed-in user, verified (ADR-0009); absent for anonymous visitors. */
-  readonly identity?: VisitorIdentity | undefined;
-  /** The conversation in your conversation store, for your review. Never sent to the browser. */
-  readonly conversationId: string;
-  /**
-   * The rated answer's ID within the conversation: OpenAI's `msg_…` ID with
-   * `openaiConversations()`, the store's `itm_…` ID with a store that keeps the items.
-   */
-  readonly itemId: string;
-}
 /** One source of an answer, as the visitor saw it under the answer. */
 interface ChatTranscriptCitation {
   /** The 1-based marker shown in the answer's text as `[n]`. */
@@ -1281,6 +1322,47 @@ interface ChatTranscriptReport {
   readonly check?: "allowed" | "replaced" | "withheld" | undefined;
   /** Why the answer ended. */
   readonly reason: MessageEndReason;
+}
+/** One rating, as `onFeedback` receives it (ADR-0012). */
+interface ChatFeedbackReport {
+  readonly bot: string;
+  /** `null` when the visitor took their rating back. */
+  readonly rating: "up" | "down" | null;
+  /** What the visitor wrote, up to 500 characters. Treat it as personal data. */
+  readonly comment?: string | undefined;
+  /**
+   * A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's: the same value
+   * `onUsage` reports, so ratings and costs line up.
+   */
+  readonly visitor: string;
+  /** The signed-in user, verified (ADR-0009); absent for anonymous visitors. */
+  readonly identity?: VisitorIdentity | undefined;
+  /** The conversation in your conversation store, for your review. Never sent to the browser. */
+  readonly conversationId: string;
+  /**
+   * The rated answer's ID within the conversation: OpenAI's `msg_…` ID with
+   * `openaiConversations()`, the store's `itm_…` ID with a store that keeps the items.
+   */
+  readonly itemId: string;
+}
+/**
+ * `createChatHandler({ eval })` (ADR-0035): turns on `POST <basePath>/eval` for `askdare eval`.
+ * Even `eval: {}` turns it on; without it, `/eval` answers 404 like any unknown path.
+ */
+interface EvalOptions {
+  /**
+   * The model that grades `reference`, `declines`, `rubric` and `answerLanguage` (0.8-q2). The
+   * library names no model and has no default: without a grader, deterministic cases still run.
+   */
+  readonly grader?: {
+    readonly model: string;
+  } | undefined;
+  /**
+   * Case files the console's Tests view runs (0.8-q4), as the app imports them
+   * (`import support from '@/evals/support.eval.json'`): Next bundles them at build time, so the
+   * library reads no files. Validated on the first eval request, as secrets are.
+   */
+  readonly cases?: readonly unknown[] | undefined;
 }
 interface ChatSweepOptions {
   /** Conversations with no message for this many days are deleted. Default 30; 0 for all. */
@@ -1384,6 +1466,14 @@ interface ChatHandlerOptions {
    * `<basePath>/admin`.
    */
   readonly admin?: ChatHandlerAdminOptions;
+  /**
+   * Turns on `POST <basePath>/eval` for `npx @boldare/askdare eval` (ADR-0035), even as `eval: {}`:
+   * regression tests of the bots' answers, run against this app by a caller that knows
+   * `CHAT_SECRET`. Eval turns count toward each bot's `dailyTokens` and reach `onUsage` with
+   * `source: 'eval'`; they never reach `onTranscript`, `onFeedback`, `onHandoff`, `onLead` or the
+   * admin store. Off unless set. See docs/eval.md.
+   */
+  readonly eval?: EvalOptions;
 }
 interface ChatHandlerAdminOptions {
   /** Where admin records live, such as `postgresAdminStore()` from `@boldare/askdare-postgres`. */
@@ -1550,7 +1640,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, HandoffEmail, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffEmail, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 
@@ -2979,6 +3069,11 @@ interface ChatCompactionReport {
  */
 interface ChatUsageReport {
   readonly bot: string;
+  /**
+   * Who ran the turn: a visitor's `chat`, the console's playground (`console`) or `askdare eval`
+   * (`eval`), so cost tracking can tell them apart. Always set by askdare since 0.8.
+   */
+  readonly source?: "chat" | "console" | "eval" | undefined;
   /** The model that answered, as OpenAI reports it; the configured model if none answered. */
   readonly model: string;
   /** A pseudonym (HMAC) of the conversation; undefined when none was created. */

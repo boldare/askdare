@@ -10,7 +10,9 @@ import type {
   TokenUsage,
   ToolCallRecord,
   TurnAttachment,
+  TurnObserver,
   TurnRequest,
+  TurnSource,
 } from '../gateway';
 import type {
   ErrorCode,
@@ -42,6 +44,15 @@ export interface StreamTurnOptions {
    */
   readonly owns?: ((info: ConversationInfo | undefined) => boolean) | undefined;
   readonly bot: Bot;
+  /** Who runs the turn, for `ChatUsageReport.source` and `ToolContext.source`. Default `chat`. */
+  readonly source?: TurnSource | undefined;
+  /**
+   * The eval path only (ADR-0035): receives every protocol event the turn sends, after output
+   * checks, as the visitor would have seen them.
+   */
+  readonly onEvent?: ((event: ProtocolEvent) => void) | undefined;
+  /** The eval path only: what the turn's searches returned and its answer cited. */
+  readonly observe?: TurnObserver | undefined;
   /** Already validated user message; empty when only files are sent. */
   readonly text: string;
   /** Files from verified attachment handles. */
@@ -238,6 +249,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             citations.push({ index, title, ...(url === undefined ? {} : { url }) });
           }
         }
+        options.onEvent?.(event);
         write(encodeEvent(event, record(event)));
       };
       const holding = checksOutput(bot.guardrails);
@@ -397,6 +409,8 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           messageId,
           signal: deadline,
           emit: emitTurn,
+          source: options.source ?? 'chat',
+          ...(options.observe ? { observe: options.observe } : {}),
           reserveCall: options.reserveCall,
           onStep: (step) => {
             steps += 1;
@@ -569,6 +583,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         if ((!options.report && !options.record) || (!ran && errorCode === undefined)) return;
         usageReport = {
           bot: bot.id,
+          source: options.source ?? 'chat',
           model: model ?? bot.model,
           conversation: conversationId
             ? await options.pseudonym(`conversation:${conversationId}`)

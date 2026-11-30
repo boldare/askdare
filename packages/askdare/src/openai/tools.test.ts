@@ -83,7 +83,10 @@ function makeBot(tools: Tool[], maxSteps = 5): Bot {
   });
 }
 
-async function run(bot: Bot): Promise<{
+async function run(
+  bot: Bot,
+  source?: TurnRequest['source'],
+): Promise<{
   events: ProtocolEvent[];
   reason: string;
   replies: readonly string[] | undefined;
@@ -106,6 +109,7 @@ async function run(bot: Bot): Promise<{
     emit: (event) => events.push(event),
     onStep: (step) => modelCalls.push(step),
     onToolCall: (call) => calls.push(call),
+    ...(source ? { source } : {}),
   };
   const result = await gateway.runTurn(request);
   return { events, reason: result.reason, replies: result.replies, modelCalls, calls };
@@ -125,6 +129,7 @@ const echo = defineTool({
     said: word.repeat(times ?? 1),
     locale: context.locale,
     visitor: context.visitorId,
+    source: context.source,
   }),
 });
 
@@ -166,6 +171,17 @@ describe('defineTool', () => {
 });
 
 describe('tool loop', () => {
+  it('tells tools who runs the turn, so one with side effects can stub them (ADR-0035)', async () => {
+    for (const source of ['console', 'eval'] as const) {
+      const bodies = steps(
+        callStep([{ id: 'c1', name: 'echo', args: '{"word":"ha","times":1}' }]),
+        textTurnEvents(['Done.']),
+      );
+      await run(makeBot([echo]), source);
+      expect(outputsOf(bodies[1])[0]?.output).toMatchObject({ source });
+    }
+  });
+
   it('sends no tools for bots without tools', async () => {
     const bodies = steps(textTurnEvents(['Hi!']));
     await run(createBot({ id: 'plain', model: 'm', instructions: 'x' }));
@@ -185,7 +201,7 @@ describe('tool loop', () => {
       tools: [{ name: 'echo', strict: true }],
     });
     expect(outputsOf(bodies[1])).toEqual([
-      { call_id: 'c1', output: { said: 'haha', locale: 'pl', visitor: VISITOR } },
+      { call_id: 'c1', output: { said: 'haha', locale: 'pl', visitor: VISITOR, source: 'chat' } },
     ]);
     expect(events.filter((event) => event.type === 'tool.status')).toEqual([
       { type: 'tool.status', messageId: 'msg_t', callId: 'c1', name: 'echo', state: 'running' },

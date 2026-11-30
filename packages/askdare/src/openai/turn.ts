@@ -292,11 +292,12 @@ async function runStep(
  */
 export async function runTurn(client: OpenAI, request: TurnRequest): Promise<TurnResult> {
   const { bot } = request;
-  const citations = new CitationRegistry(bot.knowledge?.index);
+  const citations = new CitationRegistry(bot.knowledge?.index, request.observe);
   try {
     return await turn(client, request, citations);
   } finally {
     const unknown = citations.passages?.unknown ?? 0;
+    if (unknown > 0) request.observe?.dropped(unknown);
     // Counted, never logged with the text around them (ADR-0025, decision 5).
     if (unknown > 0) {
       console.warn(`[askdare] dropped ${unknown} citation(s) of passages the index doesn't have.`);
@@ -511,7 +512,7 @@ async function turn(
                 toolReplies = items;
               },
               onUi,
-              onPassages: (passages) => citations.passages?.add(passages),
+              onPassages: (passages) => citations.addPassages(passages),
             })
           : []),
       ];

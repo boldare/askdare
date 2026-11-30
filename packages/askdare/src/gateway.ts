@@ -107,6 +107,47 @@ export interface TurnRequest {
   readonly showForm?:
     | ((name: string, callId: string) => Promise<{ readonly handle: string } | undefined>)
     | undefined;
+  /** Who runs the turn, for the tools' `ToolContext.source`. Default `chat`. */
+  readonly source?: TurnSource | undefined;
+  /**
+   * The eval path only (ADR-0035): what the turn's searches returned and what the answer cited,
+   * with knowledge paths and passage text, which the protocol never carries. Never set for the
+   * chat or the console.
+   */
+  readonly observe?: TurnObserver | undefined;
+}
+
+/** Who runs a turn: a visitor's chat, the console's playground, or `askdare eval`. */
+export type TurnSource = 'chat' | 'console' | 'eval';
+
+/** A source a search of the turn returned, as the eval path sees it. */
+export interface SearchedSource {
+  /** `file:<id>` for a vector store's file, `passage:<id>` for an own index's passage. */
+  readonly key: string;
+  /** The knowledge path `askdare kb sync` stored; undefined for a file without one. */
+  readonly path: string | undefined;
+  /** The text the model read of it. */
+  readonly text: string;
+}
+
+/** A source the answer cites, as the eval path sees it: once per file or passage. */
+export interface CitedSource {
+  /** The `[n]` the visitor sees; several files or passages of one page share it. */
+  readonly index: number;
+  /** As in {@link SearchedSource}; `web` for a link the provider's web search cited. */
+  readonly key: string;
+  readonly kind: 'file' | 'passage' | 'web';
+  readonly path: string | undefined;
+  /** What the model read of it, when this turn knows. */
+  readonly text: string | undefined;
+}
+
+/** Receives what eval needs to know about a turn's knowledge (ADR-0035, decision 1). */
+export interface TurnObserver {
+  searched(source: SearchedSource): void;
+  cited(citation: CitedSource): void;
+  /** Citation markers dropped because they named passages the index doesn't have. */
+  dropped(count: number): void;
 }
 
 /** What a turn needs to run the model's handoff: the server decides everything else. */

@@ -33,6 +33,7 @@ import type { TurnEventLog } from '../resume/turn-log';
 import { createIdentityVerifier, type IdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { type AdminWriter, adminWriter } from '../server/admin-records';
+import type { EvalOptions } from '../server/eval';
 import { explain, TROUBLESHOOTING } from '../server/explain';
 import type { ChatFeedbackReport } from '../server/feedback-report';
 import { createRequestHandler } from '../server/handler';
@@ -123,6 +124,14 @@ export interface ChatHandlerOptions {
    * `<basePath>/admin`.
    */
   readonly admin?: ChatHandlerAdminOptions;
+  /**
+   * Turns on `POST <basePath>/eval` for `npx @boldare/askdare eval` (ADR-0035), even as `eval: {}`:
+   * regression tests of the bots' answers, run against this app by a caller that knows
+   * `CHAT_SECRET`. Eval turns count toward each bot's `dailyTokens` and reach `onUsage` with
+   * `source: 'eval'`; they never reach `onTranscript`, `onFeedback`, `onHandoff`, `onLead` or the
+   * admin store. Off unless set. See docs/eval.md.
+   */
+  readonly eval?: EvalOptions;
 }
 
 export interface ChatHandlerAdminOptions {
@@ -400,6 +409,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     conversations,
     resume: turnLog,
     gateway: gatewayOf,
+    eval: options.eval,
     admin: adminOptions
       ? {
           writer,

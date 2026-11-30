@@ -54,6 +54,8 @@ export interface TurnLimitKeys {
   readonly attachmentTokens?: number;
 }
 
+export type EvalTurnLimitKeys = Pick<TurnLimitKeys, 'conversationId' | 'inputChars'>;
+
 export interface HandoffLimitKeys {
   readonly conversationId: string;
   /** The signed-in user's key, else the visitor's ID. */
@@ -102,6 +104,11 @@ export interface Limits {
   checkSession(bot: Bot, keys: SessionLimitKeys): Promise<void>;
   /** Enforces rates, then atomically reserves tokens against every budget. */
   beginTurn(bot: Bot, keys: TurnLimitKeys): Promise<TurnReservation>;
+  /**
+   * An eval turn (ADR-0035, decision 4): no per-visitor or per-IP rates or budgets, but its tokens
+   * count toward the bot's and the global daily budgets, and the kill switch stops it.
+   */
+  beginEvalTurn(bot: Bot, keys: EvalTurnLimitKeys): Promise<TurnReservation>;
   /**
    * Takes a conversation for one turn and resolves to its release; `rate_limited` while another
    * turn holds it. The hold expires on its own shortly after the turn's deadline.
@@ -202,13 +209,16 @@ export function createLimits(options: LimitsOptions): Limits {
   const day = (): string => new Date(now()).toISOString().slice(0, 10);
   const untilMidnight = (): number => Date.parse(`${day()}T00:00:00Z`) + DAY - now();
 
-  const budgets = (bot: Bot, clientIp: string): Budget[] => [
+  /** The budgets a turn reserves against; an eval turn has no client IP, so no per-IP budget. */
+  const budgets = (bot: Bot, clientIp: string | undefined): Budget[] => [
     {
       key: `ask:t:${bot.id}:${day()}`,
       limit: bot.limits.dailyTokens,
       exhausted: `The daily token budget of bot "${bot.id}" (limits.dailyTokens) is used up until 00:00 UTC.`,
     },
-    { key: `ask:ti:${bot.id}:${clientIp}:${day()}`, limit: bot.limits.dailyTokensPerIp },
+    ...(clientIp === undefined
+      ? []
+      : [{ key: `ask:ti:${bot.id}:${clientIp}:${day()}`, limit: bot.limits.dailyTokensPerIp }]),
     ...(options.globalDailyTokens === undefined
       ? []
       : [
@@ -220,6 +230,74 @@ export function createLimits(options: LimitsOptions): Limits {
           },
         ]),
   ];
+
+  /**
+   * Reserves one model call of a turn against `list` and returns the turn's reservation. Every
+   * call re-reads the history, the message and its files, so a tool round reserves another call
+   * (`extend`) only when it happens.
+   */
+  const startTurn = async (
+    bot: Bot,
+    list: readonly Budget[],
+    keys: Pick<TurnLimitKeys, 'conversationId' | 'inputChars' | 'attachmentTokens'>,
+    historyTokens: number,
+  ): Promise<TurnReservation> => {
+    const { limits } = bot;
+    const perCall =
+      historyTokens +
+      Math.ceil(keys.inputChars / 2) +
+      limits.maxOutputTokens +
+      (keys.attachmentTokens ?? 0) +
+      (bot.knowledge ? bot.knowledge.maxResults * SEARCH_RESULT_TOKENS : 0);
+    await reserve(list, perCall);
+    let reserved = perCall;
+
+    return {
+      async extend() {
+        try {
+          await reserve(list, perCall);
+        } catch (error) {
+          if (error instanceof AskdareError && error.code === 'budget_exceeded') return false;
+          throw error;
+        }
+        reserved += perCall;
+        return true;
+      },
+      async settle(usage, conversationId, historyTokens = usage.inputTokens) {
+        const actual = budgetTokens(usage);
+        await Promise.all(list.map((budget) => store.hit(budget.key, 2 * DAY, actual - reserved)));
+        // Remember the conversation's size so the next turn's estimate includes its history. The
+        // estimate charges it at full weight, so it holds enough when the cache has gone cold.
+        const inputKey = `ask:ci:${conversationId}`;
+        const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
+        await store.hit(inputKey, CONVERSATION_TTL, historyTokens - previous);
+        if (!keys.conversationId) await store.hit(`ask:c:${conversationId}`, CONVERSATION_TTL, 1);
+      },
+      async compaction(inputTokens) {
+        const estimate = budgetTokens({
+          inputTokens,
+          cachedInputTokens: inputTokens,
+          cacheWriteTokens: 0,
+          outputTokens: COMPACTION_OUTPUT_TOKENS,
+          reasoningTokens: 0,
+        });
+        try {
+          await reserve(list, estimate);
+        } catch (error) {
+          if (error instanceof AskdareError && error.code === 'budget_exceeded') return undefined;
+          throw error;
+        }
+        return {
+          async settle(usage) {
+            const actual = budgetTokens(usage);
+            await Promise.all(
+              list.map((budget) => store.hit(budget.key, 2 * DAY, actual - estimate)),
+            );
+          },
+        };
+      },
+    };
+  };
 
   // Budgets already reported as exhausted. Their keys carry the day, so each day reports anew.
   const reported = new Set<string>();
@@ -470,65 +548,15 @@ export function createLimits(options: LimitsOptions): Limits {
         await enforce(`ask:cc:${bot.id}:${keys.clientIp}`, HOUR, limits.conversationsPerIpPerHour);
       }
 
-      // One model call. Every call re-reads the history, the message and its files, so a tool
-      // round reserves another call (`extend`) only when it happens.
-      const perCall =
-        historyTokens +
-        Math.ceil(keys.inputChars / 2) +
-        limits.maxOutputTokens +
-        (keys.attachmentTokens ?? 0) +
-        (bot.knowledge ? bot.knowledge.maxResults * SEARCH_RESULT_TOKENS : 0);
-      const list = budgets(bot, keys.clientIp);
-      await reserve(list, perCall);
-      let reserved = perCall;
+      return startTurn(bot, budgets(bot, keys.clientIp), keys, historyTokens);
+    },
 
-      return {
-        async extend() {
-          try {
-            await reserve(list, perCall);
-          } catch (error) {
-            if (error instanceof AskdareError && error.code === 'budget_exceeded') return false;
-            throw error;
-          }
-          reserved += perCall;
-          return true;
-        },
-        async settle(usage, conversationId, historyTokens = usage.inputTokens) {
-          const actual = budgetTokens(usage);
-          await Promise.all(
-            list.map((budget) => store.hit(budget.key, 2 * DAY, actual - reserved)),
-          );
-          // Remember the conversation's size so the next turn's estimate includes its history. The
-          // estimate charges it at full weight, so it holds enough when the cache has gone cold.
-          const inputKey = `ask:ci:${conversationId}`;
-          const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
-          await store.hit(inputKey, CONVERSATION_TTL, historyTokens - previous);
-          if (!keys.conversationId) await store.hit(`ask:c:${conversationId}`, CONVERSATION_TTL, 1);
-        },
-        async compaction(inputTokens) {
-          const estimate = budgetTokens({
-            inputTokens,
-            cachedInputTokens: inputTokens,
-            cacheWriteTokens: 0,
-            outputTokens: COMPACTION_OUTPUT_TOKENS,
-            reasoningTokens: 0,
-          });
-          try {
-            await reserve(list, estimate);
-          } catch (error) {
-            if (error instanceof AskdareError && error.code === 'budget_exceeded') return undefined;
-            throw error;
-          }
-          return {
-            async settle(usage) {
-              const actual = budgetTokens(usage);
-              await Promise.all(
-                list.map((budget) => store.hit(budget.key, 2 * DAY, actual - estimate)),
-              );
-            },
-          };
-        },
-      };
+    async beginEvalTurn(bot, keys) {
+      assertEnabled();
+      const historyTokens = keys.conversationId
+        ? (await store.hit(`ask:ci:${keys.conversationId}`, CONVERSATION_TTL, 0)).count
+        : 0;
+      return startTurn(bot, budgets(bot, undefined), keys, historyTokens);
     },
   };
 }

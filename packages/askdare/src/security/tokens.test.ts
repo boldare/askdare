@@ -339,4 +339,37 @@ describe('newVisitorId', () => {
     expect(ids.size).toBe(100);
     expect([...ids][0]).toMatch(/^v_[0-9a-f]{32}$/);
   });
+
+  it('round-trips an eval token, which no other check accepts and which accepts no other token', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const other = await createTokenService({ secret: `${SECRET}-other` });
+    const { token, expiresAt } = await tokens.issueEval();
+    await expect(tokens.verifyEval(token)).resolves.toBeUndefined();
+    expect(expiresAt - Date.now() / 1000).toBeLessThanOrEqual(300);
+    await expect(tokens.verifyDoctor(token)).rejects.toMatchObject({ code: 'unauthorized' });
+    await expect(tokens.verifyAdmin(token)).rejects.toMatchObject({ code: 'unauthorized' });
+    await expect(tokens.verifyAccess(token, 'support')).rejects.toMatchObject({
+      code: 'unauthorized',
+    });
+    await expect(other.verifyEval(token)).rejects.toMatchObject({ code: 'unauthorized' });
+    const doctor = await tokens.issueDoctor();
+    const access = await tokens.issueAccess('support', VISITOR);
+    const admin = await tokens.issueAdmin({ subject: 'secret', fingerprint: 'f', role: 'owner' });
+    for (const foreign of [
+      doctor.token,
+      access.token,
+      admin.token,
+      await forge('askdare-eval+jwt', undefined),
+    ]) {
+      await expect(tokens.verifyEval(foreign)).rejects.toMatchObject({ code: 'unauthorized' });
+    }
+  });
+
+  it('refuses an expired eval token', async () => {
+    let now = 1_000_000;
+    const tokens = await createTokenService({ secret: SECRET, now: () => now });
+    const { token } = await tokens.issueEval();
+    now += 301;
+    await expect(tokens.verifyEval(token)).rejects.toMatchObject({ code: 'unauthorized' });
+  });
 });

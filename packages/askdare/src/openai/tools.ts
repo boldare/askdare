@@ -208,6 +208,7 @@ async function invoke(
           visitorId: request.visitorId,
           locale: request.context.locale,
           identity: request.context.identity,
+          source: request.source ?? 'chat',
           signal,
         }),
       tool.timeoutMs,

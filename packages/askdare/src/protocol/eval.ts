@@ -1,0 +1,141 @@
+import { z } from 'zod';
+import { type EvalCase, type EvalCheckName, evalCaseSchema } from '../eval/format';
+import type { ChatTokenUsage } from '../server/usage-report';
+import { MESSAGE_END_REASONS, type MessageEndReason } from './events';
+
+/*
+ * `POST <basePath>/eval` (ADR-0035, decision 4): internal, between `askdare eval` and the route of
+ * the same package. A request names this protocol's version; a route that doesn't know it answers
+ * `not_found`, which the CLI reads as "update @boldare/askdare", as for `doctor`.
+ */
+
+export const EVAL_PROTOCOL: 1 = 1;
+
+/** One run of one case. */
+export interface EvalRequest {
+  readonly protocol: 1;
+  /** The file's bot and language, for a case that doesn't name its own. */
+  readonly bot: string;
+  readonly language: string;
+  readonly case: EvalCase;
+  /** Include the last answer in the result (`--answers`): for a person debugging locally. */
+  readonly answer?: boolean | undefined;
+}
+
+/** One check's verdict, with a short reason for a failure or a warning. */
+export interface EvalCheckVerdict {
+  readonly check: EvalCheckName;
+  readonly verdict: 'pass' | 'fail' | 'warn' | 'not_graded';
+  /** At most 200 characters. */
+  readonly reason?: string | undefined;
+}
+
+/** What one run answers: verdicts, sources, tools and usage; the answer only when asked. */
+export interface EvalResult {
+  readonly protocol: 1;
+  readonly id: string;
+  readonly bot: string;
+  /** Every deterministic check passed. Graded checks and warnings don't count. */
+  readonly passed: boolean;
+  readonly checks: readonly EvalCheckVerdict[];
+  readonly warnings: readonly EvalCheckVerdict[];
+  /**
+   * How the last turn ended: `answered`, or `blocked` when a guardrail stopped it (the run ends at
+   * the blocked turn, and the checks look at it).
+   */
+  readonly outcome: 'answered' | 'blocked';
+  /** Why the last answer ended, when it did. */
+  readonly finishReason?: MessageEndReason | undefined;
+  /** Turns that ran, the last one included. */
+  readonly turns: number;
+  readonly citations: readonly {
+    readonly index: number;
+    readonly title: string;
+    readonly path?: string | undefined;
+  }[];
+  /** The tools called in the last turn, by name, in call order. */
+  readonly tools: readonly string[];
+  /** Every turn's model calls, summed. */
+  readonly usage: ChatTokenUsage;
+  /** The model that answered the last turn. */
+  readonly model: string;
+  readonly durationMs: number;
+  readonly answer?: string | undefined;
+}
+
+/** One run of one case. The CLI resolves nothing: the case's own `bot` and `language` win. */
+export const evalRequestSchema: z.ZodType<EvalRequest> = z
+  .object({
+    protocol: z.literal(EVAL_PROTOCOL),
+    bot: z.string().max(64),
+    language: z.string().max(35),
+    case: evalCaseSchema,
+    answer: z.boolean().optional(),
+  })
+  .strict();
+
+const usage = z.object({
+  inputTokens: z.number().int().min(0),
+  cachedInputTokens: z.number().int().min(0),
+  cacheWriteTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  reasoningTokens: z.number().int().min(0),
+});
+
+const CHECK_NAMES = [
+  'facts',
+  'cite',
+  'noInventedSources',
+  'notSay',
+  'handoff',
+  'form',
+  'tools',
+  'grounded',
+  'reference',
+  'declines',
+  'rubric',
+  'answerLanguage',
+] as const satisfies readonly EvalCheckName[];
+
+const check = z.object({
+  check: z.enum(CHECK_NAMES),
+  verdict: z.enum(['pass', 'fail', 'warn', 'not_graded']),
+  reason: z.string().max(200).optional(),
+});
+
+/** What one run answers, as the CLI checks it. */
+export const evalResultSchema: z.ZodType<EvalResult> = z.object({
+  protocol: z.literal(EVAL_PROTOCOL),
+  id: z.string().max(128),
+  bot: z.string().max(64),
+  /** Every deterministic check passed. Graded checks and warnings don't count. */
+  passed: z.boolean(),
+  checks: z.array(check).max(32),
+  warnings: z.array(check).max(32),
+  /**
+   * How the last turn ended: `answered`, or `blocked` when a guardrail stopped the turn (the run
+   * ends at the blocked turn, and the checks look at it).
+   */
+  outcome: z.enum(['answered', 'blocked']),
+  /** Why the last answer ended, when it did. */
+  finishReason: z.enum(MESSAGE_END_REASONS).optional(),
+  /** Turns that ran, the last one included. */
+  turns: z.number().int().min(1),
+  citations: z
+    .array(
+      z.object({
+        index: z.number().int().min(1),
+        title: z.string().max(200),
+        path: z.string().max(1024).optional(),
+      }),
+    )
+    .max(100),
+  /** The tools called in the last turn, by name, in call order. */
+  tools: z.array(z.string().max(64)).max(100),
+  /** Every turn's model calls, summed. */
+  usage,
+  /** The model that answered the last turn. */
+  model: z.string().max(200),
+  durationMs: z.number().int().min(0),
+  answer: z.string().optional(),
+});
