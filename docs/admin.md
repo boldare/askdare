@@ -42,6 +42,8 @@ It follows the system's light or dark mode, and works on a phone.
 
 All the screenshots are of the [askdare website](https://askdare.vercel.app)'s demo bots, for Brightloop, a fictional company, with made-up conversations.
 
+**[Open the demo console](https://askdare.vercel.app/demo-console)** to try it without installing anything: a `reviewer` ([Roles](#roles)) on a month of made-up conversations, ratings, leads and handoffs. It shows every view that only reads, the bots, the conversations and the dashboard; doctor and the playground are a `developer`'s.
+
 ## Try it locally
 
 Is the chat already running on your machine with `npm run dev`? Then the console takes about two minutes, with the memory admin store, which forgets its records when the server restarts:

@@ -980,6 +980,13 @@ body {
   justify-self: start;
 }
 
+/* "Open the demo console", above the card's link into the docs. */
+.features-list li > .feature-demo {
+  grid-column: 2;
+  justify-self: start;
+  margin: 4px 0 6px;
+}
+
 .step {
   display: grid;
   grid-row: 1 / span 2;

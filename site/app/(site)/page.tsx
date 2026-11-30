@@ -95,6 +95,8 @@ const NEW: readonly {
   readonly more: string;
   /** A screenshot or video under the text, made by tools/recording. */
   readonly media?: ReactNode;
+  /** Shows "Open the demo console": the public, read-only console on made-up data (0.8-e1). */
+  readonly demo?: true;
 }[] = [
   {
     title: 'Handoff to a person',
@@ -110,9 +112,10 @@ const NEW: readonly {
   },
   {
     title: 'An admin console',
-    text: "For the site's owner, not its visitors: each bot's configuration, doctor, a playground and the conversations, behind a secret or your own sign-in. Two minutes to try.",
+    text: "For the site's owner, not its visitors: each bot's configuration, doctor, a playground and the conversations, behind a secret or your own sign-in. Two minutes to try locally, or open the demo: a read-only console on made-up conversations.",
     href: '/docs/admin#try-it-locally',
     more: 'Try it locally',
+    demo: true,
     media: (
       <LoopVideo
         src="/admin-console.mp4"
@@ -128,6 +131,7 @@ const NEW: readonly {
     text: 'Add @boldare/askdare-admin and the console shows you cost per bot and model, ratings, unanswered questions, leads, handoffs and the resolution rate.',
     href: '/docs/admin#4-add-the-dashboard',
     more: 'The dashboard',
+    demo: true,
     media: (
       <Image
         src="/console/dashboard.png"
@@ -297,6 +301,12 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
                 <h3>{feature.title}</h3>
                 <p>{feature.text}</p>
                 {feature.media && <div className="feature-media">{feature.media}</div>}
+                {feature.demo && (
+                  // A plain link, never prefetched: each click signs the demo's user in.
+                  <a className="button small feature-demo" href="/demo-console" rel="nofollow">
+                    Open the demo console
+                  </a>
+                )}
                 <a className="more" href={feature.href}>
                   {feature.more} <span className="arrow">→</span>
                 </a>
