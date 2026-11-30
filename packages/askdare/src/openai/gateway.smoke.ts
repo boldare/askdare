@@ -17,7 +17,7 @@ import { itemHistory } from '../conversations/history';
 import { memoryConversations } from '../conversations/memory';
 import { type HistoryReader, historyReader } from '../conversations/provider-history';
 import { defineForm } from '../forms/define-form';
-import type { TurnHandoff } from '../gateway';
+import type { TurnHandoff, TurnRequest } from '../gateway';
 import { HANDOFF_REASONS } from '../handoff/report';
 import type { ProtocolEvent } from '../protocol/events';
 import { streamTurn } from '../server/stream-turn';
@@ -715,6 +715,73 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       await expect(client.files.retrieve(id)).rejects.toBeInstanceOf(NotFoundError);
     }
   }, 120_000);
+
+  it.each([
+    ['the memory store', 'items'],
+    ['an OpenAI conversation', 'openai'],
+  ] as const)(
+    'keeps answering in %s after its attachments were deleted at OpenAI (0.8-h1)',
+    async (_, kind) => {
+      // A deleted file stands in for one that expired after 30 days: OpenAI answers both with
+      // 404 "Files [...] were not found" (recorded in testing/fixtures/missing-files.json).
+      const store = kind === 'items' ? memoryConversations() : conversations;
+      const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
+      const bot = createBot({
+        id: 'smoke',
+        model: model ?? '',
+        instructions: 'Answer in one short sentence.',
+        limits: { maxOutputTokens: 512 },
+        attachments: {},
+      });
+      const fileIds = [
+        await gateway.uploadFile({
+          bytes: solidPng(64, [20, 20, 220]),
+          filename: 'square.png',
+          mime: 'image/png',
+        }),
+        await gateway.uploadFile({
+          bytes: textPdf('The secret word is HERON.'),
+          filename: 'note.pdf',
+          mime: 'application/pdf',
+        }),
+      ];
+      const conversationId = await store.create({ botId: bot.id, owner: 'visitor:smoke' });
+      const ask = async (text: string, attachments: TurnRequest['attachments'] = []) => {
+        const events: ProtocolEvent[] = [];
+        const result = await gateway.runTurn({
+          bot,
+          conversationId,
+          conversations: store,
+          text,
+          attachments,
+          context: { locale: 'en' },
+          safetyIdentifier: 'askdare-smoke',
+          visitorId: `v_${'0f'.repeat(16)}`,
+          messageId: 'msg_smoke',
+          signal: AbortSignal.timeout(60_000),
+          emit: (event) => events.push(event),
+        });
+        const answer = events
+          .flatMap((event) => (event.type === 'text.delta' ? [event.delta] : []))
+          .join('');
+        return { result, answer };
+      };
+      try {
+        await ask('What color is the image, and what is the secret word in the PDF?', [
+          { fileId: fileIds[0] ?? '', kind: 'image' },
+          { fileId: fileIds[1] ?? '', kind: 'pdf' },
+        ]);
+        await gateway.deleteFiles(fileIds);
+        const later = await ask('Thanks. Reply with exactly one word: done.');
+        expect(later.result.reason).toBe('completed');
+        expect(later.answer.toLowerCase()).toContain('done');
+      } finally {
+        await store.delete(conversationId);
+        await gateway.deleteFiles(fileIds);
+      }
+    },
+    120_000,
+  );
 
   it.skipIf(!audioFile || !transcribeModel)(
     'transcribes recorded speech and reports the billed seconds',

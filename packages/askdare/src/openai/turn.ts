@@ -27,6 +27,7 @@ import {
 } from '../tools/show-form';
 import { SUGGEST_REPLIES, suggestedReplies } from '../tools/suggest-replies';
 import { addUsage, ZERO_USAGE } from '../usage';
+import { missingFiles, replayedFileIds } from './attachments';
 import { fromOpenAIError } from './errors';
 import { guardedInstructions } from './guardrails';
 import { toResponseInput } from './items';
@@ -106,7 +107,15 @@ async function storeOutputs(request: TurnRequest, items: ResponseInputItem[]): P
 class Replay {
   readonly #request: TurnRequest;
   readonly #family: string;
-  readonly #history: ResponseInputItem[];
+  /** The replayed window: the stored items from the latest compaction on, and the turn's own. */
+  readonly #items: StoredItem[];
+  /**
+   * Files OpenAI no longer has, sent as a placeholder for the rest of the turn. Nothing is
+   * rewritten in the store (ADR-0024, decision 3): a later turn finds them again.
+   */
+  readonly #missing = new Set<string>();
+  /** Files the visitor attached in this turn: just checked, so one missing is not an expiry. */
+  #attached: ReadonlySet<string> = new Set();
   #version: number;
   /**
    * Set while the first step after a compaction is still to be stored, when the bot compacts: its
@@ -116,10 +125,10 @@ class Replay {
   /** Whether the conversation stopped compacting (ADR-0029, decision 7). */
   #stopped = false;
 
-  private constructor(request: TurnRequest, history: ResponseInputItem[], version: number) {
+  private constructor(request: TurnRequest, version: number) {
     this.#request = request;
     this.#family = modelFamily(request.bot.model);
-    this.#history = history;
+    this.#items = [];
     this.#version = version;
   }
 
@@ -131,7 +140,7 @@ class Replay {
     request: TurnRequest,
     context: Extract<ConversationContext, { kind: 'items' }>,
   ): Promise<Replay> {
-    const replay = new Replay(request, [], context.version);
+    const replay = new Replay(request, context.version);
     const model = compactionModel(request.bot.model);
     // The store starts at the latest compaction item; this cut is for one that ignores `model`.
     const items = contextWindow(context.items, { model });
@@ -140,7 +149,8 @@ class Replay {
     replay.#stopped = compactionStopped(items);
     const visitor = visitorItem(request);
     await replay.#append([visitor]);
-    replay.#history.push(...replayInput([...items, visitor], replay.#family));
+    replay.#items.push(...items, visitor);
+    replay.#attached = new Set(replayedFileIds([visitor]));
     return replay;
   }
 
@@ -151,7 +161,19 @@ class Replay {
 
   /** The input of the next model call: the whole conversation so far. */
   get input(): ResponseInputItem[] {
-    return [...this.#history];
+    return replayInput(this.#items, this.#family, this.#missing);
+  }
+
+  /** The earlier turns' OpenAI files that the input still sends, which may have expired. */
+  get fileIds(): string[] {
+    return replayedFileIds(this.#items).filter(
+      (id) => !this.#missing.has(id) && !this.#attached.has(id),
+    );
+  }
+
+  /** Sends these files as a placeholder from now on. */
+  forget(fileIds: readonly string[]): void {
+    for (const id of fileIds) this.#missing.add(id);
   }
 
   /**
@@ -182,7 +204,7 @@ class Replay {
       this.#stopped = true;
     }
     await this.#append(items);
-    this.#history.push(...replayInput(items, this.#family));
+    this.#items.push(...items);
     // A server whose streamed IDs differ from its final ones: the answer is the last message.
     return (providerId) => ids.get(providerId) ?? lastMessage;
   }
@@ -290,6 +312,8 @@ async function turn(
   const { bot } = request;
   let usage: TokenUsage = ZERO_USAGE;
   let repairs = 0;
+  // An item store retries a request once without the files OpenAI no longer has.
+  let forgotFiles = false;
   // Options the bot's tools defined in this turn; a later call's replace an earlier one's.
   let toolReplies: readonly string[] | undefined;
   // Options the model suggested in this turn; it may do so once (ADR-0015).
@@ -354,6 +378,20 @@ async function turn(
           toolChoice(bot, last, offer),
         );
       } catch (error) {
+        if (replay && !forgotFiles) {
+          // A replayed attachment expired at OpenAI (30 days) while the conversation lives on.
+          const missing = await missingFiles(client, error, replay.fileIds, request.signal);
+          if (missing.length > 0) {
+            forgotFiles = true;
+            replay.forget(missing);
+            console.warn(
+              `[askdare] ${missing.length} attachment(s) of this conversation expired at OpenAI; the model gets a placeholder instead, on each turn of it.`,
+            );
+            input = replay.input;
+            step -= 1;
+            continue;
+          }
+        }
         // An item store never holds a call without its output, so only OpenAI's can dangle.
         const callId = replay ? undefined : danglingCallId(error);
         if (!callId || repairs >= MAX_REPAIRS) throw error;

@@ -7,7 +7,7 @@ import { type BotDefinition, createBot } from '../bot/define-bot';
 import { compactionStopNote } from '../conversations/compaction';
 import { historyFromItems } from '../conversations/history';
 import { memoryConversations } from '../conversations/memory';
-import type { ConversationStore, StoredItem } from '../conversations/port';
+import type { ConversationStore, StoredItem, StoredPart } from '../conversations/port';
 import { AskdareError } from '../errors';
 import type { CompactionRequest, ModelGateway, TurnRequest } from '../gateway';
 import { defineTool } from '../tools/define-tool';
@@ -395,6 +395,49 @@ describe('compaction (ADR-0029)', () => {
     expect(cause).toBeInstanceOf(Error);
     expect((cause as Error).message).not.toContain('medical history');
     expect(await stored(where)).toHaveLength(2);
+  });
+
+  it('compacts with a placeholder for an attachment that expired at OpenAI', async () => {
+    const parts: StoredPart[] = [
+      { type: 'text', text: 'What is this?' },
+      { type: 'file', fileId: 'file-gone', kind: 'pdf' },
+    ];
+    const withFile: StoredItem = { id: id(), type: 'message', role: 'user', parts };
+    const where = await conversation([withFile, assistant('A receipt.')]);
+    let calls = 0;
+    server.use(
+      http.post(`${OPENAI_TEST_BASE_URL}/responses`, async ({ request }) => {
+        bodies.push((await request.json()) as Record<string, unknown>);
+        calls += 1;
+        return calls === 1
+          ? HttpResponse.json(
+              {
+                error: {
+                  message: 'Files [file-gone] were not found',
+                  type: 'invalid_request_error',
+                  param: null,
+                  code: null,
+                },
+              },
+              { status: 404 },
+            )
+          : HttpResponse.json(compacted());
+      }),
+    );
+    const result = await compact(where, where.version);
+
+    expect(result.outcome).toBe('compacted');
+    expect(bodies).toHaveLength(2);
+    expect(inputOf(bodies[1])[0]).toEqual({
+      type: 'message',
+      role: 'user',
+      content: [
+        { type: 'input_text', text: 'What is this?' },
+        { type: 'input_text', text: '[An attached PDF is no longer available.]' },
+      ],
+    });
+    // The stored message keeps its file.
+    expect((await stored(where))[0]).toMatchObject({ parts });
   });
 
   it('skips a conversation the provider keeps', async () => {

@@ -30,6 +30,26 @@ function retryAfterMs(headers: Headers | undefined): number | undefined {
 }
 
 /**
+ * What `/v1/responses` answers for input files it doesn't have, deleted or expired: 404 with no
+ * code and every missing ID in the message (verified live on 2026-11-30, recorded in
+ * `testing/fixtures/missing-files.json`).
+ */
+const FILES_NOT_FOUND = /\bFiles \[([^\]]*)\] were not found\b/;
+
+/**
+ * Whether a request failed because input files are gone, and which ones the error names. `undefined`
+ * for any other failure; an empty list when it is about files but names none askdare can read.
+ */
+export function missingFileError(error: unknown): readonly string[] | undefined {
+  if (!(error instanceof NotFoundError) || error.code === 'model_not_found') return undefined;
+  const { message } = error;
+  // A knowledge base's file is the vector store's, not an attachment.
+  if (/conversation|vector.store/i.test(message) || !/\bfiles?\b/i.test(message)) return undefined;
+  const named = FILES_NOT_FOUND.exec(message)?.[1];
+  return named === undefined ? [] : named.split(',').flatMap((id) => id.trim() || []);
+}
+
+/**
  * Maps SDK failures to client-safe errors. The SDK error is kept as `cause` for server logs only.
  * `deadlineExceeded` tells a server-side timeout apart from the visitor disconnecting.
  */
