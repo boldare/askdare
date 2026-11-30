@@ -1,6 +1,5 @@
 export type {
   McpAllowedTool,
-  McpApproval,
   McpHeadersContext,
   McpToolsOptions,
 } from './mcp-tools';

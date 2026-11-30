@@ -2,6 +2,7 @@ import {
   defineTool,
   type LoadedTool,
   type Tool,
+  type ToolApproval,
   type ToolCheck,
   type ToolContext,
   type ToolLoadContext,
@@ -45,14 +46,8 @@ export type McpHeadersContext =
       readonly source?: 'chat' | 'console' | 'eval' | undefined;
     };
 
-/** The visitor approves each call of the tool in the chat first (ADR-0038, decision 4). */
-export interface McpApproval {
-  /**
-   * The one sentence the visitor approves, from the validated arguments: plain text, at most 200
-   * characters, such as `Create a ticket "Printer broken" for ana@example.com`.
-   */
-  readonly summary: (input: Readonly<Record<string, unknown>>) => string;
-}
+/** What a tool's approval gets: the arguments as the server's schema validated them. */
+type McpApproval = ToolApproval<Readonly<Record<string, unknown>>>;
 
 /** One allowed tool, with its fingerprint and approval. */
 export interface McpAllowedTool {
@@ -65,11 +60,13 @@ export interface McpAllowedTool {
    */
   readonly fingerprint?: string | undefined;
   /**
-   * `{ summary }`: the visitor approves every call first. `false`: calls run without approval,
+   * `{ summary }` (core's `ToolApproval`): the visitor approves every call first, with the one
+   * sentence `summary` writes from the validated arguments, such as
+   * `Create a ticket "Printer broken" for ana@example.com`. `false`: calls run without approval,
    * whatever the server says. Absent: tools the server marks `readOnlyHint: true` run without
    * approval, and any other is left out (a tool that may write needs a summary).
    */
-  readonly approval?: McpApproval | false | undefined;
+  readonly approval?: ToolApproval<Readonly<Record<string, unknown>>> | false | undefined;
 }
 
 export interface McpToolsOptions {
