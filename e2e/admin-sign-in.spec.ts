@@ -74,7 +74,7 @@ test('/admin signed out offers Google, sets no cookie and sends the admin header
   expect(await siteCookies(context)).toEqual([]);
 });
 
-test('a listed Google account lands in the console with no secret, and signs out at /admin?signout', async ({
+test('a listed Google account lands in the console with no secret, and signs in again after', async ({
   page,
   context,
 }) => {
@@ -91,33 +91,34 @@ test('a listed Google account lands in the console with no secret, and signs out
   expect(authorize.searchParams.get('response_type')).toBe('code');
   expect(authorize.searchParams.get('code_challenge_method')).toBe('S256');
   expect(authorize.searchParams.get('redirect_uri')).toBe(`${APP}/admin/callback`);
+  const callback = page.waitForResponse((response) =>
+    response.url().startsWith(`${APP}/admin/callback`),
+  );
   await page.getByRole('button', { name: 'Listed', exact: true }).click();
+
+  // The callback sets the only cookie: the session's, on /admin, HttpOnly, Secure, Lax, for at
+  // most 8 hours, with the email encrypted.
+  const setCookie = (await (await callback).headerValue('set-cookie')) ?? '';
+  expect(setCookie).toMatch(new RegExp(`^${COOKIE}=`));
+  expect(setCookie).toContain('Path=/admin');
+  expect(setCookie).toMatch(/HttpOnly/i);
+  expect(setCookie).toMatch(/Secure/i);
+  expect(setCookie).toMatch(/SameSite=Lax/i);
+  expect(setCookie).not.toContain(LISTED_EMAIL);
+  expect(Number(/Max-Age=(\d+)/i.exec(setCookie)?.[1])).toBeLessThanOrEqual(8 * 60 * 60);
 
   // Straight on to the console, which takes the token off the address bar at once.
   await expect(page).toHaveURL(CONSOLE);
   await expect(page.getByRole('navigation', { name: 'Console', exact: true })).toBeVisible();
   expect(seen.filter((url) => /identity=|eyJ[\w-]*\.eyJ/.test(url))).toEqual([]);
 
-  // The only cookie: the session's, on /admin, HttpOnly, Secure, Lax, for at most 8 hours.
-  const cookies = await siteCookies(context);
-  expect(cookies.map((cookie) => cookie.name)).toEqual([COOKIE]);
-  const [cookie] = cookies;
-  expect(cookie).toMatchObject({ path: '/admin', httpOnly: true, secure: true, sameSite: 'Lax' });
-  expect(cookie?.value).not.toContain(LISTED_EMAIL);
-  expect(cookie?.expires ?? 0).toBeLessThanOrEqual(Date.now() / 1000 + 8 * 60 * 60 + 5);
-  // Not sent to the chat route or the rest of the site.
-  expect(await context.cookies(CONSOLE)).toEqual([]);
-  expect(await context.cookies(`${APP}/`)).toEqual([]);
-
-  // /admin?signout stays on the page, with the way back to the console and Sign out.
-  await page.goto(STAY);
-  await expect(page.getByText(`Signed in as ${LISTED_EMAIL}.`)).toBeVisible();
-  await expect(openButton(page)).toBeVisible();
-  await expect(page).toHaveURL(STAY);
-  await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page).toHaveURL(ADMIN);
-  await expect(signInButton(page)).toBeVisible();
+  // Opening the console used the session up: the console's own Sign out then really signs out,
+  // and /admin asks for Google again instead of opening the console.
   expect(await siteCookies(context)).toEqual([]);
+  await page.goto(ADMIN);
+  await expect(signInButton(page)).toBeVisible();
+  await expect(openButton(page)).toHaveCount(0);
+  await expect(page).toHaveURL(ADMIN);
 });
 
 test('an unlisted account is told it has no access, with no way to the console', async ({
@@ -158,7 +159,7 @@ test('a sign-in cancelled at the provider, or a callback nobody started, fails',
   await expect(signInButton(page)).toBeVisible();
 });
 
-test('a later visit with a session goes straight to the console; a forged session does not', async ({
+test('a session opens the console once, then is gone; a forged session does not', async ({
   page,
   context,
 }) => {
@@ -170,6 +171,7 @@ test('a later visit with a session goes straight to the console; a forged sessio
   const claims = identityClaims(page.url());
   expect(claims).toMatchObject({ sub: LISTED_EMAIL, aud: 'askdare:admin' });
   expect(Number(claims['exp']) - Number(claims['iat'])).toBe(5 * 60);
+  expect(await siteCookies(context)).toEqual([]);
   // /admin replaced itself with the console: Back leaves rather than opening the console again.
   await page.goBack();
   expect(page.url()).toBe('about:blank');
@@ -195,6 +197,7 @@ test('/admin?signout opens nothing by itself; its button opens the console', asy
   await openButton(page).click();
   await expect(page).toHaveURL(new RegExp(`^${CONSOLE}#identity=`));
   expect(identityClaims(page.url())).toMatchObject({ sub: LISTED_EMAIL });
+  expect(await siteCookies(context)).toEqual([]);
 });
 
 test('an unlisted session stays on /admin, with or without ?signout', async ({ page, context }) => {
