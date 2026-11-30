@@ -1,5 +1,12 @@
 # @boldare/askdare
 
+## 0.7.1
+
+### Patch Changes
+
+- 1af42e5: The `openai` dependency is updated to 7.65.0 (from 7.62.0). Nothing changes in how askdare calls the API.
+- 4cdf910: The admin console's playground now offers a bot's `handoff` and `show_form` tools, as the chat does. A handoff shows what `onHandoff` would have received instead of calling it, a form the bot shows appears read-only (forms are sent from the chat), and neither reaches `onHandoff` or `onLead`. The admin store counts playground handoffs as the console's.
+
 ## 0.7.0
 
 ### Minor Changes
