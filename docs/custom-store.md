@@ -352,7 +352,9 @@ A file store keeps the images and PDFs visitors attach in your own storage, such
 
 `FileStore`, `StoredFile`, `StoredFileInput`, `FileStoreCheck` and `memoryFiles` are exported from `@boldare/askdare`. `memoryFiles()` keeps files in the server's memory, per instance and lost on restart, for tests and local development; in production it warns.
 
-The port is available to write and test a store against. The handler's `files` option, which uses it, is still being built for 0.8 ([ADR-0037](adr/0037-file-store.md), decisions 2 to 6): until then attachments go to OpenAI Files.
+Plug it in with the handler's `files` option, next to a conversation store that keeps items: `createChatHandler({ conversations, files: { store, retentionDays } })`. [Attachments](attachments.md#in-your-own-storage) says what changes for visitors and requests; `@boldare/askdare-s3`'s `s3Files()` is the store for AWS S3, Cloudflare R2 and MinIO.
+
+askdare tells a conversation's files apart by their IDs: an OpenAI file's starts with `file-`, so a store's never may. Should a random ID start that way, askdare deletes the file and puts it again; an ID that breaks the port's rules (22 to 128 letters, digits, `_` and `-`) fails the upload. askdare checks the type of every file it reads back from its bytes, so a store can't change what the model is sent.
 
 ### The interface
 
