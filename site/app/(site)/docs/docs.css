@@ -461,6 +461,21 @@
   font-size: 1.15rem;
 }
 
+/* Screenshots: as wide as the text, framed like a card */
+
+.d-article img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 0 24px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.d-article li img {
+  margin: 12px 0 8px;
+}
+
 /* Tables scroll on their own */
 
 .d-article .table {

@@ -8,6 +8,40 @@ askdare can keep a record of how your bots are used and show it to you in a cons
 | The console | A page at `<basePath>/admin`: bots, doctor, playground, conversations | `admin.console`, and `ADMIN_SECRET` or a list of allowed users |
 | The dashboard | Charts and lists inside the console | `@boldare/askdare-admin`, and an admin store |
 
+## What the console is
+
+The console is a page your chat route serves, at `<basePath>/admin`, next to the chat itself. It is for the site's owner and the team that runs the bots, not for visitors: nothing in the chat links to it, and it opens only with `ADMIN_SECRET` or your own sign-in ([step 3](#3-sign-in)). It has nothing of its own to install, host or keep: it reads your bots from `askdare.config.ts` and the records from your admin store.
+
+![The console's sign-in page: the askdare logo, "Admin console" and an empty field for the admin secret.](../site/public/console/sign-in.png)
+
+Once signed in, it has five views ([What the console shows](#what-the-console-shows) has the details):
+
+- **Bots:** what each bot runs with, as the server resolved it, from the model and instructions to the forms and the widget. Read-only.
+
+  ![The Bots view: a list of bots on the left, and the sage bot's model, knowledge, tools, voice and attachments, its instructions and its general settings.](../site/public/console/bots.png)
+
+- **Doctor:** checks every bot with this server's OpenAI key and stores, as [`npx @boldare/askdare doctor`](cli.md) does in a terminal.
+
+  ![Doctor after a run: every check passed, with the stores and each bot in its own row.](../site/public/console/doctor.png)
+
+- **Playground:** talk to a bot as a visitor would, before you change the live chat.
+
+  ![The playground: a question about the Business plan to the support bot, and its answer with bold text and a list.](../site/public/console/playground.png)
+
+- **Conversations:** what visitors asked and how the bots answered, with their ratings, the forms the bot showed and the handoffs.
+
+  ![A conversation under review: the visitor asked for a demo and got the lead form, then asked where the data is stored and asked for a person, so the handoff form was sent and the handoff reached the team.](../site/public/console/review.png)
+
+- **Dashboard:** with [`@boldare/askdare-admin`](#4-add-the-dashboard), cost, ratings, unanswered questions, leads and handoffs over time.
+
+  ![The dashboard's overview: tiles for cost, new conversations, turns, ratings, unanswered questions, leads, handoffs and the resolution rate, and a table by day.](../site/public/console/dashboard.png)
+
+It follows the system's light or dark mode, and works on a phone.
+
+![The Bots view on a phone: the bots as a row of chips above the support bot's settings.](../site/public/console/bots-phone.png)
+
+All the screenshots are of the [askdare website](https://askdare.vercel.app)'s demo bots, for Brightloop, a fictional company, with made-up conversations.
+
 ## Try it locally
 
 Is the chat already running on your machine with `npm run dev`? Then the console takes about two minutes, with the memory admin store, which forgets its records when the server restarts:

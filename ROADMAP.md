@@ -31,7 +31,7 @@ What the 0.6 review left open and fit in a patch, from "Known gaps" below, done 
 ## 0.7.x: showing the admin console
 
 The console works only for whoever runs askdare, so a visitor to the site can't see it, and a developer has to read the whole guide before trying it. Two docs tasks, in parallel, now that the console redesign (#226) shipped in 0.7.0:
-- [`0.7-d2`](tasks/0.7-d2-console-screenshots-and-video.md): screenshots of every view and a short video, in `docs/admin.md` and on the site's console and dashboard cards, recorded with `tools/recording/` on the e2e mock;
+- `0.7-d2`, done: screenshots of every view in `docs/admin.md`, a 31-second video on the site's console card and in the README, and the dashboard on its card, recorded with `tools/recording/` (`record:console`, then `edit:console`) on the e2e mock;
 - `0.7-d3`, done: ["Try it locally"](docs/admin.md#try-it-locally), the console on your own machine in two minutes, linked from getting started and the site.
 
 ## 0.8: quality and reach

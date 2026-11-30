@@ -129,6 +129,17 @@ const rewriteHref = (href: string, file: string, published: ReadonlySet<string>)
   return `${GITHUB}/blob/main/${resolved}${suffix}`;
 };
 
+/**
+ * An image inside a guide. Guides point at the file in the repository, which GitHub shows; the
+ * site serves site/public/ at its root, so those images load from there, and others from GitHub.
+ */
+const rewriteSrc = (src: string, file: string): string => {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('/')) return src;
+  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), src));
+  if (resolved.startsWith('site/public/')) return `/${resolved.slice('site/public/'.length)}`;
+  return `${GITHUB}/raw/main/${resolved}`;
+};
+
 const rehypeDocs =
   (file: string, published: ReadonlySet<string>) =>
   () =>
@@ -136,6 +147,11 @@ const rehypeDocs =
     visit(tree, 'element', (node, index, parent) => {
       if (node.tagName === 'a' && typeof node.properties['href'] === 'string') {
         node.properties['href'] = rewriteHref(node.properties['href'], file, published);
+      }
+      if (node.tagName === 'img' && typeof node.properties['src'] === 'string') {
+        node.properties['src'] = rewriteSrc(node.properties['src'], file);
+        node.properties['loading'] = 'lazy';
+        node.properties['decoding'] = 'async';
       }
       // Wide tables scroll on their own, not the page.
       if (node.tagName === 'table' && parent && index !== undefined) {

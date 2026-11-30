@@ -1,6 +1,6 @@
 import { memoryAdminStore } from '@boldare/askdare';
 import { type ChatHandlers, createChatHandler } from '@boldare/askdare/next';
-import { adminDashboard } from '@boldare/askdare-admin';
+import { type AdminPrices, adminDashboard } from '@boldare/askdare-admin';
 import { upstashAdminStore, upstashStore, upstashTurnLog } from '@boldare/askdare-upstash';
 import { bots } from '@/askdare.config';
 import { onHandoff, onLead } from '@/demo-hooks';
@@ -19,6 +19,11 @@ const adminAllow = (process.env.ADMIN_ALLOW ?? '')
   .map((user) => user.trim())
   .filter(Boolean);
 const adminConsole = Boolean(process.env.ADMIN_SECRET) || adminAllow.length > 0;
+// What the dashboard counts cost with: per million tokens by model ID, as JSON, e.g.
+// {"gpt-…":{"input":1.25,"output":10}}. Unset, it shows tokens and "no price".
+const prices: AdminPrices | undefined = process.env.ASKDARE_ADMIN_PRICES
+  ? JSON.parse(process.env.ASKDARE_ADMIN_PRICES)
+  : undefined;
 
 export const chat: ChatHandlers = createChatHandler({
   bots,
@@ -45,7 +50,7 @@ export const chat: ChatHandlers = createChatHandler({
         admin: {
           store: shared ? upstashAdminStore() : memoryAdminStore(),
           transcripts: true,
-          console: { allow: adminAllow, dashboard: adminDashboard() },
+          console: { allow: adminAllow, dashboard: adminDashboard({ prices }) },
         },
       }
     : {}),

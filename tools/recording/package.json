@@ -2,11 +2,13 @@
   "name": "askdare-recording",
   "private": true,
   "type": "module",
-  "description": "Records the one-click deploy video for the README and /deploy (issue #79).",
+  "description": "Records the one-click deploy video (issue #79) and the admin console's screenshots and video.",
   "scripts": {
     "record": "node record.mjs",
     "record:vercel": "node record.mjs --vercel",
-    "edit": "node edit.mjs"
+    "record:console": "playwright test -c playwright.config.ts",
+    "edit": "node edit.mjs",
+    "edit:console": "node edit.mjs console"
   },
   "devDependencies": {
     "@ffmpeg-installer/ffmpeg": "1.1.0",

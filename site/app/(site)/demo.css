@@ -920,6 +920,23 @@ body {
   margin: 0 0 6px;
 }
 
+/* A screenshot or video of the feature, under its text. */
+.feature-media {
+  grid-column: 2;
+  margin: 4px 0 14px;
+}
+
+.feature-media video,
+.feature-media img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  box-shadow:
+    0 20px 40px -24px rgb(60 20 90 / 0.35),
+    0 0 0 1px rgb(30 10 50 / 0.08);
+}
+
 /* How it works: the steps beside a terminal with all three commands. */
 .how {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
