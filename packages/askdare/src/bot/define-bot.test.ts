@@ -156,6 +156,68 @@ describe('createBot', () => {
     );
   });
 
+  it('keeps web search off unless the bot turns it on, as a fallback by default (ADR-0038)', () => {
+    const base = { id: 'a', model: 'm', instructions: 'x' };
+    expect(createBot(base).webSearch).toBeUndefined();
+    const bot = createBot({ ...base, knowledge: { vectorStoreId: 'vs_1' }, webSearch: {} });
+    expect(bot.webSearch).toEqual({
+      when: 'fallback',
+      allowedDomains: [],
+      contextSize: undefined,
+      liveAccess: true,
+      country: undefined,
+      limits: { perTurn: 2, perVisitorPerDay: 10, perBotPerDay: 200 },
+    });
+    expect(
+      createBot({
+        ...base,
+        webSearch: {
+          when: 'always',
+          allowedDomains: ['Gov.PL', 'gov.pl'],
+          country: 'pl',
+          limits: { perTurn: 1 },
+        },
+      }).webSearch,
+    ).toMatchObject({
+      allowedDomains: ['gov.pl'],
+      country: 'PL',
+      limits: { perTurn: 1, perVisitorPerDay: 10, perBotPerDay: 200 },
+    });
+  });
+
+  it('refuses fallback without knowledge, and settings OpenAI would refuse', () => {
+    const base = { id: 'a', model: 'm', instructions: 'x' };
+    expect(() => createBot({ ...base, webSearch: {} })).toThrow(/webSearch\.when must be 'always'/);
+    expect(() => createBot({ ...base, webSearch: { when: 'fallback' } })).toThrow(
+      /webSearch\.when/,
+    );
+    const invalid: unknown[] = [
+      { when: 'always', allowedDomains: ['https://gov.pl'] },
+      { when: 'always', allowedDomains: [] },
+      { when: 'always', allowedDomains: Array.from({ length: 101 }, (_, i) => `d${i}.pl`) },
+      { when: 'always', country: 'Poland' },
+      { when: 'always', limits: { perTurn: 0 } },
+      { when: 'always', limits: { perTurn: 11 } },
+      { when: 'always', preview: true },
+      { when: 'sometimes' },
+    ];
+    for (const webSearch of invalid) {
+      expect(() => createBot({ ...base, webSearch } as BotDefinition)).toThrow(/webSearch/);
+    }
+  });
+
+  it('reserves web_search', () => {
+    const tool = defineTool({
+      name: 'web_search',
+      description: 'Mine.',
+      input: z.object({}),
+      execute: () => null,
+    });
+    expect(() => createBot({ id: 'a', model: 'm', instructions: 'x', tools: [tool] })).toThrow(
+      /reserved name web_search/,
+    );
+  });
+
   it('compacts from 20,000 to 272,000 tokens, and only when asked (ADR-0029)', () => {
     const base = { id: 'a', model: 'm', instructions: 'x' };
     expect(createBot({ ...base, limits: { compactAt: 20_000 } }).limits.compactAt).toBe(20_000);
