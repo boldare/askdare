@@ -1,6 +1,6 @@
 # ADR-0040: Bots managed in a database: `@boldare/askdare-studio`
 
-- **Status:** Proposed. Waiting on spike s12 (decision 4) and the maintainer's answers to "Open questions".
+- **Status:** Proposed. Waiting on the audit and spike s12 ([`tasks/studio-s12-audit-and-spike.md`](../../tasks/studio-s12-audit-and-spike.md)) and then the maintainer's answers to "Open questions", which stay open until s12 has gathered evidence for each.
 - **Date:** 2026-11-30
 - **Extends:** [ADR-0016](0016-admin.md) (a second add-on with storage, beside `@boldare/askdare-admin`), [ADR-0034](0034-console-roles.md) (decision 6: in an app that uses the studio, users and roles are managed in the console), [ADR-0039](0039-prompt-versions.md) (a published revision is a prompt version). All stay accepted.
 - **Touches:** [ADR-0004](0004-threat-model.md) (a new way to change what a bot does: an authenticated write from the console), [ADR-0006](0006-support-matrix-and-versioning.md) (a new package, and a new port in core's public API).
@@ -106,7 +106,7 @@ ADR-0004's rule stands: **the chat's client never chooses** the model, instructi
 - **A `StudioStore` port** with a contract test suite, `memoryStudioStore()` for tests and the e2e mock, and **Postgres first** (question 7). The data is relational (revisions, users, grants, the log), and Postgres is already an official add-on.
 - **The studio's views mount in the console,** as the dashboard add-on does (ADR-0032, `host`), so sign-in, roles, assets and the look are shared (question 2).
 - **Order:**
-  1. spike s12: a bot source backed by Postgres, the cache, and the checks in decision 4;
+  1. the audit and spike s12: first an audit of everything in askdare that assumes bots are fixed code, then a prototype of what it marks as risky (a bot source backed by Postgres, the cache, and the checks in decision 4);
   2. the bot source in core, in a core minor (0.9 or 0.10, decided with the roadmap);
   3. studio 0.1.0: bots (instructions, texts, greeting, model and settings, limits, off switch), drafts, publish and rollback, users and roles, the audit log, memory and Postgres stores;
   4. later, each with its own task: forms, tools and knowledge picked from the registry, experiments in the UI, uploading documents to knowledge (through ADR-0037's `FileStore` and a server-side `kb sync`), Upstash if asked.
