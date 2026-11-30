@@ -117,6 +117,7 @@ export { defineTheme } from './theme/theme';
 export type {
   LoadedTool,
   Tool,
+  ToolApproval,
   ToolCheck,
   ToolContext,
   ToolDefinition,
