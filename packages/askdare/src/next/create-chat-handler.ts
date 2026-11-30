@@ -4,6 +4,7 @@ import type { AdminDashboard, AdminRole } from '../admin/dashboard';
 import type { AdminStore } from '../admin/port';
 import { isBasePath } from '../base-path';
 import { type BotHandle, botOf, compactionWarnings } from '../bot/define-bot';
+import { checkHostedTools } from '../bot/web-search';
 import type { ConversationStore } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
 import { AskdareError, forLog } from '../errors';
@@ -303,6 +304,9 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     options.conversations ??
     openaiConversations(options.openaiApiKey === undefined ? {} : { apiKey: options.openaiApiKey });
   const bots = options.bots.map(botOf);
+  // Every bot runs on OpenAI, whose Responses API hosts web search; ADR-0026's provider profiles
+  // will pass their own capabilities here (ADR-0038, decision 3).
+  checkHostedTools(bots, { webSearch: true });
   for (const warning of compactionWarnings(bots, historyReader(conversations) !== undefined)) {
     console.warn(`[askdare] ${warning}`);
   }

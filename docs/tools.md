@@ -169,6 +169,6 @@ export const findSlots = defineTool({
 - **A tool that calls another server** itself can say `kind: 'http'` in `defineTool`, so its calls count against the remote call limits and its failures are logged by class only, like an `httpTool`'s.
 - **Keep results small.** Return the fields the model needs. Large results cost input tokens on every later message.
 - **Keep it under about 20 tools per bot.** More tools make the model slower and less accurate.
-- **Reserved names.** `file_search` (a knowledge base in a vector store), `search_knowledge` (a knowledge base in your own index, see [Knowledge base](knowledge-base.md#your-own-index)) and `suggest_replies` (reply options, `widget.replies: 'suggest'`) are built in; `defineBot` refuses a tool with any of these names. `suggest_replies` runs none of your code and shows no status to the visitor.
+- **Reserved names.** `file_search` (a knowledge base in a vector store), `search_knowledge` (a knowledge base in your own index, see [Knowledge base](knowledge-base.md#your-own-index)), `web_search` ([web search](knowledge-base.md#web-search-as-a-fallback)) and `suggest_replies` (reply options, `widget.replies: 'suggest'`) are built in; `defineBot` refuses a tool with any of these names. `suggest_replies` runs none of your code and shows no status to the visitor.
 
 The demo site has two working examples in [`site/tools.ts`](../site/tools.ts).

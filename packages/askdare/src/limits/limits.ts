@@ -1,6 +1,7 @@
 import type { Bot } from '../bot/define-bot';
+import { WEB_SEARCH_TOKENS } from '../bot/web-search';
 import { AskdareError, type AskdareErrorOptions } from '../errors';
-import type { TokenUsage } from '../gateway';
+import type { TokenUsage, TurnWebSearch } from '../gateway';
 import type { RateLimitStore } from './store';
 
 const MINUTE = 60_000;
@@ -70,7 +71,10 @@ export interface HandoffLimitKeys {
   readonly clientIp: string;
 }
 
-/** Who a remote call is counted for. An eval turn has neither: only the bot's count applies. */
+/**
+ * Who a remote call or a web search is counted for. An eval turn has neither: only the bot's count
+ * applies.
+ */
 export interface RemoteCallKeys {
   /** The signed-in user's key, else the visitor's ID. */
   readonly subject?: string | undefined;
@@ -159,6 +163,11 @@ export interface Limits {
   takeRemoteCall(bot: Bot, keys: RemoteCallKeys): Promise<boolean>;
   /** Whether the conversation has a handoff left, read without counting. */
   handoffsLeft(bot: Bot, conversationId: string): Promise<boolean>;
+  /**
+   * A turn's web search counters (ADR-0038, decision 3): per bot, and per visitor or user and per
+   * IP, a UTC day each. A search is counted when it starts and stays counted.
+   */
+  webSearches(bot: Bot, keys: RemoteCallKeys): TurnWebSearch;
   /** `POST /handoff` itself: a few requests a minute per visitor, then `rate_limited`. */
   checkHandoffRequest(bot: Bot, visitorId: string): Promise<void>;
   /** Form submissions (ADR-0031): 5 a minute and 20 a day per visitor, and the same per IP. */
@@ -286,8 +295,11 @@ export function createLimits(options: LimitsOptions): Limits {
       limits.maxOutputTokens +
       (keys.attachmentTokens ?? 0) +
       (bot.knowledge ? bot.knowledge.maxResults * SEARCH_RESULT_TOKENS : 0);
-    await reserve(list, perCall);
-    let reserved = perCall;
+    // The content of every search the turn may run, once: `perTurn` bounds them across its calls
+    // (ADR-0038, decision 3). Settled with the rest on real usage.
+    const searches = bot.webSearch ? bot.webSearch.limits.perTurn * WEB_SEARCH_TOKENS : 0;
+    await reserve(list, perCall + searches);
+    let reserved = perCall + searches;
 
     return {
       async extend() {
@@ -480,6 +492,60 @@ export function createLimits(options: LimitsOptions): Limits {
       const limit = bot.handoff?.limits.perConversation ?? 0;
       const { count } = await store.hit(`ask:hc:${conversationId}`, CONVERSATION_TTL, 0);
       return count < limit;
+    },
+    webSearches(bot, keys) {
+      const limits = bot.webSearch?.limits;
+      // Read per call: a turn may run past midnight.
+      const counters = () => [
+        {
+          key: `ask:wb:${bot.id}:${day()}`,
+          limit: limits?.perBotPerDay ?? 0,
+          exhausted: `The daily web search limit of bot "${bot.id}" (webSearch.limits.perBotPerDay) is used up until 00:00 UTC.`,
+        },
+        ...(keys.subject === undefined
+          ? []
+          : [
+              {
+                key: `ask:wv:${bot.id}:${keys.subject}:${day()}`,
+                limit: limits?.perVisitorPerDay ?? 0,
+              },
+            ]),
+        ...(keys.clientIp === undefined
+          ? []
+          : [
+              {
+                key: `ask:wi:${bot.id}:${keys.clientIp}:${day()}`,
+                limit: limits?.perVisitorPerDay ?? 0,
+              },
+            ]),
+      ];
+      return {
+        async left() {
+          if (options.disabled?.()) return 0;
+          const counts = await Promise.all(
+            counters().map(async (counter) => {
+              const { count } = await store.hit(counter.key, 2 * DAY, 0);
+              return counter.limit - count;
+            }),
+          );
+          return Math.max(0, Math.min(...counts));
+        },
+        async count(searches) {
+          // Each counter is tried, so a store error on one still counts the search on the others.
+          const results = await Promise.allSettled(
+            counters().map(async (counter) => {
+              const { count } = await store.hit(counter.key, 2 * DAY, searches);
+              if (count >= counter.limit && counter.exhausted && !reported.has(counter.key)) {
+                if (reported.size > 1_000) reported.clear();
+                reported.add(counter.key);
+                options.onExhausted?.(counter.exhausted);
+              }
+            }),
+          );
+          const failed = results.find((result) => result.status === 'rejected');
+          if (failed) throw failed.reason;
+        },
+      };
     },
     async checkHandoffRequest(bot, visitorId) {
       assertEnabled();

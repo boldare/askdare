@@ -10,6 +10,7 @@ Prices change often, so this page counts tokens, seconds and files. To turn them
 | --- | --- | --- |
 | Messages | Input and output tokens. Reasoning tokens are billed as output tokens | Daily token budgets per bot, per IP and optionally for all bots |
 | Knowledge base | Retrieved chunks as input tokens, a fee per file search call, and vector store storage per GB per day above a free allowance | Only the tokens are in the budgets |
+| Web search | A fee per search, plus the search results as input tokens | Searches per message, per visitor, per IP and per bot a day; the tokens are in the budgets |
 | Attachments | Images and PDF pages as input tokens, when they are sent | The token budgets, plus upload limits |
 | Voice input | Transcription, per minute of audio (some models bill by tokens instead) | Daily speech budgets in seconds |
 | Moderation | Nothing extra today: OpenAI's moderation endpoint is free. Each checked message adds one call and its latency | Only bots with `moderation` make the call |
@@ -211,13 +212,19 @@ The extra call counts against `maxSteps` and the budgets like a tool round: askd
 ## Knowledge base
 
 - `knowledge.maxResults` (default 5) is how many chunks the model reads per search. askdare reserves 800 tokens per chunk, 4,000 per message by default.
-- Each file search call has its own fee, and the vector store is billed for storage per GB per day above a free allowance. Neither is in askdare's budgets. askdare doesn't limit how many searches the model makes per message; the token budget limits them indirectly, because every search adds input tokens.
+- Each file search call has its own fee, and the vector store is billed for storage per GB per day above a free allowance. Web search has its own fee and limits: see [Web search](#web-search). Neither is in askdare's budgets. askdare doesn't limit how many searches the model makes per message; the token budget limits them indirectly, because every search adds input tokens.
 - With [your own index](knowledge-base.md#your-own-index) there is no per-search fee and no vector store storage: each search is one embedding request for the query and one database query, and an answer that searches takes two model calls. [Own your data](own-your-data.md#costs-and-latency) has the measurements.
 - See [Knowledge base](knowledge-base.md).
 
-## Attachments
+## Web search
 
-- askdare reserves 3,100 tokens per image and 4,000 per PDF page before the message: enough for any image and for Letter or A4 pages on current models (measured on 2026-11-30, see [what a file costs](attachments.md#what-a-file-costs)). A 40-page PDF, the default `maxPdfPages`, reserves 160,000 tokens, most of the default `dailyTokensPerIp`.
+Only for a bot with [`webSearch`](knowledge-base.md#web-search-as-a-fallback). At the time of writing OpenAI bills $10 per 1,000 searches plus the search content as input tokens at the model's rate, a fixed block of 8,000 input tokens per search for its small models ([pricing](https://developers.openai.com/api/docs/pricing#built-in-tools)).
+
+- **Tokens.** Before a message, askdare reserves 8,000 input tokens for each search the message may run (`limits.perTurn`, 2 by default: 16,000 tokens), on top of the usual estimate, and replaces the reservation with what OpenAI reports when the message ends.
+- **The fee** isn't tokens, so it is bounded by counting searches: at most `perTurn` per message (`max_tool_calls` on each request, plus one for file search on a vector-store bot, which shares that cap), `perVisitorPerDay` per visitor and per IP, and `perBotPerDay` for the bot. With the defaults, a bot runs at most 200 searches a day: about $2 in fees, plus up to 1.6 million input tokens. The counters can go a little over: on a vector-store bot a response may run one search past them, when the model skips the file search that `max_tool_calls` leaves room for, and messages running at the same time each see what was left when they started. Pages a reasoning model opens count against the limits too, though OpenAI doesn't bill them.
+- **What a message ran.** `onUsage` gets `webSearchCalls`, the searches OpenAI billed (opening a page is free), so you can price the fee: `webSearchCalls × fee`. Their content tokens are already in `usage`. Its `tools` lists each search with `kind: 'web_search'`, its duration and outcome, never its query.
+- **`fallback` with your own index** searches only when the index found nothing, so most messages cost no search.
+ 3,100 tokens per image and 4,000 per PDF page before the message: enough for any image and for Letter or A4 pages on current models (measured on 2026-11-30, see [what a file costs](attachments.md#what-a-file-costs)). A 40-page PDF, the default `maxPdfPages`, reserves 160,000 tokens, most of the default `dailyTokensPerIp`.
 - Every model call reads the files again. A bot with tools reserves the files once per call it actually makes, so a large PDF can mean the model answers without calling tools when the visitor's budget can't hold another call.
 - Keep attachments off for bots that don't need them, and lower `maxPdfPages` if long PDFs aren't expected. See [Attachments](attachments.md).
 

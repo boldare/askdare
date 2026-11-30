@@ -171,7 +171,7 @@ Everything below lives in the OpenAI project whose key the app uses. Name OpenAI
 - Your instructions for that request, with whatever you put in them, such as a signed-in user's name.
 - The visitor's message, and the page context from `askdare('configure')` if the bot has `pageContext: true`.
 - Attached files, by reference.
-- Your tools' definitions and, when the model calls them, their results. With `widget.replies: 'suggest'`, also the definition of the built-in `suggest_replies` tool; with [handoff](handoff.md), the `handoff` tool; with [forms](forms.md), the `show_form` tool, with each form's name and `description`. None holds personal data.
+- Your tools' definitions and, when the model calls them, their results. With [web search](#web-search), the `web_search` tool's settings. With `widget.replies: 'suggest'`, also the definition of the built-in `suggest_replies` tool; with [handoff](handoff.md), the `handoff` tool; with [forms](forms.md), the `show_form` tool, with each form's name and `description`. None holds personal data.
 - After a form was sent, a fixed note, and the values of fields you marked `toModel`.
 - The `safety_identifier`, and `prompt_cache_key: "askdare:<bot id>"`, which holds no personal data.
 
@@ -218,6 +218,16 @@ With the default store, askdare stores each model response (`store: true`), beca
 ### Dictations
 
 The recording goes to OpenAI's transcription API and nowhere else, and askdare stores no audio. The transcript lands in the message field; it reaches the conversation only if the visitor sends it. See [Voice input](voice-input.md).
+
+### Web search
+
+Only for a bot with [`webSearch`](knowledge-base.md#web-search-as-a-fallback). Otherwise the bot never searches the web.
+
+- **The visitor's question leaves for a search provider.** The model writes the search queries from the conversation, so they can carry what the visitor typed, including personal data. OpenAI runs the search; name web search in your privacy notice.
+- **`onInput` runs first.** Redaction in your `onInput` hook ([Guardrails](guardrails.md)) happens before the model reads the message, so it covers the queries too.
+- **The queries stay on the server.** The browser sees that a search ran, never what was searched. askdare logs no queries; with your own conversation store they are stored with the conversation, like the model's other items, and deleted with it.
+- **Location.** Results are localised only by the bot's `country`, never by the visitor's location or IP.
+- **Regions.** Web search is processed in the United States or Europe; OpenAI's endpoints for Australia, India, Japan and the United Arab Emirates don't offer it.
 
 ### Zero Data Retention
 

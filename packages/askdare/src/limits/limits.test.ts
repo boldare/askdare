@@ -733,3 +733,69 @@ describe.each([
     );
   });
 });
+
+describe('web search (ADR-0038)', () => {
+  const searching = createBot({
+    id: 'web',
+    model: 'm',
+    instructions: 'x',
+    limits: { maxOutputTokens: 100, dailyTokens: 100_000, dailyTokensPerIp: 100_000 },
+    webSearch: { when: 'always', limits: { perTurn: 2, perVisitorPerDay: 3, perBotPerDay: 5 } },
+  });
+
+  it('reserves 8,000 input tokens per search the turn may run, settled on real usage', async () => {
+    const { limits, spent } = setup();
+    const key = 'ask:t:web:2026-10-29';
+    const reservation = await limits.beginTurn(searching, turn('1.1.1.1', 'v1'));
+    expect(await spent(key)).toBe(110 + 2 * 8_000);
+    // A tool round re-reserves the call, not the searches.
+    expect(await reservation.extend()).toBe(true);
+    expect(await spent(key)).toBe(220 + 2 * 8_000);
+    await reservation.settle(usage(9_000, 50), 'conv_1');
+    expect(await spent(key)).toBe(9_050);
+  });
+
+  it('counts per visitor, per IP and per bot a day, and reads what is left without counting', async () => {
+    const { limits, advance } = setup();
+    const visitor = limits.webSearches(searching, { subject: 'v1', clientIp: '1.1.1.1' });
+    expect(await visitor.left()).toBe(3);
+    expect(await visitor.left()).toBe(3);
+    await visitor.count(2);
+    expect(await visitor.left()).toBe(1);
+    // The same IP under another visitor shares the IP's count.
+    const sameIp = limits.webSearches(searching, { subject: 'v2', clientIp: '1.1.1.1' });
+    expect(await sameIp.left()).toBe(1);
+    const other = limits.webSearches(searching, { subject: 'v3', clientIp: '2.2.2.2' });
+    await other.count(3);
+    // The bot's five are used up for everyone, an eval run included.
+    expect(await limits.webSearches(searching, {}).left()).toBe(0);
+    expect(await limits.webSearches(searching, { subject: 'v4', clientIp: '3.3.3.3' }).left()).toBe(
+      0,
+    );
+    advance(24 * 60 * 60_000);
+    expect(await visitor.left()).toBe(3);
+  });
+
+  it('tells the operator once a day when the bot runs out, and allows nothing when disabled', async () => {
+    let clock = Date.parse('2026-10-29T12:00:00Z');
+    const store = memoryStore({ now: () => clock });
+    const exhausted: string[] = [];
+    let disabled = false;
+    const limits = createLimits({
+      store,
+      now: () => clock,
+      disabled: () => disabled,
+      onExhausted: (message) => exhausted.push(message),
+    });
+    const counter = limits.webSearches(searching, {});
+    await counter.count(5);
+    await counter.count(1);
+    expect(exhausted).toEqual([
+      'The daily web search limit of bot "web" (webSearch.limits.perBotPerDay) is used up until 00:00 UTC.',
+    ]);
+    clock += 24 * 60 * 60_000;
+    expect(await counter.left()).toBe(5);
+    disabled = true;
+    expect(await counter.left()).toBe(0);
+  });
+});

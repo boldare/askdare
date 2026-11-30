@@ -384,6 +384,8 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
                 })
               : undefined,
           reserveCall: () => reservation.extend(),
+          // Only the bot's daily searches: an eval run has no visitor or IP (ADR-0035, decision 4).
+          webSearch: bot.webSearch ? config.limits.webSearches(bot, {}) : undefined,
           reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
           // No visitor or IP to count for (ADR-0035, decision 4): the bot's daily count only.
           takeRemoteCall: () => config.limits.takeRemoteCall(bot, {}),

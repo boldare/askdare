@@ -86,6 +86,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `tools` | `Tool[]` | `[]` | Created with `defineTool`. At most 64, with unique names. The name `file_search` is reserved. Keep it under about 20. See [Tools](tools.md). |
 | `pageContext` | `boolean` | `false` | Accepts a page description from `askdare('configure', { context })` and passes it to the model with the visitor's message. Anyone can set it, so it gets no more trust than what visitors type. See [Styling](styling.md#3-page-javascript). |
 | `knowledge` | `KnowledgeConfig` | off | Documents the model searches and cites. See [Knowledge](#knowledge). |
+| `webSearch` | `WebSearchConfig` | off | Lets the model search the web with OpenAI's hosted tool, by default only after `knowledge` found nothing. The tool name `web_search` is reserved. See [Web search](#web-search). |
 | `attachments` | `AttachmentConfig` | off | Images and PDFs from visitors. See [Attachments](#attachments). |
 | `voice` | `VoiceConfig` | off | Dictation. See [Voice](#voice). |
 | `forms` | `Form[]` | `[]` | Forms the chat can show under an answer, from `defineForm`. At most 10, with unique names. The tool name `show_form` is reserved. Forms the model may show need `onLead` in `createChatHandler`. See [Forms and leads](forms.md). |
@@ -172,6 +173,23 @@ The guide is [Prompt versions](prompt-versions.md): drafting a version, testing 
 | `maxResults` | `number` | `5` | Whole number, 1–50. Chunks the model reads per search. More costs more input tokens. |
 
 A bot has `vectorStoreId` or `index`, not both. Fill either with `npx @boldare/askdare kb sync` (`--index <id>` for your own). See [Knowledge base](knowledge-base.md) and [Own your data](own-your-data.md).
+
+### Web search
+
+Absent, the bot never searches the web. `webSearch: {}` turns it on with the defaults, which need `knowledge`.
+
+| Field | Type | Default | Rules |
+| --- | --- | --- | --- |
+| `when` | `'fallback' \| 'always'` | `'fallback'` | `fallback` searches the web only after the documents found nothing, and needs `knowledge`; `always` lets the model search whenever it decides to. |
+| `allowedDomains` | `string[]` | any site | 1–100 domains such as `gov.pl`, without `https://`. Subdomains are included. |
+| `contextSize` | `'low' \| 'medium' \| 'high'` | OpenAI's | How much of the results the model reads. |
+| `liveAccess` | `boolean` | `true` | `false` reads only OpenAI's cached and indexed pages. |
+| `country` | `string` | none | A two-letter country code such as `PL` that results are localised for. Never taken from the visitor. |
+| `limits.perTurn` | `number` | `2` | Whole number, 1–10. Searches in one message. |
+| `limits.perVisitorPerDay` | `number` | `10` | Whole number, 1–1,000. Per visitor or signed-in user per UTC day, and the same per client IP. |
+| `limits.perBotPerDay` | `number` | `200` | Whole number, 1–1,000,000. For the bot per UTC day; `onError` hears once when it runs out. |
+
+See [Knowledge base](knowledge-base.md#web-search-as-a-fallback), [Costs](costs.md#web-search) and [Privacy](privacy.md#web-search).
 
 ### Attachments
 

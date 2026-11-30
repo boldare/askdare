@@ -1,12 +1,14 @@
 import type {
   ResponseFileSearchToolCall,
+  ResponseFunctionWebSearch,
   ResponseOutputItem,
   ResponseStreamEvent,
   ResponseUsage,
 } from 'openai/resources/responses/responses';
+import { WEB_SEARCH } from '../bot/web-search';
 import { MarkerMerger } from '../citation-markers';
 import { AskdareError } from '../errors';
-import type { TokenUsage, TurnObserver } from '../gateway';
+import type { TokenUsage, ToolCallRecord, TurnObserver } from '../gateway';
 import { MarkerRewriter } from '../knowledge/markers';
 import { citationKey, PassageLookup, passageCitation } from '../knowledge/passages';
 import type { KnowledgeIndex, Passage } from '../knowledge/port';
@@ -31,6 +33,11 @@ export interface StepOutcome {
   readonly textItemId: string | undefined;
   readonly usage: TokenUsage;
   readonly functionCalls: readonly FunctionCall[];
+  /**
+   * Web searches of the step as OpenAI bills them: the response's `tool_usage`, else its `search`
+   * actions, never pages opened.
+   */
+  readonly webSearchCalls: number;
   /** Every output item of the step, in order, as a stateless turn stores them. */
   readonly output: readonly ResponseOutputItem[];
 }
@@ -139,6 +146,21 @@ export function tokenUsage(usage: ResponseUsage | null | undefined): TokenUsage 
     : ZERO_USAGE;
 }
 
+/** What the turn hears of a step's web searches (ADR-0038). */
+export interface WebSearchHooks {
+  /** A search started, so the daily counters count it then. */
+  started(): void;
+  /** A search ended, for the usage report's `tools`. */
+  ended(call: ToolCallRecord): void;
+}
+
+/** The billable searches a response reports; undefined from a server that leaves them out. */
+function billedSearches(response: { readonly tool_usage?: unknown }): number | undefined {
+  const usage = response.tool_usage as { web_search?: { num_requests?: unknown } } | undefined;
+  const count = usage?.web_search?.num_requests;
+  return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : undefined;
+}
+
 /**
  * Translates one Responses API stream into protocol events. Only text, refusals, citations and
  * reasoning *status* reach the client; tool arguments, reasoning content and everything else stay
@@ -155,6 +177,10 @@ export class ResponseStreamMapper {
   /** Rewrites `[id]` markers of the bot's own index into `[n]`; undefined without one. */
   readonly #rewriter: MarkerRewriter | undefined;
   readonly #signal: AbortSignal | undefined;
+  readonly #webSearch: WebSearchHooks | undefined;
+  /** When each web search of the step started, by item ID, for its report. */
+  readonly #searchStarts = new Map<string, number>();
+  #webSearchCalls = 0;
   #answerItemId: string | undefined;
   #textItemId: string | undefined;
   #outcome: StepOutcome | undefined;
@@ -164,11 +190,14 @@ export class ResponseStreamMapper {
     emit: (event: ProtocolEvent) => void,
     citations: CitationRegistry,
     signal?: AbortSignal,
+    /** Told as each web search starts and ends (ADR-0038). */
+    webSearch?: WebSearchHooks,
   ) {
     this.#messageId = messageId;
     this.#emit = emit;
     this.#citations = citations;
     this.#signal = signal;
+    this.#webSearch = webSearch;
     this.#markers = new MarkerMerger((index) => citations.has(index));
     const passages = citations.passages;
     this.#rewriter = passages
@@ -209,6 +238,10 @@ export class ResponseStreamMapper {
         } else if (event.item.type === 'message') {
           this.#textItemId = event.item.id;
           if (event.item.phase !== 'commentary') this.#answerItemId = event.item.id;
+        } else if (event.item.type === 'web_search_call') {
+          if (typeof event.item.id === 'string') this.#searchStarts.set(event.item.id, Date.now());
+          this.#webSearch?.started();
+          this.#webSearchStatus(event.item, 'running');
         }
         return;
       case 'response.output_item.done':
@@ -219,6 +252,25 @@ export class ResponseStreamMapper {
           this.#emit({ type: 'reasoning', messageId: this.#messageId, state: 'done' });
         } else if (event.item.type === 'file_search_call') {
           this.#citations.addFileSearch(event.item);
+        } else if (event.item.type === 'web_search_call') {
+          // OpenAI bills searches; an `open_page` or `find_in_page` of a reasoning model is free.
+          if (
+            event.item.action?.type !== 'open_page' &&
+            event.item.action?.type !== 'find_in_page'
+          ) {
+            this.#webSearchCalls += 1;
+          }
+          const failed = event.item.status === 'failed';
+          this.#webSearchStatus(event.item, failed ? 'error' : 'done');
+          const startedAt = this.#searchStarts.get(event.item.id) ?? Date.now();
+          // The report's name and outcome only: never the query or the pages.
+          this.#webSearch?.ended({
+            name: WEB_SEARCH,
+            startedAt,
+            durationMs: Date.now() - startedAt,
+            outcome: failed ? 'error' : 'ok',
+            kind: 'web_search',
+          });
         } else if (event.item.type === 'function_call') {
           this.#functionCalls.push({
             callId: event.item.call_id,
@@ -263,6 +315,7 @@ export class ResponseStreamMapper {
       textItemId: this.#textItemId,
       usage: tokenUsage(usage),
       functionCalls: this.#functionCalls,
+      webSearchCalls: billedSearches(event.response) ?? this.#webSearchCalls,
       output:
         event.response.output?.length > 0
           ? event.response.output
@@ -278,6 +331,18 @@ export class ResponseStreamMapper {
       });
     }
     return this.#outcome;
+  }
+
+  /** A search's progress, by its item ID: the queries and pages stay on the server (ADR-0038). */
+  #webSearchStatus(item: ResponseFunctionWebSearch, state: 'running' | 'done' | 'error'): void {
+    if (typeof item.id !== 'string' || item.id === '') return;
+    this.#emit({
+      type: 'tool.status',
+      messageId: this.#messageId,
+      callId: item.id.slice(0, 128),
+      name: WEB_SEARCH,
+      state,
+    });
   }
 
   #pushText(text: string): void {
