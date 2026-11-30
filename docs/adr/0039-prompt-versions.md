@@ -1,9 +1,9 @@
 # ADR-0039: Prompt versions and A/B tests in `defineBot`
 
-- **Status:** Proposed
+- **Status:** Accepted on 2026-11-30 by the maintainer, with every open question settled as recommended ("Settled with the maintainer").
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0012](0012-server-hooks-and-telemetry.md) (`onUsage` and the other reports gain a `version`) and [ADR-0032](0032-admin-store.md) (the admin records, daily rows and the dashboard gain one, with a Postgres migration and new Upstash keys). Both stay accepted.
-- **Lines up with:** ADR-0035 (`askdare eval`), drafted at the same time. What this ADR assumes about it is under "What this assumes about `askdare eval`".
+- **Lines up with:** ADR-0035 (`askdare eval`), Proposed at the same time. What this ADR needs from eval is under "How this fits `askdare eval`".
 
 ## Context
 
@@ -116,7 +116,7 @@ How a team reads significance is in the docs, not the dashboard:
 
 ### 5. Eval, the console and `doctor`
 
-- **`askdare eval --version <name>`** runs the same cases against that version, chosen by the names of decision 1, with no assignment. It is a flag of the `eval` command. `askdare --version` as the first argument still prints the CLI's version (`cli/index.ts`). The rest of eval is ADR-0035's.
+- **`askdare eval --version <name>`** runs the same cases against that version, chosen by the names of decision 1, with no assignment. It is a flag of the `eval` command. `askdare --version` as the first argument still prints the CLI's version (`cli/index.ts`). The rest of eval is ADR-0035's. How the flag reaches the server is under "How this fits `askdare eval`".
 - **The console** shows each version's instructions and the split in the configuration view: `server/explain.ts` resolves every version, and the allowlist gains `version`, `versions` and `experiment`. The playground gets a version picker. That is the owner choosing, behind the console's sign-in (ADR-0032, decision 8), and playground turns are recorded with `source: 'console'` and that version. The review shows a conversation's version.
 - **`doctor`** lists each bot's versions and split, and resolves every version's instructions with a sample context, so a function that throws for one version fails there and not on a visitor's first message.
 
@@ -133,25 +133,27 @@ Added to [ADR-0006](0006-support-matrix-and-versioning.md) when the implementati
 
 The OpenTelemetry add-on doesn't change in 0.8. The GenAI conventions have no attribute for this, and an `askdare.*` attribute can come when someone asks for it.
 
-## What this assumes about `askdare eval` (ADR-0035)
+## How this fits `askdare eval` (ADR-0035)
 
-ADR-0035 is drafted in parallel and had no text when this was written. This ADR assumes the following, and either ADR is amended if they turn out different:
-1. **Eval runs a bot from the app's own `defineBot` module,** through the same gateway as the chat, so it sees `versions` as the handler does.
-2. **`--version <name>` takes exactly the names of decision 1.** An unknown name stops the run before any model call, listing the bot's versions. Without the flag, eval runs the bot's own version: the one that answers when there is no experiment.
-3. **More than one version per run** (`--version v1 --version shorter`, or `--version all`) runs each, and reports them side by side. Recommended, not required.
-4. **Results and baselines are keyed by bot, version and case,** and reports name the version. A baseline recorded for `v1` isn't compared with a run of `shorter`.
-5. **Eval turns never go through assignment** and are never recorded as `source: 'chat'`. Whether they're recorded at all is ADR-0035's decision; this ADR recommends not.
+ADR-0035 was Proposed on 2026-11-29. It runs eval through the running app: the CLI sends one run of one case to `POST <basePath>/eval`, authenticated with an eval token minted from `CHAT_SECRET`, and compares results with a baseline file. Its decision 7 leaves "A/B of prompts" out of 0.8 and says a later change can run the same cases against two versions. `--version` is that change, and this ADR puts it in 0.8, built by the prompt versions task after eval's own tasks:
+1. **The CLI's `--version <name>`** (repeatable, or `all`) adds an optional `version` to each eval request. The server checks the name against the bot's versions, using the names of decision 1, and answers `invalid_input` listing them for an unknown name. The CLI then stops before any further case. The version is chosen by the holder of the eval token, never by a visitor, so ADR-0004's rule holds. Without the flag, eval runs the bot's own version, the one that answers when there is no experiment.
+2. **Eval turns skip assignment** and, as ADR-0035 decides, write no admin store records. `onUsage` gets `source: 'eval'` (ADR-0035) and the `version` of decision 3.
+3. **Results and baselines are keyed by bot, version and case,** and the reports name the version. A baseline recorded for `v1` isn't compared with a run of `shorter`. Several versions in one run are reported side by side.
+4. **The console's Tests view** (ADR-0035, decision 6) takes the playground's version picker (decision 5).
 
-## Open questions, with a recommendation for each
+This adds `version` to ADR-0035's eval request, report and baseline formats (version 1). It is additive if it lands before those formats ship, as the ROADMAP orders. If it lands after, it is an optional field.
 
-1. **Scope: instructions only, or the model too?** A model split is the other common test (a cheaper model at the same quality), and the report's `model` would already show it. But a version with its own model needs ADR-0036's per-model settings and checks per version, `doctor` checks per version, and budgets that mix models. *Recommendation:* instructions only in 0.8. Add `model` (with its settings) to a version in 0.9, after ADR-0036 is built; the object shape keeps that additive. Tools stay out: they change what the client renders (forms, handoff, tool renderers).
-2. **Naming the bot's own version: `version` with default `'default'`, or no name for it?** Without a name, records before and after an edit look the same, and filters need a "none" case. *Recommendation:* the optional `version`, default `'default'`, reported on every record.
-3. **Where a conversation's version lives: in the sealed grants, or in the `ConversationStore`?** The store would let the console's review read it without records, but it changes the port for every store, and OpenAI's metadata isn't ours to rely on. *Recommendation:* the sealed grants. Turn records and summaries carry the version for the dashboard.
-4. **Bucketing by visitor, or a fresh draw per conversation?** Per conversation splits traffic more evenly, but one visitor would meet different bots on different days, and per-visitor numbers would mix versions. *Recommendation:* by visitor pseudonym and experiment name, as in decision 2.
-5. **A removed version's live conversations: the bot's own version, or re-assigned by the current split?** *Recommendation:* the bot's own version. A version is usually removed because it did badly, and the bot's own is the safe one. It is reported as such, so the data stays honest.
-6. **Store the experiment's name on records?** It would let the dashboard group by experiment and not only by range. But it is another column and another key dimension for something that names, unique within a bot, already give. *Recommendation:* no. Docs ask for names unique within a bot over time (`shorter`, not `b`), and the "first day" column replaces the experiment's start.
-7. **Confidence intervals in the dashboard?** A Wilson interval next to each rate is cheap to compute. *Recommendation:* not in 0.8 (decision 4). Revisit with the per-conversation metrics the ROADMAP lists under Later, which would make the rates per conversation rather than per day.
-8. **A way for the page to force a version for QA** (`askdare('configure', { version })`)? *Recommendation:* no. It breaks ADR-0004's rule that the client never chooses instructions, and any script on the page could use it. QA uses the console's playground and `askdare eval --version`.
+## Settled with the maintainer (2026-11-30)
+
+The open questions of the first draft, all settled as recommended:
+1. **Scope:** a version replaces the instructions only in 0.8. A version's own `model`, with ADR-0036's settings, can come in 0.9 after ADR-0036 is built, and the object shape keeps that additive. Tools stay out, since they change what the client renders.
+2. **Naming the bot's own version:** the optional `version`, default `'default'`, on every report and record.
+3. **Where a conversation's version lives:** in the sealed grants, not in the `ConversationStore`. Turn records and summaries carry it for the dashboard.
+4. **Bucketing:** by visitor pseudonym and experiment name, not a fresh draw per conversation.
+5. **A removed version's live conversations** continue on the bot's own version and are reported as such.
+6. **No experiment name on records.** The docs ask for version names unique within a bot over time, and the "first day" column stands in for the experiment's start.
+7. **No confidence intervals in the 0.8 dashboard.** Revisit with per-conversation metrics (ROADMAP, Later).
+8. **No way for the page to force a version.** QA uses the console's playground and `askdare eval --version`.
 
 ## Consequences
 
