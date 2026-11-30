@@ -1,6 +1,6 @@
 # ADR-0034: Roles and a bot scope in the admin console
 
-- **Status:** Accepted on 2026-11-29: the maintainer settled every question as recommended ("Settled with the maintainer", below). 0.8-a1, a2 and e1 amend it where building shows otherwise; a1's amendments are under "As built in 0.8-a1".
+- **Status:** Accepted on 2026-11-29: the maintainer settled every question as recommended ("Settled with the maintainer", below). 0.8-a1, a2 and e1 amend it where building shows otherwise; their amendments are under "As built in 0.8-a1" and "As built in 0.8-e1".
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0032](0032-admin-store.md), decisions 7 to 9 (the console's routes, its admin token and sealed references, the dashboard's handlers), and [ADR-0016](0016-admin.md), which stays accepted: no accounts, no hosted dashboard, the app's own sign-in for identity.
 - **Built by:** 0.8-a1 (roles and scope), 0.8-a2 (an owner deletes a conversation), 0.8-e1 (the site's demo). They amend this ADR where building shows otherwise.
@@ -173,6 +173,14 @@ Amended on 2026-11-30 (task a1), where the code differs from or adds to the deci
 - **Decision 3, the playground's own delete:** besides its owner, it checks the conversation's bot against the scope, as every other read does.
 - **Decision 5, the fingerprint:** a pseudonym of the subject together with its role and its sorted bots (`[sub, role, bots or null]`); `authorize` also compares the token's role and bots with the current ones. The page learns its role only from the sign-in answer, and a viewer without a dashboard gets a page that says their role has nothing to show.
 - **The site:** `ADMIN_ALLOW` takes roles and bots as `user:role:bot+bot`, comma-separated (the follow-up 0.8-s1 names); a user without a role is a `developer` on every bot, and a list with no roles is passed as the 0.7 list.
+
+## As built in 0.8-e1
+
+Amended on 2026-11-30 (task e1). Decision 7 held: the demo needed nothing new from the library. What building it added, all in the site (`site/demo-console/`, `site/CLAUDE.md`):
+- **`ADMIN_SECRET` reaches every console an app mounts.** The handler reads it from the environment, with no option to leave it out, so the demo's handler would sign the site's owner in as an `owner` too. The demo's route lets only an identity sign-in through, so its one user really is the `reviewer`. An app with several handlers should know the secret opens each of them.
+- **Its own secrets, not the site's.** The demo's handler gets `secret` and `identitySecret` derived from `CHAT_SECRET` with HMAC, and no `previousSecrets`, so its tokens, sessions and sealed references work nowhere else, and the site's tokens don't work in it.
+- **Only the console is served.** Its route answers 404 for every other path of the handler, so nobody can chat with the demo's bots and put a real conversation among the made-up records, and its OpenAI key is a dummy, so nothing in it can spend.
+- **The console's sign-in limits stay per instance.** In a shared store, 20 sign-ins an hour across the app would close a public demo after 20 visitors; its one user's way in is public anyway, and the site's route limits sign-ins per address (5 a minute). Raising or scoping that limit would be a library option, not needed for 0.8.
 
 ## Settled with the maintainer (2026-11-29)
 
