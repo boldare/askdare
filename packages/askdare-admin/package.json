@@ -1,6 +1,6 @@
 {
   "name": "@boldare/askdare-admin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The admin dashboard for @boldare/askdare: cost, ratings, unanswered questions, leads, handoffs and conversation reviews, inside the admin console.",
   "license": "MIT",
   "author": {
