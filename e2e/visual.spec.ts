@@ -132,3 +132,25 @@ test('the admin console views', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible({ timeout: 60_000 });
   await expect(page).toHaveScreenshot('admin-console-doctor.png');
 });
+
+// The public demo console (0.8-e1): signed in from the site as its reviewer, the Bots view and
+// the dashboard on the made-up records (site/demo-console/seed.ts), which are the same every day.
+// Only the dates in the table by day move with the date, so they are masked.
+test('the demo console', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('http://localhost:3100/demo-console');
+  await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page).toHaveScreenshot('demo-console-bots.png');
+
+  await page
+    .getByRole('navigation', { name: 'Console', exact: true })
+    .getByRole('button', { name: 'Dashboard', exact: true })
+    .click();
+  const dashboard = page.locator('.askdare-dashboard');
+  await expect(dashboard.locator('.ad-tile').first()).toBeVisible();
+  await expect(dashboard.locator('tbody th[scope="row"]').first()).toBeVisible();
+  await expect(page).toHaveScreenshot('demo-console-dashboard.png', {
+    mask: [dashboard.locator('tbody th[scope="row"]')],
+  });
+});
