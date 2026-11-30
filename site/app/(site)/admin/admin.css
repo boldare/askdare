@@ -1,0 +1,68 @@
+/* /admin: one card on the site's background, in the aura theme's colours. */
+.admin-sign-in {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 24px var(--gutter);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+}
+
+.admin-card {
+  display: grid;
+  gap: 16px;
+  width: min(100%, 440px);
+  padding: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.admin-card h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: var(--strong-weight);
+}
+
+.admin-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-product {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.admin-error {
+  color: #a3123f;
+  font-weight: 600;
+}
+
+.admin-primary,
+.admin-secondary {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-primary {
+  border: 0;
+  background: var(--button);
+  color: var(--on-button);
+}
+
+.admin-secondary {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+}
+
+.admin-primary:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}

@@ -1,6 +1,18 @@
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
-import { ADMIN_SECRET, ADMIN_USER, CRON_SECRET, IDENTITY_SECRET } from './e2e/support/admin';
+import {
+  ADMIN_SECRET,
+  ADMIN_SESSION_SECRET,
+  ADMIN_USER,
+  CRON_SECRET,
+  GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET,
+  IDENTITY_SECRET,
+  LISTED_EMAIL,
+  MOCK_ACCOUNTS,
+  MOCK_OIDC_ISSUER,
+  MOCK_OIDC_PORT,
+} from './e2e/support/admin';
 import { E2E_DATABASE_URL } from './e2e/support/database';
 import {
   WEBHOOK_CERT_DIR,
@@ -105,6 +117,19 @@ export default defineConfig({
       env: { APP_ORIGIN, HOST_PORT: '4100', FOREIGN_PORT: '4101', IDENTITY_SECRET },
     },
     {
+      // Google's place for the console's sign-in on /admin (e2e/admin-sign-in.spec.ts).
+      command: 'node e2e/servers/mock-oidc.mjs',
+      url: `${MOCK_OIDC_ISSUER}/health`,
+      reuseExistingServer: false,
+      env: {
+        MOCK_OIDC_PORT: String(MOCK_OIDC_PORT),
+        MOCK_OIDC_CLIENT_ID: GOOGLE_CLIENT_ID,
+        MOCK_OIDC_CLIENT_SECRET: GOOGLE_CLIENT_SECRET,
+        MOCK_OIDC_REDIRECT_URI: `${APP_ORIGIN}/admin/callback`,
+        MOCK_OIDC_ACCOUNTS: JSON.stringify(MOCK_ACCOUNTS),
+      },
+    },
+    {
       // Before the site: it makes the certificate the site is started to trust.
       command: 'node e2e/servers/webhook.mjs',
       url: `${WEBHOOK_DEBUG}/health`,
@@ -149,7 +174,12 @@ export default defineConfig({
         NODE_EXTRA_CA_CERTS: join(WEBHOOK_CERT_DIR, 'cert.pem'),
         // The admin console with the memory store and the dashboard (e2e/admin.spec.ts).
         ADMIN_SECRET,
-        ADMIN_ALLOW: ADMIN_USER,
+        ADMIN_ALLOW: `${ADMIN_USER},${LISTED_EMAIL}`,
+        // The console's Google sign-in on /admin, against the mock provider above.
+        GOOGLE_CLIENT_ID,
+        GOOGLE_CLIENT_SECRET,
+        ADMIN_SESSION_SECRET,
+        ADMIN_OIDC_ISSUER: MOCK_OIDC_ISSUER,
         // The daily sweep route (e2e/cron.spec.ts).
         CRON_SECRET,
         UPSTASH_REDIS_REST_URL: '',
