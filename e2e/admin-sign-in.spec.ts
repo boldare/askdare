@@ -4,7 +4,8 @@ import { ADMIN_SESSION_SECRET, LISTED_EMAIL, MOCK_OIDC_ISSUER } from './support/
 
 // The askdare team's sign-in to the site's console at /admin (task 0.8-s1): Google, here the mock
 // provider in e2e/servers/mock-oidc.mjs, then an identity token for the console. The console allows
-// 5 sign-ins a minute per address and e2e/admin.spec.ts uses 4, so this file opens it once.
+// 5 sign-ins a minute per address and e2e/admin.spec.ts uses 4, so this file opens it once;
+// another console sign-in in either file needs the budget raised for tests first.
 const APP = 'http://localhost:3100';
 const ADMIN = `${APP}/admin`;
 const COOKIE = '__Secure-askdare-admin';

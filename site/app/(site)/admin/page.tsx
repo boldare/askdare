@@ -34,10 +34,14 @@ export default async function AdminPage({
       return (
         <Panel>
           <p>Sign-in with Google isn't configured on this deployment.</p>
-          <p>
-            Open the console with the admin secret instead:{' '}
-            <a href="/api/chat/admin">the console</a>.
-          </p>
+          {process.env.ADMIN_SECRET ? (
+            <p>
+              Open the console with the admin secret instead:{' '}
+              <a href="/api/chat/admin">the console</a>.
+            </p>
+          ) : (
+            <p>The console isn't on here either.</p>
+          )}
         </Panel>
       );
     case 'signed-out':
