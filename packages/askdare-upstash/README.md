@@ -98,7 +98,11 @@ createChatHandler({
 
 It takes the same `url`, `token`, `redis` and `prefix` options as above; keys go under `<prefix>admin:`. Retention is set once, as `admin.retentionDays`: askdare passes it with every record it writes.
 
-Every dashboard query is answered from counters, sorted sets and summaries kept when a record is written, so no read scans the database; each write and read is one atomic script. Key names hold a hash of the conversation ID, never the ID, a visitor or any content.
+Every dashboard query is answered from counters, sorted sets and summaries kept when a record is written, so no read scans the database; each write and read is one atomic script. Key names hold a hash of the conversation ID, never the ID, a visitor or any content: besides the hash, only your bot names and [prompt version](https://askdare.vercel.app/docs/prompt-versions) names, day numbers and fixed words.
+
+Daily totals are kept per bot, prompt version and model, and the conversation and rating lists have a per-version index beside the per-bot one, so the dashboard filters every view by version.
+
+**Upgrading from 0.3** (askdare 0.7): there is nothing to run. Daily totals recorded before read as the `default` version. The lists filter by version from the upgrade on: conversations and ratings recorded before show without a version filter, and a conversation recorded before joins its version's list at its next record.
 
 Retention is the handlers' `sweep()`, called on a schedule: it deletes records older than `admin.retentionDays`, and daily totals older than 400 days. The expiry times are a backstop for when it doesn't run: a conversation's keys expire `admin.retentionDays` after its latest record, and daily totals 400 days after their day. A record written without a retention, outside askdare's handlers, expires after 400 days, the longest retention askdare allows. Conversations with equal tokens and equal latest activity are ordered by the hash of their ID.
 

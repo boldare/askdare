@@ -85,6 +85,10 @@ function checkRange(range: AdminRange): { days: number[]; sources: readonly Admi
   if (to < from) throw invalid('A range must end on or after its start.');
   if (to - from + 1 > MAX_RANGE_DAYS)
     throw invalid(`A range covers at most ${MAX_RANGE_DAYS} days.`);
+  // Version names are per bot (ADR-0039).
+  if (range.version !== undefined && range.bot === undefined) {
+    throw invalid('A version filter needs a bot.');
+  }
   const days: number[] = [];
   for (let n = from; n <= to; n += 1) days.push(n);
   const source = range.source ?? 'chat';
@@ -108,9 +112,24 @@ function checkAt(at: number): string {
 const hashOf = (conversationId: string): string =>
   createHash('sha1').update(conversationId).digest('hex');
 const botKey = (bot: string): string => encodeURIComponent(bot);
-const turnRow = (source: AdminSource, bot: string, model: string): string =>
-  JSON.stringify(['t', source, bot, model]);
-const botRow = (source: AdminSource, bot: string): string => JSON.stringify(['b', source, bot]);
+/**
+ * A record's prompt version (ADR-0039). Core always sets it; one without, as a caller written
+ * against 0.7 would pass, is `default`, as everything written before 0.8 reads.
+ */
+const versionOf = (record: { readonly version?: string | undefined }): string =>
+  record.version ?? 'default';
+/** A prompt version in a key name or a stored value: URI-encoded, like the bot. */
+const versionKey = (version: string): string => encodeURIComponent(version);
+/** A daily-row field's JSON key. The version is last: fields from before 0.8 have none. */
+const turnRow = (source: AdminSource, bot: string, model: string, version: string): string =>
+  JSON.stringify(['t', source, bot, model, version]);
+const botRow = (source: AdminSource, bot: string, version: string): string =>
+  JSON.stringify(['b', source, bot, version]);
+/** The index keys' suffix for a query's bot and version. */
+const indexSuffix = (range: AdminRange): string =>
+  range.bot === undefined
+    ? ''
+    : `:${botKey(range.bot)}${range.version === undefined ? '' : `:${versionKey(range.version)}`}`;
 /** When a day's rows expire. */
 const dayExpiry = (day: number): string => String((day + 1 + DAY_ROW_DAYS) * DAY_MS);
 
@@ -201,13 +220,14 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
     if (!Number.isFinite(days) || days <= 0) throw invalid('retentionDays must be positive.');
     return Math.ceil(days * DAY_MS);
   };
-  const owner = (record: AdminRecordKey): string[] => [
+  const owner = (record: AdminRecordKey & { readonly version?: string | undefined }): string[] => [
     hashOf(record.conversationId),
     record.conversationId,
     record.bot,
     botKey(record.bot),
     record.visitor,
     record.source,
+    versionKey(versionOf(record)),
   ];
 
   /** A page from the union of index keys; `[items, cursor]`. */
@@ -247,7 +267,8 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
     async recordTurn(record, options) {
       const at = checkAt(record.at);
       const day = dayNumber(record.at);
-      const row = turnRow(record.source, record.bot, record.model);
+      const version = versionOf(record);
+      const row = turnRow(record.source, record.bot, record.model, version);
       const u = record.usage;
       const counters: [string, number][] = [
         ['turns', 1],
@@ -264,7 +285,7 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
         if (value !== 0) increments.push(`${row}${SEP}${metric}`, Math.round(value));
       }
       if (record.newConversation) {
-        increments.push(`${botRow(record.source, record.bot)}${SEP}conversations`, 1);
+        increments.push(`${botRow(record.source, record.bot, version)}${SEP}conversations`, 1);
       }
       await run(
         TURN_SCRIPT,
@@ -278,7 +299,8 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
             u.outputTokens,
             u.reasoningTokens,
           ]
-            .map((value) => Math.round(value))
+            .map((value) => String(Math.round(value)))
+            .concat([versionKey(version)])
             .join(' '),
           day,
           dayExpiry(day),
@@ -292,7 +314,7 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
     async recordRating(record, options) {
       const at = checkAt(record.at);
       const day = dayNumber(record.at);
-      const row = botRow(record.source, record.bot);
+      const row = botRow(record.source, record.bot, versionOf(record));
       const value =
         record.rating === null
           ? ''
@@ -302,6 +324,7 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
               botKey(record.bot),
               record.source,
               row,
+              versionKey(versionOf(record)),
               JSON.stringify(record),
             ].join(SEP);
       await run(
@@ -328,7 +351,12 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       const metric = event.kind === 'lead' ? 'leads' : `h.${event.state}`;
       await run(
         COUNT_SCRIPT,
-        [day, dayExpiry(day), `${botRow(event.source, event.bot)}${SEP}${metric}`, 1],
+        [
+          day,
+          dayExpiry(day),
+          `${botRow(event.source, event.bot, versionOf(event))}${SEP}${metric}`,
+          1,
+        ],
         signal,
       );
     },
@@ -345,21 +373,27 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
           const value = num(fields[i + 1]);
           const cut = field.lastIndexOf(SEP);
           const metric = field.slice(cut + 1);
-          const [kind, source, bot, model] = JSON.parse(field.slice(0, cut)) as [
-            't' | 'b',
-            AdminSource,
-            string,
-            string?,
-          ];
-          if (!sources.includes(source) || (range.bot !== undefined && bot !== range.bot)) continue;
+          // Our own fields: `["t", src, bot, model, version?]` or `["b", src, bot, version?]`.
+          const key = JSON.parse(field.slice(0, cut)) as (string | undefined)[];
+          const [kind, source, bot = ''] = key as ['t' | 'b', AdminSource, string?];
+          const model = kind === 't' ? (key[3] ?? '') : '';
+          const version = (kind === 't' ? key[4] : key[3]) ?? 'default';
+          if (
+            !sources.includes(source) ||
+            (range.bot !== undefined && bot !== range.bot) ||
+            (range.version !== undefined && version !== range.version)
+          ) {
+            continue;
+          }
           if (kind === 't') {
-            const id = JSON.stringify([day, bot, model]);
+            const id = JSON.stringify([day, bot, version, model]);
             let row = turns.get(id);
             if (!row) {
               row = {
                 day,
                 bot,
-                model: model ?? '',
+                version,
+                model,
                 turns: 0,
                 failed: 0,
                 unanswered: 0,
@@ -378,12 +412,13 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
               row.usage.reasoningTokens += usage.reasoningTokens;
             }
           } else {
-            const id = JSON.stringify([day, bot]);
+            const id = JSON.stringify([day, bot, version]);
             let row = bots.get(id);
             if (!row) {
               row = {
                 day,
                 bot,
+                version,
                 conversations: 0,
                 up: 0,
                 down: 0,
@@ -408,9 +443,15 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       }
       const result: AdminDays = {
         turns: [...turns.values()].sort(
-          (a, b) => by(a.day, b.day) || by(a.bot, b.bot) || by(a.model, b.model),
+          (a, b) =>
+            by(a.day, b.day) ||
+            by(a.bot, b.bot) ||
+            by(versionOf(a), versionOf(b)) ||
+            by(a.model, b.model),
         ),
-        bots: [...bots.values()].sort((a, b) => by(a.day, b.day) || by(a.bot, b.bot)),
+        bots: [...bots.values()].sort(
+          (a, b) => by(a.day, b.day) || by(a.bot, b.bot) || by(versionOf(a), versionOf(b)),
+        ),
       };
       return result;
     },
@@ -420,10 +461,7 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       const limit = checkLimit(query.limit);
       const index = (order: 't' | 'l' | 'd'): string[] =>
         sources.flatMap((source) =>
-          days.map(
-            (n) =>
-              `${prefix}i:${source}:${n}:${order}${query.bot === undefined ? '' : `:${botKey(query.bot)}`}`,
-          ),
+          days.map((n) => `${prefix}i:${source}:${n}:${order}${indexSuffix(query)}`),
         );
       const page = await list(
         'c',
@@ -434,11 +472,14 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
         signal,
       );
       const items = page.items.map((item): AdminConversationSummary => {
-        const [id, bot, visitor, ...n] = item as unknown[];
-        const v = n.map(num);
+        const [id, bot, visitor, ...rest] = item as unknown[];
+        const v = rest.slice(0, 11).map(num);
+        // A conversation recorded before 0.8 has no version.
+        const vk = rest[11] === undefined ? '' : text(rest[11]);
         return {
           conversationId: text(id),
           bot: text(bot),
+          version: vk === '' ? 'default' : decodeURIComponent(vk),
           visitor: text(visitor),
           firstAt: v[0] ?? 0,
           lastAt: v[1] ?? 0,
@@ -465,10 +506,7 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       const limit = checkLimit(query.limit);
       const which = query.rating ?? 'all';
       const keys = sources.flatMap((source) =>
-        days.map(
-          (n) =>
-            `${prefix}q:${source}:${n}:${which}${query.bot === undefined ? '' : `:${botKey(query.bot)}`}`,
-        ),
+        days.map((n) => `${prefix}q:${source}:${n}:${which}${indexSuffix(query)}`),
       );
       const page = await list('r', keys, [], limit, query.cursor, signal);
       // Written by this store from the core's own records.

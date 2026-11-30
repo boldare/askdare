@@ -11,10 +11,12 @@ export const TRANSCRIPTS_TABLE = 'askdare_admin_transcripts';
  * changes them, so the conversation list reads one table.
  */
 export const SUMMARIES_TABLE = 'askdare_admin_conversations';
-/** Daily turn counters per bot, model and source. No conversation or visitor. */
+/** Daily turn counters per bot, prompt version, model and source. No conversation or visitor. */
 export const TURN_DAYS_TABLE = 'askdare_admin_turn_days';
-/** Daily counters per bot and source: conversations, ratings, leads and handoffs. */
+/** Daily counters per bot, prompt version and source: conversations, ratings, leads and handoffs. */
 export const BOT_DAYS_TABLE = 'askdare_admin_bot_days';
+/** The conversation list of one bot's prompt version (ADR-0039). */
+export const SUMMARIES_VERSION_INDEX: string = `${SUMMARIES_TABLE}_bot_version_first_at`;
 
 /**
  * The admin store's schema (ADR-0032). Text columns that queries sort or page on use the `C`
@@ -137,6 +139,32 @@ create table ${BOT_DAYS_TABLE} (
   handoffs_limited     bigint not null default 0,
   primary key (day, bot, source)
 )`,
+    },
+    {
+      version: 2,
+      name: 'add prompt versions',
+      // ADR-0039, decision 3. Every row written before 0.8 was answered by the bot's own
+      // instructions, so it becomes `default`. A constant default makes `add column` a catalog
+      // change, with no table rewrite. The day tables' keys are rebuilt, and the summaries (one
+      // row per conversation within the retention) get an index: both block admin writes while
+      // they build, which askdare makes after the response, so no answer waits.
+      sql: `
+alter table ${TURNS_TABLE} add column version text collate "C" not null default 'default';
+alter table ${RATINGS_TABLE} add column version text collate "C" not null default 'default';
+alter table ${TRANSCRIPTS_TABLE} add column version text collate "C" not null default 'default';
+-- The version of the conversation's first turn.
+alter table ${SUMMARIES_TABLE} add column version text collate "C" not null default 'default';
+
+alter table ${TURN_DAYS_TABLE} add column version text collate "C" not null default 'default';
+alter table ${TURN_DAYS_TABLE} drop constraint ${TURN_DAYS_TABLE}_pkey;
+alter table ${TURN_DAYS_TABLE} add primary key (day, bot, version, model, source);
+
+alter table ${BOT_DAYS_TABLE} add column version text collate "C" not null default 'default';
+alter table ${BOT_DAYS_TABLE} drop constraint ${BOT_DAYS_TABLE}_pkey;
+alter table ${BOT_DAYS_TABLE} add primary key (day, bot, version, source);
+
+create index ${SUMMARIES_VERSION_INDEX}
+  on ${SUMMARIES_TABLE} (bot, version, first_at)`,
     },
   ],
 };

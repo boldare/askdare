@@ -92,11 +92,13 @@ askdare writes the records itself, from the same reports your `onUsage`, `onFeed
 
 | Store | Package | Use it when |
 | --- | --- | --- |
-| `postgresAdminStore()` | `@boldare/askdare-postgres` | You have Postgres, or keep conversations there already ([Own your data](own-your-data.md)). Run `npx askdare-postgres migrate` first: the `admin` part creates the `askdare_admin_` tables |
+| `postgresAdminStore()` | `@boldare/askdare-postgres` | You have Postgres, or keep conversations there already ([Own your data](own-your-data.md)). Run `npx askdare-postgres migrate` first: the `admin` part creates the `askdare_admin_` tables, and on an upgrade from askdare 0.7 adds the [prompt version](prompt-versions.md) to them |
 | `upstashAdminStore()` | `@boldare/askdare-upstash` | You have no SQL database. The same Upstash database as your [shared limits](deployment.md#vercel) |
 | `memoryAdminStore()` | `@boldare/askdare` | Development and tests. Every instance has its own and a restart forgets it; production warns |
 
 Each reads its connection like the add-on's other stores: `DATABASE_URL`, or `{ url }` or `{ pool }`, for Postgres; `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or `{ url, token }` or `{ redis }`, for Upstash. See the [Postgres](https://github.com/boldare/askdare/tree/main/packages/askdare-postgres#admin-store) and [Upstash](https://github.com/boldare/askdare/tree/main/packages/askdare-upstash#admin-records) READMEs for their options.
+
+**Upgrading from 0.7:** records written before 0.8 read as the `default` [prompt version](prompt-versions.md). Postgres needs `migrate` once, and then filters every view by version, the old records included. Upstash needs nothing; its conversation and rating lists filter by version from the upgrade on, so records from before show only without a version filter. The daily totals filter by version in both.
 
 ## 2. Turn on the console
 

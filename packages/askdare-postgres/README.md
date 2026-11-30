@@ -49,6 +49,8 @@ await migrate({ parts: ['conversations', 'admin'] });
 
 `migrate` is idempotent: when the schema is up to date it changes nothing. Concurrent runs wait for each other. Each step runs in a transaction, so a failed one leaves the previous version in place. A database that a newer version of this package migrated makes it stop before changing anything.
 
+Version 2 of `admin` adds [prompt versions](https://askdare.vercel.app/docs/prompt-versions): a `version` column on every admin table, which the daily tables' keys include, and an index for one version's conversation list. Rows written before it read as `default`, the version that answered them, and none are lost. Adding the columns rewrites no table. Rebuilding the daily tables' keys and building the index block admin writes for a moment, which askdare makes after the response, so no answer waits.
+
 Version 2 of `conversations` adds an index for the compaction lookup. Its build blocks appends to conversations for a moment; on a very large table, build it beforehand with `create index concurrently` ([custom stores](https://askdare.vercel.app/docs/custom-store#the-compaction-lookup)).
 
 The database user that migrates needs the right to create tables, and for the `knowledge` part the right to create the `vector` extension (pgvector is a trusted extension, so a database owner may). The app's own user then only needs `select`, `insert`, `update` and `delete` on them.
@@ -155,7 +157,7 @@ try {
 
 ## Admin store
 
-`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage per turn, ratings with their comments, daily counters per bot and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
+`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage per turn, ratings with their comments, daily counters per bot, [prompt version](https://askdare.vercel.app/docs/prompt-versions) and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
 
 ```ts
 import { postgresAdminStore, postgresConversations } from '@boldare/askdare-postgres';
@@ -170,6 +172,8 @@ export const { GET, POST, DELETE, sweep } = createChatHandler({
 askdare writes the records itself, deletes them with their conversation, and applies the retention when your cron route calls `sweep()`: records older than `retentionDays`, daily rows (which hold no conversation or visitor) after 400 days. `retentionDays` is set once, in `createChatHandler`; `askdare doctor` warns when records are older, which means `sweep()` isn't running.
 
 Its tables start with `askdare_admin_`. Every dashboard query reads a bounded day range through an index; transcripts hold what visitors wrote, so treat the tables as personal data.
+
+**Upgrading from 0.2** (askdare 0.7): run `migrate` once before the new code serves requests. It adds the prompt version to the admin tables, and everything recorded before reads as `default`, so filtering by version works on the old records too. Until the new code is live, the previous version's instances can't update the daily totals: their turns, new ratings and handoff and lead counts fail (each reaches `onError` and never fails a turn) and are lost, and a rating they remove is taken off every version's total for its day. Transcripts are kept. So migrate just before the deploy.
 
 ## Knowledge index
 
