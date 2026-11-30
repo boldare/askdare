@@ -196,6 +196,11 @@ declare const EN: {
   readonly "form.optional": "(optional)";
   readonly "form.choose": "Choose…";
   readonly "form.expired": "This form is no longer available.";
+  readonly "approval.approve": "Approve";
+  readonly "approval.decline": "Decline";
+  readonly "approval.approved": "Approved.";
+  readonly "approval.declined": "Declined.";
+  readonly "approval.expired": "This request expired. Ask again if you still want it.";
   readonly "message.attachments.one": "{count} attachment";
   readonly "message.attachments.other": "{count} attachments";
   readonly "attachment.list": "Attachments";
@@ -264,6 +269,7 @@ declare const EN: {
   readonly "error.form.tooLong": "Use at most {max} characters.";
   readonly "error.form.option": "Choose one of the options.";
   readonly "error.form.invalid": "This contains characters that can’t be accepted.";
+  readonly "error.approvalAnswered": "This request was already answered.";
 };
 /** Plural texts: the base plus a CLDR category, every category overridable. */
 declare const PLURAL_BASES: readonly ["message.attachments"];
@@ -405,6 +411,15 @@ type Jsonified<T> = T extends {
  * MCP add-on `mcp`; a `defineTool` that calls a server itself may say so too. Default `function`.
  */
 type ToolKind = "function" | "http" | "mcp";
+/**
+ * The visitor approves each call of the tool in the chat before it runs (ADR-0038, decision 4).
+ * `summary` writes, from the validated arguments, the one sentence the visitor approves, such as
+ * `Book a demo on Tuesday at 10:00 for ana@example.com`: plain text, at most 200 characters,
+ * never Markdown. Show the values the model chose that matter, since the visitor checks them.
+ */
+interface ToolApproval<Input = unknown> {
+  readonly summary: (input: Input) => string;
+}
 interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unknown, Name extends string = string> {
   /** Name the model calls, 1–64 letters, digits, `_` or `-`. */
   readonly name: Name;
@@ -421,6 +436,13 @@ interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unkno
   readonly timeoutMs?: number;
   /** What the tool reaches, for the limits and the usage report; see {@link ToolKind}. */
   readonly kind?: ToolKind;
+  /**
+   * The visitor approves each call in the chat before it runs (ADR-0038, decision 4): the chat
+   * shows `summary` with Approve and Decline, and the tool runs only after Approve, with the
+   * arguments the server stored. Approval is consent, not authentication: decide whose account a
+   * call acts on from `context.identity`, never from the arguments. `false` or absent: no approval.
+   */
+  readonly approval?: ToolApproval<z.infer<Input>> | false | undefined;
   /**
    * Options the visitor can click under the answer, derived from a successful result (ADR-0015).
    * It gets the result as the model received it, parsed back from JSON (a `Date` is a string), so
@@ -452,6 +474,8 @@ interface Tool<Name extends string = string, Ui = unknown> {
   readonly timeoutMs: number;
   /** Absent means `function`. */
   readonly kind?: ToolKind | undefined;
+  /** Present when the visitor approves each call first. */
+  readonly approval?: ToolApproval | undefined;
   readonly replies?: ((output: unknown) => readonly string[] | undefined) | undefined;
   readonly ui?: ((output: unknown) => Ui | null | undefined) | undefined;
 }
@@ -938,7 +962,7 @@ interface BotHandle {
  * visitor's message.
  */
 declare function defineBot(definition: BotDefinition): BotHandle;
-export { ToolDefinition as A, HumanChallenge as B, GuardHook as C, Jsonified as D, ModerationConfig as E, defineTheme as F, FormField as G, HumanVerifier as H, PresetName as I, FormText as J, FormFieldType as K, ThemeTokens as L, defineTool as M, ColorScheme as N, Tool as O, ThemeDefinition as P, AdminRole as Q, ThemeVariants as R, GuardContext as S, GuardrailOptions as T, Form as U, HumanCheckContext as V, FormDefinition as W, AdminDashboardHandler as X, AdminDashboard as Y, AdminDashboardRequest as Z, WebSearchConfig as _, BotHandle as a, ReasoningEffort as b, BotVersion as c, HandoffLimits as d, KnowledgeConfig as f, defineBot as g, WidgetConfig as h, BotExperiment as i, ToolKind as j, ToolContext as k, HandoffAvailabilityContext as l, VoiceConfig as m, BotContext as n, BotLimits as o, RemoteCallLimits as p, defineForm as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, HandoffConfig as u, WebSearchLimits as v, GuardVerdict as w, Verbosity as x, BotModel as y, VisitorIdentity as z };
+export { AdminRole as $, ToolContext as A, VisitorIdentity as B, GuardHook as C, Jsonified as D, ModerationConfig as E, ThemeDefinition as F, FormDefinition as G, HumanCheckContext as H, defineTheme as I, defineForm as J, FormField as K, PresetName as L, ToolKind as M, defineTool as N, Tool as O, ColorScheme as P, AdminDashboardRequest as Q, ThemeTokens as R, GuardContext as S, GuardrailOptions as T, HumanVerifier as U, HumanChallenge as V, Form as W, AdminDashboard as X, FormText as Y, AdminDashboardHandler as Z, WebSearchConfig as _, BotHandle as a, ReasoningEffort as b, BotVersion as c, HandoffLimits as d, KnowledgeConfig as f, defineBot as g, WidgetConfig as h, BotExperiment as i, ToolDefinition as j, ToolApproval as k, HandoffAvailabilityContext as l, VoiceConfig as m, BotContext as n, BotLimits as o, RemoteCallLimits as p, FormFieldType as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, HandoffConfig as u, WebSearchLimits as v, GuardVerdict as w, Verbosity as x, BotModel as y, ThemeVariants as z };
 
 // ==== embed.d.ts ====
 
@@ -962,7 +986,7 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { A as ToolDefinition, B as HumanChallenge, C as GuardHook, D as Jsonified, E as ModerationConfig, F as defineTheme, G as FormField, H as HumanVerifier, I as PresetName, J as FormText, K as FormFieldType, L as ThemeTokens, M as defineTool, N as ColorScheme, O as Tool, P as ThemeDefinition, Q as AdminRole, R as ThemeVariants, S as GuardContext, T as GuardrailOptions, U as Form, V as HumanCheckContext, W as FormDefinition, X as AdminDashboardHandler, Y as AdminDashboard, Z as AdminDashboardRequest, _ as WebSearchConfig, a as BotHandle, b as ReasoningEffort, c as BotVersion, d as HandoffLimits, f as KnowledgeConfig, g as defineBot, h as WidgetConfig, i as BotExperiment, j as ToolKind, k as ToolContext, l as HandoffAvailabilityContext, m as VoiceConfig, n as BotContext, o as BotLimits, p as RemoteCallLimits, q as defineForm, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, u as HandoffConfig, v as WebSearchLimits, w as GuardVerdict, x as Verbosity, y as BotModel, z as VisitorIdentity } from "./define-bot.js";
+import { $ as AdminRole, A as ToolContext, B as VisitorIdentity, C as GuardHook, D as Jsonified, E as ModerationConfig, F as ThemeDefinition, G as FormDefinition, H as HumanCheckContext, I as defineTheme, J as defineForm, K as FormField, L as PresetName, M as ToolKind, N as defineTool, O as Tool, P as ColorScheme, Q as AdminDashboardRequest, R as ThemeTokens, S as GuardContext, T as GuardrailOptions, U as HumanVerifier, V as HumanChallenge, W as Form, X as AdminDashboard, Y as FormText, Z as AdminDashboardHandler, _ as WebSearchConfig, a as BotHandle, b as ReasoningEffort, c as BotVersion, d as HandoffLimits, f as KnowledgeConfig, g as defineBot, h as WidgetConfig, i as BotExperiment, j as ToolDefinition, k as ToolApproval, l as HandoffAvailabilityContext, m as VoiceConfig, n as BotContext, o as BotLimits, p as RemoteCallLimits, q as FormFieldType, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, u as HandoffConfig, v as WebSearchLimits, w as GuardVerdict, x as Verbosity, y as BotModel, z as ThemeVariants } from "./define-bot.js";
 import { $ as StoredCitation, A as AdminStore, C as AdminHandoffState, D as AdminRatingRecord, E as AdminRatingQuery, F as AdminTurnRecord, G as CompactionModel, H as ErrorCode, I as AdminWriteOptions, J as ConversationOwner, K as ConversationContext, M as AdminSweepOptions, N as AdminTranscriptCitation, O as AdminRecordKey, P as AdminTranscriptRecord, Q as PositionedItem, S as AdminHandoffCounts, T as AdminRange, V as ERROR_CODES, X as ConversationStore, Y as ConversationPage, Z as ConversationStoreCheck, _ as AdminConversationQuery, a as Embedder, b as AdminDayRow, c as KnowledgeCheck, d as KnowledgeIndex, et as StoredItem, f as Passage, g as AdminCheckOutcome, h as AdminBotDayRow, i as RateLimitStore, j as AdminStoredRating, k as AdminSource, l as KnowledgeChunk, m as SyncReport, n as TurnEventLog, nt as VersionConflictError, o as Embeddings, p as SearchOptions, q as ConversationInfo, r as CounterHit, s as KnowledgeCallOptions, t as TurnEvent, tt as StoredPart, u as KnowledgeDocument, v as AdminConversationSummary, w as AdminPage, x as AdminDays, y as AdminCountEvent } from "./turn-log.js";
 import { i as StoredFileInput, n as FileStoreCheck, r as StoredFile, t as FileStore } from "./port.js";
 import { z } from "zod";
@@ -1095,7 +1119,7 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
    * fragment: use `query`.
    */
   readonly url: string;
-  /** Default `GET`. Any other method needs `approval: false` until the visitor can approve calls. */
+  /** Default `GET`. Any other method needs `approval`: a summary to approve, or `false`. */
   readonly method?: HttpToolMethod;
   /** Query parameters, set through `URLSearchParams`. */
   readonly query?: (input: z.infer<Input>, context: ToolContext) => Readonly<Record<string, HttpToolQueryValue>> | PromiseLike<Readonly<Record<string, HttpToolQueryValue>>>;
@@ -1108,11 +1132,12 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
   /** The JSON body, for methods other than `GET`; none when absent or `undefined`. May be async. */
   readonly body?: (input: z.infer<Input>, context: ToolContext) => unknown;
   /**
-   * Methods other than `GET` act on something, so they will need the visitor's approval in the
-   * chat (ADR-0038, decision 4). Until askdare supports that, such a tool must say
-   * `approval: false` to run without it, and is refused at startup otherwise.
+   * The visitor approves each call in the chat before it runs (ADR-0038, decision 4), as for
+   * `defineTool`. Methods other than `GET` act on something, so such a tool needs either a
+   * `summary` for the visitor to approve, or `approval: false` to run without one, and is refused
+   * at startup with neither. A `GET` may ask for approval too.
    */
-  readonly approval?: false;
+  readonly approval?: ToolApproval<z.infer<Input>> | false;
   /**
    * Shapes the parsed JSON body into what the model sees, so it gets only the fields it needs.
    * Without it, the whole body goes on. The body is the remote server's data, unchecked: type it
@@ -1156,7 +1181,7 @@ export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuer
 
 // ==== next.d.ts ====
 import { A as AdminStore, B as ChatUsageReport, H as ErrorCode, L as ChatCompactionReport, R as ChatTokenUsage, U as MessageEndReason, W as ChatForm, X as ConversationStore, i as RateLimitStore, n as TurnEventLog, z as ChatToolCallReport } from "./turn-log.js";
-import { I as PresetName, Q as AdminRole, R as ThemeVariants, Y as AdminDashboard, a as BotHandle, y as BotModel, z as VisitorIdentity } from "./define-bot.js";
+import { $ as AdminRole, B as VisitorIdentity, L as PresetName, X as AdminDashboard, a as BotHandle, y as BotModel, z as ThemeVariants } from "./define-bot.js";
 import "zod";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
@@ -1979,6 +2004,13 @@ interface FeedbackHandle {
   readonly key: string;
 }
 /**
+ * Where a card stands: `pending` until the visitor answers it, then `approved` (the tool ran, or
+ * was run and failed), `declined`, or `expired` (its 10 minutes passed, or the visitor wrote a
+ * message instead).
+ */
+declare const APPROVAL_STATES: readonly ["pending", "approved", "declined", "expired"];
+type ApprovalState = (typeof APPROVAL_STATES)[number];
+/**
  * What a page may set with askdare('configure') or the props of `Root`, checked again here. The
  * language isn't among them: it comes with the chat's address (`?lang=`, or `getChatConfig` in
  * React), so switching it reloads the chat (ADR-0014).
@@ -2028,6 +2060,23 @@ interface ChatMessage {
   readonly handoff?: HandoffState | undefined;
   /** Forms shown under this answer, in order (ADR-0031); each stays until it is sent or expires. */
   readonly forms?: readonly MessageForm[] | undefined;
+  /** A tool call this answer asks the visitor to approve before it runs (ADR-0038). */
+  readonly approval?: MessageApproval | undefined;
+}
+/**
+ * A card under an answer (ADR-0038): `summary` is what the visitor approves, as plain text.
+ * `pending` takes an answer through `actions.approve`; it shows `approved` or `declined` from the
+ * moment the visitor answers, and `expired` once its 10 minutes passed or they wrote instead.
+ */
+interface MessageApproval {
+  /** Opaque, unique in the conversation. */
+  readonly callId: string;
+  /** The tool's name. */
+  readonly name: string;
+  readonly summary: string;
+  readonly state: ApprovalState;
+  /** What `actions.approve` takes, while pending. */
+  readonly handle?: string | undefined;
 }
 /**
  * A form under an answer (ADR-0031). Its fields, title and texts are in `ChatConfig.forms`, found by
@@ -2185,6 +2234,11 @@ declare const EN: {
   readonly "form.optional": "(optional)";
   readonly "form.choose": "Choose…";
   readonly "form.expired": "This form is no longer available.";
+  readonly "approval.approve": "Approve";
+  readonly "approval.decline": "Decline";
+  readonly "approval.approved": "Approved.";
+  readonly "approval.declined": "Declined.";
+  readonly "approval.expired": "This request expired. Ask again if you still want it.";
   readonly "message.attachments.one": "{count} attachment";
   readonly "message.attachments.other": "{count} attachments";
   readonly "attachment.list": "Attachments";
@@ -2253,6 +2307,7 @@ declare const EN: {
   readonly "error.form.tooLong": "Use at most {max} characters.";
   readonly "error.form.option": "Choose one of the options.";
   readonly "error.form.invalid": "This contains characters that can’t be accepted.";
+  readonly "error.approvalAnswered": "This request was already answered.";
 };
 /** Plural texts: the base plus a CLDR category, every category overridable. */
 declare const PLURAL_BASES: readonly ["message.attachments"];
@@ -2299,6 +2354,12 @@ interface ChatActions {
    * per field or an `error`.
    */
   submitForm(handle: string, values: Readonly<Record<string, string | boolean>>): Promise<void>;
+  /**
+   * Answers a pending approval card by its `handle` (ADR-0038): approves the tool call, or
+   * declines it. The card shows the answer at once, and the bot writes a new answer, as for a
+   * message. Does nothing while a turn runs. A card the server no longer takes is `expired`.
+   */
+  approve(handle: string, approve: boolean): Promise<void>;
   /** Closes the question after 👎 without a comment. */
   dismissComment(): void;
   /** Moves keyboard focus to the message field, wherever focus is now. */
@@ -3290,6 +3351,25 @@ interface FormEvent {
   /** Picks the texts around the form: a lead, a handoff's contact details, or a message left. */
   readonly purpose: FormPurpose;
 }
+/**
+ * A tool call that waits for the visitor's approval (ADR-0038, decision 4): show `summary` under
+ * this answer with Approve and Decline. Sent at most once per answer, once the step's other calls
+ * are done; the answer ends after it. The visitor answers with `POST /messages` and
+ * `approval: { handle, approve }` in place of `text`, which starts the next answer. Shown as plain
+ * text, never as Markdown.
+ */
+interface ToolApprovalEvent {
+  readonly type: "tool.approval";
+  readonly messageId: string;
+  /** The call that waits. Opaque. */
+  readonly callId: string;
+  /** The tool's name. */
+  readonly name: string;
+  /** What the visitor approves: plain text, one line, at most 200 characters. */
+  readonly summary: string;
+  /** Opaque; sent back as `approval.handle`. Valid for 10 minutes. */
+  readonly handle: string;
+}
 /** What the client needs to rate one answer (ADR-0012). */
 interface FeedbackHandle {
   /** Opaque; sent back to `POST /feedback`. */
@@ -3319,7 +3399,7 @@ interface ErrorEvent {
   readonly key?: string | undefined;
   readonly params?: Readonly<Record<string, string | number>> | undefined;
 }
-type ProtocolEvent = ConversationCreatedEvent | UserAckEvent | MessageStartEvent | ReasoningEvent | TextDeltaEvent | CitationEvent | ToolStatusEvent | ToolUiEvent | RepliesEvent | HandoffEvent | FormEvent | MessageEndEvent | ErrorEvent;
+type ProtocolEvent = ConversationCreatedEvent | UserAckEvent | MessageStartEvent | ReasoningEvent | TextDeltaEvent | CitationEvent | ToolStatusEvent | ToolUiEvent | RepliesEvent | HandoffEvent | FormEvent | ToolApprovalEvent | MessageEndEvent | ErrorEvent;
 /** Tokens one turn used, summed over its model calls, as OpenAI reports them. */
 interface ChatTokenUsage {
   readonly inputTokens: number;
