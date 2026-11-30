@@ -22,10 +22,12 @@ import {
   readToolUi,
   type StoredToolCall,
   type Tool,
+  type ToolContext,
   ToolUiLimitError,
 } from '../tools/define-tool';
 import { HANDOFF, HANDOFF_DESCRIPTION, handoffParameters } from '../tools/handoff';
-import { FAILURES, wrapToolOutput } from '../tools/outputs';
+import { HTTP_CALL, type HttpCallResult, isHttpTool } from '../tools/http-tool';
+import { FAILURES, httpFailure, wrapToolOutput } from '../tools/outputs';
 import { modelForms, SHOW_FORM, showFormDescription, showFormParameters } from '../tools/show-form';
 import {
   SUGGEST_REPLIES,
@@ -181,11 +183,41 @@ async function withTimeout<T>(
 
 type CallOutcome = ToolCallRecord['outcome'];
 
+interface Invoked {
+  readonly output: unknown;
+  readonly outcome: CallOutcome;
+  /** An `httpTool`'s status code, when its server answered. */
+  readonly status?: number | undefined;
+}
+
+/** Whether a tool calls another server, so its calls count as remote (ADR-0038, decision 5). */
+function isRemote(tool: Tool | undefined): boolean {
+  return tool?.kind === 'http' || tool?.kind === 'mcp';
+}
+
+/** What the model sees of an `httpTool` call: the shaped body, or askdare's own failure. */
+function httpOutcome(tool: Tool, result: HttpCallResult): Invoked {
+  switch (result.kind) {
+    case 'ok':
+      return { output: result.output ?? null, outcome: 'ok', status: result.status };
+    case 'http_error':
+      return { output: httpFailure(result.status), outcome: 'error', status: result.status };
+    case 'too_large':
+      return { output: FAILURES.tooLarge, outcome: 'error', status: result.status };
+    case 'bad_value':
+      return { output: FAILURES.badValue, outcome: 'error' };
+    case 'failed':
+      // The developer's `response` threw: its class only, as for any remote call.
+      console.error(`[askdare] tool "${tool.name}" failed: ${errorKind(result.error)}.`);
+      return { output: FAILURES.failed, outcome: 'error', status: result.status };
+  }
+}
+
 async function invoke(
   tool: Tool | undefined,
   call: FunctionCall,
   request: TurnRequest,
-): Promise<{ readonly output: unknown; readonly outcome: CallOutcome }> {
+): Promise<Invoked> {
   if (!tool) return { output: { error: `Unknown tool "${call.name}".` }, outcome: 'error' };
   let args: unknown;
   try {
@@ -200,17 +232,29 @@ async function invoke(
       outcome: 'error',
     };
   }
+  // Counted as it starts, and a call that then fails stays counted.
+  if (isRemote(tool) && request.remoteCall && !(await takeRemoteCall(request.remoteCall))) {
+    return { output: FAILURES.remoteLimit, outcome: 'error' };
+  }
   try {
+    const context = (signal: AbortSignal): ToolContext => ({
+      botId: request.bot.id,
+      visitorId: request.visitorId,
+      locale: request.context.locale,
+      identity: request.context.identity,
+      source: request.source ?? 'chat',
+      signal,
+    });
+    if (isHttpTool(tool)) {
+      const result = await withTimeout(
+        (signal) => tool[HTTP_CALL](parsed.data, context(signal)),
+        tool.timeoutMs,
+        request.signal,
+      );
+      return httpOutcome(tool, result);
+    }
     const output = await withTimeout(
-      (signal) =>
-        tool.execute(parsed.data, {
-          botId: request.bot.id,
-          visitorId: request.visitorId,
-          locale: request.context.locale,
-          identity: request.context.identity,
-          source: request.source ?? 'chat',
-          signal,
-        }),
+      (signal) => tool.execute(parsed.data, context(signal)),
       tool.timeoutMs,
       request.signal,
     );
@@ -220,9 +264,24 @@ async function invoke(
       return { output: FAILURES.timeout, outcome: 'timeout' };
     }
     if (request.signal.aborted) throw request.signal.reason;
-    // The developer needs the details; the model and the visitor only learn that it failed.
-    console.error(`[askdare] tool "${tool.name}" failed:`, error);
+    // The developer needs the details; the model and the visitor only learn that it failed. A
+    // remote call's error may quote its URL, headers or the server's answer: its class only.
+    if (isRemote(tool)) {
+      console.error(`[askdare] tool "${tool.name}" failed: ${errorKind(error)}.`);
+    } else {
+      console.error(`[askdare] tool "${tool.name}" failed:`, error);
+    }
     return { output: FAILURES.failed, outcome: 'error' };
+  }
+}
+
+/** Asks the turn for a remote call; a store that fails refuses it, so limits fail closed. */
+async function takeRemoteCall(remoteCall: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await remoteCall();
+  } catch (error) {
+    console.error(`[askdare] the remote call limits could not be checked: ${errorKind(error)}.`);
+    return false;
   }
 }
 
@@ -305,6 +364,7 @@ export async function executeCalls(
       const startedAt = Date.now();
       let output: string;
       let outcome: CallOutcome;
+      let status: number | undefined;
       // Search results are wrapped, and fit, before they get here; they never define cards.
       let searched = false;
       if (call.name === SEARCH_KNOWLEDGE && request.bot.knowledge?.index) {
@@ -314,16 +374,20 @@ export async function executeCalls(
         const result = await invoke(tools.get(call.name), call, request);
         output = JSON.stringify(result.output);
         outcome = result.outcome;
+        status = result.status;
         if (output.length > MAX_OUTPUT_CHARS) {
           output = JSON.stringify(FAILURES.tooLarge);
           outcome = 'error';
         }
       }
+      const tool = tools.get(call.name);
       request.onToolCall?.({
         name: call.name.slice(0, 64),
         startedAt,
         durationMs: Date.now() - startedAt,
         outcome,
+        kind: tool?.kind ?? 'function',
+        ...(status === undefined ? {} : { status }),
       });
       request.emit({
         type: 'tool.status',

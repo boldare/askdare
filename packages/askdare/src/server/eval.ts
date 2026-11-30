@@ -385,6 +385,8 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
               : undefined,
           reserveCall: () => reservation.extend(),
           reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
+          // No visitor or IP to count for (ADR-0035, decision 4): the bot's daily count only.
+          takeRemoteCall: () => config.limits.takeRemoteCall(bot, {}),
           onError: report,
           heartbeatIntervalMs: config.heartbeatIntervalMs,
           waitUntil: (promise) => {

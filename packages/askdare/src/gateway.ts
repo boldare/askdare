@@ -33,6 +33,10 @@ export interface ToolCallRecord {
   readonly startedAt: number;
   readonly durationMs: number;
   readonly outcome: 'ok' | 'error' | 'timeout';
+  /** What the call reached: a function, an `httpTool`'s endpoint, an MCP server or a web search. */
+  readonly kind: 'function' | 'http' | 'mcp' | 'web_search';
+  /** For an `httpTool`: the remote server's status code, when it answered. */
+  readonly status?: number | undefined;
 }
 
 /** A file from a verified attachment handle, never an ID taken from the client. */
@@ -103,6 +107,12 @@ export interface TurnRequest {
   readonly onStep?: ((step: StepRecord) => void) | undefined;
   /** Called after each function call. */
   readonly onToolCall?: ((call: ToolCallRecord) => void) | undefined;
+  /**
+   * Counts one remote call (an `http` or `mcp` tool) as it starts, against the turn's and the
+   * day's limits (ADR-0038, decision 5). False when one is used up: the call then fails without
+   * running. Absent means no limit.
+   */
+  readonly remoteCall?: (() => Promise<boolean>) | undefined;
   /**
    * Runs a `handoff` call (ADR-0030); absent when the bot's model can't hand off. `offered` is
    * false once the conversation used its handoffs: the tool is then not allowed on any step.

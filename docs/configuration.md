@@ -287,6 +287,9 @@ Limits bound what visitors can cost ([ADR-0004](adr/0004-threat-model.md)). Ever
 | `voiceSecondsPerDay` | `3600` | Seconds of speech transcribed per UTC day, across all visitors | 60 or more |
 | `voiceSecondsPerIpPerDay` | `600` | Seconds of speech transcribed per client IP per UTC day | 60 or more |
 | `compactAt` | unset | Input tokens of a turn's last model call at which askdare compacts the conversation after the turn. Only with a store that keeps the items; see [Compaction](#compaction). | 20,000–272,000 |
+| `remoteCallsPerTurn` | `5` | Remote calls ([`httpTool`](tools.md#calling-your-own-api-with-httptool), MCP) per turn | 0–50 |
+| `remoteCalls.perBotPerDay` | `1_000` | Remote calls per UTC day, across all visitors | 0–1,000,000 |
+| `remoteCalls.perVisitorPerDay` | `100` | Remote calls per UTC day per visitor (or signed-in user), and the same per client IP | 0–100,000 |
 
 What happens at a limit:
 
@@ -295,6 +298,7 @@ What happens at a limit:
 - **Speech budgets** reserve `voice.maxSeconds` per dictation, then charge the duration OpenAI reports. When one is spent, dictation answers `budget_exceeded` until midnight UTC.
 - **`maxInputChars`** rejects a longer message with `invalid_input`.
 - **`compactAt`** reserves the compaction's estimate against the same token budgets after the turn, and skips the compaction when they can't hold it.
+- **Remote calls** count as each call starts, and a call that then fails stays counted. Past `remoteCallsPerTurn` or a daily count, the call fails without being sent, and the model is told to answer without it; the visitor still gets an answer. When `remoteCalls.perBotPerDay` runs out, `onError` hears it once a day (`budget_exceeded`, without IPs). The console's playground counts like a visitor; `askdare eval` counts against the bot's daily count only. `remoteCalls` is set as an object, and a field you leave out keeps its default: `remoteCalls: { perVisitorPerDay: 20 }`.
 
 A few limits are fixed:
 
@@ -489,7 +493,7 @@ It may be async. askdare calls it after the stream has closed, so it never delay
 | `errorCode` | `string` | The stable error code (see [`onError`](#onerror)), when it failed. |
 | `usage` | `ChatTokenUsage` | `inputTokens`, `cachedInputTokens`, `cacheWriteTokens`, `outputTokens` and `reasoningTokens`, summed over the turn's model calls. Cached and cache-write tokens are part of the input; reasoning tokens are part of the output. |
 | `steps` | `number` | Model calls in the turn: one, plus one after each round of tool calls. |
-| `tools` | `ChatToolCallReport[]` | One per function call: `name`, `startedAt`, `durationMs` and `outcome` (`ok`, `error` or `timeout`). |
+| `tools` | `ChatToolCallReport[]` | One per tool call: `name`, `startedAt`, `durationMs`, `outcome` (`ok`, `error` or `timeout`), `kind` (`function`, `http`, `mcp` or `web_search`) and, for `http`, the server's `status` code when it answered. Never the arguments, the result, a URL or headers. |
 | `compaction` | `ChatCompactionReport \| undefined` | Only when the turn made a [compaction](#compaction) due: its `usage` (as above, apart from the turn's), `durationMs`, and `outcome`: `compacted`; `conflict` (the visitor wrote again first, so it was dropped); `skipped` (a budget couldn't hold it, or the conversation stopped compacting); or `failed`. The report then comes once the compaction has ended. |
 
 The pseudonyms change when `CHAT_SECRET` rotates. A turn that fails mid-stream reports the usage askdare saw, which can be less than what OpenAI bills; [Costs](costs.md) explains the difference.

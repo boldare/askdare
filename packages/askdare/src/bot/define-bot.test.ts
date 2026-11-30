@@ -27,6 +27,8 @@ describe('createBot', () => {
       voiceSecondsPerDay: 3_600,
       voiceSecondsPerIpPerDay: 600,
       compactAt: undefined,
+      remoteCallsPerTurn: 5,
+      remoteCalls: { perBotPerDay: 1_000, perVisitorPerDay: 100 },
     });
     expect(bot.voice).toBeUndefined();
     expect(bot.instructions({ locale: 'en' })).toBe('Be helpful.');
@@ -161,6 +163,25 @@ describe('createBot', () => {
     for (const compactAt of [19_999, 272_001, 50_000.5]) {
       expect(() => createBot({ ...base, limits: { compactAt } })).toThrow(/compactAt/);
     }
+  });
+
+  it('checks the remote call limits (ADR-0038)', () => {
+    const base = { id: 'a', model: 'm', instructions: 'x' };
+    const bot = createBot({
+      ...base,
+      limits: { remoteCallsPerTurn: 0, remoteCalls: { perBotPerDay: 50 } },
+    });
+    expect(bot.limits.remoteCallsPerTurn).toBe(0);
+    expect(bot.limits.remoteCalls).toEqual({ perBotPerDay: 50, perVisitorPerDay: 100 });
+    expect(() => createBot({ ...base, limits: { remoteCallsPerTurn: 51 } })).toThrow(
+      /remoteCallsPerTurn/,
+    );
+    expect(() =>
+      createBot({
+        ...base,
+        limits: { remoteCalls: { perDay: 5 } as unknown as { perBotPerDay: number } },
+      }),
+    ).toThrow(/remoteCalls/);
   });
 
   it('warns at startup when compactAt meets a store that keeps no items', () => {

@@ -38,6 +38,14 @@ export type Jsonified<T> = T extends { toJSON(): infer R }
         ? { [Key in keyof T as Jsonified<T[Key]> extends never ? never : Key]: Jsonified<T[Key]> }
         : T;
 
+/**
+ * What a tool reaches when it runs. `http` and `mcp` tools call another server: each call counts
+ * against `limits.remoteCallsPerTurn` and `limits.remoteCalls`, and a failure is logged by its
+ * error's class only, since its message may hold a URL or data. `httpTool` sets `http`, and the
+ * MCP add-on `mcp`; a `defineTool` that calls a server itself may say so too. Default `function`.
+ */
+export type ToolKind = 'function' | 'http' | 'mcp';
+
 export interface ToolDefinition<
   Input extends z.ZodObject,
   Output = unknown,
@@ -57,6 +65,8 @@ export interface ToolDefinition<
   readonly execute: (input: z.infer<Input>, context: ToolContext) => Output | PromiseLike<Output>;
   /** Default 10 s. */
   readonly timeoutMs?: number;
+  /** What the tool reaches, for the limits and the usage report; see {@link ToolKind}. */
+  readonly kind?: ToolKind;
   /**
    * Options the visitor can click under the answer, derived from a successful result (ADR-0015).
    * It gets the result as the model received it, parsed back from JSON (a `Date` is a string), so
@@ -87,6 +97,8 @@ export interface Tool<Name extends string = string, Ui = unknown> {
   readonly input: z.ZodObject;
   readonly execute: (input: unknown, context: ToolContext) => unknown;
   readonly timeoutMs: number;
+  /** Absent means `function`. */
+  readonly kind?: ToolKind | undefined;
   readonly replies?: ((output: unknown) => readonly string[] | undefined) | undefined;
   readonly ui?: ((output: unknown) => Ui | null | undefined) | undefined;
 }
@@ -129,6 +141,10 @@ export function defineTool<
   if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 120_000) {
     problems.push('timeoutMs must be an integer between 100 and 120000');
   }
+  const kind = definition.kind ?? 'function';
+  if (!['function', 'http', 'mcp'].includes(kind)) {
+    problems.push('kind must be "function", "http" or "mcp"');
+  }
   if (definition.replies !== undefined && typeof definition.replies !== 'function') {
     problems.push('replies must be a function of the result');
   }
@@ -144,6 +160,7 @@ export function defineTool<
     input: definition.input,
     execute: definition.execute as (input: unknown, context: ToolContext) => unknown,
     timeoutMs,
+    kind,
     ...(definition.replies
       ? { replies: definition.replies as (output: unknown) => readonly string[] | undefined }
       : {}),

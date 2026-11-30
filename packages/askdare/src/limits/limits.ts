@@ -70,6 +70,13 @@ export interface HandoffLimitKeys {
   readonly clientIp: string;
 }
 
+/** Who a remote call is counted for. An eval turn has neither: only the bot's count applies. */
+export interface RemoteCallKeys {
+  /** The signed-in user's key, else the visitor's ID. */
+  readonly subject?: string | undefined;
+  readonly clientIp?: string | undefined;
+}
+
 export interface UploadLimitKeys {
   readonly clientIp: string;
   readonly visitorId: string;
@@ -144,6 +151,12 @@ export interface Limits {
    * one stays counted whatever its delivery does.
    */
   takeHandoff(bot: Bot, keys: HandoffLimitKeys): Promise<boolean>;
+  /**
+   * Takes one remote call (ADR-0038, decision 5): per visitor or user and per IP a day, and per
+   * bot a day (`limits.remoteCalls`). False when a limit refuses it, or the kill switch is on;
+   * nothing is counted then. A taken call stays counted whatever it does.
+   */
+  takeRemoteCall(bot: Bot, keys: RemoteCallKeys): Promise<boolean>;
   /** Whether the conversation has a handoff left, read without counting. */
   handoffsLeft(bot: Bot, conversationId: string): Promise<boolean>;
   /** `POST /handoff` itself: a few requests a minute per visitor, then `rate_limited`. */
@@ -183,6 +196,15 @@ export interface LimitsOptions {
   readonly onExhausted?: ((message: string) => void) | undefined;
   /** Clock in ms, for tests. */
   readonly now?: () => number;
+}
+
+/** A daily or per-conversation count, such as handoffs or remote calls. */
+interface Counter {
+  readonly key: string;
+  readonly windowMs: number;
+  readonly limit: number;
+  /** For the operator when this count runs out; absent for per-visitor and per-IP counts. */
+  readonly exhausted?: string;
 }
 
 interface Budget {
@@ -314,8 +336,32 @@ export function createLimits(options: LimitsOptions): Limits {
     };
   };
 
+  /**
+   * Counts one against each counter, in order. When one is over its limit, refunds all and
+   * returns false; a bot-wide one reports once a day.
+   */
+  const take = async (counters: readonly Counter[]): Promise<boolean> => {
+    const taken: Counter[] = [];
+    for (const counter of counters) {
+      const { count } = await store.hit(counter.key, counter.windowMs, 1);
+      taken.push(counter);
+      if (count > counter.limit) {
+        await Promise.all(taken.map((item) => store.hit(item.key, item.windowMs, -1)));
+        if (counter.exhausted) report(counter.key, counter.exhausted);
+        return false;
+      }
+    }
+    return true;
+  };
+
   // Budgets already reported as exhausted. Their keys carry the day, so each day reports anew.
   const reported = new Set<string>();
+  const report = (key: string, message: string): void => {
+    if (reported.has(key)) return;
+    if (reported.size > 1_000) reported.clear(); // a few keys a day; never grows unbounded
+    reported.add(key);
+    options.onExhausted?.(message);
+  };
   const reserve = async (list: readonly Budget[], amount: number): Promise<void> => {
     const charged: Budget[] = [];
     for (const budget of list) {
@@ -323,11 +369,7 @@ export function createLimits(options: LimitsOptions): Limits {
       charged.push(budget);
       if (count > budget.limit) {
         await Promise.all(charged.map((item) => store.hit(item.key, 2 * DAY, -amount)));
-        if (budget.exhausted && !reported.has(budget.key)) {
-          if (reported.size > 1_000) reported.clear(); // a few keys a day; never grows unbounded
-          reported.add(budget.key);
-          options.onExhausted?.(budget.exhausted);
-        }
+        if (budget.exhausted) report(budget.key, budget.exhausted);
         throw new AskdareError('budget_exceeded', {
           retryAfterMs: Math.max(untilMidnight(), 1000),
         });
@@ -379,7 +421,7 @@ export function createLimits(options: LimitsOptions): Limits {
       assertEnabled();
       const limits = bot.handoff?.limits;
       if (!limits) return false;
-      const counters = [
+      const counters: Counter[] = [
         {
           key: `ask:hc:${keys.conversationId}`,
           windowMs: CONVERSATION_TTL,
@@ -402,21 +444,37 @@ export function createLimits(options: LimitsOptions): Limits {
           exhausted: `The daily handoff limit of bot "${bot.id}" (handoff.limits.perBotPerDay) is used up until 00:00 UTC.`,
         },
       ];
-      const taken: (typeof counters)[number][] = [];
-      for (const counter of counters) {
-        const { count } = await store.hit(counter.key, counter.windowMs, 1);
-        taken.push(counter);
-        if (count > counter.limit) {
-          await Promise.all(taken.map((item) => store.hit(item.key, item.windowMs, -1)));
-          if (counter.exhausted && !reported.has(counter.key)) {
-            if (reported.size > 1_000) reported.clear();
-            reported.add(counter.key);
-            options.onExhausted?.(counter.exhausted);
-          }
-          return false;
-        }
-      }
-      return true;
+      return take(counters);
+    },
+    async takeRemoteCall(bot, keys) {
+      if (options.disabled?.()) return false;
+      const limits = bot.limits.remoteCalls;
+      return take([
+        ...(keys.subject === undefined
+          ? []
+          : [
+              {
+                key: `ask:xv:${bot.id}:${keys.subject}:${day()}`,
+                windowMs: 2 * DAY,
+                limit: limits.perVisitorPerDay,
+              },
+            ]),
+        ...(keys.clientIp === undefined
+          ? []
+          : [
+              {
+                key: `ask:xi:${bot.id}:${keys.clientIp}:${day()}`,
+                windowMs: 2 * DAY,
+                limit: limits.perVisitorPerDay,
+              },
+            ]),
+        {
+          key: `ask:xb:${bot.id}:${day()}`,
+          windowMs: 2 * DAY,
+          limit: limits.perBotPerDay,
+          exhausted: `The daily remote call limit of bot "${bot.id}" (limits.remoteCalls.perBotPerDay) is used up until 00:00 UTC; its httpTool and MCP calls fail until then.`,
+        },
+      ]);
     },
     async handoffsLeft(bot, conversationId) {
       const limit = bot.handoff?.limits.perConversation ?? 0;

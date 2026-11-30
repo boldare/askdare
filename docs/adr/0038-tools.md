@@ -175,6 +175,17 @@ web_search ┴─→ approval (after b1) ─→ remote MCP add-on
 
 `bot/define-bot.ts` takes model settings (ADR-0036), prompt versions (ADR-0039) and then `webSearch`, in that order, as `ROADMAP.md` plans.
 
+## As built in 0.8-t1
+
+Amended on 2026-11-30 (task t1, `httpTool` and the remote call limits), where the code differs from or adds to decisions 2 and 5:
+- **How a tool says it is remote:** a public `kind` on `defineTool` and `Tool`, `'function' | 'http' | 'mcp'` (`ToolKind`, default `function`). `httpTool` sets `http`; the MCP add-on (0.8-t4) sets `mcp` through `defineTool({ kind: 'mcp' })`, so it needs nothing internal. `http` and `mcp` calls count against the remote call limits, and their failures are logged by error class only. Any `defineTool` that calls a server itself may say `kind: 'http'`. For z1: `ToolKind` and `Tool.kind` are new public API next to `httpTool`'s types (`HttpToolDefinition`, `HttpToolMethod`, `HttpToolQueryValue`) and `RemoteCallLimits`.
+- **The HTTP status** reaches the usage report through an internal symbol on the tool `httpTool` builds, not through `execute`. Called directly, an `httpTool`'s `execute` returns the shaped body or throws an error that names the outcome and status only.
+- **Decision 2, the template:** besides the rules above, the template may have no credentials, query, fragment, backslash or whitespace, and its path must be written as a URL keeps it (no empty, `.` or `..` segments, nothing that needs encoding), so the filled URL is compared with what the URL parser makes of it. `http:` works for `localhost`, `127.0.0.1` and `[::1]`, outside production. A placeholder may also name an enum or literal field; not a nullable one. A value with `/`, `\` or `%` fails the call as `.` and `..` do (the security review's hardening): encoded, it would stay in its segment for askdare, but a server or proxy that decodes the path before routing it would read more segments, or `..`, into it.
+- **Decision 2, the response:** a `204 No Content` or `205 Reset Content` counts, with `null` as the body, since a `DELETE` often answers with one. `query`, `headers`, `body` and `response` may be async; a `response` that throws fails the call, and the report keeps the status. A `2xx` JSON body that doesn't parse fails as `http_error` with its status; a body over `maxResponseBytes` fails with the tool's "too much data" text. The request is sent with `cache: 'no-store'`, so a framework's fetch cache never answers one visitor with another's result.
+- **Decision 2, approval:** `approval` on `httpTool` takes only `false` until 0.8-t3 adds the approval of decision 4.
+- **Decision 5, the counts:** `limits.remoteCallsPerTurn` is counted in the turn; the daily counters per visitor or user, per IP (both `perVisitorPerDay`) and per bot are taken when the call starts, after its arguments were validated, and refunded together when one refuses it, as handoff's are. A call refused by the turn's limit takes nothing from the day. The console's playground counts like a visitor; `askdare eval` counts against the bot's daily count only (ADR-0035, decision 4). A rate-limit store that fails refuses the call. The kill switch refuses every remote call.
+- **Decision 5, the report:** `ChatToolCallReport.kind` is required (every report since 0.8 has it) and `status` is set for `http` calls whose server answered, failed ones included.
+
 ## Consequences
 
 - **New public API ([ADR-0006](0006-support-matrix-and-versioning.md), when each part ships):**

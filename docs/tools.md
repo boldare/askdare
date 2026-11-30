@@ -40,6 +40,83 @@ defineBot({
 
 A bot makes at most `limits.maxSteps` model calls per message (default 5); the last one must answer in words.
 
+## Calling your own API with `httpTool`
+
+When a tool only calls one endpoint of your own API, `httpTool` writes the `fetch`, the timeout and the size checks for you, and makes sure the model can't send the request anywhere else ([ADR-0038](adr/0038-tools.md)):
+
+```ts
+import { httpTool } from '@boldare/askdare';
+import { z } from 'zod';
+
+export const orderStatus = httpTool({
+  name: 'order_status',
+  description: 'Looks up the status of one of the signed-in customer’s orders.',
+  input: z.object({ orderId: z.string().regex(/^[A-Z0-9]{8}$/) }),
+  url: 'https://shop.example.com/api/orders/{orderId}',
+  headers: (context) => ({
+    authorization: `Bearer ${process.env.SHOP_API_TOKEN}`,
+    'x-customer': context.identity?.id ?? '',
+  }),
+  response: (body: { status: string; eta: string | null }) => ({ status: body.status, eta: body.eta }),
+});
+```
+
+It builds an ordinary tool, so it goes in `tools` like any other, and `replies`, `ui` and `timeoutMs` work as they do for `defineTool`.
+
+### The URL template
+
+- **An absolute `https:` URL**, fixed when the tool is defined. `http:` works only for `localhost`, `127.0.0.1` and `[::1]`, and not in production.
+- **Placeholders only in the path,** after the host: `https://{tenant}.example.com/` or `https://shop.example.com:{port}/` is refused at startup. The scheme, host, port and the path before the first placeholder never change.
+- **Each `{field}` names a top-level field of `input`** with a string, number, boolean, enum or literal schema, required and not nullable. A typo fails at startup, not mid-chat.
+- **Each value is encoded with `encodeURIComponent`,** so it stays inside its segment: a `?`, `#`, `@` or `:` in it is sent as data, never as part of the URL's structure. An empty value, `.`, `..`, or a value with `/`, `\` or `%` fails the call before anything is sent, since a server or proxy that decodes the path before routing it would read more segments into it. The filled URL is checked again: the same origin, the same prefix, nothing the URL parser changed.
+- **No query or fragment in the template.** Query parameters come from `query: (input, context) => ({ … })`, set through `URLSearchParams`; a `null` or `undefined` value leaves the parameter out.
+- **Write the path as a URL keeps it:** no `.` or `..` segments, no `//`, no spaces or other characters that need encoding.
+
+Constrain the fields as tightly as you can (`.regex()`, `.enum()`, `.int()`): what a field accepts is what the model can put in your URL.
+
+### The request
+
+- **`GET` by default.** `POST`, `PUT`, `PATCH` and `DELETE` take a `body: (input, context) => …`, sent as JSON. `query`, `headers`, `body` and `response` may be async.
+- **Headers come from your server only:** `headers(context)` may be async and gets the same verified context as `execute` (`identity`, `visitorId`, `locale`, `source`). Nothing of the visitor's own request is forwarded: no cookies, no `Authorization`, no IP headers. askdare adds `accept: application/json`, and `content-type: application/json` with a body.
+- **Redirects aren't followed.** A `3xx` is a failed call.
+- **`timeoutMs`** (10 seconds by default) covers the request, reading the body and `response` together, and the call stops when the visitor's turn ends.
+
+### The response
+
+- **Only a `2xx` with a JSON content type counts** (`application/json`, or a `+json` type such as `application/problem+json`). A `204 No Content` or `205 Reset Content` counts, with `null` as its body.
+- **Anything else fails the call,** and the model sees `{ "error": "http_error", "status": 404 }`: the status code, never the body. A body that isn't valid JSON fails the same way.
+- **The body is read up to `maxResponseBytes`** (64 KB by default, at most 1 MB). A longer one fails the call, and the model sees that the tool returned too much data.
+- **`response(body, { status })` shapes the body into what the model sees.** Without it, the whole body goes on. If it throws, the call fails, and the report keeps the server's status. The body is your server's answer, unchecked: type it as you expect it, check what matters, and return only the fields the model needs. Then the usual 16,000-character cap applies, and `toolResults: 'untrusted'` wraps it as for any tool.
+
+### Methods that change something
+
+Any method but `GET` acts on something: it will need the visitor's approval in the chat, which askdare doesn't offer yet (ADR-0038, decision 4). Until then, such a tool must say so explicitly, and `httpTool` refuses it at startup otherwise:
+
+```ts
+export const cancelOrder = httpTool({
+  name: 'cancel_order',
+  description: 'Cancels one of the signed-in customer’s orders when they ask to.',
+  input: z.object({ orderId: z.string().regex(/^[A-Z0-9]{8}$/) }),
+  url: 'https://shop.example.com/api/orders/{orderId}/cancel',
+  method: 'POST',
+  approval: false, // runs as soon as the model calls it
+  headers: (context) => ({ authorization: `Bearer ${process.env.SHOP_API_TOKEN}` }),
+  body: () => ({ reason: 'customer_request' }),
+});
+```
+
+With `approval: false`, the model decides alone when to call it, and a visitor can talk it into calling. Only do that for actions a visitor may take at will, and see the rules below.
+
+### Whose data it returns
+
+The endpoint decides whose data it returns, not the model. `{orderId}` is whatever the model passed, and a visitor can ask for anyone's order number. Your API must check that the order belongs to the caller, from what your server sends in `headers` (the verified `context.identity`), never from the arguments.
+
+### Limits and logs
+
+Every `httpTool` call counts as a remote call: at most `limits.remoteCallsPerTurn` per turn (5 by default) and `limits.remoteCalls` per day, per bot and per visitor ([Limits](configuration.md#limits)). A call counts as it starts, and a failed one stays counted. Past a limit, the call fails without being sent, and the model is told to answer without it.
+
+askdare never logs the filled URL (a path can hold an email), the headers, the arguments or the body. A failure is logged by its error's class only, and the [usage report](observability.md#what-the-reports-contain) gives the call's `kind` (`http`) and status code.
+
 ## Reply options
 
 A tool can turn its result into options the visitor clicks instead of typing, shown as buttons under the answer. You decide them in code, so they are the same every time the result is:
@@ -88,7 +165,8 @@ export const findSlots = defineTool({
 - **Every field is required.** OpenAI's strict mode demands it: use `.nullable()` instead of `.optional()`. `defineTool` fails at startup otherwise.
 - **Describe well.** The model picks tools by `description` and fills fields by their `.describe()`.
 - **Never trust the model with identity.** The model can be talked into anything, so a tool must not take user IDs, emails or permissions from its arguments. The second argument of `execute` holds what askdare verified: `botId`, `visitorId` (pseudonymous, created by the server), `locale`, `identity` (the signed-in user, when your site [identifies](identity.md) them), `source` (`'chat'`, the console's `'console'` playground, or `'eval'` for [test runs](eval.md), so a tool with side effects can stub them) and an abort `signal`.
-- **Read-only, for now.** Tools that change data (place an order, send an email) need the visitor's confirmation, which askdare doesn't offer yet. Keep tools to lookups.
+- **Read-only, for now.** Tools that change data (place an order, send an email) need the visitor's confirmation, which askdare doesn't offer yet. Keep tools to lookups. An `httpTool` with any method but `GET` must say `approval: false` to run without it.
+- **A tool that calls another server** itself can say `kind: 'http'` in `defineTool`, so its calls count against the remote call limits and its failures are logged by class only, like an `httpTool`'s.
 - **Keep results small.** Return the fields the model needs. Large results cost input tokens on every later message.
 - **Keep it under about 20 tools per bot.** More tools make the model slower and less accurate.
 - **Reserved names.** `file_search` (a knowledge base in a vector store), `search_knowledge` (a knowledge base in your own index, see [Knowledge base](knowledge-base.md#your-own-index)) and `suggest_replies` (reply options, `widget.replies: 'suggest'`) are built in; `defineBot` refuses a tool with any of these names. `suggest_replies` runs none of your code and shows no status to the visitor.
