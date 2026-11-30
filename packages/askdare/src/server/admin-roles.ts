@@ -7,6 +7,7 @@
 import { versionOf } from '../admin/bounds';
 import { ADMIN_ROLES, type AdminDashboardRequest, type AdminRole } from '../admin/dashboard';
 import type { AdminDays, AdminPage, AdminStore } from '../admin/port';
+import { AskdareError } from '../errors';
 
 export type { AdminRole };
 export { ADMIN_ROLES };
@@ -150,8 +151,11 @@ export function scopedReads(store: AdminStore, access: AdminAccess): AdminStoreR
       if (scope === undefined || range.bot !== undefined) {
         return inScope(access, range.bot) ? store.days(range, signal) : NO_DAYS;
       }
-      // A version filter names one bot's version (ADR-0039): the store refuses it without a bot.
-      if (range.version !== undefined) return store.days(range, signal);
+      // A version filter names one bot's version (ADR-0039). Refused here, not left to the store:
+      // a store that ignores `version` would answer for every bot, outside the scope.
+      if (range.version !== undefined) {
+        throw new AskdareError('invalid_input', { message: 'A version filter needs a bot.' });
+      }
       const pages = await Promise.all(scope.map((bot) => store.days({ ...range, bot }, signal)));
       const by = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
       const order = (

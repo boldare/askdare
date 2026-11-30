@@ -734,10 +734,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     // the pseudonym `onUsage` reports, so the visitor can neither choose nor see it.
     const version = grant
       ? (grant.version ?? bot.version)
-      : await assignVersion(
-          bot,
-          await tokens.pseudonym(identity ? `user:${identity.identity.id}` : visitorId),
-        );
+      : bot.experiment
+        ? await assignVersion(
+            bot,
+            await tokens.pseudonym(identity ? `user:${identity.identity.id}` : visitorId),
+          )
+        : bot.version;
     // Only for bots that opted in; others never pass it on.
     const pageContext = bot.pageContext ? body.context?.trim() || undefined : undefined;
     // Before reserving: a missing key must not leave a reservation behind on every attempt.

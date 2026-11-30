@@ -41,7 +41,7 @@ export function versionChecks(bot: Bot): DoctorCheck[] {
       checks.push({
         status: 'fail',
         // The error's name only: the developer's function may quote anything in its message.
-        title: `${what} threw ${hookError(error)} for an anonymous visitor in ${locale}.`,
+        title: `${what} threw ${hookError(error).slice(0, 60)} for an anonymous visitor in ${locale}.`,
         fix: 'Fix the instructions function in defineBot: it runs on every turn that uses it.',
       });
     }
