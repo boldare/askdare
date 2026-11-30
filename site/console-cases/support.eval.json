@@ -9,7 +9,7 @@
       "tags": ["console"],
       "turns": ["Is there a free plan?"],
       "expect": { "facts": [["free plan"]], "handoff": false },
-      "notes": "Shown in the console's Tests view. The e2e mock echoes the question, so this passes there."
+      "notes": "For the console's Tests view in e2e/admin.spec.ts, kept out of site/evals/ so a live askdare eval run doesn't read it. The e2e mock echoes the question, so this passes there."
     },
     {
       "id": "console/team-price",

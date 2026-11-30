@@ -4,8 +4,10 @@ import { type AdminPrices, adminDashboard } from '@boldare/askdare-admin';
 import { upstashAdminStore, upstashStore, upstashTurnLog } from '@boldare/askdare-upstash';
 import { adminUsers, readAdminAllow } from '@/admin-allow';
 import { bots } from '@/askdare.config';
+import consoleCases from '@/console-cases/support.eval.json';
 import { onHandoff, onLead } from '@/demo-hooks';
-import consoleCases from '@/evals/console.eval.json';
+import docsCases from '@/evals/docs.eval.json';
+import docsPlCases from '@/evals/docs-pl.eval.json';
 
 // The demo's chat handlers, in a module of their own: a route file may export only HTTP methods,
 // and the cron route (app/api/cron/sweep) needs `sweep()` too (docs/admin.md, step 5).
@@ -42,8 +44,10 @@ export const chat: ChatHandlers = createChatHandler({
   // the instance that wrote it, else the chat reloads the conversation.
   ...(shared ? { resume: { log: upstashTurnLog() } } : {}),
   // `askdare eval` runs site/evals/ against this route (docs/eval.md). Only a holder of
-  // CHAT_SECRET reaches it; eval turns count toward the bots' daily budgets.
-  eval: {},
+  // CHAT_SECRET reaches it; eval turns count toward the bots' daily budgets. The console's Tests
+  // view runs `cases` for a developer: the same docs cases, and two support cases for the e2e
+  // tests (site/console-cases/, outside site/evals/ so a live run doesn't read them).
+  eval: { cases: [docsCases, docsPlCases, consoleCases] },
   // Counters of every turn, rating, lead and handoff for the console's dashboard, and transcripts
   // so its conversation review has something to show (docs/privacy.md, "Admin store"). Kept for
   // the default 30 days, which the daily cron route enforces with sweep(). In memory without
@@ -55,9 +59,6 @@ export const chat: ChatHandlers = createChatHandler({
           transcripts: true,
           console: { allow: adminAllow, dashboard: adminDashboard({ prices }) },
         },
-        // Test cases the console's Tests view runs for a developer (docs/eval.md). This also turns
-        // on POST /api/chat/eval, which only a holder of CHAT_SECRET can call.
-        eval: { cases: [consoleCases] },
       }
     : {}),
 });

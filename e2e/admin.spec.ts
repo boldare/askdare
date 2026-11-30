@@ -152,7 +152,7 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(answer.locator('b')).toHaveCount(0);
   expect(await axe(page)).toEqual([]);
 
-  // The Tests view runs site/evals/console.eval.json through the eval path (0.8-q4). The mock
+  // The Tests view runs site/console-cases/support.eval.json through the eval path (0.8-q4). The mock
   // echoes, so the first case passes and the second fails on its facts.
   await view(page, 'Tests');
   const cases = page.locator('.ac-case');
