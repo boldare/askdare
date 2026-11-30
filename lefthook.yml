@@ -10,5 +10,11 @@ pre-commit:
 
 commit-msg:
   jobs:
+    # In a linked worktree git passes the message file as an absolute path, which has a space when
+    # the repository's path does. lefthook puts {1} into `sh -c` unescaped (evilmartians/lefthook#1613),
+    # and since 2.2.4 it also drops quotes written around it, so "{1}" no longer helps. git passes
+    # commit-msg exactly one argument, so "$*" joins whatever sh split it into back into the path.
+    # This works on lefthook versions that quote {1} and on those that don't; the shared hook in
+    # .git/hooks may run another worktree's lefthook.
     - name: commitlint
-      run: ./node_modules/.bin/commitlint --edit "{1}"
+      run: sh -c './node_modules/.bin/commitlint --edit "$*"' commitlint {1}
