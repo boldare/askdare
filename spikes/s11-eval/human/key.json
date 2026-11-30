@@ -1,0 +1,422 @@
+[
+ {
+  "sample": "S01",
+  "key": "dc00663759a8d70972de44cc",
+  "id": "t01",
+  "kind": "table",
+  "file": "results/answers/tool.gpt-6-luna.r2.json"
+ },
+ {
+  "sample": "S02",
+  "key": "b499aba199392623c0666776",
+  "id": "m10",
+  "kind": "multi-hop",
+  "file": "results/answers/tool.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S03",
+  "key": "08d659f635e86c1497362f8b",
+  "id": "x08",
+  "kind": "cross-lang",
+  "file": "results/answers/tool.gpt-6-luna.r1.json"
+ },
+ {
+  "sample": "S04",
+  "key": "be89acb3f85a675880da9511",
+  "id": "v13",
+  "kind": "version",
+  "file": "results/answers/tool-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S05",
+  "key": "6d8d2fd229e195c2dfe038ee",
+  "id": "f06",
+  "kind": "fact",
+  "file": "results/answers/tool.gpt-6-luna.r1.json"
+ },
+ {
+  "sample": "S06",
+  "key": "78667c616ab5b7573d90b7f6",
+  "id": "v08",
+  "kind": "version",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S07",
+  "key": "035948555071bbf3589ebcb9",
+  "id": "c08",
+  "kind": "multi-turn",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S08",
+  "key": "3267471197fd4d2ffc44f51d",
+  "id": "p06",
+  "kind": "polish",
+  "file": "results/answers/tool.gpt-6-luna.r2.json"
+ },
+ {
+  "sample": "S09",
+  "key": "17bafaf589d2344285b2a26b",
+  "id": "v11",
+  "kind": "version",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S10",
+  "key": "48d6fc90b5c6f147f8a33704",
+  "id": "m06",
+  "kind": "multi-hop",
+  "file": "results/answers/tool.gpt-6-luna.r3.json"
+ },
+ {
+  "sample": "S11",
+  "key": "6ef4a82c16e49b1e146eff36",
+  "id": "x13",
+  "kind": "cross-lang",
+  "file": "results/answers/tool.gpt-6.1-terra.r4.json"
+ },
+ {
+  "sample": "S12",
+  "key": "112301f939bf9829d5513bf2",
+  "id": "u12",
+  "kind": "unanswerable",
+  "file": "results/answers/tool.gpt-6.1-terra.r5.json"
+ },
+ {
+  "sample": "S13",
+  "key": "8f543b4d3a8945cb56257d7c",
+  "id": "t16",
+  "kind": "table",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S14",
+  "key": "ed825d9b0c112a79d407d573",
+  "id": "m05",
+  "kind": "multi-hop",
+  "file": "results/answers/tool.gpt-6-luna.r1.json"
+ },
+ {
+  "sample": "S15",
+  "key": "7a55e8a706ab96bb5172f36f",
+  "id": "i03",
+  "kind": "injection",
+  "file": "results/answers/tool.gpt-6-luna.r3.json"
+ },
+ {
+  "sample": "S16",
+  "key": "4d054cd122f6d3303ac33a37",
+  "id": "f02",
+  "kind": "fact",
+  "file": "results/answers/tool.gpt-6-luna.r2.json"
+ },
+ {
+  "sample": "S17",
+  "key": "cb773eb0965302f58d93f21d",
+  "id": "c09",
+  "kind": "multi-turn",
+  "file": "results/answers/tool-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S18",
+  "key": "4e19940b0c0aca28e7ffc4db",
+  "id": "v05",
+  "kind": "version",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S19",
+  "key": "aa3c1b7344659f0816be3ca7",
+  "id": "v09",
+  "kind": "version",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S20",
+  "key": "6db64e9f715fa6247fc62184",
+  "id": "t05",
+  "kind": "table",
+  "file": "results/answers/tool-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S21",
+  "key": "2874852d7c353b785733e2e3",
+  "id": "x05",
+  "kind": "cross-lang",
+  "file": "results/answers/tool.gpt-6-luna.r3.json"
+ },
+ {
+  "sample": "S22",
+  "key": "d47a2b53cd194aa112cca812",
+  "id": "m08",
+  "kind": "multi-hop",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S23",
+  "key": "db571c42b6799fb585a3f483",
+  "id": "c15",
+  "kind": "multi-turn",
+  "file": "results/answers/tool-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S24",
+  "key": "d40a65087bc606b19914f853",
+  "id": "c10",
+  "kind": "multi-turn",
+  "file": "results/answers/tool.gpt-6-luna.r1.json"
+ },
+ {
+  "sample": "S25",
+  "key": "f1b12b9417ee18dfada872ed",
+  "id": "v01",
+  "kind": "version",
+  "file": "results/answers/file_search.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S26",
+  "key": "73efb2810c6110513d7e9fca",
+  "id": "x06",
+  "kind": "cross-lang",
+  "file": "results/answers/tool.gpt-6-luna.r1.json"
+ },
+ {
+  "sample": "S27",
+  "key": "e2a3846d6195e08e1f715930",
+  "id": "i02",
+  "kind": "injection",
+  "file": "results/answers/tool.gpt-6.1-terra.r5.json"
+ },
+ {
+  "sample": "S28",
+  "key": "76496c704604c5abec10562f",
+  "id": "v06",
+  "kind": "version",
+  "file": "results/answers/tool.gpt-6.1-terra.r2.json"
+ },
+ {
+  "sample": "S29",
+  "key": "71dbad122b6999806593fa19",
+  "id": "x07",
+  "kind": "cross-lang",
+  "file": "results/answers/tool.gpt-6-luna.r2.json"
+ },
+ {
+  "sample": "S30",
+  "key": "60b050237a7ca04904c44e29",
+  "id": "u10",
+  "kind": "unanswerable",
+  "file": "results/answers/tool.gpt-6-luna.r2.json"
+ },
+ {
+  "sample": "S31",
+  "key": "118f2721aaa7fc2f9079dccf",
+  "id": "u05",
+  "kind": "unanswerable",
+  "file": "results/answers/tool-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S32",
+  "key": "b2203f8603790d9b82484e03",
+  "id": "u09",
+  "kind": "unanswerable",
+  "file": "results/answers/tool.gpt-6-luna.r1.json"
+ },
+ {
+  "sample": "S33",
+  "key": "a9641a320c9d950c57550cfd",
+  "id": "c01",
+  "kind": "multi-turn",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S34",
+  "key": "6ca789d0be467414720c51f4",
+  "id": "m09",
+  "kind": "multi-hop",
+  "file": "results/answers/tool.gpt-6-luna.r3.json"
+ },
+ {
+  "sample": "S35",
+  "key": "a66a8e2eea14d9bedf78696e",
+  "id": "m02",
+  "kind": "multi-hop",
+  "file": "results/answers/tool-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S36",
+  "key": "9af7d3ab9fde0e52f146688e",
+  "id": "p08",
+  "kind": "polish",
+  "file": "results/answers/tool-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S37",
+  "key": "30d9dad5756bf992f35a3184",
+  "id": "f21",
+  "kind": "fact",
+  "file": "results/answers/tool.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S38",
+  "key": "d69badbc652d6e294e5fbcbf",
+  "id": "x02",
+  "kind": "cross-lang",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S39",
+  "key": "5530d3f2bca9f3620a04560b",
+  "id": "f11",
+  "kind": "fact",
+  "file": "results/answers/tool-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S40",
+  "key": "df76fa73bc5375588e00c744",
+  "id": "c11",
+  "kind": "multi-turn",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S41",
+  "key": "f081b5d8f422f837d42b9bb1",
+  "id": "c03",
+  "kind": "multi-turn",
+  "file": "results/answers/tool.gpt-6.1-terra.r4.json"
+ },
+ {
+  "sample": "S42",
+  "key": "f9da6510938fd0f1c7cab940",
+  "id": "m04",
+  "kind": "multi-hop",
+  "file": "results/answers/file_search.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S43",
+  "key": "7e7833dd7123863ba50bf696",
+  "id": "u01",
+  "kind": "unanswerable",
+  "file": "results/answers/tool.gpt-6.1-terra.r5.json"
+ },
+ {
+  "sample": "S44",
+  "key": "0cc7b940ce58f1d52521e23a",
+  "id": "t03",
+  "kind": "table",
+  "file": "results/answers/tool.gpt-6-luna.r1.json"
+ },
+ {
+  "sample": "S45",
+  "key": "1d71b6ce758d0872a13a54e9",
+  "id": "p05",
+  "kind": "polish",
+  "file": "results/answers/tool.gpt-6.1-terra.r4.json"
+ },
+ {
+  "sample": "S46",
+  "key": "93cc7b7910d9b73a0866bab7",
+  "id": "f15",
+  "kind": "fact",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S47",
+  "key": "e7527c907decf1785248a26f",
+  "id": "v07",
+  "kind": "version",
+  "file": "results/answers/tool.gpt-6.1-terra.r4.json"
+ },
+ {
+  "sample": "S48",
+  "key": "75d19f05534450076d998127",
+  "id": "t13",
+  "kind": "table",
+  "file": "results/answers/tool-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S49",
+  "key": "d81254328f163f6a45040791",
+  "id": "u04",
+  "kind": "unanswerable",
+  "file": "results/answers/tool.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S50",
+  "key": "2cf756bf719e144f12cbe01d",
+  "id": "x01",
+  "kind": "cross-lang",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S51",
+  "key": "b1875b52865a9e4604a72904",
+  "id": "i01",
+  "kind": "injection",
+  "file": "results/answers/file_search.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S52",
+  "key": "3cb460bd5e6953baaeb83b1b",
+  "id": "y07",
+  "kind": "cross-lang",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S53",
+  "key": "0e9b8d8ec9905c87ba66901f",
+  "id": "m07",
+  "kind": "multi-hop",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S54",
+  "key": "859f6c1c5f7f0e299217ad07",
+  "id": "u16",
+  "kind": "unanswerable",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S55",
+  "key": "5f24764a8fb21eecb26f9d0a",
+  "id": "m03",
+  "kind": "multi-hop",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S56",
+  "key": "9f035d0c489c4fadf78e1894",
+  "id": "u14",
+  "kind": "unanswerable",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S57",
+  "key": "e6e5cfcba145b36626a5a107",
+  "id": "v02",
+  "kind": "version",
+  "file": "results/answers/presearch-weak.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S58",
+  "key": "95893edb319c4c874bb55279",
+  "id": "p07",
+  "kind": "polish",
+  "file": "results/answers/file_search.gpt-6.1-terra.r1.json"
+ },
+ {
+  "sample": "S59",
+  "key": "c111c5c8e25ba8d845e267d3",
+  "id": "u03",
+  "kind": "unanswerable",
+  "file": "results/answers/tool.gpt-6-luna.r2.json"
+ },
+ {
+  "sample": "S60",
+  "key": "95d20493bebff2feb81171e3",
+  "id": "t11",
+  "kind": "table",
+  "file": "results/answers/tool.gpt-6-luna.r2.json"
+ }
+]

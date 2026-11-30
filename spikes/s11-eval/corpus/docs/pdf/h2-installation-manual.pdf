@@ -1,0 +1,120 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 3931 >>
+stream
+0.5 w
+BT /F2 18 Tf 50.0 766.8 Td (Norrfield H2 Hub: installation manual) Tj ET
+BT /F1 10 Tf 50.0 742.0 Td (Edition 4, March 2026. Applies to H2 hubs with firmware 5.5 or later.) Tj ET
+BT /F2 13 Tf 50.0 717.8 Td (In the box) Tj ET
+BT /F1 10 Tf 50.0 696.0 Td (H2 Hub, USB-C power adapter \(5 V 2 A\) with a 1.5 m cable, Ethernet cable \(1 m\), quick start card.) Tj ET
+BT /F2 13 Tf 50.0 671.8 Td (Where to place the hub) Tj ET
+BT /F1 10 Tf 50.0 650.0 Td (Place the hub centrally in your home, at least 1 m above the floor and at least 2 m away from microwave) Tj ET
+BT /F1 10 Tf 50.0 636.0 Td (ovens and Wi-Fi routers if you use Zigbee channels 11-14. Keep 10 cm of free space around it for cooling. Do) Tj ET
+BT /F1 10 Tf 50.0 622.0 Td (not place it inside a metal cabinet.) Tj ET
+BT /F2 13 Tf 50.0 597.8 Td (LED colours) Tj ET
+50.0 566.3 148.5 19.7 re S
+BT /F2 9 Tf 54.0 572.5 Td (LED) Tj ET
+198.5 566.3 346.5 19.7 re S
+BT /F2 9 Tf 202.5 572.5 Td (Meaning) Tj ET
+50.0 546.6 148.5 19.7 re S
+BT /F1 9 Tf 54.0 552.8 Td (Solid white) Tj ET
+198.5 546.6 346.5 19.7 re S
+BT /F1 9 Tf 202.5 552.8 Td (Ready) Tj ET
+50.0 526.9 148.5 19.7 re S
+BT /F1 9 Tf 54.0 533.1 Td (Blinking white) Tj ET
+198.5 526.9 346.5 19.7 re S
+BT /F1 9 Tf 202.5 533.1 Td (Pairing mode, for up to 5 minutes) Tj ET
+50.0 507.2 148.5 19.7 re S
+BT /F1 9 Tf 54.0 513.4 Td (Green flash) Tj ET
+198.5 507.2 346.5 19.7 re S
+BT /F1 9 Tf 202.5 513.4 Td (A device was paired) Tj ET
+50.0 487.5 148.5 19.7 re S
+BT /F1 9 Tf 54.0 493.7 Td (Blue pulse) Tj ET
+198.5 487.5 346.5 19.7 re S
+BT /F1 9 Tf 202.5 493.7 Td (Firmware update in progress: do not unplug the hub) Tj ET
+50.0 467.8 148.5 19.7 re S
+BT /F1 9 Tf 54.0 474.0 Td (Blinking orange) Tj ET
+198.5 467.8 346.5 19.7 re S
+BT /F1 9 Tf 202.5 474.0 Td (No internet connection \(H01\); local automations keep running) Tj ET
+50.0 448.1 148.5 19.7 re S
+BT /F1 9 Tf 54.0 454.3 Td (Solid red) Tj ET
+198.5 448.1 346.5 19.7 re S
+BT /F1 9 Tf 202.5 454.3 Td (Zigbee radio fault \(H02\)) Tj ET
+50.0 428.4 148.5 19.7 re S
+BT /F1 9 Tf 54.0 434.6 Td (Blinking red) Tj ET
+198.5 428.4 346.5 19.7 re S
+BT /F1 9 Tf 202.5 434.6 Td (Overheating \(H07\)) Tj ET
+50.0 408.7 148.5 19.7 re S
+BT /F1 9 Tf 54.0 414.9 Td (Off) Tj ET
+198.5 408.7 346.5 19.7 re S
+BT /F1 9 Tf 202.5 414.9 Td (No power, or the LED is switched off in the app \(Hub > LED\)) Tj ET
+BT /F2 13 Tf 50.0 381.5 Td (Reset button) Tj ET
+50.0 350.0 148.5 19.7 re S
+BT /F2 9 Tf 54.0 356.2 Td (Hold for) Tj ET
+198.5 350.0 346.5 19.7 re S
+BT /F2 9 Tf 202.5 356.2 Td (Effect) Tj ET
+50.0 330.3 148.5 19.7 re S
+BT /F1 9 Tf 54.0 336.5 Td (2 seconds) Tj ET
+198.5 330.3 346.5 19.7 re S
+BT /F1 9 Tf 202.5 336.5 Td (Restart) Tj ET
+50.0 310.6 148.5 19.7 re S
+BT /F1 9 Tf 54.0 316.8 Td (10 seconds) Tj ET
+198.5 310.6 346.5 19.7 re S
+BT /F1 9 Tf 202.5 316.8 Td (Network reset: forgets Wi-Fi settings, keeps paired devices and automations) Tj ET
+50.0 290.9 148.5 19.7 re S
+BT /F1 9 Tf 54.0 297.1 Td (30 seconds) Tj ET
+198.5 290.9 346.5 19.7 re S
+BT /F1 9 Tf 202.5 297.1 Td (Factory reset: removes all devices, automations and the hub from your account) Tj ET
+BT /F2 13 Tf 50.0 263.7 Td (Ports) Tj ET
+50.0 232.2 148.5 19.7 re S
+BT /F2 9 Tf 54.0 238.4 Td (Port) Tj ET
+198.5 232.2 346.5 19.7 re S
+BT /F2 9 Tf 202.5 238.4 Td (Use) Tj ET
+50.0 212.5 148.5 19.7 re S
+BT /F1 9 Tf 54.0 218.8 Td (USB-C) Tj ET
+198.5 212.5 346.5 19.7 re S
+BT /F1 9 Tf 202.5 218.8 Td (Power only) Tj ET
+50.0 192.8 148.5 19.7 re S
+BT /F1 9 Tf 54.0 199.1 Td (Ethernet \(RJ45\)) Tj ET
+198.5 192.8 346.5 19.7 re S
+BT /F1 9 Tf 202.5 199.1 Td (100 Mbit/s; recommended over Wi-Fi for homes with more than 50 devices) Tj ET
+BT /F2 13 Tf 50.0 165.6 Td (Electrical safety) Tj ET
+BT /F1 10 Tf 50.0 143.8 Td (Use only the supplied adapter or a USB-C adapter rated 5 V 2 A or more. Indoor use only, 0-40 \260C,) Tj ET
+BT /F1 10 Tf 50.0 129.8 Td (non-condensing humidity.) Tj ET
+BT /F1 8 Tf 50 30 Td (H2 Hub installation manual - page 1 of 1) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Title (H2 Hub installation manual) /Producer (askdare spike s11) >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000320 00000 n 
+0000004303 00000 n 
+0000004439 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R /Info 7 0 R >>
+startxref
+4526
+%%EOF
