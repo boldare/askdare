@@ -7,7 +7,8 @@ import './admin.css';
 
 // The askdare team's way into the site's console (ADR-0016, ADR-0034 decision 6): the site signs
 // them in with Google and passes askdare an identity token; askdare only checks who they are.
-// Read on every request, so a change to ADMIN_ALLOW counts at once.
+// Read on every request, so a change to ADMIN_ALLOW counts at once. A listed account goes straight
+// on to the console; `/admin?signout` stays here, with Sign out.
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
@@ -26,7 +27,7 @@ export default async function AdminPage({
   readonly searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const visitor = await currentVisitor();
-  const { error } = await searchParams;
+  const { error, signout } = await searchParams;
   const message = error === 'failed' || error === 'unverified' ? ERRORS[error] : undefined;
 
   switch (visitor.status) {
@@ -78,8 +79,9 @@ export default async function AdminPage({
           <p>
             Signed in as <strong>{visitor.email}</strong>.
           </p>
-          <OpenConsole token={openConsoleToken} />
-          <SignOut />
+          <OpenConsole token={openConsoleToken} auto={signout === undefined}>
+            <SignOut />
+          </OpenConsole>
         </Panel>
       );
   }
