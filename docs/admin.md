@@ -195,7 +195,7 @@ Either way, the console then holds a session token for 15 minutes, in memory, se
 | **Bots** | Each bot's resolved configuration, one bot at a time: the model, the instructions as the model gets them, tool names, knowledge, limits, guardrails, origins, widget settings and texts per language, in sections you open. Built from a fixed list of fields: secrets, keys, hooks and environment values never appear |
 | **Doctor** | The same checks as `npx @boldare/askdare doctor`, shown bot by bot as each is checked |
 | **Playground** | A chat with any bot, through the normal path with the bot's limits and budgets, its answers rendered as the chat renders them. Its turns reach your `onUsage` and are recorded as the console's, so the dashboard leaves them out. The bot can hand off and show forms as in the chat, but nothing reaches your `onHandoff` or `onLead`: a handoff shows what `onHandoff` would have got, and a form shows read-only, since forms are sent from the chat. Its conversation is deleted when you start a new one or leave, as far as the browser allows; retention removes the rest |
-| **Conversations** | With an admin store: visitors' or the playground's conversations, by date or by tokens, or only those with a 👎. Open one to read it, from its stored transcript or, without one, from the conversation store, with where a handoff or a form happened while the conversation store still has it |
+| **Conversations** | With an admin store: visitors' or the playground's conversations, by date or by tokens, or only those with a 👎. Open one to read it, from its stored transcript or, without one, from the conversation store, with where a handoff or a form happened while the conversation store still has it. An `owner` can delete it from there ([Deletion requests](#deletion-requests)) |
 | **Dashboard** | With `@boldare/askdare-admin` (next step) |
 
 The browser never gets a conversation's ID: lists carry references sealed to your session, which stop working when it ends. Every text from a conversation is shown as text, never as HTML.
@@ -211,7 +211,7 @@ Everyone who signs in has one of four roles, each including the one before ([ADR
 | `viewer` | The dashboard's daily totals: cost, turns, ratings counted, unanswered questions, leads, handoffs and the resolution rate. Nothing about one conversation or one visitor | No | No |
 | `reviewer` | Also the conversations and their reviews, the dashboard's lists, the 👎 answers with their comments and stored transcripts, and the **Bots** view | No | No |
 | `developer` | Also **Doctor** and the **Playground**, as everyone could before roles | Yes, within each bot's limits and budgets | Only its own playground conversations |
-| `owner` | Also deleting stored conversations, and any later action that erases or changes stored data | Yes | Yes |
+| `owner` | Also deleting a conversation with its records and files ([Deletion requests](#deletion-requests)), and any later action that erases or changes stored data | Yes | Yes |
 
 Give each user a role, and optionally limit them to some bots, with a map in `allow`:
 
@@ -320,11 +320,30 @@ Every record but the daily totals carries the bot, the conversation's ID in your
 
 - **Where it lives:** your Postgres or Upstash database. Name its host in your privacy notice, as for [your own conversation store](privacy.md#with-your-own-conversation-store).
 - **What is personal data:** ratings' comments and transcripts are what visitors wrote; pseudonyms and conversation IDs link records to a visitor. Daily totals hold none.
-- **Erasure:** a visitor who starts a new conversation deletes it, and its records go with it, in the same request. A sweep does the same for idle conversations. To delete one person's records on request, find their conversations by pseudonym (`visitor`) and delete each through your conversation store's tools and `store.deleteConversation(conversationId)`.
+- **Erasure:** a visitor who starts a new conversation deletes it, and its records go with it, in the same request. A sweep does the same for idle conversations. An `owner` deletes one on request from the console ([Deletion requests](#deletion-requests)).
 - **Retention:** `retentionDays`, applied by your scheduled `sweep()`.
 - **Who sees it:** transcripts and comments, whoever signs in to the console as a `reviewer` or above, for their bots ([Roles](#roles)); a `viewer` sees daily totals only. Treat `ADMIN_SECRET` and the `allow` list like access to your database.
 
 See [Privacy](privacy.md#admin-store) for the list to put in your notice.
+
+### Deletion requests
+
+When someone asks you to delete what they wrote to a bot, an `owner` deletes the conversation from the console:
+
+1. **Find it.** In **Conversations**, pick the bot and look for the day the person names. Open the reviews to find the one with what they wrote: with `admin.transcripts: true` every review has its text; without it, a review shows what the conversation store still holds. The list covers the last `retentionDays`; older records were already swept.
+2. **Delete it.** In its review, **Delete** asks first, then deletes, in this order, the same as a visitor's own delete or a sweep:
+   - its admin records: turns, ratings with their comments, and the transcript;
+   - the conversation in your conversation store, at OpenAI with the default store;
+   - the files the visitor attached in it.
+
+   It can't be undone. The daily totals keep counting it: they hold no conversation, visitor or text.
+3. **Delete what askdare doesn't keep.** Copies your own hooks made are yours to delete: what `onTranscript` stored, the requests `onHandoff` sent and the form values `onLead` got, wherever they went. OpenAI keeps its abuse monitoring logs of requests for up to 30 days, and your hosting provider keeps its own logs.
+
+Who can delete:
+- **Only an `owner`,** with `ADMIN_SECRET` or a role in `allow`. A user on a 0.7 `allow` list is a `developer`, who can't. Every other role gets `404`, as for an action that doesn't exist, and doesn't see the button.
+- **An `owner` limited to some bots** deletes only those bots' conversations. askdare checks the bot again from the conversation's transcript and the conversation store, rather than trusting the list. A conversation neither of them names any more (no transcript, and the conversation store already deleted it) answers `404` for a scoped owner: its remaining records go with the retention, or an owner on every bot deletes them.
+
+One person may have several conversations: delete each. For an anonymous visitor, only what they wrote identifies their conversations. Deleting every conversation of a signed-in visitor in one step needs a query by visitor that the admin store doesn't have yet.
 
 ## Security
 
