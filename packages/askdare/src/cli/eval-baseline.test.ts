@@ -95,6 +95,11 @@ describe('readBaseline and writeBaseline', () => {
     await writeBaseline(path(), { version: 1, cases: [] });
     await writeFile(path(), JSON.stringify({ version: 2, cases: [] }));
     await expect(readBaseline(path(), 'evals/baseline.json')).rejects.toThrow(BaselineError);
+    await writeFile(
+      path(),
+      JSON.stringify({ version: 1, cases: [{ ...entry(loaded('a'), 3, 0), runs: 0 }] }),
+    );
+    await expect(readBaseline(path(), 'evals/baseline.json')).rejects.toThrow('cases.0.runs');
     await writeFile(path(), '{');
     await expect(readBaseline(path(), 'evals/baseline.json')).rejects.toThrow(
       'evals/baseline.json is not valid JSON',

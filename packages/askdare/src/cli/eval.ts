@@ -77,7 +77,8 @@ export interface EvalDependencies {
   readonly shell?: NodeJS.ProcessEnv | undefined;
   readonly print?: ((line: string) => void) | undefined;
   readonly printError?: ((line: string) => void) | undefined;
-  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+  /** Waits between retries; ends early when `signal` aborts. */
+  readonly sleep?: ((ms: number, signal: AbortSignal | undefined) => Promise<void>) | undefined;
   /** Aborted on Ctrl-C: no new run starts, and the runs in flight are cut off. */
   readonly signal?: AbortSignal | undefined;
   /** The CLI's version, for the JSON report. */
@@ -228,7 +229,7 @@ interface ClientOptions {
   readonly base: string;
   readonly tokens: TokenService;
   readonly fetch: typeof fetch;
-  readonly sleep: (ms: number) => Promise<void>;
+  readonly sleep: (ms: number, signal: AbortSignal | undefined) => Promise<void>;
   readonly signal: AbortSignal | undefined;
   readonly answers: boolean;
 }
@@ -237,6 +238,19 @@ interface ClientOptions {
 function sentCase(testCase: EvalCase): EvalCase {
   const { notes: _notes, ...rest } = testCase;
   return rest;
+}
+
+/** Waits `ms`, or less when `signal` aborts (Ctrl-C during a retry's wait). */
+function wait(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((done) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      done();
+    };
+    const timer = setTimeout(finish, ms);
+    signal?.addEventListener('abort', finish, { once: true });
+  });
 }
 
 /** One run of one case, with the app's own retries for `rate_limited` and OpenAI's failures. */
@@ -253,10 +267,10 @@ async function runOnce(options: ClientOptions, item: LoadedCase): Promise<Attemp
   let upstream = 0;
   for (;;) {
     if (options.signal?.aborted) return { kind: 'stop', message: 'Interrupted.' };
+    // A token per request: they last 5 minutes, and a run can be longer.
+    const { token } = await options.tokens.issueEval();
     let response: Response;
     try {
-      // A token per request: they last 5 minutes, and a run can be longer.
-      const { token } = await options.tokens.issueEval();
       response = await options.fetch(url, {
         method: 'POST',
         redirect: 'manual',
@@ -312,12 +326,15 @@ async function runOnce(options: ClientOptions, item: LoadedCase): Promise<Attemp
     const serverMessage = error.success ? error.data.error.message : undefined;
     if (code === 'rate_limited' && rateLimited < RATE_LIMIT_TRIES) {
       rateLimited += 1;
-      await options.sleep(Math.min(Math.max(retryAfter ?? 1_000, 500), 30_000));
+      await options.sleep(Math.min(Math.max(retryAfter ?? 1_000, 500), 30_000), options.signal);
       continue;
     }
     if (code === 'upstream_error' && upstream < UPSTREAM_RETRIES) {
       upstream += 1;
-      await options.sleep(Math.min(Math.max(retryAfter ?? 0, 5_000 * upstream), 60_000));
+      await options.sleep(
+        Math.min(Math.max(retryAfter ?? 0, 5_000 * upstream), 60_000),
+        options.signal,
+      );
       continue;
     }
     return failure(response.status, code, serverMessage, item, options.base);
@@ -383,6 +400,8 @@ interface Progress {
   readonly runs: EvalRun[];
   error: string | undefined;
   pending: number;
+  /** Passed to `done` already. */
+  reported: boolean;
 }
 
 interface PoolOptions {
@@ -412,7 +431,10 @@ export async function runPool(
   options: PoolOptions,
 ): Promise<PoolResult> {
   const progress = new Map<LoadedCase, Progress>(
-    cases.map((item) => [item, { runs: [], error: undefined, pending: options.runs }]),
+    cases.map((item) => [
+      item,
+      { runs: [], error: undefined, pending: options.runs, reported: false },
+    ]),
   );
   const queue: { item: LoadedCase; retry: number }[] = [];
   for (let run = 0; run < options.runs; run++) {
@@ -422,11 +444,25 @@ export async function runPool(
   let spent = 0;
   let stopped: string | undefined;
 
+  const report = (item: LoadedCase, state: Progress) => {
+    if (state.reported || (state.runs.length === 0 && state.error === undefined)) return;
+    state.reported = true;
+    options.done(item, state);
+  };
+
   const start = (job: { item: LoadedCase; retry: number }) => {
     const state = progress.get(job.item);
     if (!state) return;
     const task = (async () => {
-      const attempt = await options.run(job.item);
+      let attempt: Attempt;
+      try {
+        attempt = await options.run(job.item);
+      } catch (error) {
+        attempt = {
+          kind: 'error',
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
       if (attempt.kind === 'result') {
         state.runs.push(attempt.run);
         spent += tokensOf(attempt.run);
@@ -445,11 +481,10 @@ export async function runPool(
         stopped ??= attempt.message;
       }
       state.pending -= 1;
-      if (state.pending === 0 && (state.runs.length > 0 || state.error !== undefined)) {
-        options.done(job.item, state);
-      }
+      if (state.pending === 0) report(job.item, state);
     })();
     active.add(task);
+    // The task handles its own failures: this chain never rejects.
     void task.finally(() => active.delete(task));
   };
 
@@ -465,6 +500,8 @@ export async function runPool(
     if (active.size === 0) break;
     await Promise.race(active);
   }
+  // Cases a stop cut off before their re-runs: what they have is still reported.
+  for (const [item, state] of progress) report(item, state);
   return { progress, spent, stopped };
 }
 
@@ -573,7 +610,7 @@ export async function evalCommand(
           base: options.base,
           tokens,
           fetch: dependencies.fetch ?? fetch,
-          sleep: dependencies.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms))),
+          sleep: dependencies.sleep ?? wait,
           signal: dependencies.signal,
           answers: options.answers,
         },

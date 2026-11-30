@@ -79,6 +79,14 @@ const simple = (id: string, extra: object = {}) => ({
 });
 
 async function evaluate(fetcher: typeof fetch, ...args: string[]): Promise<number> {
+  return evaluateWith({}, fetcher, ...args);
+}
+
+async function evaluateWith(
+  extra: Parameters<typeof evalCommand>[1],
+  fetcher: typeof fetch,
+  ...args: string[]
+): Promise<number> {
   return evalCommand(args, {
     root,
     fetch: fetcher,
@@ -87,6 +95,7 @@ async function evaluate(fetcher: typeof fetch, ...args: string[]): Promise<numbe
     printError: (line) => err.push(line),
     sleep: async () => {},
     version: '0.8.0-test',
+    ...extra,
   });
 }
 
@@ -340,6 +349,31 @@ describe('askdare eval exits 2 when it cannot run or finish', () => {
     expect(await evaluate(app({ slow: [{ status: 504, code: 'timeout' }] }))).toBe(2);
     expect(output()).toContain('! support slow  no run finished');
     expect(output()).toContain('1 case could not finish a run.');
+  });
+
+  it('still shows a case whose re-runs the stop cut off', async () => {
+    await cases([simple('broken'), simple('heavy')]);
+    const fetcher = app({
+      broken: [{ passed: false }],
+      heavy: [{ passed: true, tokens: 50_000 }],
+    });
+    expect(await evaluate(fetcher, '--concurrency', '2', '--max-tokens', '20000')).toBe(2);
+    expect(output()).toContain('✘ support broken  0/1');
+    expect(output()).toContain('facts: Missing: €8');
+  });
+
+  it('stops waiting between retries on Ctrl-C', async () => {
+    await cases([simple('a')]);
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 50);
+    const code = await evaluateWith(
+      { signal: controller.signal, sleep: undefined },
+      app({ a: [{ status: 502, code: 'upstream_error' }] }),
+    );
+    expect(code).toBe(2);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(output()).toContain('Stopped: Interrupted.');
   });
 
   it('never writes the baseline after an incomplete run', async () => {

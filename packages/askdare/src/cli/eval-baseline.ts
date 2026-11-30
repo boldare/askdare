@@ -49,7 +49,8 @@ const baselineCaseSchema: z.ZodType<BaselineCase> = z
     bot: z.string().min(1).max(64),
     id: z.string().min(1).max(128),
     hash: z.string().regex(/^[0-9a-f]{16}$/),
-    runs: count,
+    // A baseline entry measured something: a case that never ran isn't written.
+    runs: z.number().int().min(1),
     passes: count,
     failing: z.array(z.string().max(64)).max(32),
     model: z.string().max(200),

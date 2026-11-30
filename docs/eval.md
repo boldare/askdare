@@ -156,7 +156,7 @@ Models answer differently each time, so one failed run doesn't prove a regressio
 npx @boldare/askdare eval --update-baseline
 ```
 
-runs every case 3 times (`--runs`) and writes the baseline, but only when every run finished: an incomplete run never overwrites it. Commit it with the change that made it. Record it again when you accept a change in the answers, such as new documents or a new model. Entries of cases left out by `--bot`, `--case` or `--tag` stay as they were; entries of cases you deleted go.
+runs every case 3 times (`--runs`) and writes the baseline, but only when every run finished: an incomplete run never overwrites it. It exits by the same rules as any run, so the first baseline of a set with a case that fails every run exits `1`, though it is written. Commit it with the change that made it. Record it again when you accept a change in the answers, such as new documents or a new model. Entries of cases left out by `--bot`, `--case` or `--tag` stay as they were; entries of cases you deleted go.
 
 What it holds, per bot and case: how many runs ran and passed, the checks that failed, the case's hash, the model that answered, the grader prompt's version and the tokens per run. Never an answer. It is a JSON file with `"version": 1`.
 
@@ -232,8 +232,8 @@ jobs:
       KB_VECTOR_STORE_ID: ${{ vars.EVAL_VECTOR_STORE_ID }}
       # Your stores' URLs too, such as DATABASE_URL, if the app uses them.
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -244,9 +244,10 @@ jobs:
       - name: Start the app
         run: |
           npm run start -- --port 3000 &
-          npx wait-on http://localhost:3000/api/chat/widget.js --timeout 60000
+          for i in $(seq 60); do curl -sf -o /dev/null http://localhost:3000/api/chat/widget.js && exit 0; sleep 1; done
+          exit 1
       - run: npx @boldare/askdare eval --reporter pretty --reporter junit=reports/eval.xml --reporter json=reports/eval.json
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: eval-report
@@ -256,7 +257,7 @@ jobs:
 - **Secrets:** `CHAT_SECRET` is the started app's own; the CLI reads it from the environment, since the job has no `.env.local`. Never print it.
 - **A dedicated OpenAI project** for CI, with a hard spend limit, so a loop or a large baseline can't run up your production bill. Its own vector store, synced in the job, keeps CI off your production documents.
 - **Not production.** Eval turns count toward each bot's `dailyTokens` (2,000,000 by default) and appear in `onUsage` with `source: 'eval'`. Run against the job's own app or a preview deployment.
-- **Pin `wait-on`** in your dev dependencies instead of fetching it with `npx` each time, if your project rules ask for it; any wait for the port works.
+- **Pin the actions** to commit SHAs if your organization asks for it, and keep `@boldare/askdare` in your dev dependencies so `npx` runs the installed version, the same as the app's.
 - **Record the baseline** on your machine or in a manual job (`workflow_dispatch`) with `--update-baseline`, and commit it. A job that rewrites it on every push hides the regressions it should catch.
 
 ## What an eval turn does
