@@ -89,6 +89,56 @@ describe('fromOpenAIError', () => {
     expect(asAskdare(none).retryAfterMs).toBeUndefined();
   });
 
+  it('tells a Flex request without capacity to wait, and never a request without Flex', () => {
+    // flex-processing guide: "429 Resource Unavailable", with no code given; not billed.
+    const unavailable = apiError(
+      429,
+      { message: 'Resource unavailable for org-secret.', type: 'rate_limit_error' },
+      { 'retry-after': '20' },
+    );
+    const flex = asAskdare(fromOpenAIError(unavailable, false, 'flex'));
+    expect(flex).toMatchObject({
+      code: 'upstream_error',
+      params: { reason: 'flex_unavailable' },
+      retryAfterMs: 20_000,
+    });
+    expect(flex.message).not.toContain('org-secret');
+    // The same answer to a request at the default tier is a plain upstream_error.
+    expect(asAskdare(fromOpenAIError(unavailable, false)).params).toBeUndefined();
+  });
+
+  it('stops on billing errors of a Flex request as on any other', () => {
+    for (const code of [
+      'credit_balance_exhausted',
+      'insufficient_quota',
+      'project_spend_limit_exceeded',
+      'organization_spend_limit_exceeded',
+      'organization_usage_limit_exceeded',
+    ]) {
+      const error = asAskdare(fromOpenAIError(apiError(429, { code }), false, 'flex'));
+      expect(error.code).toBe('upstream_error');
+      expect(error.params).toBeUndefined();
+    }
+    const quota = apiError(429, { type: 'insufficient_quota', code: null });
+    expect(asAskdare(fromOpenAIError(quota, false, 'flex')).params).toBeUndefined();
+  });
+
+  it('makes a Flex tier the project or model rejects a configuration error', () => {
+    // error-codes guide: "400 - Invalid service_tier argument", param service_tier.
+    const rejected = apiError(400, {
+      message: 'Invalid service_tier argument: The requested service tier is not allowed.',
+      type: 'invalid_request_error',
+      param: 'service_tier',
+      code: null,
+    });
+    const error = asAskdare(fromOpenAIError(rejected, false, 'flex'));
+    expect(error.code).toBe('bot_unavailable');
+    expect(causeOf(error)).toMatchObject({
+      code: 'model_setting_rejected',
+      setting: 'eval.serviceTier',
+    });
+  });
+
   it('keeps status, code and request ID in the cause, never the SDK error itself', () => {
     const error = apiError(
       500,

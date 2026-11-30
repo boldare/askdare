@@ -19,6 +19,13 @@ export const EVAL_PROTOCOL: 1 = 1;
  */
 export const EVAL_GRADER_VERSION: 1 = 1;
 
+/**
+ * `params.reason` of the `upstream_error` an eval call at `eval.serviceTier: 'flex'` gets when
+ * OpenAI's Flex tier has no capacity: the CLI waits and tries the case again, then reports it as
+ * not run, instead of stopping the run (ADR-0036, "As built in 0.8: service tier for eval only").
+ */
+export const FLEX_UNAVAILABLE = 'flex_unavailable';
+
 /** One run of one case. */
 export interface EvalRequest {
   readonly protocol: 1;

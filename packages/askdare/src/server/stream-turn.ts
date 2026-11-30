@@ -48,6 +48,11 @@ export interface StreamTurnOptions {
   /** Who runs the turn, for `ChatUsageReport.source` and `ToolContext.source`. Default `chat`. */
   readonly source?: TurnSource | undefined;
   /**
+   * `eval.serviceTier`, for the eval path's turns and their compaction (ADR-0036 as built). Ignored
+   * unless `source` is `eval`: a visitor's turn never runs at Flex.
+   */
+  readonly serviceTier?: 'flex' | undefined;
+  /**
    * The eval path only (ADR-0035): receives every protocol event the turn sends, after output
    * checks, as the visitor would have seen them.
    */
@@ -222,6 +227,8 @@ export function hookError(error: unknown): string {
  */
 export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Array> {
   const { bot, gateway, conversations } = options;
+  // Flex only on the eval path (ADR-0036 as built): a visitor's or the playground's turn never.
+  const serviceTier = options.source === 'eval' ? options.serviceTier : undefined;
   const generateId = options.generateId ?? defaultId;
   const reportError = options.onError ?? logError;
   let closed = false;
@@ -434,6 +441,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           signal: deadline,
           emit: emitTurn,
           source: options.source ?? 'chat',
+          ...(serviceTier ? { serviceTier } : {}),
           ...(options.observe ? { observe: options.observe } : {}),
           reserveCall: options.reserveCall,
           remoteCall,
@@ -579,6 +587,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             context: options.context,
             promptVersion: options.version,
             safetyIdentifier,
+            ...(serviceTier ? { serviceTier } : {}),
             version: at,
             signal: AbortSignal.timeout(COMPACTION_DEADLINE_MS),
           });

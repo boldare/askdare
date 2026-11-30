@@ -10,6 +10,7 @@ import {
   type EvalVersionsRequest,
   evalResultSchema,
   evalVersionsResultSchema,
+  FLEX_UNAVAILABLE,
 } from '../protocol/eval';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { isLocal } from './doctor';
@@ -222,17 +223,22 @@ function parseOptions(args: readonly string[], root: string): EvalOptions | 'hel
   };
 }
 
-/** What one request came to: a result, an error of this case, or one that stops the run. */
-type Attempt =
+/**
+ * What one request came to: a result, an error of this case, or one that stops the run. `spent`
+ * is what failed tries before it already used (`params.spentTokens`), for the budget.
+ */
+type Attempt = (
   | { readonly kind: 'result'; readonly run: EvalRun }
   | { readonly kind: 'error'; readonly message: string }
-  | { readonly kind: 'stop'; readonly message: string };
+  | { readonly kind: 'stop'; readonly message: string }
+) & { readonly spent?: number };
 
 const errorBodySchema = z.object({
   error: z.object({
     code: z.string(),
     message: z.string().optional(),
     retryAfterMs: z.number().optional(),
+    params: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
   }),
 });
 
@@ -242,6 +248,14 @@ const REQUEST_TIMEOUT_MS = 15 * 60_000;
 const RATE_LIMIT_TRIES = 10;
 /** `upstream_error` (OpenAI failing): this many re-tries before the run stops. */
 const UPSTREAM_RETRIES = 2;
+/**
+ * OpenAI's Flex tier had no capacity (`eval.serviceTier: 'flex'`): this many re-tries, waiting
+ * 15, 30, 60 and 120 seconds (or longer when OpenAI says so), before the case is reported as not
+ * run. Never resent at Standard prices; the other cases go on.
+ */
+const FLEX_RETRIES = 4;
+const FLEX_FIRST_WAIT_MS = 15_000;
+const FLEX_MAX_WAIT_MS = 120_000;
 
 interface ClientOptions {
   readonly base: string;
@@ -290,11 +304,13 @@ async function runOnce(options: ClientOptions, item: VersionedCase): Promise<Att
     `the case "${item.case.id}" (${item.file}${options.versions ? `, version ${item.version}` : ''})`,
   );
   if (answer.kind !== 'ok') return answer;
+  // What failed tries before this answer spent, for the budget.
+  const spent = answer.spent === undefined ? {} : { spent: answer.spent };
   const result = evalResultSchema.safeParse(answer.json);
   if (!result.success || result.data.id !== item.case.id || result.data.version !== item.version) {
-    return { kind: 'stop', message: unlike(options.base) };
+    return { kind: 'stop', message: unlike(options.base), ...spent };
   }
-  return { kind: 'result', run: result.data };
+  return { kind: 'result', run: result.data, ...spent };
 }
 
 const unlike = (base: string): string =>
@@ -330,10 +346,18 @@ async function postEval(
   options: ClientOptions,
   body: EvalRequest | EvalVersionsRequest,
   subject: string,
-): Promise<{ readonly kind: 'ok'; readonly json: unknown } | Exclude<Attempt, { kind: 'result' }>> {
+): Promise<
+  | { readonly kind: 'ok'; readonly json: unknown; readonly spent?: number }
+  | Exclude<Attempt, { kind: 'result' }>
+> {
   const url = `${options.base}/eval`;
   let rateLimited = 0;
   let upstream = 0;
+  let flex = 0;
+  /** Tokens failed tries used: a turn or the grader can fail after earlier calls were billed. */
+  let spent = 0;
+  const withSpent = <T extends object>(answer: T): T & { readonly spent?: number } =>
+    spent > 0 ? { ...answer, spent } : answer;
   for (;;) {
     if (options.signal?.aborted) return { kind: 'stop', message: 'Interrupted.' };
     // A token per request: they last 5 minutes, and a run can be longer.
@@ -370,11 +394,27 @@ async function postEval(
       };
     }
     const json: unknown = await response.json().catch(() => undefined);
-    if (response.ok) return { kind: 'ok', json };
+    if (response.ok) return withSpent({ kind: 'ok', json });
     const error = errorBodySchema.safeParse(json);
     const code = error.success ? error.data.error.code : undefined;
     const retryAfter = error.success ? error.data.error.retryAfterMs : undefined;
     const serverMessage = error.success ? error.data.error.message : undefined;
+    const failedSpent = error.data?.error.params?.['spentTokens'];
+    if (typeof failedSpent === 'number' && failedSpent > 0) spent += failedSpent;
+    if (code === 'upstream_error' && error.data?.error.params?.['reason'] === FLEX_UNAVAILABLE) {
+      if (flex < FLEX_RETRIES) {
+        await options.sleep(
+          Math.min(Math.max(retryAfter ?? 0, FLEX_FIRST_WAIT_MS * 2 ** flex), FLEX_MAX_WAIT_MS),
+          options.signal,
+        );
+        flex += 1;
+        continue;
+      }
+      return withSpent({
+        kind: 'error',
+        message: `Not run: OpenAI's Flex tier had no capacity after ${FLEX_RETRIES + 1} tries (eval.serviceTier), or the OpenAI project's rate limit was reached. Run again later with a lower --concurrency, or remove eval.serviceTier to pay Standard prices.`,
+      });
+    }
     if (code === 'rate_limited' && rateLimited < RATE_LIMIT_TRIES) {
       rateLimited += 1;
       await options.sleep(Math.min(Math.max(retryAfter ?? 1_000, 500), 30_000), options.signal);
@@ -388,7 +428,7 @@ async function postEval(
       );
       continue;
     }
-    return failure(response.status, code, serverMessage, subject, options.base);
+    return withSpent(failure(response.status, code, serverMessage, subject, options.base));
   }
 }
 
@@ -510,6 +550,7 @@ export async function runPool(
           message: error instanceof Error ? error.message : String(error),
         };
       }
+      spent += attempt.spent ?? 0;
       if (attempt.kind === 'result') {
         state.runs.push(attempt.run);
         spent += runTokens(attempt.run);

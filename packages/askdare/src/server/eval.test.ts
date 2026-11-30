@@ -365,6 +365,16 @@ describe('POST /eval: access', () => {
     expect(turns).toEqual([]);
   });
 
+  it('refuses a service tier other than flex, naming the setting', async () => {
+    for (const serviceTier of ['default', 'priority', 'Flex']) {
+      errors = [];
+      const response = await runCase(makeHandler([define()], { eval: { serviceTier } as never }));
+      expect(response.status).toBe(500);
+      expect(String(errors[0]?.cause)).toContain('eval.serviceTier');
+    }
+    expect(turns).toEqual([]);
+  });
+
   it('refuses a case with graded checks before any turn when no grader is set', async () => {
     const response = await runCase(
       makeHandler([define()]),
@@ -839,6 +849,100 @@ describe('POST /eval: a run', () => {
     );
     expect(created).toHaveLength(1);
     expect(deleted).toEqual(created);
+  });
+
+  it('runs eval turns and the grader at Flex with eval.serviceTier, and visitors’ turns never', async () => {
+    const handler = makeHandler([define()], { eval: { ...GRADER, serviceTier: 'flex' } });
+    await result(
+      await runCase(
+        handler,
+        testCase({ turns: ['Hi', 'How much?'], expect: { reference: '€8 per user.' } }),
+      ),
+    );
+    expect(turns.map((turn) => [turn.source, turn.serviceTier])).toEqual([
+      ['eval', 'flex'],
+      ['eval', 'flex'],
+    ]);
+    expect(grades.map((call) => call.serviceTier)).toEqual(['flex']);
+
+    // A visitor's turn of the same app goes at the project's default tier.
+    const session = (await (
+      await handler(
+        post('/session', { botId: 'support' }, { origin: APP, host: 'app.example.com' }),
+      )
+    ).json()) as { accessToken: string };
+    await (
+      await handler(
+        post(
+          '/messages',
+          { botId: 'support', text: 'Hi' },
+          { origin: APP, host: 'app.example.com', authorization: `Bearer ${session.accessToken}` },
+        ),
+      )
+    ).text();
+    await vi.waitFor(() => expect(turns).toHaveLength(3));
+    expect(turns[2]?.source).toBe('chat');
+    expect(turns[2]).not.toHaveProperty('serviceTier');
+  });
+
+  it('sends no service tier without eval.serviceTier', async () => {
+    await result(
+      await runCase(
+        makeHandler([define()], { eval: GRADER }),
+        testCase({ expect: { reference: '€8 per user.' } }),
+      ),
+    );
+    expect(turns[0]).not.toHaveProperty('serviceTier');
+    expect(grades[0]).not.toHaveProperty('serviceTier');
+  });
+
+  it('answers a turn Flex had no capacity for with its reason, for the CLI to wait', async () => {
+    script = () => {
+      throw new AskdareError('upstream_error', {
+        message: "OpenAI's Flex tier has no capacity right now.",
+        params: { reason: 'flex_unavailable' },
+        retryAfterMs: 20_000,
+      });
+    };
+    const response = await runCase(makeHandler([define()], { eval: { serviceTier: 'flex' } }));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: 'upstream_error',
+        message: "OpenAI's Flex tier has no capacity right now.",
+        retryAfterMs: 20_000,
+        params: { reason: 'flex_unavailable' },
+      },
+    });
+    expect(deleted).toEqual(created);
+  });
+
+  it('answers with the tokens a run spent before a later turn failed', async () => {
+    script = (request) => {
+      if (turns.length === 2) throw new AskdareError('upstream_error');
+      say(request, 'Hello.');
+    };
+    const response = await runCase(makeHandler([define()]), testCase({ turns: ['Hi', 'And?'] }));
+    expect(response.status).toBe(502);
+    // The first turn's 120 tokens, and the failed one's step reported before it threw: none here.
+    expect(await response.json()).toMatchObject({
+      error: { code: 'upstream_error', params: { spentTokens: 120 } },
+    });
+  });
+
+  it('answers a grader call Flex had no capacity for with its reason', async () => {
+    grader = () => {
+      throw new AskdareError('upstream_error', { params: { reason: 'flex_unavailable' } });
+    };
+    const response = await runCase(
+      makeHandler([define()], { eval: { ...GRADER, serviceTier: 'flex' } }),
+      testCase({ expect: { reference: '€8 per user.' } }),
+    );
+    expect(response.status).toBe(502);
+    // The turn's tokens were spent before the grader failed: the CLI counts them.
+    expect(await response.json()).toMatchObject({
+      error: { code: 'upstream_error', params: { reason: 'flex_unavailable', spentTokens: 120 } },
+    });
   });
 
   it('counts eval turns toward the bot’s daily budget', async () => {

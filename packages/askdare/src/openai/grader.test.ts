@@ -201,6 +201,24 @@ describe('grade', () => {
     expect(error).toBeInstanceOf(TurnAbortedError);
   });
 
+  it('sends service_tier flex only when eval.serviceTier asks for it', async () => {
+    answer(fixtures.pass);
+    await grade({ serviceTier: 'flex' });
+    expect(bodies[0]?.['service_tier']).toBe('flex');
+    answer(fixtures.pass);
+    await grade();
+    expect(bodies[1]).not.toHaveProperty('service_tier');
+  });
+
+  it('reports a Flex call without capacity as flex_unavailable, never retried at Standard', async () => {
+    answer({ error: { message: 'Resource unavailable.', type: 'rate_limit_error' } }, 429);
+    const error = await grade({ serviceTier: 'flex' }).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: 'upstream_error', params: { reason: 'flex_unavailable' } });
+    // The SDK's own retries (GRADER_MAX_RETRIES), every one at Flex: never resent without it.
+    expect(bodies.length).toBeGreaterThan(1);
+    expect(bodies.every((body) => body['service_tier'] === 'flex')).toBe(true);
+  });
+
   it('maps a credit error to a client-safe upstream_error without OpenAI’s message', async () => {
     answer(
       {

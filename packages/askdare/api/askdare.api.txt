@@ -1563,6 +1563,15 @@ interface EvalOptions {
    * library reads no files. Validated on the first eval request, as secrets are.
    */
   readonly cases?: readonly unknown[] | undefined;
+  /**
+   * `'flex'` runs eval turns and the grader on OpenAI's Flex tier: half the Standard price per
+   * token, slower, and turned away when Flex has no capacity. Then the CLI waits and tries again,
+   * and reports the case as not run (exit code 2): it never resends at Standard prices. Only eval
+   * runs use it (the CLI's and the console's Tests view), never a visitor's turn. Flex is in a
+   * wind-down beta at OpenAI and only some models take it. Default: the project's own tier. See
+   * docs/eval.md.
+   */
+  readonly serviceTier?: "flex" | undefined;
 }
 interface ChatSweepOptions {
   /** Conversations with no message for this many days are deleted. Default 30; 0 for all. */
