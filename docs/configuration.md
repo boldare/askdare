@@ -128,7 +128,7 @@ defineBot({
 - **Raise `limits.maxOutputTokens` with the effort.** Reasoning tokens are output tokens, so at a high effort the model can spend the whole limit thinking and answer nothing. `doctor` warns when the effort is `high` or above and `maxOutputTokens` is under 4,096.
 - **Costs:** the effort changes the output tokens of each turn more than any other setting ([Costs](costs.md#choosing-a-model)).
 
-`temperature`, `top_p`, `reasoning.summary`, `reasoning.mode` and `service_tier` are not settings: current reasoning models reject sampling parameters, and the others are left out on purpose ([ADR-0036](adr/0036-model-settings.md), decision 1).
+`temperature`, `top_p`, `reasoning.summary`, `reasoning.mode` and `service_tier` are not settings: current reasoning models reject sampling parameters, and the others are left out on purpose ([ADR-0036](adr/0036-model-settings.md), decision 1). Eval runs alone can use OpenAI's Flex tier, with `createChatHandler({ eval: { serviceTier: 'flex' } })` ([Testing answers](eval.md#paying-less-flex)).
 
 ### Instructions
 

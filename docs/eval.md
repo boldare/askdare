@@ -2,7 +2,7 @@
 
 You change a bot's instructions, its documents, its model or its retrieval, and you want to know what got better or worse before visitors do. askdare's eval runs **test cases** you keep in your repository against your running app, through the same turn path as the chat, and checks the answers for facts, citations, forbidden strings, handoffs, forms and tools ([ADR-0035](adr/0035-eval.md)).
 
-You write cases, turn on the endpoint, record a baseline, and run `npx @boldare/askdare eval` after every change, on your machine or in CI. It exits `1` when a case that always passed now always fails, so a pull request that breaks an answer fails its check.
+You write cases, turn on the endpoint, record a baseline, and run `npx @boldare/askdare eval` when a change can move the answers: new instructions, documents, a model or the bot's settings. It exits `1` when a case that always passed now always fails, so a pull request that breaks an answer fails its check. Every run spends real tokens, so run it rarely and where it matters: a small subset on the pull requests that touch the bot, the full set by hand and before a release ([In CI](#in-ci)), on OpenAI's cheaper Flex tier if your models take it ([Flex](#paying-less-flex)).
 
 ## Turn it on
 
@@ -20,12 +20,13 @@ This adds `POST /api/chat/eval`, the endpoint `askdare eval` calls. Without `eva
 
 Only a caller that knows your app's `CHAT_SECRET` can use it: the CLI mints a short-lived eval token from the secret, as `askdare doctor` does. The visitors' and the console's tokens never reach `/eval`, and an eval token reaches nothing else. Run evals against a local, preview or staging deployment rather than production: eval turns spend real tokens from the bot's daily budget.
 
-`eval` also takes two settings:
+`eval` also takes three settings:
 
 | Option | What it is |
 |---|---|
 | `grader` | `{ model }`: the model that grades `reference`, `declines`, `rubric` and `answerLanguage`, as `defineBot`'s `model` takes it (an ID, or `{ id, reasoning, verbosity }`). askdare names no model and has no default. Without it, cases with only deterministic checks still run. See [The grader](#the-grader). |
 | `cases` | Case files the console's **Tests** view runs, imported by your route (`import support from '@/evals/support.eval.json'`). Next bundles them at build time, so askdare reads no files. The CLI reads `evals/` itself and never asks the server for them. |
+| `serviceTier` | `'flex'` runs eval turns and the grader on OpenAI's Flex tier, at half the price and slower. Left out, they run at your OpenAI project's default tier, as visitors' turns always do. See [Paying less: Flex](#paying-less-flex). |
 
 Both are checked on the first request that needs them: a wrong value fails every eval request, and the Tests view, with the setting named, as a missing secret does.
 
@@ -129,7 +130,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 **Choosing a model.** A mid-size model at `reasoning: { effort: 'low' }` is a good start. In spike s11 such a grader agreed with the deterministic fact check on 98.2% of 793 answers (kappa 0.84) and with a second grader model at kappa 0.84, and most of its disagreements with the fact check were real errors the facts couldn't see, like an outdated price next to the current one. OpenAI's evaluation guide suggests starting from a strong model and checking it against answers you grade yourself before going cheaper. A high effort can spend the grader's 4,000 output tokens on reasoning before it answers: the checks then come back as not graded, "cut off".
 
-**Cost.** One grader call per run of a case covers all its graded criteria. In s11 it cost about $0.0007 per answer on OpenAI's Flex tier, half the Standard price: under a fifth of a run's cost. askdare 0.8 sends no `service_tier` ([ADR-0036](adr/0036-model-settings.md), settled 6), so grading is billed at your project's default tier, about $0.0014 per answer at Standard prices for the same model. The grader's tokens:
+**Cost.** One grader call per run of a case covers all its graded criteria. In s11 it cost about $0.0007 per answer on OpenAI's Flex tier, half the Standard price: under a fifth of a run's cost. Without `eval.serviceTier`, grading is billed at your project's default tier, about $0.0014 per answer at Standard prices for the same model; with `serviceTier: 'flex'` it goes at Flex, as the eval turns do ([Paying less: Flex](#paying-less-flex)). The grader's tokens:
 
 - count toward the bot's `dailyTokens` and the global budget, like the eval turns;
 - reach `onUsage` as their own report, with `source: 'eval'`, the grader's model, `steps: 1` and no conversation;
@@ -270,39 +271,98 @@ The exit code:
 | --- | --- |
 | `0` | No regression and no forbidden string. |
 | `1` | A regression; a `notSay` check that failed; without a baseline (or with `--fail-on fail`), a case that fails every run. |
-| `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, no `CHAT_SECRET`, the app unreachable, without `eval` or with another `CHAT_SECRET`, an unknown bot or `--version`, a case the app refused (too many turns, a graded case without a grader), the budget refused or spent, the bot's daily budget used up, or OpenAI failing. The results so far are reported, and the baseline isn't written. |
+| `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, no `CHAT_SECRET`, the app unreachable, without `eval` or with another `CHAT_SECRET`, an unknown bot or `--version`, a case the app refused (too many turns, a graded case without a grader), the budget refused or spent, the bot's daily budget used up, OpenAI failing, or a case [Flex](#paying-less-flex) had no capacity for (reported as not run while the others go on). The results so far are reported, and the baseline isn't written. |
 
 ## The budget
 
-Every run has a budget in tokens, `--max-tokens`, 1,000,000 by default. Before it starts, once the app has listed its bots' versions (so the app must be running), the CLI estimates the run: each case's tokens per run from the baseline, or 4,000 tokens per turn without one (plus 2,000 for a graded case's grader call), times the runs, plus the re-runs of cases that failed in the baseline. Above the budget, it refuses to start and prints the estimate (exit `2`). During the run it starts no new run once the budget is spent, and ends with what finished (exit `2`).
+Every run has a budget in tokens, `--max-tokens`, 1,000,000 by default. Before it starts, once the app has listed its bots' versions (so the app must be running), the CLI estimates the run: each case's tokens per run from the baseline, or 4,000 tokens per turn without one (plus 2,000 for a graded case's grader call), times the runs, plus the re-runs of cases that failed in the baseline. Above the budget, it refuses to start and prints the estimate (exit `2`). During the run it starts no new run once the budget is spent, and ends with what finished (exit `2`). A run that fails after some of its calls were billed, such as a later turn of a multi-turn case, counts what it spent too.
 
 askdare holds no prices, so the report lists input and output tokens per model for you to price. Spike s11's set of 132 cases on the `search_knowledge` path took about 3,100 input tokens per conversation: a run with its re-runs about half a million tokens, a 3-run baseline about 1.4 million, which needs `--max-tokens` raised.
 
 When OpenAI keeps failing, for example because the project is out of credit or hit its spend limit, the CLI tries a case twice more, then starts nothing new and reports what finished (exit `2`). Your bot's own `dailyTokens` budget counts eval turns too; when it is used up, the app answers `budget_exceeded`, and the run stops the same way.
 
+## Paying less: Flex
+
+OpenAI's [Flex processing](https://developers.openai.com/api/docs/guides/flex-processing) bills tokens at half the Standard price, in exchange for slower answers and an occasional refusal when Flex has no capacity. An eval run waits for nobody, so it can use it:
+
+```ts
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  eval: {
+    grader: { model: process.env.ASKDARE_GRADER_MODEL! },
+    serviceTier: 'flex',
+  },
+});
+```
+
+- **Only eval runs** go at Flex: the CLI's, and the console's **Tests** view. A visitor's turn, and the console's playground, never do, whatever the setting. A compaction after an eval turn goes at the turn's tier, so the prompt cache holds.
+- **Without capacity,** OpenAI answers `429 Resource Unavailable` and bills nothing. The app tries again on its own (the OpenAI SDK's two retries), then the CLI waits 15, 30, 60 and 120 seconds between tries of that case. If Flex still has no room, the case is reported as **not run**, the other cases go on, and the run exits `2`. It is never sent again at Standard prices: a run that costs twice what you planned is worse than one you repeat later.
+- **Which models:** only those listed under Flex on [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing). Flex is in a wind-down beta there: OpenAI adds it to no new model (not GPT-6.2 Astra or Sol) and will announce a retirement date. A model or project without Flex fails the run with `bot_unavailable` (exit `2`), and the app's log names `eval.serviceTier`; remove the setting, or run the eval with a model that has Flex. Check both the bots' models and the grader's.
+- **Slower:** a Flex turn can take longer than a Standard one, and a turn past the bot's `limits.turnTimeoutMs` or the route's `maxDuration` fails that case (`timeout`, exit `2`). Lower `--concurrency` if many cases time out.
+- **Your reports stay right:** eval turns aren't in the admin store, so the dashboard's cost estimates, which assume the Standard price, never see them. `onUsage` reports eval turns with `source: 'eval'`; price them at Flex rates if you track costs there.
+
 ## In CI
 
-The eval needs the running app, with its secrets and stores: build and start it in the job, or point `--url` at a preview deployment with that deployment's `CHAT_SECRET`. A GitHub Actions job:
+Each run spends real tokens, so the recommended setup runs the eval rarely, where a regression can come from, and never on every push:
+
+| When | What runs | How |
+| --- | --- | --- |
+| A pull request that changes the bot: its instructions or prompts, its knowledge documents, its configuration, or `evals/` | A small subset, the cases tagged `smoke`, once (only a failing case runs again, up to twice) | Automatically, filtered by path |
+| By hand, and before a release | The full set | `workflow_dispatch`, or `workflow_call` from your release workflow |
+| When you accept a change in the answers | The baseline, 3 runs of every case | By hand only, then committed |
+| Any other push or pull request | Nothing | |
+
+Tag 10 to 20 cases `smoke`, one or two of each kind you care about most (a key price, a citation, an injection, a handoff): they catch a broken prompt or index for a fraction of a full run. The full set runs before the change ships.
+
+The eval needs the running app, with its secrets and stores: build and start it in the job, or point `--url` at a preview deployment with that deployment's `CHAT_SECRET`. A GitHub Actions workflow:
 
 ```yaml
 # .github/workflows/eval.yml
 name: eval
 on:
-  push:
-    branches: [main]
+  # Only pull requests that touch the bot. Adjust the paths to your app's layout.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "askdare.config.ts" # the bots: instructions, model and settings
+      - "prompts/**" # instructions kept in their own files
+      - "knowledge/**" # the documents
+      - "app/api/chat/**" # createChatHandler's options
+      - "evals/**" # the cases and the baseline
+  # The full set by hand, or the baseline.
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: "Record the baseline (3 runs of every case) instead of comparing with it"
+        type: boolean
+        default: false
+  # Before a release: call it from the release workflow, as a job the release needs.
+  workflow_call:
+
+# A new push to the pull request cancels the run it makes obsolete; a run started by hand is
+# never cancelled, so a baseline it is recording isn't lost.
+concurrency:
+  group: eval-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   eval:
-    # Pull requests from forks get no secrets: run on pushes and on branches of this repository.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # Not on drafts. Pull requests from forks get no secrets.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # A dedicated OpenAI project with a hard spend limit, not your production key.
       OPENAI_API_KEY: ${{ secrets.EVAL_OPENAI_API_KEY }}
       CHAT_SECRET: ${{ secrets.EVAL_CHAT_SECRET }}
       ASKDARE_MODEL: ${{ vars.ASKDARE_MODEL }}
+      ASKDARE_GRADER_MODEL: ${{ vars.ASKDARE_GRADER_MODEL }}
       KB_VECTOR_STORE_ID: ${{ vars.EVAL_VECTOR_STORE_ID }}
       # Your stores' URLs too, such as DATABASE_URL, if the app uses them.
     steps:
@@ -320,19 +380,36 @@ jobs:
           npm run start -- --port 3000 &
           for i in $(seq 60); do curl -sf -o /dev/null http://localhost:3000/api/chat/widget.js && exit 0; sleep 1; done
           exit 1
-      - run: npx @boldare/askdare eval --reporter pretty --reporter junit=reports/eval.xml --reporter json=reports/eval.json
+      - name: Run the eval
+        env:
+          EVENT: ${{ github.event_name }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          reports="--reporter pretty --reporter junit=reports/eval.xml --reporter json=reports/eval.json"
+          if [ "$EVENT" = pull_request ]; then
+            # The smoke subset; a budget that fits it, so a mistake can't run the whole set.
+            npx @boldare/askdare eval --tag smoke --max-tokens 150000 $reports
+          elif [ "$BASELINE" = true ]; then
+            npx @boldare/askdare eval --update-baseline --max-tokens 3000000 $reports
+          else
+            npx @boldare/askdare eval --max-tokens 1000000 $reports
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: eval-report
-          path: reports/
+          path: |
+            reports/
+            evals/baseline.json
 ```
 
+- **Budgets:** `--max-tokens` refuses a run whose estimate is over it and stops one that spends it ([The budget](#the-budget)). Set it per job, a little above the estimate the CLI prints, so a wrong filter or a new batch of cases can't run up a bill. The OpenAI project's own spend limit is the hard stop behind it.
+- **A dedicated OpenAI project** for CI, with a hard spend limit, so a loop or a large baseline can't run up your production bill. Its own vector store, synced in the job, keeps CI off your production documents. With [Flex](#paying-less-flex) on, the same runs cost about half.
 - **Secrets:** `CHAT_SECRET` is the started app's own; the CLI reads it from the environment, since the job has no `.env.local`. Never print it.
-- **A dedicated OpenAI project** for CI, with a hard spend limit, so a loop or a large baseline can't run up your production bill. Its own vector store, synced in the job, keeps CI off your production documents.
 - **Not production.** Eval turns count toward each bot's `dailyTokens` (2,000,000 by default) and appear in `onUsage` with `source: 'eval'`. Run against the job's own app or a preview deployment.
+- **The baseline only by hand,** on your machine or with the `baseline` input above, after you accept a change in the answers; the job uploads the new `evals/baseline.json` for you to review and commit. A job that rewrites it on its own hides the regressions it should catch.
+- **A pull request that needs the full set,** such as a model change, gets it by hand: run the workflow on its branch before merging.
 - **Pin the actions** to commit SHAs if your organization asks for it, and keep `@boldare/askdare` in your dev dependencies so `npx` runs the installed version, the same as the app's.
-- **Record the baseline** on your machine or in a manual job (`workflow_dispatch`) with `--update-baseline`, and commit it. A job that rewrites it on every push hides the regressions it should catch.
 
 ## What an eval turn does
 
