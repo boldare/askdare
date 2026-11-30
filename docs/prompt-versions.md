@@ -40,7 +40,13 @@ A version's `instructions` is a string or a function of the context, as the bot'
 
 Without an experiment the new version answers no visitor. Try it in the admin console's **Playground**: pick it next to the bot, and the conversation runs on it to the end (a new pick starts a new conversation). Playground turns are recorded with `source: 'console'` and the version, and the dashboard leaves them out. The **Bots** view shows every version's instructions and share.
 
-Before giving it visitors, run your [eval cases](eval.md) against the bot, so a version that is cheaper or better rated doesn't also cite worse. Running them against one version with `askdare eval --version <name>` comes in a later 0.8 step.
+Before giving it visitors, run your [eval cases](eval.md) against it, so a version that is cheaper or better rated doesn't also cite worse:
+
+```bash
+npx @boldare/askdare eval --version v1 --version shorter
+```
+
+runs every case against both, reports them side by side, and compares each version with its own baseline: `shorter`'s cases are new until you record its baseline with `--update-baseline --version shorter`. Eval runs the version you name, never the experiment's split, and writes no admin records. See [Testing answers](eval.md#prompt-versions). The console's **Tests** view has the playground's version picker too, for the cases passed to `eval.cases`.
 
 Run `npx @boldare/askdare doctor` after adding a version: it lists the bot's versions and split, and resolves every version's instructions for an anonymous visitor, so a function that throws for one version fails there and not on a visitor's first message.
 

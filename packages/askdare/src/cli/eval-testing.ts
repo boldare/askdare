@@ -1,16 +1,23 @@
 import type { EvalCase } from '../eval/format';
 import type { EvalCheckVerdict } from '../protocol/eval';
 import type { BaselineCase } from './eval-baseline';
-import { hasGradedChecks, hashCase, type LoadedCase } from './eval-cases';
+import { hasGradedChecks, hashCase } from './eval-cases';
 import type { EvalRun } from './eval-compare';
+import type { VersionedCase } from './eval-versions';
 
 /* Builders for the eval CLI's tests. */
 
-export function loaded(id: string, overrides: Partial<EvalCase> = {}, bot = 'support'): LoadedCase {
+export function loaded(
+  id: string,
+  overrides: Partial<EvalCase> = {},
+  bot = 'support',
+  version = 'default',
+): VersionedCase {
   const testCase: EvalCase = { id, turns: ['Hello?'], expect: {}, ...overrides };
   return {
     file: 'evals/support.eval.json',
     bot,
+    version,
     language: 'en',
     case: testCase,
     hash: hashCase(bot, 'en', testCase),
@@ -28,6 +35,7 @@ export function run(
     readonly grader?: number;
     readonly grading?: { readonly model: string; readonly tokens: number };
     readonly answer?: string;
+    readonly version?: string;
   } = {},
 ): EvalRun {
   const tokens = options.tokens ?? 1_000;
@@ -35,6 +43,7 @@ export function run(
     protocol: 1,
     id,
     bot: 'support',
+    version: options.version ?? 'default',
     passed,
     checks: options.checks ?? [
       passed
@@ -76,13 +85,14 @@ export function run(
 }
 
 export function entry(
-  item: LoadedCase,
+  item: VersionedCase,
   runs: number,
   passes: number,
   overrides: Partial<BaselineCase> = {},
 ): BaselineCase {
   return {
     bot: item.bot,
+    version: item.version,
     id: item.case.id,
     hash: item.hash,
     runs,

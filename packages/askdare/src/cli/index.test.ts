@@ -31,6 +31,21 @@ vi.mock('./eval', async (importOriginal) => ({
   evalCommand: mocks.evalCommand,
 }));
 
+// The CLI reads its version from the package.json next to dist/; from the sources, a fixed one.
+vi.mock('node:module', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:module')>();
+  return {
+    ...actual,
+    createRequire: (path: string | URL) => {
+      const real = actual.createRequire(path);
+      return Object.assign(
+        (id: string) => (id === '../package.json' ? { version: '9.9.9-test' } : real(id)),
+        real,
+      );
+    },
+  };
+});
+
 let out: string[];
 let err: string[];
 const argv = process.argv;
@@ -235,6 +250,21 @@ describe('askdare eval', () => {
     });
     expect(await cli('eval')).toBe(2);
     expect(err.join('\n')).toBe('askdare eval: disk full');
+  });
+
+  it('passes --version to eval, while askdare --version still prints the CLI’s version', async () => {
+    expect(await cli('eval', '--version', 'shorter', '--version', 'v1')).toBe(0);
+    expect(mocks.evalCommand).toHaveBeenCalledWith(
+      ['--version', 'shorter', '--version', 'v1'],
+      expect.objectContaining({ version: '9.9.9-test' }),
+    );
+    mocks.evalCommand.mockClear();
+    for (const flag of ['--version', '-v']) {
+      out = [];
+      expect(await cli(flag)).toBe(0);
+      expect(out).toEqual(['9.9.9-test']);
+    }
+    expect(mocks.evalCommand).not.toHaveBeenCalled();
   });
 
   it('lists eval in the usage', async () => {

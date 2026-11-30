@@ -13,11 +13,12 @@ let cases: unknown[];
 /** Answers to `run-case`, in order; the last one repeats. */
 let answers: (() => Response)[];
 
-const result = (passed: boolean) =>
+const result = (passed: boolean, version = 'default') =>
   Response.json({
     protocol: 1,
     id: 'x',
     bot: 'support',
+    version,
     passed,
     checks: [
       passed
@@ -79,9 +80,17 @@ const button = (name: RegExp, within: ParentNode = root): HTMLButtonElement | un
     name.test(candidate.textContent ?? ''),
   );
 
-async function show(bots = ['support']): Promise<void> {
+async function show(bots = ['support'], versions?: readonly string[]): Promise<void> {
+  const view = (id: string) => ({
+    id,
+    model: 'm',
+    instructions: '',
+    ...(versions
+      ? { versions: versions.map((name) => ({ name, share: null, instructions: name })) }
+      : {}),
+  });
   await act(() => {
-    render(<Tests bots={bots.map((id) => ({ id, model: 'm', instructions: '' }))} />, root);
+    render(<Tests bots={bots.map(view)} />, root);
   });
   await settle();
 }
@@ -182,6 +191,42 @@ describe('the Tests view', () => {
     expect(root.textContent).toContain('No test cases for this bot yet');
     expect(root.textContent).toContain('eval: { cases: [support] }');
     expect(button(/^Run all/)).toBeUndefined();
+  });
+
+  it('runs the cases against the prompt version picked, as the playground does', async () => {
+    answers = [() => result(true)];
+    await show(['support'], ['v1', 'shorter']);
+    const select = root.querySelector('select') as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "v1 (the bot's own)",
+      'shorter',
+    ]);
+    // The bot's own sends no version.
+    await act(() => button(/^Run/, card(0))?.click());
+    await settle();
+    expect(calls.at(-1)?.body).toEqual({ bot: 'support', index: 0, id: 'pricing/team' });
+    expect(card(0).textContent).toContain('OK');
+    // Another version clears the results: they belong to the version that ran.
+    select.value = 'shorter';
+    await act(() => {
+      select.dispatchEvent(new Event('change'));
+    });
+    expect(card(0).textContent).not.toContain('OK');
+    answers = [() => result(true, 'shorter')];
+    await act(() => button(/^Run/, card(0))?.click());
+    await settle();
+    expect(calls.at(-1)?.body).toEqual({
+      bot: 'support',
+      index: 0,
+      id: 'pricing/team',
+      version: 'shorter',
+    });
+    expect(card(0).textContent).toContain('test-model · version shorter');
+  });
+
+  it('shows no version picker for a bot with one version', async () => {
+    await show(['support'], ['default']);
+    expect(root.querySelector('select')).toBeNull();
   });
 
   it('asks for the cases of the bot picked', async () => {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_VERSIONS, VERSION_NAME } from '../bot/versions';
 import { type EvalCase, type EvalCheckName, evalCaseSchema } from '../eval/format';
 import type { ChatTokenUsage } from '../server/usage-report';
 import { MESSAGE_END_REASONS, type MessageEndReason } from './events';
@@ -25,8 +26,29 @@ export interface EvalRequest {
   readonly bot: string;
   readonly language: string;
   readonly case: EvalCase;
+  /**
+   * The prompt version to run (`--version`, ADR-0039), one of the bot's; without it, the bot's
+   * own. The server checks it and never assigns one: eval turns skip the experiment.
+   */
+  readonly version?: string | undefined;
   /** Include the last answer in the result (`--answers`): for a person debugging locally. */
   readonly answer?: boolean | undefined;
+}
+
+/**
+ * The prompt versions of the named bots (ADR-0039), asked once before a run: the CLI keys results
+ * and baselines by version, expands `--version all`, and stops on an unknown name before any case.
+ */
+export interface EvalVersionsRequest {
+  readonly protocol: 1;
+  readonly kind: 'versions';
+  readonly bots: readonly string[];
+}
+
+/** Each named bot the app has, with its versions, the bot's own first. Unknown bots are left out. */
+export interface EvalVersionsResult {
+  readonly protocol: 1;
+  readonly bots: readonly { readonly bot: string; readonly versions: readonly string[] }[];
 }
 
 /** One check's verdict, with a short reason for a failure or a warning. */
@@ -42,6 +64,8 @@ export interface EvalResult {
   readonly protocol: 1;
   readonly id: string;
   readonly bot: string;
+  /** The prompt version that ran (ADR-0039): the requested one, else the bot's own. */
+  readonly version: string;
   /**
    * The grader prompt's version (`EVAL_GRADER_VERSION`), whether or not the case had graded
    * checks. A number, so a CLI compares it with a baseline another version recorded.
@@ -84,9 +108,32 @@ export const evalRequestSchema: z.ZodType<EvalRequest> = z
     bot: z.string().max(64),
     language: z.string().max(35),
     case: evalCaseSchema,
+    version: z.string().regex(VERSION_NAME, 'must be a version name').optional(),
     answer: z.boolean().optional(),
   })
   .strict();
+
+/** The bots whose versions the CLI asks for: the bots of its case files. */
+export const evalVersionsRequestSchema: z.ZodType<EvalVersionsRequest> = z
+  .object({
+    protocol: z.literal(EVAL_PROTOCOL),
+    kind: z.literal('versions'),
+    bots: z.array(z.string().max(64)).max(1_000),
+  })
+  .strict();
+
+/** The versions as the CLI checks them. */
+export const evalVersionsResultSchema: z.ZodType<EvalVersionsResult> = z.object({
+  protocol: z.literal(EVAL_PROTOCOL),
+  bots: z
+    .array(
+      z.object({
+        bot: z.string().max(64),
+        versions: z.array(z.string().regex(VERSION_NAME)).min(1).max(MAX_VERSIONS),
+      }),
+    )
+    .max(1_000),
+});
 
 const usage = z.object({
   inputTokens: z.number().int().min(0),
@@ -122,6 +169,8 @@ export const evalResultSchema: z.ZodType<EvalResult> = z.object({
   protocol: z.literal(EVAL_PROTOCOL),
   id: z.string().max(128),
   bot: z.string().max(64),
+  /** The prompt version that ran. */
+  version: z.string().regex(VERSION_NAME),
   /** The grader prompt's version, whether or not the case had graded checks. */
   grader: z.number().int().min(1),
   /** Every deterministic check passed. Graded checks and warnings don't count. */

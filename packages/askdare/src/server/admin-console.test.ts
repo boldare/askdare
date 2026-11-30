@@ -1768,7 +1768,7 @@ describe('the Tests view and drafts from 👎 (0.8-q4)', () => {
   const runCase = (
     handler: RequestHandler,
     token: string,
-    body: { bot: string; index: number; id: string },
+    body: { bot: string; index: number; id: string; version?: string },
   ) => handler(post('/admin/api/run-case', body, bearer(token)));
   const code = async (response: Response) =>
     ((await response.json()) as { error: { code: string } }).error.code;
@@ -1838,6 +1838,55 @@ describe('the Tests view and drafts from 👎 (0.8-q4)', () => {
     const polish = await runCase(handler, token, { bot: 'support', index: 1, id: 'polish' });
     expect(((await polish.json()) as { passed: boolean }).passed).toBe(false);
     expect(turns.at(-1)?.context.locale).toBe('pl');
+  });
+
+  it('runs a case against the prompt version the page picks (ADR-0039, 0.8-v4)', async () => {
+    const versioned = createBot({
+      id: 'versioned',
+      model: 'test-model',
+      instructions: 'Own.',
+      version: 'v1',
+      versions: { draft: { instructions: 'Draft.' } },
+      experiment: { name: 'all-draft', split: { v1: 0, draft: 100 } },
+    });
+    const { handler, usage } = setup({
+      console: { allow: ALLOW },
+      bots: [versioned],
+      eval: {
+        cases: [
+          {
+            version: 1,
+            bot: 'versioned',
+            language: 'en',
+            cases: [{ id: 'hi', turns: ['Hi'], expect: {} }],
+          },
+        ],
+      },
+    });
+    const token = await signInAs(handler, 'developer');
+    const picked = await runCase(handler, token, {
+      bot: 'versioned',
+      index: 0,
+      id: 'hi',
+      version: 'draft',
+    });
+    expect(((await picked.json()) as { version: string }).version).toBe('draft');
+    expect(turns.at(-1)?.promptVersion).toBe('draft');
+    expect(usage.at(-1)).toMatchObject({ source: 'eval', version: 'draft' });
+    // Without one, the bot's own, never the experiment's split.
+    const own = await runCase(handler, token, { bot: 'versioned', index: 0, id: 'hi' });
+    expect(((await own.json()) as { version: string }).version).toBe('v1');
+    expect(turns.at(-1)?.promptVersion).toBe('v1');
+    const unknown = await runCase(handler, token, {
+      bot: 'versioned',
+      index: 0,
+      id: 'hi',
+      version: 'v9',
+    });
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toMatchObject({
+      error: { code: 'invalid_input', message: 'Unknown version "v9". This bot has: v1, draft.' },
+    });
   });
 
   it('refuses a bot outside the scope, a stale case and a draft', async () => {

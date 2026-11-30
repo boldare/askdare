@@ -1,11 +1,18 @@
 import type { EvalCheckVerdict } from '../protocol/eval';
 import type { ChatTokenUsage } from '../server/usage-report';
-import { type CaseVerdict, type EvalRun, type EvalSummary, outsideBand } from './eval-compare';
+import {
+  type CaseVerdict,
+  type EvalRun,
+  type EvalSummary,
+  outsideBand,
+  summarizeVersions,
+} from './eval-compare';
 
 /*
  * The reporters of `askdare eval` (ADR-0035, decision 4): `pretty` for people, JUnit and a
  * versioned JSON report for CI. Reports hold case IDs, verdicts, the grader's reasons, citations'
- * titles and paths, tool names and usage; answers only with `--answers` (decision 5).
+ * titles and paths, tool names and usage; answers only with `--answers` (decision 5). Every
+ * result names its prompt version (ADR-0039); with `--version`, versions are reported side by side.
  */
 
 export const REPORT_VERSION: 1 = 1;
@@ -29,6 +36,8 @@ export interface RunInfo {
   readonly exitCode: 0 | 1 | 2;
   /** Include answers (`--answers`). */
   readonly answers: boolean;
+  /** `--version` was given: name the version of each case, and compare versions side by side. */
+  readonly versions: boolean;
 }
 
 const MARK = { pass: '✔', fail: '✘', flaky: '~', error: '!', skipped: '-' } as const;
@@ -51,9 +60,14 @@ function shownRun(verdict: CaseVerdict): EvalRun | undefined {
 const describe = (check: EvalCheckVerdict): string =>
   `${check.check}${check.verdict === 'not_graded' ? ' (not graded)' : ''}${check.reason ? `: ${check.reason}` : ''}`;
 
-/** A case's lines: its mark, runs and change, the failing checks and warnings, the answer. */
-export function prettyCase(verdict: CaseVerdict, answers: boolean): string[] {
-  const item = verdict.outcome.case;
+/** Who ran a case: the bot, and its version with `--version` (`support@shorter`). */
+const runBy = (verdict: CaseVerdict, versions: boolean): string => {
+  const { bot, version } = verdict.outcome.case;
+  return versions ? `${bot}@${version}` : bot;
+};
+
+/** A case's runs and its changes, as `1/3  flaky, graded: fix`. */
+function runsAndNotes(verdict: CaseVerdict): string {
   const notes = [
     verdict.change,
     verdict.status === 'flaky' ? 'flaky' : undefined,
@@ -65,8 +79,14 @@ export function prettyCase(verdict: CaseVerdict, answers: boolean): string[] {
       : verdict.runs === 0
         ? 'no run finished'
         : `${verdict.passes}/${verdict.runs}`;
+  return `${runs}${notes.length ? `  ${notes.join(', ')}` : ''}`;
+}
+
+/** A case's lines: its mark, runs and change, the failing checks and warnings, the answer. */
+export function prettyCase(verdict: CaseVerdict, answers: boolean, versions = false): string[] {
+  const item = verdict.outcome.case;
   const lines = [
-    `  ${MARK[verdict.status]} ${item.bot} ${item.case.id}  ${runs}${notes.length ? `  ${notes.join(', ')}` : ''}`,
+    `  ${MARK[verdict.status]} ${runBy(verdict, versions)} ${item.case.id}  ${runsAndNotes(verdict)}`,
   ];
   if (verdict.outcome.error) lines.push(`      error: ${verdict.outcome.error}`);
   const run = shownRun(verdict);
@@ -82,25 +102,26 @@ export function prettyCase(verdict: CaseVerdict, answers: boolean): string[] {
   return lines;
 }
 
-const ids = (verdicts: readonly CaseVerdict[]): string =>
-  verdicts.map((verdict) => verdict.outcome.case.case.id).join(', ');
+/** Case IDs, each with its version when versions are shown: `pricing/team (shorter)`. */
+const ids = (verdicts: readonly CaseVerdict[], versions: boolean): string =>
+  verdicts
+    .map(({ outcome }) =>
+      versions ? `${outcome.case.case.id} (${outcome.case.version})` : outcome.case.case.id,
+    )
+    .join(', ');
 
 function tokenLine(model: string, usage: ChatTokenUsage): string {
   const cached = usage.cachedInputTokens ? ` (${number(usage.cachedInputTokens)} cached)` : '';
   return `    ${model}: ${number(usage.inputTokens)} in${cached}, ${number(usage.outputTokens)} out`;
 }
 
-/** The summary: pass rates with the noise band, changes against the baseline, tokens and time. */
-export function prettySummary(
-  verdicts: readonly CaseVerdict[],
-  summary: EvalSummary,
-  info: RunInfo,
-): string[] {
-  const lines = ['', 'Summary'];
+/** The pass rate of the first runs, then the baseline's over the same cases with its noise band. */
+function rateLines(summary: EvalSummary, lead: string): string[] {
+  const lines: string[] = [];
   const ran = summary.cases - summary.skipped - summary.errors;
   if (summary.passRate !== undefined) {
     lines.push(
-      `  Pass rate ${percent(summary.passRate)} of ${ran} cases (first runs): ${summary.passed} passed, ${summary.failed} failed, ${summary.flaky} flaky.`,
+      `${lead}Pass rate ${percent(summary.passRate)} of ${ran} cases (first runs): ${summary.passed} passed, ${summary.failed} failed, ${summary.flaky} flaky.`,
     );
   }
   const baseline = summary.baseline;
@@ -110,8 +131,54 @@ export function prettySummary(
     const verdict =
       moved === undefined ? '' : moved ? ': outside the noise band' : ': within the noise band';
     lines.push(
-      `  Baseline ${percent(baseline.passRate)}${band} over the same ${baseline.cases} cases; now ${percent(baseline.candidate)}${verdict}.`,
+      `${' '.repeat(lead.length)}Baseline ${percent(baseline.passRate)}${band} over the same ${baseline.cases} cases; now ${percent(baseline.candidate)}${verdict}.`,
     );
+  }
+  return lines;
+}
+
+/**
+ * The cases a bot ran in several versions, a line each with every version's runs next to each
+ * other (ADR-0039): `support pricing/team: v1 ✔ 1/1 · shorter ✘ 0/1  regression`.
+ */
+function sideBySide(verdicts: readonly CaseVerdict[]): string[] {
+  const rows = new Map<string, CaseVerdict[]>();
+  for (const verdict of verdicts) {
+    const { bot, case: testCase } = verdict.outcome.case;
+    const key = `${bot}\u0000${testCase.id}`;
+    const row = rows.get(key) ?? [];
+    rows.set(key, row);
+    row.push(verdict);
+  }
+  const lines: string[] = [];
+  for (const row of rows.values()) {
+    const first = row[0]?.outcome.case;
+    if (!first || row.length < 2) continue;
+    const cells = row.map(
+      (verdict) =>
+        `${verdict.outcome.case.version} ${MARK[verdict.status]} ${runsAndNotes(verdict)}`,
+    );
+    lines.push(`    ${first.bot} ${first.case.id}: ${cells.join(' · ')}`);
+  }
+  return lines.length === 0 ? [] : ['  Side by side:', ...lines];
+}
+
+/** The summary: pass rates with the noise band, changes against the baseline, tokens and time. */
+export function prettySummary(
+  verdicts: readonly CaseVerdict[],
+  summary: EvalSummary,
+  info: RunInfo,
+): string[] {
+  const lines = ['', 'Summary'];
+  const versions = info.versions ? summarizeVersions(verdicts, summary.durationMs) : [];
+  if (versions.length > 1) {
+    // Each version against its own baseline: one rate over several would compare nothing.
+    lines.push('  Versions:');
+    for (const group of versions) {
+      lines.push(...rateLines(group.summary, `    ${group.bot}@${group.version}: `));
+    }
+  } else {
+    lines.push(...rateLines(summary, '  '));
   }
   const tags = Object.entries(summary.tags).sort(([a], [b]) => (a < b ? -1 : 1));
   if (tags.length > 0) {
@@ -131,12 +198,13 @@ export function prettySummary(
     ['Not run', verdicts.filter((verdict) => verdict.status === 'skipped')],
   ];
   for (const [title, group] of groups) {
-    if (group.length > 0) lines.push(`  ${title} (${group.length}): ${ids(group)}`);
+    if (group.length > 0) lines.push(`  ${title} (${group.length}): ${ids(group, info.versions)}`);
   }
+  lines.push(...sideBySide(verdicts));
   const graded = verdicts.filter((verdict) => verdict.graded !== undefined);
   if (graded.length > 0) {
     lines.push(
-      `  Graded checks (they inform, never fail the run): ${graded.map((verdict) => `${verdict.outcome.case.case.id} ${verdict.graded}`).join(', ')}`,
+      `  Graded checks (they inform, never fail the run): ${graded.map((verdict) => `${ids([verdict], info.versions)} ${verdict.graded}`).join(', ')}`,
     );
   }
   const models = Object.entries(summary.tokens);
@@ -169,6 +237,17 @@ export function jsonReport(
   summary: EvalSummary,
   info: RunInfo,
 ): unknown {
+  const rates = (rated: EvalSummary) => ({
+    cases: rated.cases,
+    passed: rated.passed,
+    failed: rated.failed,
+    flaky: rated.flaky,
+    errors: rated.errors,
+    skipped: rated.skipped,
+    passRate: rated.passRate ?? null,
+    baseline: rated.baseline ? { ...rated.baseline, band: rated.baseline.band ?? null } : null,
+    outsideBand: outsideBand(rated) ?? null,
+  });
   return {
     version: REPORT_VERSION,
     askdare: info.askdare,
@@ -181,22 +260,19 @@ export function jsonReport(
     baseline: info.baseline,
     budget: info.budget,
     summary: {
-      cases: summary.cases,
-      passed: summary.passed,
-      failed: summary.failed,
-      flaky: summary.flaky,
-      errors: summary.errors,
-      skipped: summary.skipped,
-      passRate: summary.passRate ?? null,
-      baseline: summary.baseline
-        ? { ...summary.baseline, band: summary.baseline.band ?? null }
-        : null,
-      outsideBand: outsideBand(summary) ?? null,
+      ...rates(summary),
       tags: summary.tags,
       tokens: summary.tokens,
+      // Each bot's prompt version against its own baseline entries, side by side (ADR-0039).
+      versions: summarizeVersions(verdicts, summary.durationMs).map((group) => ({
+        bot: group.bot,
+        version: group.version,
+        ...rates(group.summary),
+      })),
     },
     results: verdicts.map((verdict) => ({
       bot: verdict.outcome.case.bot,
+      version: verdict.outcome.case.version,
       id: verdict.outcome.case.case.id,
       file: verdict.outcome.case.file,
       language: verdict.outcome.case.language,
@@ -256,9 +332,16 @@ function xml(text: string): string {
 
 const seconds = (ms: number): string => (ms / 1000).toFixed(3);
 
-/** JUnit XML: a suite per bot, a test case per case, its failing checks as the failure. */
-export function junitReport(verdicts: readonly CaseVerdict[], summary: EvalSummary): string {
-  const bots = [...new Set(verdicts.map((verdict) => verdict.outcome.case.bot))];
+/**
+ * JUnit XML: a suite per bot (per bot and version with `--version`, as `support@shorter`), a test
+ * case per case, its failing checks as the failure.
+ */
+export function junitReport(
+  verdicts: readonly CaseVerdict[],
+  summary: EvalSummary,
+  versions = false,
+): string {
+  const suites = [...new Set(verdicts.map((verdict) => runBy(verdict, versions)))];
   const failed = (verdict: CaseVerdict) => verdict.status === 'fail';
   const errored = (verdict: CaseVerdict) => verdict.status === 'error';
   const skipped = (verdict: CaseVerdict) => verdict.status === 'skipped';
@@ -268,8 +351,8 @@ export function junitReport(verdicts: readonly CaseVerdict[], summary: EvalSumma
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<testsuites name="askdare eval" tests="${verdicts.length}" failures="${verdicts.filter(failed).length}" errors="${verdicts.filter(errored).length}" skipped="${verdicts.filter(skipped).length}" time="${seconds(summary.durationMs)}">`,
   ];
-  for (const bot of bots) {
-    const own = verdicts.filter((verdict) => verdict.outcome.case.bot === bot);
+  for (const bot of suites) {
+    const own = verdicts.filter((verdict) => runBy(verdict, versions) === bot);
     lines.push(
       `  <testsuite name="${xml(bot)}" tests="${own.length}" failures="${own.filter(failed).length}" errors="${own.filter(errored).length}" skipped="${own.filter(skipped).length}" time="${seconds(own.reduce((sum, verdict) => sum + time(verdict), 0))}">`,
     );

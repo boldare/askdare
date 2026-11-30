@@ -7,6 +7,7 @@ import {
   outsideBand,
   runTokens,
   summarize,
+  summarizeVersions,
 } from './eval-compare';
 import { entry, loaded, run } from './eval-testing';
 
@@ -162,6 +163,23 @@ describe('summarize', () => {
     expect(summary.tokens['gpt-test']?.inputTokens).toBe(4 * 900);
     // The band here is about ±46 points: two cases measure little.
     expect(outsideBand(summary)).toBe(false);
+  });
+});
+
+describe('summarizeVersions', () => {
+  it('summarizes each bot’s version apart, in the order they ran, against its own baseline', () => {
+    const shorter = { ...pricing, version: 'shorter' };
+    const verdicts = [
+      judgeCase({ case: pricing, runs: [pass()] }, entry(pricing, 3, 3), true),
+      judgeCase({ case: shorter, runs: [fail()] }, entry(shorter, 3, 3), true),
+    ];
+    const groups = summarizeVersions(verdicts, 1_000);
+    expect(groups.map((group) => [group.bot, group.version, group.summary.passRate])).toEqual([
+      ['support', 'default', 1],
+      ['support', 'shorter', 0],
+    ]);
+    expect(groups[1]?.summary.baseline).toMatchObject({ cases: 1, passRate: 1, candidate: 0 });
+    expect(verdicts[1]?.change).toBe('regression');
   });
 });
 

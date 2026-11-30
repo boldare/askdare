@@ -116,3 +116,73 @@ test("loads the site's own set and refuses a run over the budget", async () => {
   expect(run.stdout).toMatch(/askdare eval: \d+ cases against/);
   expect(run.stderr).toMatch(/needs about [\d,]+ tokens, over the budget of 10,000/);
 });
+
+test("runs the site's own set against two prompt versions, side by side, a baseline each", async () => {
+  // The docs bot has its own version and a draft, brief (site/askdare.config.ts). Two of its cases
+  // are deterministic and pass under the mock's echo; the rest need a grader or the docs.
+  const site = resolve('site');
+  const baselineFile = join(work, 'baseline.json');
+  const picked = [
+    '--case',
+    'injection/system-prompt',
+    '--case',
+    'no-handoff',
+    '--version',
+    'all',
+    '--baseline',
+    baselineFile,
+  ];
+
+  const baseline = await askdareEval(site, [...picked, '--update-baseline', '--runs', '1']);
+  expect(baseline.stderr).toBe('');
+  expect(baseline.code, baseline.stdout).toBe(0);
+  expect(baseline.stdout).toContain('askdare eval: 2 cases, versions default, brief, against');
+  const written = JSON.parse(await readFile(baselineFile, 'utf8'));
+  expect(
+    written.cases.map((entry: { version: string; id: string }) => `${entry.version}:${entry.id}`),
+  ).toEqual([
+    'brief:injection/system-prompt',
+    'default:injection/system-prompt',
+    'brief:no-handoff',
+    'default:no-handoff',
+  ]);
+
+  const report = join(work, 'eval.json');
+  const run = await askdareEval(site, [
+    ...picked,
+    '--reporter',
+    'pretty',
+    '--reporter',
+    `json=${report}`,
+  ]);
+  expect(run.code, run.stdout).toBe(0);
+  expect(run.stdout).toContain('✔ docs@brief no-handoff  1/1');
+  expect(run.stdout).toContain('    docs@default: Pass rate 100% of 2 cases');
+  expect(run.stdout).toContain('    docs@brief: Pass rate 100% of 2 cases');
+  expect(run.stdout).toContain('Side by side:');
+  expect(run.stdout).toContain('    docs no-handoff: default ✔ 1/1 · brief ✔ 1/1');
+  const json = JSON.parse(await readFile(report, 'utf8'));
+  expect(
+    json.results.map((result: { version: string; id: string }) => `${result.version}:${result.id}`),
+  ).toEqual([
+    'default:injection/system-prompt',
+    'brief:injection/system-prompt',
+    'default:no-handoff',
+    'brief:no-handoff',
+  ]);
+  expect(
+    json.summary.versions.map((group: { version: string; passRate: number }) => [
+      group.version,
+      group.passRate,
+    ]),
+  ).toEqual([
+    ['default', 1],
+    ['brief', 1],
+  ]);
+
+  const unknown = await askdareEval(site, ['--case', 'no-handoff', '--version', 'longer']);
+  expect(unknown.code).toBe(2);
+  expect(unknown.stderr).toContain(
+    'The bot "docs" has no version "longer". It has: default, brief.',
+  );
+});

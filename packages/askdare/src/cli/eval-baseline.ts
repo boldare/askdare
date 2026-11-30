@@ -1,15 +1,17 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
+import { VERSION_NAME } from '../bot/versions';
 import type { LoadedCase } from './eval-cases';
 import { type CaseOutcome, gradedPassed, runTokens } from './eval-compare';
+import type { VersionedCase } from './eval-versions';
 
 /*
  * The baseline, version 1 (ADR-0035, decision 4): committed next to the cases, written only by
  * `--update-baseline` after a complete run without errors. Per bot and case it keeps the runs and
  * passes, the failing checks, the case's hash, the model, the grader prompt's version and the
- * tokens per run. Never answers. Entries are a flat list keyed by bot and case, so the prompt
- * version (ADR-0039, 0.8-v4) is one more optional key on each.
+ * tokens per run. Never answers. Entries are a flat list keyed by bot, prompt version (ADR-0039)
+ * and case: a baseline recorded for one version is never compared with a run of another.
  */
 
 export const BASELINE_VERSION: 1 = 1;
@@ -17,6 +19,8 @@ export const BASELINE_VERSION: 1 = 1;
 /** One case in the baseline. */
 export interface BaselineCase {
   readonly bot: string;
+  /** The prompt version the runs ran (ADR-0039). */
+  readonly version: string;
   readonly id: string;
   /** The case's hash when it was recorded: another hash means the case changed. */
   readonly hash: string;
@@ -47,6 +51,7 @@ const count = z.number().int().min(0);
 const baselineCaseSchema: z.ZodType<BaselineCase> = z
   .object({
     bot: z.string().min(1).max(64),
+    version: z.string().regex(VERSION_NAME),
     id: z.string().min(1).max(128),
     hash: z.string().regex(/^[0-9a-f]{16}$/),
     // A baseline entry measured something: a case that never ran isn't written.
@@ -65,14 +70,20 @@ const baselineSchema: z.ZodType<Baseline> = z.object({
   cases: z.array(baselineCaseSchema).max(100_000),
 });
 
-/** The key a case's baseline entry is found by. */
-export function baselineKey(bot: string, id: string): string {
-  return `${bot}\u0000${id}`;
+/** The key a case's baseline entry is found by: its bot, prompt version and ID. */
+export function baselineKey(
+  item: Pick<BaselineCase, 'bot' | 'version'> & { readonly id: string },
+): string {
+  return `${item.bot}\u0000${item.version}\u0000${item.id}`;
 }
+
+/** A run item's key: its case, with the version it runs. */
+export const itemKey = (item: VersionedCase): string =>
+  baselineKey({ bot: item.bot, version: item.version, id: item.case.id });
 
 /** Each entry by its key. */
 export function indexBaseline(baseline: Baseline | undefined): ReadonlyMap<string, BaselineCase> {
-  return new Map(baseline?.cases.map((entry) => [baselineKey(entry.bot, entry.id), entry]));
+  return new Map(baseline?.cases.map((entry) => [baselineKey(entry), entry]));
 }
 
 /** The baseline at `path`; undefined when there is none yet. */
@@ -115,6 +126,7 @@ export function baselineEntry(outcome: CaseOutcome): BaselineCase {
   const tokens = runs.reduce((sum, run) => sum + runTokens(run), 0);
   return {
     bot: outcome.case.bot,
+    version: outcome.case.version,
     id: outcome.case.case.id,
     hash: outcome.case.hash,
     runs: runs.length,
@@ -129,24 +141,30 @@ export function baselineEntry(outcome: CaseOutcome): BaselineCase {
   };
 }
 
+const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
- * The new baseline: this run's cases replace their entries; entries of cases left out by a filter
- * stay, and entries of cases no longer in the folder go.
+ * The new baseline: this run's cases replace their entries for the versions they ran; entries of
+ * cases or versions left out by a filter stay, and entries of cases no longer in the folder, or of
+ * versions the app's bot no longer has, go. `versions` is each bot's versions as the app listed
+ * them; a bot it didn't list keeps its entries.
  */
 export function updateBaseline(
   previous: Baseline | undefined,
   outcomes: readonly CaseOutcome[],
   existing: readonly LoadedCase[],
+  versions: ReadonlyMap<string, readonly string[]>,
 ): Baseline {
   const entries = new Map(indexBaseline(previous));
-  for (const outcome of outcomes) {
-    entries.set(baselineKey(outcome.case.bot, outcome.case.case.id), baselineEntry(outcome));
-  }
-  const present = new Set(existing.map((item) => baselineKey(item.bot, item.case.id)));
-  const cases = [...entries]
-    .filter(([key]) => present.has(key))
-    .map(([, entry]) => entry)
-    .sort((a, b) => (a.bot === b.bot ? (a.id < b.id ? -1 : 1) : a.bot < b.bot ? -1 : 1));
+  for (const outcome of outcomes) entries.set(itemKey(outcome.case), baselineEntry(outcome));
+  const present = new Set(existing.map((item) => `${item.bot}\u0000${item.case.id}`));
+  const cases = [...entries.values()]
+    .filter(
+      (entry) =>
+        present.has(`${entry.bot}\u0000${entry.id}`) &&
+        (versions.get(entry.bot)?.includes(entry.version) ?? true),
+    )
+    .sort((a, b) => compare(a.bot, b.bot) || compare(a.id, b.id) || compare(a.version, b.version));
   return { version: BASELINE_VERSION, cases };
 }
 

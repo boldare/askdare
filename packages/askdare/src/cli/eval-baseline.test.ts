@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   BaselineError,
   baselineEntry,
+  indexBaseline,
+  itemKey,
   readBaseline,
   updateBaseline,
   writeBaseline,
@@ -41,6 +43,7 @@ describe('baselineEntry', () => {
     });
     expect(result).toEqual({
       bot: 'support',
+      version: 'default',
       id: 'pricing/team',
       hash: item.hash,
       runs: 3,
@@ -81,12 +84,39 @@ describe('updateBaseline', () => {
         { case: b, runs: [run('b', false)] },
       ],
       [a, b, c],
+      new Map([['support', ['default']]]),
     );
     expect(next.cases.map((item) => [item.id, item.runs, item.passes])).toEqual([
       ['a', 1, 1],
       ['b', 1, 0],
       ['c', 3, 3],
     ]);
+  });
+
+  it('keeps an entry per version: a run of one version leaves the others’ entries alone', () => {
+    const own = loaded('a', {}, 'support', 'v1');
+    const shorter = loaded('a', {}, 'support', 'shorter');
+    const removed = loaded('a', {}, 'support', 'old');
+    const other = loaded('a', {}, 'sales', 'gone');
+    const previous = {
+      version: 1 as const,
+      cases: [entry(own, 3, 3), entry(shorter, 3, 3), entry(removed, 3, 3), entry(other, 3, 3)],
+    };
+    const next = updateBaseline(
+      previous,
+      [{ case: shorter, runs: [run('a', false, { version: 'shorter' })] }],
+      [own, other],
+      // `old` is a version the app's bot no longer has; `sales` wasn't listed, so it keeps its own.
+      new Map([['support', ['v1', 'shorter']]]),
+    );
+    expect(next.cases.map((item) => [item.bot, item.version, item.runs, item.passes])).toEqual([
+      ['sales', 'gone', 3, 3],
+      ['support', 'shorter', 1, 0],
+      ['support', 'v1', 3, 3],
+    ]);
+    const index = indexBaseline(next);
+    expect(index.get(itemKey(own))?.passes).toBe(3);
+    expect(index.get(itemKey(shorter))?.passes).toBe(0);
   });
 });
 
@@ -111,6 +141,9 @@ describe('readBaseline and writeBaseline', () => {
       JSON.stringify({ version: 1, cases: [{ ...entry(loaded('a'), 3, 0), runs: 0 }] }),
     );
     await expect(readBaseline(path(), 'evals/baseline.json')).rejects.toThrow('cases.0.runs');
+    const { version: _version, ...unversioned } = entry(loaded('a'), 3, 0);
+    await writeFile(path(), JSON.stringify({ version: 1, cases: [unversioned] }));
+    await expect(readBaseline(path(), 'evals/baseline.json')).rejects.toThrow('cases.0.version');
     await writeFile(path(), '{');
     await expect(readBaseline(path(), 'evals/baseline.json')).rejects.toThrow(
       'evals/baseline.json is not valid JSON',

@@ -3,7 +3,7 @@ import type { EvalResult } from '../protocol/eval';
 import type { ChatTokenUsage } from '../server/usage-report';
 import { addUsage, ZERO_USAGE } from '../usage';
 import type { BaselineCase } from './eval-baseline';
-import type { LoadedCase } from './eval-cases';
+import type { VersionedCase } from './eval-versions';
 
 /*
  * How `askdare eval` reads a run against the baseline (ADR-0035, decision 3, from spike s11): a
@@ -27,9 +27,9 @@ export function runTokens(run: EvalRun): number {
   );
 }
 
-/** A case's runs; `error` when one of them couldn't finish. */
+/** A case's runs of one version; `error` when one of them couldn't finish. */
 export interface CaseOutcome {
-  readonly case: LoadedCase;
+  readonly case: VersionedCase;
   readonly runs: readonly EvalRun[];
   readonly error?: string | undefined;
 }
@@ -232,6 +232,37 @@ export function summarize(verdicts: readonly CaseVerdict[], durationMs: number):
     tokens,
     durationMs,
   };
+}
+
+/** One bot's version in a run, with the summary of its cases. */
+export interface VersionSummary {
+  readonly bot: string;
+  readonly version: string;
+  readonly summary: EvalSummary;
+}
+
+/**
+ * The run per bot and prompt version, in the order they first ran, so versions read side by side
+ * (ADR-0039): each against its own baseline entries only.
+ */
+export function summarizeVersions(
+  verdicts: readonly CaseVerdict[],
+  durationMs: number,
+): readonly VersionSummary[] {
+  const groups = new Map<string, CaseVerdict[]>();
+  for (const verdict of verdicts) {
+    const { bot, version } = verdict.outcome.case;
+    const key = `${bot}\u0000${version}`;
+    const group = groups.get(key) ?? [];
+    groups.set(key, group);
+    group.push(verdict);
+  }
+  return [...groups.values()].flatMap((group) => {
+    const first = group[0]?.outcome.case;
+    return first
+      ? [{ bot: first.bot, version: first.version, summary: summarize(group, durationMs) }]
+      : [];
+  });
 }
 
 /** What a CI job gates on. */
