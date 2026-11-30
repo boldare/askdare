@@ -1699,6 +1699,11 @@ body:has(.demo[data-theme="bldr"]) [data-askdare]::part(launcher) {
     display: none;
   }
 
+  /* The greeting rises with the chat button: 12px above its top (80 + 60), as on desktop. */
+  [data-askdare]::part(greeting) {
+    bottom: 152px;
+  }
+
   /* The end of the page clears the dock and the chat button above it. */
   .footer {
     padding-bottom: 168px;
