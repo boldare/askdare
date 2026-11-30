@@ -3,6 +3,7 @@ export type { ChatStyles } from '../chat/config';
 export type { DefaultChatProps } from './default-chat';
 export { DefaultChat } from './default-chat';
 export type {
+  ApprovalState,
   AttachButtonProps,
   Chat,
   ChatActions,
@@ -42,6 +43,7 @@ export type {
   LinkProps,
   LoadEarlierProps,
   MarkdownProps,
+  MessageApproval,
   MessageFilesProps,
   MessageForm,
   MessageListProps,
@@ -58,6 +60,7 @@ export type {
   SentFile,
   StatusProps,
   ThemeProps,
+  ToolApprovalProps,
   ToolRendererProps,
   ToolRenderers,
   ToolResultsProps,
@@ -93,6 +96,7 @@ export {
   Send,
   Status,
   Theme,
+  ToolApproval,
   ToolResults,
   useChat,
   useChatState,
