@@ -216,6 +216,9 @@ describe('toolChecks', () => {
       status: 'warn',
       title: expect.stringMatching(/more tool checks/),
     });
+    // With room for one, the worst one; with none, nothing, so the report stays valid.
+    expect(await toolChecks(bot, AbortSignal.timeout(1_000), 1)).toEqual([checks[0]]);
+    expect(await toolChecks(bot, AbortSignal.timeout(1_000), 0)).toEqual([]);
     for (const check of checks) {
       expect(check.title.length).toBeLessThanOrEqual(500);
       expect((check.fix ?? '').length).toBeLessThanOrEqual(500);

@@ -45,6 +45,7 @@ import {
 import { PRESET_NAMES, type PresetName } from '../theme/presets';
 import { type ColorScheme, type ResolvedTheme, resolveTheme } from '../theme/theme';
 import { needsApproval, readToolReplies, readToolUi } from '../tools/define-tool';
+import { DOCTOR_BOT_CHECKS, toolChecks } from '../tools/load';
 import { readSuggestedReplies } from '../tools/suggest-replies';
 import { detectAudio, languageHints, maxAudioBytes, worstCaseSeconds } from '../voice/audio';
 import {
@@ -1571,14 +1572,22 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         ];
         // Every version's instructions, resolved here, where the functions are (ADR-0039).
         const versions = versionChecks(bot);
+        // The tools' own checks, such as an MCP server's (ADR-0038, decision 1).
+        const room =
+          DOCTOR_BOT_CHECKS -
+          checks.length -
+          versions.length -
+          handoffChecks.length -
+          storeChecks.length;
+        const tools = await toolChecks(bot, AbortSignal.timeout(DOCTOR_STORE_TIMEOUT_MS), room);
         onProgress?.({
           type: 'bot',
           id: bot.id,
-          checks: [...checks, ...versions, ...handoffChecks],
+          checks: [...checks, ...versions, ...handoffChecks, ...tools],
         });
         bots.push({
           id: bot.id,
-          checks: [...checks, ...versions, ...handoffChecks, ...storeChecks],
+          checks: [...checks, ...versions, ...handoffChecks, ...tools, ...storeChecks],
           turnTimeoutMs: bot.limits.turnTimeoutMs,
           disclosure: bot.widget.disclosure !== false,
           ...(bot.embedPath === undefined

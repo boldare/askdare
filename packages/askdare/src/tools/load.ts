@@ -8,8 +8,11 @@ import type { LoadedTool, Tool, ToolCheck } from './define-tool';
  */
 export const TOOL_LOAD_TIMEOUT_MS = 6_000;
 
-/** At most this many of a bot's tool checks join the doctor report, which caps a bot's checks. */
+/** At most this many of a bot's tool checks join the doctor report. */
 export const MAX_TOOL_CHECKS = 12;
+
+/** How many checks the doctor report takes per bot (`doctorReportSchema` in protocol/doctor.ts). */
+export const DOCTOR_BOT_CHECKS = 20;
 
 /** What the model sees of a tool loaded for a turn, kept beside the tool the turn uses. */
 interface LoadedParameters {
@@ -126,7 +129,11 @@ const cut = (text: string): string => (text.length > 500 ? `${text.slice(0, 499)
  * The bot's tools' own `doctor` checks: each `diagnose` function once, however many tools share
  * it, capped so the bot's report stays within the protocol's limit.
  */
-export async function toolChecks(bot: Bot, signal: AbortSignal): Promise<ToolCheck[]> {
+export async function toolChecks(
+  bot: Bot,
+  signal: AbortSignal,
+  room: number = MAX_TOOL_CHECKS,
+): Promise<ToolCheck[]> {
   const seen = new Set<NonNullable<Tool['diagnose']>>();
   const runs: Promise<readonly ToolCheck[]>[] = [];
   for (const tool of bot.tools) {
@@ -149,12 +156,19 @@ export async function toolChecks(bot: Bot, signal: AbortSignal): Promise<ToolChe
       ...(check.fix === undefined ? {} : { fix: cut(check.fix) }),
     }),
   );
-  if (checks.length <= MAX_TOOL_CHECKS) return checks;
+  const max = Math.min(MAX_TOOL_CHECKS, room);
+  if (checks.length <= max) return checks;
+  // No room left in the protocol's limit: the report would be refused as a whole.
+  if (max <= 0) return [];
+  // Failures and warnings first, so a cut never hides a problem behind an ok.
+  const order = { fail: 0, warn: 1, ok: 2 } as const;
+  const sorted = [...checks].sort((a, b) => order[a.status] - order[b.status]);
+  if (max === 1) return sorted.slice(0, 1);
   return [
-    ...checks.slice(0, MAX_TOOL_CHECKS - 1),
+    ...sorted.slice(0, max - 1),
     {
       status: 'warn',
-      title: `${checks.length - MAX_TOOL_CHECKS + 1} more tool checks are not shown.`,
+      title: `${checks.length - max + 1} more tool checks are not shown.`,
     },
   ];
 }
