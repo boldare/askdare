@@ -189,6 +189,10 @@ Amended on 2026-11-30 (task a2), where the code adds to decisions 2 and 3:
 - **Its scope check is stricter than the review's.** It reads the conversation's bot from every place that names it, all its transcript records and the conversation store's `info()`, and every one must be in the scope. When neither names a bot (no transcripts, and the conversation store no longer has it), a scoped owner gets `404`: the admin store has no lookup of a conversation's bot, and the delete fails closed rather than trust the list. Its remaining records go with the retention, or an unscoped owner deletes them, for whom nothing is checked since every bot is in scope.
 - **The page** shows **Delete** in a review for an `owner` only, behind a modal confirmation that says it can't be undone and names what goes. After it, the review closes and the row leaves the list without reloading it.
 
+## As built in 0.8-q4
+
+Amended on 2026-11-30 (task q4, ADR-0035 decision 6): the permission table gains `cases` and `run-case`, the console's Tests view, both `developer` with the bot in scope, since a run spends tokens; their runs take the playground's limits for the admin. Drafting a test case from a 👎 answer is a `reviewer`'s and calls no action: the page builds it from the review, which now marks 👎 answers with the visitor's comment, a reviewer's to read already.
+
 ## Settled with the maintainer (2026-11-29)
 
 The questions left open in the draft, all settled as recommended. The alternative each one weighed is kept here.

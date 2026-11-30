@@ -197,7 +197,8 @@ Either way, the console then holds a session token for 15 minutes, in memory, se
 | **Bots** | Each bot's resolved configuration, one bot at a time: the model, the instructions as the model gets them (every [prompt version](prompt-versions.md)'s, with its share of new conversations), tool names, knowledge, limits, guardrails, origins, widget settings and texts per language, in sections you open. Built from a fixed list of fields: secrets, keys, hooks and environment values never appear |
 | **Doctor** | The same checks as `npx @boldare/askdare doctor`, shown bot by bot as each is checked |
 | **Playground** | A chat with any bot, through the normal path with the bot's limits and budgets, its answers rendered as the chat renders them. Its turns reach your `onUsage` and are recorded as the console's, so the dashboard leaves them out. The bot can hand off and show forms as in the chat, but nothing reaches your `onHandoff` or `onLead`: a handoff shows what `onHandoff` would have got, and a form shows read-only, since forms are sent from the chat. A bot with [prompt versions](prompt-versions.md) gets a version picker: the conversation runs on the version you pick, and is recorded with it. Its conversation is deleted when you start a new one or leave, as far as the browser allows; retention removes the rest |
-| **Conversations** | With an admin store: visitors' or the playground's conversations, by date or by tokens, or only those with a 👎. Open one to read it, from its stored transcript or, without one, from the conversation store, with where a handoff or a form happened while the conversation store still has it. An `owner` can delete it from there ([Deletion requests](#deletion-requests)) |
+| **Tests** | Each bot's test cases from `eval.cases`, run one at a time or all through the same path as `npx @boldare/askdare eval`, with the answer, its sources and tools beside every check's verdict and reason ([Tests](#tests)) |
+| **Conversations** | With an admin store: visitors' or the playground's conversations, by date or by tokens, or only those with a 👎. Open one to read it, from its stored transcript or, without one, from the conversation store, with where a handoff or a form happened while the conversation store still has it, and which answers the visitor rated 👎, with their comment. From a 👎 answer, a `reviewer` can draft a test case ([Drafting a test case](#drafting-a-test-case-from-a-rated-answer)). An `owner` can delete it from there ([Deletion requests](#deletion-requests)) |
 | **Dashboard** | With `@boldare/askdare-admin` (next step) |
 
 The browser never gets a conversation's ID: lists carry references sealed to your session, which stop working when it ends. Every text from a conversation is shown as text, never as HTML.
@@ -211,8 +212,8 @@ Everyone who signs in has one of four roles, each including the one before ([ADR
 | Role | Sees and does | Spends tokens | Changes or erases data |
 | --- | --- | --- | --- |
 | `viewer` | The dashboard's daily totals: cost, turns, ratings counted, unanswered questions, leads, handoffs and the resolution rate. Nothing about one conversation or one visitor | No | No |
-| `reviewer` | Also the conversations and their reviews, the dashboard's lists, the 👎 answers with their comments and stored transcripts, and the **Bots** view | No | No |
-| `developer` | Also **Doctor** and the **Playground**, as everyone could before roles | Yes, within each bot's limits and budgets | Only its own playground conversations |
+| `reviewer` | Also the conversations and their reviews, the dashboard's lists, the 👎 answers with their comments and stored transcripts, the **Bots** view, and drafting a test case from a 👎 answer, which the page builds and nothing stores | No | No |
+| `developer` | Also **Doctor**, the **Playground** and the **Tests** view, as everyone could before roles | Yes, within each bot's limits and budgets | Only its own playground conversations |
 | `owner` | Also deleting a conversation with its records and files ([Deletion requests](#deletion-requests)), and any later action that erases or changes stored data | Yes | Yes |
 
 Give each user a role, and optionally limit them to some bots, with a map in `allow`:
@@ -239,6 +240,32 @@ admin: {
 - **A change takes effect at the user's next request:** changing a user's role or bots ends their sessions, and they sign in again to get the new ones.
 - **What a role can't use is hidden, and refused:** askdare checks the role and the bots on every request, whatever the page shows. A refused request answers `404`, as an action or a conversation that doesn't exist.
 - **Users and roles stay in your app.** askdare has no user list, invitations or role editing: you grant access by editing `allow` and deploying. There is no role claim in the identity token: the map is the one place that says who may do what, and it shows every grant in code review.
+
+## Tests
+
+The **Tests** view runs the test cases you keep in your repository ([Testing answers](eval.md)) from the console, for a `developer` and up. Pass the case files to the handler; Next bundles them, so askdare reads no files:
+
+```ts
+import support from '@/evals/support.eval.json';
+
+createChatHandler({ bots, admin: { store, console: { allow } }, eval: { cases: [support] } });
+```
+
+- **Pick a bot, then run one case or all of them.** All runs one case at a time. Each result shows the answer as the chat renders it, its sources with their knowledge paths, the tools it called, its tokens and time, and every check's verdict with a short reason, warnings included. Results stay in the page: baselines and regressions are the CLI's.
+- **They are real turns.** They run through the eval path (`source: 'eval'` in `onUsage`, no admin records, nothing delivered for handoffs and forms, the conversation deleted after the run), and count against the playground's limits for you and each bot's budgets. When a limit asks to wait a short while, **Run all** waits and carries on.
+- **A draft case** (`"draft": true`) is listed and can't run until someone reviews it and removes the marker.
+- **Without `eval.cases`,** the view says how to add them. A case file that isn't valid is a setup error the server log names.
+
+## Drafting a test case from a rated answer
+
+The best new cases come from answers visitors rated 👎. In a review, a 👎 answer shows the visitor's comment and, for a `reviewer` and up, **Draft a test case**. The page builds a case file from what the review shows: the bot, its language and the visitor's turns up to that answer, with an empty `expect` and `"draft": true`.
+
+- **Personal data the page can recognize becomes a placeholder** before you see it: email addresses (`[email]`), phone numbers (`[phone]`), URLs with a query string (`[url]`) and runs of six digits or more (`[number]`), highlighted for you to check. Names, addresses and anything else in a visitor's words are yours to find. askdare keeps no identity with a conversation, so when the visitor was signed in the draft says so: check for their name or account details yourself.
+- **The comment and the bad answer are shown beside the draft, never copied into it.** What the answer should have done is your judgment: write it in `expect`.
+- **Copy or download it,** then add it to `evals/`. Nothing is stored or sent, and there is no way to draft many at once. `askdare eval` refuses a file with a draft case until you remove `"draft": true`, which says you reviewed it.
+- **The language** is the bot's. A bot whose language is `auto` follows each visitor, and the conversation's language isn't stored: the draft says `en` and asks you to check it.
+- **A turn with files** can't be part of a case: turns that were only a file are left out, and the draft says how many had files.
+- **The 👎 is found** among the bot's ratings of the days the conversation was active and the day after. A rating given later, or on a very busy bot one past the first 500 👎 of those days, isn't marked.
 
 ## 4. Add the dashboard
 
