@@ -43,6 +43,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0037](0037-file-store.md) | Attachments in your own storage: the `FileStore` port and `@boldare/askdare-s3` | Accepted (task 0.8-x4; built by the file store tasks) |
 | [0038](0038-tools.md) | More tools: remote MCP, `httpTool`, web search, and approving a call | Accepted (task 0.8-x5; built by one task per part) |
 | [0039](0039-prompt-versions.md) | Prompt versions and A/B tests in `defineBot` | Accepted (task 0.8-x6) |
+| [0040](0040-studio.md) | Bots managed in a database: `@boldare/askdare-studio` | Proposed (waits on spike s12) |
 
 ## Template
 

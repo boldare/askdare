@@ -84,6 +84,14 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 - **Handoff adapters and live chat:** Slack, HubSpot and Zendesk. With a person writing in the chat, a setting stops the bot after a handoff (ADR-0030), and a person's reply reaches the widget as `message.received`, so the unread badge counts it (ADR-0033).
 - **Handoff and lead records in the admin store,** beyond counts, only if ADR-0031's "askdare stores no form values" is revisited for these adapters (ADR-0032).
 
+## The studio: bots managed in a database (own track)
+
+An opt-in package, `@boldare/askdare-studio`, released on its own from 0.1.0: bots, console users, roles and an audit log kept in the app's own database and edited in the console, with code still deciding which tools, knowledge, models and budget ceilings a bot may use. Core stays database-free and gains one port. Proposed in [ADR-0040](docs/adr/0040-studio.md), with eight open questions for the maintainer. In this order:
+- spike s12: a bot source backed by Postgres, its cache, and what assumes a fixed array of bots today (`getChatConfig`, `getEmbedConfig`, `embedPath` in `proxy.ts`, sealed grants, budgets, `askdare eval`);
+- the bot source port in core, in a core minor (0.9 or 0.10, set when that release is planned), before 1.0 freezes the API;
+- studio 0.1.0: instructions, texts, greeting, model and settings, limits and an off switch per bot; drafts, publish and rollback as prompt versions (ADR-0039); users, invitations and roles (ADR-0034's four); the audit log; memory and Postgres stores;
+- later, a task each: forms, tools and knowledge picked from code's registry, experiments in the UI, uploading documents to knowledge, Upstash if asked.
+
 ## 1.0: stable
 
 API freeze, a support policy and a migration guide from 0.x. We cut 1.0 once two or three teams have run 0.7 or later in production and two minors have shipped without breaking the API.
