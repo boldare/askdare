@@ -140,6 +140,18 @@ export interface TurnRequest {
   readonly showForm?:
     | ((name: string, callId: string) => Promise<{ readonly handle: string } | undefined>)
     | undefined;
+  /**
+   * Issues the handle of a call that waits for the visitor's approval (ADR-0038, decision 4).
+   * Undefined when it can't: the call then fails without running. Absent: the turn fails such calls.
+   */
+  readonly requestApproval?: ((call: ApprovalCall) => Promise<string | undefined>) | undefined;
+  /**
+   * The visitor's answer to a card, in place of a message: the turn answers the call first (runs
+   * the tool when approved, `{"status":"declined"}` otherwise), then the model goes on. The call's
+   * arguments are those the server read from the stored conversation and checked against the
+   * handle, never the request's. `text` is empty then.
+   */
+  readonly approval?: TurnApprovalAnswer | undefined;
   /** Who runs the turn, for the tools' `ToolContext.source`. Default `chat`. */
   readonly source?: TurnSource | undefined;
   /**
@@ -153,6 +165,21 @@ export interface TurnRequest {
    * chat or the console.
    */
   readonly observe?: TurnObserver | undefined;
+}
+
+/** A stored call of a tool that needs approval. */
+export interface ApprovalCall {
+  readonly callId: string;
+  readonly name: string;
+  /** JSON, as the model wrote it and the conversation stored it. */
+  readonly arguments: string;
+}
+
+/** The visitor's answer to a card, as the turn gets it (ADR-0038, decision 4). */
+export interface TurnApprovalAnswer extends ApprovalCall {
+  readonly approve: boolean;
+  /** Called once, as the turn answers the call: before the tool runs, or with the decline. */
+  readonly answering?: (() => void) | undefined;
 }
 
 /** Who runs a turn: a visitor's chat, the console's playground, or `askdare eval`. */

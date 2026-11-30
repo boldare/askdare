@@ -1,3 +1,4 @@
+import type { ApprovalState } from '../protocol/approval';
 import type { FeedbackHandle } from '../protocol/events';
 import type { FormFieldErrors, FormPurpose } from '../protocol/forms';
 import type { HandoffState } from '../protocol/handoff';
@@ -46,6 +47,24 @@ export interface ChatMessage {
   readonly handoff?: HandoffState | undefined;
   /** Forms shown under this answer, in order (ADR-0031); each stays until it is sent or expires. */
   readonly forms?: readonly MessageForm[] | undefined;
+  /** A tool call this answer asks the visitor to approve before it runs (ADR-0038). */
+  readonly approval?: MessageApproval | undefined;
+}
+
+/**
+ * A card under an answer (ADR-0038): `summary` is what the visitor approves, as plain text.
+ * `pending` takes an answer through `actions.approve`; it shows `approved` or `declined` from the
+ * moment the visitor answers, and `expired` once its 10 minutes passed or they wrote instead.
+ */
+export interface MessageApproval {
+  /** Opaque, unique in the conversation. */
+  readonly callId: string;
+  /** The tool's name. */
+  readonly name: string;
+  readonly summary: string;
+  readonly state: ApprovalState;
+  /** What `actions.approve` takes, while pending. */
+  readonly handle?: string | undefined;
 }
 
 /**

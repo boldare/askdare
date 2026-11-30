@@ -47,6 +47,8 @@ export const GALLERY_STATES = [
   'handoff',
   'form',
   'form-errors',
+  'approval',
+  'approval-answered',
 ] as const;
 export type GalleryState = (typeof GALLERY_STATES)[number];
 

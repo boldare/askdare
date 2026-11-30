@@ -35,6 +35,14 @@ const SAMPLE_EVENTS: readonly ProtocolEvent[] = [
     purpose: 'handoff',
   },
   { type: 'handoff', messageId: 'msg_1', state: 'sent' },
+  {
+    type: 'tool.approval',
+    messageId: 'msg_1',
+    callId: 'call_3',
+    name: 'book_call',
+    summary: 'Book a call on Tuesday at 10:00',
+    handle: 'approval.handle',
+  },
   { type: 'message.end', messageId: 'msg_1', reason: 'completed' },
   { type: 'error', code: 'rate_limited', message: 'Too many messages.', retryAfterMs: 1500 },
 ];

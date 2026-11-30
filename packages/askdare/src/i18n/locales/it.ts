@@ -48,6 +48,11 @@ export const IT: Dictionary = {
   'form.optional': '(facoltativo)',
   'form.choose': 'Scegli…',
   'form.expired': 'Questo modulo non è più disponibile.',
+  'approval.approve': 'Approva',
+  'approval.decline': 'Rifiuta',
+  'approval.approved': 'Approvato.',
+  'approval.declined': 'Rifiutato.',
+  'approval.expired': 'Questa richiesta è scaduta. Chiedi di nuovo se lo vuoi ancora.',
   'message.attachments.one': '{count} allegato',
   'message.attachments.other': '{count} allegati',
   'attachment.list': 'Allegati',
@@ -118,4 +123,5 @@ export const IT: Dictionary = {
   'error.form.tooLong': 'Massimo {max} caratteri.',
   'error.form.option': 'Scegli una delle opzioni.',
   'error.form.invalid': 'Contiene caratteri non accettati.',
+  'error.approvalAnswered': 'A questa richiesta è già stata data una risposta.',
 };

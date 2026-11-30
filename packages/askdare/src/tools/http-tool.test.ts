@@ -124,7 +124,7 @@ describe('httpTool definition', () => {
     ).toThrow(/https: in production/);
   });
 
-  it('needs approval: false for any method but GET, and no body on a GET', () => {
+  it('needs approval, a summary or false, for any method but GET, and no body on a GET', () => {
     expect(() =>
       httpTool({
         name: 'x',
@@ -144,6 +144,26 @@ describe('httpTool definition', () => {
         approval: false,
       }),
     ).not.toThrow();
+    const booked = httpTool({
+      name: 'x',
+      description: 'd',
+      input,
+      url: 'https://shop.example.com/api/{id}',
+      method: 'POST',
+      approval: { summary: ({ id }) => `Cancel order ${id}` },
+    });
+    expect(booked.approval?.summary({ id: 'A1' })).toBe('Cancel order A1');
+    expect(() =>
+      httpTool({
+        name: 'x',
+        description: 'd',
+        input,
+        url: 'https://shop.example.com/api/{id}',
+        method: 'POST',
+        // @ts-expect-error -- approval is a summary or false
+        approval: true,
+      }),
+    ).toThrow(/approval must be/);
     expect(() =>
       httpTool({
         name: 'x',

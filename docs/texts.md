@@ -260,6 +260,11 @@ The table is generated from the library's dictionaries with `pnpm --filter @bold
 | `form.optional` | (optional) | (nepovinné) | (freiwillig) | (opcional) | (facultatif) | (facoltativo) | (opcjonalnie) |
 | `form.choose` | Choose… | Vyberte… | Bitte wählen… | Elige… | Choisissez… | Scegli… | Wybierz… |
 | `form.expired` | This form is no longer available. | Tento formulář už není k dispozici. | Dieses Formular ist nicht mehr verfügbar. | Este formulario ya no está disponible. | Ce formulaire n’est plus disponible. | Questo modulo non è più disponibile. | Ten formularz nie jest już dostępny. |
+| `approval.approve` | Approve | Schválit | Bestätigen | Aprobar | Approuver | Approva | Zatwierdź |
+| `approval.decline` | Decline | Odmítnout | Ablehnen | Rechazar | Refuser | Rifiuta | Odrzuć |
+| `approval.approved` | Approved. | Schváleno. | Bestätigt. | Aprobado. | Approuvé. | Approvato. | Zatwierdzono. |
+| `approval.declined` | Declined. | Odmítnuto. | Abgelehnt. | Rechazado. | Refusé. | Rifiutato. | Odrzucono. |
+| `approval.expired` | This request expired. Ask again if you still want it. | Platnost této žádosti vypršela. Pokud o to stále stojíte, požádejte znovu. | Diese Anfrage ist abgelaufen. Frag noch einmal, wenn du es weiterhin möchtest. | Esta solicitud ha caducado. Vuelve a pedirlo si aún lo quieres. | Cette demande a expiré. Redemandez si vous le souhaitez toujours. | Questa richiesta è scaduta. Chiedi di nuovo se lo vuoi ancora. | Ta prośba wygasła. Poproś ponownie, jeśli nadal tego chcesz. |
 | `message.attachments.zero` | — | — | — | — | — | — | — |
 | `message.attachments.one` | {count} attachment | {count} příloha | {count} Anhang | {count} archivo adjunto | {count} pièce jointe | {count} allegato | {count} załącznik |
 | `message.attachments.two` | — | — | — | — | — | — | — |
@@ -332,6 +337,7 @@ The table is generated from the library's dictionaries with `pnpm --filter @bold
 | `error.form.tooLong` | Use at most {max} characters. | Zadejte nejvýše {max} znaků. | Höchstens {max} Zeichen. | Usa como máximo {max} caracteres. | {max} caractères au maximum. | Massimo {max} caratteri. | Wpisz maksymalnie {max} znaków. |
 | `error.form.option` | Choose one of the options. | Vyberte jednu z možností. | Wähle eine der Optionen. | Elige una de las opciones. | Choisissez l’une des options. | Scegli una delle opzioni. | Wybierz jedną z opcji. |
 | `error.form.invalid` | This contains characters that can’t be accepted. | Obsahuje znaky, které nelze přijmout. | Das enthält Zeichen, die nicht erlaubt sind. | Contiene caracteres que no se pueden aceptar. | Ce champ contient des caractères non acceptés. | Contiene caratteri non accettati. | To pole zawiera niedozwolone znaki. |
+| `error.approvalAnswered` | This request was already answered. | Na tuto žádost už bylo odpovězeno. | Diese Anfrage wurde bereits beantwortet. | Esta solicitud ya se respondió. | Cette demande a déjà reçu une réponse. | A questa richiesta è già stata data una risposta. | Na tę prośbę już odpowiedziano. |
 
 A dash (—) means the language has no text of its own for that plural category, so the widget shows the `other` text.
 <!-- END:generated-texts -->

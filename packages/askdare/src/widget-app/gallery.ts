@@ -93,6 +93,19 @@ const withForm = (form: Partial<MessageForm>): readonly ChatMessage[] => [
   }),
 ];
 
+/** A call to approve under an answer (ADR-0038), in one of its states. */
+const card = (
+  callId: string,
+  summary: string,
+  state: NonNullable<ChatMessage['approval']>['state'],
+): ChatMessage['approval'] => ({
+  callId,
+  name: 'book_call',
+  summary,
+  state,
+  ...(state === 'pending' ? { handle: 'h' } : {}),
+});
+
 /** Every state a theme has to look right in. */
 export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
   welcome: { messages: [] },
@@ -170,5 +183,50 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
       errors: { email: 'error.form.email', consent: 'error.form.required' },
     }),
     config: { forms: [CONTACT] },
+  },
+  // A call that waits for the visitor's approval under the latest answer (ADR-0038).
+  approval: {
+    messages: [
+      ...conversation.slice(0, 2),
+      message('u2', 'user', 'Book us a call on Tuesday at 10:00, ana@example.com.'),
+      message('a2', 'assistant', 'I can book that call for you. Please approve it below.', {
+        approval: card(
+          'c1',
+          'Book a 30-minute call on Tuesday at 10:00 for ana@example.com',
+          'pending',
+        ),
+      }),
+    ],
+  },
+  // Approved, then declined, then left to expire: each card keeps its outcome.
+  'approval-answered': {
+    messages: [
+      message('u1', 'user', 'Book us a call on Tuesday at 10:00, ana@example.com.'),
+      message('a1', 'assistant', 'Please approve it below.', {
+        approval: card(
+          'c1',
+          'Book a 30-minute call on Tuesday at 10:00 for ana@example.com',
+          'approved',
+        ),
+      }),
+      message('a2', 'assistant', 'Booked: see you on Tuesday at 10:00.'),
+      message('u2', 'user', 'And one on Friday at 9:00?'),
+      message('a3', 'assistant', 'Please approve it below.', {
+        approval: card(
+          'c2',
+          'Book a 30-minute call on Friday at 9:00 for ana@example.com',
+          'declined',
+        ),
+      }),
+      message('a4', 'assistant', 'All right, I didn’t book the call.'),
+      message('u3', 'user', 'Then Monday at 14:00.'),
+      message('a5', 'assistant', '', {
+        approval: card(
+          'c3',
+          'Book a 30-minute call on Monday at 14:00 for ana@example.com',
+          'expired',
+        ),
+      }),
+    ],
   },
 };

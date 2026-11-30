@@ -1,9 +1,10 @@
 import type { TextKey } from '../i18n/texts';
+import type { ApprovalState } from '../protocol/approval';
 import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { FormFieldErrors } from '../protocol/forms';
 import type { HandoffState } from '../protocol/handoff';
 import { parseEvent } from '../protocol/validate';
-import { ChatClient, SessionRefused } from './chat-client';
+import { ChatClient, type OutgoingMessage, SessionRefused } from './chat-client';
 import type { ChatConfig } from './config';
 import { type ChatEvent, type ChatEventListener, eventListeners } from './events';
 import type { PageOptions } from './page-options';
@@ -67,6 +68,12 @@ export interface ChatActions {
    * per field or an `error`.
    */
   submitForm(handle: string, values: Readonly<Record<string, string | boolean>>): Promise<void>;
+  /**
+   * Answers a pending approval card by its `handle` (ADR-0038): approves the tool call, or
+   * declines it. The card shows the answer at once, and the bot writes a new answer, as for a
+   * message. Does nothing while a turn runs. A card the server no longer takes is `expired`.
+   */
+  approve(handle: string, approve: boolean): Promise<void>;
   /** Closes the question after 👎 without a comment. */
   dismissComment(): void;
   /** Moves keyboard focus to the message field, wherever focus is now. */
@@ -451,6 +458,61 @@ export function createChatStore(
     );
   };
 
+  /**
+   * Runs one turn: the visitor's message, or their answer to a card, and the answer to it. Resolves
+   * to the error's code when the turn failed before an answer started.
+   */
+  const converse = async (message: OutgoingMessage): Promise<ErrorCode | undefined> => {
+    const controller = new AbortController();
+    turn = controller;
+    const begun = Date.now();
+    let failed: ErrorCode | undefined;
+    let answer: string | undefined;
+    const end = (outcome: 'completed' | 'stopped' | 'failed'): void => {
+      if (endTurn !== end) return;
+      endTurn = undefined;
+      const received = state.messages.find((item) => item.id === answer);
+      events.emit({
+        type: 'message.received',
+        bot,
+        outcome,
+        durationMs: Date.now() - begun,
+        citations: received?.citations.length ?? 0,
+      });
+    };
+    endTurn = end;
+    const fail = (problem: { readonly code: ErrorCode; readonly message: string }): void => {
+      failed = problem.code;
+      events.emit({ type: 'error', bot, code: problem.code });
+      set({ error: problem.message, messages: failStreaming(state.messages) });
+    };
+    const lost = await client.send(
+      message,
+      (event) => {
+        const next = activityFor(event, t);
+        if (next !== undefined) set({ activity: next });
+        if (event.type === 'message.start') answer = event.messageId;
+        if (event.type === 'error') fail(event);
+        else apply(event);
+      },
+      controller.signal,
+      // Quietly, in the status, until the answer goes on.
+      (reconnecting) => set({ activity: reconnecting ? t('status.reconnecting') : null }),
+    );
+    // The answer couldn't be resumed: the history has it once it is done.
+    if (lost && !(await recover(controller.signal)) && !controller.signal.aborted) fail(lost);
+    if (turn === controller) turn = undefined;
+    end(failed ? 'failed' : controller.signal.aborted ? 'stopped' : 'completed');
+    if (controller.signal.aborted) {
+      // The chat stopped mid-answer: nothing streams into it any more.
+      set({ activity: null, busy: false, messages: failStreaming(state.messages) });
+      return;
+    }
+    set({ activity: null, busy: false });
+    focus('input');
+    return answer ? undefined : failed;
+  };
+
   const actions: ChatActions = {
     async send(picked) {
       const text = (picked ?? state.draft).trim();
@@ -482,7 +544,12 @@ export function createChatStore(
         error: undefined,
         busy: true,
         messages: [
-          ...state.messages,
+          // A card left waiting is not approved: the server answers it so (ADR-0038).
+          ...state.messages.map((item) =>
+            item.approval?.state === 'pending'
+              ? { ...item, approval: { ...item.approval, state: 'expired' as const } }
+              : item,
+          ),
           {
             id: nextLocalId(),
             role: 'user',
@@ -501,54 +568,11 @@ export function createChatStore(
         attachments: files.length,
         source,
       });
-      const context = config.pageContext ? state.page.context : undefined;
-      const controller = new AbortController();
-      turn = controller;
-      const begun = Date.now();
-      let failed = false;
-      let answer: string | undefined;
-      const end = (outcome: 'completed' | 'stopped' | 'failed'): void => {
-        if (endTurn !== end) return;
-        endTurn = undefined;
-        const received = state.messages.find((message) => message.id === answer);
-        events.emit({
-          type: 'message.received',
-          bot,
-          outcome,
-          durationMs: Date.now() - begun,
-          citations: received?.citations.length ?? 0,
-        });
-      };
-      endTurn = end;
-      const fail = (problem: { readonly code: ErrorCode; readonly message: string }): void => {
-        failed = true;
-        events.emit({ type: 'error', bot, code: problem.code });
-        set({ error: problem.message, messages: failStreaming(state.messages) });
-      };
-      const lost = await client.send(
-        { text, attachments: handles, context },
-        (event) => {
-          const next = activityFor(event, t);
-          if (next !== undefined) set({ activity: next });
-          if (event.type === 'message.start') answer = event.messageId;
-          if (event.type === 'error') fail(event);
-          else apply(event);
-        },
-        controller.signal,
-        // Quietly, in the status, until the answer goes on.
-        (reconnecting) => set({ activity: reconnecting ? t('status.reconnecting') : null }),
-      );
-      // The answer couldn't be resumed: the history has it once it is done.
-      if (lost && !(await recover(controller.signal)) && !controller.signal.aborted) fail(lost);
-      if (turn === controller) turn = undefined;
-      end(failed ? 'failed' : controller.signal.aborted ? 'stopped' : 'completed');
-      if (controller.signal.aborted) {
-        // The chat stopped mid-answer: nothing streams into it any more.
-        set({ activity: null, busy: false, messages: failStreaming(state.messages) });
-        return;
-      }
-      set({ activity: null, busy: false });
-      focus('input');
+      await converse({
+        text,
+        attachments: handles,
+        context: config.pageContext ? state.page.context : undefined,
+      });
     },
 
     setDraft(text) {
@@ -793,6 +817,25 @@ export function createChatStore(
               ? { state: 'open', errors }
               : { state: 'open', error: error ?? t('error.upstream_error') },
       );
+    },
+
+    async approve(handle, approve) {
+      const message = state.messages.find((item) => item.approval?.handle === handle);
+      const card = message?.approval;
+      if (!message || card?.state !== 'pending' || state.phase !== 'ready' || state.busy) return;
+      const mark = (to: ApprovalState): void =>
+        set({
+          messages: state.messages.map((item) =>
+            item.id === message.id ? { ...item, approval: { ...card, state: to } } : item,
+          ),
+        });
+      mark(approve ? 'approved' : 'declined');
+      set({ error: undefined, busy: true });
+      const failed = await converse({ text: '', approval: { handle, approve } });
+      // Refused before the answer started: gone (404), or still waiting. One answered before (409)
+      // keeps what this visitor chose.
+      if (failed === 'not_found') mark('expired');
+      else if (failed && failed !== 'invalid_input') mark('pending');
     },
 
     dismissComment() {

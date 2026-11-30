@@ -51,6 +51,11 @@ export const CS: Dictionary = {
   'form.optional': '(nepovinné)',
   'form.choose': 'Vyberte…',
   'form.expired': 'Tento formulář už není k dispozici.',
+  'approval.approve': 'Schválit',
+  'approval.decline': 'Odmítnout',
+  'approval.approved': 'Schváleno.',
+  'approval.declined': 'Odmítnuto.',
+  'approval.expired': 'Platnost této žádosti vypršela. Pokud o to stále stojíte, požádejte znovu.',
   'message.attachments.one': '{count} příloha',
   'message.attachments.few': '{count} přílohy',
   'message.attachments.many': '{count} přílohy',
@@ -122,4 +127,5 @@ export const CS: Dictionary = {
   'error.form.tooLong': 'Zadejte nejvýše {max} znaků.',
   'error.form.option': 'Vyberte jednu z možností.',
   'error.form.invalid': 'Obsahuje znaky, které nelze přijmout.',
+  'error.approvalAnswered': 'Na tuto žádost už bylo odpovězeno.',
 };

@@ -19,6 +19,9 @@ import {
 } from '../knowledge/tool';
 import type { ToolUi } from '../protocol/tool-ui';
 import {
+  ApprovalSummaryError,
+  approvalSummary,
+  needsApproval,
   readToolReplies,
   readToolUi,
   type StoredToolCall,
@@ -28,7 +31,7 @@ import {
 } from '../tools/define-tool';
 import { HANDOFF, HANDOFF_DESCRIPTION, handoffParameters } from '../tools/handoff';
 import { HTTP_CALL, type HttpCallResult, isHttpTool } from '../tools/http-tool';
-import { FAILURES, httpFailure, wrapToolOutput } from '../tools/outputs';
+import { APPROVAL_OUTPUTS, FAILURES, httpFailure, wrapToolOutput } from '../tools/outputs';
 import { modelForms, SHOW_FORM, showFormDescription, showFormParameters } from '../tools/show-form';
 import {
   SUGGEST_REPLIES,
@@ -43,6 +46,10 @@ const MAX_OUTPUT_CHARS = 16_000;
 
 const definitions = new WeakMap<Bot, ResponseTool[]>();
 
+/** Ends the description of a tool that needs approval (ADR-0038, decision 4). */
+export const APPROVAL_SENTENCE =
+  'The visitor approves each call in the chat before it runs; the output says whether they did.';
+
 /** The bot's tools as the Responses API expects them, converted once per bot. */
 export function responseTools(bot: Bot): ResponseTool[] {
   let tools = definitions.get(bot);
@@ -50,7 +57,7 @@ export function responseTools(bot: Bot): ResponseTool[] {
     tools = bot.tools.map((tool): ResponseTool => {
       const converted = zodResponsesFunction({
         name: tool.name,
-        description: tool.description,
+        description: tool.approval ? `${tool.description} ${APPROVAL_SENTENCE}` : tool.description,
         parameters: tool.input,
       });
       return {
@@ -457,6 +464,79 @@ export async function executeCalls(
   );
   if (replies) handlers.onReplies?.(replies);
   return outputs;
+}
+
+/** A card the turn shows: the call that waits, and what the visitor approves. */
+export interface ApprovalCard {
+  readonly callId: string;
+  readonly name: string;
+  readonly summary: string;
+  readonly handle: string;
+}
+
+/**
+ * Triages a step's calls of tools that need approval (ADR-0038, decision 4): none of them runs.
+ * The first whose arguments fit and whose summary can be written becomes the turn's card, when
+ * the turn has none yet and a handle can be issued: it stays without output until the visitor
+ * answers. Every other one is answered now: `one_at_a_time` after the card, an argument error, or
+ * a failure. The live turn and the history pick the card the same way (`approvalSummary`).
+ */
+export async function triageApprovals(
+  calls: readonly FunctionCall[],
+  request: TurnRequest,
+  carded: boolean,
+): Promise<{ readonly card?: ApprovalCard | undefined; readonly outputs: ResponseInputItem[] }> {
+  let card: ApprovalCard | undefined;
+  const outputs: ResponseInputItem[] = [];
+  const answer = (call: FunctionCall, output: string): void => {
+    outputs.push({ type: 'function_call_output', call_id: call.callId, output });
+  };
+  for (const call of calls) {
+    const tool = request.bot.tools.find((each) => each.name === call.name);
+    if (!tool || !needsApproval(tool)) continue;
+    if (carded || card) {
+      answer(call, APPROVAL_OUTPUTS.oneAtATime);
+      continue;
+    }
+    let args: unknown;
+    try {
+      args = JSON.parse(call.arguments);
+    } catch {
+      answer(call, JSON.stringify({ error: 'Arguments were not valid JSON.' }));
+      continue;
+    }
+    const parsed = tool.input.safeParse(args);
+    if (!parsed.success) {
+      answer(
+        call,
+        JSON.stringify({ error: `Invalid arguments: ${z.prettifyError(parsed.error)}` }),
+      );
+      continue;
+    }
+    const summary = approvalSummary(tool, call.arguments, (error) => {
+      // The developer's function: its class only, since its message may quote the arguments.
+      console.error(
+        error instanceof ApprovalSummaryError
+          ? `[askdare] approval summary of tool "${tool.name}" was refused: ${error.message}.`
+          : `[askdare] approval summary of tool "${tool.name}" failed: ${errorKind(error)}.`,
+      );
+    });
+    const handle =
+      summary === undefined
+        ? undefined
+        : await request
+            .requestApproval?.({ callId: call.callId, name: call.name, arguments: call.arguments })
+            .catch((error: unknown) => {
+              console.error(`[askdare] could not issue an approval handle: ${errorKind(error)}.`);
+              return undefined;
+            });
+    if (summary === undefined || handle === undefined) {
+      answer(call, JSON.stringify(FAILURES.failed));
+      continue;
+    }
+    card = { callId: call.callId, name: call.name, summary, handle };
+  }
+  return { card, outputs };
 }
 
 /**

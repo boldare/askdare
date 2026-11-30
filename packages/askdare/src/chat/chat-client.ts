@@ -1,3 +1,4 @@
+import type { ApprovalAnswer } from '../protocol/approval';
 import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { ChatForm } from '../protocol/forms';
 import type { HistoryResponse } from '../protocol/history';
@@ -65,6 +66,8 @@ export interface OutgoingMessage {
   readonly context?: string | undefined;
   /** Handles returned by {@link ChatClient.upload}. */
   readonly attachments?: readonly string[];
+  /** The visitor's answer to an approval card, with an empty `text` (ADR-0038). */
+  readonly approval?: ApprovalAnswer | undefined;
 }
 
 export interface UploadedFile {
@@ -476,6 +479,7 @@ export class ChatClient {
         text: message.text,
         locale: this.#locale,
         ...(message.attachments?.length ? { attachments: message.attachments } : {}),
+        ...(message.approval ? { approval: message.approval } : {}),
         ...(context ? { context } : {}),
         ...(resumeToken ? { resumeToken } : {}),
       });

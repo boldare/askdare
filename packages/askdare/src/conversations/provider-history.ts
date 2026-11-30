@@ -28,7 +28,21 @@ export interface HistoryPage {
   readonly next?: HistoryPosition | undefined;
   /** The handoff each handoff form on the page continues, by the form's call ID (ADR-0030). */
   readonly origins?: ReadonlyMap<string, FormOrigin> | undefined;
+  /**
+   * The stored arguments of each card still waiting for the visitor's approval, by its call ID
+   * (ADR-0038), for the hash its fresh handle is bound to. Never sent to the client.
+   */
+  readonly waiting?: ReadonlyMap<string, string> | undefined;
 }
+
+/**
+ * The summary a visitor approves for a stored call, when the call is of a tool that needs approval
+ * and its arguments fit (ADR-0038); undefined for any other call.
+ */
+export type ApprovalReader = (call: {
+  readonly name: string;
+  readonly arguments: string;
+}) => string | undefined;
 
 export interface HistoryRequest {
   readonly signal?: AbortSignal | undefined;
@@ -43,6 +57,8 @@ export interface HistoryRequest {
    * stored with the text, or through `passage()` where the provider stored none.
    */
   readonly knowledge?: KnowledgeIndex | undefined;
+  /** Rebuilds each answer's approval card from its stored call (ADR-0038). */
+  readonly approval?: ApprovalReader | undefined;
 }
 
 /** Reads one page of a conversation's visible messages, oldest first. */

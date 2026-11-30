@@ -17,7 +17,10 @@ export interface FakeRequest {
 
 export interface FakeServerOptions {
   /** Events streamed back for each message; by default an echo of the text. */
-  readonly answer?: (text: string) => readonly ProtocolEvent[];
+  readonly answer?: (
+    text: string,
+    body: Readonly<Record<string, unknown>>,
+  ) => readonly ProtocolEvent[] | Response;
   readonly history?: readonly HistoryMessage[];
   /**
    * Answers `/history` by its `before` (undefined: the latest page) and resume token instead of
@@ -136,7 +139,7 @@ export function fakeServer(options: FakeServerOptions = {}): FakeServer {
         const events = resumed
           ? (options.resume?.(body) ??
             Response.json({ error: { code: 'not_found', message: 'Not found.' } }, { status: 404 }))
-          : (options.answer ?? echo)(String(body['text']));
+          : (options.answer ?? echo)(String(body['text']), body);
         if (events instanceof Response) return events;
         // Numbered as in the turn: a resume goes on after the last event the client had.
         const first = resumed ? Number(body['after']) + 1 : 1;

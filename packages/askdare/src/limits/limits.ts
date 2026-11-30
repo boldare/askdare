@@ -10,6 +10,9 @@ const DAY = 24 * HOUR;
 const CONVERSATION_TTL = 30 * DAY;
 /** A form's handle lives a day; its claim a little longer. */
 const FORM_CLAIM_WINDOW = DAY + HOUR;
+/** An approval handle lives 10 minutes (ADR-0038); its claim a little longer. */
+const APPROVAL_WINDOW = 10 * MINUTE;
+const APPROVAL_CLAIM_WINDOW = APPROVAL_WINDOW + MINUTE;
 /** Dictations transcribing at once, per IP and per bot, which bounds how far parallel requests can overshoot. */
 const TRANSCRIPTIONS_IN_FLIGHT_PER_IP = 2;
 const TRANSCRIPTIONS_IN_FLIGHT_PER_BOT = 10;
@@ -177,6 +180,18 @@ export interface Limits {
    * when the submission fails, so the visitor can send it again.
    */
   claimForm(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /**
+   * Opens the 10 minutes in which the call under `key` may be approved (ADR-0038, decision 4), so
+   * the history can give a reloaded card a handle for the rest of them.
+   */
+  openApproval(key: string): Promise<void>;
+  /** The milliseconds left to approve the call under `key`; 0 once they are over, or unknown. */
+  approvalLeft(key: string): Promise<number>;
+  /**
+   * Claims the one answer to the call under `key`; undefined when it was claimed already. Release
+   * it when the answer fails before the call is answered, so the visitor can try again.
+   */
+  claimApproval(key: string): Promise<{ release(): Promise<void> } | undefined>;
   /** File uploads: no tokens until sent (then reserved with the turn), but they use storage. */
   checkUpload(bot: Bot, keys: UploadLimitKeys): Promise<void>;
   /** Dictations: rate per visitor, then the longest allowed duration reserved against daily speech budgets. */
@@ -235,6 +250,22 @@ export function createLimits(options: LimitsOptions): Limits {
 
   const assertEnabled = (): void => {
     if (options.disabled?.()) throw new AskdareError('bot_unavailable');
+  };
+
+  /** The one use of a key: the first `hit` takes it; a later one refunds itself and gets none. */
+  const claimOnce = async (
+    claim: string,
+    windowMs: number,
+  ): Promise<{ release(): Promise<void> } | undefined> => {
+    const { count } = await store.hit(claim, windowMs, 1);
+    const release = async (): Promise<void> => {
+      await store.hit(claim, windowMs, -1);
+    };
+    if (count > 1) {
+      await release();
+      return undefined;
+    }
+    return { release };
   };
 
   const enforce = async (
@@ -558,18 +589,15 @@ export function createLimits(options: LimitsOptions): Limits {
       await enforce(`ask:fvd:${bot.id}:${keys.visitorId}:${day()}`, 2 * DAY, 20);
       await enforce(`ask:fid:${bot.id}:${keys.clientIp}:${day()}`, 2 * DAY, 20);
     },
-    async claimForm(key) {
-      const claim = `ask:fs:${key}`;
-      const { count } = await store.hit(claim, FORM_CLAIM_WINDOW, 1);
-      const release = async (): Promise<void> => {
-        await store.hit(claim, FORM_CLAIM_WINDOW, -1);
-      };
-      if (count > 1) {
-        await release();
-        return undefined;
-      }
-      return { release };
+    claimForm: (key) => claimOnce(`ask:fs:${key}`, FORM_CLAIM_WINDOW),
+    async openApproval(key) {
+      await store.hit(`ask:ao:${key}`, APPROVAL_WINDOW, 1);
     },
+    async approvalLeft(key) {
+      const { count, resetMs } = await store.hit(`ask:ao:${key}`, APPROVAL_WINDOW, 0);
+      return count > 0 ? Math.max(0, resetMs) : 0;
+    },
+    claimApproval: (key) => claimOnce(`ask:ac:${key}`, APPROVAL_CLAIM_WINDOW),
     async checkUpload(bot, keys) {
       assertEnabled();
       await enforce(

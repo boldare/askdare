@@ -483,3 +483,58 @@ describe('prompt versions in grants (ADR-0039, decision 2)', () => {
     expect(readable(sealed)).not.toContain('shorter');
   });
 });
+
+describe('approval handles (ADR-0038)', () => {
+  const grant = {
+    visitorId: `v_${'a'.repeat(32)}`,
+    conversationId: 'conv_1',
+    callId: 'call_1',
+    name: 'book_call',
+    hash: 'f'.repeat(64),
+  };
+
+  it('round-trips, bound to the bot, and lives ten minutes or what is left of them', async () => {
+    let now = 1_000_000;
+    const service = await createTokenService({ secret: SECRET_FOR_APPROVALS, now: () => now });
+    const issued = await service.issueApproval('support', { ...grant, identityKey: 'k' });
+    expect(issued.expiresAt).toBe(now + 600);
+    expect(await service.verifyApproval(issued.token, 'support')).toEqual({
+      ...grant,
+      identityKey: 'k',
+    });
+    await expect(service.verifyApproval(issued.token, 'other')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    // Never longer than ten minutes, whatever is asked.
+    expect((await service.issueApproval('support', grant, 3600)).expiresAt).toBe(now + 600);
+    expect((await service.issueApproval('support', grant, 42)).expiresAt).toBe(now + 42);
+    now += 601;
+    await expect(service.verifyApproval(issued.token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
+  it('is its own kind of token', async () => {
+    const service = await createTokenService({ secret: SECRET_FOR_APPROVALS });
+    const form = await service.issueForm('support', {
+      visitorId: grant.visitorId,
+      conversationId: 'conv_1',
+      callId: 'call_1',
+      form: 'contact',
+      purpose: 'lead',
+      locale: 'en',
+    });
+    await expect(service.verifyApproval(form.token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const approval = await service.issueApproval('support', grant);
+    await expect(service.verifyForm(approval.token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    await expect(service.verifyApproval('forged', 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+});
+
+const SECRET_FOR_APPROVALS = 'YXBwcm92YWwtaGFuZGxlLXNlY3JldC0xMjM0NTY3ODkw';

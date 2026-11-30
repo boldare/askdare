@@ -1,3 +1,4 @@
+import { APPROVAL_STATES, isApprovalSummary, MAX_APPROVAL_HANDLE } from './approval';
 import { ERROR_CODES, MESSAGE_END_REASONS, type ProtocolEvent } from './events';
 import {
   type ChatForm,
@@ -138,6 +139,9 @@ const CITATION = { index: is((value) => integer(value, 1)), title: string(1), 'u
 const TOOL_UI = { callId: id, name: pattern(TOOL_NAME), data: is(isToolUiData) };
 const replies: Parse = (value) => (isReplyList(value) ? [...value] : undefined);
 const handoff = among(HANDOFF_STATES);
+/** A card's fields, but its state and handle (ADR-0038). */
+const APPROVAL = { callId: id, name: pattern(TOOL_NAME), summary: is(isApprovalSummary) };
+const approvalHandle = string(1, MAX_APPROVAL_HANDLE);
 
 /** Error parameters: up to 32-character keys, short texts and finite numbers. */
 const params: Parse = (value) => {
@@ -178,6 +182,7 @@ const EVENTS: Readonly<Record<ProtocolEvent['type'], Readonly<Record<string, Par
     handle: string(1, MAX_FORM_HANDLE),
     purpose: among(FORM_PURPOSES),
   },
+  'tool.approval': { messageId: id, ...APPROVAL, handle: approvalHandle },
   'message.end': {
     messageId: id,
     reason: among(MESSAGE_END_REASONS),
@@ -322,6 +327,7 @@ const historyMessage = object({
     MAX_MESSAGE_FORMS,
     'callId',
   ),
+  'approval?': object({ ...APPROVAL, state: among(APPROVAL_STATES), 'handle?': approvalHandle }),
 });
 
 /** The answer of `POST /history`, or undefined when it breaks the protocol. */

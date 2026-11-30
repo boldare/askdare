@@ -9,6 +9,7 @@ import type {
   ModelGateway,
   TokenUsage,
   ToolCallRecord,
+  TurnApprovalAnswer,
   TurnAttachment,
   TurnObserver,
   TurnRequest,
@@ -59,8 +60,18 @@ export interface StreamTurnOptions {
   readonly onEvent?: ((event: ProtocolEvent) => void) | undefined;
   /** The eval path only: what the turn's searches returned and its answer cited. */
   readonly observe?: TurnObserver | undefined;
-  /** Already validated user message; empty when only files are sent. */
+  /** Already validated user message; empty when only files are sent, or with `approval`. */
   readonly text: string;
+  /**
+   * The visitor's answer to a card, in place of a message (ADR-0038): the call as the server read
+   * it from the stored conversation and checked against the handle.
+   */
+  readonly approval?: Omit<TurnApprovalAnswer, 'answering'> | undefined;
+  /**
+   * Gives the answer's one-time claim back when the turn fails before it answered the call, so
+   * the visitor can answer the card again.
+   */
+  readonly releaseApproval?: (() => Promise<void>) | undefined;
   /** Files from verified attachment handles. */
   readonly attachments?: readonly TurnAttachment[];
   /** What the host page says about itself; untrusted. */
@@ -126,7 +137,9 @@ export interface StreamTurnOptions {
    * known. Absent for a bot with neither.
    */
   readonly actions?:
-    | ((conversationId: string) => Promise<Pick<TurnRequest, 'handoff' | 'showForm'>>)
+    | ((
+        conversationId: string,
+      ) => Promise<Pick<TurnRequest, 'handoff' | 'showForm' | 'requestApproval'>>)
     | undefined;
   /**
    * The console's playground only (ADR-0032, "As built"): called once with a writer for frames
@@ -205,7 +218,13 @@ function logError(error: AskdareError): void {
 const COMPACTION_DEADLINE_MS = 90_000;
 
 /** Events that carry the answer's content, held back while output checks run (docs/guardrails.md). */
-const HELD: ReadonlySet<ProtocolEvent['type']> = new Set(['text.delta', 'citation', 'tool.ui']);
+const HELD: ReadonlySet<ProtocolEvent['type']> = new Set([
+  'text.delta',
+  'citation',
+  'tool.ui',
+  // A card shows only under an answer the checks passed as it was (ADR-0038).
+  'tool.approval',
+]);
 
 /** What a failing hook is logged as: its error's name, never its message, which may hold data. */
 export function hookError(error: unknown): string {
@@ -331,6 +350,8 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       let outcome: ChatUsageReport['outcome'] = 'completed';
       let errorCode: ErrorCode | undefined;
       let release: (() => Promise<void>) | undefined;
+      // Whether the turn answered the card's call, after which its claim stays taken.
+      let answeredCall = false;
       // What the visitor sent, after `onInput`, and what the checks did with the answer.
       let input = '';
       let verdict: ChatTranscriptReport['check'];
@@ -396,9 +417,11 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           release = await options.lockConversation(conversationId);
         }
         // Before a conversation exists: a blocked first message leaves nothing behind.
-        const text = checksInput(bot.guardrails)
-          ? await guardInput(options.text, options.pageContext, guard)
-          : options.text;
+        // An answer to a card has no text of the visitor's to check.
+        const text =
+          checksInput(bot.guardrails) && !options.approval
+            ? await guardInput(options.text, options.pageContext, guard)
+            : options.text;
         input = text;
         if (visitorLeft()) return;
         if (conversationId === undefined) {
@@ -442,6 +465,16 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           emit: emitTurn,
           source: options.source ?? 'chat',
           ...(serviceTier ? { serviceTier } : {}),
+          ...(options.approval
+            ? {
+                approval: {
+                  ...options.approval,
+                  answering: () => {
+                    answeredCall = true;
+                  },
+                },
+              }
+            : {}),
           ...(options.observe ? { observe: options.observe } : {}),
           reserveCall: options.reserveCall,
           remoteCall,
@@ -740,6 +773,12 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             release?.().catch((error: unknown) => {
               console.error(`[askdare] could not release the conversation: ${hookError(error)}`);
             }),
+            // A turn that ended before it answered the card leaves the card to answer again.
+            options.approval && !answeredCall
+              ? options.releaseApproval?.().catch((error: unknown) => {
+                  console.error(`[askdare] could not release an approval: ${hookError(error)}`);
+                })
+              : undefined,
           ]);
         })
         // The usage report waits for the compaction, which it reports; the transcript doesn't.

@@ -13,6 +13,22 @@ export const FAILURES = {
   },
 } as const;
 
+/**
+ * What the model gets for a call that waited for the visitor's approval (ADR-0038, decision 4),
+ * when it didn't run: the visitor declined, wrote a message instead or let the card expire
+ * (`not_approved`), or it was a second approval call in the turn (`one_at_a_time`).
+ */
+export const APPROVAL_OUTPUTS = {
+  declined: '{"status":"declined"}',
+  notApproved: '{"status":"not_approved"}',
+  oneAtATime: '{"status":"one_at_a_time"}',
+} as const;
+
+/** Whether a stored output is one of askdare's own for a call that waited for approval. */
+export function isApprovalOutput(output: string): boolean {
+  return (Object.values(APPROVAL_OUTPUTS) as string[]).includes(output);
+}
+
 /** What the model gets when an `httpTool`'s server answered with anything but a `2xx` JSON body. */
 export function httpFailure(status: number): {
   readonly error: 'http_error';

@@ -14,6 +14,13 @@ const DOCTOR_TYP = 'askdare-doctor+jwt';
 const EVAL_TYP = 'askdare-eval+jwt';
 const HISTORY_TYP = 'askdare-history+jwt';
 const FORM_TYP = 'askdare-form+jwt';
+const APPROVAL_TYP = 'askdare-approval+jwt';
+/** An approval handle is valid for 10 minutes (ADR-0038, settled question 12). */
+export const APPROVAL_TTL_SECONDS: number = 10 * 60;
+/** A SHA-256, hex. */
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+/** A tool's name, as `defineTool` checks it. */
+const TOOL_NAME_CLAIM = /^[A-Za-z0-9_-]{1,64}$/;
 /** A form handle is valid for 24 hours (ADR-0031, decision 4). */
 const FORM_TTL_SECONDS = 24 * 60 * 60;
 /** A call's ID from the model, or one the server minted for a visitor's handoff. */
@@ -145,6 +152,22 @@ export interface FormGrant {
 }
 
 /**
+ * A call that waits for the visitor's approval (ADR-0038, decision 4): bound to the bot, the
+ * visitor or signed-in user, the conversation, the call and the hash of its arguments as stored,
+ * so the answer can only act on that call with those arguments.
+ */
+export interface ApprovalGrant {
+  readonly visitorId: string;
+  readonly identityKey?: string | undefined;
+  readonly conversationId: string;
+  readonly callId: string;
+  /** The tool's name. */
+  readonly name: string;
+  /** SHA-256 of the call's arguments as stored, hex. */
+  readonly hash: string;
+}
+
+/**
  * Where the next older page of a conversation's history ends (ADR-0024, decision 7): the store's
  * own cursor and how many of the newest items before it were already shown.
  */
@@ -201,6 +224,13 @@ export interface TokenService {
   issueForm(botId: string, grant: FormGrant): Promise<IssuedToken>;
   /** Throws `not_found`, so a forged, expired or foreign handle reveals nothing. */
   verifyForm(token: string, botId: string): Promise<FormGrant>;
+  /**
+   * The handle of a call that waits for the visitor's approval (ADR-0038), valid for 10 minutes,
+   * or for `ttlSeconds` when a reload issues it again for the rest of them.
+   */
+  issueApproval(botId: string, grant: ApprovalGrant, ttlSeconds?: number): Promise<IssuedToken>;
+  /** Throws `not_found`, so a forged, expired or foreign handle reveals nothing. */
+  verifyApproval(token: string, botId: string): Promise<ApprovalGrant>;
   /**
    * The `before` cursor of `POST /history`: opaque to clients, and bound to the bot and the
    * conversation, so it can't name another conversation or a store cursor the server didn't
@@ -589,6 +619,53 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
                 },
               }
             : {}),
+        };
+      } catch (error) {
+        throw new AskdareError('not_found', { cause: error });
+      }
+    },
+
+    issueApproval: (botId, grant, ttlSeconds = APPROVAL_TTL_SECONDS) =>
+      issue(
+        APPROVAL_TYP,
+        botId,
+        grant.visitorId,
+        Math.max(1, Math.min(APPROVAL_TTL_SECONDS, Math.ceil(ttlSeconds))),
+        {
+          cid: grant.conversationId,
+          cal: grant.callId,
+          tnm: grant.name,
+          sha: grant.hash,
+          ...(grant.identityKey ? { ids: grant.identityKey } : {}),
+        },
+      ),
+
+    async verifyApproval(token, botId) {
+      try {
+        const { payload } = await verify(token, APPROVAL_TYP, botId);
+        const { cid, cal, tnm, sha, ids } = payload;
+        if (
+          typeof payload.sub !== 'string' ||
+          !VISITOR_ID.test(payload.sub) ||
+          typeof cid !== 'string' ||
+          !CONVERSATION_ID.test(cid) ||
+          typeof cal !== 'string' ||
+          !CALL_ID.test(cal) ||
+          typeof tnm !== 'string' ||
+          !TOOL_NAME_CLAIM.test(tnm) ||
+          typeof sha !== 'string' ||
+          !SHA256_HEX.test(sha) ||
+          (ids !== undefined && typeof ids !== 'string')
+        ) {
+          throw new AskdareError('not_found');
+        }
+        return {
+          visitorId: payload.sub,
+          conversationId: cid,
+          callId: cal,
+          name: tnm,
+          hash: sha,
+          ...(ids === undefined ? {} : { identityKey: ids as string }),
         };
       } catch (error) {
         throw new AskdareError('not_found', { cause: error });

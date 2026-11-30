@@ -41,6 +41,7 @@ export const PROTOCOL_EVENT_TYPES = [
   'replies',
   'handoff',
   'form',
+  'tool.approval',
   'message.end',
   'error',
 ] as const;
@@ -144,6 +145,26 @@ export interface FormEvent {
   readonly purpose: FormPurpose;
 }
 
+/**
+ * A tool call that waits for the visitor's approval (ADR-0038, decision 4): show `summary` under
+ * this answer with Approve and Decline. Sent at most once per answer, once the step's other calls
+ * are done; the answer ends after it. The visitor answers with `POST /messages` and
+ * `approval: { handle, approve }` in place of `text`, which starts the next answer. Shown as plain
+ * text, never as Markdown.
+ */
+export interface ToolApprovalEvent {
+  readonly type: 'tool.approval';
+  readonly messageId: string;
+  /** The call that waits. Opaque. */
+  readonly callId: string;
+  /** The tool's name. */
+  readonly name: string;
+  /** What the visitor approves: plain text, one line, at most 200 characters. */
+  readonly summary: string;
+  /** Opaque; sent back as `approval.handle`. Valid for 10 minutes. */
+  readonly handle: string;
+}
+
 /** What the client needs to rate one answer (ADR-0012). */
 export interface FeedbackHandle {
   /** Opaque; sent back to `POST /feedback`. */
@@ -188,5 +209,6 @@ export type ProtocolEvent =
   | RepliesEvent
   | HandoffEvent
   | FormEvent
+  | ToolApprovalEvent
   | MessageEndEvent
   | ErrorEvent;
