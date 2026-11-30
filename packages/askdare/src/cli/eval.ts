@@ -216,28 +216,6 @@ const errorBodySchema = z.object({
   }),
 });
 
-const tokenCount = z.number().int().min(0);
-
-/**
- * What 0.8-q2 adds to a result: the grader prompt's version, and the grader call's model and
- * tokens when one ran. Read on their own, so a route before or after q2 parses.
- */
-const graderSchema = z.object({
-  grader: z.number().int().min(1).optional(),
-  grading: z
-    .object({
-      model: z.string().max(200),
-      usage: z.object({
-        inputTokens: tokenCount,
-        cachedInputTokens: tokenCount,
-        cacheWriteTokens: tokenCount,
-        outputTokens: tokenCount,
-        reasoningTokens: tokenCount,
-      }),
-    })
-    .optional(),
-});
-
 /** A run may take several turns, each up to the bot's turn timeout. */
 const REQUEST_TIMEOUT_MS = 15 * 60_000;
 /** `rate_limited` from the app: wait and try again, this many times. */
@@ -329,19 +307,7 @@ async function runOnce(options: ClientOptions, item: LoadedCase): Promise<Attemp
           message: `${url} did not answer like askdare's eval endpoint. Run the CLI of the app's @boldare/askdare version.`,
         };
       }
-      const grader = graderSchema.safeParse(json);
-      return {
-        kind: 'result',
-        run: {
-          ...result.data,
-          ...(grader.success && grader.data.grader !== undefined
-            ? { grader: grader.data.grader }
-            : {}),
-          ...(grader.success && grader.data.grading !== undefined
-            ? { grading: grader.data.grading }
-            : {}),
-        },
-      };
+      return { kind: 'result', run: result.data };
     }
     const error = errorBodySchema.safeParse(json);
     const code = error.success ? error.data.error.code : undefined;

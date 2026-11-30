@@ -42,8 +42,11 @@ export interface EvalResult {
   readonly protocol: 1;
   readonly id: string;
   readonly bot: string;
-  /** The grader prompt's version, whether or not the case had graded checks. */
-  readonly grader: 1;
+  /**
+   * The grader prompt's version (`EVAL_GRADER_VERSION`), whether or not the case had graded
+   * checks. A number, so a CLI compares it with a baseline another version recorded.
+   */
+  readonly grader: number;
   /** Every deterministic check passed. Graded checks and warnings don't count. */
   readonly passed: boolean;
   readonly checks: readonly EvalCheckVerdict[];
@@ -120,7 +123,7 @@ export const evalResultSchema: z.ZodType<EvalResult> = z.object({
   id: z.string().max(128),
   bot: z.string().max(64),
   /** The grader prompt's version, whether or not the case had graded checks. */
-  grader: z.literal(EVAL_GRADER_VERSION),
+  grader: z.number().int().min(1),
   /** Every deterministic check passed. Graded checks and warnings don't count. */
   passed: z.boolean(),
   checks: z.array(check).max(32),
