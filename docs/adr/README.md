@@ -39,6 +39,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0033](0033-greeting-and-loader-budget.md) | A proactive greeting and an unread badge in the loader, and its budget | Accepted (spike S10, tasks l1 and l2; amended as built) |
 | [0034](0034-console-roles.md) | Roles and a bot scope in the admin console | Accepted (task 0.8-x1; built by a1, a2, e1) |
 | [0035](0035-eval.md) | `askdare eval`: regression tests for a bot's answers | Accepted (task 0.8-x2, spike s11; `--version` from ADR-0039) |
+| [0036](0036-model-settings.md) | Model settings: reasoning effort and verbosity | Accepted (task 0.8-x3; built by the model settings task) |
 
 ## Template
 
