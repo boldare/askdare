@@ -1,6 +1,6 @@
 # ADR-0036: Model settings: reasoning effort and verbosity
 
-- **Status:** Proposed
+- **Status:** Accepted on 2026-11-30: the maintainer settled every question as recommended ("Settled with the maintainer", below). The model settings task amends it where building shows otherwise.
 - **Date:** 2026-11-29
 - **Related:** [ADR-0006](0006-support-matrix-and-versioning.md) (the public surface this adds to), [ADR-0026](0026-provider-path.md) (provider profiles in 0.9 say what they support), [ADR-0029](0029-compaction-for-item-stores.md) (compaction reads the turn's prompt cache), ADR-0039 (prompt versions and A/B tests, being decided at the same time; they may vary these settings). Built by the model settings task written once this ADR is accepted; `bot/define-bot.ts` is a hot file, so that task changes it before prompt versions and the tool presets do.
 - **Docs checked on 2026-11-29**, with the `openaiDeveloperDocs` MCP server and the types of `openai` 7.62.0 (the version in the lockfile):
@@ -40,11 +40,11 @@ How askdare uses the model today:
 | `reasoning.effort` | **Yes** | The main lever on latency and cost, and the docs give chat its own recommendation (`low`). |
 | `text.verbosity` | **Yes** | OpenAI's documented lever for answer length, better than prompt wording. |
 | `reasoning.summary` | No | It costs tokens and needs a new protocol event. It would send reasoning content to visitors, and the protocol deliberately sends only a reasoning *status* (`openai-api` skill, §3). It may need organization verification. If someone asks for it, it gets its own decision, with a protocol change. |
-| `reasoning.mode: 'pro'` | No | More latency and tokens for "difficult tasks". A visitor waiting in a chat is the opposite case. Left open (question 5). |
+| `reasoning.mode: 'pro'` | No | More latency and tokens for "difficult tasks". A visitor waiting in a chat is the opposite case. Settled 5. |
 | `reasoning.context` | No | The model's default is right for replay. `toReplayInput` already sends reasoning only to the family that wrote it. |
 | `configuration_update` (effort per message) | No | It can't be combined with `truncation: 'auto'` on the `conversations` path. Choosing effort per message would also need a policy no one has asked for. |
 | `temperature`, `top_p`, `top_logprobs` | No | Current reasoning models reject them. Passing them through would make a setting that fails on most models. |
-| `service_tier` (`flex`, `fast`/`priority`) | No | It changes the price per token, so the admin dashboard's cost estimates (`AdminPrices`) would be wrong. That needs a price per tier first. Left open (question 6). |
+| `service_tier` (`flex`, `fast`/`priority`) | No | It changes the price per token, so the admin dashboard's cost estimates (`AdminPrices`) would be wrong. That needs a price per tier first. Settled 6. |
 | `max_tool_calls` | No | It limits built-in tool calls, which belongs with the tools decision (ADR-0038, being decided at the same time). |
 
 The library never sets a default for either setting. If the bot doesn't set one, the request doesn't send it, and the model's own default applies, as today.
@@ -65,7 +65,7 @@ defineBot({
 
 - **`model` accepts a string, as today, or an object `{ id, reasoning?: { effort }, verbosity? }`.** A string means `{ id }`, so no existing bot changes. The settings live next to the ID because support depends on the model: changing the model is the moment to check them, and an A/B test (ADR-0039) varies the pair as one unit.
 - **`reasoning` is an object with one field.** That leaves room for `summary` or `mode` later without a new top-level name. `verbosity` is flat, because `text` in the API also holds the output format, which askdare controls.
-- **Values are closed lists in the types and in `defineBot`'s schema:** `'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'` for effort and `'low' | 'medium' | 'high'` for verbosity. A typo fails at startup with the field's path, as other options do. When OpenAI adds a value, it is a patch release that adds it to the list (question 3).
+- **Values are closed lists in the types and in `defineBot`'s schema:** `'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'` for effort and `'low' | 'medium' | 'high'` for verbosity. A typo fails at startup with the field's path, as other options do. When OpenAI adds a value, it is a patch release that adds it to the list (settled 3).
 - **The same settings go on every model call of the bot:** every step of a turn, the forced last step included, compaction, and `doctor`'s dry request. A different effort on the last step or on compaction would miss the cache that ADR-0029 depends on (`reasoning_effort_changed`). Voice transcription has its own model and takes neither setting.
 - **Public API (ADR-0006):** the object form of `model` in `defineBot`, typed `BotModel`, with `ReasoningEffort` and `Verbosity` exported from `.`. `BotDefinition['model']` becomes `string | BotModel`. This is an additive change: an API snapshot update and a minor changeset.
 - **The resolved `Bot` keeps `model: string`**, so the code that reads the ID (`compactionModel`, `doctor`, usage reports) doesn't change. It adds `modelSettings: { reasoningEffort?, verbosity? }`. Only `src/openai/` maps it to `reasoning.effort` and `text.verbosity`.
@@ -81,7 +81,7 @@ There is no list of models or capabilities in the library, and the API has no en
 
 - `limits.maxOutputTokens` keeps bounding each model call, reasoning included. The reservation in `limits.ts` already uses it, so budgets stay correct at any effort.
 - `onUsage`, `onStep`, `ChatUsageReport` and the admin records already report `reasoningTokens` as part of `outputTokens`, and the dashboard prices them as output. No field changes.
-- **The risk is an empty answer:** at a high effort, a call can spend all of `maxOutputTokens` on reasoning and end `incomplete` with no visible text. The turn already maps that to its `max_output_tokens` outcome. The docs page on model settings says to raise `maxOutputTokens` together with the effort. `doctor` warns when effort is `high` or above and `maxOutputTokens` is under 4,096 (question 4).
+- **The risk is an empty answer:** at a high effort, a call can spend all of `maxOutputTokens` on reasoning and end `incomplete` with no visible text. The turn already maps that to its `max_output_tokens` outcome. The docs page on model settings says to raise `maxOutputTokens` together with the effort. `doctor` warns when effort is `high` or above and `maxOutputTokens` is under 4,096 (settled 4).
 - `docs/costs.md` gains a line saying that reasoning effort changes the output tokens per turn more than any other setting.
 
 ### 5. The provider path (0.9): a profile lists the settings it passes
@@ -100,16 +100,17 @@ ADR-0026 gives each provider profile a set of capabilities, checked at startup. 
 - The cache stays intact across the steps of a turn and its compaction. The cost is that the forced last step and compaction can't use a cheaper effort.
 - The public surface grows by one option form and three types.
 
-## Open questions for the maintainer
+## Settled with the maintainer (2026-11-30)
 
-Recommendations are in the decision above; these are the calls to confirm when accepting it.
-1. **The shape:** `model` as a string or `{ id, reasoning: { effort }, verbosity }` (recommended), or flat `reasoningEffort` and `verbosity` options next to `model`. Flat options are simpler to read, but they separate the settings from the model they depend on, and an A/B test would vary two fields instead of one.
-2. **Compaction and the last step:** the same settings on every call of the bot (recommended, for the cache), or a separate `compaction.reasoning` for cheaper compaction. S9 measured compaction at 0.0085 USD on a cached 82k window. A cache miss there costs about ten times that, so a lower effort can't win it back.
-3. **Values:** closed lists, so a typo fails at startup and a new OpenAI value costs a patch release (recommended). The alternative is any string, so a new value works at once but a typo surfaces only in `doctor` or on the first turn.
-4. **The `doctor` warning** for a high effort with a low `maxOutputTokens`: the thresholds `high` and 4,096 are a judgement, not a measurement. The alternatives are no warning (only docs), or measuring the reasoning tokens per effort on the site's bot first, with the eval runner of ADR-0035 (being decided at the same time).
-5. **`reasoning.mode: 'pro'`:** left out (recommended) until someone shows a chat that needs it. It is a one-field addition to `reasoning` later.
-6. **`service_tier`:** left out of 0.8 (recommended). The alternative is a per-bot `serviceTier` in 0.8, with `AdminModelPrice` gaining a price per tier so the dashboard's costs stay right. `fast` lowers latency for a price, and `flex` suits nothing a visitor waits for.
-7. **The starter and the site:** the site's demo sets `reasoning: { effort: 'low' }` and `verbosity: 'low'`, as OpenAI recommends for chat assistants. The starter sets neither (recommended), because its model comes from an environment variable, and a value one model rejects would break `init` for another.
+The questions left open in the draft, all settled as recommended. The alternative each one weighed is kept here.
+
+1. **The shape.** **Settled:** `model` as a string or `{ id, reasoning: { effort }, verbosity }`. The alternative was flat `reasoningEffort` and `verbosity` options next to `model`: simpler to read, but they separate the settings from the model they depend on, and an A/B test would vary two fields instead of one.
+2. **Compaction and the last step.** **Settled:** the same settings on every call of the bot, for the cache. The alternative was a separate `compaction.reasoning` for cheaper compaction. S9 measured compaction at 0.0085 USD on a cached 82k window, and a cache miss there costs about ten times that, so a lower effort can't win it back.
+3. **Values.** **Settled:** closed lists, so a typo fails at startup and a new OpenAI value costs a patch release. The alternative was any string: a new value would work at once, but a typo would surface only in `doctor` or on the first turn.
+4. **The `doctor` warning** for a high effort with a low `maxOutputTokens`. **Settled:** warn when effort is `high` or above and `maxOutputTokens` is under 4,096. The thresholds are a judgement, not a measurement; the build task may adjust them if the eval runner (ADR-0035) measures otherwise. The alternatives were no warning (only docs), or measuring the reasoning tokens per effort on the site's bot first.
+5. **`reasoning.mode: 'pro'`.** **Settled:** left out until someone shows a chat that needs it. It is a one-field addition to `reasoning` later.
+6. **`service_tier`.** **Settled:** left out of 0.8. The alternative was a per-bot `serviceTier` in 0.8, with `AdminModelPrice` gaining a price per tier so the dashboard's costs stay right. `fast` lowers latency for a price, and `flex` suits nothing a visitor waits for.
+7. **The starter and the site.** **Settled:** the site's demo sets `reasoning: { effort: 'low' }` and `verbosity: 'low'`, as OpenAI recommends for chat assistants. The starter sets neither, because its model comes from an environment variable, and a value one model rejects would break `init` for another.
 
 ## Alternatives considered
 
