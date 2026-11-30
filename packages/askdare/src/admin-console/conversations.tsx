@@ -1,7 +1,8 @@
 /** @jsxImportSource preact */
 /**
  * The admin store's conversations and a review of one (ADR-0032, decisions 5 and 8). The list
- * holds sealed references, never conversation IDs; the review reads by reference.
+ * holds sealed references, never conversation IDs; the review reads by reference, and an owner
+ * deletes by reference from it (ADR-0034, decision 2).
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { call } from './api';
@@ -78,18 +79,96 @@ function threadOf(review: Review): Message[] {
   return (review.messages ?? []).map((message) => ({ ...message }));
 }
 
+/**
+ * Asks before an owner deletes a conversation, saying what goes and that it can't be undone. A
+ * native modal dialog: it keeps focus inside, Escape cancels, and focus returns to the button.
+ */
+function DeleteDialog(props: {
+  readonly reference: string;
+  readonly open: boolean;
+  readonly onCancel: () => void;
+  readonly onDeleted: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (props.open && !element.open) {
+      setError(undefined);
+      element.showModal();
+    } else if (!props.open && element.open) {
+      element.close();
+    }
+  }, [props.open]);
+  const confirm = (): void => {
+    setBusy(true);
+    setError(undefined);
+    call('delete-conversation', { conversation: props.reference })
+      .then(
+        () => props.onDeleted(),
+        (failure: unknown) => setError(describeError(failure)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <dialog
+      ref={dialog}
+      class="ac-dialog"
+      aria-labelledby="ac-delete-title"
+      aria-describedby="ac-delete-what"
+      onCancel={(event) => {
+        // Escape while the delete is on its way leaves the dialog up, to show how it ended.
+        event.preventDefault();
+        if (!busy) props.onCancel();
+      }}
+      // The browser may still close it on its own (a second Escape without a click between):
+      // the review's state follows, so Delete opens it again.
+      onClose={() => {
+        if (props.open) props.onCancel();
+      }}
+    >
+      <h2 id="ac-delete-title">Delete this conversation?</h2>
+      <div id="ac-delete-what">
+        <p>This can’t be undone. It deletes, for good:</p>
+        <ul>
+          <li>the conversation, with everything the visitor and the bot wrote in it;</li>
+          <li>its ratings and its stored transcript;</li>
+          <li>the files the visitor attached.</li>
+        </ul>
+        <p class="ac-muted">The daily totals keep counting it: they hold no visitor and no text.</p>
+      </div>
+      {error && <ErrorNotice>{error}</ErrorNotice>}
+      <div class="ac-dialog-actions">
+        <button type="button" class="ac-btn ac-ghost" onClick={props.onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button type="button" class="ac-btn ac-danger" onClick={confirm} disabled={busy}>
+          {busy ? <Spinner label="Deleting…" /> : 'Delete conversation'}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 function ReviewPane(props: {
   readonly reference: string;
   readonly summary: Summary | undefined;
   readonly onClose: () => void;
+  /** Set for an `owner`: the review offers to delete the conversation. */
+  readonly onDeleted?: (() => void) | undefined;
 }) {
   const [review, setReview] = useState<Review>();
   const [error, setError] = useState<string>();
+  const [confirming, setConfirming] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     let live = true;
     setReview(undefined);
     setError(undefined);
+    setConfirming(false);
     heading.current?.focus();
     call<Review>('conversation', { conversation: props.reference }).then(
       (data) => live && setReview(data),
@@ -111,6 +190,17 @@ function ReviewPane(props: {
           <Icon name="back" />
           All conversations
         </button>
+        {props.onDeleted && (
+          <button
+            ref={deleteButton}
+            type="button"
+            class="ac-btn ac-ghost ac-small ac-danger-ghost"
+            onClick={() => setConfirming(true)}
+          >
+            <Icon name="trash" />
+            Delete
+          </button>
+        )}
       </div>
       <h2 ref={heading} tabIndex={-1}>
         {title}
@@ -139,6 +229,17 @@ function ReviewPane(props: {
             </p>
           </Empty>
         ))}
+      {props.onDeleted && (
+        <DeleteDialog
+          reference={props.reference}
+          open={confirming}
+          onCancel={() => {
+            setConfirming(false);
+            deleteButton.current?.focus();
+          }}
+          onDeleted={props.onDeleted}
+        />
+      )}
     </section>
   );
 }
@@ -151,6 +252,8 @@ export function Conversations(props: {
   readonly scoped: boolean;
   /** A review the dashboard asked for. */
   readonly reviewing?: string | undefined;
+  /** An `owner` may delete a conversation from its review (ADR-0034, decision 2). */
+  readonly canDelete?: boolean | undefined;
 }) {
   const [filters, setFilters] = useState<Filters>({
     bot: props.scoped ? (props.bots[0] ?? '') : '',
@@ -163,6 +266,16 @@ export function Conversations(props: {
   const [error, setError] = useState<string>();
   const [loadingMore, setLoadingMore] = useState(false);
   const [open, setOpen] = useState<string | undefined>(props.reviewing);
+  /** Said once a conversation is deleted, where focus then lands. */
+  const [deleted, setDeleted] = useState(false);
+  const deletedNotice = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (deleted) deletedNotice.current?.focus();
+  }, [deleted]);
+  const review = (reference: string | undefined): void => {
+    setDeleted(false);
+    setOpen(reference);
+  };
   const query = {
     ...(filters.bot ? { bot: filters.bot } : {}),
     order: filters.order,
@@ -174,6 +287,7 @@ export function Conversations(props: {
     let live = true;
     setItems(undefined);
     setError(undefined);
+    setDeleted(false);
     call<{ items: Summary[]; cursor?: string }>('conversations', query).then(
       (page) => {
         if (!live) return;
@@ -187,7 +301,9 @@ export function Conversations(props: {
     };
   }, [filters]);
   useEffect(() => {
-    if (props.reviewing) setOpen(props.reviewing);
+    if (!props.reviewing) return;
+    setDeleted(false);
+    setOpen(props.reviewing);
   }, [props.reviewing]);
 
   // The filters now, for a page that comes back after they changed.
@@ -254,8 +370,16 @@ export function Conversations(props: {
           </label>
         </div>
         {error && <ErrorNotice>{error}</ErrorNotice>}
+        <div role="status">
+          {deleted && (
+            <p ref={deletedNotice} tabIndex={-1} class="ac-notice">
+              <Icon name="ok" />
+              The conversation was deleted, with its records and files.
+            </p>
+          )}
+        </div>
         {!items && !error && <Spinner label="Loading conversations…" />}
-        {items?.length === 0 && (
+        {items?.length === 0 && !cursor && (
           <Empty title="No conversations here yet" icon="inbox">
             <p class="ac-muted">
               Conversations of the last {props.retentionDays} days show here once visitors chat.
@@ -306,7 +430,7 @@ export function Conversations(props: {
                         type="button"
                         class="ac-btn ac-ghost ac-small"
                         aria-current={item.reference === open ? 'true' : undefined}
-                        onClick={() => setOpen(item.reference)}
+                        onClick={() => review(item.reference)}
                       >
                         Review
                         <span class="ac-sr"> the conversation of {formatDate(item.lastAt)}</span>
@@ -335,7 +459,17 @@ export function Conversations(props: {
         <ReviewPane
           reference={open}
           summary={items?.find((item) => item.reference === open)}
-          onClose={() => setOpen(undefined)}
+          onClose={() => review(undefined)}
+          onDeleted={
+            props.canDelete
+              ? () => {
+                  const gone = open;
+                  setItems((current) => current?.filter((item) => item.reference !== gone));
+                  setOpen(undefined);
+                  setDeleted(true);
+                }
+              : undefined
+          }
         />
       )}
     </div>

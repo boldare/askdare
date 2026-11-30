@@ -29,6 +29,7 @@ describe('hasRole', () => {
       delete: 'developer',
       conversations: 'reviewer',
       conversation: 'reviewer',
+      'delete-conversation': 'owner',
     });
   });
 });

@@ -698,6 +698,34 @@ export function createAdminConsole(
   };
 
   /**
+   * Deletes any conversation of a bot in scope, for a deletion request (ADR-0034, decision 2:
+   * `owner` only): its admin records, the conversation, then its files, as a visitor's own delete
+   * does. The bot is checked again from every place that names it, the transcript records and the
+   * conversation store, rather than trusted from the list the reference came from. A scoped owner
+   * can't delete a conversation whose bot nothing names any more; retention removes its records.
+   */
+  const deleteAny = async (request: Request, session: Session): Promise<Response> => {
+    const { store } = requireStore();
+    const body = await readJson(request, referenceBody);
+    const id = await openReference(session, body.conversation);
+    // Not the request's signal: an owner who leaves right after confirming still gets it deleted.
+    const signal = AbortSignal.timeout(60_000);
+    // Every bot is in an unscoped owner's scope: nothing to look up.
+    if (session.bots !== undefined) {
+      const [records, info] = await Promise.all([
+        store.transcript(id, signal),
+        config.conversations.info(id, signal),
+      ]);
+      const bots = [...records.map((record) => record.bot), ...(info ? [info.botId] : [])];
+      if (bots.length === 0 || !bots.every((bot) => inScope(session, bot))) {
+        throw new AskdareError('not_found');
+      }
+    }
+    await dependencies.deleteConversation(id, signal);
+    return new Response(null, { status: 204, headers: CONSOLE_HEADERS });
+  };
+
+  /**
    * The admin store's conversations of the last `retentionDays`, with sealed references: of the
    * scope's bots only, and with a scope of several, of the one the page names.
    */
@@ -962,6 +990,7 @@ export function createAdminConsole(
     delete: deletePlayground,
     conversations: listConversations,
     conversation: readConversation,
+    'delete-conversation': deleteAny,
   };
 
   const route = async (request: Request, path: string, method: string): Promise<Response> => {

@@ -116,6 +116,7 @@ export const ACTION_ROLES: Readonly<Record<string, AdminRole>> = {
   delete: 'developer',
   conversations: 'reviewer',
   conversation: 'reviewer',
+  'delete-conversation': 'owner',
 };
 
 /** What a dashboard handler may read. */

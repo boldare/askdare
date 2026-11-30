@@ -989,6 +989,8 @@ describe('roles and a bot scope (ADR-0034)', () => {
     'support-reviewer': { role: 'reviewer', bots: ['support'] },
     'two-bots': { role: 'reviewer', bots: ['support', 'docs'] },
     'docs-developer': { role: 'developer', bots: ['docs'] },
+    'support-owner': { role: 'owner', bots: ['support'] },
+    'docs-owner': { role: 'owner', bots: ['docs'] },
   } as const;
 
   /** A dashboard whose handlers show what the scoped store view gives them. */
@@ -1102,6 +1104,7 @@ describe('roles and a bot scope (ADR-0034)', () => {
       delete: 'developer',
       conversations: 'reviewer',
       conversation: 'reviewer',
+      'delete-conversation': 'owner',
       'dashboard/days': 'viewer',
       'dashboard/conversations': 'reviewer',
       'dashboard/ratings': 'reviewer',
@@ -1396,5 +1399,218 @@ describe('roles and a bot scope (ADR-0034)', () => {
     expect(allowed.status).toBe(200);
     await allowed.text();
     expect(turns.length).toBe(turnsBefore + 1);
+  });
+});
+
+describe('deleting a conversation from the console (0.8-a2)', () => {
+  const ALLOW = {
+    reviewer: 'reviewer',
+    developer: 'developer',
+    owner: 'owner',
+    'support-owner': { role: 'owner', bots: ['support'] },
+    'docs-owner': { role: 'owner', bots: ['docs'] },
+  } as const;
+
+  let ip = 100;
+  async function signInAs(handler: RequestHandler, sub: string): Promise<string> {
+    ip += 1;
+    const response = await handler(
+      post(
+        '/admin/api/session',
+        { identity: await identityToken(sub) },
+        { 'x-test-ip': `10.0.1.${ip}` },
+      ),
+    );
+    expect(response.status, sub).toBe(200);
+    return ((await response.json()) as { token: string }).token;
+  }
+
+  async function referenceFor(token: string, conversationId: string): Promise<string> {
+    const session = await tokens.verifyAdmin(token);
+    return tokens.sealAdminReference(conversationId, session.session, session.expiresAt);
+  }
+
+  /** A visitor's conversation of `botId`, with its records written; resolves to its ID. */
+  async function visitorConversation(
+    { handler, store, settled }: Setup,
+    botId = 'support',
+  ): Promise<string> {
+    const session = (await (await handler(post('/session', { botId }))).json()) as {
+      accessToken: string;
+    };
+    await events(
+      await handler(post('/messages', { botId, text: 'Hi' }, bearer(session.accessToken))),
+    );
+    await Promise.all(settled);
+    const page = await store.conversations({
+      from: today(),
+      to: today(),
+      order: 'latest',
+      bot: botId,
+      limit: 1,
+    });
+    const id = page.items[0]?.conversationId;
+    expect(id).toBeDefined();
+    return id ?? '';
+  }
+
+  const remove = (handler: RequestHandler, token: string, conversation: string) =>
+    handler(post('/admin/api/delete-conversation', { conversation }, bearer(token)));
+
+  it('deletes the admin records, then the conversation, then its files, for an owner', async () => {
+    const calls: string[] = [];
+    const store = memoryAdminStore();
+    const deleteRecords = store.deleteConversation.bind(store);
+    store.deleteConversation = async (id, signal) => {
+      calls.push('admin');
+      await deleteRecords(id, signal);
+    };
+    const conversations = memoryConversations();
+    const deleteStored = conversations.delete.bind(conversations);
+    conversations.delete = async (id, signal) => {
+      calls.push('conversation');
+      await deleteStored(id, signal);
+      return { fileIds: ['file-erased'] };
+    };
+    const setupResult = setup({
+      console: { allow: ALLOW },
+      store,
+      conversations,
+      transcripts: true,
+    });
+    const { handler } = setupResult;
+    const id = await visitorConversation(setupResult);
+    await store.recordRating({
+      bot: 'support',
+      conversationId: id,
+      visitor: 'v_rated',
+      at: Date.now(),
+      source: 'chat',
+      itemId: 'msg_1',
+      rating: 'down',
+      comment: 'wrong',
+    });
+    const token = await signInAs(handler, 'owner');
+    const list = async () =>
+      (
+        (await (await handler(post('/admin/api/conversations', {}, bearer(token)))).json()) as {
+          items: { reference: string }[];
+        }
+      ).items;
+    const [item] = await list();
+    expect(item).toBeDefined();
+    const reference = item?.reference ?? '';
+    deletedFiles.length = 0;
+    const originalDeleteFiles = gateway.deleteFiles;
+    gateway.deleteFiles = async (ids) => {
+      calls.push('files');
+      await originalDeleteFiles(ids);
+    };
+    try {
+      const response = await remove(handler, token, reference);
+      expect(response.status, await response.clone().text()).toBe(204);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    } finally {
+      gateway.deleteFiles = originalDeleteFiles;
+    }
+    expect(calls).toEqual(['admin', 'conversation', 'files']);
+    expect(deletedFiles).toEqual(['file-erased']);
+    expect(await conversations.info(id)).toBeUndefined();
+    expect(await store.transcript(id)).toEqual([]);
+    expect(
+      (await store.ratings({ from: today(), to: today(), limit: 10 })).items.map(
+        (rating) => rating.conversationId,
+      ),
+    ).not.toContain(id);
+    // Gone from the list, and its review holds nothing; the daily totals still count it.
+    expect(await list()).toEqual([]);
+    const review = await handler(
+      post('/admin/api/conversation', { conversation: reference }, bearer(token)),
+    );
+    expect(await review.json()).toEqual({ transcript: [] });
+    expect((await store.days({ from: today(), to: today() })).turns[0]?.turns).toBe(1);
+    // Twice is fine: the second finds nothing left to delete.
+    expect((await remove(handler, token, reference)).status).toBe(204);
+  });
+
+  it('answers 404 below owner and outside the scope, and deletes nothing', async () => {
+    const setupResult = setup({ console: { allow: ALLOW } });
+    const { handler, conversations, store } = setupResult;
+    // Without transcripts, the conversation store names the bot.
+    const id = await visitorConversation(setupResult);
+    expect(await store.transcript(id)).toEqual([]);
+    for (const sub of ['reviewer', 'developer', 'docs-owner']) {
+      const token = await signInAs(handler, sub);
+      const response = await remove(handler, token, await referenceFor(token, id));
+      expect(response.status, sub).toBe(404);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe('not_found');
+      expect(await conversations.info(id), sub).toBeDefined();
+    }
+    const token = await signInAs(handler, 'support-owner');
+    expect((await remove(handler, token, await referenceFor(token, id))).status).toBe(204);
+    expect(await conversations.info(id)).toBeUndefined();
+  });
+
+  it('checks every record of the conversation against the scope, not only the first', async () => {
+    const store = memoryAdminStore();
+    const { handler } = setup({ console: { allow: ALLOW }, store, transcripts: true });
+    const key = { conversationId: 'c_mixed', visitor: 'v_mixed' } as const;
+    const record = {
+      input: 'asked',
+      attachments: 0,
+      answer: 'answered',
+      citations: [],
+      reason: 'completed',
+    } as const;
+    const at = Date.now();
+    await store.recordTranscript({ ...key, ...record, at, bot: 'support', source: 'chat' });
+    await store.recordTranscript({ ...key, ...record, at: at + 1, bot: 'docs', source: 'chat' });
+    const token = await signInAs(handler, 'support-owner');
+    expect((await remove(handler, token, await referenceFor(token, 'c_mixed'))).status).toBe(404);
+    expect(await store.transcript('c_mixed')).toHaveLength(2);
+  });
+
+  it("refuses a scoped owner a conversation whose bot nothing names, and lets an unscoped one erase what's left", async () => {
+    const store = memoryAdminStore();
+    const { handler } = setup({ console: { allow: ALLOW }, store });
+    // Only a rating is left: the conversation store has no such conversation, and no transcripts.
+    await store.recordRating({
+      bot: 'support',
+      conversationId: 'c_left',
+      visitor: 'v_left',
+      at: Date.now(),
+      source: 'chat',
+      itemId: 'msg_1',
+      rating: 'up',
+    });
+    const scoped = await signInAs(handler, 'support-owner');
+    expect((await remove(handler, scoped, await referenceFor(scoped, 'c_left'))).status).toBe(404);
+    const ratings = () => store.ratings({ from: today(), to: today(), limit: 10 });
+    expect((await ratings()).items).toHaveLength(1);
+    const owner = await signInAs(handler, 'owner');
+    expect((await remove(handler, owner, await referenceFor(owner, 'c_left'))).status).toBe(204);
+    expect((await ratings()).items).toEqual([]);
+  });
+
+  it("answers not_found for a malformed reference or another session's", async () => {
+    const setupResult = setup({ console: { allow: ALLOW } });
+    const { handler, conversations } = setupResult;
+    const id = await visitorConversation(setupResult);
+    const earlier = await signInAs(handler, 'owner');
+    const stale = await referenceFor(earlier, id);
+    const token = await signInAs(handler, 'owner');
+    for (const reference of ['not-a-reference', stale]) {
+      const response = await remove(handler, token, reference);
+      expect(response.status).toBe(404);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe('not_found');
+    }
+    expect(await conversations.info(id)).toBeDefined();
+  });
+
+  it('answers 404 without an admin store', async () => {
+    const { handler } = setup({ console: { allow: ALLOW }, admin: { writer: undefined } });
+    const token = await signInAs(handler, 'owner');
+    const response = await remove(handler, token, await referenceFor(token, 'c_any'));
+    expect(response.status).toBe(404);
   });
 });
