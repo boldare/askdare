@@ -1,4 +1,4 @@
-import type { ChatUsageReport } from '@boldare/askdare/next';
+import type { ChatToolCallReport, ChatUsageReport } from '@boldare/askdare/next';
 import {
   type Attributes,
   context,
@@ -21,9 +21,35 @@ const FINISH_REASONS: Readonly<Record<string, string>> = {
   max_output_tokens: 'length',
 };
 
+/**
+ * Each kind of tool call as the conventions' `gen_ai.tool.type`: a `defineTool` runs our app's own
+ * code (`function`); `httpTool` and MCP tools call another server's API from the agent side
+ * (`extension`); web search queries outside data for the answer (`datastore`).
+ */
+const TOOL_TYPES: Readonly<Record<ChatToolCallReport['kind'], string>> = {
+  function: 'function',
+  http: 'extension',
+  mcp: 'extension',
+  web_search: 'datastore',
+};
+
 /** Sets counters the conventions record only "when available and non-zero". */
 function nonZero(attributes: Attributes, name: string, value: number): void {
   if (value > 0) attributes[name] = value;
+}
+
+/** A tool call's attributes: its name, kind and status code, never its URL, arguments or result. */
+function toolAttributes(report: ChatUsageReport, tool: ChatToolCallReport): Attributes {
+  const attributes: Attributes = {
+    'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': tool.name,
+    'gen_ai.tool.type': TOOL_TYPES[tool.kind],
+    'askdare.tool.kind': tool.kind,
+  };
+  if (report.conversation) attributes['gen_ai.conversation.id'] = report.conversation;
+  if (tool.status !== undefined) attributes['http.response.status_code'] = tool.status;
+  if (tool.outcome !== 'ok') attributes['error.type'] = tool.outcome;
+  return attributes;
 }
 
 function turnAttributes(report: ChatUsageReport): Attributes {
@@ -83,13 +109,7 @@ export function otelUsage(options: OtelUsageOptions = {}): (report: ChatUsageRep
         {
           kind: SpanKind.INTERNAL,
           startTime: tool.startedAt,
-          attributes: {
-            'gen_ai.operation.name': 'execute_tool',
-            'gen_ai.tool.name': tool.name,
-            'gen_ai.tool.type': 'function',
-            ...(report.conversation ? { 'gen_ai.conversation.id': report.conversation } : {}),
-            ...(tool.outcome === 'ok' ? {} : { 'error.type': tool.outcome }),
-          },
+          attributes: toolAttributes(report, tool),
         },
         parent,
       );

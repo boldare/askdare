@@ -50,6 +50,17 @@ export const { GET, POST, DELETE } = createChatHandler({ bots, onUsage: otelUsag
 
 Each turn becomes a `chat <model>` span with the token counts, the finish reason and the conversation's pseudonym. Each tool call becomes an `execute_tool <name>` span inside it, marked as an error when it failed or timed out. A turn with several model calls (rounds of tool calls) is one `chat` span with their usage summed.
 
+A tool span's `gen_ai.tool.type` follows the call's `kind`, and `askdare.tool.kind` keeps the kind itself, so you can still tell an `httpTool` from an MCP tool:
+
+| `kind` | `gen_ai.tool.type` |
+| --- | --- |
+| `function` (`defineTool`, `search_knowledge`) | `function` |
+| `http` (`httpTool`) | `extension` |
+| `mcp` | `extension` |
+| `web_search` | `datastore` |
+
+An `httpTool` call that got an answer also has `http.response.status_code`, the remote server's status code. A tool span never carries the URL, the headers, the arguments or the result.
+
 The spans go to whatever tracer provider your app registers. In Next.js that is `instrumentation.ts`, for example with `@vercel/otel`:
 
 ```ts

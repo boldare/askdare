@@ -100,11 +100,52 @@ describe('otelUsage', () => {
       'gen_ai.operation.name': 'execute_tool',
       'gen_ai.tool.name': 'get_order',
       'gen_ai.tool.type': 'function',
+      'askdare.tool.kind': 'function',
       'gen_ai.conversation.id': 'c0nv',
     });
     expect(tools[1]?.attributes['error.type']).toBe('timeout');
     expect(tools[1]?.status.code).toBe(SpanStatusCode.ERROR);
     expect(millis(tools[1]?.endTime ?? [0, 0])).toBe(1_800_000_005_900);
+  });
+
+  it('types each tool call by its kind and adds the status code of an HTTP call', () => {
+    const { exporter, onUsage } = setup();
+    const call = { startedAt: 1_800_000_000_900, durationMs: 100 } as const;
+    onUsage({
+      ...REPORT,
+      tools: [
+        { ...call, name: 'order_status', outcome: 'error', kind: 'http', status: 404 },
+        { ...call, name: 'order_list', outcome: 'ok', kind: 'http', status: 200 },
+        { ...call, name: 'order_create', outcome: 'timeout', kind: 'http' },
+        { ...call, name: 'docs_lookup', outcome: 'ok', kind: 'mcp' },
+        { ...call, name: 'web_search', outcome: 'ok', kind: 'web_search' },
+      ],
+    });
+    const byName = (name: string) =>
+      exporter.getFinishedSpans().find((span) => span.name === `execute_tool ${name}`)?.attributes;
+    expect(byName('order_status')).toEqual({
+      'gen_ai.operation.name': 'execute_tool',
+      'gen_ai.tool.name': 'order_status',
+      'gen_ai.tool.type': 'extension',
+      'askdare.tool.kind': 'http',
+      'gen_ai.conversation.id': 'c0nv',
+      'http.response.status_code': 404,
+      'error.type': 'error',
+    });
+    expect(byName('order_list')).toMatchObject({ 'http.response.status_code': 200 });
+    expect(byName('order_list')).not.toHaveProperty('error.type');
+    expect(byName('order_create')).toMatchObject({ 'error.type': 'timeout' });
+    expect(byName('order_create')).not.toHaveProperty('http.response.status_code');
+    expect(byName('docs_lookup')).toMatchObject({
+      'gen_ai.tool.type': 'extension',
+      'askdare.tool.kind': 'mcp',
+    });
+    expect(byName('web_search')).toMatchObject({
+      'gen_ai.tool.type': 'datastore',
+      'askdare.tool.kind': 'web_search',
+    });
+    const keys = exporter.getFinishedSpans().flatMap((span) => Object.keys(span.attributes));
+    expect(keys.filter((key) => /^(url\.|gen_ai\.tool\.call\.)/.test(key))).toEqual([]);
   });
 
   it('marks a failed turn as an error and leaves out what it does not know', () => {
