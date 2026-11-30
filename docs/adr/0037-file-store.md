@@ -1,6 +1,6 @@
 # ADR-0037: Attachments in your own storage: the `FileStore` port and `@boldare/askdare-s3`
 
-- **Status:** Accepted on 2026-11-30: the maintainer settled every question as recommended ("Settled with the maintainer", below). The tasks that build it amend it where building shows otherwise.
+- **Status:** Accepted on 2026-11-30: the maintainer settled every question as recommended ("Settled with the maintainer", below). The tasks that build it amend it where building shows otherwise; f1's amendments are under "As built in 0.8-f1".
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0024](0024-conversation-store.md). Decision 6 there (files deleted with their conversation, and by `sweep`) reaches a file store too. [ADR-0032](0032-admin-store.md), decision 4, keeps its order; only its last step changes.
 - **Evidence:** OpenAI's docs, read through the `openaiDeveloperDocs` MCP server on 2026-11-29 (below). No spike: the numbers are from the docs and askdare's own defaults, and the implementing task measures what they leave open (settled question 9).
@@ -135,3 +135,12 @@ The questions left open in the draft, all settled as recommended. The alternativ
    - **The alternative, a spike first,** would measure the same thing without the code.
 10. **The image token estimate** (noticed while reading the vision docs, not part of this decision):
     - **Settled: a Hygiene task,** [`0.8-h2`](../../tasks/0.8-h2-image-token-estimate.md). `IMAGE_TOKENS` (1,500) assumes high detail, but `auto` means `original` on the newest model families.
+
+## As built in 0.8-f1
+
+Amended on 2026-11-30 (task f1, the port), where the code differs from or adds to the decision above:
+- **Decision 1, the names:** `FileStore`, `StoredFile`, `StoredFileInput`, `FileStoreCheck` and `memoryFiles` from `@boldare/askdare`, as drafted. Every method takes `{ signal }` in an options object, as drafted, and `sweep` takes a `Date`; the options type is not exported.
+- **Decision 1, `diagnose`:** it resolves to `readonly FileStoreCheck[]`, not one check, as `ConversationStore` and `AdminStore` do, so `doctor` lists each finding. `FileStoreCheck` has their check's shape: `status` (`ok`, `warn` or `fail`), `title` and an optional `fix`.
+- **Decision 8, the suite:** `fileStoreContract` also takes `sweepGapMs` (default 1,100 ms, the pause around the sweep test's cutoff, for S3's `LastModified` kept to the second), `largeBytes` (default 4 MB) and `timeoutMs`, exported as `FileStoreContractOptions`. It checks 128 random bits as far as a test can: IDs of at least 22 characters, unique, and at least 22 characters each past any prefix they share, such as a time. The sweep test deletes everything stored before its cutoff, so the suite runs against a prefix of its own, one test at a time.
+- **Decision 8, the warning:** `memoryFiles()` warns once per store created in production, as `memoryConversations()` does, and copies bytes in and out.
+- **Not yet:** the handler's `files` option, `maxPerConversation`, the stored part's place and the inline request are 0.8-f3; `s3Files` is 0.8-f2. `docs/custom-store.md` says so until f3.
