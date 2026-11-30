@@ -12,7 +12,7 @@ const allowedOrigins = (process.env.ASKDARE_ALLOWED_ORIGINS ?? '')
 /** Everything but the look: the same assistant behind every theme of the demo page. */
 const assistant = {
   // The library never assumes a model; pick a current one for your project.
-  model: process.env.ASKDARE_MODEL ?? 'gpt-6.1-terra',
+  model: process.env.ASKDARE_MODEL ?? 'gpt-6-luna',
   instructions: ({ locale, identity }: BotContext) =>
     [
       'You are the website assistant of Brightloop, a fictional project management app.',
@@ -251,7 +251,7 @@ export const bots = [
   // `node site/scripts/docs-kb.mjs` (DOCS_VECTOR_STORE_ID). The docs pages show it only then.
   defineBot({
     id: 'docs',
-    model: process.env.ASKDARE_MODEL ?? 'gpt-6.1-terra',
+    model: process.env.ASKDARE_MODEL ?? 'gpt-6-luna',
     instructions: ({ locale }: BotContext) =>
       [
         'You answer questions about askdare, an open source Next.js library for embeddable AI chatbots on the OpenAI API.',
