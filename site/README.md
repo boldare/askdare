@@ -34,6 +34,7 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
    | `ASKDARE_GALLERY` | Optional: `1` to serve `/gallery` |
    | `HANDOFF_WEBHOOK_URL`, `HANDOFF_WEBHOOK_SECRET` | Optional: a test webhook (https, Standard Webhooks `whsec_…`) that "Talk to a person" posts to; without them the log gets a line per request. Never a real support inbox: the demo promises nobody an answer |
    | `ADMIN_SECRET` | Optional: turns on the admin console at `/api/chat/admin` with the dashboard. 32+ random characters, different from `CHAT_SECRET`; store it as **Secret**. With the console on, the admin store keeps visitors' messages and answers (transcripts) for the conversation review, for 30 days |
+   | `ADMIN_ALLOW`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_SESSION_SECRET`, `IDENTITY_SECRET` | Optional: the askdare team opens the console from `/admin` with Google, without `ADMIN_SECRET`. See [Console sign-in](#console-sign-in) |
    | `CRON_SECRET` | With `ADMIN_SECRET`: the bearer token Vercel Cron sends to the daily sweep (`/api/cron/sweep`, scheduled at 03:00 UTC in `vercel.json`), which deletes admin records older than 30 days. 16+ random characters, different from the others; store it as **Secret**. Without it the route answers `404` and nothing is swept, so `askdare doctor` warns once records outlive the retention |
 
    Add each with `npx -y vercel@65.4.0 env add <NAME> production`, which asks for the value, or in the project's settings. Store `OPENAI_API_KEY` and `CHAT_SECRET` as **Secret** and the rest as **Config** (`--type config`). The build runs in GitHub Actions, where `vercel pull` gets only a placeholder for a Secret. That is fine for the key and the secret, which the chat reads when it runs, but the pages read the model and the store IDs while they build.
@@ -55,6 +56,47 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
    ```bash
    SITE_URL=https://<project>.vercel.app node site/scripts/docs-kb.mjs
    ```
+
+## Console sign-in
+
+The askdare team opens the console of the live site from **`/admin`** with their Google account. The site signs them in (OpenID Connect's code flow with PKCE, through `openid-client`), keeps their verified email in one cookie on `/admin` for up to 8 hours, and opens `/api/chat/admin` with a 5-minute identity token (`sub` the email, audience `askdare:admin`, signed with `IDENTITY_SECRET`), as `docs/admin.md` shows for any app. askdare checks the token against `ADMIN_ALLOW`, as `chat.ts` passes it to `console.allow`. No passwords, no sign-up: only the listed accounts get in, and removing one from `ADMIN_ALLOW` (and redeploying) shuts it out at its next request, on `/admin` and in the console. `ADMIN_SECRET` stays as the way in on preview deployments, whose addresses Google doesn't know, and when Google sign-in is broken: keep it set, but don't share it.
+
+| Variable | Value |
+| --- | --- |
+| `ADMIN_ALLOW` | The team's Google emails, comma-separated, lowercase: `ana@boldare.com,bob@boldare.com` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The OAuth client from step 1 below |
+| `ADMIN_SESSION_SECRET` | Encrypts the `/admin` cookie. A new secret, 32+ characters, different from every other |
+| `IDENTITY_SECRET` | Signs the console's identity token. A new secret, 32+ characters, different from every other. It also lets the chat verify visitors' identity tokens, but the site sends none, so nothing changes for visitors |
+
+Without the Google client or either secret, `/admin` says the sign-in isn't configured and points to `ADMIN_SECRET`; the log says once if a secret is too short or reused. `ADMIN_OIDC_ISSUER` replaces Google with a provider on this machine (`http://127.0.0.1:…`) for the e2e tests' mock; leave it unset everywhere else.
+
+Setting it up, once, by a maintainer:
+
+1. **The Google OAuth client.** In [Google Cloud console](https://console.cloud.google.com), in a project for the site:
+   1. **Google Auth Platform → Branding:** app name `askdare console`, a support email, and the authorized domain `vercel.app`.
+   2. **Audience:** **Internal** if the project belongs to the boldare.com Google Workspace (only Boldare accounts can then sign in at all), otherwise **External**, published to **In production**: the app asks only for `openid` and `email`, which need no verification by Google.
+   3. **Data access:** the scopes `openid` and `.../auth/userinfo.email`, nothing else.
+   4. **Clients → Create client:** type **Web application**, name `askdare site`, **Authorized redirect URIs** `https://askdare.vercel.app/admin/callback` and `http://localhost:3000/admin/callback`. No JavaScript origins. Copy the client ID and secret straight into the next step, not into a chat or a file.
+2. **The secrets:** run this twice, once for `ADMIN_SESSION_SECRET` and once for `IDENTITY_SECRET`, and paste each output into the next step only:
+
+   ```bash
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+3. **Vercel**, Production only. Each command asks for the value; store these four as **Secret** (the site reads them when it runs, never while it builds):
+
+   ```bash
+   npx -y vercel@65.4.0 env add GOOGLE_CLIENT_ID production
+   npx -y vercel@65.4.0 env add GOOGLE_CLIENT_SECRET production
+   npx -y vercel@65.4.0 env add ADMIN_SESSION_SECRET production
+   npx -y vercel@65.4.0 env add IDENTITY_SECRET production
+   ```
+
+   `ADMIN_ALLOW` may exist already: change it in the project's settings, or `npx -y vercel@65.4.0 env rm ADMIN_ALLOW production` and add it again with the emails.
+4. **Deploy** (Actions → Deploy site → Run workflow, or the next push to `main`), then check by hand: a listed account at `https://askdare.vercel.app/admin` opens the console; an account that isn't listed sees "This account has no access" and no link; after an email is taken off `ADMIN_ALLOW` and the site redeployed, that account's open console signs out at its next request and `/admin` says it has no access.
+5. **Locally:** the same variables in `site/.env.local`, with `ADMIN_ALLOW` holding your own email, and `pnpm --dir site dev` on port 3000.
+
+To take someone's access away, remove their email from `ADMIN_ALLOW` and redeploy. To sign everyone out of `/admin`, change `ADMIN_SESSION_SECRET`; to end every console session too, change `IDENTITY_SECRET` and `ADMIN_SECRET`.
 
 Importing the repository in Vercel (Git integration) works too, with Root Directory `site` and `ENABLE_EXPERIMENTAL_COREPACK=1`, but it needs the Vercel GitHub app on the `boldare` organization.
 
