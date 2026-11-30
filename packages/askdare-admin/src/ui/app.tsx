@@ -2,6 +2,7 @@
  * The dashboard's views. Everything the store returns is rendered as text nodes, never as HTML:
  * transcripts and comments are visitors' and the model's words (ADR-0004).
  */
+import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type {
   WireConversation,
@@ -221,6 +222,19 @@ function Status({ error }: { readonly error?: string | undefined }) {
   );
 }
 
+/**
+ * A wide table's box, scrolled sideways on a narrow screen: a named region a keyboard can focus,
+ * so it can scroll it with the arrow keys (WCAG 2.1.1).
+ */
+function Scroll({ label, children }: { label: string; children: ComponentChildren }) {
+  return (
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolled region must be focusable.
+    <section class="ad-scroll" aria-label={label} tabIndex={0}>
+      {children}
+    </section>
+  );
+}
+
 function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div class="ad-tile">
@@ -318,7 +332,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
       </div>
 
       <h2>By day</h2>
-      <div class="ad-scroll">
+      <Scroll label="By day">
         <table>
           <thead>
             <tr>
@@ -362,10 +376,10 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
               ))}
           </tbody>
         </table>
-      </div>
+      </Scroll>
 
       <h2>By bot and model</h2>
-      <div class="ad-scroll">
+      <Scroll label="By bot and model">
         <table>
           <thead>
             <tr>
@@ -392,7 +406,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
             ))}
           </tbody>
         </table>
-      </div>
+      </Scroll>
     </section>
   );
 }
@@ -420,7 +434,7 @@ function Versions({ state }: { readonly state: { data?: WireVersions; error?: st
         Read each rate with its n, over days after the split last changed. Handoffs are a daily
         ratio.
       </p>
-      <div class="ad-scroll">
+      <Scroll label="Versions">
         <table>
           <thead>
             <tr>
@@ -467,7 +481,7 @@ function Versions({ state }: { readonly state: { data?: WireVersions; error?: st
             ))}
           </tbody>
         </table>
-      </div>
+      </Scroll>
     </section>
   );
 }
@@ -523,7 +537,7 @@ function Conversations({ host, filter, onReview }: ListProps) {
       ) : list.items.length === 0 ? (
         <p class="ad-muted">No conversations started in this range.</p>
       ) : (
-        <div class="ad-scroll">
+        <Scroll label="Conversations">
           <table>
             <thead>
               <tr>
@@ -556,7 +570,7 @@ function Conversations({ host, filter, onReview }: ListProps) {
               ))}
             </tbody>
           </table>
-        </div>
+        </Scroll>
       )}
       <More list={list} />
     </section>
