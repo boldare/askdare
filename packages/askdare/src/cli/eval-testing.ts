@@ -26,6 +26,7 @@ export function run(
     readonly tokens?: number;
     readonly model?: string;
     readonly grader?: number;
+    readonly grading?: { readonly model: string; readonly tokens: number };
     readonly answer?: string;
   } = {},
 ): EvalRun {
@@ -56,6 +57,20 @@ export function run(
     model: options.model ?? 'gpt-test',
     durationMs: 1_200,
     ...(options.grader === undefined ? {} : { grader: options.grader }),
+    ...(options.grading === undefined
+      ? {}
+      : {
+          grading: {
+            model: options.grading.model,
+            usage: {
+              inputTokens: options.grading.tokens - 50,
+              cachedInputTokens: 0,
+              cacheWriteTokens: 0,
+              outputTokens: 50,
+              reasoningTokens: 0,
+            },
+          },
+        }),
     ...(options.answer === undefined ? {} : { answer: options.answer }),
   };
 }

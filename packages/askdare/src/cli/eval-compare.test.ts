@@ -5,6 +5,7 @@ import {
   judgeCase,
   noiseBand,
   outsideBand,
+  runTokens,
   summarize,
 } from './eval-compare';
 import { entry, loaded, run } from './eval-testing';
@@ -161,6 +162,19 @@ describe('summarize', () => {
     expect(summary.tokens['gpt-test']?.inputTokens).toBe(4 * 900);
     // The band here is about ±46 points: two cases measure little.
     expect(outsideBand(summary)).toBe(false);
+  });
+});
+
+describe('grader tokens', () => {
+  it('count toward the run and show under the grader model', () => {
+    const graded = run('pricing/team', true, {
+      tokens: 1_000,
+      grading: { model: 'grader-x', tokens: 300 },
+    });
+    expect(runTokens(graded)).toBe(1_300);
+    const summary = summarize([judgeCase({ case: pricing, runs: [graded] }, undefined, false)], 0);
+    expect(summary.tokens['gpt-test']?.inputTokens).toBe(900);
+    expect(summary.tokens['grader-x']).toMatchObject({ inputTokens: 250, outputTokens: 50 });
   });
 });
 

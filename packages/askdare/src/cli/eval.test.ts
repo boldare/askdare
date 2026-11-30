@@ -335,6 +335,18 @@ describe('askdare eval exits 2 when it cannot run or finish', () => {
     expect(output()).toContain(message);
   });
 
+  it('when a graded case reaches an app without a grader, naming the setting', async () => {
+    await cases([simple('graded', { expect: { reference: '€8' } })]);
+    const message =
+      'This app sets no eval.grader, which cases with reference, declines, rubric or answerLanguage need. See docs/eval.md.';
+    expect(await evaluate(app({ graded: [{ status: 400, code: 'invalid_input', message }] }))).toBe(
+      2,
+    );
+    expect(output()).toContain(
+      `The app refused the case "graded" (evals/support.eval.json): ${message}`,
+    );
+  });
+
   it('when the app is unreachable', async () => {
     await cases([simple('a')]);
     const down = (async () => {
@@ -352,12 +364,11 @@ describe('askdare eval exits 2 when it cannot run or finish', () => {
   });
 
   it('still shows a case whose re-runs the stop cut off', async () => {
-    await cases([simple('broken'), simple('heavy')]);
-    const fetcher = app({
-      broken: [{ passed: false }],
-      heavy: [{ passed: true, tokens: 50_000 }],
-    });
-    expect(await evaluate(fetcher, '--concurrency', '2', '--max-tokens', '20000')).toBe(2);
+    await cases([simple('broken')]);
+    // The first run spends the budget, so its re-runs never start.
+    const fetcher = app({ broken: [{ passed: false, tokens: 50_000 }] });
+    expect(await evaluate(fetcher, '--max-tokens', '20000')).toBe(2);
+    expect(requests).toHaveLength(1);
     expect(output()).toContain('✘ support broken  0/1');
     expect(output()).toContain('facts: Missing: €8');
   });

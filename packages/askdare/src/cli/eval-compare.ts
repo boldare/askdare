@@ -14,6 +14,18 @@ import type { LoadedCase } from './eval-cases';
 /** One run of one case, as the endpoint answered it, with the grader prompt's version (0.8-q2). */
 export interface EvalRun extends EvalResult {
   readonly grader?: number | undefined;
+  /** The grader call, when one ran: its model and tokens, apart from the bot's `usage`. */
+  readonly grading?: { readonly model: string; readonly usage: ChatTokenUsage } | undefined;
+}
+
+/** A run's input and output tokens, the grader's included: what the budget counts. */
+export function runTokens(run: EvalRun): number {
+  const grading = run.grading?.usage;
+  return (
+    run.usage.inputTokens +
+    run.usage.outputTokens +
+    (grading ? grading.inputTokens + grading.outputTokens : 0)
+  );
 }
 
 /** A case's runs; `error` when one of them couldn't finish. */
@@ -190,6 +202,10 @@ export function summarize(verdicts: readonly CaseVerdict[], durationMs: number):
   for (const verdict of verdicts) {
     for (const run of verdict.outcome.runs) {
       tokens[run.model] = addUsage(tokens[run.model] ?? ZERO_USAGE, run.usage);
+      if (run.grading) {
+        const { model, usage } = run.grading;
+        tokens[model] = addUsage(tokens[model] ?? ZERO_USAGE, usage);
+      }
     }
   }
   const compared = ran.filter((verdict) => verdict.baseline !== undefined);

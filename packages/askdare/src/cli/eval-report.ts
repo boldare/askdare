@@ -223,6 +223,7 @@ export function jsonReport(
         tools: run.tools,
         usage: run.usage,
         model: run.model,
+        ...(run.grading ? { grading: run.grading } : {}),
         durationMs: run.durationMs,
         ...(run.grader === undefined ? {} : { grader: run.grader }),
         ...(info.answers && run.answer !== undefined ? { answer: run.answer } : {}),

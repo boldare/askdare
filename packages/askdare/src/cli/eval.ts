@@ -24,6 +24,7 @@ import {
   type EvalRun,
   exitCode,
   judgeCase,
+  runTokens,
   summarize,
 } from './eval-compare';
 import { jsonReport, junitReport, prettyCase, prettySummary, type RunInfo } from './eval-report';
@@ -215,8 +216,27 @@ const errorBodySchema = z.object({
   }),
 });
 
-/** The grader prompt's version on a result (0.8-q2); read on its own, so older routes still parse. */
-const graderSchema = z.object({ grader: z.number().int().min(1).optional() });
+const tokenCount = z.number().int().min(0);
+
+/**
+ * What 0.8-q2 adds to a result: the grader prompt's version, and the grader call's model and
+ * tokens when one ran. Read on their own, so a route before or after q2 parses.
+ */
+const graderSchema = z.object({
+  grader: z.number().int().min(1).optional(),
+  grading: z
+    .object({
+      model: z.string().max(200),
+      usage: z.object({
+        inputTokens: tokenCount,
+        cachedInputTokens: tokenCount,
+        cacheWriteTokens: tokenCount,
+        outputTokens: tokenCount,
+        reasoningTokens: tokenCount,
+      }),
+    })
+    .optional(),
+});
 
 /** A run may take several turns, each up to the bot's turn timeout. */
 const REQUEST_TIMEOUT_MS = 15 * 60_000;
@@ -316,6 +336,9 @@ async function runOnce(options: ClientOptions, item: LoadedCase): Promise<Attemp
           ...result.data,
           ...(grader.success && grader.data.grader !== undefined
             ? { grader: grader.data.grader }
+            : {}),
+          ...(grader.success && grader.data.grading !== undefined
+            ? { grading: grader.data.grading }
             : {}),
         },
       };
@@ -420,8 +443,6 @@ interface PoolResult {
   readonly stopped: string | undefined;
 }
 
-const tokensOf = (run: EvalRun): number => run.usage.inputTokens + run.usage.outputTokens;
-
 /**
  * Runs the cases, `concurrency` requests at a time: `runs` runs each, and a failing case again up
  * to `retries` times until one passes. Starts nothing once the budget is spent or a stop came.
@@ -465,7 +486,7 @@ export async function runPool(
       }
       if (attempt.kind === 'result') {
         state.runs.push(attempt.run);
-        spent += tokensOf(attempt.run);
+        spent += runTokens(attempt.run);
         if (
           !attempt.run.passed &&
           job.retry < options.retries &&

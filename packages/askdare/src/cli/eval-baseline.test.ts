@@ -55,6 +55,17 @@ describe('baselineEntry', () => {
   });
 });
 
+describe('baselineEntry with a grader call', () => {
+  it("averages the bot's and the grader's tokens per run", () => {
+    const item = loaded('graded', { expect: { reference: '€8' } });
+    const graded = run('graded', true, {
+      tokens: 1_000,
+      grading: { model: 'grader-x', tokens: 400 },
+    });
+    expect(baselineEntry({ case: item, runs: [graded, graded] }).tokens).toBe(1_400);
+  });
+});
+
 describe('updateBaseline', () => {
   it('replaces the cases that ran, keeps filtered-out ones, drops removed ones, sorted', () => {
     const [a, b, c, gone] = ['a', 'b', 'c', 'gone'].map((id) => loaded(id));

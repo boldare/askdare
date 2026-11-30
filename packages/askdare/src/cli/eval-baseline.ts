@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import type { LoadedCase } from './eval-cases';
-import { type CaseOutcome, gradedPassed } from './eval-compare';
+import { type CaseOutcome, gradedPassed, runTokens } from './eval-compare';
 
 /*
  * The baseline, version 1 (ADR-0035, decision 4): committed next to the cases, written only by
@@ -30,7 +30,7 @@ export interface BaselineCase {
   readonly grader?: number | undefined;
   /** Runs in which every graded check was judged, and how many of those passed them all. */
   readonly graded?: { readonly runs: number; readonly passes: number } | undefined;
-  /** Input and output tokens per run, averaged: the budget's estimate (decision 5). */
+  /** Input and output tokens per run, the grader's included, averaged: the budget's estimate. */
   readonly tokens: number;
 }
 
@@ -112,7 +112,7 @@ export function baselineEntry(outcome: CaseOutcome): BaselineCase {
   }
   const graded = runs.map(gradedPassed).filter((verdict) => verdict !== undefined);
   const grader = runs.find((run) => run.grader !== undefined)?.grader;
-  const tokens = runs.reduce((sum, run) => sum + run.usage.inputTokens + run.usage.outputTokens, 0);
+  const tokens = runs.reduce((sum, run) => sum + runTokens(run), 0);
   return {
     bot: outcome.case.bot,
     id: outcome.case.case.id,
