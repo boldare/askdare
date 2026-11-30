@@ -8,7 +8,7 @@ export const FAILURES = {
   tooLarge: { error: 'The tool returned too much data.' },
   /** A value for an `httpTool` URL was empty, `.` or `..`. */
   badValue: { error: 'A value cannot be used in the URL.' },
-  /** The turn's or a day's remote calls are used up (`limits.remoteCallsPerTurn`, `limits.remoteCalls`). */
+  /** The turn's or a day's remote calls are used up (`limits.remoteCalls`). */
   remoteLimit: {
     error: 'Too many calls to other services for now. Answer without this tool.',
   },

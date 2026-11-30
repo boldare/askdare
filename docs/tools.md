@@ -114,7 +114,7 @@ The endpoint decides whose data it returns, not the model. `{orderId}` is whatev
 
 ### Limits and logs
 
-Every `httpTool` call counts as a remote call: at most `limits.remoteCallsPerTurn` per turn (5 by default) and `limits.remoteCalls` per day, per bot and per visitor ([Limits](configuration.md#limits)). A call counts as it starts, and a failed one stays counted. Past a limit, the call fails without being sent, and the model is told to answer without it.
+Every `httpTool` call counts as a remote call: at most `limits.remoteCalls.perTurn` per turn (5 by default) and `perBotPerDay` and `perVisitorPerDay` per day ([Limits](configuration.md#limits)). A call counts as it starts, and a failed one stays counted. Past a limit, the call fails without being sent, and the model is told to answer without it.
 
 askdare never logs the filled URL (a path can hold an email), the headers, the arguments or the body. A failure is logged by its error's class only, and the [usage report](observability.md#what-the-reports-contain) gives the call's `kind` (`http`) and status code.
 
@@ -246,7 +246,7 @@ A tool with neither is left out, and `doctor` warns. `readOnlyHint` is the serve
 - **Back to the model:** the text of the result and its `structuredContent`, wrapped as untrusted data whatever your `toolResults` says, within the 16,000-character cap. Images, audio and resources are dropped and never fetched. An `isError` result is a failed call, and the model sees askdare's "The tool failed.", never the server's text.
 - **Logs:** askdare logs the tool's name and an error's class, never the URL, headers, arguments or results.
 
-Each call gets a connection of its own, so one visitor's headers never carry another's call. The client declares no capabilities: a server can't ask for sampling, roots or elicitation, so it can't make the model write, read your files or prompt the visitor. Redirects fail the request, each response is read up to 1 MB, and a call takes at most `timeoutMs` (10 s by default, at most 30 s). Every call counts against `limits.remoteCallsPerTurn` and `limits.remoteCalls`, like an `httpTool`'s.
+Each call gets a connection of its own, so one visitor's headers never carry another's call. The client declares no capabilities: a server can't ask for sampling, roots or elicitation, so it can't make the model write, read your files or prompt the visitor. Redirects fail the request, each response is read up to 1 MB, and a call takes at most `timeoutMs` (10 s by default, at most 30 s). Every call counts against `limits.remoteCalls`, like an `httpTool`'s.
 
 ### Fingerprints
 

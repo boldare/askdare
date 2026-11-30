@@ -27,8 +27,7 @@ describe('createBot', () => {
       voiceSecondsPerDay: 3_600,
       voiceSecondsPerIpPerDay: 600,
       compactAt: undefined,
-      remoteCallsPerTurn: 5,
-      remoteCalls: { perBotPerDay: 1_000, perVisitorPerDay: 100 },
+      remoteCalls: { perTurn: 5, perBotPerDay: 1_000, perVisitorPerDay: 100 },
     });
     expect(bot.voice).toBeUndefined();
     expect(bot.instructions({ locale: 'en' })).toBe('Be helpful.');
@@ -231,12 +230,11 @@ describe('createBot', () => {
     const base = { id: 'a', model: 'm', instructions: 'x' };
     const bot = createBot({
       ...base,
-      limits: { remoteCallsPerTurn: 0, remoteCalls: { perBotPerDay: 50 } },
+      limits: { remoteCalls: { perTurn: 0, perBotPerDay: 50 } },
     });
-    expect(bot.limits.remoteCallsPerTurn).toBe(0);
-    expect(bot.limits.remoteCalls).toEqual({ perBotPerDay: 50, perVisitorPerDay: 100 });
-    expect(() => createBot({ ...base, limits: { remoteCallsPerTurn: 51 } })).toThrow(
-      /remoteCallsPerTurn/,
+    expect(bot.limits.remoteCalls).toEqual({ perTurn: 0, perBotPerDay: 50, perVisitorPerDay: 100 });
+    expect(() => createBot({ ...base, limits: { remoteCalls: { perTurn: 51 } } })).toThrow(
+      /remoteCalls\.perTurn/,
     );
     expect(() =>
       createBot({

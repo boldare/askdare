@@ -41,9 +41,9 @@ export type Jsonified<T> = T extends { toJSON(): infer R }
 
 /**
  * What a tool reaches when it runs. `http` and `mcp` tools call another server: each call counts
- * against `limits.remoteCallsPerTurn` and `limits.remoteCalls`, and a failure is logged by its
- * error's class only, since its message may hold a URL or data. `httpTool` sets `http`, and the
- * MCP add-on `mcp`; a `defineTool` that calls a server itself may say so too. Default `function`.
+ * against `limits.remoteCalls`, and a failure is logged by its error's class only, since its
+ * message may hold a URL or data. `httpTool` sets `http`, and the MCP add-on `mcp`; a
+ * `defineTool` that calls a server itself may say so too. Default `function`.
  */
 export type ToolKind = 'function' | 'http' | 'mcp';
 
