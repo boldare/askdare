@@ -20,6 +20,8 @@ const STATES = [
   'handoff',
   'form',
   'form-errors',
+  'approval',
+  'approval-answered',
 ];
 
 // The criteria axe can check, up to WCAG 2.2 AA (docs/accessibility.md). Selecting rules by tag also
@@ -119,7 +121,15 @@ test('the chat inside a page has no axe violations', async ({ page }) => {
 // what has focus. The message list scrolls to what gets focus, so this holds on a phone too.
 test('a focused control is never hidden by the rest of the chat', async ({ page, isMobile }) => {
   if (!isMobile) await page.setViewportSize({ width: 400, height: 640 });
-  for (const state of ['feedback', 'replies', 'attachments', 'handoff', 'form', 'form-errors']) {
+  for (const state of [
+    'feedback',
+    'replies',
+    'attachments',
+    'handoff',
+    'form',
+    'form-errors',
+    'approval',
+  ]) {
     await page.goto(`${APP}?${new URLSearchParams({ gallery: state })}`);
     await page.locator('[data-ask-part="panel"]').waitFor();
     const hidden = await page.evaluate(() =>

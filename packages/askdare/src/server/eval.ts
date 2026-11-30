@@ -79,6 +79,11 @@ const runningByConfig = new WeakMap<object, { count: number }>();
 const DELETE_TIMEOUT_MS = 60_000;
 /** What a form shown in an eval turn gets in place of a handle: nobody can send it. */
 const EVAL_FORM_HANDLE = 'eval';
+/**
+ * The handle of an eval turn's approval card: nobody answers it. The turn ends at the card like a
+ * chat turn, and nothing is approved for the run (ADR-0035 and ADR-0038, "As built").
+ */
+const EVAL_APPROVAL_HANDLE = 'eval';
 /** Errors that end an eval turn as a result the checks look at, not as a failed request. */
 const ANSWER_ERRORS: ReadonlySet<ErrorCode> = new Set(['content_blocked']);
 
@@ -176,6 +181,8 @@ interface TurnRecord {
   dropped: number;
   handoff: boolean;
   readonly forms: string[];
+  /** The tools whose call waited for approval: requested, so the `tools` check counts them. */
+  readonly approvals: string[];
   end: MessageEndReason | undefined;
   error:
     | {
@@ -195,10 +202,17 @@ const newTurn = (): TurnRecord => ({
   dropped: 0,
   handoff: false,
   forms: [],
+  approvals: [],
   end: undefined,
   error: undefined,
   report: undefined,
 });
+
+/** The tools a turn called: those that ran, then a call that waited for approval (ADR-0038). */
+const evalTools = (turn: TurnRecord): string[] => [
+  ...(turn.report?.tools.map((tool) => tool.name) ?? []),
+  ...turn.approvals,
+];
 
 const invalid = (message: string): AskdareError => new AskdareError('invalid_input', { message });
 
@@ -417,6 +431,9 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
               case 'form':
                 if (event.purpose === 'lead') turn.forms.push(event.name);
                 return;
+              case 'tool.approval':
+                turn.approvals.push(event.name);
+                return;
               case 'message.end':
                 turn.end = event.reason;
                 return;
@@ -436,7 +453,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
           // Recorded for the checks, never delivered: no onHandoff, onLead or transports, and the
           // model hears what a saved handoff tells it (ADR-0035, decision 4).
           actions:
-            bot.handoff?.model || offersForms(bot)
+            bot.handoff?.model || offersForms(bot) || bot.tools.some((tool) => tool.approval)
               ? async () => ({
                   handoff: bot.handoff?.model
                     ? {
@@ -450,6 +467,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
                   showForm: offersForms(bot)
                     ? async () => ({ handle: EVAL_FORM_HANDLE })
                     : undefined,
+                  requestApproval: async () => EVAL_APPROVAL_HANDLE,
                 })
               : undefined,
           reserveCall: () => reservation.extend(),
@@ -517,7 +535,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
       droppedMarkers: last.dropped,
       handoff: last.handoff,
       forms: last.forms,
-      tools: last.report?.tools.map((tool) => tool.name) ?? [],
+      tools: evalTools(last),
     });
 
     // One grader call per run, only when the deterministic checks passed (ADR-0035, decision 1).
@@ -614,7 +632,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         const path = citations.find((citation) => citation.index === index)?.path;
         return path === undefined ? { index, title } : { index, title, path };
       }),
-      tools: last.report?.tools.map((tool) => tool.name) ?? [],
+      tools: evalTools(last),
       usage,
       model: last.report?.model ?? bot.model,
       ...(grading ? { grading } : {}),

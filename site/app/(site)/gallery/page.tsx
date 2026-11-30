@@ -15,6 +15,8 @@ const STATES = [
   'handoff',
   'form',
   'form-errors',
+  'approval',
+  'approval-answered',
 ];
 const WIDTHS = { panel: 400, mobile: 360 } as const;
 

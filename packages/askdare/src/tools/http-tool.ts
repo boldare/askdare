@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { defineTool, type Jsonified, type Tool, type ToolContext } from './define-tool';
+import {
+  defineTool,
+  type Jsonified,
+  type Tool,
+  type ToolApproval,
+  type ToolContext,
+} from './define-tool';
 
 /*
  * `httpTool` (ADR-0038, decision 2): one endpoint of the app's own API as a tool. The URL is a
@@ -40,7 +46,7 @@ export interface HttpToolDefinition<
    * fragment: use `query`.
    */
   readonly url: string;
-  /** Default `GET`. Any other method needs `approval: false` until the visitor can approve calls. */
+  /** Default `GET`. Any other method needs `approval`: a summary to approve, or `false`. */
   readonly method?: HttpToolMethod;
   /** Query parameters, set through `URLSearchParams`. */
   readonly query?: (
@@ -60,11 +66,12 @@ export interface HttpToolDefinition<
   /** The JSON body, for methods other than `GET`; none when absent or `undefined`. May be async. */
   readonly body?: (input: z.infer<Input>, context: ToolContext) => unknown;
   /**
-   * Methods other than `GET` act on something, so they will need the visitor's approval in the
-   * chat (ADR-0038, decision 4). Until askdare supports that, such a tool must say
-   * `approval: false` to run without it, and is refused at startup otherwise.
+   * The visitor approves each call in the chat before it runs (ADR-0038, decision 4), as for
+   * `defineTool`. Methods other than `GET` act on something, so such a tool needs either a
+   * `summary` for the visitor to approve, or `approval: false` to run without one, and is refused
+   * at startup with neither. A `GET` may ask for approval too.
    */
-  readonly approval?: false;
+  readonly approval?: ToolApproval<z.infer<Input>> | false;
   /**
    * Shapes the parsed JSON body into what the model sees, so it gets only the fields it needs.
    * Without it, the whole body goes on. The body is the remote server's data, unchecked: type it
@@ -320,13 +327,10 @@ export function httpTool<
   if (typeof template === 'string') problems.push(template);
   const method = definition.method ?? 'GET';
   if (!METHODS.has(method)) problems.push('method must be GET, POST, PUT, PATCH or DELETE');
-  if (method !== 'GET' && definition.approval !== false) {
+  if (method !== 'GET' && definition.approval === undefined) {
     problems.push(
-      `${method} changes something, so it needs the visitor's approval, which askdare doesn't support yet; write approval: false to run it without`,
+      `${method} changes something, so it needs the visitor's approval: write approval: { summary: (input) => '…' }, or approval: false to run it without`,
     );
-  }
-  if (definition.approval !== undefined && definition.approval !== false) {
-    problems.push('approval must be false or left out');
   }
   if (method === 'GET' && definition.body !== undefined) problems.push('a GET has no body');
   for (const key of ['query', 'headers', 'body', 'response'] as const) {
@@ -404,6 +408,8 @@ export function httpTool<
     description: definition.description,
     input: definition.input,
     kind: 'http',
+    // defineTool checks its shape.
+    ...(definition.approval === undefined ? {} : { approval: definition.approval }),
     ...(definition.timeoutMs === undefined ? {} : { timeoutMs: definition.timeoutMs }),
     ...(definition.replies ? { replies: definition.replies } : {}),
     ...(definition.ui ? { ui: definition.ui } : {}),

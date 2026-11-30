@@ -6,6 +6,7 @@ import {
   MessageFiles,
   MessageText,
   QuickReplies,
+  ToolApproval,
   ToolResults,
   useMessage,
 } from '@boldare/askdare/react';
@@ -15,7 +16,8 @@ import { useSkin } from './context';
 import { Feedback } from './feedback';
 
 /**
- * One message: the assistant's face beside its answers, then text, tool cards, files, sources, a
+ * One message: the assistant's face beside its answers, then text, a call to approve, tool cards,
+ * files, sources, a
  * handoff's status, forms, rating and, under the latest answer, the options the visitor can click
  * (unless the theme puts them above the message field).
  */
@@ -27,6 +29,7 @@ export function DefaultMessage(): ReactElement {
       {message.role === 'assistant' && <Avatar size="small" />}
       <div data-ask-part="message-body">
         <MessageText />
+        <ToolApproval />
         <ToolResults />
         <MessageFiles />
         <Citations />

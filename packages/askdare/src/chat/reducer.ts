@@ -99,6 +99,13 @@ export function applyEvent(
           : { ...message, forms: [...forms, { callId, name, purpose, handle, state: 'open' }] };
       });
     }
+    case 'tool.approval': {
+      const { callId, name, summary, handle } = event;
+      return update(event.messageId, (message) => ({
+        ...message,
+        approval: { callId, name, summary, handle, state: 'pending' },
+      }));
+    }
     case 'replies':
       return update(event.messageId, (message) => ({ ...message, replies: event.items }));
     case 'message.end':

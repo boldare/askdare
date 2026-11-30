@@ -49,6 +49,12 @@ export const DE: Dictionary = {
   'form.optional': '(freiwillig)',
   'form.choose': 'Bitte wählen…',
   'form.expired': 'Dieses Formular ist nicht mehr verfügbar.',
+  'approval.approve': 'Bestätigen',
+  'approval.decline': 'Ablehnen',
+  'approval.approved': 'Bestätigt.',
+  'approval.declined': 'Abgelehnt.',
+  'approval.expired':
+    'Diese Anfrage ist abgelaufen. Frag noch einmal, wenn du es weiterhin möchtest.',
   'message.attachments.one': '{count} Anhang',
   'message.attachments.other': '{count} Anhänge',
   'attachment.list': 'Anhänge',
@@ -122,4 +128,5 @@ export const DE: Dictionary = {
   'error.form.tooLong': 'Höchstens {max} Zeichen.',
   'error.form.option': 'Wähle eine der Optionen.',
   'error.form.invalid': 'Das enthält Zeichen, die nicht erlaubt sind.',
+  'error.approvalAnswered': 'Diese Anfrage wurde bereits beantwortet.',
 };

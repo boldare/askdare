@@ -2,19 +2,30 @@ import { mergeRepeatedMarkers } from '../citation-markers';
 import type { StoredCall, UiReader } from '../gateway';
 import { rewriteMarkers } from '../knowledge/markers';
 import { citationKey } from '../knowledge/passages';
+import type { ApprovalState } from '../protocol/approval';
 import type { FormPurpose, HistoryForm } from '../protocol/forms';
 import type { HandoffState } from '../protocol/handoff';
 import type { HistoryCitation, HistoryMessage } from '../protocol/history';
 import { normalizeReplies } from '../protocol/replies';
 import { isToolUiList, MAX_TOOL_UI, type ToolUi } from '../protocol/tool-ui';
 import { HANDOFF, handoffArguments, readHandoffOutput } from '../tools/handoff';
-import { isFailedOutput, unwrapToolOutput } from '../tools/outputs';
+import {
+  APPROVAL_OUTPUTS,
+  isApprovalOutput,
+  isFailedOutput,
+  unwrapToolOutput,
+} from '../tools/outputs';
 import { formShown, SHOW_FORM, showFormName } from '../tools/show-form';
 import { storedGuardNote } from './guard-notes';
 import { type HandoffNote, isFormValues, storedHandoffNote } from './handoff-notes';
 import { storeFailure } from './owner';
 import type { ConversationStore, StoredCitation, StoredItem } from './port';
-import type { HistoryPosition, HistoryReader, HistoryRequest } from './provider-history';
+import type {
+  ApprovalReader,
+  HistoryPosition,
+  HistoryReader,
+  HistoryRequest,
+} from './provider-history';
 
 /**
  * Items read per store page of history. A history page is about this many items, extended back to
@@ -155,6 +166,29 @@ interface Turn {
   plain: boolean;
   /** Handoff and form notes in this turn, oldest first (ADR-0030, ADR-0031). */
   readonly notes: HandoffNote[];
+  /**
+   * The call its answer asked the visitor to approve (ADR-0038), and how it ended once answered;
+   * `null` once its card couldn't be shown, which still takes the turn's one card.
+   */
+  approval?: TurnApproval | null;
+}
+
+interface TurnApproval {
+  readonly callId: string;
+  readonly name: string;
+  readonly summary: string;
+  readonly arguments: string;
+  /** The call's stored item, whose ID a card without text takes. */
+  readonly itemId: string;
+  state?: Exclude<ApprovalState, 'pending'>;
+}
+
+/** The state an answered card shows, from its call's output (ADR-0038, decision 4). */
+function approvalState(output: string): Exclude<ApprovalState, 'pending'> {
+  if (output === APPROVAL_OUTPUTS.declined) return 'declined';
+  if (output === APPROVAL_OUTPUTS.notApproved) return 'expired';
+  // The tool ran: whatever it returned, failures included.
+  return 'approved';
 }
 
 /** A form under an answer in the history, before the server gives an open one a fresh handle. */
@@ -190,6 +224,7 @@ function readTurns(
   oldestFirst: readonly StoredItem[],
   checked: boolean,
   knowledge: boolean,
+  approve: ApprovalReader | undefined,
 ): { messages: HistoryMessage[]; turns: Turn[] } {
   const messages: HistoryMessage[] = [];
   const turns: Turn[] = [];
@@ -222,6 +257,17 @@ function readTurns(
   };
   const close = (): void => {
     promote();
+    // A card without text before it still needs an answer to show under (ADR-0038).
+    if (turn.approval && turn.answer === undefined && turn.plain) {
+      messages.push({
+        id: turn.approval.itemId,
+        role: 'assistant',
+        text: '',
+        citations: [],
+        attachments: 0,
+      });
+      turn.answer = messages.length - 1;
+    }
     for (const call of pending) turn.calls.push({ ...call, output: outputs.get(call.callId) });
     pending.length = 0;
     settle(!checked);
@@ -254,11 +300,28 @@ function readTurns(
     }
     if (item.type === 'call_output') {
       const output = unwrapToolOutput(item.output);
-      if (!isFailedOutput(output)) outputs.set(item.callId, output);
+      const card = turn.approval;
+      if (card?.callId === item.callId && item.output === APPROVAL_OUTPUTS.unavailable) {
+        turn.approval = null;
+      } else if (card?.callId === item.callId && card.state === undefined) {
+        // The visitor's answer starts an answer of its own, as it did live: the card stays under
+        // the answer that asked, and what the approved call defines goes under the new one.
+        card.state = approvalState(item.output);
+        close();
+        turn = newTurn();
+        if (card.state === 'approved') {
+          pending.push({ name: card.name, arguments: card.arguments, callId: card.callId });
+        }
+      }
+      if (!isFailedOutput(output) && !isApprovalOutput(output)) outputs.set(item.callId, output);
       continue;
     }
     if (item.type === 'call') {
-      pending.push({ name: item.name, arguments: item.arguments, callId: item.callId });
+      const call = { name: item.name, arguments: item.arguments, callId: item.callId };
+      pending.push(call);
+      // The turn's first call that could be approved is its card, as in the live turn.
+      const summary = turn.approval !== undefined || !approve ? undefined : approve(call);
+      if (summary !== undefined) turn.approval = { ...call, summary, itemId: item.id };
       continue;
     }
     if (item.type !== 'message') continue;
@@ -401,13 +464,14 @@ export function historyFromItems(
  */
 export function historyPageFromItems(
   oldestFirst: readonly StoredItem[],
-  { replies, ui, checked = false, knowledge }: Omit<HistoryRequest, 'signal'>,
+  { replies, ui, checked = false, knowledge, approval }: Omit<HistoryRequest, 'signal'>,
 ): {
   readonly messages: HistoryMessage[];
   readonly rated: string[];
   readonly origins?: ReadonlyMap<string, FormOrigin> | undefined;
+  readonly waiting?: ReadonlyMap<string, string> | undefined;
 } {
-  const { messages, turns } = readTurns(oldestFirst, checked, knowledge !== undefined);
+  const { messages, turns } = readTurns(oldestFirst, checked, knowledge !== undefined, approval);
   const handoffs = readHandoffs(turns);
   turns.forEach(({ answer }, index) => {
     const message = answer === undefined ? undefined : messages[answer];
@@ -420,8 +484,18 @@ export function historyPageFromItems(
       ...(forms.length > 0 ? { forms } : {}),
     };
   });
-  const rated = turns.flatMap(({ answer, plain }) => {
-    const message = answer === undefined || !plain ? undefined : messages[answer];
+  // Each card under the answer that asked; a waiting one's arguments, for its fresh handle.
+  const waiting = new Map<string, string>();
+  for (const { answer, approval: card, plain } of turns) {
+    const message = answer === undefined || !card || !plain ? undefined : messages[answer];
+    if (answer === undefined || !card || !message) continue;
+    const { callId, name, summary, state = 'pending' } = card;
+    if (state === 'pending') waiting.set(callId, card.arguments);
+    messages[answer] = { ...message, approval: { callId, name, summary, state } };
+  }
+  // An answer that asks for approval is a question, not one to rate.
+  const rated = turns.flatMap(({ answer, plain, approval: card }) => {
+    const message = answer === undefined || !plain || card ? undefined : messages[answer];
     return message ? [message.id] : [];
   });
   // Every answer shows its turn's cards (ADR-0017).
@@ -437,7 +511,7 @@ export function historyPageFromItems(
   // Only the latest answer offers options, and only while the visitor hasn't replied yet.
   const latest = messages.at(-1);
   const last = turns.at(-1);
-  if (replies && latest?.role === 'assistant' && last?.plain) {
+  if (replies && latest?.role === 'assistant' && last?.plain && !last.approval) {
     let items: readonly string[] | undefined;
     try {
       items = replies(last.calls);
@@ -448,9 +522,12 @@ export function historyPageFromItems(
     const offered = items && normalizeReplies(items);
     if (offered) messages[messages.length - 1] = { ...latest, replies: offered };
   }
-  return handoffs.origins.size > 0
-    ? { messages, rated, origins: handoffs.origins }
-    : { messages, rated };
+  return {
+    messages,
+    rated,
+    ...(handoffs.origins.size > 0 ? { origins: handoffs.origins } : {}),
+    ...(waiting.size > 0 ? { waiting } : {}),
+  };
 }
 
 /**

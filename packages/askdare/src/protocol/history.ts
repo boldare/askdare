@@ -1,3 +1,4 @@
+import type { HistoryApproval } from './approval';
 import type { FeedbackHandle } from './events';
 import type { HistoryForm } from './forms';
 import type { HandoffState } from './handoff';
@@ -24,6 +25,11 @@ export interface HistoryMessage {
   readonly handoff?: { readonly state: HandoffState } | undefined;
   /** On answers: the forms shown under it, in order (ADR-0031). */
   readonly forms?: readonly HistoryForm[] | undefined;
+  /**
+   * On answers: the tool call this answer asked the visitor to approve (ADR-0038), rebuilt from the
+   * stored call, with a fresh handle while it is `pending`.
+   */
+  readonly approval?: HistoryApproval | undefined;
 }
 
 export interface HistoryCitation {

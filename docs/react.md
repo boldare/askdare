@@ -129,6 +129,7 @@ function Bubble() {
   return (
     <Chat.Message className={message.role === 'user' ? 'mine' : 'theirs'}>
       <Chat.MessageText />
+      <Chat.ToolApproval />
       <Chat.ToolResults />
       <Chat.MessageFiles />
       <Chat.Citations />
@@ -186,6 +187,7 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 | `MessageText` | `div` | The text: the visitor's as typed, an answer as Markdown, typing dots before the first word. |
 | `Markdown` | none | Renders a `text` as the chat renders answers. |
 | `Citations` | `ol` | The answer's sources. |
+| `ToolApproval` | `div` | A tool call the answer asks the visitor to approve (`tool-approval`, `data-state`), a group labelled by the call's summary, with Approve (`approve`) and Decline (`decline`). See [Approving a tool call](#approving-a-tool-call). |
 | `ToolResults` | `div` | The answer's tool cards (`tool-result`, with `data-ask-tool`), each drawn by the component `Root`'s `toolRenderers` has for its tool, in call order. See [Tool cards](#tool-cards). |
 | `Link` | `a` or `span` | A link for a URL from a tool's payload, checked as links in answers are: only `https`, `http` and `mailto`, opened in a new tab. Any other URL renders the text alone. |
 | `MessageFiles` | `ul` or `p` | The files sent with a message. |
@@ -295,6 +297,33 @@ function Callback() {
 }
 ```
 
+### Approving a tool call
+
+A tool with `approval` waits for the visitor before it runs ([Tools](tools.md#approving-a-call), [ADR-0038](adr/0038-tools.md)). The answer that asks carries `message.approval`, and `DefaultChat` shows it under the answer's text, in the script-tag widget too. In your own markup, place `ToolApproval` inside `MessageList`, as in the example above.
+
+- **`ToolApproval`** renders a `div` group (`tool-approval`, its `data-state` the card's state) labelled by the summary, which shows as plain text in a `p`, then the `approve` and `decline` buttons (`approval.approve`, `approval.decline`). The buttons are disabled while a turn runs and once the card is answered; then a `status` under the summary says the outcome (`approval.approved`, `approval.declined`, `approval.expired`). Renders nothing on a message without a card.
+- **States.** `message.approval.state` is `pending` until the visitor answers, `approved` or `declined` from the moment they do, and `expired` once its 10 minutes passed, the visitor wrote a message instead, or the server no longer took the answer. A reload brings each card back in its state; a `pending` one with a fresh `handle`.
+- **Answering** starts the bot's next answer, as a message would, without a visitor message of its own.
+- **Your own card.** `useChat()` has everything `ToolApproval` uses: `message.approval` (`callId`, `name` of the tool, `summary`, `state`, `handle`) and `actions.approve(handle, approve)`.
+
+```tsx
+function Confirm() {
+  const { approval } = Chat.useMessage();
+  const { state, actions, t } = Chat.useChat();
+  if (!approval) return null;
+  const answer = (approve: boolean) => () => approval.handle && void actions.approve(approval.handle, approve);
+  return approval.state === 'pending' ? (
+    <p>
+      {approval.summary}{' '}
+      <button type="button" disabled={state.busy} onClick={answer(true)}>{t('approval.approve')}</button>
+      <button type="button" disabled={state.busy} onClick={answer(false)}>{t('approval.decline')}</button>
+    </p>
+  ) : (
+    <p role="status">{approval.summary}: {t(`approval.${approval.state}`)}</p>
+  );
+}
+```
+
 ### Long conversations
 
 A stored conversation comes back in pages of whole turns, the latest first ([Protocol](protocol.md#history-pages)). The chat shows the latest page; `state.earlier` says whether older ones exist, and `actions.loadEarlier()` puts the page before above the messages. `DefaultChat` shows `LoadEarlier` at the top of the conversation, which loads as the visitor scrolls up and works as a button from the keyboard. In your own markup, place `LoadEarlier` first inside `Messages`, or call `loadEarlier()` from your own control:
@@ -330,7 +359,7 @@ function Earlier() {
 | --- | --- |
 | `phase` | `'starting'` on the server and until the chat knows the visitor, `'loading'` while a stored conversation loads, then `'ready'`. |
 | `busy` | A turn is under way. |
-| `messages` | Each with `id`, `role`, `text`, `status` (`'streaming'`, `'done'`, `'error'`), `citations`, `files`, `feedback`, `replies` (the options the answer offers, plain text), `handoff` (the state of a handoff after this answer: `'requested'`, `'sent'`, `'saved'`, `'unavailable'`, `'failed'` or `'limited'`) and `forms` (the forms under it, see [Handoff and forms](#handoff-and-forms)). |
+| `messages` | Each with `id`, `role`, `text`, `status` (`'streaming'`, `'done'`, `'error'`), `citations`, `files`, `feedback`, `replies` (the options the answer offers, plain text), `handoff` (the state of a handoff after this answer: `'requested'`, `'sent'`, `'saved'`, `'unavailable'`, `'failed'` or `'limited'`), `forms` (the forms under it, see [Handoff and forms](#handoff-and-forms)) and `approval` (a tool call it asks the visitor to approve, see [Approving a tool call](#approving-a-tool-call)). |
 | `earlier` | Older messages of a stored conversation: `'more'` (load them with `loadEarlier()`), `'loading'`, or `'none'` once the start shows, or without a stored conversation. |
 | `draft`, `files` | The message field's text and the files picked for the next message. |
 | `error`, `activity` | The latest problem, and what the assistant is doing before it writes, or "Reconnecting…" (`status.reconnecting`) while an answer whose connection dropped resumes. |
@@ -348,6 +377,7 @@ function Earlier() {
 | `rate(messageId, rating, comment?)`, `dismissComment()` | Ratings: `'up'`, `'down'`, or `null` to take one back. |
 | `handoff()` | Asks for a person for the latest answer (the bot's `handoff`); its `handoff` is `'requested'` until the outcome, or until its form is sent. |
 | `submitForm(handle, values)` | Sends a form's values, by field name: text, or `true`/`false` for a `consent` field. The form's `state` goes `'submitting'`, then `'sent'`, back to `'open'` with `errors` or `error`, or `'expired'`. |
+| `approve(handle, approve)` | Answers a `pending` approval card: `true` approves the call, `false` declines it. The card shows the answer at once, and the bot writes its next answer. Does nothing while a turn runs; a card the server no longer takes becomes `'expired'`. |
 | `focus()` | Moves keyboard focus to the message field. |
 
 `bot` holds the bot's public settings in the visitor's language (`title`, `greeting`, `starters`, `placeholder`, `avatar`, `disclosure`, what may be attached, and the descriptions of its `forms`). `t(key)` returns any of the chat's [texts](texts.md).

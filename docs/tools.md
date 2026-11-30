@@ -90,7 +90,7 @@ Constrain the fields as tightly as you can (`.regex()`, `.enum()`, `.int()`): wh
 
 ### Methods that change something
 
-Any method but `GET` acts on something: it will need the visitor's approval in the chat, which askdare doesn't offer yet (ADR-0038, decision 4). Until then, such a tool must say so explicitly, and `httpTool` refuses it at startup otherwise:
+Any method but `GET` acts on something, so `httpTool` refuses it at startup unless it says what the visitor approves, or that nobody does:
 
 ```ts
 export const cancelOrder = httpTool({
@@ -99,13 +99,14 @@ export const cancelOrder = httpTool({
   input: z.object({ orderId: z.string().regex(/^[A-Z0-9]{8}$/) }),
   url: 'https://shop.example.com/api/orders/{orderId}/cancel',
   method: 'POST',
-  approval: false, // runs as soon as the model calls it
+  // The visitor approves each call in the chat before it is sent.
+  approval: { summary: ({ orderId }) => `Cancel order ${orderId}` },
   headers: (context) => ({ authorization: `Bearer ${process.env.SHOP_API_TOKEN}` }),
   body: () => ({ reason: 'customer_request' }),
 });
 ```
 
-With `approval: false`, the model decides alone when to call it, and a visitor can talk it into calling. Only do that for actions a visitor may take at will, and see the rules below.
+`approval` works as for any tool ([Approving a call](#approving-a-call)). With `approval: false` instead, the call is sent as soon as the model makes it: the model decides alone, and a visitor can talk it into calling. Only do that for actions a visitor may take at will, and see the rules below.
 
 ### Whose data it returns
 
@@ -160,15 +161,49 @@ export const findSlots = defineTool({
 - **The model still sees the whole result** and writes about it as usual. If the card should speak for itself, say so in the tool's description or the bot's instructions.
 - **Drawing the card** is your React component, registered with `Root`'s `toolRenderers` in the chat inside your page ([Tool cards](react.md#tool-cards)). The payload's type comes from `ui`, and the tool's name stays a literal, so a page types its components from the tool with `import type`. In the script-tag widget, a bot draws them when its iframe shows your own page (`embedPath`, [Embedding](embedding.md#your-own-page-in-the-iframe)); askdare's own iframe page has no components to draw them with.
 
+## Approving a call
+
+A tool that acts for the visitor (books a demo, cancels an order, sends an email) can wait for their approval: the chat shows what the call will do, with **Approve** and **Decline**, and the tool runs only after Approve ([ADR-0038](adr/0038-tools.md), decision 4).
+
+```ts
+export const bookDemo = defineTool({
+  name: 'book_demo',
+  description: 'Books a 30-minute demo at the day and time the visitor named.',
+  input: z.object({ day: z.string(), time: z.string(), email: z.email() }),
+  approval: {
+    summary: ({ day, time, email }) => `Book a demo on ${day} at ${time} for ${email}`,
+  },
+  execute: async (input, { identity }) => calendar.book(input, identity),
+});
+```
+
+What happens:
+
+1. The model calls `book_demo`. askdare validates the arguments as for any call, but doesn't run the tool. The step's other calls run as usual.
+2. The answer ends with a card: your `summary` of the arguments, with Approve and Decline. The model's text before the call, if it wrote any, shows above it.
+3. **Approve** runs the tool with the arguments the conversation stored when the model made the call, never with anything the browser sends, and the model writes a new answer with the result. **Decline** tells the model `{"status":"declined"}`, and it writes a new answer too ("All right, I didn't book it").
+4. If the visitor writes a message instead, or 10 minutes pass, the card expires and the model is told `{"status":"not_approved"}` with their next message. It can ask again.
+
+The rules:
+
+- **The summary is what the visitor consents to,** so put in it the values the model chose that matter: the day, the amount, the address. It is plain text of at most 200 characters, one line, never Markdown. A summary that throws, or breaks a rule, fails the call, and the tool's name is logged, never the summary or the arguments. It runs again on every reload, from the stored arguments, so keep it pure.
+- **One card per answer.** A second call of an approval tool in the same answer isn't shown; the model is told `{"status":"one_at_a_time"}`.
+- **Approval is consent, not authentication.** The card proves the visitor clicked Approve on that summary, not who they are. The tool still decides whose account it acts on from the verified `context.identity` ([Identity](identity.md)), never from the arguments. On an anonymous bot, a visitor can only act on what an anonymous visitor may.
+- **Answering costs a model call.** Approving or declining is a turn like a message: the same limits, budgets and usage report.
+- **The model is told** that the visitor approves the call in the chat before it runs: askdare adds a fixed sentence to the tool's description.
+- **Elsewhere:** in the console's playground the card shows what would be approved, but can't be answered, and the tool doesn't run. In [`askdare eval`](eval.md) the turn ends at the card too: nothing is approved, and the `tools` check counts the requested call.
+
+The card is the `ToolApproval` primitive ([React](react.md#approving-a-tool-call)) in the default look, in the script-tag widget too, with its texts in [`approval.*`](texts.md).
+
 ## Rules
 
 - **Every field is required.** OpenAI's strict mode demands it: use `.nullable()` instead of `.optional()`. `defineTool` fails at startup otherwise.
 - **Describe well.** The model picks tools by `description` and fills fields by their `.describe()`.
 - **Never trust the model with identity.** The model can be talked into anything, so a tool must not take user IDs, emails or permissions from its arguments. The second argument of `execute` holds what askdare verified: `botId`, `visitorId` (pseudonymous, created by the server), `locale`, `identity` (the signed-in user, when your site [identifies](identity.md) them), `source` (`'chat'`, the console's `'console'` playground, or `'eval'` for [test runs](eval.md), so a tool with side effects can stub them) and an abort `signal`.
-- **Read-only, for now.** Tools that change data (place an order, send an email) need the visitor's confirmation, which askdare doesn't offer yet. Keep tools to lookups. An `httpTool` with any method but `GET` must say `approval: false` to run without it.
+- **Ask before acting.** A tool that changes data (places an order, sends an email) should wait for the visitor's [approval](#approving-a-call), or act only on what a visitor may do at will. An `httpTool` with any method but `GET` needs `approval`: a summary, or `false` to run without one.
 - **A tool that calls another server** itself can say `kind: 'http'` in `defineTool`, so its calls count against the remote call limits and its failures are logged by class only, like an `httpTool`'s.
 - **Keep results small.** Return the fields the model needs. Large results cost input tokens on every later message.
 - **Keep it under about 20 tools per bot.** More tools make the model slower and less accurate.
 - **Reserved names.** `file_search` (a knowledge base in a vector store), `search_knowledge` (a knowledge base in your own index, see [Knowledge base](knowledge-base.md#your-own-index)), `web_search` ([web search](knowledge-base.md#web-search-as-a-fallback)) and `suggest_replies` (reply options, `widget.replies: 'suggest'`) are built in; `defineBot` refuses a tool with any of these names. `suggest_replies` runs none of your code and shows no status to the visitor.
 
-The demo site has two working examples in [`site/tools.ts`](../site/tools.ts).
+The demo site has working examples in [`site/tools.ts`](../site/tools.ts), `book_call` among them, which waits for approval.

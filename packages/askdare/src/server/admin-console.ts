@@ -39,6 +39,9 @@ import type { Handoffs, HandoffVisitor } from './handoff';
 import { assertSameOrigin, bearerToken, errorResponse, jsonResponse, readJson } from './http';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
 
+/** The handle of a playground's approval card, which only the chat can answer (ADR-0038). */
+const PLAYGROUND_APPROVAL_HANDLE = 'console';
+
 const DAY_MS = 86_400_000;
 /** An identity token for the console lives at most 10 minutes (ADR-0032, decision 8). */
 const ADMIN_IDENTITY_MAX_SECONDS = 10 * 60;
@@ -748,25 +751,29 @@ export function createAdminConsole(
       consoleFrames: (write) => {
         writeFrame = write;
       },
-      actions: handoffs
-        ? async (id) => {
-            // The admin's playground visitor: form handles are bound to it and the conversation.
-            const visitor: HandoffVisitor = {
-              visitorId,
-              key: undefined,
-              identity: undefined,
-              locale: context.locale,
-              clientIp: config.clientIp(request),
-              version,
-            };
-            return {
-              handoff: await handoffs.forTurn(tokens, bot, visitor, id),
-              showForm: offersForms(bot)
-                ? (name, callId) => handoffs.showForm(tokens, bot, visitor, id, name, callId)
-                : undefined,
-            };
-          }
-        : undefined,
+      actions:
+        handoffs || bot.tools.some((tool) => tool.approval)
+          ? async (id) => {
+              // The admin's playground visitor: form handles are bound to it and the conversation.
+              const visitor: HandoffVisitor = {
+                visitorId,
+                key: undefined,
+                identity: undefined,
+                locale: context.locale,
+                clientIp: config.clientIp(request),
+                version,
+              };
+              return {
+                handoff: await handoffs?.forTurn(tokens, bot, visitor, id),
+                showForm:
+                  handoffs && offersForms(bot)
+                    ? (name, callId) => handoffs.showForm(tokens, bot, visitor, id, name, callId)
+                    : undefined,
+                // The playground can't approve: the turn ends at the card, and nothing runs.
+                requestApproval: async () => PLAYGROUND_APPROVAL_HANDLE,
+              };
+            }
+          : undefined,
       reserveCall: () => reservation.extend(),
       // The playground's searches cost the bot's daily searches like a visitor's (ADR-0038).
       webSearch: bot.webSearch

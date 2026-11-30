@@ -15,6 +15,8 @@ export interface Message extends Markers {
   readonly attachments?: number | undefined;
   /** Tools the answer called, by name. */
   readonly tools?: readonly string[] | undefined;
+  /** A call that waits for the visitor's approval (ADR-0038): its tool and summary. */
+  readonly approval?: { readonly name: string; readonly summary: string } | undefined;
   readonly replies?: readonly string[] | undefined;
   /** Something about the answer worth saying, such as why it stopped. */
   readonly note?: string | undefined;
@@ -150,8 +152,8 @@ function Preview(props: { readonly preview: HandoffPreview }) {
 
 /** Tools, handoffs and forms of one answer, as small labels under it. */
 function Events(props: { readonly message: Message; readonly playground: boolean }) {
-  const { tools, handoff, forms } = props.message;
-  if (!tools?.length && !handoff && !forms?.length) return null;
+  const { tools, handoff, forms, approval } = props.message;
+  if (!tools?.length && !handoff && !forms?.length && !approval) return null;
   return (
     <ul class="ac-events">
       {tools?.map((name) => (
@@ -165,6 +167,12 @@ function Events(props: { readonly message: Message; readonly playground: boolean
           {FORM_STATE[form.state] ? ` · ${FORM_STATE[form.state]}` : ''}
         </li>
       ))}
+      {approval && (
+        // Read-only, like forms: a visitor approves in the chat, where the tool then runs.
+        <li class="ac-event ac-event-form">
+          Waits for the visitor's approval: <code>{approval.name}</code> · {approval.summary}
+        </li>
+      )}
       {handoff && (
         <li class="ac-event ac-event-handoff">
           Handoff{' '}

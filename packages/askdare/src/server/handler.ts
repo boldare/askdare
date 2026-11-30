@@ -16,7 +16,13 @@ import type { ConversationStore } from '../conversations/port';
 import { type HistoryPosition, historyReader } from '../conversations/provider-history';
 import { AskdareError, forLog, toAskdareError } from '../errors';
 import type { ChatLeadReport } from '../forms/lead-report';
-import type { ModelGateway, RepliesReader, TurnAttachment, UiReader } from '../gateway';
+import type {
+  ApprovalCall,
+  ModelGateway,
+  RepliesReader,
+  TurnAttachment,
+  UiReader,
+} from '../gateway';
 import type { ChatHandoffReport } from '../handoff/report';
 import { canonicalLocale } from '../i18n/texts';
 import type { Limits } from '../limits/limits';
@@ -25,7 +31,7 @@ import type { FeedbackHandle } from '../protocol/events';
 import type { HistoryForm } from '../protocol/forms';
 import type { HistoryMessage } from '../protocol/history';
 import { HISTORY_CURSOR_MAX } from '../protocol/history';
-import { formRequestSchema, handoffRequestSchema } from '../protocol/schemas';
+import { approvalAnswerSchema, formRequestSchema, handoffRequestSchema } from '../protocol/schemas';
 import { turnKey } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
 import { HUMAN_TOKEN_MAX_LENGTH } from '../security/human-verifier';
@@ -38,7 +44,7 @@ import {
 } from '../security/tokens';
 import { PRESET_NAMES, type PresetName } from '../theme/presets';
 import { type ColorScheme, type ResolvedTheme, resolveTheme } from '../theme/theme';
-import { readToolReplies, readToolUi } from '../tools/define-tool';
+import { needsApproval, readToolReplies, readToolUi } from '../tools/define-tool';
 import { readSuggestedReplies } from '../tools/suggest-replies';
 import { detectAudio, languageHints, maxAudioBytes, worstCaseSeconds } from '../voice/audio';
 import {
@@ -47,6 +53,14 @@ import {
   createAdminConsole,
   type DoctorProgress,
 } from './admin-console';
+import {
+  approvalKey,
+  approvalReader,
+  argumentsHash,
+  issueApproval,
+  storedCall,
+  withApprovalHandles,
+} from './approvals';
 import {
   documentLanguage,
   type EmbedAssets,
@@ -205,7 +219,10 @@ const resumeBody = conversationBody.extend({
 
 const messageBody = z.object({
   botId: z.string().max(64),
+  /** Empty with `approval`. */
   text: z.string(),
+  /** The visitor's answer to an approval card, in place of a message (ADR-0038). */
+  approval: approvalAnswerSchema.optional(),
   /** Handles from POST /attachments; raw OpenAI file IDs fail verification. */
   attachments: z.array(z.string().min(1).max(4096)).max(10).optional(),
   /** askdare('configure', { context }) from the host page: untrusted, like the message itself. */
@@ -218,6 +235,19 @@ const messageBody = z.object({
     .refine((value) => canonicalLocale(value) !== undefined)
     .optional(),
 });
+
+/** A card answered before, or one whose call has an output: like a form sent twice (ADR-0038). */
+const approvalAnswered = (): Response =>
+  jsonResponse(
+    {
+      error: {
+        code: 'invalid_input',
+        message: 'This request was already answered.',
+        key: 'error.approvalAnswered',
+      },
+    },
+    409,
+  );
 
 /**
  * Whether the current session may use a conversation: anonymous conversations stay open to their
@@ -712,6 +742,40 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       }
     }
     const conversationId = grant?.conversationId;
+    // An answer to a card (ADR-0038, decision 4) acts on the call the conversation stored, which
+    // the sealed handle names with the hash of its arguments; nothing else comes from the request.
+    let approval: { readonly call: ApprovalCall; readonly approve: boolean } | undefined;
+    if (body.approval) {
+      if (!grant || body.text.trim() !== '' || (body.attachments?.length ?? 0) > 0) {
+        throw new AskdareError('invalid_input', {
+          message: 'An answer to a request for approval goes without a message or files.',
+        });
+      }
+      const card = await tokens.verifyApproval(body.approval.handle, bot.id);
+      if (card.conversationId !== grant.conversationId || !sameOwner(card, visitorId, key)) {
+        throw new AskdareError('not_found');
+      }
+      if (!needsApproval(bot.tools.find((tool) => tool.name === card.name))) {
+        throw new AskdareError('not_found');
+      }
+      // Reading the conversation costs upstream calls: limited like a history read, before it,
+      // since a refused answer never reaches the turn's own limits.
+      await config.limits.checkConversationAccess(bot, visitorId);
+      const [info, stored] = await Promise.all([
+        config.conversations.info(grant.conversationId, request.signal),
+        storedCall(config.conversations, grant.conversationId, card.callId, request.signal),
+      ]);
+      if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
+      if (stored.kind === 'answered') return approvalAnswered();
+      if (
+        stored.kind !== 'waiting' ||
+        stored.call.name !== card.name ||
+        (await argumentsHash(stored.call.arguments)) !== card.hash
+      ) {
+        throw new AskdareError('not_found');
+      }
+      approval = { call: stored.call, approve: body.approval.approve };
+    }
     const { attachments, attachmentTokens } = await verifyAttachments(
       bot,
       tokens,
@@ -719,7 +783,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       body.attachments ?? [],
     );
     const text = body.text.trim();
-    if ((text.length === 0 && attachments.length === 0) || text.length > bot.limits.maxInputChars) {
+    if (
+      !approval &&
+      ((text.length === 0 && attachments.length === 0) || text.length > bot.limits.maxInputChars)
+    ) {
       throw new AskdareError('invalid_input', {
         message: `Messages must be between 1 and ${bot.limits.maxInputChars} characters.`,
         key: 'error.messageLength',
@@ -744,14 +811,29 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const pageContext = bot.pageContext ? body.context?.trim() || undefined : undefined;
     // Before reserving: a missing key must not leave a reservation behind on every attempt.
     const gateway = config.gateway();
-    const reservation = await config.limits.beginTurn(bot, {
-      clientIp: config.clientIp(request),
-      visitorId,
-      conversationId,
-      inputChars:
-        text.length + instructionsFor(bot, version)(context).length + (pageContext?.length ?? 0),
-      attachmentTokens,
-    });
+    // A card is answered once: a second answer, while the first runs, is refused like a reused one.
+    const claim =
+      approval && conversationId
+        ? await config.limits.claimApproval(
+            await approvalKey(tokens, conversationId, approval.call.callId),
+          )
+        : undefined;
+    if (approval && !claim) return approvalAnswered();
+    let reservation: Awaited<ReturnType<Limits['beginTurn']>>;
+    try {
+      // An answer is a turn like a message: the same limits and budgets.
+      reservation = await config.limits.beginTurn(bot, {
+        clientIp: config.clientIp(request),
+        visitorId,
+        conversationId,
+        inputChars:
+          text.length + instructionsFor(bot, version)(context).length + (pageContext?.length ?? 0),
+        attachmentTokens,
+      });
+    } catch (error) {
+      await claim?.release().catch(() => undefined);
+      throw error;
+    }
     const resumed = grant;
     const stream = streamTurn({
       gateway,
@@ -763,6 +845,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       bot,
       source: 'chat',
       text,
+      ...(approval
+        ? {
+            approval: { ...approval.call, approve: approval.approve },
+            releaseApproval: claim?.release,
+          }
+        : {}),
       attachments,
       pageContext,
       context,
@@ -792,7 +880,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         ? (id, itemId) => feedbackHandle(tokens, bot, { visitorId, key }, id, itemId, version)
         : undefined,
       actions:
-        bot.handoff?.model || offersForms(bot)
+        bot.handoff?.model || offersForms(bot) || approvalReader(bot)
           ? async (id) => {
               const visitor: HandoffVisitor = {
                 visitorId,
@@ -807,6 +895,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 showForm: offersForms(bot)
                   ? (name, callId) => handoffs.showForm(tokens, bot, visitor, id, name, callId)
                   : undefined,
+                requestApproval: (call) =>
+                  issueApproval(tokens, config.limits, bot, { visitorId, key }, id, call),
               };
             }
           : undefined,
@@ -824,9 +914,13 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           subject: key ?? visitorId,
           clientIp: config.clientIp(request),
         }),
-      lockConversation: checksOutput(bot.guardrails)
-        ? (id) => config.limits.lockConversation(bot, id)
-        : undefined,
+      // One turn at a time: with output checks, so turns can't settle each other's answers
+      // (ADR-0022); with approval tools, so a message can't close a call that an answer is running
+      // (ADR-0038).
+      lockConversation:
+        checksOutput(bot.guardrails) || approvalReader(bot)
+          ? (id) => config.limits.lockConversation(bot, id)
+          : undefined,
       onError: report,
       explain: config.explain,
       heartbeatIntervalMs: config.heartbeatIntervalMs,
@@ -1058,6 +1152,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         ui: uiReader(bot),
         checked: checksOutput(bot.guardrails),
         knowledge: bot.knowledge?.index,
+        approval: approvalReader(bot),
       }),
     ]);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
@@ -1069,6 +1164,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       conversationId,
       history.messages,
       history.origins,
+    );
+    messages = await withApprovalHandles(
+      tokens,
+      config.limits,
+      bot,
+      owner,
+      conversationId,
+      messages,
+      history.waiting,
     );
     if (feedbackOn(bot)) {
       // The same answers as the stream rated: never one a guardrail replaced (ADR-0022).

@@ -1,6 +1,6 @@
 import { type BotContext, type BotDefinition, defineBot, defineTheme } from '@boldare/askdare';
 import { contactForm, handoffForm } from './forms';
-import { currentTime, exchangeRate } from './tools';
+import { bookCall, currentTime, exchangeRate } from './tools';
 
 // Origins allowed to embed the widget, comma-separated (the app's own origin is always allowed).
 const vectorStoreId = process.env.KB_VECTOR_STORE_ID;
@@ -28,12 +28,13 @@ const assistant = {
       'Answer questions about Brightloop only from the documents you can search, and cite them.',
       'Use the tools for the current time and for exchange rates; never guess them.',
       'When the visitor wants an offer, a demo or a call, show the contact form instead of asking for their details.',
+      'When they name a day, a time and their email for a call, book it with book_call; they approve it in the chat.',
       'When they ask for a person, or you cannot help, hand the conversation off.',
       `Reply in the language of the user's message; default to ${locale}.`,
     ]
       .filter(Boolean)
       .join(' '),
-  tools: [currentTime, exchangeRate],
+  tools: [currentTime, exchangeRate, bookCall],
   // A lead form the model shows (ADR-0031), and the form "Talk to a person" asks for details with.
   forms: [contactForm, handoffForm],
   // Handoff to a person (ADR-0030): the visitor's button in the header, or the model's own call.

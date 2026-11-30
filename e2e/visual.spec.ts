@@ -18,6 +18,8 @@ const STATES = [
   'handoff',
   'form',
   'form-errors',
+  'approval',
+  'approval-answered',
 ];
 
 async function render(page: Page, query: Record<string, string>): Promise<void> {
@@ -82,6 +84,44 @@ test('a tool card inside a page', async ({ page }) => {
   await expect(reply).toHaveScreenshot('inline-tool-card.png', {
     mask: [reply.locator('[data-card-time]'), reply.locator('[data-ask-part="bubble"]')],
   });
+});
+
+// A tool call to approve (ADR-0038) inside a page, in each of its states: the React entry's look
+// of the card the gallery shows in the iframe.
+test('approval cards inside a page', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await page.goto('http://localhost:3100/inline');
+  const chat = page.locator('.inline-chat');
+  const answers = chat.locator('[data-ask-part="message"][data-role="assistant"]');
+  /** Sends a message and waits for its answer. */
+  const send = async (text: string): Promise<void> => {
+    const before = await answers.count();
+    await chat.getByRole('textbox').fill(text);
+    await chat.getByRole('textbox').press('Enter');
+    await expect(answers).toHaveCount(before + 1);
+    await expect(answers.last()).toHaveAttribute('data-status', 'done');
+  };
+  const latest = () => chat.locator('[data-ask-part="tool-approval"]').last();
+  await page.evaluate(() => document.fonts.ready);
+  await send('Book us a call on Tuesday at 10:00 [book]');
+  await expect(latest()).toHaveScreenshot('inline-approval-pending.png');
+  let before = await answers.count();
+  await latest().getByRole('button', { name: 'Approve' }).click();
+  await expect(latest()).toHaveAttribute('data-state', 'approved');
+  await expect(answers).toHaveCount(before + 1);
+  await expect(answers.last()).toHaveAttribute('data-status', 'done');
+  await expect(latest()).toHaveScreenshot('inline-approval-approved.png');
+  await send('And another one [book]');
+  before = await answers.count();
+  await latest().getByRole('button', { name: 'Decline' }).click();
+  await expect(latest()).toHaveAttribute('data-state', 'declined');
+  await expect(answers).toHaveCount(before + 1);
+  await expect(answers.last()).toHaveAttribute('data-status', 'done');
+  await expect(latest()).toHaveScreenshot('inline-approval-declined.png');
+  await send('One more [book]');
+  await send('Never mind.');
+  await expect(latest()).toHaveAttribute('data-state', 'expired');
+  await expect(latest()).toHaveScreenshot('inline-approval-expired.png');
 });
 
 // The owners' console (ADR-0032) as it opens, before sign-in: the page the site's ADMIN_SECRET

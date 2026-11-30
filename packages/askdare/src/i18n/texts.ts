@@ -58,6 +58,11 @@ const EN = {
   'form.optional': '(optional)',
   'form.choose': 'Choose…',
   'form.expired': 'This form is no longer available.',
+  'approval.approve': 'Approve',
+  'approval.decline': 'Decline',
+  'approval.approved': 'Approved.',
+  'approval.declined': 'Declined.',
+  'approval.expired': 'This request expired. Ask again if you still want it.',
   'message.attachments.one': '{count} attachment',
   'message.attachments.other': '{count} attachments',
   'attachment.list': 'Attachments',
@@ -127,6 +132,7 @@ const EN = {
   'error.form.tooLong': 'Use at most {max} characters.',
   'error.form.option': 'Choose one of the options.',
   'error.form.invalid': 'This contains characters that can’t be accepted.',
+  'error.approvalAnswered': 'This request was already answered.',
 } as const;
 
 /** Plural texts: the base plus a CLDR category, every category overridable. */
@@ -189,6 +195,11 @@ const PL: Dictionary = {
   'form.optional': '(opcjonalnie)',
   'form.choose': 'Wybierz…',
   'form.expired': 'Ten formularz nie jest już dostępny.',
+  'approval.approve': 'Zatwierdź',
+  'approval.decline': 'Odrzuć',
+  'approval.approved': 'Zatwierdzono.',
+  'approval.declined': 'Odrzucono.',
+  'approval.expired': 'Ta prośba wygasła. Poproś ponownie, jeśli nadal tego chcesz.',
   'message.attachments.one': '{count} załącznik',
   'message.attachments.few': '{count} załączniki',
   'message.attachments.many': '{count} załączników',
@@ -260,6 +271,7 @@ const PL: Dictionary = {
   'error.form.tooLong': 'Wpisz maksymalnie {max} znaków.',
   'error.form.option': 'Wybierz jedną z opcji.',
   'error.form.invalid': 'To pole zawiera niedozwolone znaki.',
+  'error.approvalAnswered': 'Na tę prośbę już odpowiedziano.',
 };
 
 // Its own module, so the loader can check a language without the dictionaries.

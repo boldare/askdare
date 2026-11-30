@@ -16,9 +16,12 @@ import {
 } from '../conversations/port';
 import { AskdareError } from '../errors';
 import type { TokenUsage, TurnRequest, TurnResult } from '../gateway';
+import type { Passage } from '../knowledge/port';
 import type { MessageEndReason, ProtocolEvent } from '../protocol/events';
 import type { ToolUi } from '../protocol/tool-ui';
+import { needsApproval } from '../tools/define-tool';
 import { HANDOFF, handoffOutput } from '../tools/handoff';
+import { APPROVAL_OUTPUTS } from '../tools/outputs';
 import {
   modelForms,
   SHOW_FORM,
@@ -55,6 +58,7 @@ import {
   responseTools,
   type StepOffer,
   toolChoice,
+  triageApprovals,
 } from './tools';
 
 /** Calls left without output by an earlier, aborted turn that one turn will repair. */
@@ -85,6 +89,55 @@ function storedOutputs(items: readonly ResponseInputItem[]): StoredItem[] {
 }
 
 /**
+ * The outputs for the calls of tools that need approval still waiting in an item store's window
+ * when the visitor writes instead of answering the card: `not_approved` (ADR-0038, decision 4).
+ * Only such calls can wait there: every other call is stored with its output.
+ */
+function unapproved(request: TurnRequest, items: readonly StoredItem[]): StoredItem[] {
+  const answered = new Set(
+    items.flatMap((item) => (item.type === 'call_output' ? [item.callId] : [])),
+  );
+  return items.flatMap((item): StoredItem[] =>
+    item.type === 'call' &&
+    !answered.has(item.callId) &&
+    needsApproval(request.bot.tools.find((tool) => tool.name === item.name))
+      ? [
+          {
+            id: newItemId(),
+            type: 'call_output',
+            callId: item.callId,
+            output: APPROVAL_OUTPUTS.notApproved,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * What a call left without output in an OpenAI conversation gets before the turn goes on: a call
+ * that waited for the visitor's approval was not approved (ADR-0038); any other one was cut off
+ * with an earlier turn. The call's name is read back from the conversation's latest items.
+ */
+async function danglingOutput(request: TurnRequest, callId: string): Promise<string> {
+  const interrupted = JSON.stringify({ error: 'The previous request was interrupted.' });
+  if (!request.bot.tools.some((tool) => tool.approval)) return interrupted;
+  try {
+    const { items } = await request.conversations.page(request.conversationId, {
+      limit: 50,
+      signal: request.signal,
+    });
+    const call = items.find((item) => item.type === 'call' && item.callId === callId);
+    return call?.type === 'call' &&
+      needsApproval(request.bot.tools.find((tool) => tool.name === call.name))
+      ? APPROVAL_OUTPUTS.notApproved
+      : interrupted;
+  } catch {
+    // Not approved either way: the tool never ran.
+    return interrupted;
+  }
+}
+
+/**
  * Stores the answer to a `suggest_replies` call that came after the answer, without another model
  * call (ADR-0015). Best effort: if it fails, the next turn answers the call before it starts.
  * Provider stores only; an item store writes them with the step.
@@ -97,7 +150,7 @@ async function storeOutputs(request: TurnRequest, items: ResponseInputItem[]): P
   } catch (error) {
     // The answer is complete: only a visitor who left ends the turn here, not the deadline.
     if (request.signal.aborted && !isDeadline(request.signal)) throw error;
-    console.error('[askdare] could not store the answer to suggest_replies; the next turn will.');
+    console.error("[askdare] could not store the outputs of the step's calls; the next turn will.");
   }
 }
 
@@ -141,6 +194,7 @@ class Replay {
   static async start(
     request: TurnRequest,
     context: Extract<ConversationContext, { kind: 'items' }>,
+    answer: () => Promise<readonly ResponseInputItem[]>,
   ): Promise<Replay> {
     const replay = new Replay(request, context.version);
     const model = compactionModel(request.bot.model);
@@ -149,10 +203,14 @@ class Replay {
     const { compactAt } = request.bot.limits;
     if (compactAt !== undefined && firstAfterCompaction(items, model)) replay.#floorAt = compactAt;
     replay.#stopped = compactionStopped(items);
-    const visitor = visitorItem(request);
-    await replay.#append([visitor]);
-    replay.#items.push(...items, visitor);
-    replay.#attached = new Set(replayedFileIds([visitor]));
+    // A visitor's answer to a card opens the turn with the call's output; a message, with the
+    // outputs of calls still waiting for approval, which it leaves unapproved (ADR-0038).
+    const opening = request.approval
+      ? storedOutputs(await answer())
+      : [...unapproved(request, items), visitorItem(request)];
+    await replay.#append(opening);
+    replay.#items.push(...items, ...opening);
+    replay.#attached = new Set(replayedFileIds(opening));
     return replay;
   }
 
@@ -410,6 +468,38 @@ async function turn(
   // The server keeps at most four per answer (server/stream-turn.ts).
   const onUi = (ui: ToolUi): void =>
     request.emit({ type: 'tool.ui', messageId: request.messageId, ...ui });
+  // A turn shows one approval card at most (ADR-0038, decision 4).
+  let carded = false;
+  const callHandlers = {
+    onReplies: (items: readonly string[]) => {
+      toolReplies = items;
+    },
+    onUi,
+    onPassages: (passages: readonly Passage[]) => {
+      citations.addPassages(passages);
+      web.searchedKnowledge(passages.length);
+    },
+  };
+  /**
+   * The output of the call the visitor answered (ADR-0038): the tool's, run with the stored
+   * arguments, when they approved; askdare's `declined` otherwise.
+   */
+  const answer = async (): Promise<ResponseInputItem[]> => {
+    const { approval } = request;
+    if (!approval) return [];
+    approval.answering?.();
+    if (!approval.approve) {
+      return [
+        {
+          type: 'function_call_output',
+          call_id: approval.callId,
+          output: APPROVAL_OUTPUTS.declined,
+        },
+      ];
+    }
+    const { callId, name, arguments: args } = approval;
+    return executeCalls([{ callId, name, arguments: args }], request, callHandlers);
+  };
   // Model calls the budget holds. A step may call tools only when the call after it is held too.
   let covered = 1;
   const covers = async (call: number): Promise<boolean> => {
@@ -438,11 +528,14 @@ async function turn(
         cause: `The conversation store keeps its conversations at "${context.provider}", which the OpenAI gateway can't continue.`,
       });
     }
-    const replay = context.kind === 'items' ? await Replay.start(request, context) : undefined;
+    const replay =
+      context.kind === 'items' ? await Replay.start(request, context, answer) : undefined;
     // With a provider store, each request sends only what is new since the last one.
     let input: ResponseInputItem[] = replay
       ? replay.input
-      : [toResponseInput(visitorItem(request)) as ResponseInputItem];
+      : request.approval
+        ? await answer()
+        : [toResponseInput(visitorItem(request)) as ResponseInputItem];
     for (let step = 1; step <= bot.limits.maxSteps; step += 1) {
       // The model suggests once, and not after a tool defined options, which win anyway.
       const offer: StepOffer = {
@@ -488,7 +581,7 @@ async function turn(
           {
             type: 'function_call_output',
             call_id: callId,
-            output: JSON.stringify({ error: 'The previous request was interrupted.' }),
+            output: await danglingOutput(request, callId),
           },
           ...input,
         ];
@@ -504,12 +597,15 @@ async function turn(
       const suggestions: FunctionCall[] = [];
       const shows: FunctionCall[] = [];
       const handoffs: FunctionCall[] = [];
+      const approvals: FunctionCall[] = [];
       const calls: FunctionCall[] = [];
       for (const call of outcome.functionCalls) {
         if (call.name === SUGGEST_REPLIES) suggestions.push(call);
         else if (call.name === SHOW_FORM && request.showForm) shows.push(call);
         else if (call.name === HANDOFF && request.handoff) handoffs.push(call);
-        else calls.push(call);
+        else if (needsApproval(bot.tools.find((tool) => tool.name === call.name))) {
+          approvals.push(call);
+        } else calls.push(call);
       }
       const latest = suggestions.at(-1);
       if (latest) replies = suggestedReplies(latest.arguments) ?? [];
@@ -567,16 +663,46 @@ async function turn(
           output: shown ? showFormOutput(request.context.locale) : SHOW_FORM_REFUSED,
         });
       }
+      // Calls that wait for the visitor's approval don't run (ADR-0038, decision 4). A card ends the
+      // turn once the step's other calls are done and stored; its call stays open until the
+      // visitor answers it.
+      const triaged =
+        approvals.length > 0 ? await triageApprovals(approvals, request, carded) : undefined;
+      if (triaged?.card) {
+        carded = true;
+        const outputs = [
+          ...answered,
+          ...handedBack,
+          ...triaged.outputs,
+          ...(calls.length > 0 ? await executeCalls(calls, request, callHandlers) : []),
+        ];
+        for (const form of forms) request.emit(form);
+        if (replay) await replay.record(outcome, outputs, citations);
+        else if (outputs.length > 0) await storeOutputs(request, outputs);
+        // Once the conversation holds the call, so the visitor can't answer it before.
+        request.emit({ type: 'tool.approval', messageId: request.messageId, ...triaged.card });
+        // No options and no rating: the card is what the visitor answers.
+        return { reason: endReason(outcome), usage, ...replay?.state };
+      }
+      if (triaged) answered.push(...triaged.outputs);
       // Options after the answer end the turn: their call is answered without the model. Models
       // mark text written before any call as commentary, options included, so text followed only
       // by options is the answer; taking another step made the model write it a second time.
       // A call before any text takes one more step.
       const answerItemId =
         outcome.answerItemId ??
-        (calls.length === 0 && handoffs.length === 0 && answered.length > 0
+        (calls.length === 0 &&
+        handoffs.length === 0 &&
+        approvals.length === 0 &&
+        answered.length > 0
           ? outcome.textItemId
           : undefined);
-      if (calls.length === 0 && handoffs.length === 0 && (answered.length === 0 || answerItemId)) {
+      if (
+        calls.length === 0 &&
+        handoffs.length === 0 &&
+        approvals.length === 0 &&
+        (answered.length === 0 || answerItemId)
+      ) {
         for (const form of forms) request.emit(form);
         // The last step's items go in with the answers to its `suggest_replies` calls.
         const storedId = replay ? await replay.record(outcome, answered, citations) : undefined;
@@ -596,18 +722,7 @@ async function turn(
       const outputs = [
         ...answered,
         ...handedBack,
-        ...(calls.length > 0
-          ? await executeCalls(calls, request, {
-              onReplies: (items) => {
-                toolReplies = items;
-              },
-              onUi,
-              onPassages: (passages) => {
-                citations.addPassages(passages);
-                web.searchedKnowledge(passages.length);
-              },
-            })
-          : []),
+        ...(calls.length > 0 ? await executeCalls(calls, request, callHandlers) : []),
       ];
       for (const form of forms) request.emit(form);
       if (replay) {

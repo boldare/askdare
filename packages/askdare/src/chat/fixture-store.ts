@@ -71,6 +71,7 @@ export function createFixtureStore(botConfig: ChatConfig, fixture: Fixture): Cha
     rate: nothing,
     handoff: nothing,
     submitForm: nothing,
+    approve: nothing,
     dismissComment: () => set({ commenting: undefined }),
     // The field takes focus as in a live chat, so the gallery shows the same state.
     focus: () => focus('input'),

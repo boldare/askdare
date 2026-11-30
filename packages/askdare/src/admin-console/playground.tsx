@@ -146,6 +146,12 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
               patch((m) => ({ ...m, preview: preview as unknown as HandoffPreview }));
               break;
             }
+            case 'tool.approval':
+              patch((m) => ({
+                ...m,
+                approval: { name: String(event['name']), summary: String(event['summary']) },
+              }));
+              break;
             case 'form': {
               const form = {
                 name: String(event['name']),

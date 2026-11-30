@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  APPROVAL_STATES,
+  type ApprovalAnswer,
+  isApprovalSummary,
+  MAX_APPROVAL_HANDLE,
+  MAX_APPROVAL_SUMMARY,
+} from './approval';
 import { ERROR_CODES, MESSAGE_END_REASONS, type ProtocolEvent } from './events';
 import {
   type ChatForm,
@@ -53,6 +60,18 @@ const toolUiFields = {
 };
 const TOOL_UI_RULE = 'plain JSON of at most 8 KB and 8 levels, never null';
 const toolUi = z.object(toolUiFields).refine(isToolUi, TOOL_UI_RULE);
+
+/** Approving a call (ADR-0038): a summary is one line of plain text. */
+const approvalSummary = z.string().refine(isApprovalSummary, {
+  message: `one line of plain text, at most ${MAX_APPROVAL_SUMMARY} characters`,
+});
+const approvalHandle = z.string().min(1).max(MAX_APPROVAL_HANDLE);
+
+/** The `approval` of `POST /messages`, in place of `text` (ADR-0038). */
+export const approvalAnswerSchema: z.ZodType<ApprovalAnswer> = z.object({
+  handle: approvalHandle,
+  approve: z.boolean(),
+});
 
 /** Handoff (ADR-0030) and forms (ADR-0031). */
 const handoffState = z.enum(HANDOFF_STATES);
@@ -169,6 +188,14 @@ export const protocolEventSchema: z.ZodType<ProtocolEvent> = z.discriminatedUnio
     purpose: formPurpose,
   }),
   z.object({
+    type: z.literal('tool.approval'),
+    messageId,
+    callId,
+    name: z.string().regex(TOOL_NAME),
+    summary: approvalSummary,
+    handle: approvalHandle,
+  }),
+  z.object({
     type: z.literal('message.end'),
     messageId,
     reason: z.enum(MESSAGE_END_REASONS),
@@ -217,6 +244,15 @@ export const historyResponseSchema: z.ZodType<HistoryResponse> = z.object({
         .min(1)
         .max(MAX_MESSAGE_FORMS)
         .refine(distinct('callId'), 'no call twice')
+        .optional(),
+      approval: z
+        .object({
+          callId,
+          name: z.string().regex(TOOL_NAME),
+          summary: approvalSummary,
+          state: z.enum(APPROVAL_STATES),
+          handle: approvalHandle.optional(),
+        })
         .optional(),
     }),
   ),

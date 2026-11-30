@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isApprovalSummary } from '../protocol/approval';
 import { normalizeReplies } from '../protocol/replies';
 import { isToolUi, TOOL_NAME, type ToolUi, toToolUiData } from '../protocol/tool-ui';
 import type { VisitorIdentity } from '../security/identity';
@@ -46,6 +47,16 @@ export type Jsonified<T> = T extends { toJSON(): infer R }
  */
 export type ToolKind = 'function' | 'http' | 'mcp';
 
+/**
+ * The visitor approves each call of the tool in the chat before it runs (ADR-0038, decision 4).
+ * `summary` writes, from the validated arguments, the one sentence the visitor approves, such as
+ * `Book a demo on Tuesday at 10:00 for ana@example.com`: plain text, at most 200 characters,
+ * never Markdown. Show the values the model chose that matter, since the visitor checks them.
+ */
+export interface ToolApproval<Input = unknown> {
+  readonly summary: (input: Input) => string;
+}
+
 export interface ToolDefinition<
   Input extends z.ZodObject,
   Output = unknown,
@@ -67,6 +78,13 @@ export interface ToolDefinition<
   readonly timeoutMs?: number;
   /** What the tool reaches, for the limits and the usage report; see {@link ToolKind}. */
   readonly kind?: ToolKind;
+  /**
+   * The visitor approves each call in the chat before it runs (ADR-0038, decision 4): the chat
+   * shows `summary` with Approve and Decline, and the tool runs only after Approve, with the
+   * arguments the server stored. Approval is consent, not authentication: decide whose account a
+   * call acts on from `context.identity`, never from the arguments. `false` or absent: no approval.
+   */
+  readonly approval?: ToolApproval<z.infer<Input>> | false | undefined;
   /**
    * Options the visitor can click under the answer, derived from a successful result (ADR-0015).
    * It gets the result as the model received it, parsed back from JSON (a `Date` is a string), so
@@ -99,6 +117,8 @@ export interface Tool<Name extends string = string, Ui = unknown> {
   readonly timeoutMs: number;
   /** Absent means `function`. */
   readonly kind?: ToolKind | undefined;
+  /** Present when the visitor approves each call first. */
+  readonly approval?: ToolApproval | undefined;
   readonly replies?: ((output: unknown) => readonly string[] | undefined) | undefined;
   readonly ui?: ((output: unknown) => Ui | null | undefined) | undefined;
 }
@@ -145,6 +165,14 @@ export function defineTool<
   if (!['function', 'http', 'mcp'].includes(kind)) {
     problems.push('kind must be "function", "http" or "mcp"');
   }
+  const approval = definition.approval;
+  if (
+    approval !== undefined &&
+    approval !== false &&
+    (typeof approval !== 'object' || approval === null || typeof approval.summary !== 'function')
+  ) {
+    problems.push('approval must be { summary: (input) => string }, false or left out');
+  }
   if (definition.replies !== undefined && typeof definition.replies !== 'function') {
     problems.push('replies must be a function of the result');
   }
@@ -161,11 +189,62 @@ export function defineTool<
     execute: definition.execute as (input: unknown, context: ToolContext) => unknown,
     timeoutMs,
     kind,
+    ...(approval ? { approval: approval as ToolApproval } : {}),
     ...(definition.replies
       ? { replies: definition.replies as (output: unknown) => readonly string[] | undefined }
       : {}),
     ...(definition.ui ? { ui: definition.ui as (output: unknown) => Ui | null | undefined } : {}),
   });
+}
+
+/** Whether a tool's calls wait for the visitor's approval. */
+export const needsApproval = (tool: Tool | undefined): tool is Tool & { approval: ToolApproval } =>
+  tool?.approval !== undefined;
+
+/**
+ * The summary a visitor approves for a call: the tool's `approval.summary` of the arguments, when
+ * they fit the tool's schema and it returns plain text of 1 to 200 characters. Whitespace runs,
+ * line breaks included, become one space, and control characters go, so it reads as one line.
+ * Undefined otherwise; a summary that throws or breaks the rule goes to `onError`, which never
+ * gets the arguments. The live turn and the history both write it here.
+ */
+export function approvalSummary(
+  tool: Tool,
+  args: string,
+  onError?: (error: unknown) => void,
+): string | undefined {
+  if (!tool.approval) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(args);
+  } catch {
+    return undefined;
+  }
+  const input = tool.input.safeParse(parsed);
+  if (!input.success) return undefined;
+  try {
+    const summary: unknown = tool.approval.summary(input.data);
+    if (typeof summary !== 'string') throw new ApprovalSummaryError();
+    // Control and format characters (bidi overrides among them) would let a summary read
+    // differently from what it says.
+    const text = summary
+      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!isApprovalSummary(text)) throw new ApprovalSummaryError();
+    return text;
+  } catch (error) {
+    onError?.(error);
+    return undefined;
+  }
+}
+
+/** A summary that isn't plain text of 1 to 200 characters; it says so without quoting it. */
+export class ApprovalSummaryError extends Error {
+  constructor() {
+    super('the approval summary is not plain text of 1 to 200 characters');
+    this.name = 'ApprovalSummaryError';
+  }
 }
 
 /** A function call as stored: arguments and output in JSON, no output if it failed or wasn't answered. */
