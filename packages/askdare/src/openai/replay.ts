@@ -100,11 +100,12 @@ function messageParts(message: ResponseOutputMessage, context: CitationContext):
 }
 
 /**
- * Output items kept as native state: the model's encrypted reasoning, and the searches it ran with
- * their results, as an OpenAI conversation keeps them. Nothing else is replayed: a type askdare
- * doesn't request can't become input that the model reads with more authority.
+ * Output items kept as native state: the model's encrypted reasoning, and the searches it ran
+ * (file search with its results, web search with its action), as an OpenAI conversation keeps
+ * them. Nothing else is replayed: a type askdare doesn't request can't become input that the model
+ * reads with more authority.
  */
-const NATIVE: ReadonlySet<string> = new Set(['reasoning', 'file_search_call']);
+const NATIVE: ReadonlySet<string> = new Set(['reasoning', 'file_search_call', 'web_search_call']);
 
 /**
  * One output item of a stateless response as stored, with a new ID. Messages become assistant

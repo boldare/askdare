@@ -55,6 +55,7 @@ export type {
   ModerationConfig,
 } from './bot/guardrails';
 export type { BotModel, ReasoningEffort, Verbosity } from './bot/model-settings';
+export type { WebSearchConfig, WebSearchLimits } from './bot/web-search';
 export { memoryConversations } from './conversations/memory';
 export type {
   CompactionModel,

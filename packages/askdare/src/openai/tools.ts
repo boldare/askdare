@@ -7,6 +7,7 @@ import type {
 } from 'openai/resources/responses/responses';
 import { z } from 'zod';
 import type { Bot } from '../bot/define-bot';
+import { WEB_SEARCH } from '../bot/web-search';
 import type { ToolCallRecord, TurnRequest } from '../gateway';
 import type { Passage } from '../knowledge/port';
 import {
@@ -102,23 +103,41 @@ export function responseTools(bot: Bot): ResponseTool[] {
         max_num_results: bot.knowledge.maxResults,
       });
     }
+    const web = bot.webSearch;
+    if (web) {
+      // The hosted tool, never `web_search_preview`, which ignores the filters and live access
+      // (https://developers.openai.com/api/docs/guides/tools-web-search). The country is the
+      // bot's, never the visitor's.
+      tools.push({
+        type: WEB_SEARCH,
+        ...(web.allowedDomains.length > 0
+          ? { filters: { allowed_domains: [...web.allowedDomains] } }
+          : {}),
+        ...(web.contextSize ? { search_context_size: web.contextSize } : {}),
+        ...(web.country ? { user_location: { type: 'approximate', country: web.country } } : {}),
+        external_web_access: web.liveAccess,
+      });
+    }
     definitions.set(bot, tools);
   }
   return tools;
 }
 
 /**
- * The reserved functions a step may still call: `suggest_replies` until the model suggested,
- * `handoff` while the conversation has handoffs left and none ran in this turn, and `show_form`
- * until it showed a form (ADR-0015, ADR-0030, ADR-0031).
+ * The reserved tools a step may still call: `suggest_replies` until the model suggested,
+ * `handoff` while the conversation has handoffs left and none ran in this turn, `show_form`
+ * until it showed a form (ADR-0015, ADR-0030, ADR-0031), and `web_search` while the turn may still
+ * search (ADR-0038).
  */
 export interface StepOffer {
   readonly suggest: boolean;
   readonly handoff: boolean;
   readonly form: boolean;
+  /** Absent means not offered. */
+  readonly webSearch?: boolean;
 }
 
-const EVERYTHING: StepOffer = { suggest: true, handoff: true, form: true };
+const EVERYTHING: StepOffer = { suggest: true, handoff: true, form: true, webSearch: true };
 
 /** The functions the model may call on a step but the last. */
 function functionNames(bot: Bot, offer: StepOffer): string[] {
@@ -138,8 +157,9 @@ export function callsFunctions(bot: Bot, offer: StepOffer): boolean {
 
 /**
  * On the last step a function call could no longer be answered, so only hosted tools stay
- * available; a reserved function the turn used up is left out. Restricting through
- * `allowed_tools` keeps the tool list, and the prompt cache, intact.
+ * available; a reserved function the turn used up is left out, and so is `web_search` on a step
+ * that may not search. Restricting through `allowed_tools` keeps the tool list, and the prompt
+ * cache, intact.
  */
 export function toolChoice(
   bot: Bot,
@@ -148,12 +168,26 @@ export function toolChoice(
 ): ToolChoiceOptions | ToolChoiceAllowed {
   const everything = functionNames(bot, EVERYTHING);
   const functions = lastStep ? [] : functionNames(bot, offer);
-  if (functions.length === everything.length) return 'auto';
+  const web = bot.webSearch !== undefined && offer.webSearch === true;
+  if (functions.length === everything.length && (bot.webSearch === undefined || web)) return 'auto';
   const allowed: ToolChoiceAllowed['tools'] = [
     ...functions.map((name) => ({ type: 'function', name })),
     ...(bot.knowledge?.vectorStoreId ? [{ type: 'file_search' }] : []),
+    ...(web ? [{ type: WEB_SEARCH }] : []),
   ];
   return allowed.length > 0 ? { type: 'allowed_tools', mode: 'auto', tools: allowed } : 'none';
+}
+
+/**
+ * The most hosted tool calls one response may make, for a bot with web search (ADR-0038,
+ * decision 3): the searches the step may still run, plus one for `file_search` when the bot has
+ * it, since `max_tool_calls` counts both. Undefined when the bot has no web search.
+ */
+export function maxToolCalls(bot: Bot, searches: number): number | undefined {
+  if (!bot.webSearch) return undefined;
+  const calls = searches + (bot.knowledge?.vectorStoreId ? 1 : 0);
+  // No hosted tool is allowed then, so there is nothing to bound.
+  return calls > 0 ? calls : undefined;
 }
 
 class ToolTimeoutError extends Error {}

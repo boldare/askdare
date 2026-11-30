@@ -811,6 +811,13 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
             }
           : undefined,
       reserveCall: () => reservation.extend(),
+      // Counted like handoffs: per bot, per visitor or user and per IP (ADR-0038).
+      webSearch: bot.webSearch
+        ? config.limits.webSearches(bot, {
+            subject: key ?? visitorId,
+            clientIp: config.clientIp(request),
+          })
+        : undefined,
       reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
       takeRemoteCall: () =>
         config.limits.takeRemoteCall(bot, {
@@ -1430,6 +1437,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               knowledgeIndex: bot.knowledge?.index,
               transcriptionModel: bot.voice?.model,
               attachments: bot.attachments !== undefined,
+              webSearch: bot.webSearch !== undefined,
             })
           : [
               {

@@ -24,6 +24,19 @@ export interface StepRecord {
   /** The model that answered, as the provider reports it. */
   readonly model: string | undefined;
   readonly usage: TokenUsage;
+  /** Web searches the call ran, as OpenAI bills them (ADR-0038, decision 3). */
+  readonly webSearchCalls?: number | undefined;
+}
+
+/**
+ * The daily web search counters of one turn (ADR-0038, decision 3): checked before the search is
+ * offered, and counted as each search starts.
+ */
+export interface TurnWebSearch {
+  /** Searches the day's counters still allow, read without counting. */
+  left(): Promise<number>;
+  /** Counts searches that started; they stay counted whatever they return. */
+  count(searches: number): Promise<void>;
 }
 
 /** One function call of a turn, reported as it ends. */
@@ -113,6 +126,11 @@ export interface TurnRequest {
    * running. Absent means no limit.
    */
   readonly remoteCall?: (() => Promise<boolean>) | undefined;
+  /**
+   * The daily web search counters, for a bot with `webSearch`. Absent: only the bot's `perTurn`
+   * bounds its searches.
+   */
+  readonly webSearch?: TurnWebSearch | undefined;
   /**
    * Runs a `handoff` call (ADR-0030); absent when the bot's model can't hand off. `offered` is
    * false once the conversation used its handoffs: the tool is then not allowed on any step.
@@ -332,6 +350,8 @@ export interface DiagnoseRequest {
   readonly knowledgeIndex?: KnowledgeIndex | undefined;
   readonly transcriptionModel?: string | undefined;
   readonly attachments: boolean;
+  /** Whether the bot turns `webSearch` on, for the regional endpoints without it. */
+  readonly webSearch?: boolean | undefined;
 }
 
 /**

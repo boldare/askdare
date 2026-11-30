@@ -33,6 +33,14 @@ import {
   modelSettings,
 } from './model-settings';
 import { DEFAULT_VERSION, MAX_VERSIONS, VERSION_NAME } from './versions';
+import {
+  FALLBACK_WITHOUT_KNOWLEDGE,
+  type ResolvedWebSearch,
+  resolveWebSearch,
+  WEB_SEARCH,
+  type WebSearchConfig,
+  webSearchSchema,
+} from './web-search';
 
 /** Per-request context available when building instructions. */
 export interface BotContext {
@@ -402,6 +410,11 @@ export interface BotDefinition extends GuardrailOptions {
    */
   readonly knowledge?: KnowledgeConfig | undefined;
   /**
+   * Web search with OpenAI's hosted tool (ADR-0038): by default only after `knowledge` found
+   * nothing. Off when absent, so the bot never searches the web.
+   */
+  readonly webSearch?: WebSearchConfig | undefined;
+  /**
    * Lets visitors attach images and PDFs. Off when absent. Files go to OpenAI (purpose
    * `user_data`) and expire after 30 days, or when the visitor deletes the conversation.
    */
@@ -470,6 +483,8 @@ export interface Bot extends BotHandle {
   readonly tools: readonly Tool[];
   readonly pageContext: boolean;
   readonly knowledge: ResolvedKnowledge | undefined;
+  /** Off when undefined. */
+  readonly webSearch: ResolvedWebSearch | undefined;
   readonly attachments: Required<AttachmentConfig> | undefined;
   readonly voice: Required<VoiceConfig> | undefined;
   readonly security: {
@@ -681,6 +696,10 @@ const definitionShape = z.object({
       (tools) => tools.every((tool) => tool.name !== HANDOFF && tool.name !== SHOW_FORM),
       `must not use the reserved names ${HANDOFF} and ${SHOW_FORM}`,
     )
+    .refine(
+      (tools) => tools.every((tool) => tool.name !== WEB_SEARCH),
+      `must not use the reserved name ${WEB_SEARCH}`,
+    )
     .optional(),
   handoff: z
     .union([
@@ -746,6 +765,7 @@ const definitionShape = z.object({
       'must have either vectorStoreId or index, not both',
     )
     .optional(),
+  webSearch: webSearchSchema.optional(),
   attachments: z
     .object({
       images: z.boolean().optional(),
@@ -882,6 +902,13 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
       code: 'custom',
       path: ['handoff', 'form'],
       message: `must name a form in forms, got "${name}"`,
+    });
+  }
+  if (definition.webSearch && definition.webSearch.when !== 'always' && !definition.knowledge) {
+    context.addIssue({
+      code: 'custom',
+      path: ['webSearch', 'when'],
+      message: FALLBACK_WITHOUT_KNOWLEDGE,
     });
   }
 });
@@ -1043,6 +1070,7 @@ export function createBot(definition: BotDefinition): Bot {
     tools: Object.freeze([...(definition.tools ?? [])]),
     pageContext: definition.pageContext ?? false,
     knowledge: resolveKnowledge(definition.knowledge),
+    webSearch: resolveWebSearch(definition.webSearch),
     attachments: definition.attachments
       ? Object.freeze({
           images: definition.attachments.images ?? true,

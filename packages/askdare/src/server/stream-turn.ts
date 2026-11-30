@@ -13,6 +13,7 @@ import type {
   TurnObserver,
   TurnRequest,
   TurnSource,
+  TurnWebSearch,
 } from '../gateway';
 import type {
   ErrorCode,
@@ -132,6 +133,8 @@ export interface StreamTurnOptions {
     | undefined;
   /** Holds the budget for one more model call before a tool round; see `TurnRequest`. */
   readonly reserveCall?: (() => Promise<boolean>) | undefined;
+  /** The daily web search counters, for a bot with `webSearch`; see `TurnRequest`. */
+  readonly webSearch?: TurnWebSearch | undefined;
   /**
    * Takes one remote call from the day's limits (`limits.remoteCalls`); false when one is used
    * up. The turn's own limit, `limits.remoteCallsPerTurn`, is counted here first. Absent: only
@@ -314,6 +317,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       let steps = 0;
       let model: string | undefined;
       let usage = ZERO_USAGE;
+      let webSearchCalls = 0;
       let lastInput: number | undefined;
       const tools: ToolCallRecord[] = [];
       let finishReason: MessageEndReason | undefined;
@@ -433,10 +437,12 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           ...(options.observe ? { observe: options.observe } : {}),
           reserveCall: options.reserveCall,
           remoteCall,
+          ...(options.webSearch ? { webSearch: options.webSearch } : {}),
           onStep: (step) => {
             steps += 1;
             model = step.model ?? model;
             usage = addUsage(usage, step.usage);
+            webSearchCalls += step.webSearchCalls ?? 0;
             lastInput = step.usage.inputTokens;
           },
           onToolCall: (call) => tools.push(call),
@@ -620,6 +626,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           usage,
           steps,
           tools,
+          webSearchCalls,
           ...(compaction ? { compaction } : {}),
         };
         if (!options.report) return;

@@ -95,6 +95,12 @@ export interface ChatUsageReport {
   readonly steps: number;
   readonly tools: readonly ChatToolCallReport[];
   /**
+   * Web searches the turn ran, as OpenAI bills them (ADR-0038): multiply by the fee per call to
+   * price them; their content tokens are already in `usage`. Always set by askdare since 0.8, 0
+   * for a bot without `webSearch`.
+   */
+  readonly webSearchCalls?: number | undefined;
+  /**
    * The compaction after the turn, when one was due (`limits.compactAt`). The report then comes
    * once it has ended, up to a minute and a half after the turn.
    */

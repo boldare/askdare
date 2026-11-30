@@ -309,10 +309,10 @@ describe('streamTurn', () => {
     expect(settle).toHaveBeenCalledWith(step(360), 'conv_new', 140);
   });
 
-  it('reports the turn once its stream has ended: tokens, steps, tools and pseudonyms', async () => {
+  it('reports the turn once its stream has ended: tokens, steps, tools, searches and pseudonyms', async () => {
     const step = { ...COMPLETED.usage, cacheWriteTokens: 3, reasoningTokens: 2 };
     const gateway = fakeGateway(async (request) => {
-      request.onStep?.({ model: 'test-model-2026', usage: step });
+      request.onStep?.({ model: 'test-model-2026', usage: step, webSearchCalls: 1 });
       request.onToolCall?.({
         name: 'lookup',
         startedAt: 1,
@@ -321,7 +321,7 @@ describe('streamTurn', () => {
         kind: 'http',
         status: 200,
       });
-      request.onStep?.({ model: 'test-model-2026', usage: step });
+      request.onStep?.({ model: 'test-model-2026', usage: step, webSearchCalls: 2 });
       return COMPLETED;
     });
     const reports: ChatUsageReport[] = [];
@@ -363,6 +363,7 @@ describe('streamTurn', () => {
         tools: [
           { name: 'lookup', startedAt: 1, durationMs: 4, outcome: 'ok', kind: 'http', status: 200 },
         ],
+        webSearchCalls: 3,
       },
     ]);
   });

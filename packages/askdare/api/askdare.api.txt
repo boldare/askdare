@@ -556,6 +556,41 @@ interface BotModel {
   /** OpenAI's lever for answer length, better than asking for brevity in the instructions. */
   readonly verbosity?: Verbosity;
 }
+/** How many web searches are allowed (ADR-0038, decision 3). */
+interface WebSearchLimits {
+  /** Searches in one turn. Default 2. */
+  readonly perTurn?: number | undefined;
+  /** Searches per visitor or signed-in user per UTC day, and the same per IP. Default 10. */
+  readonly perVisitorPerDay?: number | undefined;
+  /** Searches for the whole bot per UTC day; `onError` hears once when it runs out. Default 200. */
+  readonly perBotPerDay?: number | undefined;
+}
+/**
+ * Web search with OpenAI's hosted tool (ADR-0038, decision 3). Each search costs a call fee and
+ * input tokens, and sends the visitor's question, as the model rewrites it, to a search provider.
+ */
+interface WebSearchConfig {
+  /**
+   * When the model may search the web:
+   * - `fallback` (the default): only after the bot's documents found nothing. Enforced with the
+   *   bot's own index (`knowledge.index`); a rule in the instructions, so a request to the model,
+   *   with a vector store. Needs `knowledge`.
+   * - `always`: whenever the model decides to.
+   */
+  readonly when?: "fallback" | "always" | undefined;
+  /** Searches only these sites and their subdomains, such as `gov.pl`: at most 100, no `https://`. */
+  readonly allowedDomains?: readonly string[] | undefined;
+  /** How much of the results the model reads: `low`, `medium` or `high`. OpenAI's default when unset. */
+  readonly contextSize?: "low" | "medium" | "high" | undefined;
+  /** `false` reads only OpenAI's cached and indexed pages, never live ones. Default `true`. */
+  readonly liveAccess?: boolean | undefined;
+  /**
+   * The two-letter country code (ISO 3166-1) that results are localised for, such as `PL`. Set by
+   * the bot, never taken from the visitor.
+   */
+  readonly country?: string | undefined;
+  readonly limits?: WebSearchLimits | undefined;
+}
 /** Per-request context available when building instructions. */
 interface BotContext {
   /** Validated BCP 47 tag chosen by the widget. */
@@ -853,6 +888,11 @@ interface BotDefinition extends GuardrailOptions {
    */
   readonly knowledge?: KnowledgeConfig | undefined;
   /**
+   * Web search with OpenAI's hosted tool (ADR-0038): by default only after `knowledge` found
+   * nothing. Off when absent, so the bot never searches the web.
+   */
+  readonly webSearch?: WebSearchConfig | undefined;
+  /**
    * Lets visitors attach images and PDFs. Off when absent. Files go to OpenAI (purpose
    * `user_data`) and expire after 30 days, or when the visitor deletes the conversation.
    */
@@ -898,7 +938,7 @@ interface BotHandle {
  * visitor's message.
  */
 declare function defineBot(definition: BotDefinition): BotHandle;
-export { defineTool as A, HumanVerifier as B, GuardrailOptions as C, ToolContext as D, Tool as E, ThemeTokens as F, defineForm as G, FormDefinition as H, ThemeVariants as I, AdminDashboardHandler as J, FormText as K, VisitorIdentity as L, ThemeDefinition as M, defineTheme as N, ToolDefinition as O, PresetName as P, HumanChallenge as R, GuardVerdict as S, Jsonified as T, FormField as U, Form as V, FormFieldType as W, AdminRole as X, AdminDashboardRequest as Y, BotModel as _, BotHandle as a, GuardContext as b, BotVersion as c, HandoffLimits as d, KnowledgeConfig as f, defineBot as g, WidgetConfig as h, BotExperiment as i, ColorScheme as j, ToolKind as k, HandoffAvailabilityContext as l, VoiceConfig as m, BotContext as n, BotLimits as o, RemoteCallLimits as p, AdminDashboard as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, HandoffConfig as u, ReasoningEffort as v, ModerationConfig as w, GuardHook as x, Verbosity as y, HumanCheckContext as z };
+export { ToolDefinition as A, HumanChallenge as B, GuardHook as C, Jsonified as D, ModerationConfig as E, defineTheme as F, FormField as G, HumanVerifier as H, PresetName as I, FormText as J, FormFieldType as K, ThemeTokens as L, defineTool as M, ColorScheme as N, Tool as O, ThemeDefinition as P, AdminRole as Q, ThemeVariants as R, GuardContext as S, GuardrailOptions as T, Form as U, HumanCheckContext as V, FormDefinition as W, AdminDashboardHandler as X, AdminDashboard as Y, AdminDashboardRequest as Z, WebSearchConfig as _, BotHandle as a, ReasoningEffort as b, BotVersion as c, HandoffLimits as d, KnowledgeConfig as f, defineBot as g, WidgetConfig as h, BotExperiment as i, ToolKind as j, ToolContext as k, HandoffAvailabilityContext as l, VoiceConfig as m, BotContext as n, BotLimits as o, RemoteCallLimits as p, defineForm as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, HandoffConfig as u, WebSearchLimits as v, GuardVerdict as w, Verbosity as x, BotModel as y, VisitorIdentity as z };
 
 // ==== embed.d.ts ====
 
@@ -922,7 +962,7 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { A as defineTool, B as HumanVerifier, C as GuardrailOptions, D as ToolContext, E as Tool, F as ThemeTokens, G as defineForm, H as FormDefinition, I as ThemeVariants, J as AdminDashboardHandler, K as FormText, L as VisitorIdentity, M as ThemeDefinition, N as defineTheme, O as ToolDefinition, P as PresetName, R as HumanChallenge, S as GuardVerdict, T as Jsonified, U as FormField, V as Form, W as FormFieldType, X as AdminRole, Y as AdminDashboardRequest, _ as BotModel, a as BotHandle, b as GuardContext, c as BotVersion, d as HandoffLimits, f as KnowledgeConfig, g as defineBot, h as WidgetConfig, i as BotExperiment, j as ColorScheme, k as ToolKind, l as HandoffAvailabilityContext, m as VoiceConfig, n as BotContext, o as BotLimits, p as RemoteCallLimits, q as AdminDashboard, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, u as HandoffConfig, v as ReasoningEffort, w as ModerationConfig, x as GuardHook, y as Verbosity, z as HumanCheckContext } from "./define-bot.js";
+import { A as ToolDefinition, B as HumanChallenge, C as GuardHook, D as Jsonified, E as ModerationConfig, F as defineTheme, G as FormField, H as HumanVerifier, I as PresetName, J as FormText, K as FormFieldType, L as ThemeTokens, M as defineTool, N as ColorScheme, O as Tool, P as ThemeDefinition, Q as AdminRole, R as ThemeVariants, S as GuardContext, T as GuardrailOptions, U as Form, V as HumanCheckContext, W as FormDefinition, X as AdminDashboardHandler, Y as AdminDashboard, Z as AdminDashboardRequest, _ as WebSearchConfig, a as BotHandle, b as ReasoningEffort, c as BotVersion, d as HandoffLimits, f as KnowledgeConfig, g as defineBot, h as WidgetConfig, i as BotExperiment, j as ToolKind, k as ToolContext, l as HandoffAvailabilityContext, m as VoiceConfig, n as BotContext, o as BotLimits, p as RemoteCallLimits, q as defineForm, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, u as HandoffConfig, v as WebSearchLimits, w as GuardVerdict, x as Verbosity, y as BotModel, z as VisitorIdentity } from "./define-bot.js";
 import { $ as StoredCitation, A as AdminStore, C as AdminHandoffState, D as AdminRatingRecord, E as AdminRatingQuery, F as AdminTurnRecord, G as CompactionModel, H as ErrorCode, I as AdminWriteOptions, J as ConversationOwner, K as ConversationContext, M as AdminSweepOptions, N as AdminTranscriptCitation, O as AdminRecordKey, P as AdminTranscriptRecord, Q as PositionedItem, S as AdminHandoffCounts, T as AdminRange, V as ERROR_CODES, X as ConversationStore, Y as ConversationPage, Z as ConversationStoreCheck, _ as AdminConversationQuery, a as Embedder, b as AdminDayRow, c as KnowledgeCheck, d as KnowledgeIndex, et as StoredItem, f as Passage, g as AdminCheckOutcome, h as AdminBotDayRow, i as RateLimitStore, j as AdminStoredRating, k as AdminSource, l as KnowledgeChunk, m as SyncReport, n as TurnEventLog, nt as VersionConflictError, o as Embeddings, p as SearchOptions, q as ConversationInfo, r as CounterHit, s as KnowledgeCallOptions, t as TurnEvent, tt as StoredPart, u as KnowledgeDocument, v as AdminConversationSummary, w as AdminPage, x as AdminDays, y as AdminCountEvent } from "./turn-log.js";
 import { i as StoredFileInput, n as FileStoreCheck, r as StoredFile, t as FileStore } from "./port.js";
 import { z } from "zod";
@@ -1112,11 +1152,11 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
  * counts against `limits.remoteCallsPerTurn` and `limits.remoteCalls`.
  */
 export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
-export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type ToolKind, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
+export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type ToolKind, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
 
 // ==== next.d.ts ====
 import { A as AdminStore, B as ChatUsageReport, H as ErrorCode, L as ChatCompactionReport, R as ChatTokenUsage, U as MessageEndReason, W as ChatForm, X as ConversationStore, i as RateLimitStore, n as TurnEventLog, z as ChatToolCallReport } from "./turn-log.js";
-import { I as ThemeVariants, L as VisitorIdentity, P as PresetName, X as AdminRole, _ as BotModel, a as BotHandle, q as AdminDashboard } from "./define-bot.js";
+import { I as PresetName, Q as AdminRole, R as ThemeVariants, Y as AdminDashboard, a as BotHandle, y as BotModel, z as VisitorIdentity } from "./define-bot.js";
 import "zod";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
@@ -3362,6 +3402,12 @@ interface ChatUsageReport {
   /** Model calls in the turn: one, plus one after each round of tool calls. */
   readonly steps: number;
   readonly tools: readonly ChatToolCallReport[];
+  /**
+   * Web searches the turn ran, as OpenAI bills them (ADR-0038): multiply by the fee per call to
+   * price them; their content tokens are already in `usage`. Always set by askdare since 0.8, 0
+   * for a bot without `webSearch`.
+   */
+  readonly webSearchCalls?: number | undefined;
   /**
    * The compaction after the turn, when one was due (`limits.compactAt`). The report then comes
    * once it has ended, up to a minute and a half after the turn.

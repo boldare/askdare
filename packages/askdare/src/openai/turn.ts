@@ -51,6 +51,7 @@ import {
   callsFunctions,
   danglingCallId,
   executeCalls,
+  maxToolCalls,
   responseTools,
   type StepOffer,
   toolChoice,
@@ -233,9 +234,11 @@ async function runStep(
   input: ResponseInputItem[],
   citations: CitationRegistry,
   choice: ReturnType<typeof toolChoice>,
+  web: WebSearchSteps,
 ): Promise<StepOutcome> {
   const { bot } = request;
   const tools = responseTools(bot);
+  const maxCalls = maxToolCalls(bot, web.allowed);
   const stream = await client.responses.create(
     {
       model: bot.model,
@@ -270,6 +273,8 @@ async function runStep(
       safety_identifier: request.safetyIdentifier,
       prompt_cache_key: promptCacheKey(bot),
       ...(tools.length > 0 ? { tools, tool_choice: choice, parallel_tool_calls: true } : {}),
+      // Bounds the step's web searches, which `allowed_tools` can't count (ADR-0038).
+      ...(maxCalls === undefined ? {} : { max_tool_calls: maxCalls }),
       // Search results carry the titles and URLs that file citations link to.
       ...(bot.knowledge?.vectorStoreId ? { include: ['file_search_call.results' as const] } : {}),
     },
@@ -280,12 +285,76 @@ async function runStep(
     request.emit,
     citations,
     request.signal,
+    {
+      started: () => web.started(),
+      ended: (call) => request.onToolCall?.(call),
+    },
   );
   // One event at a time: a cited passage may be looked up before the text after it goes out.
   for await (const event of stream) await mapper.handle(event);
   // The SDK ends iteration quietly when the signal aborts, so check it explicitly.
   if (request.signal.aborted) throw request.signal.reason;
   return mapper.outcome();
+}
+
+/** Counts a failure of the counters by its kind only: a store error may quote its key. */
+function counterFailed(error: unknown): void {
+  const kind = error instanceof Error ? error.name : typeof error;
+  console.error(`[askdare] could not count a web search: ${kind}.`);
+}
+
+/**
+ * A turn's web searches (ADR-0038, decision 3): whether a step may search, and how often. `perTurn`
+ * and the day's counters bound them; with `when: 'fallback'` and the bot's own index, a step may
+ * search only once a `search_knowledge` call of this turn returned no passages.
+ */
+class WebSearchSteps {
+  readonly #request: TurnRequest;
+  /** Searches started in this turn. */
+  #started = 0;
+  /** Whether a `search_knowledge` call of this turn found nothing. */
+  #knowledgeEmpty = false;
+  /** Searches the next step may run; set by `prepare`. */
+  allowed = 0;
+  readonly #counting: Promise<void>[] = [];
+
+  constructor(request: TurnRequest) {
+    this.#request = request;
+  }
+
+  /** Remembers what a `search_knowledge` call returned. */
+  searchedKnowledge(passages: number): void {
+    if (passages === 0) this.#knowledgeEmpty = true;
+  }
+
+  /** Decides how many searches the next step may run; 0 takes the tool out of `allowed_tools`. */
+  async prepare(): Promise<number> {
+    const { bot, webSearch } = this.#request;
+    const config = bot.webSearch;
+    this.allowed = 0;
+    if (!config) return 0;
+    // Enforced only with the bot's own index; with a vector store the instructions ask for it.
+    if (config.when === 'fallback' && bot.knowledge?.index && !this.#knowledgeEmpty) return 0;
+    const left = config.limits.perTurn - this.#started;
+    if (left <= 0) return 0;
+    // An exhausted counter takes the tool out until the next day. A store that fails is the
+    // same as one that is exhausted: searches cost money, so this fails closed.
+    const today = webSearch ? await webSearch.left().catch(() => 0) : left;
+    this.allowed = Math.max(0, Math.min(left, today));
+    return this.allowed;
+  }
+
+  /** Counts a search as it starts: it stays counted whatever it returns. */
+  started(): void {
+    this.#started += 1;
+    const counting = this.#request.webSearch?.count(1).catch(counterFailed);
+    if (counting) this.#counting.push(counting);
+  }
+
+  /** Waits for the counters of the searches started so far. */
+  async settled(): Promise<void> {
+    await Promise.all(this.#counting.splice(0));
+  }
 }
 
 /**
@@ -327,6 +396,7 @@ async function turn(
   let handedOff = request.handoff?.offered !== true;
   // A turn shows one form at most (ADR-0031).
   let formShown = request.showForm === undefined;
+  const web = new WebSearchSteps(request);
   // The server keeps at most four per answer (server/stream-turn.ts).
   const onUi = (ui: ToolUi): void =>
     request.emit({ type: 'tool.ui', messageId: request.messageId, ...ui });
@@ -369,6 +439,7 @@ async function turn(
         suggest: replies === undefined && toolReplies === undefined,
         handoff: !handedOff,
         form: !formShown,
+        webSearch: (await web.prepare()) > 0,
       };
       const last =
         step === bot.limits.maxSteps || (callsFunctions(bot, offer) && !(await covers(step + 1)));
@@ -381,6 +452,7 @@ async function turn(
           input,
           citations,
           toolChoice(bot, last, offer),
+          web,
         );
       } catch (error) {
         if (replay && !forgotFiles) {
@@ -414,7 +486,11 @@ async function turn(
         continue;
       }
       usage = addUsage(usage, outcome.usage);
-      request.onStep?.({ model: outcome.model, usage: outcome.usage });
+      request.onStep?.({
+        model: outcome.model,
+        usage: outcome.usage,
+        ...(outcome.webSearchCalls > 0 ? { webSearchCalls: outcome.webSearchCalls } : {}),
+      });
       const suggestions: FunctionCall[] = [];
       const shows: FunctionCall[] = [];
       const handoffs: FunctionCall[] = [];
@@ -516,7 +592,10 @@ async function turn(
                 toolReplies = items;
               },
               onUi,
-              onPassages: (passages) => citations.addPassages(passages),
+              onPassages: (passages) => {
+                citations.addPassages(passages);
+                web.searchedKnowledge(passages.length);
+              },
             })
           : []),
       ];
@@ -532,5 +611,7 @@ async function turn(
     return { reason: 'max_steps', usage, ...replay?.state };
   } catch (error) {
     throw fromOpenAIError(error, isDeadline(request.signal));
+  } finally {
+    await web.settled();
   }
 }

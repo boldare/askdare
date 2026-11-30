@@ -766,6 +766,10 @@ export function createAdminConsole(
           }
         : undefined,
       reserveCall: () => reservation.extend(),
+      // The playground's searches cost the bot's daily searches like a visitor's (ADR-0038).
+      webSearch: bot.webSearch
+        ? config.limits.webSearches(bot, { subject: visitorId, clientIp: config.clientIp(request) })
+        : undefined,
       reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
       // The playground's calls reach the same servers, so they count as a visitor's do.
       takeRemoteCall: () =>

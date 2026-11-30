@@ -188,6 +188,36 @@ export async function checkConversations(
 }
 
 /**
+ * Regional endpoints that process requests in their region without hosted tools, web search
+ * included (data residency guide, checked 2026-11-30:
+ * https://developers.openai.com/api/docs/guides/data-residency). Regions that only store data
+ * there process requests globally, where web search works.
+ */
+const NO_HOSTED_TOOLS: ReadonlyMap<string, string> = new Map([
+  ['au.api.openai.com', 'Australia'],
+  ['in.api.openai.com', 'India'],
+  ['jp.api.openai.com', 'Japan'],
+  ['ae.api.openai.com', 'the United Arab Emirates'],
+]);
+
+/** A bot with `webSearch` on a regional endpoint that has no hosted web search (ADR-0038). */
+export function webSearchCheck(baseURL: string): DoctorCheck | undefined {
+  let host: string;
+  try {
+    host = new URL(baseURL).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  const region = NO_HOSTED_TOOLS.get(host);
+  if (region === undefined) return undefined;
+  return {
+    status: 'fail',
+    title: `The bot turns webSearch on, but OpenAI's endpoint for ${region} (${host}) has no hosted web search.`,
+    fix: 'Remove webSearch from the bot, or use a project in the United States or Europe.',
+  };
+}
+
+/**
  * Live checks for `askdare doctor`, each the cheapest request that proves a feature works with
  * this key: a 16-token response, a file that is deleted straight away, and one second of silence
  * for dictation. The conversation store checks itself (`checkConversations`).
@@ -196,9 +226,12 @@ export async function diagnoseBot(
   client: OpenAI,
   request: DiagnoseRequest,
 ): Promise<readonly DoctorCheck[]> {
+  // Known without a request, so reported even when the key is rejected.
+  const regional = request.webSearch === true ? webSearchCheck(client.baseURL) : undefined;
   const model = await checkModel(client, request.model, 'model');
-  if (model === KEY_REJECTED) return [model];
+  if (model === KEY_REJECTED) return regional ? [model, regional] : [model];
   const checks: DoctorCheck[] = [model];
+  if (regional) checks.push(regional);
 
   const settings = request.modelSettings ?? {};
   if (model.status !== 'fail') {
