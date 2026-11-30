@@ -84,6 +84,25 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 - **Handoff adapters and live chat:** Slack, HubSpot and Zendesk. With a person writing in the chat, a setting stops the bot after a handoff (ADR-0030), and a person's reply reaches the widget as `message.received`, so the unread badge counts it (ADR-0033).
 - **Handoff and lead records in the admin store,** beyond counts, only if ADR-0031's "askdare stores no form values" is revisited for these adapters (ADR-0032).
 
+## The studio: bots managed in a database (own track)
+
+An opt-in package, `@boldare/askdare-studio`, released on its own from 0.1.0: bots, console users, roles and an audit log kept in the app's own database and edited in the console, with code still deciding which tools, knowledge, models and budget ceilings a bot may use. Core stays database-free and gains one port. Proposed in [ADR-0040](docs/adr/0040-studio.md); its eight open questions stay open until the audit and spike report.
+
+Planned, not started (2026-11-30): no work and no task files until the maintainer schedules this track. Then, in this order:
+- **s12, the audit, then a spike.** Its task file is written when the track is scheduled. The audit comes first and covers:
+  - everything that assumes bots are fixed code: the handler's startup checks, `server/handler.ts`'s bot map, `getChatConfig` and `getEmbedConfig`, `embedPath` in `proxy.ts`, the console, `doctor`, limits and the loader;
+  - each `BotDefinition` field: database, registry by name, or code only;
+  - state keyed by bot (sealed grants, budgets, admin records, resume, prompt versions) across a new revision, a deleted bot and a recreated one;
+  - the threat model for a console account that rewrites a bot;
+  - the public API the port needs (ADR-0006);
+  - conflicts with the 0.8 work;
+  - prior art (prompt management tools, bot builders, edge config).
+
+  The spike then prototypes only what the audit ranks as risky, on a branch that is never merged. It measures the cache's latency, publishing during a live conversation, a database outage and access through a function form of `allow`. `FINDINGS.md` gives evidence for each open question and a go or no-go for the port;
+- the bot source port in core, in a core minor set when that release is planned, before 1.0 freezes the API;
+- studio 0.1.0: instructions, texts, greeting, model and settings, limits and an off switch per bot; drafts, publish and rollback as prompt versions (ADR-0039); users, invitations and roles (ADR-0034's four); the audit log; memory and Postgres stores;
+- later, a task each: forms, tools and knowledge picked from code's registry, experiments in the UI, uploading documents to knowledge, Upstash if asked.
+
 ## 1.0: stable
 
 API freeze, a support policy and a migration guide from 0.x. We cut 1.0 once two or three teams have run 0.7 or later in production and two minors have shipped without breaking the API.
