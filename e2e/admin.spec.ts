@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { ADMIN_SECRET, ADMIN_USER, IDENTITY_SECRET } from './support/admin';
+import { ADMIN_SECRET, IDENTITY_SECRET, REVIEWER_USER } from './support/admin';
 
 // The owners' console at /api/chat/admin (ADR-0032) with the memory admin store and the
 // @boldare/askdare-admin dashboard: who gets in and who doesn't. Sign-ins are limited to 5 a
@@ -176,7 +176,10 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(page.getByLabel('Admin secret')).toBeVisible();
 });
 
-test('an identity token signs in a listed user only', async ({ page }) => {
+test('an identity token signs in a listed user only, with their role and bots', async ({
+  page,
+  request,
+}) => {
   // Someone the app signed in, but not in `admin.console.allow`.
   await page.goto(`${CONSOLE}#identity=${adminToken('someone-else')}`);
   await expect(page.getByRole('alert')).toHaveText(/This sign-in link didn’t work/);
@@ -184,9 +187,47 @@ test('an identity token signs in a listed user only', async ({ page }) => {
   // The token leaves the address bar at once.
   expect(new URL(page.url()).hash).toBe('');
 
-  // A new page load: a change of the fragment alone isn't one.
+  // A new page load: a change of the fragment alone isn't one. A reviewer limited to `sage`
+  // (ADR-0034): what only reads, of that bot only.
   await page.goto('about:blank');
-  await page.goto(`${CONSOLE}#identity=${adminToken(ADMIN_USER)}`);
+  const config = page.waitForRequest(`${CONSOLE}/api/config`);
+  await page.goto(`${CONSOLE}#identity=${adminToken(REVIEWER_USER)}`);
   await expect(consoleHeader(page)).toBeVisible();
   expect(new URL(page.url()).hash).toBe('');
+  const views = consoleHeader(page).getByRole('button');
+  await expect(views).toHaveText(['Bots', 'Conversations', 'Dashboard']);
+  const bots = page.getByRole('navigation', { name: 'Bots' }).getByRole('button');
+  await expect(bots).toHaveCount(1);
+  await expect(bots).toContainText('sage');
+  await expect(page.getByRole('heading', { name: 'sage', exact: true })).toBeVisible();
+
+  // The server refuses what the page hides, as if the action didn't exist.
+  const authorization = (await config).headers()['authorization'] ?? '';
+  for (const action of ['doctor', 'message']) {
+    const refused = await request.post(`${CONSOLE}/api/${action}`, {
+      headers: { origin: APP, 'content-type': 'application/json', authorization },
+      data: { botId: 'support', text: 'Hi' },
+    });
+    expect(refused.status(), action).toBe(404);
+  }
+
+  await view(page, 'Conversations');
+  const table = page.getByRole('table', { name: 'Conversations' });
+  const empty = page.getByText('No conversations here yet');
+  await expect(table.or(empty)).toBeVisible();
+  if (await table.isVisible()) {
+    await expect(table.locator('tbody .ac-chip')).toHaveText(
+      new Array(await table.locator('tbody tr').count()).fill('sage'),
+    );
+  }
+  // One bot: nothing to pick.
+  await expect(page.getByRole('combobox', { name: 'Bot', exact: true })).toHaveCount(0);
+
+  await view(page, 'Dashboard');
+  const dashboard = page.locator('.askdare-dashboard');
+  await expect(dashboard.locator('label', { hasText: /^Bot/ }).locator('option')).toHaveText([
+    'All bots',
+    'sage',
+  ]);
+  expect(await axe(page)).toEqual([]);
 });

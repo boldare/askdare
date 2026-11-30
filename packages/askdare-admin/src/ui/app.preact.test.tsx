@@ -90,4 +90,75 @@ describe('dashboard app', () => {
     expect(pressed?.textContent).toBe('👎 answers');
     render(null, root);
   });
+
+  it('shows a viewer the totals only, whatever view was open (ADR-0034)', async () => {
+    const asked: string[] = [];
+    const viewer: DashboardHost = {
+      role: 'viewer',
+      call: async (action) => {
+        asked.push(action);
+        return answers[action];
+      },
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={viewer} />, root));
+    await flush();
+    const tabs = [...root.querySelectorAll('nav button')].map((button) => button.textContent);
+    expect(tabs).toEqual(['Overview']);
+    expect(root.textContent).toContain('Unanswered questions');
+    expect(asked).toEqual(['days']);
+    render(null, root);
+  });
+
+  it('offers only the bots in scope, and lists one at a time for several', async () => {
+    const asked: string[] = [];
+    const scoped: DashboardHost = {
+      role: 'reviewer',
+      bots: ['docs', 'support'],
+      call: async (action) => {
+        asked.push(action);
+        return action === 'conversations' ? { items: [] } : answers[action];
+      },
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={scoped} />, root));
+    await flush();
+    const select = root.querySelectorAll('select')[1] as HTMLSelectElement;
+    expect([...select.options].map((option) => option.value)).toEqual(['', 'docs', 'support']);
+    await act(() => click(root, 'Conversations'));
+    await flush();
+    expect(root.textContent).toContain('Pick a bot to list its conversations.');
+    expect(asked).not.toContain('conversations');
+    select.value = 'docs';
+    await act(() => {
+      select.dispatchEvent(new Event('change'));
+    });
+    await flush();
+    expect(asked).toContain('conversations');
+    render(null, root);
+  });
+
+  it('drops a bot chosen earlier in the tab that is outside the scope', async () => {
+    // The test before left `docs` chosen; this user sees `support` only.
+    const asked: unknown[] = [];
+    const scoped: DashboardHost = {
+      role: 'reviewer',
+      bots: ['support'],
+      call: async (action, input) => {
+        asked.push(input);
+        return answers[action];
+      },
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={scoped} />, root));
+    await flush();
+    const select = root.querySelectorAll('select')[1] as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect([...select.options].map((option) => option.value)).toEqual(['', 'support']);
+    expect(asked[0]).not.toHaveProperty('bot');
+    render(null, root);
+  });
 });

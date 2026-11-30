@@ -1,4 +1,5 @@
 import { EncryptJWT, errors, jwtDecrypt } from 'jose';
+import { ADMIN_ROLES, type AdminRole } from '../admin/dashboard';
 import type { AttachmentKind } from '../attachments/files';
 import { AskdareError } from '../errors';
 import type { VerifiedIdentity, VisitorIdentity } from './identity';
@@ -207,8 +208,15 @@ export interface AdminGrant {
   readonly session: string;
   /** Who signed in: `secret`, or `user:<sub>` for an allowlisted identity. */
   readonly subject: string;
-  /** A pseudonym of `ADMIN_SECRET` or of the subject; a rotated secret no longer matches. */
+  /**
+   * A pseudonym of `ADMIN_SECRET`, or of the subject with its role and bots: a rotated secret, or
+   * a changed role or scope, no longer matches (ADR-0034, decision 5).
+   */
   readonly fingerprint: string;
+  /** What the session may do (ADR-0034). */
+  readonly role: AdminRole;
+  /** The bots in the session's scope, sorted; `undefined` for every bot. */
+  readonly bots?: readonly string[] | undefined;
 }
 
 interface DerivedKey {
@@ -588,6 +596,8 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       const issued = await issue(ADMIN_TYP, ADMIN_AUDIENCE, session, ADMIN_TTL_SECONDS, {
         adm: grant.subject,
         afp: grant.fingerprint,
+        rol: grant.role,
+        ...(grant.bots === undefined ? {} : { bts: [...grant.bots] }),
       });
       return { ...issued, grant: { ...grant, session } };
     },
@@ -595,17 +605,27 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     async verifyAdmin(token) {
       try {
         const { payload } = await verify(token, ADMIN_TYP, ADMIN_AUDIENCE);
-        const { adm, afp, exp } = payload;
+        const { adm, afp, rol, bts, exp } = payload;
         if (
           typeof payload.sub !== 'string' ||
           !ADMIN_SESSION.test(payload.sub) ||
           typeof adm !== 'string' ||
           typeof afp !== 'string' ||
+          !ADMIN_ROLES.includes(rol as AdminRole) ||
+          (bts !== undefined &&
+            !(Array.isArray(bts) && bts.every((bot) => typeof bot === 'string'))) ||
           typeof exp !== 'number'
         ) {
           throw new AskdareError('unauthorized');
         }
-        return { session: payload.sub, subject: adm, fingerprint: afp, expiresAt: exp };
+        return {
+          session: payload.sub,
+          subject: adm,
+          fingerprint: afp,
+          role: rol as AdminRole,
+          ...(bts === undefined ? {} : { bots: bts as string[] }),
+          expiresAt: exp,
+        };
       } catch (error) {
         if (error instanceof errors.JWTExpired) {
           throw new AskdareError('session_expired', { cause: error });

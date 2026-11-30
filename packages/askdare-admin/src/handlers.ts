@@ -10,6 +10,7 @@ import type {
   AdminDays,
   AdminHandoffCounts,
   AdminRange,
+  AdminRole,
 } from '@boldare/askdare';
 import type {
   WireBotDay,
@@ -223,6 +224,19 @@ function daysAnswer(days: AdminDays, from: string, to: string, prices: AdminPric
     },
   };
 }
+
+/**
+ * The least role of each handler (ADR-0034, decision 2): daily totals hold no conversation or
+ * visitor, so a `viewer` may read them; lists, ratings' comments and transcripts need `reviewer`.
+ * Core checks these, and gives every handler the admin store's reads limited to the user's bots,
+ * so the handlers don't filter by bot themselves.
+ */
+export const HANDLER_ROLES: Readonly<Record<string, AdminRole>> = Object.freeze({
+  days: 'viewer',
+  conversations: 'reviewer',
+  ratings: 'reviewer',
+  transcript: 'reviewer',
+});
 
 /**
  * The read handlers by action name. `prices` stays on the server; the browser gets costs, never

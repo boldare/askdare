@@ -40,6 +40,8 @@ interface Review {
   })[];
 }
 interface Filters {
+  /** `''` for every bot, where the scope allows it. */
+  readonly bot: string;
   readonly order: 'latest' | 'tokens';
   readonly rated: '' | 'down';
   readonly source: 'chat' | 'console' | 'all';
@@ -143,16 +145,26 @@ function ReviewPane(props: {
 
 export function Conversations(props: {
   readonly retentionDays: number;
+  /** The bots in scope, or every configured bot. */
+  readonly bots: readonly string[];
+  /** A scope of several bots lists one at a time (ADR-0034, decision 3): no "every bot". */
+  readonly scoped: boolean;
   /** A review the dashboard asked for. */
   readonly reviewing?: string | undefined;
 }) {
-  const [filters, setFilters] = useState<Filters>({ order: 'latest', rated: '', source: 'chat' });
+  const [filters, setFilters] = useState<Filters>({
+    bot: props.scoped ? (props.bots[0] ?? '') : '',
+    order: 'latest',
+    rated: '',
+    source: 'chat',
+  });
   const [items, setItems] = useState<readonly Summary[]>();
   const [cursor, setCursor] = useState<string>();
   const [error, setError] = useState<string>();
   const [loadingMore, setLoadingMore] = useState(false);
   const [open, setOpen] = useState<string | undefined>(props.reviewing);
   const query = {
+    ...(filters.bot ? { bot: filters.bot } : {}),
     order: filters.order,
     source: filters.source,
     ...(filters.rated ? { rated: filters.rated } : {}),
@@ -205,6 +217,19 @@ export function Conversations(props: {
     <div class={`ac-conversations${open ? ' ac-reviewing' : ''}`}>
       <div class="ac-list-pane">
         <div class="ac-toolbar">
+          {props.bots.length > 1 && (
+            <label class="ac-field ac-inline">
+              <span>Bot</span>
+              <select value={filters.bot} onChange={select('bot')}>
+                {!props.scoped && <option value="">All</option>}
+                {props.bots.map((bot) => (
+                  <option key={bot} value={bot}>
+                    {bot}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label class="ac-field ac-inline">
             <span>From</span>
             <select value={filters.source} onChange={select('source')}>

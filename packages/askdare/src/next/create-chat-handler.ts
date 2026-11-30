@@ -1,6 +1,6 @@
 // The .js suffix: Next.js has no exports map, so plain Node ESM can't resolve `next/server`.
 import { after } from 'next/server.js';
-import type { AdminDashboard } from '../admin/dashboard';
+import type { AdminDashboard, AdminRole } from '../admin/dashboard';
 import type { AdminStore } from '../admin/port';
 import { isBasePath } from '../base-path';
 import { type BotHandle, botOf, compactionWarnings } from '../bot/define-bot';
@@ -139,14 +139,26 @@ export interface ChatHandlerAdminOptions {
   readonly console?: ChatHandlerAdminConsoleOptions;
 }
 
+/** A console user's role and, optionally, the bots they may see (ADR-0034). */
+export interface ChatHandlerAdminUser {
+  readonly role: AdminRole;
+  /** The bot IDs the user sees records and configuration of: at least one. Without it, every bot. */
+  readonly bots?: readonly [string, ...string[]];
+}
+
 export interface ChatHandlerAdminConsoleOptions {
   /**
    * Users who may sign in with an identity token: the `sub` of a JWT signed with
    * `IDENTITY_SECRET`, audience `askdare:admin`, at most 10 minutes long, passed to the console
-   * as `<basePath>/admin#identity=<jwt>`. Without it, only `ADMIN_SECRET` signs in; one of the
-   * two is required.
+   * as `<basePath>/admin#identity=<jwt>`. Without it, only `ADMIN_SECRET` signs in, as an `owner`;
+   * one of the two is required.
+   *
+   * A map gives each user a role (`viewer`, `reviewer`, `developer` or `owner`) and, with
+   * `{ role, bots }`, limits them to some bots. A list gives each user `developer` on every bot.
+   * Checked on the console's first request: an unknown role or `bots: []` is a setup error. A
+   * change of a user's role or bots ends their sessions at their next request.
    */
-  readonly allow?: readonly string[];
+  readonly allow?: readonly string[] | Readonly<Record<string, AdminRole | ChatHandlerAdminUser>>;
   /** The stage 2 dashboard, such as `adminDashboard()` from `@boldare/askdare-admin`. Needs `store`. */
   readonly dashboard?: AdminDashboard;
 }
@@ -296,9 +308,8 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   if (consoleOptions?.dashboard && !adminOptions?.store) {
     throw new TypeError('[askdare] admin.console.dashboard needs admin.store.');
   }
-  // Whether ADMIN_SECRET or `allow` is set is checked by the console on its first request, like
-  // the other secrets, so `next build` never needs it.
-  const allow = consoleOptions?.allow ?? [];
+  // Whether ADMIN_SECRET or `allow` is set, and `allow` itself, are checked by the console on its
+  // first request, like the other secrets, so `next build` never needs them.
   const trustProxy = options.limits?.trustProxy ?? 'auto';
   const development = process.env['NODE_ENV'] === 'development';
   const onError = guard('onError', options.onError);
@@ -395,7 +406,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
           retentionDays,
           console: consoleOptions
             ? {
-                allow,
+                allow: consoleOptions.allow,
                 dashboard: consoleOptions.dashboard,
                 secret: adminSecret,
                 // Only when the console is on, so other apps never evaluate its assets.

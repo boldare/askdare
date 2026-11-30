@@ -524,7 +524,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `store` | `AdminStore` | none | Where askdare writes each turn's counters and ratings, and deletes them with their conversation: `postgresAdminStore()`, `upstashAdminStore()` or `memoryAdminStore()`. With it, answers can be rated without `onFeedback`. |
 | `transcripts` | `boolean` | `false` | Also keep each turn's message and answer in the store. Personal data. Needs `store`. |
 | `retentionDays` | `number` | `30` | Days records are kept, 1 to 400, applied by `sweep()`. |
-| `console.allow` | `readonly string[]` | none | Users who may sign in to the console with an identity token (audience `askdare:admin`, signed with `IDENTITY_SECRET`). |
+| `console.allow` | `readonly string[]` or a map of users to a role or `{ role, bots }` | none | Users who may sign in to the console with an identity token (audience `askdare:admin`, signed with `IDENTITY_SECRET`), with their [role](admin.md#roles) (`viewer`, `reviewer`, `developer` or `owner`) and, optionally, the bots they see. A list makes each a `developer` on every bot. |
 | `console.dashboard` | `AdminDashboard` | none | `adminDashboard()` from `@boldare/askdare-admin`. Needs `store`. |
 
 `console: {}` turns the console on at `<basePath>/admin`; it then needs `ADMIN_SECRET` or `allow`. `transcripts` or `dashboard` without `store` throws when the route loads.
@@ -562,7 +562,7 @@ It must be a literal in the route file. It is the longest a streamed answer may 
 | `CHAT_SECRET_PREVIOUS` | `createChatHandler`, `npx @boldare/askdare doctor` | Former secrets, comma-separated. Default for `previousSecrets`. |
 | `IDENTITY_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `identitySecret`. Optional: without it, identity is off. |
 | `TURNSTILE_SECRET_KEY` | `turnstile()` | Default for `secretKey`, read at the first human check. Needed only for a bot with `security.humanVerifier: turnstile(…)`. |
-| `ADMIN_SECRET` | `createChatHandler` | Signs in to the [admin console](admin.md#3-sign-in). At least 32 random characters, different from `CHAT_SECRET` and `IDENTITY_SECRET`. Needed only for `admin.console` without `allow`. Read on the first console request. |
+| `ADMIN_SECRET` | `createChatHandler` | Signs in to the [admin console](admin.md#3-sign-in) as an `owner` on every bot. At least 32 random characters, different from `CHAT_SECRET` and `IDENTITY_SECRET`. Needed only for `admin.console` without `allow`. Read on the first console request. |
 | `ASKDARE_DISABLED` | `createChatHandler` | The kill switch. When it is exactly `true`, every bot answers `bot_unavailable`. askdare reads it on every request. |
 | `KB_VECTOR_STORE_ID` | `npx @boldare/askdare kb sync` | The vector store to sync, unless you pass `--store`. |
 | `ASKDARE_MODEL` | `npx @boldare/askdare doctor` | `doctor` reports it when it is missing or empty and your `askdare.config` uses it. The server doesn't read it; your config does. |

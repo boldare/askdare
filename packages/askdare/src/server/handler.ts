@@ -1323,9 +1323,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   /**
    * The checks behind `askdare doctor` and the console's doctor. `onProgress` hears the store
    * checks, then each bot's own checks as they finish, so the console can show them while it runs.
+   * `only` keeps the bots of a console user's scope (ADR-0034, decision 3).
    */
   const doctorReport = async (
     onProgress?: (event: DoctorProgress) => void,
+    only?: (botId: string) => boolean,
   ): Promise<DoctorReport> => {
     // The kill switch stops it too, and the shared store bounds runs across instances.
     await config.limits.checkDoctor();
@@ -1364,6 +1366,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       onProgress?.({ type: 'stores', checks: storeChecks });
       const bots: DoctorReport['bots'][number][] = [];
       for (const bot of config.bots) {
+        if (only && !only(bot.id)) continue;
         const checks = gateway
           ? await gateway.diagnose({
               model: bot.model,

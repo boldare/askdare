@@ -295,6 +295,44 @@ describe('history cursors (ADR-0024, decision 7)', () => {
   });
 });
 
+describe('admin session tokens (ADR-0034, decision 5)', () => {
+  it('carry the role and the bots, which the browser cannot read', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const scoped = await tokens.issueAdmin({
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'reviewer',
+      bots: ['docs', 'support'],
+    });
+    expect(scoped.token).not.toContain('reviewer');
+    expect(await tokens.verifyAdmin(scoped.token)).toMatchObject({
+      session: scoped.grant.session,
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'reviewer',
+      bots: ['docs', 'support'],
+    });
+    const unscoped = await tokens.issueAdmin({
+      subject: 'secret',
+      fingerprint: 'f',
+      role: 'owner',
+    });
+    const verified = await tokens.verifyAdmin(unscoped.token);
+    expect(verified.role).toBe('owner');
+    expect(verified.bots).toBeUndefined();
+  });
+
+  it('refuses a token without a known role', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const issued = await tokens.issueAdmin({
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'superuser' as never,
+    });
+    await expect(tokens.verifyAdmin(issued.token)).rejects.toMatchObject({ code: 'unauthorized' });
+  });
+});
+
 describe('newVisitorId', () => {
   it('produces unique, unguessable identifiers in the accepted format', () => {
     const ids = new Set(Array.from({ length: 100 }, newVisitorId));

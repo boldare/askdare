@@ -59,15 +59,23 @@ const tokenSum = (tokens: WireTokens): number => tokens.input + tokens.output;
 
 export function App({ host }: Props) {
   const [days, setDays] = useState<number>(remembered.days);
-  const [bot, setBot] = useState<string>(remembered.bot);
-  const [view, setView] = useState<View>(remembered.view);
+  // A bot chosen before, by someone else in this tab, may be outside this user's scope.
+  const [bot, setBot] = useState<string>(
+    host.bots && !host.bots.includes(remembered.bot) ? '' : remembered.bot,
+  );
+  // A viewer reads the daily totals only (ADR-0034): no lists, comments or transcripts.
+  const lists = host.role !== 'viewer';
+  const [chosen, setView] = useState<View>(remembered.view);
+  const view = lists ? chosen : 'overview';
   remembered.days = days;
   remembered.bot = bot;
   remembered.view = view;
   const [review, setReview] = useState<string | undefined>();
   const filter: Filter = { ...lastDays(days), ...(bot ? { bot } : {}) };
   const overview = useQuery<WireDays>(host, 'days', filter, JSON.stringify(filter));
-  const bots = overview.data?.bots ?? [];
+  const bots = host.bots ?? overview.data?.bots ?? [];
+  // A scope of several bots lists one at a time (ADR-0034, decision 3); totals sum the scope.
+  const pickBot = view !== 'overview' && !bot && (host.bots?.length ?? 0) > 1;
 
   return (
     <div class="askdare-dashboard">
@@ -79,19 +87,21 @@ export function App({ host }: Props) {
               ['conversations', 'Conversations'],
               ['ratings', '👎 answers'],
             ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={view === id && review === undefined}
-              onClick={() => {
-                setView(id);
-                setReview(undefined);
-              }}
-            >
-              {label}
-            </button>
-          ))}
+          )
+            .filter(([id]) => lists || id === 'overview')
+            .map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={view === id && review === undefined}
+                onClick={() => {
+                  setView(id);
+                  setReview(undefined);
+                }}
+              >
+                {label}
+              </button>
+            ))}
         </nav>
         <div class="ad-filters">
           <label>
@@ -119,6 +129,10 @@ export function App({ host }: Props) {
       </header>
       {review !== undefined ? (
         <Review host={host} reference={review} onBack={() => setReview(undefined)} />
+      ) : pickBot ? (
+        <p class="ad-muted">
+          Pick a bot to list its {view === 'ratings' ? 'answers' : 'conversations'}.
+        </p>
       ) : view === 'overview' ? (
         <Overview state={overview} />
       ) : view === 'conversations' ? (
@@ -236,7 +250,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         />
       </div>
 
-      <h3>By day</h3>
+      <h2>By day</h2>
       <div class="ad-scroll">
         <table>
           <thead>
@@ -283,7 +297,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         </table>
       </div>
 
-      <h3>By bot and model</h3>
+      <h2>By bot and model</h2>
       <div class="ad-scroll">
         <table>
           <thead>

@@ -1,6 +1,12 @@
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
-import { ADMIN_SECRET, ADMIN_USER, CRON_SECRET, IDENTITY_SECRET } from './e2e/support/admin';
+import {
+  ADMIN_SECRET,
+  ADMIN_USER,
+  CRON_SECRET,
+  IDENTITY_SECRET,
+  REVIEWER_USER,
+} from './e2e/support/admin';
 import { E2E_DATABASE_URL } from './e2e/support/database';
 import {
   WEBHOOK_CERT_DIR,
@@ -149,7 +155,7 @@ export default defineConfig({
         NODE_EXTRA_CA_CERTS: join(WEBHOOK_CERT_DIR, 'cert.pem'),
         // The admin console with the memory store and the dashboard (e2e/admin.spec.ts).
         ADMIN_SECRET,
-        ADMIN_ALLOW: ADMIN_USER,
+        ADMIN_ALLOW: `${ADMIN_USER},${REVIEWER_USER}:reviewer:sage`,
         // The daily sweep route (e2e/cron.spec.ts).
         CRON_SECRET,
         UPSTASH_REDIS_REST_URL: '',

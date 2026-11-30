@@ -1,10 +1,19 @@
 // ==== define-bot.d.ts ====
 import { A as AdminStore, d as KnowledgeIndex } from "./turn-log.js";
 import { z } from "zod";
+/**
+ * A console user's role (ADR-0034), each including the one before: `viewer` sees the dashboard's
+ * daily totals, `reviewer` also the conversations, their transcripts and the bots' configuration,
+ * `developer` also runs `doctor` and the playground, which spend tokens, and `owner` also erases.
+ */
+type AdminRole = "viewer" | "reviewer" | "developer" | "owner";
 /** What a dashboard handler gets for one request, once core has checked access. */
 interface AdminDashboardRequest {
-  /** The admin store the handler reads from. */
-  readonly store: AdminStore;
+  /**
+   * The admin store's reads, limited to the signed-in user's bots (ADR-0034, decision 3): a record
+   * of a bot outside their scope is never returned. Handlers read; core alone writes and deletes.
+   */
+  readonly store: Pick<AdminStore, "days" | "conversations" | "ratings" | "transcript">;
   /** The request's JSON body, parsed and size-limited by core. The handler validates its shape. */
   readonly input: unknown;
   /**
@@ -26,6 +35,11 @@ interface AdminDashboard {
   readonly style: string;
   /** Read handlers by action name (`a-z`, digits and `-`), called with POST requests only. */
   readonly handlers: Readonly<Record<string, AdminDashboardHandler>>;
+  /**
+   * The least role that may call each handler, by action name (ADR-0034, decision 2). Core checks
+   * it before the handler runs; an action not named here needs `owner`.
+   */
+  readonly roles?: Readonly<Record<string, AdminRole>> | undefined;
 }
 /**
  * A text the visitor reads: one string for every language, or a map by BCP 47 tag
@@ -792,7 +806,7 @@ interface BotHandle {
  * visitor's message.
  */
 declare function defineBot(definition: BotDefinition): BotHandle;
-export { HumanChallenge as A, AdminDashboardHandler as B, ColorScheme as C, ThemeTokens as D, PresetName as E, FormField as F, FormFieldType as I, defineForm as L, HumanVerifier as M, Form as N, ThemeVariants as O, FormDefinition as P, FormText as R, defineTool as S, defineTheme as T, AdminDashboardRequest as V, GuardrailOptions as _, BotLimits as a, ToolContext as b, HandoffConfig as c, VoiceConfig as d, WidgetConfig as f, GuardVerdict as g, GuardHook as h, BotHandle as i, HumanCheckContext as j, VisitorIdentity as k, HandoffLimits as l, GuardContext as m, BotContext as n, BotSecurity as o, defineBot as p, BotDefinition as r, HandoffAvailabilityContext as s, AttachmentConfig as t, KnowledgeConfig as u, ModerationConfig as v, ThemeDefinition as w, ToolDefinition as x, Tool as y, AdminDashboard as z };
+export { HumanChallenge as A, AdminDashboardHandler as B, ColorScheme as C, ThemeTokens as D, PresetName as E, FormField as F, AdminRole as H, FormFieldType as I, defineForm as L, HumanVerifier as M, Form as N, ThemeVariants as O, FormDefinition as P, FormText as R, defineTool as S, defineTheme as T, AdminDashboardRequest as V, GuardrailOptions as _, BotLimits as a, ToolContext as b, HandoffConfig as c, VoiceConfig as d, WidgetConfig as f, GuardVerdict as g, GuardHook as h, BotHandle as i, HumanCheckContext as j, VisitorIdentity as k, HandoffLimits as l, GuardContext as m, BotContext as n, BotSecurity as o, defineBot as p, BotDefinition as r, HandoffAvailabilityContext as s, AttachmentConfig as t, KnowledgeConfig as u, ModerationConfig as v, ThemeDefinition as w, ToolDefinition as x, Tool as y, AdminDashboard as z };
 
 // ==== embed.d.ts ====
 
@@ -816,7 +830,7 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { A as HumanChallenge, B as AdminDashboardHandler, C as ColorScheme, D as ThemeTokens, E as PresetName, F as FormField, I as FormFieldType, L as defineForm, M as HumanVerifier, N as Form, O as ThemeVariants, P as FormDefinition, R as FormText, S as defineTool, T as defineTheme, V as AdminDashboardRequest, _ as GuardrailOptions, a as BotLimits, b as ToolContext, c as HandoffConfig, d as VoiceConfig, f as WidgetConfig, g as GuardVerdict, h as GuardHook, i as BotHandle, j as HumanCheckContext, k as VisitorIdentity, l as HandoffLimits, m as GuardContext, n as BotContext, o as BotSecurity, p as defineBot, r as BotDefinition, s as HandoffAvailabilityContext, t as AttachmentConfig, u as KnowledgeConfig, v as ModerationConfig, w as ThemeDefinition, x as ToolDefinition, y as Tool, z as AdminDashboard } from "./define-bot.js";
+import { A as HumanChallenge, B as AdminDashboardHandler, C as ColorScheme, D as ThemeTokens, E as PresetName, F as FormField, H as AdminRole, I as FormFieldType, L as defineForm, M as HumanVerifier, N as Form, O as ThemeVariants, P as FormDefinition, R as FormText, S as defineTool, T as defineTheme, V as AdminDashboardRequest, _ as GuardrailOptions, a as BotLimits, b as ToolContext, c as HandoffConfig, d as VoiceConfig, f as WidgetConfig, g as GuardVerdict, h as GuardHook, i as BotHandle, j as HumanCheckContext, k as VisitorIdentity, l as HandoffLimits, m as GuardContext, n as BotContext, o as BotSecurity, p as defineBot, r as BotDefinition, s as HandoffAvailabilityContext, t as AttachmentConfig, u as KnowledgeConfig, v as ModerationConfig, w as ThemeDefinition, x as ToolDefinition, y as Tool, z as AdminDashboard } from "./define-bot.js";
 import { $ as StoredCitation, A as AdminStore, C as AdminHandoffState, D as AdminRatingRecord, E as AdminRatingQuery, F as AdminTurnRecord, G as CompactionModel, H as ErrorCode, I as AdminWriteOptions, J as ConversationOwner, K as ConversationContext, M as AdminSweepOptions, N as AdminTranscriptCitation, O as AdminRecordKey, P as AdminTranscriptRecord, Q as PositionedItem, S as AdminHandoffCounts, T as AdminRange, V as ERROR_CODES, X as ConversationStore, Y as ConversationPage, Z as ConversationStoreCheck, _ as AdminConversationQuery, a as Embedder, b as AdminDayRow, c as KnowledgeCheck, d as KnowledgeIndex, et as StoredItem, f as Passage, g as AdminCheckOutcome, h as AdminBotDayRow, i as RateLimitStore, j as AdminStoredRating, k as AdminSource, l as KnowledgeChunk, m as SyncReport, n as TurnEventLog, nt as VersionConflictError, o as Embeddings, p as SearchOptions, q as ConversationInfo, r as CounterHit, s as KnowledgeCallOptions, t as TurnEvent, tt as StoredPart, u as KnowledgeDocument, v as AdminConversationSummary, w as AdminPage, x as AdminDays, y as AdminCountEvent } from "./turn-log.js";
 /**
  * Admin records in this process's memory, for tests and local development. Every instance has its
@@ -919,11 +933,11 @@ interface TurnstileOptions {
  * ```
  */
 export declare function turnstile(options: TurnstileOptions): HumanVerifier;
-export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotHandle, type BotLimits, type BotSecurity, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type SearchOptions, type StoredCitation, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type TurnEvent, type TurnEventLog, type TurnstileOptions, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
+export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotHandle, type BotLimits, type BotSecurity, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type SearchOptions, type StoredCitation, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type TurnEvent, type TurnEventLog, type TurnstileOptions, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
 
 // ==== next.d.ts ====
 import { A as AdminStore, B as ChatUsageReport, H as ErrorCode, L as ChatCompactionReport, R as ChatTokenUsage, U as MessageEndReason, W as ChatForm, X as ConversationStore, i as RateLimitStore, n as TurnEventLog, z as ChatToolCallReport } from "./turn-log.js";
-import { E as PresetName, O as ThemeVariants, i as BotHandle, k as VisitorIdentity, z as AdminDashboard } from "./define-bot.js";
+import { E as PresetName, H as AdminRole, O as ThemeVariants, i as BotHandle, k as VisitorIdentity, z as AdminDashboard } from "./define-bot.js";
 import "zod";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
@@ -1356,14 +1370,25 @@ interface ChatHandlerAdminOptions {
   /** The console at `<basePath>/admin`, off unless set. */
   readonly console?: ChatHandlerAdminConsoleOptions;
 }
+/** A console user's role and, optionally, the bots they may see (ADR-0034). */
+interface ChatHandlerAdminUser {
+  readonly role: AdminRole;
+  /** The bot IDs the user sees records and configuration of: at least one. Without it, every bot. */
+  readonly bots?: readonly [string, ...string[]];
+}
 interface ChatHandlerAdminConsoleOptions {
   /**
    * Users who may sign in with an identity token: the `sub` of a JWT signed with
    * `IDENTITY_SECRET`, audience `askdare:admin`, at most 10 minutes long, passed to the console
-   * as `<basePath>/admin#identity=<jwt>`. Without it, only `ADMIN_SECRET` signs in; one of the
-   * two is required.
+   * as `<basePath>/admin#identity=<jwt>`. Without it, only `ADMIN_SECRET` signs in, as an `owner`;
+   * one of the two is required.
+   *
+   * A map gives each user a role (`viewer`, `reviewer`, `developer` or `owner`) and, with
+   * `{ role, bots }`, limits them to some bots. A list gives each user `developer` on every bot.
+   * Checked on the console's first request: an unknown role or `bots: []` is a setup error. A
+   * change of a user's role or bots ends their sessions at their next request.
    */
-  readonly allow?: readonly string[];
+  readonly allow?: readonly string[] | Readonly<Record<string, AdminRole | ChatHandlerAdminUser>>;
   /** The stage 2 dashboard, such as `adminDashboard()` from `@boldare/askdare-admin`. Needs `store`. */
   readonly dashboard?: AdminDashboard;
 }
@@ -1497,7 +1522,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, HandoffEmail, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, HandoffEmail, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 
