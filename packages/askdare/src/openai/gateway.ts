@@ -5,6 +5,7 @@ import { createOpenAIClient, type OpenAIClientOptions } from './client';
 import { compactConversation } from './compaction';
 import { diagnoseBot } from './diagnose';
 import { fromOpenAIError } from './errors';
+import { grade } from './grader';
 import { moderate } from './guardrails';
 import { runTurn } from './turn';
 
@@ -66,6 +67,8 @@ export function createOpenAIGateway(options: OpenAIGatewayOptions): ModelGateway
     compact: (request) => compactConversation(client, request),
 
     diagnose: (request) => diagnoseBot(client, request),
+
+    grade: (request) => grade(client, request),
 
     async moderate(request) {
       try {

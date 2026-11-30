@@ -204,7 +204,7 @@ export const DETERMINISTIC_CHECKS: readonly [
   'tools',
 ] = ['facts', 'cite', 'noInventedSources', 'notSay', 'handoff', 'form', 'tools'];
 
-/** The checks a grader model judges (0.8-q2); until then reported as not graded. */
+/** The checks a grader model judges (`eval.grader`), in the order they are reported. */
 export const GRADED_CHECKS: readonly ['reference', 'declines', 'rubric', 'answerLanguage'] = [
   'reference',
   'declines',

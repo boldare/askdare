@@ -11,12 +11,11 @@ import type { LoadedCase } from './eval-cases';
  * reverse; the aggregate pass rate is reported with a noise band measured from the baseline.
  */
 
-/** One run of one case, as the endpoint answered it, with the grader prompt's version (0.8-q2). */
-export interface EvalRun extends EvalResult {
-  readonly grader?: number | undefined;
-  /** The grader call, when one ran: its model and tokens, apart from the bot's `usage`. */
-  readonly grading?: { readonly model: string; readonly usage: ChatTokenUsage } | undefined;
-}
+/**
+ * One run of one case, as the endpoint answered it: with the grader prompt's version, and the
+ * grader call's model and tokens when one ran (0.8-q2).
+ */
+export type EvalRun = EvalResult;
 
 /** A run's input and output tokens, the grader's included: what the budget counts. */
 export function runTokens(run: EvalRun): number {

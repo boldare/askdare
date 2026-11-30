@@ -267,6 +267,49 @@ export type AnswerVerdict =
   | { readonly action: 'withheld' }
   | { readonly action: 'replaced'; readonly text: string };
 
+/**
+ * One grader call of an eval run (ADR-0035, decision 3): every graded criterion of a case at
+ * once. The prompt is core's (`src/eval/grader.ts`); a gateway only sends it and reads the
+ * verdicts back.
+ */
+export interface GradeRequest {
+  /** The app's grader model (`eval.grader`), never the bot's. */
+  readonly model: string;
+  readonly modelSettings: ModelSettings;
+  /** The grader prompt with the case's own text: the team's, so trusted. */
+  readonly instructions: string;
+  /** The answer and the passages it cited, JSON-encoded inside ADR-0019's wrapper: untrusted. */
+  readonly input: string;
+  /** The criteria's IDs: the output has exactly one verdict for each. */
+  readonly criteria: readonly string[];
+  readonly maxOutputTokens: number;
+  /** The run's pseudonymous visitor, as its turns sent it. */
+  readonly safetyIdentifier: string;
+  readonly signal: AbortSignal;
+}
+
+/** One criterion's verdict, with the grader's reasoning, written before the verdict. */
+export interface GradeVerdict {
+  readonly id: string;
+  readonly reasoning: string;
+  readonly pass: boolean;
+}
+
+export interface GradeResult {
+  /**
+   * - `graded`: one verdict per criterion;
+   * - `refused`: the model refused to grade;
+   * - `incomplete`: the output was cut off (`maxOutputTokens`, or the provider stopped it);
+   * - `malformed`: the output didn't match the schema.
+   */
+  readonly outcome: 'graded' | 'refused' | 'incomplete' | 'malformed';
+  /** In the request's order of criteria; empty unless `graded`. */
+  readonly verdicts: readonly GradeVerdict[];
+  /** The model that graded, as the provider reports it. */
+  readonly model: string | undefined;
+  readonly usage: TokenUsage;
+}
+
 /** What `askdare doctor` checks for one bot: the features it uses, with the server's key. */
 export interface DiagnoseRequest {
   readonly model: string;
@@ -301,6 +344,11 @@ export interface ModelGateway {
   compact?(request: CompactionRequest): Promise<CompactionResult>;
   /** Classifies texts for `moderation` (ADR-0019). Absent: moderation is unavailable and skipped. */
   moderate?(request: ModerationRequest): Promise<ModerationResult>;
+  /**
+   * Grades an eval run's last answer (ADR-0035, decision 3). Absent: cases with graded checks are
+   * refused on this provider path.
+   */
+  grade?(request: GradeRequest): Promise<GradeResult>;
   /** Small live requests that show whether the key, model and stores work (`askdare doctor`). */
   diagnose(request: DiagnoseRequest): Promise<readonly DoctorCheck[]>;
 }

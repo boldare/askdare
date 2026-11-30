@@ -56,7 +56,7 @@ export function run(
     },
     model: options.model ?? 'gpt-test',
     durationMs: 1_200,
-    ...(options.grader === undefined ? {} : { grader: options.grader }),
+    grader: options.grader ?? 1,
     ...(options.grading === undefined
       ? {}
       : {
