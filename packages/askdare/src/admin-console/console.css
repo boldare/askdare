@@ -30,6 +30,7 @@
   --warn-soft: #d4a0171f;
   --fail: #b42318;
   --fail-soft: #b423181a;
+  --on-danger: #ffffff;
   --shadow: 0 1px 2px #2424240a, 0 8px 24px -16px #24242433;
   --radius: 16px;
   --bar: 64px;
@@ -60,6 +61,7 @@
     --warn-soft: #f2c94c1f;
     --fail: #ff8a80;
     --fail-soft: #ff8a801f;
+    --on-danger: #2b0b08;
     --shadow: 0 1px 2px #0000004d, 0 10px 30px -18px #000000b3;
   }
 }
@@ -255,6 +257,24 @@ input[aria-invalid="true"] {
 .ac-ghost:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--accent) 50%, var(--line-strong));
   background: var(--accent-soft);
+}
+
+.ac-danger {
+  background: var(--fail);
+  color: var(--on-danger);
+}
+
+.ac-danger:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.ac-danger-ghost {
+  color: var(--fail);
+}
+
+.ac-danger-ghost:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--fail) 50%, var(--line-strong));
+  background: var(--fail-soft);
 }
 
 .ac-small {
@@ -1469,6 +1489,45 @@ input[aria-invalid="true"] {
 
 .ac-review .ac-card-head {
   margin: 0;
+}
+
+/* ---------- The confirmation before a delete ---------- */
+
+.ac-dialog {
+  width: min(480px, calc(100vw - 2 * var(--gutter)));
+  max-height: calc(100dvh - 2 * var(--gutter));
+  padding: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--solid);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.ac-dialog::backdrop {
+  background: #0000008c;
+}
+
+.ac-dialog h2 {
+  margin: 0 0 12px;
+  font-size: 1.2rem;
+}
+
+.ac-dialog p,
+.ac-dialog ul {
+  margin: 0 0 12px;
+}
+
+.ac-dialog ul {
+  padding-left: 20px;
+}
+
+.ac-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
 }
 
 /* ---------- Narrower screens ---------- */

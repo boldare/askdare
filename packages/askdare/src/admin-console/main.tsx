@@ -159,6 +159,7 @@ function Console(props: { readonly session: SessionView; readonly onSignOut: () 
             bots={session.bots}
             scoped={session.scoped}
             reviewing={reviewing}
+            canDelete={can(role, 'owner')}
           />
         )}
         {view === 'Dashboard' && dashboardScript && dashboardStyle && (

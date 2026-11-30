@@ -4,9 +4,9 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 import { ADMIN_SECRET, IDENTITY_SECRET, REVIEWER_USER } from './support/admin';
 
 // The owners' console at /api/chat/admin (ADR-0032) with the memory admin store and the
-// @boldare/askdare-admin dashboard: who gets in and who doesn't. Sign-ins are limited to 5 a
-// minute per address, and the files can run in the same minute: this file signs in four
-// times and e2e/admin-sign-in.spec.ts once, five in all. Keep it at that.
+// @boldare/askdare-admin dashboard: who gets in and who doesn't, and an owner's delete (0.8-a2).
+// Sign-ins are limited to 5 a minute per address, and the files can run in the same minute: this
+// file signs in four times and e2e/admin-sign-in.spec.ts once, five in all. Keep it at that.
 const APP = 'http://localhost:3100';
 const CONSOLE = `${APP}/api/chat/admin`;
 
@@ -165,6 +165,26 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(review.getByText(/^Handoff /)).toBeVisible();
   expect(await axe(page)).toEqual([]);
 
+  // An owner deletes it for a deletion request (0.8-a2): asked first, and Cancel keeps it.
+  const listed = page.getByRole('table', { name: 'Conversations' }).locator('tbody tr');
+  const before = await listed.count();
+  const remove = review.getByRole('button', { name: 'Delete', exact: true });
+  await remove.click();
+  const confirm = page.getByRole('dialog', { name: 'Delete this conversation?' });
+  await expect(confirm).toContainText('This can’t be undone.');
+  await expect(confirm).toContainText('the files the visitor attached');
+  expect(await axe(page)).toEqual([]);
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Delete conversation' }).click();
+  await expect(
+    page.getByText('The conversation was deleted, with its records and files.'),
+  ).toBeFocused();
+  await expect(review).toBeHidden();
+  await expect(listed).toHaveCount(before - 1);
+
   await view(page, 'Dashboard');
   const dashboard = page.locator('.askdare-dashboard');
   await expect(dashboard.getByRole('navigation', { name: 'Dashboard views' })).toBeVisible();
@@ -204,7 +224,7 @@ test('an identity token signs in a listed user only, with their role and bots', 
 
   // The server refuses what the page hides, as if the action didn't exist.
   const authorization = (await config).headers()['authorization'] ?? '';
-  for (const action of ['doctor', 'message']) {
+  for (const action of ['doctor', 'message', 'delete-conversation']) {
     const refused = await request.post(`${CONSOLE}/api/${action}`, {
       headers: { origin: APP, 'content-type': 'application/json', authorization },
       data: { botId: 'support', text: 'Hi' },
@@ -223,6 +243,15 @@ test('an identity token signs in a listed user only, with their role and bots', 
   }
   // One bot: nothing to pick.
   await expect(page.getByRole('combobox', { name: 'Bot', exact: true })).toHaveCount(0);
+  // A reviewer reads a review, and can't delete it.
+  if (await table.isVisible()) {
+    await table
+      .getByRole('button', { name: /Review/ })
+      .first()
+      .click();
+    await expect(page.getByRole('region', { name: /Conversation with sage/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  }
 
   await view(page, 'Dashboard');
   const dashboard = page.locator('.askdare-dashboard');
