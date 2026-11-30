@@ -1,8 +1,8 @@
 # ADR-0038: More tools: remote MCP, `httpTool`, web search, and approving a call
 
-- **Status:** Proposed. The open questions at the end each carry a recommendation; the decisions below assume it.
+- **Status:** Accepted on 2026-11-30 by the maintainer, with every recommendation of the first draft (see "Settled with the maintainer"). Built by one task per part (decision 6).
 - **Date:** 2026-11-29
-- **Related:** [ADR-0004](0004-threat-model.md) (the client never chooses tools), [ADR-0015](0015-reply-options.md) and [ADR-0030](0030-handoff.md) (a button the server acts on), [ADR-0017](0017-tool-renderers.md) (tool cards), [ADR-0022](0022-guardrails-implementation.md) (`toolResults`), [ADR-0025](0025-knowledge-index.md) (retrieval as a tool), [ADR-0026](0026-provider-path.md) (provider path), [ADR-0028](0028-react-budget-34-kb.md) (the React budget). Task 0.8-x5; built by one task per part (decision 6), approving a call after 0.8-b1.
+- **Related:** [ADR-0004](0004-threat-model.md) (the client never chooses tools), [ADR-0015](0015-reply-options.md) and [ADR-0030](0030-handoff.md) (a button the server acts on), [ADR-0017](0017-tool-renderers.md) (tool cards), [ADR-0022](0022-guardrails-implementation.md) (`toolResults`), [ADR-0025](0025-knowledge-index.md) (retrieval as a tool), [ADR-0026](0026-provider-path.md) (provider path), [ADR-0028](0028-react-budget-34-kb.md) (the React budget). Decided in task 0.8-x5; approving a call is built after 0.8-b1.
 
 ## Context
 
@@ -34,7 +34,7 @@ From the `openaiDeveloperDocs` MCP server and the types of `openai` 7.62.0, the 
 
 ### 1. Remote MCP: askdare is the MCP client, in an add-on
 
-**askdare calls the MCP server itself and turns each allowed tool into an ordinary askdare tool.** It doesn't use OpenAI's hosted `mcp` tool (open question 1). The hosted tool would save the client code, but the call would happen between OpenAI and the MCP server, out of askdare's reach: it couldn't apply the timeout, the output cap, the untrusted wrapper (ADR-0025, decision 6), the per-day limits or the visitor's approval of decision 4, and the server's output would go straight into the model's context. It would also tie MCP to the OpenAI path (ADR-0026) and require the server to be reachable from OpenAI's network.
+**askdare calls the MCP server itself and turns each allowed tool into an ordinary askdare tool.** It doesn't use OpenAI's hosted `mcp` tool (settled question 1). The hosted tool would save the client code, but the call would happen between OpenAI and the MCP server, out of askdare's reach: it couldn't apply the timeout, the output cap, the untrusted wrapper (ADR-0025, decision 6), the per-day limits or the visitor's approval of decision 4, and the server's output would go straight into the model's context. It would also tie MCP to the OpenAI path (ADR-0026) and require the server to be reachable from OpenAI's network.
 
 - **Where:** a new add-on, `@boldare/askdare-mcp`, so core gains no dependency. It depends on the official `@modelcontextprotocol/sdk` client (pinned and reviewed like every dependency) and speaks **Streamable HTTP only**. The older HTTP+SSE transport is deprecated in the MCP specification and isn't supported.
 - **The API:** a factory that returns tools for `defineBot({ tools })`:
@@ -56,12 +56,12 @@ From the `openaiDeveloperDocs` MCP server and the types of `openai` 7.62.0, the 
   The tool names the model sees are `<server>__<tool>`, so two servers can't collide with each other or with the bot's own tools; `defineBot` refuses duplicates as it does today.
 - **Which servers:** only those in the server's code, with a fixed URL. Neither the visitor nor the model can name a server, a URL or a tool outside `allow`.
 - **Credentials stay on the server.** `headers` is a function of the tool context (bot, locale, the verified identity of ADR-0009), so a signed-in visitor's call can carry a token the app mints for that user; it is never filled from the model's arguments or the request. Headers are never logged, never reach the client and never go to OpenAI. OAuth flows of the MCP authorization specification are out of scope: the app passes a token it already has.
-- **The allowlist is required.** `allow` names each tool; a tool the server lists but `allow` doesn't name doesn't exist for the bot. The tools' descriptions and input schemas come from the server's `tools/list`, cached per instance for 10 minutes; a listing that fails leaves that server's tools out of the turn and is reported once to `onError`. Because a server can change a tool's description or schema at any time, `askdare doctor` prints a fingerprint of each allowed tool's definition and warns when it differs from the one the app pinned in `allow` (`{ name, fingerprint }`, optional; open question 3).
+- **The allowlist is required.** `allow` names each tool; a tool the server lists but `allow` doesn't name doesn't exist for the bot. The tools' descriptions and input schemas come from the server's `tools/list`, cached per instance for 10 minutes; a listing that fails leaves that server's tools out of the turn and is reported once to `onError`. Because a server can change a tool's description or schema at any time, `askdare doctor` prints a fingerprint of each allowed tool's definition and warns when it differs from the one the app pinned in `allow` (`{ name, fingerprint }`, optional; settled question 3).
 - **Arguments:** an MCP schema is often not valid for OpenAI's strict mode, so these tools are sent with `strict: false` when the schema isn't strict-compatible, and the add-on validates the arguments against the listed `inputSchema` before the call. A tool whose schema it can't check is refused at listing time, with a doctor warning.
 - **The client declares no capabilities.** No sampling, no roots, no elicitation: a server can't ask the model to write, read the app's files or prompt the visitor. Resource links and images in a result are dropped, never fetched.
 - **Timeouts and size:** each call has `timeoutMs` (default 10 s, at most 30 s, below the turn's deadline), listing has 5 s. The result's text content (and `structuredContent`, as JSON) goes through the same 16,000-character cap as every tool; over it, the call fails with askdare's own text. An `isError` result is a failed call, and the model sees askdare's fixed failure text, not the server's.
 - **Results are always untrusted:** wrapped as `{"untrusted_tool_result": …}` whatever the bot's `toolResults` says, as `search_knowledge` results are, and the matching rule joins the instructions.
-- **Approval by default for tools that may write:** a tool needs the visitor's approval (decision 4) unless the server annotates it `readOnlyHint: true` or `allow` says `approval: false`. An annotation is the server's word, so the docs say to check it (open question 4).
+- **Approval by default for tools that may write:** a tool needs the visitor's approval (decision 4) unless the server annotates it `readOnlyHint: true` or `allow` says `approval: false`. An annotation is the server's word, so the docs say to check it (settled question 4).
 - **`doctor`** gains `mcp.reachable` (initialize and list within 5 s), `mcp.allowed` (every name in `allow` exists) and `mcp.changed` (a pinned fingerprint differs).
 
 ### 2. `httpTool`: one endpoint of the app, as a preset over `defineTool`
@@ -82,7 +82,7 @@ const orderStatus = httpTool({
 });
 ```
 
-- **Method:** `GET` by default; `POST`, `PUT`, `PATCH` and `DELETE` take a `body: (input, context) => JSON`. Any method other than `GET` needs the visitor's approval unless the tool says `approval: false` (open question 5).
+- **Method:** `GET` by default; `POST`, `PUT`, `PATCH` and `DELETE` take a `body: (input, context) => JSON`. Any method other than `GET` needs the visitor's approval unless the tool says `approval: false` (settled question 5).
 - **The URL template can't move the request elsewhere (no SSRF):**
   - the template is an absolute `https:` URL (`http://localhost` outside production), parsed once at definition; scheme, host, port and the path before the first placeholder are fixed, and placeholders aren't allowed in them;
   - a placeholder `{name}` names a top-level field of `input` with a string, number or boolean schema, checked at definition, so a typo fails at startup;
@@ -115,9 +115,9 @@ const orderStatus = httpTool({
   Without `webSearch` there is no web search, which is how a bot with regulated content keeps it off. `web_search` becomes a reserved tool name. The web search tool is OpenAI's hosted one (`web_search`, never `web_search_preview`), so `webSearch` is refused at startup on a provider that has none (ADR-0026), and `doctor` reports a regional endpoint where hosted tools aren't available (Australia, India and Japan today).
 - **`when: 'fallback'`** offers the search only after the documents found nothing:
   - **with the bot's own index** (`search_knowledge`, ADR-0025) this is enforced: `web_search` joins `allowed_tools` only on the steps after a `search_knowledge` call in this turn returned no passages. The tool list stays the same on every step, so the prompt cache holds;
-  - **with an OpenAI vector store** (`file_search`), both searches run inside one response and askdare can't see the first one's results before the model may call the second. There, `fallback` offers `web_search` on every step with a rule in the instructions ("search the documents first; search the web only when they have nothing, and say the answer comes from the web"). It is a request to the model, not a guarantee, and the docs say so (open question 6);
+  - **with an OpenAI vector store** (`file_search`), both searches run inside one response and askdare can't see the first one's results before the model may call the second. There, `fallback` offers `web_search` on every step with a rule in the instructions ("search the documents first; search the web only when they have nothing, and say the answer comes from the web"). It is a request to the model, not a guarantee, and the docs say so (settled question 6);
   - **without a knowledge base,** `fallback` is refused at startup; the bot says `when: 'always'`.
-- **Citations:** the answer's `url_citation` annotations already become `citation { index, title, url }` events in `openai/citations.ts`, through the same http(s) check, so web sources show in the answer's source list as links, and the protocol doesn't change. `web_search_call` items become `tool.status` events named `web_search`; the queries never reach the client. Whether the source list satisfies OpenAI's "prominent, clickable" rule, or the `[n]` markers must link too, is open question 8.
+- **Citations:** the answer's `url_citation` annotations already become `citation { index, title, url }` events in `openai/citations.ts`, through the same http(s) check, so web sources show in the answer's source list as links, and the protocol doesn't change. `web_search_call` items become `tool.status` events named `web_search`; the queries never reach the client. The source list counts as OpenAI's "prominent, clickable" citations, and the `[n]` markers stay text (settled question 8).
 - **Cost:** a search costs a call fee and tokens. The token part is reserved like any turn: while a turn may still search, its reservation adds 8,000 input tokens per remaining allowed search, OpenAI's block for the small models and a fair estimate for the rest, and real usage replaces it at the end. The call fee isn't tokens, so it is bounded by count: `max_tool_calls` is set to `perTurn` plus one for `file_search` when the bot has it, and the daily counters are checked before `web_search` is offered; an exhausted counter takes it out of `allowed_tools` until the next day. `onUsage` gets `webSearchCalls`, so the app can price the fee, and `docs/costs.md` gets the arithmetic.
 - **Privacy:** the visitor's question, rewritten by the model, leaves for a web search. `docs/privacy.md` says so; `onInput` redaction (ADR-0022) runs before the model reads the message, so it covers the queries too.
 
@@ -134,14 +134,14 @@ const orderStatus = httpTool({
   });
   ```
 
-  The summary is plain text, at most 200 characters, never Markdown, and shows only what the developer picked. It shows values the model chose, which is the point: the visitor checks them. A summary is required rather than a generic "Allow book_demo?", which tells a visitor nothing (open question 13).
+  The summary is plain text, at most 200 characters, never Markdown, and shows only what the developer picked. It shows values the model chose, which is the point: the visitor checks them. A summary is required rather than a generic "Allow book_demo?", which tells a visitor nothing (settled question 13).
 - **What happens in the turn:**
   1. The model calls an approval tool. The server validates the arguments as for any call, does **not** run the tool, and leaves the call without output. Other calls of the same step run as usual.
   2. It sends `tool.approval { messageId, callId, name, summary, handle }` and ends the turn. The answer shows the model's text, if it wrote any, and the card.
-  3. `handle` is encrypted with `CHAT_SECRET` like a form handle (ADR-0031), bound to the bot, the visitor or signed-in user, the conversation, the call ID and a SHA-256 of the arguments as stored, and expires after **10 minutes** (open question 12).
-  4. The visitor answers. Approving or declining posts to the turn endpoint, `POST /messages`, with `approval: { handle, approve }` in place of `message` (open question 9). It is a turn like any other: the same limits, budgets, conversation lock and stream.
-  5. The server checks the handle and reads the call's arguments **from the stored conversation**, never from the request, and checks their hash. Approved: the tool runs with them and its output answers the call. Declined: the call is answered with askdare's fixed `{"status":"declined"}`. Then the model continues and writes a new answer, so a decline gets a reply too (open question 10).
-- **Only one approval per turn.** A second approval call in the same step, or a later step, is answered with `{"status":"one_at_a_time"}` and doesn't show a card (open question 11).
+  3. `handle` is encrypted with `CHAT_SECRET` like a form handle (ADR-0031), bound to the bot, the visitor or signed-in user, the conversation, the call ID and a SHA-256 of the arguments as stored, and expires after **10 minutes** (settled question 12).
+  4. The visitor answers. Approving or declining posts to the turn endpoint, `POST /messages`, with `approval: { handle, approve }` in place of `message` (settled question 9). It is a turn like any other: the same limits, budgets, conversation lock and stream.
+  5. The server checks the handle and reads the call's arguments **from the stored conversation**, never from the request, and checks their hash. Approved: the tool runs with them and its output answers the call. Declined: the call is answered with askdare's fixed `{"status":"declined"}`. Then the model continues and writes a new answer, so a decline gets a reply too (settled question 10).
+- **Only one approval per turn.** A second approval call in the same step, or a later step, is answered with `{"status":"one_at_a_time"}` and doesn't show a card (settled question 11).
 - **What the model sees while it waits:** nothing; it isn't running. The approval tool's description, sent to the model, ends with a fixed sentence: the visitor approves the call in the chat before it runs, and the output says whether they did.
 - **A turn that ends unapproved:** if the visitor writes a message instead, or the handle expires, the next turn answers the open call with `{"status":"not_approved"}` before the visitor's message. Today's repair of a call left without output (ADR-0015, `danglingCallId`) is the path; for approval tools it writes this output instead of the generic one. A handle used twice, or after its call has an output, answers `409`, like a form sent twice.
 - **History:** a message gets an optional `approval: { callId, name, summary, state }` rebuilt from the stored call: `pending` (no output, with a fresh handle while the 10 minutes last), `approved` (any output but askdare's fixed ones), `declined` or `expired` (`not_approved`). The summary is derived again from the stored arguments with the tool's current `approval.summary`, as `ui` payloads are.
@@ -192,27 +192,29 @@ web_search ┴─→ approval (after b1) ─→ remote MCP add-on
 - **The `fallback` of web search is only a request to the model on vector-store bots;** it is enforced only with the bot's own index.
 - **The React entry and the headless case grow by about 500 B and 200 B,** after b1 has made room.
 
-## Open questions, each with a recommendation
+## Settled with the maintainer (2026-11-30)
 
-1. **MCP through OpenAI's hosted tool, or askdare as the client?** Recommended: askdare as the client (decision 1). The hosted tool is less code, but takes the timeout, output cap, untrusted wrapper, limits and approval out of askdare's hands and works only at OpenAI.
-2. **MCP in an add-on with the official SDK, or a small client in core?** Recommended: the add-on `@boldare/askdare-mcp` with `@modelcontextprotocol/sdk`. Core stays without a dependency, and the protocol's session and transport details aren't ours to maintain.
-3. **MCP tool definitions from the server at runtime, or pinned in the app's code?** Recommended: from the server with a required allowlist, a 10-minute cache and an optional fingerprint per tool that `doctor` compares. Pinning whole definitions in code duplicates the server and goes stale silently in the other direction.
-4. **Which MCP tools need approval by default?** Recommended: all but those the server marks `readOnlyHint: true`, overridable per tool in `allow`.
-5. **Does a non-`GET` `httpTool` need approval by default?** Recommended: yes, unless the tool writes `approval: false`.
-6. **`when: 'fallback'` on a vector-store bot:** a rule in the instructions only, or not offered? Recommended: the rule, documented as a request to the model. Enforcing it would take a second response after an answer was already streamed.
-7. **Web search off by default?** Recommended: yes, a bot turns it on, and `when` defaults to `fallback`.
-8. **Is the source list enough for OpenAI's "prominent, clickable" citations?** Recommended: yes for now, since every web source shows as a link right under the answer; the `[n]` markers stay text. Linking the markers costs React bytes; we do it if OpenAI's terms say the list isn't enough.
-9. **Answer an approval through `POST /messages`, or a new endpoint?** Recommended: `POST /messages` with an `approval` field. It reuses the stream, the limits, the lock and the client's send path, which is why the approval fits in about 200 headless bytes. A separate endpoint would duplicate all four.
-10. **Does a decline run a model call?** Recommended: yes, so the bot replies ("All right, I didn't book it") and the transcript reads naturally. Ending without a model call is cheaper but leaves a call output without an answer and needs a second response shape.
-11. **One approval per turn, or several cards?** Recommended: one. Several cards in one answer make the visitor approve things they didn't read, and the state and UI stay simple.
-12. **How long is an approval handle valid?** Recommended: 10 minutes. An action approved much later may no longer be what the visitor wants (a slot taken, a price changed); the model can ask again.
-13. **A required `approval.summary`, or a generic card?** Recommended: required. A visitor can only consent to what the card says.
-14. **The default limits:** 5 remote calls per turn, 1,000 per bot and 100 per visitor a day; web search 2 per turn, 200 per bot and 10 per visitor a day. Recommended as written; a bot sets its own.
-15. **The order:** `httpTool` and web search side by side, then approval after b1, then MCP. Recommended as in decision 6.
+The first draft left these questions open, each with a recommendation. The maintainer accepted all fifteen as recommended ("Yes, accept all"), and the decisions above are written that way.
+
+1. **MCP through OpenAI's hosted tool, or askdare as the client?** Settled: askdare as the client (decision 1). The hosted tool is less code, but takes the timeout, output cap, untrusted wrapper, limits and approval out of askdare's hands and works only at OpenAI.
+2. **MCP in an add-on with the official SDK, or a small client in core?** Settled: the add-on `@boldare/askdare-mcp` with `@modelcontextprotocol/sdk`. Core stays without a dependency, and the protocol's session and transport details aren't ours to maintain.
+3. **MCP tool definitions from the server at runtime, or pinned in the app's code?** Settled: from the server with a required allowlist, a 10-minute cache and an optional fingerprint per tool that `doctor` compares. Pinning whole definitions in code duplicates the server and goes stale silently in the other direction.
+4. **Which MCP tools need approval by default?** Settled: all but those the server marks `readOnlyHint: true`, overridable per tool in `allow`.
+5. **Does a non-`GET` `httpTool` need approval by default?** Settled: yes, unless the tool writes `approval: false`.
+6. **`when: 'fallback'` on a vector-store bot:** a rule in the instructions only, or not offered? Settled: the rule, documented as a request to the model. Enforcing it would take a second response after an answer was already streamed.
+7. **Web search off by default?** Settled: yes, a bot turns it on, and `when` defaults to `fallback`.
+8. **Is the source list enough for OpenAI's "prominent, clickable" citations?** Settled: yes for now, since every web source shows as a link right under the answer; the `[n]` markers stay text. Linking the markers costs React bytes; we do it if OpenAI's terms say the list isn't enough.
+9. **Answer an approval through `POST /messages`, or a new endpoint?** Settled: `POST /messages` with an `approval` field. It reuses the stream, the limits, the lock and the client's send path, which is why the approval fits in about 200 headless bytes. A separate endpoint would duplicate all four.
+10. **Does a decline run a model call?** Settled: yes, so the bot replies ("All right, I didn't book it") and the transcript reads naturally. Ending without a model call is cheaper but leaves a call output without an answer and needs a second response shape.
+11. **One approval per turn, or several cards?** Settled: one. Several cards in one answer make the visitor approve things they didn't read, and the state and UI stay simple.
+12. **How long is an approval handle valid?** Settled: 10 minutes. An action approved much later may no longer be what the visitor wants (a slot taken, a price changed); the model can ask again.
+13. **A required `approval.summary`, or a generic card?** Settled: required. A visitor can only consent to what the card says.
+14. **The default limits:** 5 remote calls per turn, 1,000 per bot and 100 per visitor a day; web search 2 per turn, 200 per bot and 10 per visitor a day. Settled as written; a bot sets its own.
+15. **The order:** `httpTool` and web search side by side, then approval after b1, then MCP. Settled as in decision 6.
 
 ## Alternatives considered
 
-- **OpenAI's hosted MCP tool, with its `require_approval` mapped onto the visitor's card.** Less code and no dependency, but see open question 1. The approval would also arrive as an `mcp_approval_request` inside a response, a second approval mechanism beside decision 4's.
+- **OpenAI's hosted MCP tool, with its `require_approval` mapped onto the visitor's card.** Less code and no dependency, but see settled question 1. The approval would also arrive as an `mcp_approval_request` inside a response, a second approval mechanism beside decision 4's.
 - **An MCP proxy or gateway in front of every server, run by the app.** That is the app's choice, and `mcpTools` works with one; askdare shouldn't require it.
 - **`httpTool` with a free URL argument and a host allowlist.** The model would build URLs, and every encoding trick (`..`, `%2F`, `@`, IPv6 literals, redirects) would need its own rule. A fixed template with filled values removes the class.
 - **Web search always on, with a rule in the instructions.** Cheaper to build, but every question could cost a search fee and send the question to the web, including on bots with regulated content.
