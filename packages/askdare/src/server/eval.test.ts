@@ -5,7 +5,7 @@ import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
 import { visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import type { ConversationStore } from '../conversations/port';
-import { AskdareError } from '../errors';
+import { AskdareError, TurnAbortedError } from '../errors';
 import { defineForm } from '../forms/define-form';
 import type { GradeRequest, GradeResult, ModelGateway, TurnRequest } from '../gateway';
 import { createLimits } from '../limits/limits';
@@ -342,6 +342,10 @@ describe('POST /eval: access', () => {
   it('refuses a grader without a valid model, naming the setting', async () => {
     for (const [option, named] of [
       [{ grader: {} }, 'eval.grader needs a model'],
+      [
+        { grader: { model: 'm', reasoning: { effort: 'low' } } },
+        'eval.grader.reasoning is not a setting',
+      ],
       [{ grader: { model: ' ' } }, 'eval.grader.model'],
       [
         { grader: { model: { id: 'm', reasoning: { effort: 'huge' } } } },
@@ -667,6 +671,31 @@ describe('POST /eval: a run', () => {
     );
     expect(reports.at(-1)).toMatchObject({ outcome: 'failed', errorCode: 'upstream_error' });
     expect(deleted).toEqual(created);
+  });
+
+  it('reports a grader call the CLI walked away from as stopped, and answers timeout', async () => {
+    const controller = new AbortController();
+    grader = () => {
+      controller.abort();
+      throw new TurnAbortedError('aborted');
+    };
+    const response = await makeHandler([define()], { eval: GRADER })(
+      new Request(`${BASE}/eval`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(await evalToken()) },
+        body: JSON.stringify({
+          protocol: EVAL_PROTOCOL,
+          bot: 'support',
+          language: 'en',
+          case: testCase({ expect: { reference: '€8 per user.' } }),
+        }),
+        signal: controller.signal,
+      }),
+    );
+    expect(response.status).toBe(504);
+    expect(reports.at(-1)).toMatchObject({ outcome: 'stopped', model: 'grader-model' });
+    expect(reports.at(-1)).not.toHaveProperty('errorCode');
+    expect(errors).toEqual([]);
   });
 
   it('counts the grader’s tokens toward the bot’s daily budget', async () => {

@@ -6,8 +6,13 @@ import { fromOpenAIError } from './errors';
 import { modelSettingsParams } from './model-settings';
 import { tokenUsage } from './stream-mapper';
 
-/** How long one grader call may take; a low effort answers in seconds (spike s11). */
+/** How long one grader attempt may take; a low effort answers in seconds (spike s11). */
 export const GRADER_TIMEOUT_MS = 60_000;
+/**
+ * How long the grader call may take, retries included: it runs after the turns, within the eval
+ * request's own time on the route.
+ */
+export const GRADER_DEADLINE_MS = 90_000;
 /** SDK retries of a failed grader call; it has no side effects, so a retry only costs tokens. */
 export const GRADER_MAX_RETRIES = 2;
 /** Every grader call starts with the same prompt, so they share one cache key. */
@@ -81,7 +86,9 @@ function readOutput(response: Response): { refused: boolean; text: string } {
  * 'incomplete'` and `refusal` content).
  */
 export async function grade(client: OpenAI, request: GradeRequest): Promise<GradeResult> {
-  const { criteria, signal } = request;
+  const { criteria } = request;
+  const deadline = AbortSignal.timeout(GRADER_DEADLINE_MS);
+  const signal = AbortSignal.any([request.signal, deadline]);
   const settings = modelSettingsParams(request.modelSettings);
   let response: Response;
   try {
@@ -108,8 +115,9 @@ export async function grade(client: OpenAI, request: GradeRequest): Promise<Grad
       { signal, timeout: GRADER_TIMEOUT_MS, maxRetries: GRADER_MAX_RETRIES },
     );
   } catch (error) {
-    // Redacted for logs, as in a turn: OpenAI's message may quote the input.
-    throw fromOpenAIError(error, false);
+    // Redacted for logs, as in a turn: OpenAI's message may quote the input. The deadline is a
+    // timeout; the caller's own abort is not an error.
+    throw fromOpenAIError(error, deadline.aborted && !request.signal.aborted);
   }
   const usage = tokenUsage(response.usage);
   const model = response.model || undefined;

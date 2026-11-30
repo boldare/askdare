@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { AskdareError } from '../errors';
+import { AskdareError, TurnAbortedError } from '../errors';
 import type { GradeRequest, ModelGateway } from '../gateway';
 import { createOpenAIGateway } from './gateway';
 import { graderSchema } from './grader';
@@ -185,6 +185,20 @@ describe('grade', () => {
     part.text = part.text.replace('"id": "correct"', '"id": "answerLanguage"');
     answer(body);
     expect(await grade()).toMatchObject({ outcome: 'malformed' });
+  });
+
+  it('lets the caller abort without calling it an error', async () => {
+    server.use(
+      http.post(`${OPENAI_TEST_BASE_URL}/responses`, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return HttpResponse.json(fixtures.pass);
+      }),
+    );
+    const controller = new AbortController();
+    const pending = grade({ signal: controller.signal });
+    setTimeout(() => controller.abort(), 20);
+    const error = await pending.catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TurnAbortedError);
   });
 
   it('maps a credit error to a client-safe upstream_error without OpenAI’s message', async () => {

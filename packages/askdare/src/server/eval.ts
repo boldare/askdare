@@ -87,6 +87,13 @@ export function resolveEvalOptions(options: EvalOptions): ResolvedEvalOptions {
     if (typeof grader !== 'object' || grader === null || !('model' in grader)) {
       throw new TypeError('[askdare] eval.grader needs a model, such as { model: "<model ID>" }.');
     }
+    // Settings go inside `model`, as in defineBot: one beside it would be silently ignored.
+    const extra = Object.keys(grader).find((key) => key !== 'model');
+    if (extra !== undefined) {
+      throw new TypeError(
+        `[askdare] eval.grader.${extra} is not a setting: put the model's settings in model, as { model: { id, reasoning: { effort }, verbosity } }.`,
+      );
+    }
     const issue = botModelSchema.safeParse(grader.model).error?.issues[0];
     if (issue) {
       throw new TypeError(
@@ -451,12 +458,12 @@ export function createEvalRoute(
             signal: request.signal,
           });
         } catch (error) {
-          // The CLI went away: nobody reads the result. The estimate stays charged, as a turn's.
-          if (error instanceof TurnAbortedError || request.signal.aborted) {
-            return errorResponse(new AskdareError('timeout'));
-          }
-          failure = toAskdareError(error);
+          failure = toAskdareError(
+            error instanceof TurnAbortedError ? new AskdareError('timeout') : error,
+          );
         }
+        // The CLI went away: nobody reads the result, but the call may have been billed.
+        const stopped = request.signal.aborted;
         const used = outcome?.usage ?? ZERO_USAGE;
         if (outcome) {
           await reservation.settle(used).catch((error: unknown) => report(toAskdareError(error)));
@@ -471,12 +478,13 @@ export function createEvalRoute(
           visitor,
           startedAt: gradeStartedAt,
           durationMs: Date.now() - gradeStartedAt,
-          outcome: failure ? 'failed' : 'completed',
-          ...(failure ? { errorCode: failure.code } : {}),
+          outcome: stopped ? 'stopped' : failure ? 'failed' : 'completed',
+          ...(failure && !stopped ? { errorCode: failure.code } : {}),
           usage: used,
           steps: 1,
           tools: [],
         });
+        if (stopped) return errorResponse(new AskdareError('timeout'));
         if (failure) {
           // A credit or quota error ends the run as a turn's does: the CLI stops cleanly.
           if (failure.status >= 500) report(failure);
