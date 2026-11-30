@@ -26,6 +26,7 @@ import {
   decodeCursor,
   encodeCursor,
   parseDay,
+  versionOf,
 } from './bounds';
 import {
   ADMIN_PART,
@@ -72,19 +73,20 @@ const USAGE_COLUMNS = [
 
 /**
  * Sums the records of the conversations in `$1` into their summaries, and deletes the summaries
- * of those with no records left. Run under the conversations' locks, after the change.
+ * of those with no records left. Run under the conversations' locks, after the change. A
+ * conversation's prompt version is its first turn's, else its first record's (ADR-0039).
  */
 const SUMMARIZE = `
 with records as (
-  select conversation_id, at, 0 as kind, bot, visitor, source, 1 as turns,
+  select conversation_id, at, 0 as kind, bot, visitor, source, version, 1 as turns,
     ${USAGE_COLUMNS.join(', ')}, 0 as up, 0 as down, 0 as transcripts
   from ${TURNS_TABLE} where conversation_id = any($1::text[])
   union all
-  select conversation_id, at, 1, bot, visitor, source, 0, 0, 0, 0, 0, 0,
+  select conversation_id, at, 1, bot, visitor, source, version, 0, 0, 0, 0, 0, 0,
     (rating = 'up')::int, (rating = 'down')::int, 0
   from ${RATINGS_TABLE} where conversation_id = any($1::text[])
   union all
-  select conversation_id, at, 2, bot, visitor, source, 0, 0, 0, 0, 0, 0, 0, 0, 1
+  select conversation_id, at, 2, bot, visitor, source, version, 0, 0, 0, 0, 0, 0, 0, 0, 1
   from ${TRANSCRIPTS_TABLE} where conversation_id = any($1::text[])
 ),
 sums as (
@@ -92,6 +94,10 @@ sums as (
     (array_agg(bot order by at, kind))[1] as bot,
     (array_agg(visitor order by at, kind))[1] as visitor,
     (array_agg(source order by at, kind))[1] as source,
+    coalesce(
+      (array_agg(version order by at) filter (where kind = 0))[1],
+      (array_agg(version order by at, kind))[1]
+    ) as version,
     min(at) as first_at, max(at) as last_at, sum(turns) as turns,
     ${USAGE_COLUMNS.map((column) => `sum(${column}) as ${column}`).join(', ')},
     sum(up) as up, sum(down) as down, sum(transcripts) as transcripts
@@ -102,13 +108,14 @@ emptied as (
   where s.conversation_id = any($1::text[])
     and not exists (select 1 from sums where sums.conversation_id = s.conversation_id)
 )
-insert into ${SUMMARIES_TABLE} (conversation_id, bot, visitor, source, first_at, last_at, turns,
-  ${USAGE_COLUMNS.join(', ')}, up, down, transcripts)
-select conversation_id, bot, visitor, source, first_at, last_at, turns,
-  ${USAGE_COLUMNS.join(', ')}, up, down, transcripts
+insert into ${SUMMARIES_TABLE} (conversation_id, bot, visitor, source, version, first_at, last_at,
+  turns, ${USAGE_COLUMNS.join(', ')}, up, down, transcripts)
+select conversation_id, bot, visitor, source, version, first_at, last_at,
+  turns, ${USAGE_COLUMNS.join(', ')}, up, down, transcripts
 from sums
 on conflict (conversation_id) do update set
   bot = excluded.bot, visitor = excluded.visitor, source = excluded.source,
+  version = excluded.version,
   first_at = excluded.first_at, last_at = excluded.last_at, turns = excluded.turns,
   ${USAGE_COLUMNS.map((column) => `${column} = excluded.${column}`).join(', ')},
   up = excluded.up, down = excluded.down, transcripts = excluded.transcripts`;
@@ -122,10 +129,14 @@ const HANDOFF_COLUMNS: Readonly<Record<AdminHandoffState, string>> = {
   limited: 'handoffs_limited',
 };
 
-/** Increments one counter of a bot's day; `column` is one of this file's constants. */
+/**
+ * Increments one counter of a bot's and prompt version's day, with `$1` to `$4` the day, bot,
+ * version and source; `column` is one of this file's constants.
+ */
 const bumpBotDay = (column: string): string => `
-insert into ${BOT_DAYS_TABLE} (day, bot, source, ${column}) values ($1::date, $2, $3, 1)
-on conflict (day, bot, source) do update set ${column} = ${BOT_DAYS_TABLE}.${column} + 1`;
+insert into ${BOT_DAYS_TABLE} (day, bot, version, source, ${column})
+values ($1::date, $2, $3, $4, 1)
+on conflict (day, bot, version, source) do update set ${column} = ${BOT_DAYS_TABLE}.${column} + 1`;
 
 /** U+FFFD, the replacement character. */
 const REPLACEMENT = String.fromCodePoint(0xfffd);
@@ -165,6 +176,7 @@ interface KeyRow {
   readonly conversation_id: string;
   readonly at: number;
   readonly bot: string;
+  readonly version: string;
   readonly visitor: string;
   readonly source: 'chat' | 'console';
 }
@@ -183,6 +195,7 @@ interface RatingRow extends KeyRow {
 }
 const ratingOf = (row: RatingRow): AdminStoredRating => ({
   ...keyOf(row),
+  version: row.version,
   itemId: row.item_id,
   rating: row.rating,
   ...(row.comment === null ? {} : { comment: row.comment }),
@@ -199,6 +212,7 @@ interface TranscriptRow extends KeyRow {
 }
 const transcriptOf = (row: TranscriptRow): AdminTranscriptRecord => ({
   ...keyOf(row),
+  version: row.version,
   ...(row.item_id === '' ? {} : { itemId: row.item_id }),
   input: row.input,
   attachments: Number(row.attachments),
@@ -212,6 +226,7 @@ const transcriptOf = (row: TranscriptRow): AdminTranscriptRecord => ({
 interface SummaryRow extends UsageRow {
   readonly conversation_id: string;
   readonly bot: string;
+  readonly version: string;
   readonly visitor: string;
   readonly first_at: number;
   readonly last_at: number;
@@ -319,6 +334,7 @@ export function postgresAdminStore(
       options?.signal?.throwIfAborted();
       const at = checkAt(record.at);
       const day = dayOf(at);
+      const version = versionOf(record);
       const { usage } = record;
       const detail = {
         durationMs: record.durationMs,
@@ -342,8 +358,8 @@ export function postgresAdminStore(
       await underLock(record.conversationId, async (client) => {
         const inserted = await client.query(
           `insert into ${TURNS_TABLE} (conversation_id, at, bot, visitor, source, model,
-             ${USAGE_COLUMNS.join(', ')}, detail)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+             ${USAGE_COLUMNS.join(', ')}, detail, version)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
            on conflict (conversation_id, at) do nothing`,
           [
             record.conversationId,
@@ -354,15 +370,16 @@ export function postgresAdminStore(
             record.model,
             ...tokens,
             storableJson(detail),
+            version,
           ],
         );
         // The same turn again: already written and counted.
         if (inserted.rowCount === 0) return false;
         await client.query(
           `insert into ${TURN_DAYS_TABLE} (day, bot, model, source, turns, failed, unanswered,
-             ${USAGE_COLUMNS.join(', ')})
-           values ($1::date, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11)
-           on conflict (day, bot, model, source) do update set
+             ${USAGE_COLUMNS.join(', ')}, version)
+           values ($1::date, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12)
+           on conflict (day, bot, version, model, source) do update set
              turns = ${TURN_DAYS_TABLE}.turns + 1,
              failed = ${TURN_DAYS_TABLE}.failed + excluded.failed,
              unanswered = ${TURN_DAYS_TABLE}.unanswered + excluded.unanswered,
@@ -375,10 +392,16 @@ export function postgresAdminStore(
             record.outcome === 'failed' ? 1 : 0,
             record.unanswered ? 1 : 0,
             ...tokens,
+            version,
           ],
         );
         if (record.newConversation) {
-          await client.query(bumpBotDay('conversations'), [day, record.bot, record.source]);
+          await client.query(bumpBotDay('conversations'), [
+            day,
+            record.bot,
+            version,
+            record.source,
+          ]);
         }
         return true;
       });
@@ -394,13 +417,14 @@ export function postgresAdminStore(
         const [stored] = await queryRows<{
           day: string;
           bot: string;
+          version: string;
           source: string;
           rating: 'up' | 'down';
         }>(
           client,
           `delete from ${RATINGS_TABLE} where conversation_id = $1 and item_id = $2
            returning to_char(to_timestamp(at / 1000.0) at time zone 'UTC', 'YYYY-MM-DD') as day,
-             bot, source, rating`,
+             bot, version, source, rating`,
           [record.conversationId, record.itemId],
         );
         if (stored) {
@@ -408,15 +432,15 @@ export function postgresAdminStore(
           const column = stored.rating === 'up' ? 'up' : 'down';
           await client.query(
             `update ${BOT_DAYS_TABLE} set ${column} = greatest(${column} - 1, 0)
-             where day = $1::date and bot = $2 and source = $3`,
-            [stored.day, stored.bot, stored.source],
+             where day = $1::date and bot = $2 and version = $3 and source = $4`,
+            [stored.day, stored.bot, stored.version, stored.source],
           );
         }
         if (record.rating !== null) {
           await client.query(
             `insert into ${RATINGS_TABLE} (conversation_id, item_id, at, bot, visitor, source,
-               rating, comment)
-             values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+               rating, comment, version)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
             [
               record.conversationId,
               record.itemId,
@@ -426,11 +450,13 @@ export function postgresAdminStore(
               record.source,
               record.rating,
               record.comment === undefined ? null : storable(record.comment),
+              versionOf(record),
             ],
           );
           await client.query(bumpBotDay(record.rating === 'up' ? 'up' : 'down'), [
             dayOf(at),
             record.bot,
+            versionOf(record),
             record.source,
           ]);
         }
@@ -444,10 +470,11 @@ export function postgresAdminStore(
       await underLock(record.conversationId, async (client) => {
         await client.query(
           `insert into ${TRANSCRIPTS_TABLE} (conversation_id, at, item_id, bot, visitor, source,
-             input, attachments, answer, citations, "check", reason)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12)
+             input, attachments, answer, citations, "check", reason, version)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)
            on conflict (conversation_id, at, item_id) do update set
              bot = excluded.bot, visitor = excluded.visitor, source = excluded.source,
+             version = excluded.version,
              input = excluded.input, attachments = excluded.attachments,
              answer = excluded.answer, citations = excluded.citations,
              "check" = excluded."check", reason = excluded.reason`,
@@ -464,6 +491,7 @@ export function postgresAdminStore(
             storableJson(record.citations.map(({ index, title, url }) => ({ index, title, url }))),
             record.check ?? null,
             record.reason,
+            versionOf(record),
           ],
         );
         return true;
@@ -479,19 +507,21 @@ export function postgresAdminStore(
         column = HANDOFF_COLUMNS[event.state];
       }
       if (column === undefined) throw new Error('[askdare-postgres] Unknown count event.');
-      await db().query(bumpBotDay(column), [dayOf(at), event.bot, event.source]);
+      await db().query(bumpBotDay(column), [dayOf(at), event.bot, versionOf(event), event.source]);
     },
 
     async days(range, signal) {
       signal?.throwIfAborted();
-      const { from, to, bot, source } = checkRange(range);
+      const { from, to, bot, version, source } = checkRange(range);
       const where = `day between $1::date and $2::date
-        and ($3::text is null or bot = $3) and ($4::text is null or source = $4)`;
-      const values = [from, to, bot, source];
+        and ($3::text is null or bot = $3) and ($4::text is null or source = $4)
+        and ($5::text is null or version = $5)`;
+      const values = [from, to, bot, source, version];
       const turnRows = await queryRows<
         UsageRow & {
           day: string;
           bot: string;
+          version: string;
           model: string;
           turns: number;
           failed: number;
@@ -499,10 +529,10 @@ export function postgresAdminStore(
         }
       >(
         db(),
-        `select to_char(day, 'YYYY-MM-DD') as day, bot, model,
+        `select to_char(day, 'YYYY-MM-DD') as day, bot, version, model,
            ${['turns', 'failed', 'unanswered', ...USAGE_COLUMNS].map(total).join(', ')}
          from ${TURN_DAYS_TABLE} where ${where}
-         group by day, bot, model order by day, bot, model`,
+         group by day, bot, version, model order by day, bot, version, model`,
         values,
       );
       signal?.throwIfAborted();
@@ -513,11 +543,13 @@ export function postgresAdminStore(
         'leads',
         ...Object.values(HANDOFF_COLUMNS),
       ] as const;
-      const botRows = await queryRows<{ day: string; bot: string } & Record<string, number>>(
+      const botRows = await queryRows<
+        { day: string; bot: string; version: string } & Record<string, number>
+      >(
         db(),
-        `select to_char(day, 'YYYY-MM-DD') as day, bot, ${counters.map(total).join(', ')}
+        `select to_char(day, 'YYYY-MM-DD') as day, bot, version, ${counters.map(total).join(', ')}
          from ${BOT_DAYS_TABLE} where ${where}
-         group by day, bot order by day, bot`,
+         group by day, bot, version order by day, bot, version`,
         values,
       );
       const handoffs = (row: Record<string, number>): AdminBotDayRow['handoffs'] => ({
@@ -532,6 +564,7 @@ export function postgresAdminStore(
           (row): AdminDayRow => ({
             day: row.day,
             bot: row.bot,
+            version: row.version,
             model: row.model,
             turns: Number(row.turns),
             failed: Number(row.failed),
@@ -543,6 +576,7 @@ export function postgresAdminStore(
           (row): AdminBotDayRow => ({
             day: row.day,
             bot: row.bot,
+            version: row.version,
             conversations: Number(row['conversations']),
             up: Number(row['up']),
             down: Number(row['down']),
@@ -555,7 +589,7 @@ export function postgresAdminStore(
 
     async conversations(query, signal) {
       signal?.throwIfAborted();
-      const { start, end, bot, source } = checkRange(query);
+      const { start, end, bot, version, source } = checkRange(query);
       const limit = checkLimit(query.limit);
       const byTokens = query.order === 'tokens';
       if (!byTokens && query.order !== 'latest') {
@@ -570,25 +604,27 @@ export function postgresAdminStore(
           : [null, ...decodeCursor(query.cursor, 'cl', ['number', 'string'] as const)];
       }
       const keyset = byTokens
-        ? `($6::bigint is null or tokens < $6 or (tokens = $6 and
-             (last_at < $7 or (last_at = $7 and conversation_id > $8))))`
-        : `$6::bigint is null and ($7::bigint is null or last_at < $7 or (last_at = $7 and conversation_id > $8))`;
+        ? `($7::bigint is null or tokens < $7 or (tokens = $7 and
+             (last_at < $8 or (last_at = $8 and conversation_id > $9))))`
+        : `$7::bigint is null and ($8::bigint is null or last_at < $8 or (last_at = $8 and conversation_id > $9))`;
       const rows = await queryRows<SummaryRow>(
         db(),
-        `select conversation_id, bot, visitor, ${['first_at', 'last_at', 'turns', 'tokens', ...USAGE_COLUMNS, 'up', 'down'].map(ms).join(', ')},
+        `select conversation_id, bot, version, visitor, ${['first_at', 'last_at', 'turns', 'tokens', ...USAGE_COLUMNS, 'up', 'down'].map(ms).join(', ')},
            transcripts > 0 as transcript
          from ${SUMMARIES_TABLE}
          where first_at >= $1 and first_at < $2
            and ($3::text is null or bot = $3) and ($4::text is null or source = $4)
-           and (not $5 or down > 0) and ${keyset}
+           and ($5::text is null or version = $5)
+           and (not $6 or down > 0) and ${keyset}
          order by ${byTokens ? 'tokens desc, ' : ''}last_at desc, conversation_id
-         limit $9`,
-        [start, end, bot, source, query.rated === 'down', ...after, limit + 1],
+         limit $10`,
+        [start, end, bot, source, version, query.rated === 'down', ...after, limit + 1],
       );
       const items = rows.slice(0, limit).map(
         (row): AdminConversationSummary => ({
           conversationId: row.conversation_id,
           bot: row.bot,
+          version: row.version,
           visitor: row.visitor,
           firstAt: Number(row.first_at),
           lastAt: Number(row.last_at),
@@ -609,7 +645,7 @@ export function postgresAdminStore(
 
     async ratings(query, signal) {
       signal?.throwIfAborted();
-      const { start, end, bot, source } = checkRange(query);
+      const { start, end, bot, version, source } = checkRange(query);
       const limit = checkLimit(query.limit);
       const rating = query.rating ?? null;
       if (rating !== null && rating !== 'up' && rating !== 'down') {
@@ -621,16 +657,17 @@ export function postgresAdminStore(
           : decodeCursor(query.cursor, 'r', ['number', 'string', 'string'] as const);
       const rows = await queryRows<RatingRow>(
         db(),
-        `select conversation_id, item_id, ${ms('at')}, bot, visitor, source, rating, comment
+        `select conversation_id, item_id, ${ms('at')}, bot, version, visitor, source, rating,
+           comment
          from ${RATINGS_TABLE}
          where at >= $1 and at < $2
            and ($3::text is null or bot = $3) and ($4::text is null or source = $4)
-           and ($5::text is null or rating = $5)
-           and ($6::bigint is null or at < $6
-             or (at = $6 and (conversation_id, item_id) > ($7::text, $8::text)))
+           and ($5::text is null or rating = $5) and ($6::text is null or version = $6)
+           and ($7::bigint is null or at < $7
+             or (at = $7 and (conversation_id, item_id) > ($8::text, $9::text)))
          order by at desc, conversation_id, item_id
-         limit $9`,
-        [start, end, bot, source, rating, ...after, limit + 1],
+         limit $10`,
+        [start, end, bot, source, rating, version, ...after, limit + 1],
       );
       const items = rows.slice(0, limit).map(ratingOf);
       const last = rows[limit - 1];
@@ -645,8 +682,8 @@ export function postgresAdminStore(
       signal?.throwIfAborted();
       const rows = await queryRows<TranscriptRow>(
         db(),
-        `select conversation_id, ${ms('at')}, item_id, bot, visitor, source, input, attachments,
-           answer, citations, "check", reason
+        `select conversation_id, ${ms('at')}, item_id, bot, version, visitor, source, input,
+           attachments, answer, citations, "check", reason
          from ${TRANSCRIPTS_TABLE} where conversation_id = $1
          order by at, item_id`,
         [conversationId],

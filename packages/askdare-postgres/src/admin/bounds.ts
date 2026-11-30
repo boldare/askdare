@@ -30,6 +30,8 @@ export interface CheckedRange {
   readonly end: number;
   /** `null` for every bot. */
   readonly bot: string | null;
+  /** `null` for every prompt version; only with a bot. */
+  readonly version: string | null;
   /** `null` for both sources. */
   readonly source: 'chat' | 'console' | null;
 }
@@ -41,6 +43,10 @@ export function checkRange(range: AdminRange): CheckedRange {
   const days = (last - start) / DAY_MS + 1;
   if (days < 1) throw invalid('A range must end on or after its start.');
   if (days > MAX_RANGE_DAYS) throw invalid(`A range covers at most ${MAX_RANGE_DAYS} days.`);
+  // Version names are per bot (ADR-0039).
+  if (range.version !== undefined && range.bot === undefined) {
+    throw invalid('A version filter needs a bot.');
+  }
   const wanted = range.source ?? 'chat';
   if (wanted !== 'chat' && wanted !== 'console' && wanted !== 'all') {
     throw invalid('A source must be chat, console or all.');
@@ -51,9 +57,17 @@ export function checkRange(range: AdminRange): CheckedRange {
     start,
     end: last + DAY_MS,
     bot: range.bot ?? null,
+    version: range.version ?? null,
     source: wanted === 'all' ? null : wanted,
   };
 }
+
+/**
+ * A record's prompt version (ADR-0039). Core always sets it; one without, as a store written
+ * against 0.7 would pass, is `default`, as the rows written before 0.8 are.
+ */
+export const versionOf = (record: { readonly version?: string | undefined }): string =>
+  record.version ?? 'default';
 
 /** Checks a page limit, or throws. */
 export function checkLimit(limit: number): number {

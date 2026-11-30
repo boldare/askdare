@@ -6,7 +6,16 @@ import { postgresConversations } from '../conversations/store';
 import { KNOWLEDGE_SCHEMA } from '../knowledge/schema';
 import { migrate, migrateParts } from '../schema/migrate';
 import { createTestSchema, TEST_DATABASE_URL, type TestSchema } from '../testing/database';
-import { ADMIN_PART, SUMMARIES_TABLE } from './schema';
+import {
+  ADMIN_PART,
+  BOT_DAYS_TABLE,
+  RATINGS_TABLE,
+  SUMMARIES_TABLE,
+  SUMMARIES_VERSION_INDEX,
+  TRANSCRIPTS_TABLE,
+  TURN_DAYS_TABLE,
+  TURNS_TABLE,
+} from './schema';
 import { postgresAdminStore } from './store';
 
 const DAY_MS = 86_400_000;
@@ -227,6 +236,17 @@ describe.skipIf(!TEST_DATABASE_URL)('postgresAdminStore against Postgres', () =>
       const plan = result.rows.map((row) => row['QUERY PLAN']).join('\n');
       expect(plan).toContain(`${SUMMARIES_TABLE}_first_at`);
     });
+
+    it("lists one bot's prompt version from the version index", async () => {
+      const result = await schema.pool.query<{ 'QUERY PLAN': string }>(
+        `explain select conversation_id from ${SUMMARIES_TABLE}
+         where first_at >= $1 and first_at < $2 and bot = $3 and version = $4
+         order by last_at desc limit 11`,
+        [NOW - 30 * DAY_MS, NOW + DAY_MS, 'bot-1', 'v2'],
+      );
+      const plan = result.rows.map((row) => row['QUERY PLAN']).join('\n');
+      expect(plan).toContain(SUMMARIES_VERSION_INDEX);
+    });
   });
 });
 
@@ -248,7 +268,10 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.6 database', () => {
     const conversationId = await conversations.create({ botId: 'support', owner: 'visitor:1' });
 
     const report = await migrate({ pool: schema.pool });
-    expect(report.applied).toEqual([{ part: 'admin', version: 1, name: 'create the admin store' }]);
+    expect(report.applied).toEqual([
+      { part: 'admin', version: 1, name: 'create the admin store' },
+      { part: 'admin', version: 2, name: 'add prompt versions' },
+    ]);
     expect((await conversations.info(conversationId))?.botId).toBe('support');
     const rows = await schema.pool.query(`select 1 from ${CONVERSATIONS_TABLE}`);
     expect(rows.rowCount).toBe(1);
@@ -261,4 +284,105 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.6 database', () => {
   });
 
   const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+});
+
+describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.7 database', () => {
+  let schema: TestSchema;
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const AT = NOW - DAY_MS;
+
+  beforeAll(async () => {
+    schema = await createTestSchema();
+    // The admin part as 0.7 shipped it, with a conversation's records written by 0.7's store.
+    const released = { ...ADMIN_PART, migrations: ADMIN_PART.migrations.slice(0, 1) };
+    await migrateParts(schema.pool, [CONVERSATIONS_PART, released]);
+    const usage = '100, 0, 0, 10, 0';
+    await schema.pool.query(`
+      insert into ${TURNS_TABLE} (conversation_id, at, bot, visitor, source, model, input_tokens,
+        cached_input_tokens, cache_write_tokens, output_tokens, reasoning_tokens, detail)
+      values ('old', ${AT}, 'support', 'v', 'chat', 'model-a', ${usage}, '{}');
+      insert into ${RATINGS_TABLE} (conversation_id, item_id, at, bot, visitor, source, rating)
+      values ('old', 'msg_1', ${AT + 1}, 'support', 'v', 'chat', 'down');
+      insert into ${TRANSCRIPTS_TABLE} (conversation_id, at, item_id, bot, visitor, source, input,
+        attachments, citations, reason)
+      values ('old', ${AT}, 'msg_1', 'support', 'v', 'chat', 'hi', 0, '[]', 'completed');
+      insert into ${SUMMARIES_TABLE} (conversation_id, bot, visitor, source, first_at, last_at,
+        turns, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens,
+        reasoning_tokens, up, down, transcripts)
+      values ('old', 'support', 'v', 'chat', ${AT}, ${AT + 1}, 1, ${usage}, 0, 1, 1);
+      insert into ${TURN_DAYS_TABLE} (day, bot, model, source, turns, input_tokens, output_tokens)
+      values ('${day(AT)}', 'support', 'model-a', 'chat', 1, 100, 10);
+      insert into ${BOT_DAYS_TABLE} (day, bot, source, conversations, down)
+      values ('${day(AT)}', 'support', 'chat', 1, 1)`);
+  });
+
+  afterAll(async () => {
+    await schema.drop();
+  });
+
+  it('upgrades without losing rows, and reads them as the default version', async () => {
+    const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
+    expect(report.applied).toEqual([{ part: 'admin', version: 2, name: 'add prompt versions' }]);
+    for (const table of [
+      TURNS_TABLE,
+      RATINGS_TABLE,
+      TRANSCRIPTS_TABLE,
+      SUMMARIES_TABLE,
+      TURN_DAYS_TABLE,
+      BOT_DAYS_TABLE,
+    ]) {
+      const rows = await schema.pool.query<{ version: string }>(`select version from ${table}`);
+      expect(rows.rows).toEqual([{ version: 'default' }]);
+    }
+
+    const admin = postgresAdminStore({ pool: schema.pool });
+    const range = { from: day(AT), to: day(AT), bot: 'support', version: 'default' };
+    const { turns, bots } = await admin.days(range);
+    expect(turns.map((row) => [row.version, row.model, row.turns])).toEqual([
+      ['default', 'model-a', 1],
+    ]);
+    expect(bots.map((row) => [row.version, row.conversations, row.down])).toEqual([
+      ['default', 1, 1],
+    ]);
+    const listed = await admin.conversations({ ...range, order: 'latest', limit: 10 });
+    expect(listed.items.map((item) => [item.conversationId, item.version, item.down])).toEqual([
+      ['old', 'default', 1],
+    ]);
+    expect(
+      (await admin.ratings({ ...range, limit: 10 })).items.map((item) => item.version),
+    ).toEqual(['default']);
+    expect((await admin.transcript('old')).map((record) => record.version)).toEqual(['default']);
+    expect((await admin.diagnose())[0]).toEqual({
+      status: 'ok',
+      title: 'Postgres admin store: schema version 2.',
+    });
+
+    // Later records of the same day add to the old rows when they are the default version, and
+    // to rows of their own otherwise; replacing the old rating moves it off the old row.
+    await admin.recordTurn(turn({ conversationId: 'old', at: AT + 2 }));
+    await admin.recordTurn(
+      turn({ conversationId: 'new', at: AT + 3, version: 'v1', newConversation: true }),
+    );
+    await admin.recordRating({
+      bot: 'support',
+      version: 'default',
+      conversationId: 'old',
+      visitor: 'v',
+      at: AT + 4,
+      source: 'chat',
+      itemId: 'msg_1',
+      rating: 'up',
+    });
+    const after = await admin.days({ from: day(AT), to: day(AT), bot: 'support' });
+    expect(after.turns.map((row) => [row.version, row.turns])).toEqual([
+      ['default', 2],
+      ['v1', 1],
+    ]);
+    expect(after.bots.map((row) => [row.version, row.conversations, row.up, row.down])).toEqual([
+      ['default', 1, 1, 0],
+      ['v1', 1, 0, 0],
+    ]);
+    const v1 = await admin.conversations({ ...range, version: 'v1', order: 'latest', limit: 10 });
+    expect(v1.items.map((item) => item.conversationId)).toEqual(['new']);
+  });
 });
