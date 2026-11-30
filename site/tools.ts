@@ -51,3 +51,27 @@ export const exchangeRate = defineTool({
       ? { base: result.base, quote: result.quote, rate: result.rate, date: result.date }
       : undefined,
 });
+
+/**
+ * Example of a tool that acts for the visitor (ADR-0038): it runs only after the visitor approves
+ * the card in the chat, with the arguments the server stored. A demo: nothing is booked.
+ */
+export const bookCall = defineTool({
+  name: 'book_call',
+  description:
+    'Books a 30-minute call with Brightloop’s team at the day and time the visitor named, to the email they gave.',
+  input: z.object({
+    day: z.string().describe('The day, as the visitor said it, for example Tuesday or 12 May'),
+    time: z.string().describe('The time, for example 10:00'),
+    email: z.email().describe('Where the invitation goes'),
+  }),
+  approval: {
+    summary: ({ day, time, email }) => `Book a 30-minute call on ${day} at ${time} for ${email}`,
+  },
+  execute: ({ day, time }) => ({
+    booked: true,
+    day,
+    time,
+    note: 'This is a demo: nobody will call.',
+  }),
+});

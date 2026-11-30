@@ -52,9 +52,9 @@ export default defineConfig({
     },
     {
       // A phone (touch, a narrow viewport, the full-screen panel): the embedding, accessibility, the
-      // chat inside a page, forms and handoff. Part of `pnpm e2e`.
+      // chat inside a page, forms, handoff and approving a call. Part of `pnpm e2e`.
       name: 'mobile',
-      testMatch: /(embed|a11y|inline|replies|forms|handoff)\.spec\.ts/,
+      testMatch: /(embed|a11y|inline|replies|forms|handoff|approval)\.spec\.ts/,
       use: {
         ...devices['Pixel 7'],
         // The fake microphone of the chromium project, for dictation.
@@ -64,12 +64,12 @@ export default defineConfig({
         },
       },
     },
-    // The embedding, the page API, accessibility, the chat inside a page, forms and handoff in the
-    // other engines (`pnpm e2e:browsers`).
+    // The embedding, the page API, accessibility, the chat inside a page, forms, handoff and
+    // approving a call in the other engines (`pnpm e2e:browsers`).
     {
       name: 'firefox',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff)\.spec\.ts/,
+        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff|approval)\.spec\.ts/,
       use: {
         ...devices['Desktop Firefox'],
         // A fake microphone without a prompt, like Chromium's flags above.
@@ -84,7 +84,7 @@ export default defineConfig({
     {
       name: 'webkit',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff)\.spec\.ts/,
+        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff|approval)\.spec\.ts/,
       use: { ...devices['Desktop Safari'] },
     },
     {
