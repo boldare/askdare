@@ -57,6 +57,41 @@ export interface ToolApproval<Input = unknown> {
   readonly summary: (input: Input) => string;
 }
 
+/** One finding of a tool's own `doctor` checks (`Tool.diagnose`). Never secrets or remote text. */
+export interface ToolCheck {
+  readonly status: 'ok' | 'warn' | 'fail';
+  readonly title: string;
+  /** What to do about a warning or failure. */
+  readonly fix?: string | undefined;
+}
+
+/** What a tool's `load` gets before a turn. */
+export interface ToolLoadContext {
+  readonly botId: string;
+  /** Aborted when the turn's deadline passes. */
+  readonly signal: AbortSignal;
+  /**
+   * Reports a problem to the handler's `onError`, as an `internal_error` with this error's
+   * message, which must hold no URL, header, argument or remote text.
+   */
+  readonly report: (error: Error) => void;
+}
+
+/**
+ * A tool's definition as read at runtime for one turn (`Tool.load`): what the model sees and the
+ * arguments are checked against.
+ */
+export interface LoadedTool {
+  /** Tells the model when and how to use the tool. */
+  readonly description: string;
+  /** The arguments' JSON Schema, sent to the model as it is: a `type: 'object'` schema. */
+  readonly parameters: Readonly<Record<string, unknown>>;
+  /** Whether `parameters` fits OpenAI's strict mode; `false` sends it best effort. */
+  readonly strict: boolean;
+  /** Checks the arguments against `parameters` before `execute` runs. */
+  readonly input: z.ZodObject;
+}
+
 export interface ToolDefinition<
   Input extends z.ZodObject,
   Output = unknown,
@@ -103,6 +138,18 @@ export interface ToolDefinition<
    * over a limit is dropped whole. An answer shows at most 4, in call order.
    */
   readonly ui?: (output: Jsonified<Output>) => Ui | null | undefined;
+  /**
+   * For add-ons whose tools are defined elsewhere, such as an MCP server's (ADR-0038, decision 1):
+   * runs before each turn and returns the definition the model sees in it, which replaces
+   * `description` and `input` for that turn. `undefined`, a rejection or a timeout (6 s) leave
+   * the tool out of the turn.
+   */
+  readonly load?: ((context: ToolLoadContext) => Promise<LoadedTool | undefined>) | undefined;
+  /**
+   * The tool's own `askdare doctor` checks. Tools that share one function (an add-on's tools of
+   * one server) are checked once.
+   */
+  readonly diagnose?: ((signal: AbortSignal) => Promise<readonly ToolCheck[]>) | undefined;
 }
 
 /**
@@ -121,6 +168,10 @@ export interface Tool<Name extends string = string, Ui = unknown> {
   readonly approval?: ToolApproval | undefined;
   readonly replies?: ((output: unknown) => readonly string[] | undefined) | undefined;
   readonly ui?: ((output: unknown) => Ui | null | undefined) | undefined;
+  /** Present when the tool's definition is read before each turn; see `ToolDefinition.load`. */
+  readonly load?: ((context: ToolLoadContext) => Promise<LoadedTool | undefined>) | undefined;
+  /** The tool's own `askdare doctor` checks; see `ToolDefinition.diagnose`. */
+  readonly diagnose?: ((signal: AbortSignal) => Promise<readonly ToolCheck[]>) | undefined;
 }
 
 /** Finds fields OpenAI strict mode would reject, so they fail at startup instead of mid-chat. */
@@ -179,6 +230,12 @@ export function defineTool<
   if (definition.ui !== undefined && typeof definition.ui !== 'function') {
     problems.push('ui must be a function of the result');
   }
+  if (definition.load !== undefined && typeof definition.load !== 'function') {
+    problems.push('load must be a function');
+  }
+  if (definition.diagnose !== undefined && typeof definition.diagnose !== 'function') {
+    problems.push('diagnose must be a function');
+  }
   if (problems.length > 0) {
     throw new TypeError(`[askdare] Invalid tool "${definition.name}": ${problems.join('; ')}`);
   }
@@ -194,6 +251,8 @@ export function defineTool<
       ? { replies: definition.replies as (output: unknown) => readonly string[] | undefined }
       : {}),
     ...(definition.ui ? { ui: definition.ui as (output: unknown) => Ui | null | undefined } : {}),
+    ...(definition.load ? { load: definition.load } : {}),
+    ...(definition.diagnose ? { diagnose: definition.diagnose } : {}),
   });
 }
 

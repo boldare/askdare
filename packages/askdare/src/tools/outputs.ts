@@ -1,4 +1,5 @@
 import type { Bot } from '../bot/define-bot';
+import type { Tool } from './define-tool';
 
 /** What the model gets when a call fails after its arguments were valid. */
 export const FAILURES = {
@@ -56,12 +57,17 @@ export function isFailedOutput(output: string): boolean {
 /** The key that wraps a tool's result as untrusted data (`toolResults: 'untrusted'`). */
 export const UNTRUSTED = 'untrusted_tool_result';
 
+/** Whether a tool's results are third-party data whatever `toolResults` says: an MCP server's. */
+export const alwaysUntrusted = (tool: Tool | undefined): boolean => tool?.kind === 'mcp';
+
 /**
  * A successful tool result as the model gets it. JSON-encoded inside the wrapper, so nothing in it
- * can close the wrapper early.
+ * can close the wrapper early. An MCP tool's result is always wrapped (ADR-0038, decision 1).
  */
-export function wrapToolOutput(bot: Bot, output: string): string {
-  return bot.guardrails.toolResults === 'untrusted' ? `{"${UNTRUSTED}":${output}}` : output;
+export function wrapToolOutput(bot: Bot, output: string, tool?: Tool): string {
+  return bot.guardrails.toolResults === 'untrusted' || alwaysUntrusted(tool)
+    ? `{"${UNTRUSTED}":${output}}`
+    : output;
 }
 
 /** A stored result without its wrapper, as the tool returned it, for reading options and cards. */

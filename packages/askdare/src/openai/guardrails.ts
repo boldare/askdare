@@ -2,7 +2,7 @@ import type OpenAI from 'openai';
 import type { Bot } from '../bot/define-bot';
 import type { ModerationRequest, ModerationResult } from '../gateway';
 import { RETRIEVAL_RULE } from '../knowledge/tool';
-import { UNTRUSTED } from '../tools/outputs';
+import { alwaysUntrusted, UNTRUSTED } from '../tools/outputs';
 
 /**
  * Classifies texts with the moderation endpoint, `POST /v1/moderations`
@@ -54,7 +54,10 @@ export const WEB_FALLBACK_RULE =
  */
 export function guardedInstructions(bot: Bot, instructions: string): string {
   const rules = [
-    ...(bot.guardrails.toolResults === 'untrusted' && bot.tools.length > 0 ? [UNTRUSTED_RULE] : []),
+    ...((bot.guardrails.toolResults === 'untrusted' && bot.tools.length > 0) ||
+    bot.tools.some(alwaysUntrusted)
+      ? [UNTRUSTED_RULE]
+      : []),
     ...(bot.knowledge?.index ? [RETRIEVAL_RULE] : []),
     ...(bot.webSearch ? [WEB_SEARCH_RULE] : []),
     ...(bot.webSearch?.when === 'fallback' ? [WEB_FALLBACK_RULE] : []),

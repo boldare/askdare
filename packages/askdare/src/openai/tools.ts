@@ -31,6 +31,7 @@ import {
 } from '../tools/define-tool';
 import { HANDOFF, HANDOFF_DESCRIPTION, handoffParameters } from '../tools/handoff';
 import { HTTP_CALL, type HttpCallResult, isHttpTool } from '../tools/http-tool';
+import { loadedParameters } from '../tools/load';
 import { APPROVAL_OUTPUTS, FAILURES, httpFailure, wrapToolOutput } from '../tools/outputs';
 import { modelForms, SHOW_FORM, showFormDescription, showFormParameters } from '../tools/show-form';
 import {
@@ -55,9 +56,23 @@ export function responseTools(bot: Bot): ResponseTool[] {
   let tools = definitions.get(bot);
   if (!tools) {
     tools = bot.tools.map((tool): ResponseTool => {
+      const description = tool.approval
+        ? `${tool.description} ${APPROVAL_SENTENCE}`
+        : tool.description;
+      // A tool loaded for the turn (an MCP server's) sends the schema it was listed with.
+      const loaded = loadedParameters(tool);
+      if (loaded) {
+        return {
+          type: 'function',
+          name: tool.name,
+          description,
+          parameters: { ...loaded.parameters },
+          strict: loaded.strict,
+        };
+      }
       const converted = zodResponsesFunction({
         name: tool.name,
-        description: tool.approval ? `${tool.description} ${APPROVAL_SENTENCE}` : tool.description,
+        description,
         parameters: tool.input,
       });
       return {
@@ -449,7 +464,7 @@ export async function executeCalls(
         type: 'function_call_output',
         call_id: call.callId,
         // Failures are askdare's own text; only what the tool returned can be untrusted.
-        output: outcome === 'ok' && !searched ? wrapToolOutput(request.bot, output) : output,
+        output: outcome === 'ok' && !searched ? wrapToolOutput(request.bot, output, tool) : output,
       } as const;
     }),
   );
