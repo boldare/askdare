@@ -4,20 +4,26 @@ import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { isBasePath } from '../base-path';
 import type { EvalCase } from '../eval/format';
-import { EVAL_PROTOCOL, type EvalRequest, evalResultSchema } from '../protocol/eval';
+import {
+  EVAL_PROTOCOL,
+  type EvalRequest,
+  type EvalVersionsRequest,
+  evalResultSchema,
+  evalVersionsResultSchema,
+} from '../protocol/eval';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { isLocal } from './doctor';
 import {
   type Baseline,
   BaselineError,
-  baselineKey,
   indexBaseline,
+  itemKey,
   readBaseline,
   updateBaseline,
   writeBaseline,
 } from './eval-baseline';
 import { DEFAULT_MAX_TOKENS, estimateTokens } from './eval-budget';
-import { EvalCasesError, type LoadedCase, loadCases, selectCases } from './eval-cases';
+import { EvalCasesError, loadCases, selectCases } from './eval-cases';
 import {
   type CaseOutcome,
   type CaseVerdict,
@@ -28,6 +34,12 @@ import {
   summarize,
 } from './eval-compare';
 import { jsonReport, junitReport, prettyCase, prettySummary, type RunInfo } from './eval-report';
+import {
+  EvalVersionsError,
+  parseVersions,
+  type VersionedCase,
+  withVersions,
+} from './eval-versions';
 import { readEnv } from './project';
 import { UsageError } from './usage';
 
@@ -50,6 +62,10 @@ Which cases:
   --case <id>           Only this case; pricing/* for every ID that starts so
                         (repeatable)
   --tag <tag>           Only cases with this tag (repeatable)
+  --version <name>      Run the cases against this prompt version of the bot
+                        (repeatable, or all for every version); versions are
+                        reported side by side, each against its own baseline
+                        (default: the bot's own version)
 
 Running:
   --concurrency <n>     Cases at once, 1 to 8 (default: 4)
@@ -98,6 +114,8 @@ interface EvalOptions {
   readonly bots: readonly string[];
   readonly cases: readonly string[];
   readonly tags: readonly string[];
+  /** `--version`: names, `['all']`, or none for each bot's own. */
+  readonly versions: readonly string[];
   readonly runs: number;
   readonly retries: number;
   readonly concurrency: number;
@@ -139,6 +157,7 @@ function parseOptions(args: readonly string[], root: string): EvalOptions | 'hel
       bot: { type: 'string', multiple: true, default: [] },
       case: { type: 'string', multiple: true, default: [] },
       tag: { type: 'string', multiple: true, default: [] },
+      version: { type: 'string', multiple: true, default: [] },
       runs: { type: 'string', default: '3' },
       retries: { type: 'string', default: '2' },
       concurrency: { type: 'string', default: '4' },
@@ -190,6 +209,7 @@ function parseOptions(args: readonly string[], root: string): EvalOptions | 'hel
     bots: values.bot,
     cases: values.case,
     tags: values.tag,
+    versions: parseVersions(values.version),
     runs: values['update-baseline'] ? runs : 1,
     retries: values['update-baseline'] ? 0 : integer(values.retries, '--retries', 0, 5),
     concurrency: integer(values.concurrency, '--concurrency', 1, 8),
@@ -230,6 +250,8 @@ interface ClientOptions {
   readonly sleep: (ms: number, signal: AbortSignal | undefined) => Promise<void>;
   readonly signal: AbortSignal | undefined;
   readonly answers: boolean;
+  /** `--version` was given: messages name the version of a case. */
+  readonly versions: boolean;
 }
 
 /** The case as sent: without `notes`, which are for people and never reach the grader. */
@@ -252,15 +274,64 @@ function wait(ms: number, signal: AbortSignal | undefined): Promise<void> {
 }
 
 /** One run of one case, with the app's own retries for `rate_limited` and OpenAI's failures. */
-async function runOnce(options: ClientOptions, item: LoadedCase): Promise<Attempt> {
-  const url = `${options.base}/eval`;
+async function runOnce(options: ClientOptions, item: VersionedCase): Promise<Attempt> {
   const body: EvalRequest = {
     protocol: EVAL_PROTOCOL,
     bot: item.bot,
     language: item.language,
     case: sentCase(item.case),
+    // Always named: the app listed it, and the result and the baseline are keyed by it.
+    version: item.version,
     ...(options.answers ? { answer: true } : {}),
   };
+  const answer = await postEval(
+    options,
+    body,
+    `the case "${item.case.id}" (${item.file}${options.versions ? `, version ${item.version}` : ''})`,
+  );
+  if (answer.kind !== 'ok') return answer;
+  const result = evalResultSchema.safeParse(answer.json);
+  if (!result.success || result.data.id !== item.case.id || result.data.version !== item.version) {
+    return { kind: 'stop', message: unlike(options.base) };
+  }
+  return { kind: 'result', run: result.data };
+}
+
+const unlike = (base: string): string =>
+  `${base}/eval did not answer like askdare's eval endpoint. Run the CLI of the app's @boldare/askdare version.`;
+
+/**
+ * The prompt versions of the cases' bots, each bot's own first (ADR-0039): asked once, before any
+ * case runs, so an unknown bot or version stops the run before it spends anything.
+ */
+async function listVersions(
+  options: ClientOptions,
+  bots: readonly string[],
+): Promise<
+  | { readonly kind: 'ok'; readonly versions: ReadonlyMap<string, readonly string[]> }
+  | Exclude<Attempt, { kind: 'result' }>
+> {
+  const body: EvalVersionsRequest = { protocol: EVAL_PROTOCOL, kind: 'versions', bots };
+  const answer = await postEval(options, body, 'the request for the bots’ versions');
+  if (answer.kind !== 'ok') return answer;
+  const listed = evalVersionsResultSchema.safeParse(answer.json);
+  if (!listed.success) return { kind: 'stop', message: unlike(options.base) };
+  return {
+    kind: 'ok',
+    versions: new Map(listed.data.bots.map((entry) => [entry.bot, entry.versions])),
+  };
+}
+
+/**
+ * One request to the eval endpoint, with the app's own retries for `rate_limited` and OpenAI's
+ * failures; `subject` names what was sent in a refusal's message.
+ */
+async function postEval(
+  options: ClientOptions,
+  body: EvalRequest | EvalVersionsRequest,
+  subject: string,
+): Promise<{ readonly kind: 'ok'; readonly json: unknown } | Exclude<Attempt, { kind: 'result' }>> {
+  const url = `${options.base}/eval`;
   let rateLimited = 0;
   let upstream = 0;
   for (;;) {
@@ -299,16 +370,7 @@ async function runOnce(options: ClientOptions, item: LoadedCase): Promise<Attemp
       };
     }
     const json: unknown = await response.json().catch(() => undefined);
-    if (response.ok) {
-      const result = evalResultSchema.safeParse(json);
-      if (!result.success || result.data.id !== item.case.id) {
-        return {
-          kind: 'stop',
-          message: `${url} did not answer like askdare's eval endpoint. Run the CLI of the app's @boldare/askdare version.`,
-        };
-      }
-      return { kind: 'result', run: result.data };
-    }
+    if (response.ok) return { kind: 'ok', json };
     const error = errorBodySchema.safeParse(json);
     const code = error.success ? error.data.error.code : undefined;
     const retryAfter = error.success ? error.data.error.retryAfterMs : undefined;
@@ -326,7 +388,7 @@ async function runOnce(options: ClientOptions, item: LoadedCase): Promise<Attemp
       );
       continue;
     }
-    return failure(response.status, code, serverMessage, item, options.base);
+    return failure(response.status, code, serverMessage, subject, options.base);
   }
 }
 
@@ -335,10 +397,10 @@ function failure(
   status: number,
   code: string | undefined,
   serverMessage: string | undefined,
-  item: LoadedCase,
+  subject: string,
   base: string,
-): Attempt {
-  const stop = (message: string): Attempt => ({ kind: 'stop', message });
+): Exclude<Attempt, { kind: 'result' }> {
+  const stop = (message: string) => ({ kind: 'stop', message }) as const;
   switch (code) {
     case undefined:
       return status === 404
@@ -354,9 +416,7 @@ function failure(
         "The app rejected the eval token: its CHAT_SECRET differs from yours. Pass --env-file with that app's CHAT_SECRET.",
       );
     case 'invalid_input':
-      return stop(
-        `The app refused the case "${item.case.id}" (${item.file}): ${serverMessage ?? 'invalid input'}`,
-      );
+      return stop(`The app refused ${subject}: ${serverMessage ?? 'invalid input'}`);
     case 'budget_exceeded':
       return stop(
         "The bot's daily token budget, or the app's global one, is used up. Eval turns count toward it: run against a preview or staging deployment.",
@@ -398,13 +458,13 @@ interface PoolOptions {
   readonly runs: number;
   readonly retries: number;
   readonly maxTokens: number;
-  readonly run: (item: LoadedCase) => Promise<Attempt>;
+  readonly run: (item: VersionedCase) => Promise<Attempt>;
   /** A case has all its runs. */
-  readonly done: (item: LoadedCase, progress: Progress) => void;
+  readonly done: (item: VersionedCase, progress: Progress) => void;
 }
 
 interface PoolResult {
-  readonly progress: ReadonlyMap<LoadedCase, Progress>;
+  readonly progress: ReadonlyMap<VersionedCase, Progress>;
   readonly spent: number;
   readonly stopped: string | undefined;
 }
@@ -414,16 +474,16 @@ interface PoolResult {
  * to `retries` times until one passes. Starts nothing once the budget is spent or a stop came.
  */
 export async function runPool(
-  cases: readonly LoadedCase[],
+  cases: readonly VersionedCase[],
   options: PoolOptions,
 ): Promise<PoolResult> {
-  const progress = new Map<LoadedCase, Progress>(
+  const progress = new Map<VersionedCase, Progress>(
     cases.map((item) => [
       item,
       { runs: [], error: undefined, pending: options.runs, reported: false },
     ]),
   );
-  const queue: { item: LoadedCase; retry: number }[] = [];
+  const queue: { item: VersionedCase; retry: number }[] = [];
   for (let run = 0; run < options.runs; run++) {
     for (const item of cases) queue.push({ item, retry: 0 });
   }
@@ -431,13 +491,13 @@ export async function runPool(
   let spent = 0;
   let stopped: string | undefined;
 
-  const report = (item: LoadedCase, state: Progress) => {
+  const report = (item: VersionedCase, state: Progress) => {
     if (state.reported || (state.runs.length === 0 && state.error === undefined)) return;
     state.reported = true;
     options.done(item, state);
   };
 
-  const start = (job: { item: LoadedCase; retry: number }) => {
+  const start = (job: { item: VersionedCase; retry: number }) => {
     const state = progress.get(job.item);
     if (!state) return;
     const task = (async () => {
@@ -529,7 +589,7 @@ export async function evalCommand(
     return 0;
   }
 
-  let all: LoadedCase[];
+  let all: Awaited<ReturnType<typeof loadCases>>;
   let baseline: Baseline | undefined;
   const baselinePath = shown(root, options.baseline);
   try {
@@ -569,9 +629,37 @@ export async function evalCommand(
     return 2;
   }
 
+  const showVersions = options.versions.length > 0;
+  const client: ClientOptions = {
+    base: options.base,
+    tokens,
+    fetch: dependencies.fetch ?? fetch,
+    sleep: dependencies.sleep ?? wait,
+    signal: dependencies.signal,
+    answers: options.answers,
+    versions: showVersions,
+  };
+  // Every bot of the folder, so the baseline can drop the versions a bot no longer has.
+  const listed = await listVersions(client, [...new Set(all.map((item) => item.bot))]);
+  if (listed.kind !== 'ok') {
+    printError(`askdare eval: ${listed.message}`);
+    return 2;
+  }
+  let items: VersionedCase[];
+  try {
+    items = withVersions(cases, listed.versions, options.versions);
+  } catch (error) {
+    if (error instanceof EvalVersionsError) {
+      printError(`askdare eval: ${error.message}`);
+      return 2;
+    }
+    throw error;
+  }
+  const ran = [...new Set(items.map((item) => item.version))];
+
   const index = indexBaseline(baseline);
-  const estimate = estimateTokens(cases, index, options);
-  const header = `askdare eval: ${cases.length} case${cases.length === 1 ? '' : 's'} against ${options.base}${options.updateBaseline ? `, ${options.runs} run${options.runs === 1 ? '' : 's'} each for the baseline` : ''}; estimated ${estimate.toLocaleString('en-US')} of ${options.maxTokens.toLocaleString('en-US')} tokens.`;
+  const estimate = estimateTokens(items, index, options);
+  const header = `askdare eval: ${cases.length} case${cases.length === 1 ? '' : 's'}${showVersions ? `, version${ran.length === 1 ? '' : 's'} ${ran.join(', ')},` : ''} against ${options.base}${options.updateBaseline ? `, ${options.runs} run${options.runs === 1 ? '' : 's'} each for the baseline` : ''}; estimated ${estimate.toLocaleString('en-US')} of ${options.maxTokens.toLocaleString('en-US')} tokens.`;
   const pretty = options.reporters.some((reporter) => reporter.kind === 'pretty');
   if (pretty) print(`${header}\n`);
   if (estimate > options.maxTokens) {
@@ -584,33 +672,25 @@ export async function evalCommand(
   const startedAt = new Date();
   const started = performance.now();
   const hasBaseline = baseline !== undefined;
-  const judge = (item: LoadedCase, outcome: CaseOutcome): CaseVerdict =>
-    judgeCase(outcome, index.get(baselineKey(item.bot, item.case.id)), hasBaseline);
-  const pool = await runPool(cases, {
+  // Only the entry of the version that ran: another version's is never compared (ADR-0039).
+  const judge = (item: VersionedCase, outcome: CaseOutcome): CaseVerdict =>
+    judgeCase(outcome, index.get(itemKey(item)), hasBaseline);
+  const pool = await runPool(items, {
     concurrency: options.concurrency,
     runs: options.runs,
     retries: options.retries,
     maxTokens: options.maxTokens,
-    run: (item) =>
-      runOnce(
-        {
-          base: options.base,
-          tokens,
-          fetch: dependencies.fetch ?? fetch,
-          sleep: dependencies.sleep ?? wait,
-          signal: dependencies.signal,
-          answers: options.answers,
-        },
-        item,
-      ),
+    run: (item) => runOnce(client, item),
     done: (item, progress) => {
       if (!pretty) return;
       const outcome = { case: item, runs: progress.runs, error: progress.error };
-      for (const line of prettyCase(judge(item, outcome), options.answers)) print(line);
+      for (const line of prettyCase(judge(item, outcome), options.answers, showVersions)) {
+        print(line);
+      }
     },
   });
 
-  const outcomes: CaseOutcome[] = cases.map((item) => {
+  const outcomes: CaseOutcome[] = items.map((item) => {
     const progress = pool.progress.get(item);
     return { case: item, runs: progress?.runs ?? [], error: progress?.error };
   });
@@ -628,7 +708,7 @@ export async function evalCommand(
     incomplete: stopped !== undefined,
   });
   if (options.updateBaseline && code !== 2) {
-    await writeBaseline(options.baseline, updateBaseline(baseline, outcomes, all));
+    await writeBaseline(options.baseline, updateBaseline(baseline, outcomes, all, listed.versions));
   }
   const info: RunInfo = {
     askdare: dependencies.version ?? 'unknown',
@@ -639,6 +719,7 @@ export async function evalCommand(
     stopped,
     exitCode: code,
     answers: options.answers,
+    versions: showVersions,
   };
   for (const reporter of options.reporters) {
     if (reporter.kind === 'pretty') {
@@ -650,7 +731,7 @@ export async function evalCommand(
         `${JSON.stringify(jsonReport(verdicts, summary, info), null, 2)}\n`,
       );
     } else {
-      await writeReport(root, reporter.file, junitReport(verdicts, summary));
+      await writeReport(root, reporter.file, junitReport(verdicts, summary, showVersions));
     }
   }
   if (!pretty && stopped) printError(`askdare eval: ${stopped}`);

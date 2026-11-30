@@ -8,7 +8,7 @@ import { memoryConversations } from '../conversations/memory';
 import type { ModelGateway } from '../gateway';
 import { createLimits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
-import type { EvalRequest } from '../protocol/eval';
+import type { EvalRequest, EvalVersionsRequest } from '../protocol/eval';
 import { createTokenService } from '../security/tokens';
 import type { EmbedAssets } from '../server/embed-page';
 import { createRequestHandler } from '../server/handler';
@@ -20,8 +20,12 @@ const SECRET = 'ZXZhbC1jbGktdGVzdHMtc2VjcmV0LTEyMzQ1Njc4OTAxMjM0';
 let root: string;
 let out: string[];
 let err: string[];
-/** Every request the fake app got, as sent. */
+/** Every run the fake app got, as sent. */
 let requests: EvalRequest[];
+/** Each bot's prompt versions in the fake app, its own first. */
+let versions: Record<string, readonly string[]>;
+/** The versions requests the fake app got. */
+let listings: EvalVersionsRequest[];
 
 /** What the fake app answers for a case: a result, or an error with its status. */
 type Answer =
@@ -38,12 +42,24 @@ function app(answers: Record<string, readonly Answer[]>): typeof fetch {
     const headers = new Headers(init?.headers);
     const token = (headers.get('authorization') ?? '').slice('Bearer '.length);
     await service.verifyEval(token);
-    const body = JSON.parse(String(init?.body)) as EvalRequest;
+    const parsed = JSON.parse(String(init?.body)) as EvalRequest | EvalVersionsRequest;
+    if ('kind' in parsed) {
+      listings.push(parsed);
+      return Response.json({
+        protocol: 1,
+        bots: parsed.bots.flatMap((bot) =>
+          versions[bot] ? [{ bot, versions: versions[bot] }] : [],
+        ),
+      });
+    }
+    const body = parsed;
     requests.push(body);
     const id = body.case.id;
-    const index = seen.get(id) ?? 0;
-    seen.set(id, index + 1);
-    const list = answers[id] ?? [{ passed: true }];
+    // Each version's runs are answered in turn, as another case's are.
+    const key = `${body.version}:${id}`;
+    const index = seen.get(key) ?? 0;
+    seen.set(key, index + 1);
+    const list = answers[`${body.version}:${id}`] ?? answers[id] ?? [{ passed: true }];
     const answer = list[Math.min(index, list.length - 1)] ?? { passed: true };
     if ('status' in answer) {
       return Response.json(
@@ -53,6 +69,7 @@ function app(answers: Record<string, readonly Answer[]>): typeof fetch {
     }
     return Response.json(
       run(id, answer.passed, {
+        version: body.version ?? 'default',
         tokens: answer.tokens ?? 1_000,
         ...(body.answer ? { answer: 'The answer.' } : {}),
         ...(answer.notSay
@@ -107,6 +124,8 @@ beforeEach(async () => {
   out = [];
   err = [];
   requests = [];
+  listings = [];
+  versions = { support: ['default'] };
 });
 
 afterEach(async () => {
@@ -161,6 +180,7 @@ describe('askdare eval without a baseline', () => {
       bot: 'support',
       language: 'en',
       case: { id: 'a', turns: ['Hello?'], expect: {} },
+      version: 'default',
     });
     expect(output()).not.toContain('The answer.');
     requests = [];
@@ -217,6 +237,127 @@ describe('askdare eval with a baseline', () => {
     await writeFile(join(root, 'evals', 'baseline.json'), '{"version": 7}');
     expect(await evaluate(app({}))).toBe(2);
     expect(err.join('\n')).toContain('evals/baseline.json is not an askdare baseline');
+  });
+});
+
+describe('askdare eval --version (ADR-0039)', () => {
+  beforeEach(() => {
+    versions = { support: ['v1', 'shorter'] };
+  });
+
+  it('runs each version side by side, each against its own baseline', async () => {
+    await cases([simple('a'), simple('b')]);
+    expect(await evaluate(app({}), '--update-baseline', '--runs', '1', '--version', 'all')).toBe(0);
+    expect(listings).toEqual([{ protocol: 1, kind: 'versions', bots: ['support'] }]);
+    expect(requests.map((request) => `${request.version}:${request.case.id}`).sort()).toEqual([
+      'shorter:a',
+      'shorter:b',
+      'v1:a',
+      'v1:b',
+    ]);
+    const baseline = JSON.parse(await readFile(join(root, 'evals', 'baseline.json'), 'utf8'));
+    expect(
+      baseline.cases.map((item: { id: string; version: string }) => `${item.version}:${item.id}`),
+    ).toEqual(['shorter:a', 'v1:a', 'shorter:b', 'v1:b']);
+
+    out = [];
+    const code = await evaluate(
+      app({ 'shorter:b': [{ passed: false }] }),
+      '--version',
+      'v1',
+      '--version',
+      'shorter',
+      '--reporter',
+      'pretty',
+      '--reporter',
+      'json=reports/eval.json',
+      '--reporter',
+      'junit=reports/junit.xml',
+    );
+    expect(code).toBe(1);
+    expect(output()).toContain('askdare eval: 2 cases, versions v1, shorter, against');
+    expect(output()).toContain('✔ support@v1 b  1/1');
+    expect(output()).toContain('✘ support@shorter b  0/3  regression');
+    expect(output()).toContain('Regressions (1): b (shorter)');
+    expect(output()).toContain('    support@v1: Pass rate 100% of 2 cases');
+    expect(output()).toContain('    support@shorter: Pass rate 50% of 2 cases');
+    expect(output()).toContain('Side by side:');
+    expect(output()).toContain('    support b: v1 ✔ 1/1 · shorter ✘ 0/3  regression');
+    const report = JSON.parse(await readFile(join(root, 'reports', 'eval.json'), 'utf8'));
+    expect(
+      report.results.map((result: { id: string; version: string; change: string | null }) => [
+        result.version,
+        result.id,
+        result.change,
+      ]),
+    ).toEqual([
+      ['v1', 'a', null],
+      ['shorter', 'a', null],
+      ['v1', 'b', null],
+      ['shorter', 'b', 'regression'],
+    ]);
+    expect(report.summary.versions).toEqual([
+      expect.objectContaining({ bot: 'support', version: 'v1', cases: 2, passRate: 1 }),
+      expect.objectContaining({ bot: 'support', version: 'shorter', cases: 2, passRate: 0.5 }),
+    ]);
+    const junit = await readFile(join(root, 'reports', 'junit.xml'), 'utf8');
+    expect(junit).toContain('<testsuite name="support@v1" tests="2" failures="0"');
+    expect(junit).toContain('<testsuite name="support@shorter" tests="2" failures="1"');
+    expect(junit).toContain('<testcase classname="support@shorter" name="b"');
+  });
+
+  it('never compares a run of one version with a baseline of another', async () => {
+    await cases([simple('a'), simple('b')]);
+    // Without --version: the bot's own version, named nowhere in the output.
+    expect(await evaluate(app({}), '--update-baseline', '--runs', '1')).toBe(0);
+    expect(requests.every((request) => request.version === 'v1')).toBe(true);
+    expect(output()).toContain('✔ support a  1/1');
+    expect(output()).not.toContain('@');
+    out = [];
+    expect(await evaluate(app({ 'shorter:b': [{ passed: false }] }), '--version', 'shorter')).toBe(
+      0,
+    );
+    expect(output()).toContain('✘ support@shorter b  0/3  new');
+    expect(output()).toContain('New (2): a (shorter), b (shorter)');
+    expect(output()).not.toContain('Regressions');
+    // The baseline keeps v1's entries when a run of shorter rewrites it.
+    expect(
+      await evaluate(app({}), '--update-baseline', '--runs', '1', '--version', 'shorter'),
+    ).toBe(0);
+    const baseline = JSON.parse(await readFile(join(root, 'evals', 'baseline.json'), 'utf8'));
+    expect(baseline.cases).toHaveLength(4);
+  });
+
+  it('stops before any case on a version or a bot the app does not have (exit 2)', async () => {
+    await cases([simple('a')]);
+    expect(await evaluate(app({}), '--version', 'longer')).toBe(2);
+    expect(err.join('\n')).toContain(
+      'The bot "support" has no version "longer". It has: v1, shorter.',
+    );
+    versions = {};
+    expect(await evaluate(app({}))).toBe(2);
+    expect(err.join('\n')).toContain('The app has no bot "support"');
+    expect(requests).toEqual([]);
+  });
+
+  it('stops before any further case when the app refuses a version (exit 2)', async () => {
+    await cases([simple('a'), simple('b'), simple('c')]);
+    const message = 'Unknown version "shorter". This bot has: v1.';
+    const refused = app({ 'shorter:a': [{ status: 400, code: 'invalid_input', message }] });
+    expect(await evaluate(refused, '--version', 'shorter', '--concurrency', '1')).toBe(2);
+    expect(requests).toHaveLength(1);
+    expect(output()).toContain(
+      `The app refused the case "a" (evals/support.eval.json, version shorter): ${message}`,
+    );
+  });
+
+  it('refuses all next to names, and a name that is not a version name (exit 2)', async () => {
+    await cases([simple('a')]);
+    expect(await evaluate(app({}), '--version', 'all', '--version', 'v1')).toBe(2);
+    expect(err.join('\n')).toContain('--version all runs every version');
+    expect(await evaluate(app({}), '--version', 'V1')).toBe(2);
+    expect(err.join('\n')).toContain('--version takes a version name');
+    expect(listings).toEqual([]);
   });
 });
 
@@ -353,7 +494,7 @@ describe('askdare eval exits 2 when it cannot run or finish', () => {
       throw new TypeError('fetch failed');
     }) as typeof fetch;
     expect(await evaluate(down)).toBe(2);
-    expect(output()).toContain('Could not reach http://localhost:3000/api/chat/eval');
+    expect(err.join('\n')).toContain('Could not reach http://localhost:3000/api/chat/eval');
   });
 
   it('when a case times out on the server, after running the others', async () => {
@@ -471,6 +612,6 @@ describe('askdare eval against the eval route', () => {
   it('says how to turn the endpoint on when the app has no eval option', async () => {
     await cases([simple('echo')]);
     expect(await evaluate(route(false))).toBe(2);
-    expect(output()).toContain('createChatHandler({ eval: {} })');
+    expect(err.join('\n')).toContain('createChatHandler({ eval: {} })');
   });
 });

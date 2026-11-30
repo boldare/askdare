@@ -1,5 +1,6 @@
-import { type BaselineCase, baselineKey } from './eval-baseline';
+import { type BaselineCase, itemKey } from './eval-baseline';
 import type { LoadedCase } from './eval-cases';
+import type { VersionedCase } from './eval-versions';
 
 /*
  * The run's budget in tokens (ADR-0035, decision 5): estimated before the run starts, from the
@@ -27,17 +28,18 @@ export function tokensPerRun(item: LoadedCase, baseline: BaselineCase | undefine
 }
 
 /**
- * The run's tokens: each case's tokens per run times the runs, plus the re-runs of cases that
- * failed in some baseline run.
+ * The run's tokens: each case's tokens per run times the runs, for every version it runs, plus the
+ * re-runs of cases that failed in some baseline run.
  */
 export function estimateTokens(
-  cases: readonly LoadedCase[],
+  cases: readonly VersionedCase[],
   baseline: ReadonlyMap<string, BaselineCase>,
   options: EstimateOptions,
 ): number {
   let total = 0;
   for (const item of cases) {
-    const entry = baseline.get(baselineKey(item.bot, item.case.id));
+    // The version's own entry: another version's tokens say nothing about this one's answers.
+    const entry = baseline.get(itemKey(item));
     const perRun = tokensPerRun(item, entry);
     const failedBefore = entry !== undefined && entry.passes < entry.runs;
     total += perRun * (options.runs + (failedBefore ? options.retries : 0));

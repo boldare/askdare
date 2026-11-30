@@ -6,6 +6,7 @@ import {
   modelId,
   modelSettings,
 } from '../bot/model-settings';
+import { hasVersion, instructionsFor, versionNames } from '../bot/versions';
 import { AskdareError, TurnAbortedError, toAskdareError } from '../errors';
 import { gradeTurn, type ObservedCitation } from '../eval/checks';
 import { type EvalFile, evalFileSchema, issuePath } from '../eval/format';
@@ -27,7 +28,10 @@ import {
   type EvalCheckVerdict,
   type EvalRequest,
   type EvalResult,
+  type EvalVersionsRequest,
+  type EvalVersionsResult,
   evalRequestSchema,
+  evalVersionsRequestSchema,
 } from '../protocol/eval';
 import type { ErrorCode, MessageEndReason, ProtocolEvent } from '../protocol/events';
 import { addUsage, ZERO_USAGE } from '../usage';
@@ -185,7 +189,7 @@ async function reportUsage(config: HandlerConfig, usageReport: ChatUsageReport):
 }
 
 /** Reads the request: a protocol it doesn't know answers `not_found`, so the CLI says to update. */
-async function readEvalRequest(request: Request): Promise<EvalRequest> {
+async function readEvalRequest(request: Request): Promise<EvalRequest | EvalVersionsRequest> {
   const contentType = request.headers.get('content-type') ?? '';
   if (!contentType.toLowerCase().startsWith('application/json')) {
     throw invalid('Expected an application/json body.');
@@ -204,7 +208,10 @@ async function readEvalRequest(request: Request): Promise<EvalRequest> {
   ) {
     throw new AskdareError('not_found');
   }
-  const parsed = evalRequestSchema.safeParse(json);
+  const parsed =
+    (json as { kind?: unknown }).kind === 'versions'
+      ? evalVersionsRequestSchema.safeParse(json)
+      : evalRequestSchema.safeParse(json);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     // Field names and the rule only: the values are the team's own case text, never echoed.
@@ -243,6 +250,13 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
     reserve: EvalReserve = (target, keys) => config.limits.beginEvalTurn(target, keys),
   ): Promise<Response> => {
     const testCase = body.case;
+    // The holder of the eval token picks the version, never a visitor (ADR-0039, "How this fits
+    // askdare eval"); an unknown name stops the CLI before any further case.
+    const version = body.version ?? bot.version;
+    if (!hasVersion(bot, version)) {
+      throw invalid(`Unknown version "${version}". This bot has: ${versionNames(bot).join(', ')}.`);
+    }
+    const instructions = instructionsFor(bot, version);
     const locale = canonicalLocale(testCase.language ?? body.language);
     if (locale === undefined) throw invalid('language must be a BCP 47 tag.');
     if (testCase.draft) {
@@ -294,7 +308,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         ran += 1;
         const reservation = await reserve(bot, {
           conversationId,
-          inputChars: text.length + bot.instructions(context).length,
+          inputChars: text.length + instructions(context).length,
         });
         const observe: TurnObserver = {
           searched: (source) => {
@@ -320,8 +334,8 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
           text,
           attachments: [],
           context,
-          // The bot's own version, with no assignment (ADR-0039); 0.8-v4 adds `--version`.
-          version: bot.version,
+          // The requested version, else the bot's own, with no assignment (ADR-0039).
+          version,
           visitorId,
           conversationId: continued,
           signal: request.signal,
@@ -506,9 +520,9 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         // The grader's own report: no conversation, the run's visitor, the grader's model.
         await reportUsage(config, {
           bot: bot.id,
-          // The version of the run it graded, as the turns report it; 0.8-v4's `--version` passes
-          // the requested one to both. The grader's own prompt has its version in the result.
-          version: bot.version,
+          // The version of the run it graded, as the turns report it. The grader's own prompt has
+          // its version in the result.
+          version,
           source: 'eval',
           model,
           conversation: undefined,
@@ -538,6 +552,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
       protocol: EVAL_PROTOCOL,
       id: testCase.id,
       bot: bot.id,
+      version,
       grader: EVAL_GRADER_VERSION,
       passed: deterministic.passed,
       checks: [...deterministic.checks, ...gradedResults],
@@ -585,6 +600,16 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
     await tokens.verifyEval(bearerToken(request));
     return inSlot(async (options) => {
       const body = await readEvalRequest(request);
+      if ('kind' in body) {
+        const listed: EvalVersionsResult = {
+          protocol: EVAL_PROTOCOL,
+          bots: [...new Set(body.bots)].flatMap((id) => {
+            const bot = findBot(id);
+            return bot ? [{ bot: bot.id, versions: versionNames(bot) }] : [];
+          }),
+        };
+        return jsonResponse(listed);
+      }
       const botId = body.case.bot ?? body.bot;
       const bot = findBot(botId);
       if (!bot) throw invalid('This app has no bot with that ID.');

@@ -10,7 +10,12 @@ import { defineForm } from '../forms/define-form';
 import type { GradeRequest, GradeResult, ModelGateway, TurnRequest } from '../gateway';
 import { createLimits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
-import { EVAL_PROTOCOL, type EvalResult, evalResultSchema } from '../protocol/eval';
+import {
+  EVAL_PROTOCOL,
+  type EvalResult,
+  evalResultSchema,
+  evalVersionsResultSchema,
+} from '../protocol/eval';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { adminWriter } from './admin-records';
 import type { EmbedAssets } from './embed-page';
@@ -875,5 +880,74 @@ describe('POST /eval: a run', () => {
     }
     await result(await runCase(makeHandler([define()], { onError: undefined })));
     expect(logged).toEqual([]);
+  });
+});
+
+describe('POST /eval: prompt versions (ADR-0039)', () => {
+  const versioned = () =>
+    define({
+      version: 'v1',
+      versions: { shorter: { instructions: 'Help briefly.' } },
+      experiment: { name: 'short-answers', split: { v1: 0, shorter: 100 } },
+    });
+
+  it('runs the bot’s own version without one, skipping the experiment', async () => {
+    const run = await result(await runCase(makeHandler([versioned()])));
+    expect(run.version).toBe('v1');
+    expect(turns[0]?.promptVersion).toBe('v1');
+    expect(reports[0]).toMatchObject({ source: 'eval', version: 'v1' });
+  });
+
+  it('runs the requested version, and reports it for the turns and the grader', async () => {
+    const run = await result(
+      await runCase(
+        makeHandler([versioned()], { eval: GRADER }),
+        testCase({ expect: { reference: '€8 per user.' } }),
+        { version: 'shorter' },
+      ),
+    );
+    expect(run.version).toBe('shorter');
+    expect(turns.map((turn) => turn.promptVersion)).toEqual(['shorter']);
+    expect(reports.map((report) => report.version)).toEqual(['shorter', 'shorter']);
+  });
+
+  it('refuses an unknown version before any turn, listing the bot’s', async () => {
+    const response = await runCase(makeHandler([versioned()]), testCase(), { version: 'longer' });
+    expect(response.status).toBe(400);
+    const { error } = (await response.json()) as { error: { code: string; message: string } };
+    expect(error.code).toBe('invalid_input');
+    expect(error.message).toBe('Unknown version "longer". This bot has: v1, shorter.');
+    const malformed = await runCase(makeHandler([versioned()]), testCase(), { version: 'V 1' });
+    expect(malformed.status).toBe(400);
+    expect(turns).toEqual([]);
+    expect(reports).toEqual([]);
+  });
+
+  it('lists the named bots’ versions, the bot’s own first, leaving out unknown bots', async () => {
+    const handler = makeHandler([versioned(), define({ id: 'sales' })]);
+    const response = await handler(
+      post(
+        '/eval',
+        {
+          protocol: EVAL_PROTOCOL,
+          kind: 'versions',
+          bots: ['support', 'sales', 'nobody', 'sales'],
+        },
+        await evalToken(),
+      ),
+    );
+    expect(response.status).toBe(200);
+    expect(evalVersionsResultSchema.parse(await response.json())).toEqual({
+      protocol: EVAL_PROTOCOL,
+      bots: [
+        { bot: 'support', versions: ['v1', 'shorter'] },
+        { bot: 'sales', versions: ['default'] },
+      ],
+    });
+    const refused = await handler(
+      post('/eval', { protocol: EVAL_PROTOCOL, kind: 'versions', bots: ['support'] }),
+    );
+    expect(refused.status).toBe(401);
+    expect(turns).toEqual([]);
   });
 });
