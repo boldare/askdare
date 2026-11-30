@@ -20,7 +20,8 @@ const FORM_NAME = /^[a-z0-9_]{1,32}$/;
 /** A tool's name, as `defineTool` allows it. */
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 
-const text = (max: number): z.ZodString => z.string().trim().min(1).max(max);
+/** Text with something besides whitespace: the pattern keeps the JSON Schema as strict as `trim`. */
+const text = (max: number): z.ZodString => z.string().trim().min(1).max(max).regex(/\S/);
 
 /**
  * What a pass means for one case (ADR-0035, decision 1). Every key is optional; the checks look at

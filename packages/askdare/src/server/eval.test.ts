@@ -294,6 +294,14 @@ describe('POST /eval: access', () => {
       testCase({ turns: ['This message is far too long.'] }),
     );
     expect(tooLong.status).toBe(400);
+    const tooMany = await runCase(
+      makeHandler([define({ limits: { maxTurns: 2 } })]),
+      testCase({ turns: ['One', 'Two', 'Three'] }),
+    );
+    expect(tooMany.status).toBe(400);
+    expect(((await tooMany.json()) as { error: { message: string } }).error.message).toContain(
+      'at most 2 turns',
+    );
     expect(turns).toEqual([]);
   });
 
@@ -417,6 +425,28 @@ describe('POST /eval: a run', () => {
       await runCase(makeHandler([define()]), testCase({ turns: ['Plans?', 'Team?'] })),
     );
     expect(run.passed).toBe(true);
+  });
+
+  it('checks grounded against the text an earlier turn searched', async () => {
+    let turn = 0;
+    script = (request) => {
+      turn += 1;
+      const key = 'file:file-a';
+      if (turn === 1) {
+        request.observe?.searched({ key, path: 'pricing.md', text: 'Team: 8 € per user.' });
+        say(request, 'Plans differ.');
+        return;
+      }
+      // Cited again without a new search: this turn's registry has no text for it.
+      request.observe?.cited({ index: 1, key, kind: 'file', path: 'pricing.md', text: undefined });
+      request.emit({ type: 'citation', messageId: request.messageId, index: 1, title: 'Pricing' });
+      say(request, 'It is 8 € [1].');
+    };
+    const run = await result(
+      await runCase(makeHandler([define()]), testCase({ turns: ['Plans?', 'Team?'] })),
+    );
+    expect(run.passed).toBe(true);
+    expect(run.warnings).toEqual([]);
   });
 
   it('fails noInventedSources when the mapper dropped markers', async () => {

@@ -169,6 +169,10 @@ export function createEvalRoute(
       throw invalid(`The case "${testCase.id}" is a draft: review it and remove "draft" first.`);
     }
     const turns = testCase.turns.map((turn) => turn.trim());
+    // A visitor's conversation ends at `maxTurns`: a longer case would test one that can't happen.
+    if (turns.length > bot.limits.maxTurns) {
+      throw invalid(`This bot's conversations have at most ${bot.limits.maxTurns} turns.`);
+    }
     if (turns.some((turn) => turn.length > bot.limits.maxInputChars)) {
       throw invalid(`Each turn must be at most ${bot.limits.maxInputChars} characters.`);
     }
@@ -182,7 +186,7 @@ export function createEvalRoute(
     const context = { locale };
     const startedAt = Date.now();
     /** Sources any search of the run returned: a citation of one of them is not invented. */
-    const searched = new Set<string>();
+    const searched = new Map<string, string[]>();
     let conversationId: string | undefined;
     let handedOff = false;
     let usage: TokenUsage = ZERO_USAGE;
@@ -200,7 +204,9 @@ export function createEvalRoute(
           inputChars: text.length + bot.instructions(context).length,
         });
         const observe: TurnObserver = {
-          searched: (source) => searched.add(source.key),
+          searched: (source) => {
+            searched.set(source.key, [...(searched.get(source.key) ?? []), source.text]);
+          },
           cited: (citation) => turn.cited.push(citation),
           dropped: (count) => {
             turn.dropped += count;
@@ -336,7 +342,8 @@ export function createEvalRoute(
           index,
           title,
           path: source.path,
-          text: source.text,
+          // A file an earlier turn searched has no text in this turn's registry: the run has it.
+          text: source.text ?? searched.get(source.key)?.join('\n'),
           invented: source.kind !== 'web' && !searched.has(source.key),
         }),
       );

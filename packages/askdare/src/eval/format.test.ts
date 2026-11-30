@@ -99,6 +99,11 @@ describe('the case file format', () => {
     };
     expect(schema.required).toEqual(['version', 'bot', 'language', 'cases']);
     expect(schema.additionalProperties).toBe(false);
+    // `trim` has no JSON Schema form; the pattern refuses whitespace-only text in editors too.
+    const cases = schema.properties['cases'] as {
+      items: { properties: { turns: { items: { pattern: string } } } };
+    };
+    expect(new RegExp(cases.items.properties.turns.items.pattern).test('   ')).toBe(false);
     expect(Object.keys(schema.properties)).toEqual([
       '$schema',
       'version',
