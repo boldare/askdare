@@ -100,6 +100,16 @@ ADR-0026 gives each provider profile a set of capabilities, checked at startup. 
 - The cache stays intact across the steps of a turn and its compaction. The cost is that the forced last step and compaction can't use a cheaper effort.
 - The public surface grows by one option form and three types.
 
+## As built in 0.8-m1
+
+Amended on 2026-11-30 (task m1), where the code differs from or adds to the decision above:
+- **Decision 3, the error body**, recorded live with 16-token dry requests (`openai/testing/fixtures/model-setting-rejected.json`): HTTP 400, `type: invalid_request_error`, `param` the request field (`reasoning.effort` or `text.verbosity`), and `code` either `unsupported_value`, for a value the model doesn't take (`gpt-6.2-astra` with `none`; `gpt-6.1-sol` and `gpt-6-luna` with `minimal`), or `unsupported_parameter`, for a model without the setting (`gpt-4.1-mini` with any effort). Older models take only `verbosity: 'medium'` (`gpt-4.1-mini`, `gpt-4o-mini`). The mapping keys on the status and `param`, not on the code. The API validates before it checks billing: a project out of credit still gets the 400.
+- **Decision 3, the log:** the cause is logged with the code `model_setting_rejected` and the setting's `defineBot` name (`model.reasoning.effort` or `model.verbosity`); `explain()` turns it into the log line and, in development, the chat's message. OpenAI's message, which lists the model's other values, is dropped.
+- **Decision 3, `doctor`:** the failed check names the setting as `defineBot` does: "Model X rejected model.reasoning.effort: none." The high-effort warning shows even when the model lookup fails, since it reads only the configuration. Both are in `openai/diagnose.ts`, so the CLI and the console's doctor show them; `cli/doctor.ts` renders the server's checks and needed no change. `DiagnoseRequest` gains `modelSettings` and `maxOutputTokens`, which `server/handler.ts` fills (two lines in that hot file).
+- **Decision 2, the code:** the types, the schema and the helpers live in `bot/model-settings.ts`; `define-bot.ts` only uses them. `model` is validated by its shape, not as a union, so a typo reports its own path (`model.reasoning.effort Invalid option…`), and an unknown key in the object (`reasoningEffort`, `reasoning.mode`) fails at startup. The startup hint about `ASKDARE_MODEL` covers `model.id` too.
+- **The console:** the configuration view's allowlist (`consoleBotView` in `server/admin-console.ts`) gains `modelSettings: { reasoningEffort, verbosity }`, `null` when unset.
+- **Not verified live:** compaction and a turn with the settings, and `verbosity: 'low'` on the site's model. The smoke project was out of credit while this was built; the unit tests assert the request bodies.
+
 ## Settled with the maintainer (2026-11-30)
 
 The questions left open in the draft, all settled as recommended. The alternative each one weighed is kept here.

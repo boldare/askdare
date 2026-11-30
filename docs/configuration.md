@@ -73,12 +73,12 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 ## `defineBot`
 
-`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotContext`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits` and `HandoffAvailabilityContext`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
+`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits` and `HandoffAvailabilityContext`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
 
 | Field | Type | Default | Rules |
 | --- | --- | --- | --- |
 | `id` | `string` | required | 1–48 lowercase letters, digits or dashes, starting with a letter or digit. Used in the script tag (`widget.js?bot=<id>`) and in routes. Unique within a handler. |
-| `model` | `string` | required | An OpenAI model ID, not empty. askdare never picks a model for you. |
+| `model` | `string \| BotModel` | required | An OpenAI model ID, not empty, or `{ id, reasoning: { effort }, verbosity }`. askdare never picks a model for you. See [Model settings](#model-settings). |
 | `instructions` | `string \| (context: BotContext) => string` | required | A non-empty string, or a function. See [Instructions](#instructions). |
 | `tools` | `Tool[]` | `[]` | Created with `defineTool`. At most 64, with unique names. The name `file_search` is reserved. Keep it under about 20. See [Tools](tools.md). |
 | `pageContext` | `boolean` | `false` | Accepts a page description from `askdare('configure', { context })` and passes it to the model with the visitor's message. Anyone can set it, so it gets no more trust than what visitors type. See [Styling](styling.md#3-page-javascript). |
@@ -95,6 +95,36 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `embedPath` | `string` | off: askdare's own page | A page of this app to show in the widget's iframe instead of askdare's, such as `/askdare/support`. A path of the app, outside the chat route, without a query, a fragment or `.`/`..` segments. See [Your own page in the iframe](#your-own-page-in-the-iframe). |
 | `limits` | `BotLimits` | see [Limits](#limits) | Rates and budgets. |
 | `widget` | `WidgetConfig` | see [Widget](#widget) | Texts, language and look. |
+
+### Model settings
+
+`model` takes the model ID alone, or the ID with its reasoning effort and verbosity ([ADR-0036](adr/0036-model-settings.md)):
+
+```ts
+defineBot({
+  id: 'support',
+  model: {
+    id: process.env.ASKDARE_MODEL!,
+    reasoning: { effort: 'low' },
+    verbosity: 'low',
+  },
+  instructions: '…',
+});
+```
+
+| Field | Values | What it does |
+| --- | --- | --- |
+| `id` | string, required | The OpenAI model ID, as in the string form. |
+| `reasoning.effort` | `'none'`, `'minimal'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` | How long the model thinks before it answers. Lower is faster and spends fewer output tokens; higher answers harder questions better. OpenAI recommends `low` for chat assistants and customer support. |
+| `verbosity` | `'low'`, `'medium'`, `'high'` | How long and detailed the answers are. OpenAI recommends it over asking for brevity in the instructions. |
+
+- **Unset means not sent.** askdare has no default for either: the model's own applies, as with a plain string. A string `model` behaves exactly as before.
+- **Every model call of the bot sends the same settings:** each step of a turn, the last one included, and [compaction](#compaction). A different setting between calls would miss the prompt cache.
+- **Which values a model takes depends on the model**, and the API can't say in advance: for example, some models reject `none` or `minimal`, and older models take only `verbosity: 'medium'`. The model's page in [OpenAI's docs](https://developers.openai.com/api/docs/models) lists them. `defineBot` checks only that the value is on the lists above, so a typo fails at startup. Run `npx @boldare/askdare doctor` before you deploy a change to the model or its settings: it sends them and names a value the model rejects. In production, a rejected setting fails every turn with `bot_unavailable` ([troubleshooting](troubleshooting.md#the-assistant-is-unavailable)).
+- **Raise `limits.maxOutputTokens` with the effort.** Reasoning tokens are output tokens, so at a high effort the model can spend the whole limit thinking and answer nothing. `doctor` warns when the effort is `high` or above and `maxOutputTokens` is under 4,096.
+- **Costs:** the effort changes the output tokens of each turn more than any other setting ([Costs](costs.md#choosing-a-model)).
+
+`temperature`, `top_p`, `reasoning.summary`, `reasoning.mode` and `service_tier` are not settings: current reasoning models reject sampling parameters, and the others are left out on purpose ([ADR-0036](adr/0036-model-settings.md), decision 1).
 
 ### Instructions
 

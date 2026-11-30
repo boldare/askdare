@@ -86,12 +86,14 @@ The same check reports every invalid setting as `Invalid bot "<id>": <setting> <
 | `OPENAI_API_KEY is not set. Add it to .env.local (or your host's environment) and restart the app.` | The key is missing where the app runs |
 | `OpenAI rejected the API key (401). Check OPENAI_API_KEY and the key's project permissions.` (or `403`) | The key is wrong, revoked, or a restricted key lacks a permission. With `OPENAI_BASE_URL` set to a regional endpoint, the key isn't from a project with data residency in that region ([Regional OpenAI endpoints](deployment.md#regional-openai-endpoints)) |
 | `The bot's model doesn't exist or this OpenAI project can't use it: …` | A typo in the model, a retired model, or a model outside the project's allowlist |
+| `The bot's model rejected model.reasoning.effort (model_setting_rejected). …` (or `model.verbosity`) | The model doesn't take that [model setting](configuration.md#model-settings): models support different values, and older ones only `verbosity: 'medium'` and no effort. Every turn fails the same way until it changes |
 | No explanation | `ASKDARE_DISABLED` is `true`; see [The kill switch](#the-kill-switch) |
 
 **Fix:**
 - Set `OPENAI_API_KEY` in `.env.local` or in your host's settings, then restart the app or redeploy.
 - Run `npx @boldare/askdare doctor`. It tests the key, the model and each permission the key needs, and names the missing one.
 - For a model problem, check the model ID and the project's model allowlist in the OpenAI dashboard.
+- For `model_setting_rejected`, run `doctor`: it names the model and the value it rejected. Change the setting to one the model's page in [OpenAI's docs](https://developers.openai.com/api/docs/models) lists, or remove it.
 
 Problems with `CHAT_SECRET` and `IDENTITY_SECRET` are also `bot_unavailable`: they stop the chat from opening a session. In development the chat shows the reason; the table in the next entry lists them.
 

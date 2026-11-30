@@ -143,7 +143,8 @@ The report holds pseudonyms, never message text. A turn that breaks off mid-answ
 The model decides most of the bill, which is why askdare never picks one for you.
 
 - **Smaller, cheaper models** are often enough for answers from your documents and short questions. Start with the cheapest model that answers your test questions well.
-- **Reasoning models** think before they answer. Their reasoning tokens are billed as output tokens and count toward `maxOutputTokens`. askdare doesn't set a reasoning effort, so the model's default applies.
+- **Reasoning models** think before they answer. Their reasoning tokens are billed as output tokens and count toward `maxOutputTokens`. askdare doesn't set a reasoning effort unless the bot does, so the model's default applies.
+- **Reasoning effort** (`model.reasoning.effort`) changes the output tokens per turn more than any other setting, and `verbosity` the length of the answers. OpenAI recommends `low` for both in a chat. See [Model settings](configuration.md#model-settings).
 - Put only the model you chose on the project's model allowlist, so a changed config can't switch to a more expensive one by accident.
 
 ## `maxOutputTokens` and reasoning
@@ -151,7 +152,7 @@ The model decides most of the bill, which is why askdare never picks one for you
 `limits.maxOutputTokens` (default 1,024) caps each model call's output, reasoning included.
 
 - Raising it raises the most a single call can cost, and the reservation of every message.
-- Lowering it too far cuts answers off. With a reasoning model, the reasoning can use up the whole limit before any visible text: OpenAI still bills the input and reasoning tokens, and the visitor gets an empty or cut-off answer.
+- Lowering it too far cuts answers off. With a reasoning model, the reasoning can use up the whole limit before any visible text: OpenAI still bills the input and reasoning tokens, and the visitor gets an empty or cut-off answer. Raise it with the reasoning effort: `doctor` warns at `high` or above with less than 4,096.
 
 ## Long conversations
 
