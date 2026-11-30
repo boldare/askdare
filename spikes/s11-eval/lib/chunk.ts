@@ -23,7 +23,7 @@ export function chunkDocument(title: string, text: string, maxTokens = 350): Chu
   for (const block of text.split(/\n\s*\n/)) {
     const trimmed = block.trim();
     if (!trimmed) continue;
-    const heading = /^(#{1,6})\s+(.+)$/.exec(trimmed.split('\n')[0] ?? '');
+    const heading = /^(#{1,6})[ \t]+(\S.*)$/.exec(trimmed.split('\n')[0] ?? '');
     if (heading?.[1] && heading[2]) {
       const level = heading[1].length;
       trail.length = level - 1;
