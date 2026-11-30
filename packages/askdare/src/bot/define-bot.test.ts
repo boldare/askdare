@@ -48,7 +48,7 @@ describe('createBot', () => {
       pdf: false,
       maxBytes: 4_000_000,
       maxPerMessage: 3,
-      maxPdfPages: 50,
+      maxPdfPages: 40,
     });
     expect(() =>
       createBot({

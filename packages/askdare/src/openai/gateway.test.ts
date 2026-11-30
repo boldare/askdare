@@ -499,7 +499,7 @@ describe('runTurn', () => {
           role: 'user',
           content: [
             { type: 'input_text', text: 'What is this?' },
-            { type: 'input_image', file_id: 'file-img', detail: 'auto' },
+            { type: 'input_image', file_id: 'file-img', detail: 'high' },
             { type: 'input_file', file_id: 'file-pdf' },
           ],
         },

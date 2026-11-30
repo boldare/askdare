@@ -14,6 +14,14 @@ export type MissingFiles = ReadonlySet<string>;
 
 const NONE: MissingFiles = new Set();
 
+/**
+ * The detail images are sent with. `high` caps an image at 2,500 patches on current models, so
+ * `IMAGE_TOKENS` covers it; `auto` reads newer models' images at full size, up to 30,000 patches
+ * (https://developers.openai.com/api/docs/guides/images-vision#model-sizing-behavior).
+ * PDFs are sent without one: see `PDF_PAGE_TOKENS`.
+ */
+export const IMAGE_DETAIL = 'high';
+
 function inputContent(part: StoredPart, missing: MissingFiles): ResponseInputContent | undefined {
   switch (part.type) {
     case 'text':
@@ -25,7 +33,7 @@ function inputContent(part: StoredPart, missing: MissingFiles): ResponseInputCon
       if (missing.has(part.fileId))
         return { type: 'input_text', text: missingAttachmentText(part) };
       return part.kind === 'image'
-        ? { type: 'input_image', file_id: part.fileId, detail: 'auto' }
+        ? { type: 'input_image', file_id: part.fileId, detail: IMAGE_DETAIL }
         : { type: 'input_file', file_id: part.fileId };
     default:
       return undefined;
