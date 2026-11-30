@@ -65,6 +65,11 @@ const messages = (server: ReturnType<typeof fakeServer>) =>
   server.requests.filter((request) => request.path === '/messages');
 
 describe('ToolApproval', () => {
+  it('shows a card under an answer without text', async () => {
+    const { card } = await chat(() => asking.filter((event) => event.type !== 'text.delta'));
+    expect(card.getAttribute('data-state')).toBe('pending');
+  });
+
   it('shows the summary as plain text with Approve and Decline, and sends the answer alone', async () => {
     const { server, card } = await chat((_text, body) =>
       body['approval'] ? reply('msg_2', 'Booked.') : asking,

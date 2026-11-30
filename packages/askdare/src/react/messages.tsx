@@ -28,9 +28,10 @@ const hasContent = (message: ChatMessage): boolean =>
   message.text !== '' ||
   message.citations.length > 0 ||
   (message.status === 'done' && (message.replies?.length ?? 0) > 0) ||
-  // An answer may be only a form, or a handoff's status.
+  // An answer may be only a form, a handoff's status or a call to approve.
   message.handoff !== undefined ||
-  (message.forms?.length ?? 0) > 0;
+  (message.forms?.length ?? 0) > 0 ||
+  message.approval !== undefined;
 
 export type MessagesProps = ComponentProps<'div'>;
 

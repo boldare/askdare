@@ -198,39 +198,23 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
       }),
     ],
   },
-  // Approved, then declined, then left to expire: each card keeps its outcome.
+  // Each outcome: left to expire, declined, approved, with the answer after the approval.
   'approval-answered': {
     messages: [
-      message('u1', 'user', 'Book us a call on Tuesday at 10:00, ana@example.com.'),
-      message('a1', 'assistant', 'Please approve it below.', {
-        approval: card(
-          'c1',
-          'Book a 30-minute call on Tuesday at 10:00 for ana@example.com',
-          'approved',
-        ),
+      message('a1', 'assistant', '', {
+        approval: card('c1', 'Book a call on Monday at 14:00', 'expired'),
+      }),
+      message('a2', 'assistant', '', {
+        approval: card('c2', 'Book a call on Friday at 9:00', 'declined'),
+      }),
+      message('a3', 'assistant', '', {
+        approval: card('c3', 'Book a call on Tuesday at 10:00', 'approved'),
       }),
       message(
-        'a2',
+        'a4',
         'assistant',
-        'Booked: see you on Tuesday at 10:00. [Add it to your calendar](https://example.com/calendar).',
+        'Booked: see you on Tuesday. [Add it to your calendar](https://example.com/calendar).',
       ),
-      message('u2', 'user', 'And one on Friday at 9:00?'),
-      message('a3', 'assistant', 'Please approve it below.', {
-        approval: card(
-          'c2',
-          'Book a 30-minute call on Friday at 9:00 for ana@example.com',
-          'declined',
-        ),
-      }),
-      message('a4', 'assistant', 'All right, I didn’t book the call.'),
-      message('u3', 'user', 'Then Monday at 14:00.'),
-      message('a5', 'assistant', '', {
-        approval: card(
-          'c3',
-          'Book a 30-minute call on Monday at 14:00 for ana@example.com',
-          'expired',
-        ),
-      }),
     ],
   },
 };
