@@ -1,0 +1,26 @@
+# MinIO for this package's tests. Host port 54390, so it never clashes with a local MinIO or the
+# other packages' containers. MinIO stopped publishing community images in 2025: this is
+# Bitnami's last build of it (MinIO 2025-07-23, frozen in bitnamilegacy), pinned by digest, as in
+# .github/workflows/ci.yml (ADR-0037, "As built in 0.8-f2").
+#   docker compose -f packages/askdare-s3/docker-compose.yml up -d --wait
+#   ASKDARE_S3_TEST_ENDPOINT=http://127.0.0.1:54390 pnpm test
+name: askdare-s3
+services:
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20
+    environment:
+      MINIO_ROOT_USER: askdare
+      MINIO_ROOT_PASSWORD: askdare-local-secret
+      MINIO_DEFAULT_BUCKETS: askdare-test
+    ports:
+      - "127.0.0.1:54390:9000"
+    healthcheck:
+      # Healthy once the bucket exists: the image creates it after the server is up.
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fs http://localhost:9000/minio/health/live && test -d /bitnami/minio/data/askdare-test",
+        ]
+      interval: 1s
+      timeout: 3s
+      retries: 30

@@ -42,5 +42,6 @@ release/
 # Vercel CLI project link
 .vercel/
 packages/askdare-admin/LICENSE
+packages/askdare-s3/LICENSE
 packages/askdare-admin/.assets/
 packages/askdare-admin/src/generated/
