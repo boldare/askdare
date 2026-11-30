@@ -10,6 +10,7 @@ import type { ModelGateway, TurnRequest, TurnResult } from '../gateway';
 import type { ProtocolEvent } from '../protocol/events';
 import { approvalReader } from '../server/approvals';
 import { defineTool, readToolUi } from '../tools/define-tool';
+import { loadTurnTools } from '../tools/load';
 import { APPROVAL_OUTPUTS } from '../tools/outputs';
 import { createOpenAIGateway } from './gateway';
 import { testConversations } from './testing/conversations';
@@ -426,6 +427,32 @@ describe('approval in an item store', () => {
     expect(input.findIndex((item) => item.type === 'function_call_output')).toBeLessThan(
       input.findLastIndex((item) => item.role === 'user'),
     );
+  });
+
+  it('answers it not_approved also when its tool sat the turn out (an MCP server down)', async () => {
+    const { store, id } = await waiting();
+    serve([textTurnEvents(['Sure.'])]);
+    const unlisted = defineTool({
+      name: 'book_call',
+      description: 'Books a call.',
+      input: z.looseObject({}),
+      approval: { summary: () => 'Book a call' },
+      execute: () => 'never',
+      kind: 'mcp',
+      load: async () => undefined,
+    });
+    const configured = bot({ tools: [unlisted, echo] });
+    const turn = await loadTurnTools(configured, {
+      signal: new AbortController().signal,
+      report: () => {},
+    });
+    expect(turn.tools.map((tool) => tool.name)).toEqual(['echo']);
+    await run(turn, { conversations: store, conversationId: id, text: 'What about prices?' });
+    expect((await stored(store, id))[3]).toMatchObject({
+      type: 'call_output',
+      callId: 'call_book',
+      output: APPROVAL_OUTPUTS.notApproved,
+    });
   });
 
   it('stores the asking step with its other calls’ outputs, never the waiting call’s', async () => {

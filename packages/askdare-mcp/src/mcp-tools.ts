@@ -111,6 +111,14 @@ export class McpToolUnavailableError extends Error {
   }
 }
 
+/** A listing took longer than `LIST_TIMEOUT_MS`. */
+class McpListingTimeoutError extends Error {
+  constructor() {
+    super('the MCP server was not listed in time');
+    this.name = 'McpListingTimeoutError';
+  }
+}
+
 const SERVER = /^[a-z0-9_-]{1,32}$/;
 const MCP_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const LOOPBACK: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -352,13 +360,26 @@ export function mcpTools(options: McpToolsOptions): Tool[] {
   let failureReported = false;
   let refusalsReported: Listing | undefined;
 
+  /** Gives up when the signal aborts, so nothing it waits on (`headers` too) can hold a listing. */
+  const bounded = <T>(work: Promise<T>, signal: AbortSignal): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const stop = (): void => reject(new McpListingTimeoutError());
+      if (signal.aborted) stop();
+      signal.addEventListener('abort', stop, { once: true });
+      work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    });
+
   const list = async (): Promise<Listing> => {
     const at = Date.now();
     try {
       const signal = AbortSignal.timeout(LIST_TIMEOUT_MS);
-      const headers = await headersFor({ operation: 'list' });
-      const result = await withConnection(endpoint, headers, signal, LIST_TIMEOUT_MS, (client) =>
-        client.listTools(undefined, { signal, timeout: LIST_TIMEOUT_MS }),
+      const result = await bounded(
+        headersFor({ operation: 'list' }).then((headers) =>
+          withConnection(endpoint, headers, signal, LIST_TIMEOUT_MS, (client) =>
+            client.listTools(undefined, { signal, timeout: LIST_TIMEOUT_MS }),
+          ),
+        ),
+        signal,
       );
       const listed = new Map<string, Record<string, unknown>>();
       for (const tool of Array.isArray(result.tools) ? result.tools : []) {
@@ -474,6 +495,8 @@ export function mcpTools(options: McpToolsOptions): Tool[] {
       ];
     }
     listing = result;
+    // A fresh listing, as a turn's would be: the next failure is reported again.
+    failureReported = false;
     const checks: ToolCheck[] = [
       { status: 'ok', title: `${label} is reachable and lists ${result.count} tools.` },
     ];

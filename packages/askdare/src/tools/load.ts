@@ -18,6 +18,17 @@ interface LoadedParameters {
 }
 
 const loaded = new WeakMap<Tool, LoadedParameters>();
+/** The bot as configured, for each bot a turn sees. */
+const configured = new WeakMap<Bot, Bot>();
+
+/**
+ * The bot as configured, with every tool, for a bot a turn sees: what a tool that sat the turn
+ * out still decides, such as whether its earlier calls waited for approval or its results were
+ * wrapped. The bot itself when it is the configured one.
+ */
+export function configuredBot(bot: Bot): Bot {
+  return configured.get(bot) ?? bot;
+}
 
 /** The JSON Schema a loaded tool sends the model, or undefined for a tool defined in code. */
 export function loadedParameters(tool: Tool): LoadedParameters | undefined {
@@ -101,10 +112,12 @@ export async function loadTurnTools(
       tool.load ? loadOne(bot, tool as Tool & { load: NonNullable<Tool['load']> }, options) : tool,
     ),
   );
-  return Object.freeze({
+  const turn: Bot = Object.freeze({
     ...bot,
     tools: Object.freeze(tools.filter((tool) => tool !== undefined)),
   });
+  configured.set(turn, bot);
+  return turn;
 }
 
 const cut = (text: string): string => (text.length > 500 ? `${text.slice(0, 499)}…` : text);

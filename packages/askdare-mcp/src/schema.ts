@@ -44,7 +44,10 @@ export function fingerprint(definition: FingerprintedDefinition): string {
 
 export const FINGERPRINT: RegExp = /^sha256:[0-9a-f]{32}$/;
 
-/** Keywords strict mode is sure to accept; any other sends the schema best effort. */
+/**
+ * Keywords strict mode is sure to accept, from the Structured Outputs guide's supported subset
+ * (checked 2026-11-30); any other, `title` and `const` among them, sends the schema best effort.
+ */
 const STRICT_KEYWORDS: ReadonlySet<string> = new Set([
   'type',
   'properties',
@@ -52,9 +55,7 @@ const STRICT_KEYWORDS: ReadonlySet<string> = new Set([
   'additionalProperties',
   'items',
   'enum',
-  'const',
   'description',
-  'title',
   'anyOf',
   '$defs',
   '$ref',

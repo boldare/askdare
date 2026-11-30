@@ -115,7 +115,8 @@ export async function withConnection<T>(
       capabilities: {},
       jsonSchemaValidator: validator,
       inputRequired: { autoFulfill: false },
-      listMaxPages: 8,
+      // A paginated listing of up to 32 pages; a server that needs more fails the listing.
+      listMaxPages: 32,
     },
   );
   try {

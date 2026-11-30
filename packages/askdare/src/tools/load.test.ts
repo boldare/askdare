@@ -4,7 +4,13 @@ import { createBot } from '../bot/define-bot';
 import { guardedInstructions } from '../openai/guardrails';
 import { responseTools } from '../openai/tools';
 import { defineTool, type LoadedTool, type Tool, type ToolCheck } from './define-tool';
-import { loadedParameters, loadTurnTools, MAX_TOOL_CHECKS, toolChecks } from './load';
+import {
+  configuredBot,
+  loadedParameters,
+  loadTurnTools,
+  MAX_TOOL_CHECKS,
+  toolChecks,
+} from './load';
 import { UNTRUSTED, wrapToolOutput } from './outputs';
 
 const plain = defineTool({
@@ -138,6 +144,21 @@ describe('loadTurnTools', () => {
     });
     await loadTurnTools(bot, { signal: new AbortController().signal, report });
     expect(report).toHaveBeenCalledWith(new Error('MCP server "crm" could not be listed'));
+  });
+});
+
+describe('a tool that sat the turn out', () => {
+  it('keeps the rule for wrapped results, and still counts as an approval tool', async () => {
+    const mcp = remote('crm__write', async () => undefined, {
+      approval: { summary: () => 'Write' },
+    });
+    const bot = createBot({ id: 'b', model: 'm', instructions: 'x', tools: [plain, mcp] });
+    const turn = await loadTurnTools(bot, context());
+    expect(turn.tools.map((tool) => tool.name)).toEqual(['plain']);
+    expect(configuredBot(turn)).toBe(bot);
+    expect(configuredBot(bot)).toBe(bot);
+    expect(guardedInstructions(turn, 'Help.')).toBe(guardedInstructions(bot, 'Help.'));
+    expect(guardedInstructions(turn, 'Help.')).toContain(UNTRUSTED);
   });
 });
 

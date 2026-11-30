@@ -1,5 +1,6 @@
 import type { Tool, ToolContext, ToolLoadContext } from '@boldare/askdare';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as entry from './index';
 import { LIST_CACHE_MS, LIST_RETRY_MS, McpToolError, mcpTools } from './mcp-tools';
 import { fingerprint } from './schema';
 import { startTestServer, type TestServer, type TestTool } from './test-server';
@@ -285,6 +286,23 @@ describe('mcpTools: listing', () => {
     expect(report).toHaveBeenCalledTimes(1);
   }, 10_000);
 
+  it('a headers function that never settles doesn’t hold the listing', async () => {
+    const report = vi.fn();
+    let hang = true;
+    const [find] = mcpTools({
+      server: 'crm',
+      url: server.url,
+      headers: () => (hang ? new Promise<Record<string, string>>(() => {}) : {}),
+      allow: ['find_contact'],
+    });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    expect(await find?.load?.(loadContext(report))).toBeUndefined();
+    expect(String(report.mock.calls[0]?.[0]?.message)).toContain('McpListingTimeoutError');
+    hang = false;
+    vi.setSystemTime(Date.now() + LIST_RETRY_MS + 1);
+    expect(await find?.load?.(loadContext(report))).toBeDefined();
+  }, 10_000);
+
   it('a turn that ends stops waiting for the listing', async () => {
     server.listDelayMs = 1_000;
     const controller = new AbortController();
@@ -459,6 +477,12 @@ describe('mcpTools: calls', () => {
     await expect(find?.execute({ email: 'ana@example.com' }, callContext())).rejects.toMatchObject({
       name: 'McpResponseTooLargeError',
     });
+  });
+});
+
+describe('the package entry', () => {
+  it('exports mcpTools only', () => {
+    expect(Object.keys(entry)).toEqual(['mcpTools']);
   });
 });
 

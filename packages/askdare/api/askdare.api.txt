@@ -496,7 +496,7 @@ interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unkno
   /**
    * For add-ons whose tools are defined elsewhere, such as an MCP server's (ADR-0038, decision 1):
    * runs before each turn and returns the definition the model sees in it, which replaces
-   * `description` and `input` for that turn. `undefined`, a rejection or a timeout (5 s) leave
+   * `description` and `input` for that turn. `undefined`, a rejection or a timeout (6 s) leave
    * the tool out of the turn.
    */
   readonly load?: ((context: ToolLoadContext) => Promise<LoadedTool | undefined>) | undefined;
