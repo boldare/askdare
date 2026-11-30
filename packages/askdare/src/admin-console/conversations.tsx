@@ -184,8 +184,10 @@ function ReviewPane(props: {
   const messages = review ? threadOf(review) : [];
   const { summary } = props;
   const title = summary ? `Conversation with ${summary.bot}` : 'Conversation';
-  // Which prompt version answered (ADR-0039): the list's, else the first stored turn's.
-  const version = summary?.version ?? review?.transcript?.[0]?.version;
+  // Which prompt version answered (ADR-0039): the list's, else the first stored turn's. An unnamed
+  // one, `default`, goes unsaid, as in the list.
+  const answered = summary?.version ?? review?.transcript?.[0]?.version;
+  const version = answered === 'default' ? undefined : answered;
   return (
     // Named with aria-label, not aria-labelledby to its heading: Firefox crashes on an element
     // labelled by a heading inside it (seen with axe in CI, Playwright 1.65).
