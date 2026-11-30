@@ -17,7 +17,7 @@ Unit, integration and e2e tests never touch the network. Live checks (`pnpm smok
 Copy the key in the browser, then run this in the repository root:
 
 ```bash
-printf 'OPENAI_API_KEY=%s\nSMOKE_MODEL=%s\n' "$(pbpaste)" "gpt-6.1-terra" > .env.smoke.local && chmod 600 .env.smoke.local && pbcopy < /dev/null
+printf 'OPENAI_API_KEY=%s\nSMOKE_MODEL=%s\n' "$(pbpaste)" "gpt-6-luna" > .env.smoke.local && chmod 600 .env.smoke.local && pbcopy < /dev/null
 ```
 
 - `.env.smoke.local` matches `.env.*` in `.gitignore`. `git check-ignore .env.smoke.local` must print the file name.

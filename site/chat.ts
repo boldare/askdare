@@ -1,12 +1,8 @@
-import { type AdminRole, memoryAdminStore } from '@boldare/askdare';
-import {
-  type ChatHandlerAdminOptions,
-  type ChatHandlerAdminUser,
-  type ChatHandlers,
-  createChatHandler,
-} from '@boldare/askdare/next';
+import { memoryAdminStore } from '@boldare/askdare';
+import { type ChatHandlers, createChatHandler } from '@boldare/askdare/next';
 import { type AdminPrices, adminDashboard } from '@boldare/askdare-admin';
 import { upstashAdminStore, upstashStore, upstashTurnLog } from '@boldare/askdare-upstash';
+import { adminUsers, readAdminAllow } from '@/admin-allow';
 import { bots } from '@/askdare.config';
 import { onHandoff, onLead } from '@/demo-hooks';
 
@@ -18,29 +14,10 @@ import { onHandoff, onLead } from '@/demo-hooks';
 const shared = Boolean(process.env['UPSTASH_REDIS_REST_URL'] || process.env['KV_REST_API_URL']);
 
 // The console at /api/chat/admin (ADR-0032), only once someone can sign in: with ADMIN_SECRET, or
-// as a user listed in ADMIN_ALLOW with an identity token. ADMIN_ALLOW is comma-separated, each
-// user optionally with a role and bots (ADR-0034): `a@x.com:owner,b@x.com:reviewer:support+sage`.
-// A user without a role is a `developer` on every bot, as a plain list was before roles.
-type AdminAllow = NonNullable<NonNullable<ChatHandlerAdminOptions['console']>['allow']>;
-function readAdminAllow(value: string): AdminAllow {
-  const entries = value
-    .split(',')
-    .map((entry) => entry.trim().split(':'))
-    .filter(([user]) => user);
-  if (entries.every((entry) => entry.length === 1)) return entries.map(([user = '']) => user);
-  const allow: Record<string, ChatHandlerAdminUser> = {};
-  for (const [user = '', role = 'developer', bots] of entries) {
-    const scope = bots?.split('+').filter(Boolean);
-    // The library checks the role and bots on the console's first request.
-    allow[user] = {
-      role: role as AdminRole,
-      ...(scope ? { bots: scope as unknown as readonly [string, ...string[]] } : {}),
-    };
-  }
-  return allow;
-}
-const adminAllow = readAdminAllow(process.env.ADMIN_ALLOW ?? '');
-const adminConsole = Boolean(process.env.ADMIN_SECRET) || Object.keys(adminAllow).length > 0;
+// as a user listed in ADMIN_ALLOW with an identity token. ADMIN_ALLOW's format, with roles and
+// bots (ADR-0034), is in admin-allow.ts, which /admin reads it with too.
+const adminAllow = readAdminAllow(process.env.ADMIN_ALLOW);
+const adminConsole = Boolean(process.env.ADMIN_SECRET) || adminUsers(adminAllow).length > 0;
 // What the dashboard counts cost with: per million tokens by model ID, as JSON, e.g.
 // {"gpt-…":{"input":1.25,"output":10}}. Unset, it shows tokens and "no price".
 const prices: AdminPrices | undefined = process.env.ASKDARE_ADMIN_PRICES

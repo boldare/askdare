@@ -50,6 +50,14 @@ export default defineConfig({
           environment: 'happy-dom',
         },
       },
+      {
+        // The site's own server helpers (the console's sign-in), outside the published packages.
+        test: {
+          name: 'site',
+          include: ['site/**/*.test.ts'],
+          exclude: [...configDefaults.exclude, 'site/.next/**'],
+        },
+      },
     ],
   },
 });
