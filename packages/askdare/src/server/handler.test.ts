@@ -1633,6 +1633,7 @@ describe('attachments', () => {
     expect(attachment).toMatchObject({ kind: 'image', name: 'évil name.png', size: PNG.length });
     expect(attachment.id).not.toContain('file-');
     expect(uploads.at(-1)).toEqual({ filename: 'évil name.png', mime: 'image/png', size: 12 });
+    expect((await tokens.verifyAttachment(attachment.id, 'files')).tokens).toBe(3_100);
   });
 
   it('rejects SVG, disabled types, oversized files and bots without attachments', async () => {
@@ -1715,9 +1716,9 @@ describe('attachments', () => {
       const { attachment } = (await response.json()) as { attachment: { id: string } };
       return (await tokens.verifyAttachment(attachment.id, 'docs')).tokens;
     };
-    expect(await cost('/Type /Page /Type /Page')).toBe(2 * 2_000);
+    expect(await cost('/Type /Page /Type /Page')).toBe(2 * 4_000);
     expect(await cost('/Type /Pages /Count 4')).toBe(400);
-    expect(await cost('no readable pages')).toBe(3 * 2_000);
+    expect(await cost('no readable pages')).toBe(3 * 4_000);
   });
 
   it('deletes attached files together with the conversation', async () => {

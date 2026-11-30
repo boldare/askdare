@@ -279,7 +279,7 @@ describe('stateless turns from an item store', () => {
         content: [
           { type: 'input_text', text: expect.stringContaining('Pricing page') },
           { type: 'input_text', text: 'What is this?' },
-          { type: 'input_image', file_id: 'file-img', detail: 'auto' },
+          { type: 'input_image', file_id: 'file-img', detail: 'high' },
           { type: 'input_file', file_id: 'file-pdf' },
         ],
       },
@@ -804,7 +804,7 @@ describe('attachments that expired at OpenAI', () => {
     expect(userContent(bodies[1])).toEqual([
       { type: 'input_text', text: 'Look' },
       { type: 'input_text', text: '[An attached image is no longer available.]' },
-      { type: 'input_image', file_id: 'file-still-there', detail: 'auto' },
+      { type: 'input_image', file_id: 'file-still-there', detail: 'high' },
       { type: 'input_text', text: '[An attached PDF is no longer available.]' },
     ]);
   });

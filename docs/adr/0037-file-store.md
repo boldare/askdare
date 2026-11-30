@@ -38,7 +38,7 @@ With askdare's defaults (`attachments.maxBytes` 4 MB, `maxPerMessage` 3, `maxPdf
 
 Tokens are the same however the file arrives: the model reads the same pages and pixels. The money that differs, egress, is about 0.01 USD per conversation against tens of thousands of input tokens. What differs in a way that matters is determinism, where the bytes travel, and whether the bucket must be public-facing. That decides it for inline (decision 2).
 
-One side note on tokens, not for this ADR: askdare sends images with `detail: 'auto'` and estimates 1,500 tokens each, but on the newest model families `auto` now means `original`, up to 30,000 patches per image. The estimate is checked separately, in [`0.8-h2`](../../tasks/0.8-h2-image-token-estimate.md).
+One side note on tokens, not for this ADR: askdare sends images with `detail: 'auto'` and estimates 1,500 tokens each, but on the newest model families `auto` now means `original`, up to 30,000 patches per image. The estimate was checked separately, in `0.8-h2`: images now go with `detail: 'high'` (see settled question 10).
 
 ## Decision
 
@@ -134,7 +134,8 @@ The questions left open in the draft, all settled as recommended. The alternativ
    - **Settled: as built.** The port task's live smoke run sends a 4 MB PDF inline over 10 turns on the model in `examples/starter`, and records the added time per turn, the cached share of input, and whether OpenAI's 50 MB counts encoded bytes. This ADR is amended with those numbers, as ADR-0024 and ADR-0032 were.
    - **The alternative, a spike first,** would measure the same thing without the code.
 10. **The image token estimate** (noticed while reading the vision docs, not part of this decision):
-    - **Settled: a Hygiene task,** [`0.8-h2`](../../tasks/0.8-h2-image-token-estimate.md). `IMAGE_TOKENS` (1,500) assumes high detail, but `auto` means `original` on the newest model families.
+    - **Settled: a Hygiene task,** `0.8-h2`. `IMAGE_TOKENS` (1,500) assumes high detail, but `auto` means `original` on the newest model families.
+    - **Done (2026-11-30):** images are sent with `detail: 'high'` (`IMAGE_DETAIL` in `openai/items.ts`, at most 2,500 patches) and reserve 3,100 tokens; PDFs stay without a detail and reserve 4,000 per page; the default `maxPdfPages` is 40, which the maintainer approved on 2026-11-30. The inline mapping (decision 2) must use the same `IMAGE_DETAIL`. The measurements are in [Attachments](../attachments.md#what-a-file-costs).
 
 ## As built in 0.8-f1
 

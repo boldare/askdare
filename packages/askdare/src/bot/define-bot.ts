@@ -159,8 +159,8 @@ export interface AttachmentConfig {
   /** Files per message. Default 3. */
   readonly maxPerMessage?: number;
   /**
-   * Longest PDF accepted. Each page costs about 2,000 input tokens, reserved before the turn; a
-   * PDF whose pages can't be counted is charged as if it had this many. Default 50.
+   * Longest PDF accepted. Each page costs up to about 4,000 input tokens, reserved before the turn;
+   * a PDF whose pages can't be counted is charged as if it had this many. Default 40.
    */
   readonly maxPdfPages?: number;
 }
@@ -890,7 +890,7 @@ export function createBot(definition: BotDefinition): Bot {
           pdf: definition.attachments.pdf ?? true,
           maxBytes: definition.attachments.maxBytes ?? 4_000_000,
           maxPerMessage: definition.attachments.maxPerMessage ?? 3,
-          maxPdfPages: definition.attachments.maxPdfPages ?? 50,
+          maxPdfPages: definition.attachments.maxPdfPages ?? 40,
         })
       : undefined,
     voice: definition.voice
