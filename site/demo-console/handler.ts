@@ -23,7 +23,8 @@ export const DEMO_USER = 'demo';
 
 /** With Upstash connected, counters are shared across instances, under keys of the demo's own. */
 const shared = Boolean(process.env['UPSTASH_REDIS_REST_URL'] || process.env['KV_REST_API_URL']);
-const DEMO_PREFIX = 'askdare:demo:';
+// Outside the site's own `askdare:` keys, so nothing of the site's ever reads or sweeps them.
+const DEMO_PREFIX = 'askdare-demo:';
 
 /** A secret of the demo's own, derived from CHAT_SECRET: undefined when that isn't set. */
 function derive(purpose: string): string | undefined {
@@ -34,7 +35,11 @@ function derive(purpose: string): string | undefined {
     .digest('base64url');
 }
 
-let handlers: Promise<ChatHandlers | undefined> | undefined;
+const DAY_MS = 86_400_000;
+/** The handlers and the UTC day they were seeded on. */
+let current:
+  | { readonly day: number; readonly handlers: Promise<ChatHandlers | undefined> }
+  | undefined;
 
 async function create(): Promise<ChatHandlers | undefined> {
   const secret = derive('chat');
@@ -53,8 +58,9 @@ async function create(): Promise<ChatHandlers | undefined> {
     secret,
     previousSecrets: [],
     identitySecret,
-    // The console's sign-in limits, counted apart from the site's own console.
-    ...(shared ? { limits: { store: upstashStore({ prefix: DEMO_PREFIX }) } } : {}),
+    // The console's limits per instance, apart from the site's own console: shared, its sign-in
+    // limit of 20 an hour across the app would close the public demo after 20 visitors. Its one
+    // user's way in is public anyway; the site's route limits sign-ins per address.
     // Required by the bots' handoff and forms; the demo's route never serves the chat.
     onHandoff: () => {
       throw new Error('The demo console takes no handoffs.');
@@ -72,15 +78,20 @@ async function create(): Promise<ChatHandlers | undefined> {
 }
 
 /**
- * The demo's handlers, made and seeded on first use (`next build` needs no secret); undefined
- * without CHAT_SECRET.
+ * The demo's handlers, made and seeded on first use (`next build` needs no secret), and again on
+ * an instance's first request of each UTC day, so the records always end today; undefined without
+ * CHAT_SECRET. Sessions carry on: the secrets stay the same.
  */
 export function demoHandlers(): Promise<ChatHandlers | undefined> {
-  handlers ??= create().catch((error: unknown) => {
-    handlers = undefined;
-    throw error;
-  });
-  return handlers;
+  const day = Math.floor(Date.now() / DAY_MS);
+  if (current?.day !== day) {
+    const handlers = create().catch((error: unknown) => {
+      if (current?.handlers === handlers) current = undefined;
+      throw error;
+    });
+    current = { day, handlers };
+  }
+  return current.handlers;
 }
 
 /**

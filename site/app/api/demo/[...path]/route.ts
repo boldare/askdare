@@ -52,7 +52,17 @@ async function identitySignIn(request: Request): Promise<Request | Response> {
       { status: 401, headers: { 'Cache-Control': 'no-store' } },
     );
   }
-  return new Request(request, { body: text });
+  // From its parts: on some Node versions, Next's request isn't a Request that `new Request()` takes.
+  // Without the original length: the body is the decoded text, which may differ in bytes.
+  const headers = new Headers(request.headers);
+  headers.delete('content-length');
+  headers.delete('transfer-encoding');
+  return new Request(request.url, {
+    method: request.method,
+    headers,
+    body: text,
+    signal: request.signal,
+  });
 }
 
 export async function GET(request: Request): Promise<Response> {

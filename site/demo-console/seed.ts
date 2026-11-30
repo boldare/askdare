@@ -359,7 +359,9 @@ export async function seedDemoStore(store: AdminStore, now: number): Promise<Dem
         // Some visitors leave after the first answer.
         const length = next() < 0.3 ? 1 : script.length;
         for (const [position, exchange] of script.slice(0, length).entries()) {
-          if (position > 0) at = Math.min(now, at + between(25_000, 140_000));
+          // Strictly later than the turn before, even when clamped to now: a turn at the same
+          // time as another of its conversation would be taken for a repeat and not counted.
+          if (position > 0) at = Math.max(at + 1, Math.min(now, at + between(25_000, 140_000)));
           const failed = next() < 0.015;
           const output = between(90, 420);
           const usage = {

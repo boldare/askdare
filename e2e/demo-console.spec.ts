@@ -129,7 +129,8 @@ test('the demo handler serves its console only, to its own user only', async ({ 
     headers: JSON_HEADERS,
     data: { identity: demoToken },
   });
-  // Refused, or limited after e2e/admin.spec.ts's sign-ins: never a session.
+  // Refused, or limited after the sign-ins of e2e/admin.spec.ts and e2e/admin-sign-in.spec.ts,
+  // which this one attempt shares the site console's limit with: never a session.
   expect([401, 429]).toContain(elsewhere.status());
 
   // And a token the site's own IDENTITY_SECRET signs for `demo` doesn't open the demo.
