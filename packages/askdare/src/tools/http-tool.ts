@@ -310,7 +310,7 @@ async function readCapped(response: Response, limit: number): Promise<Uint8Array
  *
  * Only a `2xx` answer with a JSON body counts. Anything else fails the call, and the model sees
  * `{ "error": "http_error", "status": 404 }`, never the body. Redirects aren't followed. Each call
- * counts against `limits.remoteCallsPerTurn` and `limits.remoteCalls`.
+ * counts against `limits.remoteCalls`.
  */
 export function httpTool<
   Input extends z.ZodObject,

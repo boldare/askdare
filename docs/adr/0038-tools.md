@@ -183,7 +183,7 @@ Amended on 2026-11-30 (task t1, `httpTool` and the remote call limits), where th
 - **Decision 2, the template:** besides the rules above, the template may have no credentials, query, fragment, backslash or whitespace, and its path must be written as a URL keeps it (no empty, `.` or `..` segments, nothing that needs encoding), so the filled URL is compared with what the URL parser makes of it. `http:` works for `localhost`, `127.0.0.1` and `[::1]`, outside production. A placeholder may also name an enum or literal field; not a nullable one. A value with `/`, `\` or `%` fails the call as `.` and `..` do (the security review's hardening): encoded, it would stay in its segment for askdare, but a server or proxy that decodes the path before routing it would read more segments, or `..`, into it.
 - **Decision 2, the response:** a `204 No Content` or `205 Reset Content` counts, with `null` as the body, since a `DELETE` often answers with one. `query`, `headers`, `body` and `response` may be async; a `response` that throws fails the call, and the report keeps the status. A `2xx` JSON body that doesn't parse fails as `http_error` with its status; a body over `maxResponseBytes` fails with the tool's "too much data" text. The request is sent with `cache: 'no-store'`, so a framework's fetch cache never answers one visitor with another's result.
 - **Decision 2, approval:** `approval` on `httpTool` takes only `false` until 0.8-t3 adds the approval of decision 4.
-- **Decision 5, the counts:** `limits.remoteCallsPerTurn` is counted in the turn; the daily counters per visitor or user, per IP (both `perVisitorPerDay`) and per bot are taken when the call starts, after its arguments were validated, and refunded together when one refuses it, as handoff's are. A call refused by the turn's limit takes nothing from the day. The console's playground counts like a visitor; `askdare eval` counts against the bot's daily count only (ADR-0035, decision 4). A rate-limit store that fails refuses the call. The kill switch refuses every remote call.
+- **Decision 5, the counts:** `limits.remoteCalls.perTurn` is counted in the turn; the daily counters per visitor or user, per IP (both `perVisitorPerDay`) and per bot are taken when the call starts, after its arguments were validated, and refunded together when one refuses it, as handoff's are. A call refused by the turn's limit takes nothing from the day. The console's playground counts like a visitor; `askdare eval` counts against the bot's daily count only (ADR-0035, decision 4). A rate-limit store that fails refuses the call. The kill switch refuses every remote call.
 - **Decision 5, the report:** `ChatToolCallReport.kind` is required (every report since 0.8 has it) and `status` is set for `http` calls whose server answered, failed ones included.
 
 ## As built in 0.8-t3
@@ -218,13 +218,20 @@ Amended on 2026-11-30 (task t4, the MCP add-on), where the code differs from or 
 - **`doctor`:** per server, `mcp.reachable` (connect, initialize and list within 5 s, failing otherwise), `mcp.allowed` (a warning naming the missing tools), `mcp.changed` (a warning naming the changed ones), one warning for tools left out with why, and the fingerprints, four per line.
 - **Not checked live:** against a third-party MCP server, and OpenAI's acceptance of the schemas real servers list with `strict: false`; a schema the API refuses would fail the bot's turns until the tool is taken out of `allow`.
 
+## As built in 0.8-z1 (the API review)
+
+Amended on 2026-11-30 (task z1), as the maintainer settled before 0.8.0 shipped:
+- **Decision 5, the names:** the per-turn limit is `limits.remoteCalls.perTurn`, beside `perBotPerDay` and `perVisitorPerDay` in `RemoteCallLimits`, so the remote call limits are named as `webSearch.limits` are. t1 built it as `limits.remoteCallsPerTurn`, which never shipped, so there is no alias. Default and range are unchanged (5, 0 to 50).
+- **Decision 4, the MCP add-on's approval:** `McpAllowedTool.approval` is core's `ToolApproval` (with the arguments as `Readonly<Record<string, unknown>>`), exported from `@boldare/askdare`; the add-on's own `McpApproval` is gone.
+- **Decision 1, fingerprints:** their format (`sha256:` and 32 hex digits, over the name, description, input schema and `readOnlyHint`) is public API (ADR-0006), since apps pin them in `allow`: changing it is a breaking change.
+
 ## Consequences
 
 - **New public API ([ADR-0006](0006-support-matrix-and-versioning.md), when each part ships):**
   - `httpTool` and its option types;
   - `webSearch` in `defineBot`, the reserved tool name `web_search`, `webSearchCalls` in the usage report;
   - `approval` in `defineTool`; the `tool.approval` event, the `approval` field of `POST /messages` and of the history response (additive in protocol version 1); `ChatMessage.approval` and `actions.approve`; the `ToolApproval` primitive, its parts and the `approval.*` texts;
-  - `limits.remoteCallsPerTurn` and `limits.remoteCalls`, and `kind` and `status` in `ChatToolCallReport`;
+  - `limits.remoteCalls` (`perTurn`, `perBotPerDay`, `perVisitorPerDay`), and `kind` and `status` in `ChatToolCallReport`;
   - `@boldare/askdare-mcp` with `mcpTools`, and three `doctor` checks.
 - **Tools with side effects become possible for an anonymous bot,** with the visitor's approval. Approval is consent, not authentication: the tool still decides whose account it acts on from the verified identity, never from the arguments, and the docs say so. `THREAT_MODEL.md` T6 and T11 change their "not supported yet" when approval ships.
 - **A turn can end in the middle of a step** for the first time, with a call left open until the visitor answers. The repair path for open calls becomes part of normal operation, not only of aborted turns.

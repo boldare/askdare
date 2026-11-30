@@ -101,16 +101,16 @@ export interface BotLimits {
    */
   readonly compactAt?: number;
   /**
-   * Remote calls (`httpTool`, MCP) per turn; past it, a call fails and the model is told to
-   * answer without it. Default 5.
+   * Remote calls (`httpTool`, MCP) per turn and per UTC day. A call counts as it starts, failed
+   * or not; past a limit, it fails and the model is told to answer without it.
    */
-  readonly remoteCallsPerTurn?: number;
-  /** Remote calls (`httpTool`, MCP) per UTC day. A call counts as it starts, failed or not. */
   readonly remoteCalls?: RemoteCallLimits;
 }
 
-/** Daily limits on a bot's remote calls (ADR-0038, decision 5). */
+/** Limits on a bot's remote calls (ADR-0038, decision 5), named as `webSearch.limits` are. */
 export interface RemoteCallLimits {
+  /** In one turn. Default 5. */
+  readonly perTurn?: number;
   /** Across all visitors; then `onError` hears it once a day. Default 1 000. */
   readonly perBotPerDay?: number;
   /** Per visitor or signed-in user, and per client IP. Default 100. */
@@ -523,8 +523,7 @@ const DEFAULT_LIMITS: ResolvedLimits = {
   voiceSecondsPerDay: 3_600,
   voiceSecondsPerIpPerDay: 600,
   compactAt: undefined,
-  remoteCallsPerTurn: 5,
-  remoteCalls: { perBotPerDay: 1_000, perVisitorPerDay: 100 },
+  remoteCalls: { perTurn: 5, perBotPerDay: 1_000, perVisitorPerDay: 100 },
 };
 
 /**
@@ -658,9 +657,9 @@ const definitionShape = z.object({
       voiceSecondsPerDay: z.number().int().min(60).optional(),
       voiceSecondsPerIpPerDay: z.number().int().min(60).optional(),
       compactAt: z.number().int().min(COMPACT_AT.min).max(COMPACT_AT.max).optional(),
-      remoteCallsPerTurn: z.number().int().min(0).max(50).optional(),
       remoteCalls: z
         .object({
+          perTurn: z.number().int().min(0).max(50).optional(),
           perBotPerDay: z.number().int().min(0).max(1_000_000).optional(),
           perVisitorPerDay: z.number().int().min(0).max(100_000).optional(),
         })

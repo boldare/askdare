@@ -155,9 +155,9 @@ export interface StreamTurnOptions {
   /** The daily web search counters, for a bot with `webSearch`; see `TurnRequest`. */
   readonly webSearch?: TurnWebSearch | undefined;
   /**
-   * Takes one remote call from the day's limits (`limits.remoteCalls`); false when one is used
-   * up. The turn's own limit, `limits.remoteCallsPerTurn`, is counted here first. Absent: only
-   * the turn's limit applies.
+   * Takes one remote call from the day's limits (`limits.remoteCalls.perBotPerDay` and
+   * `perVisitorPerDay`); false when one is used up. The turn's own limit,
+   * `limits.remoteCalls.perTurn`, is counted here first. Absent: only the turn's limit applies.
    */
   readonly takeRemoteCall?: (() => Promise<boolean>) | undefined;
   /**
@@ -401,7 +401,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       let remoteCalls = 0;
       const remoteCall = async (): Promise<boolean> => {
         remoteCalls += 1;
-        if (remoteCalls > bot.limits.remoteCallsPerTurn) return false;
+        if (remoteCalls > bot.limits.remoteCalls.perTurn) return false;
         return options.takeRemoteCall ? options.takeRemoteCall() : true;
       };
 

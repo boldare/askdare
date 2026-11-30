@@ -305,7 +305,7 @@ Limits bound what visitors can cost ([ADR-0004](adr/0004-threat-model.md)). Ever
 | `voiceSecondsPerDay` | `3600` | Seconds of speech transcribed per UTC day, across all visitors | 60 or more |
 | `voiceSecondsPerIpPerDay` | `600` | Seconds of speech transcribed per client IP per UTC day | 60 or more |
 | `compactAt` | unset | Input tokens of a turn's last model call at which askdare compacts the conversation after the turn. Only with a store that keeps the items; see [Compaction](#compaction). | 20,000–272,000 |
-| `remoteCallsPerTurn` | `5` | Remote calls ([`httpTool`](tools.md#calling-your-own-api-with-httptool), MCP) per turn | 0–50 |
+| `remoteCalls.perTurn` | `5` | Remote calls ([`httpTool`](tools.md#calling-your-own-api-with-httptool), MCP) per turn | 0–50 |
 | `remoteCalls.perBotPerDay` | `1_000` | Remote calls per UTC day, across all visitors | 0–1,000,000 |
 | `remoteCalls.perVisitorPerDay` | `100` | Remote calls per UTC day per visitor (or signed-in user), and the same per client IP | 0–100,000 |
 
@@ -316,7 +316,7 @@ What happens at a limit:
 - **Speech budgets** reserve `voice.maxSeconds` per dictation, then charge the duration OpenAI reports. When one is spent, dictation answers `budget_exceeded` until midnight UTC.
 - **`maxInputChars`** rejects a longer message with `invalid_input`.
 - **`compactAt`** reserves the compaction's estimate against the same token budgets after the turn, and skips the compaction when they can't hold it.
-- **Remote calls** count as each call starts, and a call that then fails stays counted. Past `remoteCallsPerTurn` or a daily count, the call fails without being sent, and the model is told to answer without it; the visitor still gets an answer. When `remoteCalls.perBotPerDay` runs out, `onError` hears it once a day (`budget_exceeded`, without IPs). The console's playground counts like a visitor; `askdare eval` counts against the bot's daily count only. `remoteCalls` is set as an object, and a field you leave out keeps its default: `remoteCalls: { perVisitorPerDay: 20 }`.
+- **Remote calls** count as each call starts, and a call that then fails stays counted. Past `remoteCalls.perTurn` or a daily count, the call fails without being sent, and the model is told to answer without it; the visitor still gets an answer. When `remoteCalls.perBotPerDay` runs out, `onError` hears it once a day (`budget_exceeded`, without IPs). The console's playground counts like a visitor; `askdare eval` counts against the bot's daily count only. `remoteCalls` is set as an object, and a field you leave out keeps its default: `remoteCalls: { perVisitorPerDay: 20 }`.
 
 A few limits are fixed:
 

@@ -381,7 +381,10 @@ describe('streamTurn', () => {
       day -= 1;
       return day >= 0;
     });
-    const limited: Bot = { ...bot, limits: { ...bot.limits, remoteCallsPerTurn: 5 } };
+    const limited: Bot = {
+      ...bot,
+      limits: { ...bot.limits, remoteCalls: { ...bot.limits.remoteCalls, perTurn: 5 } },
+    };
     await collect(streamTurn(options({ gateway, bot: limited, takeRemoteCall })));
     // Five for the turn, of which the day had four; the turn's limit refused the rest uncounted.
     expect(answers).toEqual([true, true, true, true, false, false, false]);

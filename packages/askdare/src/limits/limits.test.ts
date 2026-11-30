@@ -675,17 +675,24 @@ describe.each([
     };
   }
 
-  it('allows the defaults: 1,000 per bot and 100 per visitor a day', () => {
+  it('allows the defaults: 5 per turn, 1,000 per bot and 100 per visitor a day', () => {
     const plain = createBot({ id: 'p', model: 'm', instructions: 'x' });
-    expect(plain.limits.remoteCalls).toEqual({ perBotPerDay: 1_000, perVisitorPerDay: 100 });
-    expect(plain.limits.remoteCallsPerTurn).toBe(5);
+    expect(plain.limits.remoteCalls).toEqual({
+      perTurn: 5,
+      perBotPerDay: 1_000,
+      perVisitorPerDay: 100,
+    });
     const partial = createBot({
       id: 'q',
       model: 'm',
       instructions: 'x',
       limits: { remoteCalls: { perVisitorPerDay: 7 } },
     });
-    expect(partial.limits.remoteCalls).toEqual({ perBotPerDay: 1_000, perVisitorPerDay: 7 });
+    expect(partial.limits.remoteCalls).toEqual({
+      perTurn: 5,
+      perBotPerDay: 1_000,
+      perVisitorPerDay: 7,
+    });
   });
 
   it('counts per visitor, per IP and per bot, and refunds what a refused call took', async () => {

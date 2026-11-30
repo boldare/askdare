@@ -9,7 +9,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0003](0003-conversation-state.md) | Conversation state without a database | Accepted (spike S1; extended by ADR-0024) |
 | [0004](0004-threat-model.md) | Threat model for a public, anonymous chatbot | Accepted |
 | [0005](0005-embedding-model.md) | Embedding model (loader + iframe served by the route handler) | Accepted for 0.1 (storage rule and loader budget amended by ADR-0033) |
-| [0006](0006-support-matrix-and-versioning.md) | Support matrix and versioning policy | Accepted (React budget superseded by ADR-0023 and ADR-0028; 0.6 surface added 2026-11-25, 0.7 surface 2026-11-27) |
+| [0006](0006-support-matrix-and-versioning.md) | Support matrix and versioning policy | Accepted (React budget superseded by ADR-0023 and ADR-0028; 0.6 surface added 2026-11-25, 0.7 surface 2026-11-27, 0.8 surface 2026-11-30) |
 | [0007](0007-tooling.md) | Tooling | Accepted |
 | [0008](0008-ui-customization-and-themes.md) | UI customization layers and built-in themes | Accepted |
 | [0009](0009-visitor-identity.md) | Visitor identity with identify() | Accepted |
