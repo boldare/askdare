@@ -6,13 +6,17 @@
 export interface ApiError {
   readonly code: string;
   readonly message: string;
+  readonly retryAfterMs?: number | undefined;
 }
 
 export class ConsoleError extends Error {
   readonly code: string;
+  /** How long a limit asks to wait, for `rate_limited`. */
+  readonly retryAfterMs: number | undefined;
   constructor(error: ApiError) {
     super(error.message);
     this.code = error.code;
+    this.retryAfterMs = error.retryAfterMs;
   }
 }
 

@@ -3,7 +3,7 @@
  * Small pieces every view uses: icons, status badges, notices and the words for errors. Everything
  * here renders text nodes; nothing takes HTML.
  */
-import type { ComponentChildren, FunctionComponent } from 'preact';
+import { type ComponentChildren, type FunctionComponent, h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { ConsoleError } from './api';
 
@@ -66,6 +66,52 @@ export function SourceLink(props: { readonly title: string; readonly url?: strin
     </a>
   ) : (
     props.title
+  );
+}
+
+/** A view from a chunk of its own: how to load it, and the component once loaded. */
+export interface LazyView<P> {
+  readonly load: () => Promise<FunctionComponent<P>>;
+  loaded?: FunctionComponent<P> | undefined;
+  loading?: Promise<FunctionComponent<P>> | undefined;
+}
+
+/** A view that loads its chunk the first time it shows. */
+export const lazyView = <P,>(load: () => Promise<FunctionComponent<P>>): LazyView<P> => ({ load });
+
+/**
+ * Shows a view from a chunk of its own, loaded the first time it shows, so the page stays within
+ * its budget: a spinner until then, and a notice if the chunk can't be loaded (the next showing
+ * tries again).
+ */
+export function Lazy<P extends object>(props: { readonly view: LazyView<P>; readonly props: P }) {
+  const { view } = props;
+  const [component, setComponent] = useState(() => view.loaded);
+  const [failed, setFailed] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per showing
+  useEffect(() => {
+    if (component) return;
+    let live = true;
+    view.loading ??= view.load().then((loaded) => {
+      view.loaded = loaded;
+      return loaded;
+    });
+    view.loading.then(
+      (loaded) => live && setComponent(() => loaded),
+      () => {
+        view.loading = undefined;
+        if (live) setFailed(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (component) return h(component, props.props);
+  return failed ? (
+    <ErrorNotice>This part of the console could not be loaded. Reload the page.</ErrorNotice>
+  ) : (
+    <Spinner label="Loading…" />
   );
 }
 

@@ -20,6 +20,7 @@ import {
 } from '../eval/grader';
 import type { CitedSource, GradeResult, TokenUsage, TurnObserver } from '../gateway';
 import { canonicalLocale } from '../i18n/texts';
+import type { EvalTurnLimitKeys, TurnReservation } from '../limits/limits';
 import {
   EVAL_GRADER_VERSION,
   EVAL_PROTOCOL,
@@ -59,12 +60,37 @@ export interface EvalOptions {
 
 /** Eval requests one instance runs at once; more answer `rate_limited` (ADR-0035, decision 4). */
 export const MAX_EVAL_RUNS = 8;
+/** Runs under way per handler, shared by `/eval` and the console's Tests view (0.8-q4). */
+const runningByConfig = new WeakMap<object, { count: number }>();
 /** Bounds deleting a run's conversation, which outlives the request. */
 const DELETE_TIMEOUT_MS = 60_000;
 /** What a form shown in an eval turn gets in place of a handle: nobody can send it. */
 const EVAL_FORM_HANDLE = 'eval';
 /** Errors that end an eval turn as a result the checks look at, not as a failed request. */
 const ANSWER_ERRORS: ReadonlySet<ErrorCode> = new Set(['content_blocked']);
+
+/**
+ * Reserves one turn of a run: by default the eval path's own (the bot's daily budgets only); the
+ * console's Tests view passes the playground's, so its runs count against the admin's own limits.
+ */
+export type EvalReserve = (bot: Bot, keys: EvalTurnLimitKeys) => Promise<TurnReservation>;
+
+/** `POST <basePath>/eval`, and the same run for the console's Tests view (0.8-q4). */
+export type EvalRoute = ((
+  request: Request,
+  findBot: (botId: string) => Bot | undefined,
+) => Promise<Response>) & {
+  /**
+   * One run of one case, for a caller that already checked who asks (the console checks the
+   * admin's role and scope): the option checked and an eval slot held, as `/eval` does.
+   */
+  readonly run: (
+    request: Request,
+    bot: Bot,
+    body: EvalRequest,
+    reserve: EvalReserve,
+  ) => Promise<Response>;
+};
 
 export interface EvalRouteDependencies {
   readonly config: HandlerConfig;
@@ -198,19 +224,23 @@ async function readEvalRequest(request: Request): Promise<EvalRequest> {
  * the bot's daily budget and `onUsage` (with `source: 'eval'`) count it. Handoffs and forms are
  * recorded for the checks and never delivered. The conversation is deleted when the run ends.
  */
-export function createEvalRoute(
-  dependencies: EvalRouteDependencies,
-): (request: Request, findBot: (botId: string) => Bot | undefined) => Promise<Response> {
+export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute {
   const { config, report } = dependencies;
   /** The option, checked on the first request as secrets are. */
   let resolved: ResolvedEvalOptions | undefined;
-  let running = 0;
+  let running = runningByConfig.get(config);
+  if (!running) {
+    running = { count: 0 };
+    runningByConfig.set(config, running);
+  }
+  const slots = running;
 
   const run = async (
     request: Request,
     bot: Bot,
     body: EvalRequest,
     grader: ResolvedEvalOptions['grader'],
+    reserve: EvalReserve = (target, keys) => config.limits.beginEvalTurn(target, keys),
   ): Promise<Response> => {
     const testCase = body.case;
     const locale = canonicalLocale(testCase.language ?? body.language);
@@ -262,7 +292,7 @@ export function createEvalRoute(
         const turn = newTurn();
         last = turn;
         ran += 1;
-        const reservation = await config.limits.beginEvalTurn(bot, {
+        const reservation = await reserve(bot, {
           conversationId,
           inputChars: text.length + bot.instructions(context).length,
         });
@@ -525,23 +555,40 @@ export function createEvalRoute(
     return jsonResponse(result);
   };
 
-  return async (request, findBot) => {
-    const tokens = await config.tokens();
-    await tokens.verifyEval(bearerToken(request));
+  /** Checks the option once and holds one of the handler's eval slots around `work`. */
+  const inSlot = async (
+    work: (options: ResolvedEvalOptions) => Promise<Response>,
+  ): Promise<Response> => {
     // A misconfigured option fails every run with its setting named, as a missing secret does.
     resolved ??= resolveEvalOptions(dependencies.options);
-    if (running >= MAX_EVAL_RUNS) {
+    const options = resolved;
+    if (slots.count >= MAX_EVAL_RUNS) {
       throw new AskdareError('rate_limited', { retryAfterMs: 1_000 });
     }
-    running += 1;
+    slots.count += 1;
     try {
+      return await work(options);
+    } finally {
+      slots.count -= 1;
+    }
+  };
+
+  const route = async (
+    request: Request,
+    findBot: (botId: string) => Bot | undefined,
+  ): Promise<Response> => {
+    const tokens = await config.tokens();
+    await tokens.verifyEval(bearerToken(request));
+    return inSlot(async (options) => {
       const body = await readEvalRequest(request);
       const botId = body.case.bot ?? body.bot;
       const bot = findBot(botId);
       if (!bot) throw invalid('This app has no bot with that ID.');
-      return await run(request, bot, body, resolved.grader);
-    } finally {
-      running -= 1;
-    }
+      return run(request, bot, body, options.grader);
+    });
   };
+  return Object.assign(route, {
+    run: (request: Request, bot: Bot, body: EvalRequest, reserve: EvalReserve) =>
+      inSlot((options) => run(request, bot, body, options.grader, reserve)),
+  });
 }

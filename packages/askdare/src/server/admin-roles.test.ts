@@ -30,6 +30,8 @@ describe('hasRole', () => {
       conversations: 'reviewer',
       conversation: 'reviewer',
       'delete-conversation': 'owner',
+      cases: 'developer',
+      'run-case': 'developer',
     });
   });
 });

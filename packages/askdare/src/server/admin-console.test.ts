@@ -52,8 +52,13 @@ const consoleAssets: ConsoleAssets = {
   ADMIN_CSS: 'body{}',
   ADMIN_JS_FILE: 'console.0123456789ab.js',
   ADMIN_CSS_FILE: 'console.ba9876543210.css',
-  ADMIN_CHUNKS: { 'shared.00112233aabb.js': 'export{}', 'markdown.44556677ccdd.js': 'export{}' },
-  ADMIN_PRELOAD_FILE: 'shared.00112233aabb.js',
+  ADMIN_CHUNKS: {
+    'shared.00112233aabb.js': 'export{}',
+    'common.8899aabbccdd.js': 'export{}',
+    'markdown.44556677ccdd.js': 'export{}',
+    'tests.0a1b2c3d4e5f.js': 'export{}',
+  },
+  ADMIN_PRELOAD_FILES: ['shared.00112233aabb.js', 'common.8899aabbccdd.js'],
 };
 
 const bot = createBot({
@@ -137,6 +142,7 @@ function setup(
     identity?: false;
     /** Bots besides `support` and `docs`. */
     bots?: readonly Bot[];
+    eval?: HandlerConfig['eval'];
   } = {},
 ): Setup {
   script = async () => {};
@@ -199,6 +205,7 @@ function setup(
         : createIdentityVerifier({ secret: IDENTITY_SECRET, chatSecret: CHAT_SECRET }),
     waitUntil: (work) => settled.push(work),
     admin,
+    ...(options.eval ? { eval: options.eval } : {}),
   });
   return { handler, store, conversations, usage, errors, settled, handoffs, leads };
 }
@@ -271,12 +278,13 @@ describe('the admin console route', () => {
     expect((await handler(new Request(`${BASE}/admin/api/config`))).status).toBe(404);
   });
 
-  it('serves the script chunks and preloads the shared one', async () => {
+  it('serves the script chunks and preloads those it imports at once', async () => {
     const { handler } = setup();
     const html = await (await handler(new Request(`${BASE}/admin`))).text();
-    expect(html).toContain(
-      `<link rel="modulepreload" href="/api/chat/admin/${consoleAssets.ADMIN_PRELOAD_FILE}">`,
-    );
+    for (const file of consoleAssets.ADMIN_PRELOAD_FILES) {
+      expect(html).toContain(`<link rel="modulepreload" href="/api/chat/admin/${file}">`);
+    }
+    expect(html).not.toContain('tests.0a1b2c3d4e5f.js');
     for (const file of Object.keys(consoleAssets.ADMIN_CHUNKS)) {
       const chunk = await handler(new Request(`${BASE}/admin/${file}`));
       expect(chunk.status).toBe(200);
@@ -1203,6 +1211,8 @@ describe('roles and a bot scope (ADR-0034)', () => {
       conversations: 'reviewer',
       conversation: 'reviewer',
       'delete-conversation': 'owner',
+      cases: 'developer',
+      'run-case': 'developer',
       'dashboard/days': 'viewer',
       'dashboard/conversations': 'reviewer',
       'dashboard/ratings': 'reviewer',
@@ -1710,5 +1720,283 @@ describe('deleting a conversation from the console (0.8-a2)', () => {
     const token = await signInAs(handler, 'owner');
     const response = await remove(handler, token, await referenceFor(token, 'c_any'));
     expect(response.status).toBe(404);
+  });
+});
+
+describe('the Tests view and drafts from 👎 (0.8-q4)', () => {
+  const ALLOW = {
+    reviewer: 'reviewer',
+    developer: 'developer',
+    'docs-developer': { role: 'developer', bots: ['docs'] },
+  } as const;
+  const supportCases = {
+    version: 1,
+    bot: 'support',
+    language: 'en',
+    cases: [
+      { id: 'greets', tags: ['smoke'], turns: ['Hi'], expect: { facts: [['hello']] } },
+      { id: 'polish', language: 'pl', turns: ['Cześć'], expect: { notSay: ['Hello'] } },
+      { id: 'unreviewed', turns: ['Price?'], expect: {}, draft: true },
+    ],
+  };
+  const docsCases = {
+    version: 1,
+    bot: 'docs',
+    language: 'en',
+    cases: [
+      { id: 'docs/one', turns: ['Read?'], expect: {} },
+      { id: 'also-support', bot: 'support', turns: ['Also?'], expect: {} },
+    ],
+  };
+  const evalOptions = { cases: [supportCases, docsCases] };
+
+  let ip = 200;
+  async function signInAs(handler: RequestHandler, sub: string): Promise<string> {
+    ip += 1;
+    const response = await handler(
+      post(
+        '/admin/api/session',
+        { identity: await identityToken(sub) },
+        { 'x-test-ip': `10.0.2.${ip}` },
+      ),
+    );
+    expect(response.status, sub).toBe(200);
+    return ((await response.json()) as { token: string }).token;
+  }
+  const listCases = async (handler: RequestHandler, token: string, botId: string) =>
+    handler(post('/admin/api/cases', { bot: botId }, bearer(token)));
+  const runCase = (
+    handler: RequestHandler,
+    token: string,
+    body: { bot: string; index: number; id: string },
+  ) => handler(post('/admin/api/run-case', body, bearer(token)));
+  const code = async (response: Response) =>
+    ((await response.json()) as { error: { code: string } }).error.code;
+
+  it("lists a bot's cases in the order of the files, each with its language", async () => {
+    const { handler } = setup({ console: { allow: ALLOW }, eval: evalOptions });
+    const token = await signInAs(handler, 'developer');
+    const response = await listCases(handler, token, 'support');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const { cases } = (await response.json()) as { cases: { id: string; language: string }[] };
+    expect(cases.map(({ id, language }) => [id, language])).toEqual([
+      ['greets', 'en'],
+      ['polish', 'pl'],
+      ['unreviewed', 'en'],
+      ['also-support', 'en'],
+    ]);
+    expect(cases[0]).toMatchObject({ tags: ['smoke'], expect: { facts: [['hello']] } });
+  });
+
+  it('lists no cases without eval.cases', async () => {
+    const { handler } = setup({ console: { allow: ALLOW } });
+    const token = await signInAs(handler, 'developer');
+    expect(await (await listCases(handler, token, 'support')).json()).toEqual({ cases: [] });
+    expect((await runCase(handler, token, { bot: 'support', index: 0, id: 'greets' })).status).toBe(
+      404,
+    );
+  });
+
+  it('runs a case through the eval path, with its answer, and records nothing', async () => {
+    const setupResult = setup({ console: { allow: ALLOW }, eval: evalOptions });
+    const { handler, store, usage, conversations } = setupResult;
+    const created: string[] = [];
+    const create = conversations.create.bind(conversations);
+    conversations.create = async (owner, signal) => {
+      const id = await create(owner, signal);
+      created.push(id);
+      return id;
+    };
+    const token = await signInAs(handler, 'developer');
+    const response = await runCase(handler, token, { bot: 'support', index: 0, id: 'greets' });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-security-policy')).toBe(
+      CONSOLE_HEADERS['Content-Security-Policy'],
+    );
+    const result = (await response.json()) as {
+      id: string;
+      passed: boolean;
+      answer: string;
+      checks: { check: string; verdict: string }[];
+    };
+    expect(result).toMatchObject({ id: 'greets', passed: true, answer: 'Hello!' });
+    expect(result.checks).toContainEqual({ check: 'facts', verdict: 'pass' });
+    expect(usage.at(-1)).toMatchObject({ bot: 'support', source: 'eval' });
+    // Eval turns are not visitors': no admin records, and the run's conversation is gone.
+    const page = await store.conversations({
+      from: today(),
+      to: today(),
+      source: 'all',
+      order: 'latest',
+      limit: 10,
+    });
+    expect(page.items).toEqual([]);
+    expect(created).toHaveLength(1);
+    expect(await conversations.info(created[0] ?? '')).toBeUndefined();
+    // Another file's case for the same bot, in the case's own language.
+    const polish = await runCase(handler, token, { bot: 'support', index: 1, id: 'polish' });
+    expect(((await polish.json()) as { passed: boolean }).passed).toBe(false);
+    expect(turns.at(-1)?.context.locale).toBe('pl');
+  });
+
+  it('refuses a bot outside the scope, a stale case and a draft', async () => {
+    const { handler } = setup({ console: { allow: ALLOW }, eval: evalOptions });
+    const scoped = await signInAs(handler, 'docs-developer');
+    expect((await listCases(handler, scoped, 'support')).status).toBe(404);
+    const outside = await runCase(handler, scoped, { bot: 'support', index: 0, id: 'greets' });
+    expect(outside.status).toBe(404);
+    expect(await code(outside)).toBe('not_found');
+    expect((await runCase(handler, scoped, { bot: 'docs', index: 0, id: 'docs/one' })).status).toBe(
+      200,
+    );
+    const token = await signInAs(handler, 'developer');
+    // The list the page holds is from before a deploy: nothing runs.
+    expect((await runCase(handler, token, { bot: 'support', index: 0, id: 'polish' })).status).toBe(
+      404,
+    );
+    expect((await runCase(handler, token, { bot: 'support', index: 9, id: 'greets' })).status).toBe(
+      404,
+    );
+    expect((await runCase(handler, token, { bot: 'nobody', index: 0, id: 'greets' })).status).toBe(
+      404,
+    );
+    const draft = await runCase(handler, token, { bot: 'support', index: 2, id: 'unreviewed' });
+    expect(draft.status).toBe(400);
+    expect(await code(draft)).toBe('invalid_input');
+  });
+
+  it('refuses a reviewer both actions, whatever the body', async () => {
+    const { handler } = setup({ console: { allow: ALLOW }, eval: evalOptions });
+    const token = await signInAs(handler, 'reviewer');
+    const before = turns.length;
+    expect((await listCases(handler, token, 'support')).status).toBe(404);
+    const run = await runCase(handler, token, { bot: 'support', index: 0, id: 'greets' });
+    expect(run.status).toBe(404);
+    expect(turns.length).toBe(before);
+  });
+
+  it("counts runs against the playground's limits for the admin", async () => {
+    const tight = createBot({
+      id: 'tight',
+      model: 'test-model',
+      instructions: 'Be brief.',
+      limits: { messagesPerVisitorPerMinute: 1 },
+    });
+    const { handler } = setup({
+      console: { allow: ALLOW },
+      bots: [tight],
+      eval: {
+        cases: [
+          {
+            version: 1,
+            bot: 'tight',
+            language: 'en',
+            cases: [{ id: 'a', turns: ['A'], expect: {} }],
+          },
+        ],
+      },
+    });
+    const token = await signInAs(handler, 'developer');
+    expect((await runCase(handler, token, { bot: 'tight', index: 0, id: 'a' })).status).toBe(200);
+    const limited = await runCase(handler, token, { bot: 'tight', index: 0, id: 'a' });
+    expect(limited.status).toBe(429);
+    const body = (await limited.json()) as { error: { code: string; retryAfterMs?: number } };
+    expect(body.error.code).toBe('rate_limited');
+    expect(body.error.retryAfterMs).toBeGreaterThan(0);
+  });
+
+  it('refuses an invalid eval.cases as a setup error', async () => {
+    const { handler } = setup({
+      console: { allow: ALLOW },
+      eval: { cases: [{ version: 2, bot: 'support' }] },
+    });
+    const token = await signInAs(handler, 'developer');
+    const response = await listCases(handler, token, 'support');
+    expect(response.status).toBe(503);
+    expect(await code(response)).toBe('bot_unavailable');
+  });
+
+  async function referenceFor(token: string, conversationId: string): Promise<string> {
+    const session = await tokens.verifyAdmin(token);
+    return tokens.sealAdminReference(conversationId, session.session, session.expiresAt);
+  }
+  const key = (conversationId: string, at: number) =>
+    ({ bot: 'support', conversationId, visitor: 'v_1', at, source: 'chat' }) as const;
+  const transcript = { attachments: 0, citations: [], reason: 'completed' } as const;
+
+  it("marks a review's 👎 answers with the visitor's comment, and only that conversation's", async () => {
+    const store = memoryAdminStore();
+    const { handler } = setup({ console: { allow: ALLOW }, store });
+    const at = Date.now() - 60_000;
+    await store.recordTranscript({
+      ...key('c_rated', at),
+      ...transcript,
+      itemId: 'msg_1',
+      input: 'What does Team cost?',
+      answer: '€7.',
+    });
+    await store.recordTranscript({
+      ...key('c_rated', at + 1),
+      ...transcript,
+      itemId: 'msg_2',
+      input: 'Thanks',
+      answer: 'You are welcome.',
+    });
+    await store.recordRating({
+      ...key('c_rated', at + 2),
+      itemId: 'msg_1',
+      rating: 'down',
+      comment: 'Wrong price',
+    });
+    // Another conversation's 👎 of an answer with the same item ID, and a 👍 here.
+    await store.recordRating({ ...key('c_other', at), itemId: 'msg_2', rating: 'down' });
+    await store.recordRating({ ...key('c_rated', at + 3), itemId: 'msg_2', rating: 'up' });
+    const token = await signInAs(handler, 'reviewer');
+    const review = (await (
+      await handler(
+        post(
+          '/admin/api/conversation',
+          { conversation: await referenceFor(token, 'c_rated') },
+          bearer(token),
+        ),
+      )
+    ).json()) as { bot: string; signedIn?: boolean; transcript: Record<string, unknown>[] };
+    expect(review.bot).toBe('support');
+    expect(review.transcript[0]).toMatchObject({ rated: 'down', comment: 'Wrong price' });
+    expect(review.transcript[1]).not.toHaveProperty('rated');
+    expect(review.signedIn).toBeUndefined();
+  });
+
+  it("marks the conversation store's history, and says when the visitor was signed in", async () => {
+    const store = memoryAdminStore();
+    const setupResult = setup({ console: { allow: ALLOW }, store });
+    const { handler, conversations } = setupResult;
+    const id = await conversations.create({ botId: 'support', owner: 'user:5f1e' });
+    await conversations.append(id, [
+      { id: 'msg_q', type: 'message', role: 'user', parts: [{ type: 'text', text: 'Hi' }] },
+      {
+        id: 'msg_a',
+        type: 'message',
+        role: 'assistant',
+        phase: 'final_answer',
+        parts: [{ type: 'text', text: 'Hello!' }],
+      },
+    ]);
+    await store.recordRating({ ...key(id, Date.now()), itemId: 'msg_a', rating: 'down' });
+    const token = await signInAs(handler, 'reviewer');
+    const review = (await (
+      await handler(
+        post(
+          '/admin/api/conversation',
+          { conversation: await referenceFor(token, id) },
+          bearer(token),
+        ),
+      )
+    ).json()) as { signedIn?: boolean; messages: Record<string, unknown>[] };
+    expect(review.signedIn).toBe(true);
+    expect(review.messages.find((message) => message['role'] === 'assistant')).toMatchObject({
+      rated: 'down',
+    });
   });
 });

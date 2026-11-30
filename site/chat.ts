@@ -5,6 +5,7 @@ import { upstashAdminStore, upstashStore, upstashTurnLog } from '@boldare/askdar
 import { adminUsers, readAdminAllow } from '@/admin-allow';
 import { bots } from '@/askdare.config';
 import { onHandoff, onLead } from '@/demo-hooks';
+import consoleCases from '@/evals/console.eval.json';
 
 // The demo's chat handlers, in a module of their own: a route file may export only HTTP methods,
 // and the cron route (app/api/cron/sweep) needs `sweep()` too (docs/admin.md, step 5).
@@ -54,6 +55,9 @@ export const chat: ChatHandlers = createChatHandler({
           transcripts: true,
           console: { allow: adminAllow, dashboard: adminDashboard({ prices }) },
         },
+        // Test cases the console's Tests view runs for a developer (docs/eval.md). This also turns
+        // on POST /api/chat/eval, which only a holder of CHAT_SECRET can call.
+        eval: { cases: [consoleCases] },
       }
     : {}),
 });
