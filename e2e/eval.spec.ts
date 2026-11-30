@@ -107,8 +107,7 @@ test('exits 2 when the app rejects the token', async () => {
   await cp(join(FIXTURES, 'passing'), join(work, 'evals'), { recursive: true });
   const run = await askdareEval(work, [], 'not-the-sites-secret-but-long-enough-anyway');
   expect(run.code).toBe(2);
-  // Refused at the first request, which asks for the bots' versions before any case runs.
-  expect(run.stderr).toContain('its CHAT_SECRET differs from yours');
+  expect(run.stdout).toContain('its CHAT_SECRET differs from yours');
 });
 
 test("loads the site's own set and refuses a run over the budget", async () => {

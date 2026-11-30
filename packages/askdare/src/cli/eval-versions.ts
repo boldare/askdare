@@ -45,6 +45,7 @@ export function withVersions(
   requested: readonly string[],
 ): VersionedCase[] {
   const items: VersionedCase[] = [];
+  const severalBots = new Set(cases.map((item) => item.bot)).size > 1;
   for (const item of cases) {
     const names = versions.get(item.bot);
     const own = names?.[0];
@@ -57,7 +58,7 @@ export function withVersions(
     for (const version of runs) {
       if (!names.includes(version)) {
         throw new EvalVersionsError(
-          `The bot "${item.bot}" has no version "${version}". It has: ${names.join(', ')}. Pick its cases with --bot.`,
+          `The bot "${item.bot}" has no version "${version}". It has: ${names.join(', ')}.${severalBots ? ' Pick the cases of a bot that has it with --bot.' : ''}`,
         );
       }
       items.push({ ...item, version });

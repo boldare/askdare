@@ -215,7 +215,7 @@ Summary
     …
 ```
 
-- **Each version is a case of its own.** The baseline, the results and the reports are keyed by bot, version and case: a baseline recorded for `v1` is never compared with a run of `shorter`, whose cases are **new** until you record one for it with `--update-baseline --version shorter` (or `all`). Recording one version keeps the other versions' entries; entries of a version the bot no longer has go.
+- **Each version is a case of its own.** The baseline, the results and the reports are keyed by bot, version and case: a baseline recorded for `v1` is never compared with a run of `shorter`, whose cases are **new** until you record one for it with `--update-baseline --version shorter` (or `all`). Recording one version keeps the other versions' entries; entries of a version the bot no longer has go, as the app at `--url` lists them, so record baselines against a deployment of the code you commit.
 - **Side by side:** with `--version`, every case line names its version (`support@shorter`), the summary gives each version's pass rate against its own baseline, and a case that ran in several versions gets one line with each version's result. The JUnit report has a test suite per bot and version (`support@shorter`), and the JSON report has `version` on every result and a `summary.versions` list.
 - **The budget** counts every version: two versions are twice the tokens. The estimate takes each version's own tokens per run from the baseline.
 - **`onUsage`** reports eval turns with `source: 'eval'` and the version that ran, the grader's call included. Eval turns write no admin records, so the dashboard's Versions table doesn't move.
@@ -274,7 +274,7 @@ The exit code:
 
 ## The budget
 
-Every run has a budget in tokens, `--max-tokens`, 1,000,000 by default. Before it starts, the CLI estimates the run: each case's tokens per run from the baseline, or 4,000 tokens per turn without one (plus 2,000 for a graded case's grader call), times the runs, plus the re-runs of cases that failed in the baseline. Above the budget, it refuses to start and prints the estimate (exit `2`). During the run it starts no new run once the budget is spent, and ends with what finished (exit `2`).
+Every run has a budget in tokens, `--max-tokens`, 1,000,000 by default. Before it starts, once the app has listed its bots' versions (so the app must be running), the CLI estimates the run: each case's tokens per run from the baseline, or 4,000 tokens per turn without one (plus 2,000 for a graded case's grader call), times the runs, plus the re-runs of cases that failed in the baseline. Above the budget, it refuses to start and prints the estimate (exit `2`). During the run it starts no new run once the budget is spent, and ends with what finished (exit `2`).
 
 askdare holds no prices, so the report lists input and output tokens per model for you to price. Spike s11's set of 132 cases on the `search_knowledge` path took about 3,100 input tokens per conversation: a run with its re-runs about half a million tokens, a 3-run baseline about 1.4 million, which needs `--max-tokens` raised.
 

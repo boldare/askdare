@@ -641,13 +641,12 @@ export async function evalCommand(
   };
   // Every bot of the folder, so the baseline can drop the versions a bot no longer has.
   const listed = await listVersions(client, [...new Set(all.map((item) => item.bot))]);
-  if (listed.kind !== 'ok') {
-    printError(`askdare eval: ${listed.message}`);
-    return 2;
-  }
-  let items: VersionedCase[];
+  // The app unreachable, or refusing the token, stops the run at its first request; the reports
+  // are still written, with no case run, so a CI job finds them and the reason.
+  const refused = listed.kind === 'ok' ? undefined : listed.message;
+  let items: VersionedCase[] = [];
   try {
-    items = withVersions(cases, listed.versions, options.versions);
+    if (listed.kind === 'ok') items = withVersions(cases, listed.versions, options.versions);
   } catch (error) {
     if (error instanceof EvalVersionsError) {
       printError(`askdare eval: ${error.message}`);
@@ -661,7 +660,7 @@ export async function evalCommand(
   const estimate = estimateTokens(items, index, options);
   const header = `askdare eval: ${cases.length} case${cases.length === 1 ? '' : 's'}${showVersions ? `, version${ran.length === 1 ? '' : 's'} ${ran.join(', ')},` : ''} against ${options.base}${options.updateBaseline ? `, ${options.runs} run${options.runs === 1 ? '' : 's'} each for the baseline` : ''}; estimated ${estimate.toLocaleString('en-US')} of ${options.maxTokens.toLocaleString('en-US')} tokens.`;
   const pretty = options.reporters.some((reporter) => reporter.kind === 'pretty');
-  if (pretty) print(`${header}\n`);
+  if (pretty && refused === undefined) print(`${header}\n`);
   if (estimate > options.maxTokens) {
     printError(
       `askdare eval: the run needs about ${estimate.toLocaleString('en-US')} tokens, over the budget of ${options.maxTokens.toLocaleString('en-US')}. Raise --max-tokens, or pick fewer cases with --bot, --case or --tag.`,
@@ -698,6 +697,7 @@ export async function evalCommand(
   const summary = summarize(verdicts, Math.round(performance.now() - started));
   const caseErrors = verdicts.filter((verdict) => verdict.outcome.error !== undefined).length;
   const stopped =
+    refused ??
     pool.stopped ??
     (caseErrors > 0
       ? `${caseErrors} case${caseErrors === 1 ? '' : 's'} could not finish a run.`
@@ -707,7 +707,7 @@ export async function evalCommand(
     failOnFail: options.failOnFail,
     incomplete: stopped !== undefined,
   });
-  if (options.updateBaseline && code !== 2) {
+  if (options.updateBaseline && code !== 2 && listed.kind === 'ok') {
     await writeBaseline(options.baseline, updateBaseline(baseline, outcomes, all, listed.versions));
   }
   const info: RunInfo = {

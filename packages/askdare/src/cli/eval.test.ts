@@ -493,8 +493,11 @@ describe('askdare eval exits 2 when it cannot run or finish', () => {
     const down = (async () => {
       throw new TypeError('fetch failed');
     }) as typeof fetch;
-    expect(await evaluate(down)).toBe(2);
-    expect(err.join('\n')).toContain('Could not reach http://localhost:3000/api/chat/eval');
+    expect(await evaluate(down, '--reporter', 'pretty', '--reporter', 'junit=junit.xml')).toBe(2);
+    expect(output()).toContain('Stopped: Could not reach http://localhost:3000/api/chat/eval');
+    // The report is still written, with no case run, so a CI job finds the reason.
+    const junit = await readFile(join(root, 'junit.xml'), 'utf8');
+    expect(junit).toContain('<testsuites name="askdare eval" tests="0"');
   });
 
   it('when a case times out on the server, after running the others', async () => {
@@ -612,6 +615,6 @@ describe('askdare eval against the eval route', () => {
   it('says how to turn the endpoint on when the app has no eval option', async () => {
     await cases([simple('echo')]);
     expect(await evaluate(route(false))).toBe(2);
-    expect(err.join('\n')).toContain('createChatHandler({ eval: {} })');
+    expect(output()).toContain('createChatHandler({ eval: {} })');
   });
 });
