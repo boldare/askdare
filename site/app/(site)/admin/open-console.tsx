@@ -1,14 +1,18 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 
 /** The console's address; the token goes in the fragment, which never reaches a server or a log. */
 const CONSOLE = '/api/chat/admin';
 
-/** Opens the console with a fresh identity token from the server action. */
+/**
+ * Opens the console with a fresh identity token from the server action, as soon as the page shows:
+ * signing in is the only step. The button is there for when that fails.
+ */
 export function OpenConsole({ token }: { readonly token: () => Promise<string | null> }) {
   const [pending, startTransition] = useTransition();
   const [failed, setFailed] = useState(false);
+  const started = useRef(false);
   const open = () =>
     startTransition(async () => {
       setFailed(false);
@@ -20,10 +24,17 @@ export function OpenConsole({ token }: { readonly token: () => Promise<string | 
         setFailed(true);
       }
     });
+  // Once: the action uses up the session, so a second call (Strict Mode's) would find none.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the page opens
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    open();
+  }, []);
   return (
     <>
       <button type="button" className="admin-primary" onClick={open} disabled={pending}>
-        {pending ? 'Opening…' : 'Open the console'}
+        {pending || !failed ? 'Opening the console…' : 'Open the console'}
       </button>
       {failed ? (
         <p className="admin-error" role="alert">

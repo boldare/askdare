@@ -11,7 +11,7 @@ const ADMIN = `${APP}/admin`;
 const COOKIE = '__Secure-askdare-admin';
 
 const signInButton = (page: Page) => page.getByRole('button', { name: 'Sign in with Google' });
-const openButton = (page: Page) => page.getByRole('button', { name: 'Open the console' });
+const openButton = (page: Page) => page.getByRole('button', { name: /^Open(ing)? the console/ });
 
 /** Through the provider's page as `account` (a button there), back to /admin. */
 async function signInAs(page: Page, account: string): Promise<void> {
@@ -43,7 +43,7 @@ test('/admin signed out offers Google, sets no cookie and sends the admin header
   expect(await siteCookies(context)).toEqual([]);
 });
 
-test('a listed Google account opens the console with no secret, then signs out', async ({
+test('a listed Google account goes straight into the console, and can sign in again', async ({
   page,
   context,
 }) => {
@@ -55,30 +55,33 @@ test('a listed Google account opens the console with no secret, then signs out',
   expect(authorize.searchParams.get('response_type')).toBe('code');
   expect(authorize.searchParams.get('code_challenge_method')).toBe('S256');
   expect(authorize.searchParams.get('redirect_uri')).toBe(`${APP}/admin/callback`);
+  const callback = page.waitForResponse((response) =>
+    response.url().startsWith(`${APP}/admin/callback`),
+  );
   await page.getByRole('button', { name: 'Listed', exact: true }).click();
-  await expect(page).toHaveURL(ADMIN);
-  await expect(page.getByText(`Signed in as ${LISTED_EMAIL}.`)).toBeVisible();
 
-  // The only cookie: the session's, on /admin, HttpOnly, Secure, Lax, for at most 8 hours.
-  const cookies = await siteCookies(context);
-  expect(cookies.map((cookie) => cookie.name)).toEqual([COOKIE]);
-  const [cookie] = cookies;
-  expect(cookie).toMatchObject({ path: '/admin', httpOnly: true, secure: true, sameSite: 'Lax' });
-  expect(cookie?.value).not.toContain(LISTED_EMAIL);
-  expect(cookie?.expires ?? 0).toBeLessThanOrEqual(Date.now() / 1000 + 8 * 60 * 60 + 5);
-  // Not sent to the chat route or the rest of the site.
-  expect(await context.cookies(`${APP}/api/chat/admin`)).toEqual([]);
-  expect(await context.cookies(`${APP}/`)).toEqual([]);
+  // The callback sets the only cookie: the session's, on /admin, HttpOnly, Secure, Lax, for at
+  // most 8 hours, with the email encrypted.
+  const setCookie = (await (await callback).headerValue('set-cookie')) ?? '';
+  expect(setCookie).toMatch(new RegExp(`^${COOKIE}=`));
+  expect(setCookie).toContain('Path=/admin');
+  expect(setCookie).toMatch(/HttpOnly/i);
+  expect(setCookie).toMatch(/Secure/i);
+  expect(setCookie).toMatch(/SameSite=Lax/i);
+  expect(setCookie).not.toContain(LISTED_EMAIL);
+  const maxAge = Number(/Max-Age=(\d+)/i.exec(setCookie)?.[1]);
+  expect(maxAge).toBeLessThanOrEqual(8 * 60 * 60);
 
-  // The console opens with the identity token in the fragment, which it removes at once.
-  await openButton(page).click();
+  // No second step: the console opens with the identity token in the fragment, which it removes
+  // at once, and the /admin session is used up on the way.
   await expect(page).toHaveURL(`${APP}/api/chat/admin`);
   await expect(page.getByRole('navigation', { name: 'Console', exact: true })).toBeVisible();
-
-  await page.goto(ADMIN);
-  await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(signInButton(page)).toBeVisible();
   expect(await siteCookies(context)).toEqual([]);
+
+  // Signed out of the console, /admin asks for Google again rather than opening it.
+  await page.goto(ADMIN);
+  await expect(signInButton(page)).toBeVisible();
+  await expect(openButton(page)).toHaveCount(0);
 });
 
 test('an unlisted account is told it has no access, with no way to the console', async ({
@@ -135,9 +138,13 @@ test('a session made by the test with the site key works; a forged one does not'
   await context.addCookies([
     cookie(await sealCookie({ kind: 'session', email: LISTED_EMAIL }, ADMIN_SESSION_SECRET)),
   ]);
+  // The console's page is stubbed: this file signs in to the console once (see the top).
+  await page.route(`${APP}/api/chat/admin`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<p>console</p>' }),
+  );
   await page.goto(ADMIN);
-  await expect(page.getByText(`Signed in as ${LISTED_EMAIL}.`)).toBeVisible();
-  await expect(openButton(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/api\/chat\/admin#identity=[\w.-]+$/);
+  expect(await siteCookies(context)).toEqual([]);
 
   await context.clearCookies();
   await context.addCookies([
