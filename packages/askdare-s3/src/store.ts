@@ -3,6 +3,8 @@ import type { FileStore, FileStoreCheck, StoredFile } from '@boldare/askdare';
 import {
   createClient,
   ensureOk,
+  errorCode,
+  readBody,
   type S3CredentialsInput,
   S3Error,
   xmlBlocks,
@@ -14,9 +16,9 @@ export interface S3FilesOptions {
   /** The bucket's name. It must exist and stay private; askdare never creates or configures it. */
   readonly bucket: string;
   /**
-   * Put before every object key: keys are `<prefix><id>`. Default `askdare-files/`. Letters, digits,
-   * `.`, `_`, `-` and `/`. `sweep` deletes only keys of this shape directly under it, so give
-   * askdare a prefix of its own.
+   * Put before every object key: keys are `<prefix><id>`. Default `askdare-files/`. Not empty;
+   * letters, digits, `.`, `_`, `-` and `/`. `sweep` deletes only keys of this shape directly under
+   * it, so give askdare a prefix of its own.
    */
   readonly prefix?: string | undefined;
   /**
@@ -67,6 +69,13 @@ export const decodeName = (value: string): string => {
     return value;
   }
 };
+
+/** Hosts with no subdomains for buckets: localhost, and IPv4 or IPv6 addresses. */
+const isLocalOrIp = (hostname: string): boolean =>
+  hostname === 'localhost' ||
+  hostname.endsWith('.localhost') ||
+  hostname.startsWith('[') ||
+  /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
 
 const fail = (message: string): never => {
   throw new Error(`[askdare-s3] ${message}`);
@@ -122,15 +131,22 @@ export function s3Files(
     );
   }
   if (
+    prefix === '' ||
     prefix.length > MAX_PREFIX ||
     !PREFIX_SHAPE.test(prefix) ||
     prefix.split('/').some((segment) => segment === '.' || segment === '..')
   ) {
-    fail('prefix may hold letters, digits, ".", "_", "-" and "/", and no "." or ".." segments.');
+    fail(
+      'prefix must not be empty, may hold letters, digits, ".", "_", "-" and "/", and no "." or ".." segments.',
+    );
   }
   if (!REGION_SHAPE.test(region)) fail('region must look like eu-central-1, or auto on R2.');
   const endpoint = parseEndpoint(options.endpoint, region);
   const pathStyle = options.forcePathStyle ?? false;
+  if (!pathStyle && isLocalOrIp(endpoint.hostname)) {
+    // <bucket>.localhost or <bucket>.127.0.0.1 reaches nothing.
+    fail('An endpoint on localhost or an IP address needs forcePathStyle: true.');
+  }
   if (!pathStyle && endpoint.protocol === 'https:' && bucket.includes('.')) {
     // <a.b>.s3.amazonaws.com doesn't match the certificate's *.s3.amazonaws.com.
     fail('A bucket name with dots needs forcePathStyle: true over https.');
@@ -165,11 +181,17 @@ export function s3Files(
     });
     await ensureOk('DeleteObjects', response);
     // Quiet mode lists only the keys S3 couldn't delete; a missing key counts as deleted.
-    const errors = xmlBlocks(await response.text(), 'Error');
+    const errors = xmlBlocks(
+      await readBody('DeleteObjects', signal, () => response.text()),
+      'Error',
+    );
     if (errors.length > 0) {
       throw new S3Error(
         'DeleteObjects',
-        `${errors.length} of ${ids.length} not deleted (${xmlText(errors[0] ?? '', 'Code') ?? 'unknown'})`,
+        errorCode(errors[0] ?? '', 200),
+        200,
+        response.headers.get('x-amz-request-id'),
+        `${errors.length} of ${ids.length} not deleted`,
       );
     }
     return ids.length;
@@ -197,7 +219,7 @@ export function s3Files(
       signal,
     });
     await ensureOk('ListObjectsV2', response);
-    const xml = await response.text();
+    const xml = await readBody('ListObjectsV2', signal, () => response.text());
     const files: { id: string; modified: number }[] = [];
     for (const entry of xmlBlocks(xml, 'Contents')) {
       let key: string;
@@ -232,7 +254,7 @@ export function s3Files(
       });
       await ensureOk('PutObject', response);
       // Read to the end, so the connection can be reused.
-      await response.arrayBuffer();
+      await readBody('PutObject', callOptions?.signal, () => response.arrayBuffer());
       return id;
     },
 
@@ -257,7 +279,9 @@ export function s3Files(
         );
       }
       await ensureOk('GetObject', response);
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const bytes = new Uint8Array(
+        await readBody('GetObject', callOptions?.signal, () => response.arrayBuffer()),
+      );
       const storedAt = new Date(response.headers.get('last-modified') ?? '');
       if (Number.isNaN(storedAt.getTime())) throw new S3Error('GetObject', 'NoLastModified');
       return {

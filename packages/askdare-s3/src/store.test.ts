@@ -197,7 +197,7 @@ describe('s3Files', () => {
     );
     const error = await failure(s3Files(options).delete(['a'.repeat(22), 'b'.repeat(22)]));
     expect(error.message).toBe(
-      '[askdare-s3] DeleteObjects failed: 1 of 2 not deleted (AccessDenied).',
+      '[askdare-s3] DeleteObjects failed: HTTP 200 AccessDenied, 1 of 2 not deleted.',
     );
   });
 
@@ -325,6 +325,35 @@ describe('s3Files', () => {
     );
   });
 
+  it('turns a timeout or a dropped connection while reading the body into an S3Error', async () => {
+    const id = 'a'.repeat(22);
+    const failing = (error: unknown) =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(error);
+          },
+        }),
+        { status: 200, headers: { 'last-modified': new Date().toUTCString() } },
+      );
+    s3.fetch.mockResolvedValueOnce(failing(new DOMException('slow', 'TimeoutError')));
+    expect((await failure(s3Files(options).get(id))).message).toBe(
+      '[askdare-s3] GetObject failed: timeout.',
+    );
+    s3.fetch.mockResolvedValueOnce(failing(new TypeError('terminated')));
+    expect((await failure(s3Files(options).get(id))).message).toBe(
+      '[askdare-s3] GetObject failed: network.',
+    );
+    const controller = new AbortController();
+    s3.fetch.mockImplementationOnce(async () => {
+      controller.abort(new Error('visitor left'));
+      return failing(new DOMException('aborted', 'AbortError'));
+    });
+    await expect(s3Files(options).get(id, { signal: controller.signal })).rejects.toThrow(
+      'visitor left',
+    );
+  });
+
   it('resolves credentials before each request, with a session token', async () => {
     let calls = 0;
     const store = s3Files({
@@ -355,6 +384,10 @@ describe('s3Files', () => {
     const bad = [
       { bucket: 'Bad_Bucket' },
       { bucket: 'ab' },
+      { prefix: '' },
+      { endpoint: 'http://localhost:9000', forcePathStyle: false },
+      { endpoint: 'http://127.0.0.1:9000', forcePathStyle: false },
+      { endpoint: 'http://[::1]:9000', forcePathStyle: false },
       { prefix: '../escape/' },
       { prefix: 'a/./b/' },
       { prefix: 'has space/' },

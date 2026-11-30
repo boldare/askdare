@@ -52,8 +52,8 @@ Then check it with `npx @boldare/askdare doctor`: it writes, reads, lists and de
 | `credentials` | required | `{ accessKeyId, secretAccessKey, sessionToken? }`, or a function that resolves them before each request ([IAM roles](#iam-roles-and-temporary-credentials)). |
 | `region` | `us-east-1` | The bucket's region; every request is signed for it. `auto` on R2. |
 | `endpoint` | AWS S3 in `region` | The S3 API's origin, with no path. R2: `https://<account ID>.r2.cloudflarestorage.com`. MinIO: its URL, such as `http://localhost:9000`. |
-| `forcePathStyle` | `false` | `<endpoint>/<bucket>/<key>` URLs instead of `<bucket>.<endpoint host>/<key>`. MinIO usually needs `true`, and so does a bucket name with dots over https. |
-| `prefix` | `askdare-files/` | Put before every object key. Letters, digits, `.`, `_`, `-` and `/`. |
+| `forcePathStyle` | `false` | `<endpoint>/<bucket>/<key>` URLs instead of `<bucket>.<endpoint host>/<key>`. MinIO usually needs `true`, and so do an endpoint on `localhost` or an IP address and a bucket name with dots over https. |
+| `prefix` | `askdare-files/` | Put before every object key. Not empty; letters, digits, `.`, `_`, `-` and `/`. |
 
 Every request has a 30-second timeout, and stops sooner when askdare aborts it (the visitor left, the turn timed out).
 

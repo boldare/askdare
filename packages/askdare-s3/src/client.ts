@@ -54,10 +54,17 @@ export class S3Error extends Error {
   readonly code: string;
   readonly status: number | undefined;
 
-  constructor(operation: S3Operation, code: string, status?: number, requestId?: string | null) {
+  constructor(
+    operation: S3Operation,
+    code: string,
+    status?: number,
+    requestId?: string | null,
+    /** Counts only, such as "1 of 2 not deleted". */
+    detail?: string,
+  ) {
     const http = status === undefined ? '' : ` HTTP ${status}`;
     const id = requestId && REQUEST_ID.test(requestId) ? ` (request ID ${requestId})` : '';
-    super(`[askdare-s3] ${operation} failed:${http} ${code}${id}.`);
+    super(`[askdare-s3] ${operation} failed:${http} ${code}${detail ? `, ${detail}` : ''}${id}.`);
     this.name = 'S3Error';
     this.operation = operation;
     this.code = code;
@@ -168,6 +175,24 @@ export function createClient(config: ClientConfig): {
       }
     },
   };
+}
+
+/**
+ * Reads a response's body under the request's signal: the caller's abort rethrows its reason, and
+ * the timeout or a dropped connection becomes an `S3Error`, as they do before the headers arrive.
+ */
+export async function readBody<T>(
+  operation: S3Operation,
+  signal: AbortSignal | undefined,
+  read: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    const timedOut = error instanceof DOMException && error.name === 'TimeoutError';
+    throw new S3Error(operation, timedOut ? 'timeout' : 'network');
+  }
 }
 
 /** Throws an `S3Error` for a response that isn't 2xx, after reading its body for the code. */
