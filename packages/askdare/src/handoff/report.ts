@@ -27,6 +27,8 @@ export interface ChatHandoffReport {
   /** A random ID for this handoff, the same on every retry: drop duplicates by it. */
   readonly id: string;
   readonly bot: string;
+  /** The conversation's prompt version (ADR-0039), as `onUsage` reports it. */
+  readonly version: string;
   readonly locale: string;
   /** When the handoff was accepted, in epoch milliseconds. */
   readonly createdAt: number;

@@ -417,11 +417,20 @@ describe('the admin console route', () => {
         'replies',
         'security',
         'tools',
+        'version',
+        'versions',
+        'experiment',
         'voice',
         'widget',
       ].sort(),
     );
     expect(support['instructions']).toBe('Be brief.');
+    // ADR-0039: one unnamed version, no experiment.
+    expect(support['version']).toBe('default');
+    expect(support['versions']).toEqual([
+      { name: 'default', share: null, instructions: 'Be brief.' },
+    ]);
+    expect(support['experiment']).toBe(null);
     expect(support['tools']).toEqual(['lookup']);
     // Unset settings are not sent, so the model's own default applies (ADR-0036).
     expect(support['modelSettings']).toEqual({
@@ -617,6 +626,94 @@ describe('the playground', () => {
     expect(review.source).toBe('console');
     expect(review.transcript).toMatchObject([{ input: 'Hi', answer: 'Hello!' }]);
     expect(review.transcript[0]?.conversationId).toBeUndefined();
+  });
+});
+
+describe("the playground's prompt versions (ADR-0039, decision 5)", () => {
+  const versioned = createBot({
+    id: 'versioned',
+    model: 'test-model',
+    instructions: 'Own.',
+    version: 'v1',
+    versions: { shorter: { instructions: 'Shorter.' }, draft: { instructions: () => 'Draft.' } },
+    experiment: { name: 'shorter-answers', split: { v1: 80, shorter: 20 } },
+  });
+
+  it('lists every version, its instructions and its share in the configuration view', async () => {
+    const { handler } = setup({ bots: [versioned] });
+    const { token } = await signIn(handler);
+    const view = (await (await handler(post('/admin/api/config', {}, bearer(token)))).json()) as {
+      bots: Record<string, unknown>[];
+    };
+    const shown = view.bots.find((each) => each['id'] === 'versioned');
+    expect(shown?.['version']).toBe('v1');
+    expect(shown?.['experiment']).toBe('shorter-answers');
+    expect(shown?.['versions']).toEqual([
+      { name: 'v1', share: 80, instructions: 'Own.' },
+      { name: 'shorter', share: 20, instructions: 'Shorter.' },
+      { name: 'draft', share: 0, instructions: 'Draft.' },
+    ]);
+  });
+
+  it('runs the version the owner picks, keeps it for the conversation, and records it', async () => {
+    const { handler, store, usage, settled } = setup({ bots: [versioned] });
+    const { token } = await signIn(handler);
+    const first = await events(
+      await handler(
+        post(
+          '/admin/api/message',
+          { botId: 'versioned', text: 'Hi', version: 'draft' },
+          bearer(token),
+        ),
+      ),
+    );
+    await Promise.all(settled);
+    expect(turns.at(-1)?.promptVersion).toBe('draft');
+    const created = first.find((event) => event.type === 'conversation.created');
+    const reference = created?.type === 'conversation.created' ? created.resumeToken : '';
+    // The conversation keeps its version, whatever a later message names.
+    await events(
+      await handler(
+        post(
+          '/admin/api/message',
+          { botId: 'versioned', text: 'Again', conversation: reference, version: 'shorter' },
+          bearer(token),
+        ),
+      ),
+    );
+    await Promise.all(settled);
+    expect(turns.at(-1)?.promptVersion).toBe('draft');
+    expect(usage.map((report) => [report.source, report.version])).toEqual([
+      ['console', 'draft'],
+      ['console', 'draft'],
+    ]);
+    const day = today();
+    const { turns: rows } = await store.days({
+      from: day,
+      to: day,
+      bot: 'versioned',
+      version: 'draft',
+      source: 'console',
+    });
+    expect(rows.map((row) => row.turns)).toEqual([2]);
+
+    // Without a pick, the bot's own version, with no assignment.
+    await events(
+      await handler(post('/admin/api/message', { botId: 'versioned', text: 'Hi' }, bearer(token))),
+    );
+    expect(turns.at(-1)?.promptVersion).toBe('v1');
+  });
+
+  it('refuses a version the bot does not have', async () => {
+    const { handler } = setup({ bots: [versioned] });
+    const { token } = await signIn(handler);
+    const response = await handler(
+      post('/admin/api/message', { botId: 'versioned', text: 'Hi', version: 'v9' }, bearer(token)),
+    );
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: { message: string } }).error.message).toBe(
+      'Unknown version. This bot has: v1, shorter, draft.',
+    );
   });
 });
 
@@ -1061,6 +1158,7 @@ describe('roles and a bot scope (ADR-0034)', () => {
       };
       await store.recordTurn({
         ...key,
+        version: 'default',
         model: 'test-model',
         durationMs: 1,
         outcome: 'completed',

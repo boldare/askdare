@@ -102,6 +102,7 @@ const RANGE = { from: '2026-11-26', to: '2026-11-26' };
 function turn(bot: string, conversationId: string, model = 'm'): AdminTurnRecord {
   return {
     bot,
+    version: 'default',
     conversationId,
     visitor: `v_${bot}`,
     at: AT,
@@ -156,6 +157,19 @@ async function seeded(): Promise<AdminStore> {
 const query = { ...RANGE, order: 'latest' as const, limit: 10 };
 
 describe('scopedReads', () => {
+  it('refuses a version filter without a bot for a scope of several, whatever the store does', async () => {
+    const store = await seeded();
+    // A store from before 0.8 ignores `version`: the scope must not depend on it refusing.
+    const ignoring: AdminStore = {
+      ...store,
+      days: (range, signal) => store.days({ ...range, version: undefined }, signal),
+    };
+    const reads = scopedReads(ignoring, { role: 'viewer', bots: ['docs', 'support'] });
+    await expect(reads.days({ ...RANGE, version: 'v1' })).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+  });
+
   it('has the reads only: no writes, deletes, sweeps or checks', async () => {
     const reads = scopedReads(await seeded(), { role: 'owner' });
     expect(Object.keys(reads).sort()).toEqual(['conversations', 'days', 'ratings', 'transcript']);

@@ -375,7 +375,15 @@ export async function seedDemoStore(store: AdminStore, now: number): Promise<Dem
           const citations: AdminTranscriptCitation[] = (exchange.cites ?? []).map(
             (doc, citation) => ({ index: citation + 1, ...DOCS[doc] }),
           );
-          const key = { bot, conversationId, visitor, at, source: 'chat' as const };
+          // The demo's bots name no prompt version, so every record is the default one (ADR-0039).
+          const key = {
+            bot,
+            version: 'default',
+            conversationId,
+            visitor,
+            at,
+            source: 'chat' as const,
+          };
           const record: AdminTurnRecord = {
             ...key,
             model: DEMO_MODEL,
@@ -426,11 +434,18 @@ export async function seedDemoStore(store: AdminStore, now: number): Promise<Dem
             });
           }
           if (exchange.lead) {
-            await store.count({ kind: 'lead', bot, at, source: 'chat' });
+            await store.count({ kind: 'lead', bot, version: 'default', at, source: 'chat' });
           }
           if (exchange.handoff) {
             const state: AdminHandoffState = next() < 0.8 ? 'sent' : 'unavailable';
-            await store.count({ kind: 'handoff', bot, at, source: 'chat', state });
+            await store.count({
+              kind: 'handoff',
+              bot,
+              version: 'default',
+              at,
+              source: 'chat',
+              state,
+            });
           }
         }
       }

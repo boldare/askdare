@@ -484,6 +484,7 @@ describe('hook isolation', () => {
     expect(stream.at(-1)).toMatchObject({ type: 'message.end' });
     expect(onTranscript).toHaveBeenCalledExactlyOnceWith({
       bot: 'support',
+      version: 'default',
       visitor: onUsage.mock.calls[0]?.[0].visitor,
       conversationId: 'conv_1',
       startedAt: onUsage.mock.calls[0]?.[0].startedAt,

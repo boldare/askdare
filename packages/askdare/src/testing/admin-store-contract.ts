@@ -145,6 +145,7 @@ export function adminStoreContract(
             conversationId,
             visitor: `visitor-${run}`,
             source: 'chat',
+            version: 'default',
             model: 'contract-model',
             durationMs: 1_200,
             outcome: 'completed',
@@ -190,6 +191,14 @@ export function adminStoreContract(
     rows.find((row) => row.day === d && row.bot === bot && row.model === model);
   const botRow = (rows: readonly AdminBotDayRow[], d: string, bot: string) =>
     rows.find((row) => row.day === d && row.bot === bot);
+  /** A row without its prompt version, which 0.8-v2 checks: a store from before 0.8 has none. */
+  const unversioned = <Row extends { readonly version?: string | undefined }>(
+    row: Row | undefined,
+  ): Omit<Row, 'version'> | undefined => {
+    if (!row) return undefined;
+    const { version: _version, ...rest } = row;
+    return rest;
+  };
   const ids = (items: readonly AdminConversationSummary[]): string[] =>
     items.map((item) => item.conversationId);
 
@@ -215,7 +224,7 @@ export function adminStoreContract(
       );
       await store.recordTurn(turn(b, { bot: support, at: at(2, 1) }));
       const { turns, bots } = await store.days({ from: day(1), to: day(2), bot: support });
-      expect(turnRow(turns, day(1), support, 'contract-model')).toEqual({
+      expect(unversioned(turnRow(turns, day(1), support, 'contract-model'))).toEqual({
         day: day(1),
         bot: support,
         model: 'contract-model',
@@ -254,18 +263,60 @@ export function adminStoreContract(
     test('counts handoffs by state and leads, per bot and day', async ({ store, bot }) => {
       const support = bot();
       const events: AdminCountEvent[] = [
-        { kind: 'handoff', bot: support, at: at(4, 1), source: 'chat', state: 'sent' },
-        { kind: 'handoff', bot: support, at: at(4, 2), source: 'chat', state: 'sent' },
-        { kind: 'handoff', bot: support, at: at(4, 3), source: 'chat', state: 'saved' },
-        { kind: 'handoff', bot: support, at: at(4, 4), source: 'chat', state: 'unavailable' },
-        { kind: 'handoff', bot: support, at: at(4, 5), source: 'chat', state: 'failed' },
-        { kind: 'handoff', bot: support, at: at(4, 6), source: 'chat', state: 'limited' },
-        { kind: 'lead', bot: support, at: at(4, 7), source: 'chat' },
-        { kind: 'lead', bot: support, at: at(5, 1), source: 'chat' },
+        {
+          kind: 'handoff',
+          bot: support,
+          at: at(4, 1),
+          version: 'default',
+          source: 'chat',
+          state: 'sent',
+        },
+        {
+          kind: 'handoff',
+          bot: support,
+          at: at(4, 2),
+          version: 'default',
+          source: 'chat',
+          state: 'sent',
+        },
+        {
+          kind: 'handoff',
+          bot: support,
+          at: at(4, 3),
+          version: 'default',
+          source: 'chat',
+          state: 'saved',
+        },
+        {
+          kind: 'handoff',
+          bot: support,
+          at: at(4, 4),
+          version: 'default',
+          source: 'chat',
+          state: 'unavailable',
+        },
+        {
+          kind: 'handoff',
+          bot: support,
+          at: at(4, 5),
+          version: 'default',
+          source: 'chat',
+          state: 'failed',
+        },
+        {
+          kind: 'handoff',
+          bot: support,
+          at: at(4, 6),
+          version: 'default',
+          source: 'chat',
+          state: 'limited',
+        },
+        { kind: 'lead', bot: support, at: at(4, 7), version: 'default', source: 'chat' },
+        { kind: 'lead', bot: support, at: at(5, 1), version: 'default', source: 'chat' },
       ];
       for (const event of events) await store.count(event);
       const { bots, turns } = await store.days({ from: day(4), to: day(5), bot: support });
-      expect(botRow(bots, day(4), support)).toEqual({
+      expect(unversioned(botRow(bots, day(4), support))).toEqual({
         day: day(4),
         bot: support,
         conversations: 0,
@@ -324,7 +375,13 @@ export function adminStoreContract(
           rating: 'down',
         }),
       );
-      await store.count({ kind: 'lead', bot: support, at: at(9, 4), source: 'console' });
+      await store.count({
+        kind: 'lead',
+        bot: support,
+        version: 'default',
+        at: at(9, 4),
+        source: 'console',
+      });
       const range = { from: day(9), to: day(9), bot: support };
       const sums = async (source?: AdminSource | 'all') => {
         const { turns, bots } = await store.days({ ...range, source });
@@ -467,7 +524,7 @@ export function adminStoreContract(
       const byTokens = await store.conversations({ ...range, order: 'tokens', limit: 10 });
       expect(ids(byTokens.items)).toEqual([costly, rated, cheap]);
       expect(byTokens.cursor).toBe(undefined);
-      expect(byTokens.items[0]).toEqual({
+      expect(unversioned(byTokens.items[0])).toEqual({
         conversationId: costly,
         bot: support,
         visitor: byTokens.items[0]?.visitor,
@@ -643,7 +700,13 @@ export function adminStoreContract(
         );
         await store.recordTranscript(transcript(id, { bot: support, at: at(40, 1) }));
       }
-      await store.count({ kind: 'lead', bot: support, at: at(40, 3), source: 'chat' });
+      await store.count({
+        kind: 'lead',
+        bot: support,
+        version: 'default',
+        at: at(40, 3),
+        source: 'chat',
+      });
       const range = { from: day(40), to: day(40), bot: support };
       const before = await store.days(range);
       await store.deleteConversation(gone);
@@ -681,12 +744,19 @@ export function adminStoreContract(
       await store.recordRating(
         rating(old, { bot: support, at: at(50, 10), itemId: 'msg_1', rating: 'up' }),
       );
-      await store.count({ kind: 'lead', bot: support, at: at(50, 11), source: 'chat' });
+      await store.count({
+        kind: 'lead',
+        bot: support,
+        version: 'default',
+        at: at(50, 11),
+        source: 'chat',
+      });
       await store.recordTurn(turn(recent, { bot: support, at: at(60), newConversation: true }));
       await store.recordTranscript(transcript(recent, { bot: support, at: at(60) }));
       await store.count({
         kind: 'handoff',
         bot: support,
+        version: 'default',
         at: at(60, 1),
         source: 'chat',
         state: 'sent',

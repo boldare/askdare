@@ -73,13 +73,16 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 ## `defineBot`
 
-`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits` and `HandoffAvailabilityContext`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
+`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotVersion`, `BotExperiment`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits` and `HandoffAvailabilityContext`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
 
 | Field | Type | Default | Rules |
 | --- | --- | --- | --- |
 | `id` | `string` | required | 1–48 lowercase letters, digits or dashes, starting with a letter or digit. Used in the script tag (`widget.js?bot=<id>`) and in routes. Unique within a handler. |
 | `model` | `string \| BotModel` | required | An OpenAI model ID, not empty, or `{ id, reasoning: { effort }, verbosity }`. askdare never picks a model for you. See [Model settings](#model-settings). |
 | `instructions` | `string \| (context: BotContext) => string` | required | A non-empty string, or a function. See [Instructions](#instructions). |
+| `version` | `string` | `'default'` | The name of `instructions`, in every report and admin record. 1–32 lowercase letters, digits or dashes, starting with a letter. See [Prompt versions](#prompt-versions). |
+| `versions` | `Record<string, BotVersion>` | none | Other versions of the instructions by name: `{ instructions }`, a string or a function as above. Names as `version`, all different; at most 10 versions with the bot's own. |
+| `experiment` | `BotExperiment` | off | `{ name, split }`: each version's share of new conversations, whole numbers from 0 to 100 that add up to 100. `name` follows the rule of `version`. |
 | `tools` | `Tool[]` | `[]` | Created with `defineTool`. At most 64, with unique names. The name `file_search` is reserved. Keep it under about 20. See [Tools](tools.md). |
 | `pageContext` | `boolean` | `false` | Accepts a page description from `askdare('configure', { context })` and passes it to the model with the visitor's message. Anyone can set it, so it gets no more trust than what visitors type. See [Styling](styling.md#3-page-javascript). |
 | `knowledge` | `KnowledgeConfig` | off | Documents the model searches and cites. See [Knowledge](#knowledge). |
@@ -136,6 +139,29 @@ defineBot({
 | `identity` | `VisitorIdentity \| undefined` | The signed-in visitor, verified with `IDENTITY_SECRET`. `undefined` for anonymous visitors. See [Signed-in visitors](identity.md). |
 
 Put no secrets in instructions. Assume visitors can make the model reveal them.
+
+### Prompt versions
+
+A bot can keep several versions of its instructions and split new conversations between them ([ADR-0039](adr/0039-prompt-versions.md)):
+
+```ts
+defineBot({
+  id: 'support',
+  model: process.env.ASKDARE_MODEL!,
+  instructions: supportV1,
+  version: 'v1',
+  versions: { shorter: { instructions: supportShorter } },
+  experiment: { name: 'shorter-answers', split: { v1: 90, shorter: 10 } },
+});
+```
+
+- **A version replaces the instructions only.** The model, tools, knowledge, limits, forms, handoff and widget are the bot's, for every version.
+- **Assignment is by visitor and once per conversation.** A new conversation gets a version from a bucket of the visitor's pseudonym (the `visitor` of `onUsage`), the bot and the experiment's name, and keeps it for life, also after the split changes or the visitor signs in. The same visitor lands in the same version in each new conversation.
+- **The visitor can neither choose nor see it.** It is sealed in the conversation's encrypted handles.
+- **Every report and admin record names the version** that answered, `default` included.
+- **Change the text, change the name.** askdare can't tell when a version's text changed under the same name.
+
+The guide is [Prompt versions](prompt-versions.md): drafting a version, testing it, a 10 % split and promoting it.
 
 ### Knowledge
 
@@ -451,6 +477,7 @@ It may be async. askdare calls it after the stream has closed, so it never delay
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `bot` | `string` | The bot's ID. |
+| `version` | `string` | The [prompt version](#prompt-versions) that answered: the bot's `version` (`default` unless named), or the one its experiment gave the conversation. |
 | `source` | `'chat' \| 'console' \| 'eval'` | Who ran the turn: a visitor's chat, the console's [playground](admin.md), or [`askdare eval`](eval.md). |
 | `model` | `string` | The model that answered, as OpenAI reports it. The configured model if none answered. |
 | `conversation` | `string \| undefined` | A pseudonym (HMAC) of the conversation, the same for every turn of it. Undefined when none was created. |

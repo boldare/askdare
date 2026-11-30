@@ -1,6 +1,7 @@
 import { EncryptJWT, errors, jwtDecrypt } from 'jose';
 import { ADMIN_ROLES, type AdminRole } from '../admin/dashboard';
 import type { AttachmentKind } from '../attachments/files';
+import { VERSION_NAME } from '../bot/versions';
 import { AskdareError } from '../errors';
 import type { VerifiedIdentity, VisitorIdentity } from './identity';
 
@@ -20,6 +21,8 @@ const CALL_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const FORM_NAME_CLAIM = /^[a-z0-9_]{1,32}$/;
 const HANDOFF_ID = /^ho_[0-9a-f]{32}$/;
 const LOCALE_CLAIM = /^[A-Za-z0-9-]{1,35}$/;
+/** A prompt version's name (ADR-0039), as `defineBot` checks it. */
+const VERSION_CLAIM = VERSION_NAME;
 const HANDOFF_REASON_CLAIM = /^(visitor_asked|cannot_help|complaint|sensitive|sales)$/;
 const ADMIN_TYP = 'askdare-admin+jwt';
 const ADMIN_REF_TYP = 'askdare-admin-ref+jwt';
@@ -48,6 +51,13 @@ const FILE_ID = /^file-[A-Za-z0-9_-]{1,128}$/;
 export const ANSWER_ITEM_ID: RegExp = /^(?:msg|itm)_[A-Za-z0-9_-]{1,128}$/;
 /** How long after expiry an access token still identifies its visitor for a renewal. */
 const RENEWAL_GRACE_SECONDS = 60 * 60;
+
+/** The `ver` claim of a grant that has a prompt version. */
+const versionClaim = (version: string | undefined): { ver?: string } =>
+  version === undefined ? {} : { ver: version };
+/** A `ver` claim is absent (a handle sealed before 0.8) or a version's name. */
+const validVersion = (ver: unknown): ver is string | undefined =>
+  ver === undefined || (typeof ver === 'string' && VERSION_CLAIM.test(ver));
 const encoder = new TextEncoder();
 
 export interface TokenServiceOptions {
@@ -88,6 +98,11 @@ export interface ResumeGrant {
   readonly conversationId: string;
   /** Set when the conversation started while signed in: only that user may resume it. */
   readonly identityKey?: string | undefined;
+  /**
+   * The conversation's prompt version (ADR-0039), sealed when it was created; absent in handles
+   * issued before 0.8, which read as the bot's own version.
+   */
+  readonly version?: string | undefined;
 }
 
 /** An answer a visitor may rate: its conversation and the provider's ID of the message. */
@@ -97,6 +112,8 @@ export interface FeedbackGrant {
   readonly itemId: string;
   /** Set when the conversation is bound to a signed-in user, as in `ResumeGrant`. */
   readonly identityKey?: string | undefined;
+  /** The prompt version that wrote the answer, as in `ResumeGrant`. */
+  readonly version?: string | undefined;
 }
 
 /**
@@ -113,6 +130,8 @@ export interface FormGrant {
   readonly purpose: 'lead' | 'handoff' | 'message';
   /** The visitor's language when it was shown, for the reports and the `toModel` labels. */
   readonly locale: string;
+  /** The conversation's prompt version, for the reports, as in `ResumeGrant`. */
+  readonly version?: string | undefined;
   /** For a handoff's form: the handoff it continues. */
   readonly handoff?:
     | {
@@ -207,10 +226,21 @@ export interface TokenService {
   ): Promise<IssuedToken & { readonly grant: AdminGrant }>;
   /** Throws `unauthorized`, or `session_expired` once it ran out. */
   verifyAdmin(token: string): Promise<AdminGrant & { readonly expiresAt: number }>;
-  /** A conversation reference for the console's browser, valid until the session ends. */
-  sealAdminReference(conversationId: string, session: string, expiresAt: number): Promise<string>;
+  /**
+   * A conversation reference for the console's browser, valid until the session ends. A
+   * playground conversation's carries the prompt version the owner picked (ADR-0039).
+   */
+  sealAdminReference(
+    conversationId: string,
+    session: string,
+    expiresAt: number,
+    version?: string | undefined,
+  ): Promise<string>;
   /** The conversation behind a reference sealed for this session; undefined otherwise. */
-  openAdminReference(reference: string, session: string): Promise<string | undefined>;
+  openAdminReference(
+    reference: string,
+    session: string,
+  ): Promise<{ readonly conversationId: string; readonly version?: string } | undefined>;
 }
 
 /** A console session (ADR-0032, decision 8). */
@@ -392,18 +422,20 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       issue(RESUME_TYP, botId, grant.visitorId, resumeTtl, {
         cid: grant.conversationId,
         ...(grant.identityKey ? { ids: grant.identityKey } : {}),
+        ...versionClaim(grant.version),
       }),
 
     async verifyResume(token, botId) {
       try {
         const { payload } = await verify(token, RESUME_TYP, botId);
-        const { cid, ids } = payload;
+        const { cid, ids, ver } = payload;
         if (
           typeof payload.sub !== 'string' ||
           !VISITOR_ID.test(payload.sub) ||
           typeof cid !== 'string' ||
           !CONVERSATION_ID.test(cid) ||
-          (ids !== undefined && typeof ids !== 'string')
+          (ids !== undefined && typeof ids !== 'string') ||
+          !validVersion(ver)
         ) {
           throw new AskdareError('not_found');
         }
@@ -411,6 +443,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           visitorId: payload.sub,
           conversationId: cid,
           ...(ids === undefined ? {} : { identityKey: ids }),
+          ...(ver === undefined ? {} : { version: ver }),
         };
       } catch (error) {
         throw new AskdareError('not_found', { cause: error });
@@ -458,12 +491,13 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         cid: grant.conversationId,
         iid: grant.itemId,
         ...(grant.identityKey ? { ids: grant.identityKey } : {}),
+        ...versionClaim(grant.version),
       }),
 
     async verifyFeedback(token, botId) {
       try {
         const { payload } = await verify(token, FEEDBACK_TYP, botId);
-        const { cid, iid, ids } = payload;
+        const { cid, iid, ids, ver } = payload;
         if (
           typeof payload.sub !== 'string' ||
           !VISITOR_ID.test(payload.sub) ||
@@ -471,7 +505,8 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           !CONVERSATION_ID.test(cid) ||
           typeof iid !== 'string' ||
           !ANSWER_ITEM_ID.test(iid) ||
-          (ids !== undefined && typeof ids !== 'string')
+          (ids !== undefined && typeof ids !== 'string') ||
+          !validVersion(ver)
         ) {
           throw new AskdareError('not_found');
         }
@@ -480,6 +515,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           conversationId: cid,
           itemId: iid,
           ...(ids === undefined ? {} : { identityKey: ids }),
+          ...(ver === undefined ? {} : { version: ver }),
         };
       } catch (error) {
         throw new AskdareError('not_found', { cause: error });
@@ -494,6 +530,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         pur: grant.purpose,
         loc: grant.locale,
         ...(grant.identityKey ? { ids: grant.identityKey } : {}),
+        ...versionClaim(grant.version),
         ...(grant.handoff
           ? {
               hid: grant.handoff.id,
@@ -507,7 +544,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     async verifyForm(token, botId) {
       try {
         const { payload } = await verify(token, FORM_TYP, botId);
-        const { cid, cal, frm, pur, loc, ids, hid, hrs, htr, hsm } = payload;
+        const { cid, cal, frm, pur, loc, ids, ver, hid, hrs, htr, hsm } = payload;
         const handoff = pur === 'handoff' || pur === 'message';
         if (
           typeof payload.sub !== 'string' ||
@@ -522,6 +559,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           typeof loc !== 'string' ||
           !LOCALE_CLAIM.test(loc) ||
           (ids !== undefined && typeof ids !== 'string') ||
+          !validVersion(ver) ||
           (handoff &&
             (typeof hid !== 'string' ||
               !HANDOFF_ID.test(hid) ||
@@ -540,6 +578,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           purpose: pur,
           locale: loc,
           ...(ids === undefined ? {} : { identityKey: ids as string }),
+          ...(ver === undefined ? {} : { version: ver as string }),
           ...(handoff
             ? {
                 handoff: {
@@ -656,10 +695,14 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       }
     },
 
-    async sealAdminReference(conversationId, session, expiresAt) {
+    async sealAdminReference(conversationId, session, expiresAt, version) {
       const ttl = Math.max(1, expiresAt - now());
-      return (await issue(ADMIN_REF_TYP, ADMIN_REF_AUDIENCE, conversationId, ttl, { ses: session }))
-        .token;
+      return (
+        await issue(ADMIN_REF_TYP, ADMIN_REF_AUDIENCE, conversationId, ttl, {
+          ses: session,
+          ...versionClaim(version),
+        })
+      ).token;
     },
 
     async openAdminReference(reference, session) {
@@ -668,11 +711,16 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         if (
           typeof payload.sub !== 'string' ||
           !CONVERSATION_ID.test(payload.sub) ||
-          payload['ses'] !== session
+          payload['ses'] !== session ||
+          !validVersion(payload['ver'])
         ) {
           return undefined;
         }
-        return payload.sub;
+        const version = payload['ver'];
+        return {
+          conversationId: payload.sub,
+          ...(version === undefined ? {} : { version }),
+        };
       } catch {
         return undefined;
       }

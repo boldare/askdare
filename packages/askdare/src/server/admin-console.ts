@@ -9,6 +9,7 @@ import type { AdminDashboard } from '../admin/dashboard';
 import type { AdminConversationSummary } from '../admin/port';
 import { type Bot, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
+import { hasVersion, instructionsFor, versionNames } from '../bot/versions';
 import { itemHistory } from '../conversations/history';
 import type { ConversationInfo, ConversationStoreCheck } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
@@ -103,6 +104,8 @@ const messageBody = z.object({
   text: z.string(),
   conversation: z.string().min(1).max(4096).optional(),
   locale: z.string().max(35).optional(),
+  /** The prompt version to run (ADR-0039, decision 5): the owner picks it, the server checks it. */
+  version: z.string().max(32).optional(),
 });
 const referenceBody = z.object({ conversation: z.string().min(1).max(4096) });
 const conversationsBody = z.object({
@@ -180,12 +183,15 @@ async function sameSecret(given: string, expected: string): Promise<boolean> {
  */
 export function consoleBotView(bot: Bot): Record<string, unknown> {
   const locale = bot.widget.locale === 'auto' ? 'en' : bot.widget.locale;
-  let instructions: string;
-  try {
-    instructions = bot.instructions({ locale });
-  } catch {
-    instructions = '(the instructions function threw for an anonymous visitor)';
-  }
+  const resolve = (version: string): string => {
+    try {
+      return instructionsFor(bot, version)({ locale });
+    } catch {
+      return '(the instructions function threw for an anonymous visitor)';
+    }
+  };
+  const instructions = resolve(bot.version);
+  const shares = new Map(bot.experiment?.split);
   const tools = bot.tools.map((tool) => tool.name);
   const { widget, limits, knowledge, attachments, voice, guardrails } = bot;
   return {
@@ -199,6 +205,15 @@ export function consoleBotView(bot: Bot): Record<string, unknown> {
     },
     instructions,
     instructionsLocale: locale,
+    // ADR-0039: every version's instructions, the bot's own first, and its share of new
+    // conversations; `null` shares without an experiment.
+    version: bot.version,
+    versions: versionNames(bot).map((name) => ({
+      name,
+      share: bot.experiment ? (shares.get(name) ?? 0) : null,
+      instructions: name === bot.version ? instructions : resolve(name),
+    })),
+    experiment: bot.experiment?.name ?? null,
     tools,
     replies: widget.replies,
     pageContext: bot.pageContext,
@@ -566,14 +581,29 @@ export function createAdminConsole(
     return { visitorId: `v_${mac.slice(0, 32)}`, owner: `admin:${mac}` };
   };
 
-  const openReference = async (session: Session, reference: string): Promise<string> => {
+  /** The conversation behind a reference, with the prompt version a playground one runs. */
+  const openSealed = async (
+    session: Session,
+    reference: string,
+  ): Promise<{ readonly conversationId: string; readonly version?: string }> => {
     const tokens = await config.tokens();
-    const id = await tokens.openAdminReference(reference, session.session);
-    if (id === undefined) throw new AskdareError('not_found');
-    return id;
+    const opened = await tokens.openAdminReference(reference, session.session);
+    if (opened === undefined) throw new AskdareError('not_found');
+    return opened;
   };
-  const seal = async (session: Session, conversationId: string): Promise<string> =>
-    (await config.tokens()).sealAdminReference(conversationId, session.session, session.expiresAt);
+  const openReference = async (session: Session, reference: string): Promise<string> =>
+    (await openSealed(session, reference)).conversationId;
+  const seal = async (
+    session: Session,
+    conversationId: string,
+    version?: string,
+  ): Promise<string> =>
+    (await config.tokens()).sealAdminReference(
+      conversationId,
+      session.session,
+      session.expiresAt,
+      version,
+    );
 
   /** The configured bots in scope; the page's other needs came with the sign-in answer. */
   const configView = (session: Session): Response =>
@@ -589,8 +619,17 @@ export function createAdminConsole(
     if (!inScope(session, bot.id)) throw new AskdareError('not_found');
     const tokens = await config.tokens();
     const { visitorId, owner } = await playgroundOwner(session);
-    const conversationId =
-      body.conversation === undefined ? undefined : await openReference(session, body.conversation);
+    // The owner picks the version (ADR-0039, decision 5), one of the bot's; a conversation keeps
+    // the one it started with, sealed in its reference.
+    if (body.version !== undefined && !hasVersion(bot, body.version)) {
+      throw new AskdareError('invalid_input', {
+        message: `Unknown version. This bot has: ${versionNames(bot).join(', ')}.`,
+      });
+    }
+    const opened =
+      body.conversation === undefined ? undefined : await openSealed(session, body.conversation);
+    const conversationId = opened?.conversationId;
+    const version = opened ? (opened.version ?? bot.version) : (body.version ?? bot.version);
     const text = body.text.trim();
     if (text.length === 0 || text.length > bot.limits.maxInputChars) {
       throw new AskdareError('invalid_input', {
@@ -612,7 +651,7 @@ export function createAdminConsole(
       clientIp: config.clientIp(request),
       visitorId,
       conversationId,
-      inputChars: text.length + bot.instructions(context).length,
+      inputChars: text.length + instructionsFor(bot, version)(context).length,
       attachmentTokens: 0,
     });
     const stream = streamTurn({
@@ -628,11 +667,12 @@ export function createAdminConsole(
       text,
       attachments: [],
       context,
+      version,
       visitorId,
       conversationId,
       signal: request.signal,
       // The browser holds sealed references, never the conversation's ID or a resume token.
-      issueResumeToken: (id) => seal(session, id),
+      issueResumeToken: (id) => seal(session, id, version),
       settle: (usage, id, history) => {
         reservation
           .settle(usage, id, history)
@@ -654,6 +694,7 @@ export function createAdminConsole(
               identity: undefined,
               locale: context.locale,
               clientIp: config.clientIp(request),
+              version,
             };
             return {
               handoff: await handoffs.forTurn(tokens, bot, visitor, id),
@@ -916,7 +957,8 @@ export function createAdminConsole(
         store,
         input,
         seal: (conversationId) => seal(session, conversationId),
-        open: (reference) => tokens.openAdminReference(reference, session.session),
+        open: async (reference) =>
+          (await tokens.openAdminReference(reference, session.session))?.conversationId,
         signal: request.signal,
       });
     } catch (error) {

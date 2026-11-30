@@ -373,3 +373,113 @@ describe('newVisitorId', () => {
     await expect(tokens.verifyEval(token)).rejects.toMatchObject({ code: 'unauthorized' });
   });
 });
+
+describe('prompt versions in grants (ADR-0039, decision 2)', () => {
+  const CONVERSATION = 'conv_123';
+  /** Every part of a compact JWE, decoded: none of them may show the version. */
+  const readable = (token: string): string =>
+    token
+      .split('.')
+      .map((part) => Buffer.from(part, 'base64url').toString('latin1'))
+      .join('\n');
+
+  it('seals the version in the resume, feedback and form handles, which the client cannot read', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const resume = await tokens.issueResume('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      version: 'shorter-answers',
+    });
+    const feedback = await tokens.issueFeedback('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      itemId: 'msg_1',
+      version: 'shorter-answers',
+    });
+    const form = await tokens.issueForm('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      callId: 'call_1',
+      form: 'contact',
+      purpose: 'lead',
+      locale: 'en',
+      version: 'shorter-answers',
+    });
+    await expect(tokens.verifyResume(resume.token, 'support')).resolves.toMatchObject({
+      version: 'shorter-answers',
+    });
+    await expect(tokens.verifyFeedback(feedback.token, 'support')).resolves.toMatchObject({
+      version: 'shorter-answers',
+    });
+    await expect(tokens.verifyForm(form.token, 'support')).resolves.toMatchObject({
+      version: 'shorter-answers',
+    });
+    for (const { token } of [resume, feedback, form]) {
+      expect(readable(token)).not.toContain('shorter');
+    }
+  });
+
+  it('reads a handle sealed before 0.8 as having no version', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const { token } = await tokens.issueResume('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+    });
+    const grant = await tokens.verifyResume(token, 'support');
+    expect(grant).toEqual({ visitorId: VISITOR, conversationId: CONVERSATION });
+    expect('version' in grant).toBe(false);
+  });
+
+  it('refuses an altered or forged handle, whatever version it claims', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const { token } = await tokens.issueResume('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      version: 'v1',
+    });
+    // A change anywhere in the ciphertext fails the authentication tag.
+    const parts = token.split('.');
+    const ciphertext = parts[3] ?? '';
+    const flipped = `${ciphertext.slice(0, 4)}${ciphertext[4] === 'A' ? 'B' : 'A'}${ciphertext.slice(5)}`;
+    const altered = [...parts.slice(0, 3), flipped, ...parts.slice(4)].join('.');
+    expect(altered).not.toBe(token);
+    await expect(tokens.verifyResume(altered, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const forged = await forge('askdare-resume+jwt', undefined, {
+      cid: CONVERSATION,
+      ver: 'shorter',
+    });
+    await expect(tokens.verifyResume(forged, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
+  it('refuses a sealed version that is not a version name', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const { token } = await tokens.issueResume('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      version: 'Not A Name',
+    });
+    await expect(tokens.verifyResume(token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
+  it("keeps the playground's version in the console's conversation reference", async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const expiresAt = Math.floor(Date.now() / 1000) + 600;
+    const session = `s_${'c'.repeat(32)}`;
+    const sealed = await tokens.sealAdminReference(CONVERSATION, session, expiresAt, 'shorter');
+    const plain = await tokens.sealAdminReference(CONVERSATION, session, expiresAt);
+    await expect(tokens.openAdminReference(sealed, session)).resolves.toEqual({
+      conversationId: CONVERSATION,
+      version: 'shorter',
+    });
+    await expect(tokens.openAdminReference(plain, session)).resolves.toEqual({
+      conversationId: CONVERSATION,
+    });
+    expect(readable(sealed)).not.toContain('shorter');
+  });
+});

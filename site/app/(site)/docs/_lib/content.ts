@@ -54,6 +54,7 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
       'observability',
       'events',
       'feedback',
+      'prompt-versions',
       'eval',
       'admin',
       'privacy',

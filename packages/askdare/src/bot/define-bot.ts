@@ -32,6 +32,7 @@ import {
   modelId,
   modelSettings,
 } from './model-settings';
+import { DEFAULT_VERSION, MAX_VERSIONS, VERSION_NAME } from './versions';
 
 /** Per-request context available when building instructions. */
 export interface BotContext {
@@ -325,6 +326,29 @@ export interface BotWidget {
   readonly theme: ResolvedTheme;
 }
 
+/** Another version of a bot's instructions (ADR-0039). Everything else is the bot's. */
+export interface BotVersion {
+  /** As the bot's `instructions`: a string, or a function of the request's context. */
+  readonly instructions: string | ((context: BotContext) => string);
+}
+
+/**
+ * Splits new conversations between a bot's versions by visitor (ADR-0039). A conversation keeps the
+ * version it got; changing the split or the name affects new conversations only.
+ */
+export interface BotExperiment {
+  /**
+   * Names the experiment, as a version is named: 1-32 lowercase letters, digits or dashes,
+   * starting with a letter. Another name re-buckets every visitor.
+   */
+  readonly name: string;
+  /**
+   * Each version's share of new conversations: integers from 0 to 100 that add up to 100, keyed by
+   * the bot's `version` and the names in `versions`. The shares become ranges in this order.
+   */
+  readonly split: Readonly<Record<string, number>>;
+}
+
 /** A bot's settings; the guardrail options (`moderation`, `onInput`, …) are in `GuardrailOptions`. */
 export interface BotDefinition extends GuardrailOptions {
   /** URL-safe identifier used in the script tag (`widget.js?bot=<id>`) and routes. */
@@ -335,6 +359,18 @@ export interface BotDefinition extends GuardrailOptions {
    */
   readonly model: string | BotModel;
   readonly instructions: string | ((context: BotContext) => string);
+  /**
+   * Names `instructions`, for the reports and the admin store (ADR-0039): 1-32 lowercase letters,
+   * digits or dashes, starting with a letter. Default `default`. Change the text, change the name.
+   */
+  readonly version?: string | undefined;
+  /**
+   * Other versions of the instructions by name, at most 9. A version answers new conversations
+   * only through `experiment`; without a share it is still there for the console's playground.
+   */
+  readonly versions?: Readonly<Record<string, BotVersion>> | undefined;
+  /** Splits new conversations between the versions. Off when absent: the bot's own answers. */
+  readonly experiment?: BotExperiment | undefined;
   readonly limits?: BotLimits;
   /** Server-side functions the model may call; see `defineTool`. Keep it under about 20. */
   readonly tools?: readonly Tool[];
@@ -401,7 +437,19 @@ export interface Bot extends BotHandle {
   readonly model: string;
   /** Sent with every model call of the bot; unset ones are not sent (ADR-0036). */
   readonly modelSettings: ModelSettings;
+  /** The bot's own version's instructions. A conversation's are `instructionsFor(bot, version)`. */
   readonly instructions: (context: BotContext) => string;
+  /** The name of the bot's own instructions (ADR-0039). */
+  readonly version: string;
+  /** The other versions' instructions, in their definition's order. */
+  readonly versions: ReadonlyMap<string, (context: BotContext) => string>;
+  /** Off when undefined. The split's entries keep its order; every share is above 0. */
+  readonly experiment:
+    | {
+        readonly name: string;
+        readonly split: readonly (readonly [version: string, share: number])[];
+      }
+    | undefined;
   readonly limits: ResolvedLimits;
   readonly tools: readonly Tool[];
   readonly pageContext: boolean;
@@ -537,10 +585,26 @@ export function languageTexts(
 /** The language part of a BCP 47 tag, lowercase: `pl` for `pl-PL`. */
 export const primarySubtag = (tag: string): string => (tag.split('-')[0] ?? tag).toLowerCase();
 
+const instructionsSchema = z.union([z.string().trim().min(1, 'must not be empty'), z.function()]);
+const versionName = z
+  .string()
+  .regex(VERSION_NAME, 'use 1-32 lowercase letters, digits or dashes, starting with a letter');
+
 const definitionShape = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, 'use 1-48 lowercase letters, digits or dashes'),
   model: botModelSchema,
-  instructions: z.union([z.string().trim().min(1, 'must not be empty'), z.function()]),
+  instructions: instructionsSchema,
+  version: versionName.optional(),
+  versions: z
+    .record(versionName, z.object({ instructions: instructionsSchema }).strict())
+    .optional(),
+  experiment: z
+    .object({
+      name: versionName,
+      split: z.record(versionName, z.number().int('must be a whole number').min(0).max(100)),
+    })
+    .strict()
+    .optional(),
   limits: z
     .object({
       maxOutputTokens: z.number().int().min(16).max(128_000).optional(),
@@ -741,7 +805,50 @@ const definitionShape = z.object({
   ...guardrailShape,
 });
 
+/** ADR-0039, decision 1: unique names, at most 10 versions, a split of them that adds up to 100. */
+function checkVersions(
+  definition: Pick<z.infer<typeof definitionShape>, 'version' | 'versions' | 'experiment'>,
+  context: z.RefinementCtx,
+): void {
+  const own = definition.version ?? DEFAULT_VERSION;
+  const others = Object.keys(definition.versions ?? {});
+  if (others.includes(own)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['versions', own],
+      message: `must not repeat the bot's own version "${own}"`,
+    });
+  }
+  if (others.length + 1 > MAX_VERSIONS) {
+    context.addIssue({
+      code: 'custom',
+      path: ['versions'],
+      message: `has more than ${MAX_VERSIONS - 1}: a bot has at most ${MAX_VERSIONS} versions, its own included`,
+    });
+  }
+  const split = definition.experiment?.split;
+  if (!split) return;
+  for (const name of Object.keys(split)) {
+    if (name !== own && !others.includes(name)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['experiment', 'split', name],
+        message: `must name the bot's version or one in versions, got "${name}"`,
+      });
+    }
+  }
+  const total = Object.values(split).reduce((sum, share) => sum + share, 0);
+  if (total !== 100) {
+    context.addIssue({
+      code: 'custom',
+      path: ['experiment', 'split'],
+      message: `must add up to 100, got ${total}`,
+    });
+  }
+}
+
 const definitionSchema = definitionShape.superRefine((definition, context) => {
+  checkVersions(definition, context);
   const { handoff } = definition;
   const name = typeof handoff === 'object' ? handoff.form : undefined;
   if (name !== undefined && !(definition.forms ?? []).some((form) => form.name === name)) {
@@ -839,6 +946,8 @@ export function createBot(definition: BotDefinition): Bot {
     throw new TypeError(`[askdare] Invalid bot "${String(definition.id)}": ${issues}.${hint}`);
   }
   const { instructions } = definition;
+  const asFunction = (value: string | ((context: BotContext) => string)) =>
+    typeof value === 'string' ? () => value : value;
   const widget = definition.widget ?? {};
   const locale = widget.locale ?? 'en';
   const perLanguage = isPerLanguage(widget.texts);
@@ -879,7 +988,24 @@ export function createBot(definition: BotDefinition): Bot {
     id: definition.id,
     model: modelId(definition.model),
     modelSettings: modelSettings(definition.model),
-    instructions: typeof instructions === 'string' ? () => instructions : instructions,
+    instructions: asFunction(instructions),
+    version: definition.version ?? DEFAULT_VERSION,
+    versions: new Map(
+      Object.entries(definition.versions ?? {}).map(([name, version]) => [
+        name,
+        asFunction(version.instructions),
+      ]),
+    ),
+    experiment: definition.experiment
+      ? Object.freeze({
+          name: definition.experiment.name,
+          split: Object.freeze(
+            Object.entries(definition.experiment.split)
+              .filter(([, share]) => share > 0)
+              .map(([name, share]) => Object.freeze([name, share] as const)),
+          ),
+        })
+      : undefined,
     limits: Object.freeze({ ...DEFAULT_LIMITS, ...definition.limits }),
     tools: Object.freeze([...(definition.tools ?? [])]),
     pageContext: definition.pageContext ?? false,

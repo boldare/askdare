@@ -3,8 +3,11 @@
  * The roles are fixed and each includes the one before; the scope is a list of bot IDs, or every
  * bot. `admin.console.allow` assigns them, and nothing about access is read from a request.
  */
+
+import { versionOf } from '../admin/bounds';
 import { ADMIN_ROLES, type AdminDashboardRequest, type AdminRole } from '../admin/dashboard';
 import type { AdminDays, AdminPage, AdminStore } from '../admin/port';
+import { AskdareError } from '../errors';
 
 export type { AdminRole };
 export { ADMIN_ROLES };
@@ -148,13 +151,21 @@ export function scopedReads(store: AdminStore, access: AdminAccess): AdminStoreR
       if (scope === undefined || range.bot !== undefined) {
         return inScope(access, range.bot) ? store.days(range, signal) : NO_DAYS;
       }
+      // A version filter names one bot's version (ADR-0039). Refused here, not left to the store:
+      // a store that ignores `version` would answer for every bot, outside the scope.
+      if (range.version !== undefined) {
+        throw new AskdareError('invalid_input', { message: 'A version filter needs a bot.' });
+      }
       const pages = await Promise.all(scope.map((bot) => store.days({ ...range, bot }, signal)));
-      const order = (a: { day: string; bot: string }, b: { day: string; bot: string }): number =>
-        a.day < b.day ? -1 : a.day > b.day ? 1 : a.bot < b.bot ? -1 : a.bot > b.bot ? 1 : 0;
+      const by = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+      const order = (
+        a: { day: string; bot: string; version?: string | undefined },
+        b: { day: string; bot: string; version?: string | undefined },
+      ): number => by(a.day, b.day) || by(a.bot, b.bot) || by(versionOf(a), versionOf(b));
       return {
         turns: pages
           .flatMap((page) => page.turns)
-          .sort((a, b) => order(a, b) || (a.model < b.model ? -1 : a.model > b.model ? 1 : 0)),
+          .sort((a, b) => order(a, b) || by(a.model, b.model)),
         bots: pages.flatMap((page) => page.bots).sort(order),
       };
     },

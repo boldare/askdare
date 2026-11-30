@@ -21,6 +21,7 @@ const usage = (inputTokens: number, outputTokens: number, cachedInputTokens = 0)
 
 const turn = (overrides: Partial<AdminTurnRecord>): AdminTurnRecord => ({
   bot: 'support',
+  version: 'default',
   conversationId: 'c1',
   visitor: 'v1',
   at: DAY1,
@@ -109,15 +110,29 @@ describe('dashboard handlers', () => {
       itemId: 'i2',
       rating: 'up',
     });
-    await store.count({ kind: 'handoff', bot: 'support', at: DAY1, source: 'chat', state: 'sent' });
     await store.count({
       kind: 'handoff',
       bot: 'support',
+      version: 'default',
+      at: DAY1,
+      source: 'chat',
+      state: 'sent',
+    });
+    await store.count({
+      kind: 'handoff',
+      bot: 'support',
+      version: 'default',
       at: DAY1,
       source: 'chat',
       state: 'limited',
     });
-    await store.count({ kind: 'lead', bot: 'support', at: DAY2, source: 'chat' });
+    await store.count({
+      kind: 'lead',
+      bot: 'support',
+      version: 'default',
+      at: DAY2,
+      source: 'chat',
+    });
   });
 
   describe('days', () => {

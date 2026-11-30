@@ -9,6 +9,7 @@ import {
 import { isInside } from '../base-path';
 import { type Bot, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
+import { assignVersion, instructionsFor } from '../bot/versions';
 import { type FormOrigin, itemHistory } from '../conversations/history';
 import { conversationGone, ownerOf, ownsConversation } from '../conversations/owner';
 import type { ConversationStore } from '../conversations/port';
@@ -75,6 +76,7 @@ import { resumeStream } from './resume-stream';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
 import type { ChatTranscriptReport } from './transcript-report';
 import type { ChatUsageReport } from './usage-report';
+import { versionChecks } from './version-checks';
 
 export interface HandlerConfig {
   readonly bots: readonly Bot[];
@@ -558,6 +560,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     owner: { readonly visitorId: string; readonly key: string | undefined },
     conversationId: string,
     itemId: string,
+    version: string,
   ): Promise<FeedbackHandle> => ({
     handle: (
       await tokens.issueFeedback(bot.id, {
@@ -565,6 +568,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         conversationId,
         itemId,
         identityKey: owner.key,
+        version,
       })
     ).token,
     // Stable across reloads, so the widget can show the visitor's own rating again.
@@ -726,6 +730,16 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       locale: body.locale ?? (bot.widget.locale === 'auto' ? 'en' : bot.widget.locale),
       identity: identity?.identity,
     };
+    // ADR-0039: a conversation keeps the version sealed in its grant; a new one gets it here, by
+    // the pseudonym `onUsage` reports, so the visitor can neither choose nor see it.
+    const version = grant
+      ? (grant.version ?? bot.version)
+      : bot.experiment
+        ? await assignVersion(
+            bot,
+            await tokens.pseudonym(identity ? `user:${identity.identity.id}` : visitorId),
+          )
+        : bot.version;
     // Only for bots that opted in; others never pass it on.
     const pageContext = bot.pageContext ? body.context?.trim() || undefined : undefined;
     // Before reserving: a missing key must not leave a reservation behind on every attempt.
@@ -734,7 +748,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       clientIp: config.clientIp(request),
       visitorId,
       conversationId,
-      inputChars: text.length + bot.instructions(context).length + (pageContext?.length ?? 0),
+      inputChars:
+        text.length + instructionsFor(bot, version)(context).length + (pageContext?.length ?? 0),
       attachmentTokens,
     });
     const resumed = grant;
@@ -751,12 +766,19 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       attachments,
       pageContext,
       context,
+      version,
       visitorId,
       conversationId,
       signal: request.signal,
       issueResumeToken: async (id) =>
-        (await tokens.issueResume(bot.id, { visitorId, conversationId: id, identityKey: key }))
-          .token,
+        (
+          await tokens.issueResume(bot.id, {
+            visitorId,
+            conversationId: id,
+            identityKey: key,
+            version,
+          })
+        ).token,
       settle: (usage, id, history) => {
         reservation
           .settle(usage, id, history)
@@ -767,7 +789,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       record: adminWriter ? (turn) => adminWriter.turn(bot, 'chat', turn) : undefined,
       recordText: adminWriter?.transcripts,
       issueFeedback: feedbackOn(bot)
-        ? (id, itemId) => feedbackHandle(tokens, bot, { visitorId, key }, id, itemId)
+        ? (id, itemId) => feedbackHandle(tokens, bot, { visitorId, key }, id, itemId, version)
         : undefined,
       actions:
         bot.handoff?.model || offersForms(bot)
@@ -778,6 +800,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 identity: identity?.identity,
                 locale: context.locale,
                 clientIp: config.clientIp(request),
+                version,
               };
               return {
                 handoff: await handoffs.forTurn(tokens, bot, visitor, id),
@@ -1026,10 +1049,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       }),
     ]);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
+    const version = grant.version ?? bot.version;
     let messages = await withFormHandles(
       tokens,
       bot,
-      visitorOf(owner, request, botLocale(bot)),
+      visitorOf(owner, request, botLocale(bot), version),
       conversationId,
       history.messages,
       history.origins,
@@ -1042,7 +1066,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           message.role === 'assistant' && rated.has(message.id) && ANSWER_ITEM_ID.test(message.id)
             ? {
                 ...message,
-                feedback: await feedbackHandle(tokens, bot, owner, conversationId, message.id),
+                feedback: await feedbackHandle(
+                  tokens,
+                  bot,
+                  owner,
+                  conversationId,
+                  message.id,
+                  version,
+                ),
               }
             : message,
         ),
@@ -1095,6 +1126,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       visitorId: owner.visitorId,
       conversationId,
       identityKey: owner.key,
+      version: grant.version,
     });
     const stream = resumeStream({
       log,
@@ -1130,9 +1162,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const work = (async () => {
       const visitor = await tokens.pseudonym(identity ? `user:${identity.identity.id}` : visitorId);
       const withComment = comment && body.rating !== null ? { comment } : {};
+      // The version that wrote the answer, sealed in its handle (ADR-0039).
+      const version = grant.version ?? bot.version;
       await Promise.all([
         onFeedback?.({
           bot: bot.id,
+          version,
           rating: body.rating,
           ...withComment,
           visitor,
@@ -1142,6 +1177,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         }),
         adminWriter?.rating({
           bot: bot.id,
+          version,
           conversationId: grant.conversationId,
           visitor,
           at,
@@ -1163,6 +1199,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     owner: { readonly visitorId: string; readonly key: string | undefined },
     request: Request,
     locale: string,
+    version: string,
     identity?: VerifiedIdentity,
   ): HandoffVisitor => ({
     visitorId: owner.visitorId,
@@ -1170,6 +1207,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     identity: identity?.identity,
     locale,
     clientIp: config.clientIp(request),
+    version,
   });
 
   /**
@@ -1226,7 +1264,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const result = await handoffs.fromVisitor(
       tokens,
       bot,
-      visitorOf(owner, request, botLocale(bot), identity),
+      visitorOf(owner, request, botLocale(bot), grant.version ?? bot.version, identity),
       conversationId,
     );
     return jsonResponse(
@@ -1256,7 +1294,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const result = await handoffs.submit(
       tokens,
       bot,
-      visitorOf(owner, request, form.locale, identity),
+      // The version sealed when the form was shown, which is the conversation's.
+      visitorOf(
+        owner,
+        request,
+        form.locale,
+        form.version ?? grant.version ?? bot.version,
+        identity,
+      ),
       form,
       body.values,
     );
@@ -1407,10 +1452,16 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               ]
             : []),
         ];
-        onProgress?.({ type: 'bot', id: bot.id, checks: [...checks, ...handoffChecks] });
+        // Every version's instructions, resolved here, where the functions are (ADR-0039).
+        const versions = versionChecks(bot);
+        onProgress?.({
+          type: 'bot',
+          id: bot.id,
+          checks: [...checks, ...versions, ...handoffChecks],
+        });
         bots.push({
           id: bot.id,
-          checks: [...checks, ...handoffChecks, ...storeChecks],
+          checks: [...checks, ...versions, ...handoffChecks, ...storeChecks],
           turnTimeoutMs: bot.limits.turnTimeoutMs,
           disclosure: bot.widget.disclosure !== false,
           ...(bot.embedPath === undefined

@@ -90,6 +90,7 @@ async function run(
     bot: makeBot(),
     text: 'Hello',
     context: { locale: 'en' },
+    version: 'default',
     visitorId: 'visitor-1',
     signal: new AbortController().signal,
     issueResumeToken: async (id) => `resume:${id}`,

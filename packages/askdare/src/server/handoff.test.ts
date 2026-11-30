@@ -438,6 +438,7 @@ describe('a handoff the model asks for', () => {
         identity: undefined,
         locale: 'en',
         clientIp: 'x',
+        version: 'default',
       };
       const turn = await handoffs.forTurn(tokens, bot, visitor, 'conv_deadline');
       const result = turn?.run({ callId: 'call_x', arguments: '{"reason":"cannot_help"}' });

@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { send, stream } from './api';
 import { type Message, Thread } from './thread';
-import type { BotView, Citation, FormSpec, HandoffPreview } from './types';
+import type { BotView, Citation, FormSpec, HandoffPreview, VersionView } from './types';
 import { describeError, Icon } from './ui';
 
 const STOPPED: Readonly<Record<string, string>> = {
@@ -20,8 +20,16 @@ const STOPPED: Readonly<Record<string, string>> = {
 const widgetOf = (bot: BotView | undefined): Record<string, unknown> =>
   (bot?.['widget'] as Record<string, unknown> | undefined) ?? {};
 
+/** The bot's prompt versions by name, its own first (ADR-0039). */
+const versionNames = (bot: BotView | undefined): readonly string[] =>
+  Array.isArray(bot?.['versions'])
+    ? (bot['versions'] as VersionView[]).map((version) => version.name)
+    : [];
+
 export function Playground(props: { readonly bots: readonly BotView[] }) {
   const [botId, setBotId] = useState(props.bots[0]?.id ?? '');
+  /** The prompt version to run, empty for the bot's own. A conversation keeps its first. */
+  const [version, setVersion] = useState('');
   const [messages, setMessages] = useState<readonly Message[]>([]);
   const [busy, setBusy] = useState(false);
   const conversation = useRef<string | undefined>(undefined);
@@ -34,6 +42,7 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
   const starters = Array.isArray(widget['starters']) ? (widget['starters'] as string[]) : [];
   const greeting = typeof widget['greeting'] === 'string' ? widget['greeting'] : '';
   const forms = (bot?.['forms'] as Record<string, FormSpec> | null | undefined) ?? {};
+  const versions = versionNames(bot);
 
   const forget = (keepalive = false): void => {
     const reference = conversation.current;
@@ -87,7 +96,12 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
     try {
       await stream(
         'message',
-        { botId, text, ...(conversation.current ? { conversation: conversation.current } : {}) },
+        {
+          botId,
+          text,
+          ...(version ? { version } : {}),
+          ...(conversation.current ? { conversation: conversation.current } : {}),
+        },
         (event) => {
           if (generation.current !== asked) {
             // The view was left or restarted mid-answer: delete the conversation this turn made,
@@ -189,6 +203,7 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
             onChange={(event) => {
               forget();
               setMessages([]);
+              setVersion('');
               setBotId((event.currentTarget as HTMLSelectElement).value);
             }}
           >
@@ -199,6 +214,28 @@ export function Playground(props: { readonly bots: readonly BotView[] }) {
             ))}
           </select>
         </label>
+        {versions.length > 1 && (
+          // Another version starts another conversation: a conversation keeps its version.
+          <label class="ac-field ac-inline">
+            <span>Version</span>
+            <select
+              value={version || versions[0]}
+              disabled={busy}
+              onChange={(event) => {
+                forget();
+                setMessages([]);
+                const picked = (event.currentTarget as HTMLSelectElement).value;
+                setVersion(picked === versions[0] ? '' : picked);
+              }}
+            >
+              {versions.map((name, index) => (
+                <option key={name} value={name}>
+                  {index === 0 ? `${name} (the bot's own)` : name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           class="ac-btn ac-ghost"

@@ -38,6 +38,7 @@ describe('adminWriter', () => {
     await writer.turn(bot, 'chat', {
       usage: {
         bot: 'support',
+        version: 'default',
         model: 'test-model',
         conversation: 'pseudonym',
         visitor: 'visitor',
@@ -54,6 +55,7 @@ describe('adminWriter', () => {
       check: undefined,
       transcript: {
         bot: 'support',
+        version: 'default',
         visitor: 'visitor',
         conversationId: 'conv_1',
         itemId: 'itm_1',

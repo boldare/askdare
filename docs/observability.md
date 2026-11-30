@@ -67,11 +67,24 @@ The spans are recorded after the turn ends, with its real start and end times, i
 
 The GenAI conventions are still in development. When they rename an attribute, `@boldare/askdare-otel` follows in a minor release and says so in its changelog.
 
+## Costs and ratings per prompt version
+
+Every report names the [prompt version](prompt-versions.md) that answered, in `version`: `onUsage`, `onTranscript`, `onFeedback` (the version that wrote the rated answer), `onHandoff` and `onLead`. It is the bot's `version`, `default` unless you name it, or the one an experiment gave the conversation. Group by it next to `bot` to compare versions:
+
+```ts
+onUsage: async ({ bot, version, usage }) => {
+  await metrics.increment('chat.output_tokens', usage.outputTokens, { bot, version });
+},
+```
+
+`@boldare/askdare-otel` doesn't put the version on its spans in 0.8: the GenAI conventions have no attribute for it.
+
 ## What the reports contain
 
 The full list is in [Configuration](configuration.md#onusage). In short:
 
 - **Counted:** input, cached input, cache-write input, output and reasoning tokens; model calls; tool calls with their durations and outcomes.
+- **Named:** the bot, the model and the prompt version.
 - **Identified by pseudonyms:** the conversation and the visitor (or the signed-in user), as HMACs that change when `CHAT_SECRET` rotates.
 - **Never included:** message text, tool arguments or results, file names, IP addresses, raw conversation or visitor IDs.
 

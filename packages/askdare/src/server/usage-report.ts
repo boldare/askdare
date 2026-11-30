@@ -48,6 +48,11 @@ export interface ChatCompactionReport {
 export interface ChatUsageReport {
   readonly bot: string;
   /**
+   * The prompt version that answered (ADR-0039): the bot's `version`, `default` unless named, or
+   * the one its experiment gave the conversation.
+   */
+  readonly version: string;
+  /**
    * Who ran the turn: a visitor's `chat`, the console's playground (`console`) or `askdare eval`
    * (`eval`), so cost tracking can tell them apart. Always set by askdare since 0.8.
    */
