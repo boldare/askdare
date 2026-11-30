@@ -116,6 +116,6 @@
   },
   "dependencies": {
     "jose": "^6.2.18",
-    "openai": "^7.62.0"
+    "openai": "^7.65.0"
   }
 }
