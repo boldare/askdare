@@ -102,6 +102,7 @@ const RANGE = { from: '2026-11-26', to: '2026-11-26' };
 function turn(bot: string, conversationId: string, model = 'm'): AdminTurnRecord {
   return {
     bot,
+    version: 'default',
     conversationId,
     visitor: `v_${bot}`,
     at: AT,

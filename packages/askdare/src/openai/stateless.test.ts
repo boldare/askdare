@@ -509,6 +509,7 @@ describe('stateless turns from an item store', () => {
         bot: makeBot({ onOutput }),
         text: 'Hi',
         context: { locale: 'en' },
+        version: 'default',
         visitorId: `v_${'0f'.repeat(16)}`,
         conversationId: where.conversationId,
         signal: new AbortController().signal,

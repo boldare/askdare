@@ -7,6 +7,14 @@ export interface BotView extends Json {
   readonly instructions: string;
 }
 
+/** One of a bot's prompt versions (ADR-0039), as the configuration view lists them. */
+export interface VersionView {
+  readonly name: string;
+  /** Its share of new conversations; `null` when the bot has no experiment. */
+  readonly share: number | null;
+  readonly instructions: string;
+}
+
 /** The configured bots in the user's scope. */
 export interface ConfigView {
   readonly bots: readonly BotView[];

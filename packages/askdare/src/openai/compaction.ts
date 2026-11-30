@@ -1,6 +1,7 @@
 import type OpenAI from 'openai';
 import { toResponseInputItem } from 'openai/lib/responses/ResponseInputItems';
 import type { ResponseCompactionItem } from 'openai/resources/responses/responses';
+import { instructionsFor } from '../bot/versions';
 import { compactionStopped } from '../conversations/compaction';
 import { contextWindow, newItemId } from '../conversations/items';
 import { type StoredItem, VersionConflictError } from '../conversations/port';
@@ -48,7 +49,10 @@ export async function compactConversation(
     client.responses.create(
       {
         model: bot.model,
-        instructions: guardedInstructions(bot, bot.instructions(request.context)),
+        instructions: guardedInstructions(
+          bot,
+          instructionsFor(bot, request.promptVersion)(request.context),
+        ),
         input: [...replayInput(items, model.family, missing), { type: 'compaction_trigger' }],
         // Nothing of the conversation stays at OpenAI, as in the turn (ADR-0024).
         store: false,

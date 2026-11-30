@@ -1,5 +1,6 @@
 import type OpenAI from 'openai';
 import type { ResponseInputItem } from 'openai/resources/responses/responses';
+import { instructionsFor } from '../bot/versions';
 import {
   compactionStopNote,
   compactionStopped,
@@ -238,7 +239,10 @@ async function runStep(
   const stream = await client.responses.create(
     {
       model: bot.model,
-      instructions: guardedInstructions(bot, bot.instructions(request.context)),
+      instructions: guardedInstructions(
+        bot,
+        instructionsFor(bot, request.promptVersion)(request.context),
+      ),
       input,
       ...(context.kind === 'provider'
         ? {

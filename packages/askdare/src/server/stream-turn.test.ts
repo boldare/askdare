@@ -91,6 +91,7 @@ function options(overrides: Partial<StreamTurnOptions> = {}): StreamTurnOptions 
     bot,
     text: 'Hello',
     context: { locale: 'en' },
+    version: 'default',
     visitorId: 'visitor-1',
     signal: new AbortController().signal,
     issueResumeToken: async (conversationId) => `resume:${conversationId}`,
@@ -335,6 +336,7 @@ describe('streamTurn', () => {
     expect(reports).toEqual([
       {
         bot: 'support',
+        version: 'default',
         source: 'chat',
         model: 'test-model-2026',
         conversation: 'hmac(conversation:conv_new)',
@@ -543,6 +545,7 @@ describe('streamTurn', () => {
       expect(reports).toEqual([
         {
           bot: 'support',
+          version: 'default',
           visitor: 'hmac(user:user-7)',
           identity,
           conversationId: 'conv_old',

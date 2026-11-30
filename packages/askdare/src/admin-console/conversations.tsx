@@ -13,6 +13,8 @@ import { describeError, Empty, ErrorNotice, formatDate, formatNumber, Icon, Spin
 interface Summary {
   readonly reference: string;
   readonly bot: string;
+  /** The prompt version of its first turn (ADR-0039); absent from a store from before 0.8. */
+  readonly version?: string | undefined;
   readonly firstAt: number;
   readonly lastAt: number;
   readonly turns: number;
@@ -21,6 +23,7 @@ interface Summary {
   readonly down: number;
 }
 interface TranscriptTurn extends Markers {
+  readonly version?: string | undefined;
   readonly input: string;
   readonly answer?: string | undefined;
   readonly at: number;
@@ -181,6 +184,8 @@ function ReviewPane(props: {
   const messages = review ? threadOf(review) : [];
   const { summary } = props;
   const title = summary ? `Conversation with ${summary.bot}` : 'Conversation';
+  // Which prompt version answered (ADR-0039): the list's, else the first stored turn's.
+  const version = summary?.version ?? review?.transcript?.[0]?.version;
   return (
     // Named with aria-label, not aria-labelledby to its heading: Firefox crashes on an element
     // labelled by a heading inside it (seen with axe in CI, Playwright 1.65).
@@ -210,8 +215,10 @@ function ReviewPane(props: {
           Started {formatDate(summary.firstAt)} · {formatNumber(summary.turns)} turn
           {summary.turns === 1 ? '' : 's'} ·{' '}
           {formatNumber(summary.usage.inputTokens + summary.usage.outputTokens)} tokens
+          {version && ` · Version ${version}`}
         </p>
       )}
+      {!summary && version && <p class="ac-muted">Version {version}</p>}
       {error && <ErrorNotice>{error}</ErrorNotice>}
       {!review && !error && <Spinner label="Loading the conversation…" />}
       {review &&
@@ -417,6 +424,9 @@ export function Conversations(props: {
                     <td>{formatDate(item.lastAt)}</td>
                     <td>
                       <span class="ac-chip">{item.bot}</span>
+                      {item.version && item.version !== 'default' && (
+                        <span class="ac-chip">{item.version}</span>
+                      )}
                     </td>
                     <td class="ac-right ac-num">{formatNumber(item.turns)}</td>
                     <td class="ac-right ac-num">

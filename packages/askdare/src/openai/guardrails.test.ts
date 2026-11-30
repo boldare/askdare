@@ -451,6 +451,7 @@ describe('output checks on a recorded stream', () => {
       bot: createBot({ ...BASE, ...definition }),
       text: 'Describe the sea.',
       context: { locale: 'en' },
+      version: 'default',
       visitorId: 'v',
       conversationId: 'conv_rec',
       signal: new AbortController().signal,

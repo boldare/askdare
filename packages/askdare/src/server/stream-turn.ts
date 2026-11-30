@@ -60,6 +60,11 @@ export interface StreamTurnOptions {
   /** What the host page says about itself; untrusted. */
   readonly pageContext?: string | undefined;
   readonly context: BotContext;
+  /**
+   * The conversation's prompt version (ADR-0039): the one sealed in its grant, or for a new
+   * conversation the one it was assigned. Its instructions answer, and every report names it.
+   */
+  readonly version: string;
   readonly visitorId: string;
   /** Conversation to continue; a new one is created when absent. */
   readonly conversationId?: string | undefined;
@@ -404,6 +409,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           attachments: options.attachments ?? [],
           pageContext: options.pageContext,
           context: options.context,
+          promptVersion: options.version,
           visitorId: options.visitorId,
           safetyIdentifier,
           messageId,
@@ -550,6 +556,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             conversationId: id,
             conversations,
             context: options.context,
+            promptVersion: options.version,
             safetyIdentifier,
             version: at,
             signal: AbortSignal.timeout(COMPACTION_DEADLINE_MS),
@@ -583,6 +590,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         if ((!options.report && !options.record) || (!ran && errorCode === undefined)) return;
         usageReport = {
           bot: bot.id,
+          version: options.version,
           source: options.source ?? 'chat',
           model: model ?? bot.model,
           conversation: conversationId
@@ -626,6 +634,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         const withheld = check === 'withheld';
         transcriptReport = {
           bot: bot.id,
+          version: options.version,
           visitor: await options.pseudonym(subject),
           ...(options.context.identity ? { identity: options.context.identity } : {}),
           conversationId,

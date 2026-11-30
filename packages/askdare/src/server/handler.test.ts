@@ -1449,6 +1449,7 @@ describe('feedback', () => {
     expect(reports).toEqual([
       {
         bot: 'support',
+        version: 'default',
         rating: 'down',
         comment: 'Too vague.',
         visitor: await tokens.pseudonym(OWNER),

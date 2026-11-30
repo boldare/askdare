@@ -8,6 +8,8 @@ export interface ChatLeadReport {
   /** A random ID for this submission: drop duplicates by it. */
   readonly id: string;
   readonly bot: string;
+  /** The conversation's prompt version (ADR-0039), as `onUsage` reports it. */
+  readonly version: string;
   /** The form's name. */
   readonly form: string;
   readonly locale: string;

@@ -5,6 +5,7 @@ import type { ChatHandoffReport } from './report';
 const report: ChatHandoffReport = {
   id: 'hof_1',
   bot: 'support',
+  version: 'default',
   locale: 'pl',
   createdAt: Date.UTC(2026, 10, 26, 12, 0, 0),
   trigger: 'visitor',

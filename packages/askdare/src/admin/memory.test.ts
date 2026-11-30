@@ -7,6 +7,7 @@ adminStoreContract('memoryAdminStore', () => memoryAdminStore(), { describe, it,
 
 const turn: AdminTurnRecord = {
   bot: 'support',
+  version: 'default',
   conversationId: 'c1',
   visitor: 'v1',
   at: Date.UTC(2026, 10, 26, 12),
@@ -67,5 +68,125 @@ describe('memoryAdminStore', () => {
     const options = { recordsBefore: Date.now() + 1, daysBefore: '2100-01-01', limit: 10 };
     await expect(store.sweep(options, AbortSignal.abort())).rejects.toThrow();
     expect((await store.days(range)).turns[0]?.turns).toBe(1);
+  });
+});
+
+describe('memoryAdminStore prompt versions (ADR-0039, decision 3)', () => {
+  const at = Date.UTC(2026, 10, 26, 12);
+  const versioned = async () => {
+    const store = memoryAdminStore();
+    await store.recordTurn({ ...turn, conversationId: 'a', version: 'v1' });
+    await store.recordTurn({
+      ...turn,
+      conversationId: 'a',
+      at: at + 1,
+      newConversation: false,
+      version: 'v1',
+    });
+    await store.recordTurn({ ...turn, conversationId: 'b', version: 'shorter' });
+    await store.recordTurn({ ...turn, bot: 'sales', conversationId: 'c', version: 'v1' });
+    await store.recordRating({
+      bot: 'support',
+      version: 'shorter',
+      conversationId: 'b',
+      visitor: 'v1',
+      at: at + 2,
+      source: 'chat',
+      itemId: 'msg_1',
+      rating: 'down',
+    });
+    await store.count({
+      kind: 'handoff',
+      bot: 'support',
+      version: 'shorter',
+      at,
+      source: 'chat',
+      state: 'sent',
+    });
+    await store.count({ kind: 'lead', bot: 'support', version: 'v1', at, source: 'chat' });
+    return store;
+  };
+
+  it('keys the daily rows by version, ordered by day, bot, version and model', async () => {
+    const store = await versioned();
+    const { turns, bots } = await store.days(range);
+    expect(turns.map((row) => [row.bot, row.version, row.turns])).toEqual([
+      ['sales', 'v1', 1],
+      ['support', 'shorter', 1],
+      ['support', 'v1', 2],
+    ]);
+    expect(
+      bots.map((row) => [
+        row.bot,
+        row.version,
+        row.conversations,
+        row.down,
+        row.leads,
+        row.handoffs.sent,
+      ]),
+    ).toEqual([
+      ['sales', 'v1', 1, 0, 0, 0],
+      ['support', 'shorter', 1, 1, 0, 1],
+      ['support', 'v1', 1, 0, 1, 0],
+    ]);
+  });
+
+  it('filters days, conversations and ratings by a version of one bot', async () => {
+    const store = await versioned();
+    const only = { ...range, bot: 'support', version: 'shorter' };
+    const { turns, bots } = await store.days(only);
+    expect(turns.map((row) => row.version)).toEqual(['shorter']);
+    expect(bots.map((row) => row.version)).toEqual(['shorter']);
+    const listed = await store.conversations({ ...only, order: 'latest', limit: 10 });
+    expect(listed.items.map((item) => [item.conversationId, item.version])).toEqual([
+      ['b', 'shorter'],
+    ]);
+    expect((await store.ratings({ ...only, limit: 10 })).items).toHaveLength(1);
+    expect((await store.ratings({ ...only, version: 'v1', limit: 10 })).items).toHaveLength(0);
+  });
+
+  it('refuses a version filter without a bot', async () => {
+    const store = await versioned();
+    await expect(store.days({ ...range, version: 'v1' })).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    await expect(
+      store.conversations({ ...range, version: 'v1', order: 'latest', limit: 1 }),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(store.ratings({ ...range, version: 'v1', limit: 1 })).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+  });
+
+  it('reads records without a version, written before 0.8, as default', async () => {
+    const store = memoryAdminStore();
+    const { version: _version, ...old } = turn;
+    await store.recordTurn(old as AdminTurnRecord);
+    await store.recordRating({
+      bot: 'support',
+      conversationId: 'c1',
+      visitor: 'v1',
+      at,
+      source: 'chat',
+      itemId: 'msg_1',
+      rating: 'up',
+    });
+    const only = { ...range, bot: 'support', version: 'default' };
+    const { turns, bots } = await store.days(only);
+    expect(turns.map((row) => [row.version, row.turns])).toEqual([['default', 1]]);
+    expect(bots.map((row) => [row.version, row.conversations, row.up])).toEqual([
+      ['default', 1, 1],
+    ]);
+    const listed = await store.conversations({ ...only, order: 'latest', limit: 1 });
+    expect(listed.items[0]?.version).toBe('default');
+    expect((await store.ratings({ ...only, limit: 1 })).items).toHaveLength(1);
+  });
+
+  it('gives a conversation the version of its first turn', async () => {
+    const store = memoryAdminStore();
+    await store.recordTurn({ ...turn, version: 'v1' });
+    await store.recordTurn({ ...turn, at: at + 1, newConversation: false, version: 'v2' });
+    const listed = await store.conversations({ ...range, order: 'latest', limit: 1 });
+    expect(listed.items[0]?.version).toBe('v1');
   });
 });

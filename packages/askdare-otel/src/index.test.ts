@@ -16,6 +16,7 @@ function setup() {
 
 const REPORT: ChatUsageReport = {
   bot: 'support',
+  version: 'default',
   model: 'test-model-2026',
   conversation: 'c0nv',
   visitor: 'v1s1t0r',

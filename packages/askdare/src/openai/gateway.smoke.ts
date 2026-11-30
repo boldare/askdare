@@ -532,6 +532,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
         bot,
         text,
         context: { locale: 'en' },
+        version: bot.version,
         visitorId: `v_${'0f'.repeat(16)}`,
         conversationId,
         signal: new AbortController().signal,

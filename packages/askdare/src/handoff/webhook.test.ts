@@ -12,6 +12,7 @@ const VISITOR_TEXT = 'my account number is 12345, please call me';
 const report: ChatHandoffReport = {
   id: 'hof_1',
   bot: 'support',
+  version: 'default',
   locale: 'en',
   createdAt: 1_790_000_000_000,
   trigger: 'model',

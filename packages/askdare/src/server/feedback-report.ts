@@ -3,6 +3,8 @@ import type { VisitorIdentity } from '../security/identity';
 /** One rating, as `onFeedback` receives it (ADR-0012). */
 export interface ChatFeedbackReport {
   readonly bot: string;
+  /** The prompt version that wrote the rated answer (ADR-0039), so the rating counts for it. */
+  readonly version: string;
   /** `null` when the visitor took their rating back. */
   readonly rating: 'up' | 'down' | null;
   /** What the visitor wrote, up to 500 characters. Treat it as personal data. */

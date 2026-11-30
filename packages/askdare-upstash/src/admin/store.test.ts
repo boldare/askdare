@@ -85,7 +85,7 @@ describe('upstashAdminStore', () => {
     const store = upstashAdminStore({ redis: unreachable });
     const error = await failure(
       store.count(
-        { kind: 'lead', bot: 'support', at: Date.now(), source: 'chat' },
+        { kind: 'lead', bot: 'support', version: 'default', at: Date.now(), source: 'chat' },
         AbortSignal.abort(),
       ),
     );
@@ -141,6 +141,7 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
       } as const;
       await store.recordTurn({
         ...base,
+        version: 'default',
         model: 'keys-model',
         durationMs: 1,
         outcome: 'completed',

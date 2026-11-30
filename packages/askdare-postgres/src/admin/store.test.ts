@@ -14,6 +14,7 @@ const NOW = Date.UTC(2026, 10, 26, 12);
 
 const turn = (fields: Partial<AdminTurnRecord> & { conversationId: string }): AdminTurnRecord => ({
   bot: 'support',
+  version: 'default',
   visitor: 'visitor-1',
   at: NOW,
   source: 'chat',

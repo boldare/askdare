@@ -79,6 +79,11 @@ export interface TurnRequest {
   readonly text: string;
   readonly attachments?: readonly TurnAttachment[];
   readonly context: BotContext;
+  /**
+   * The conversation's prompt version (ADR-0039), whose instructions the turn sends; the bot's own
+   * when absent or no longer defined.
+   */
+  readonly promptVersion?: string | undefined;
   /** What the host page says about itself (askdare('configure')); untrusted. */
   readonly pageContext?: string | undefined;
   /** Server-generated visitor ID, handed to tools as verified context. */
@@ -192,6 +197,8 @@ export interface CompactionRequest {
   readonly conversations: ConversationStore;
   /** The turn's context, for the bot's instructions: the same prompt prefix, so the cache holds. */
   readonly context: BotContext;
+  /** The turn's prompt version, for the same instructions. */
+  readonly promptVersion?: string | undefined;
   /** The turn's `safety_identifier`. */
   readonly safetyIdentifier: string;
   /**

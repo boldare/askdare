@@ -17,6 +17,11 @@ export interface ChatTranscriptCitation {
 export interface ChatTranscriptReport {
   readonly bot: string;
   /**
+   * The prompt version that answered (ADR-0039): the bot's `version`, `default` unless named, or
+   * the one its experiment gave the conversation.
+   */
+  readonly version: string;
+  /**
    * A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's: the same value `onUsage`
    * and `onFeedback` report.
    */

@@ -18,6 +18,7 @@ const usage = {
 
 const turn = (conversationId: string, at: number) => ({
   bot: 'support',
+  version: 'default',
   conversationId,
   visitor: 'v',
   at,

@@ -1,6 +1,6 @@
 import { AskdareError } from '../errors';
 import type { ChatTokenUsage } from '../server/usage-report';
-import { checkLimit, checkRange, dayOf, parseDay } from './bounds';
+import { checkLimit, checkRange, dayOf, parseDay, versionOf } from './bounds';
 import type {
   AdminBotDayRow,
   AdminConversationSummary,
@@ -18,9 +18,11 @@ import type {
 type Mutable<T> = { -readonly [K in keyof T]: T[K] extends object ? Mutable<T[K]> : T[K] };
 
 interface TurnRow extends Mutable<AdminDayRow> {
+  readonly version: string;
   readonly source: AdminSource;
 }
 interface BotRow extends Mutable<AdminBotDayRow> {
+  readonly version: string;
   readonly source: AdminSource;
 }
 
@@ -76,12 +78,14 @@ export function memoryAdminStore(): AdminStore {
 
   const turnRow = (record: AdminTurnRecord): TurnRow => {
     const day = dayOf(record.at);
-    const id = key(day, record.bot, record.model, record.source);
+    const version = versionOf(record);
+    const id = key(day, record.bot, version, record.model, record.source);
     let row = turnRows.get(id);
     if (!row) {
       row = {
         day,
         bot: record.bot,
+        version,
         model: record.model,
         source: record.source,
         turns: 0,
@@ -93,14 +97,15 @@ export function memoryAdminStore(): AdminStore {
     }
     return row;
   };
-  const botRow = (bot: string, at: number, source: AdminSource): BotRow => {
+  const botRow = (bot: string, version: string, at: number, source: AdminSource): BotRow => {
     const day = dayOf(at);
-    const id = key(day, bot, source);
+    const id = key(day, bot, version, source);
     let row = botRows.get(id);
     if (!row) {
       row = {
         day,
         bot,
+        version,
         source,
         conversations: 0,
         up: 0,
@@ -113,7 +118,7 @@ export function memoryAdminStore(): AdminStore {
     return row;
   };
   const rate = (rating: AdminStoredRating, delta: 1 | -1): void => {
-    botRow(rating.bot, rating.at, rating.source)[rating.rating] += delta;
+    botRow(rating.bot, versionOf(rating), rating.at, rating.source)[rating.rating] += delta;
   };
   /** Every record of every conversation, for the lists. Memory may scan; other stores may not. */
   const records = (): (AdminTurnRecord | AdminStoredRating | AdminTranscriptRecord)[] => [
@@ -135,7 +140,9 @@ export function memoryAdminStore(): AdminStore {
       if (record.outcome === 'failed') row.failed += 1;
       if (record.unanswered) row.unanswered += 1;
       addUsage(row.usage, record.usage);
-      if (record.newConversation) botRow(record.bot, record.at, record.source).conversations += 1;
+      if (record.newConversation) {
+        botRow(record.bot, versionOf(record), record.at, record.source).conversations += 1;
+      }
     },
 
     async recordRating(record, options) {
@@ -159,29 +166,31 @@ export function memoryAdminStore(): AdminStore {
 
     async count(event, signal) {
       signal?.throwIfAborted();
-      const row = botRow(event.bot, event.at, event.source);
+      const row = botRow(event.bot, versionOf(event), event.at, event.source);
       if (event.kind === 'lead') row.leads += 1;
       else row.handoffs[event.state satisfies AdminHandoffState] += 1;
     },
 
     async days(range, signal) {
       signal?.throwIfAborted();
-      const { from, to, source } = checkRange(range);
-      const wanted = (row: { day: string; bot: string; source: AdminSource }): boolean =>
+      const { from, to, source, version } = checkRange(range);
+      const wanted = (row: TurnRow | BotRow): boolean =>
         row.day >= from &&
         row.day <= to &&
         source(row.source) &&
+        version(row) &&
         (range.bot === undefined || row.bot === range.bot);
 
       const turnTotals = new Map<string, Mutable<AdminDayRow>>();
       for (const row of turnRows.values()) {
         if (!wanted(row)) continue;
-        const id = key(row.day, row.bot, row.model);
+        const id = key(row.day, row.bot, row.version, row.model);
         let total = turnTotals.get(id);
         if (!total) {
           total = {
             day: row.day,
             bot: row.bot,
+            version: row.version,
             model: row.model,
             turns: 0,
             failed: 0,
@@ -198,12 +207,13 @@ export function memoryAdminStore(): AdminStore {
       const botTotals = new Map<string, Mutable<AdminBotDayRow>>();
       for (const row of botRows.values()) {
         if (!wanted(row)) continue;
-        const id = key(row.day, row.bot);
+        const id = key(row.day, row.bot, row.version);
         let total = botTotals.get(id);
         if (!total) {
           total = {
             day: row.day,
             bot: row.bot,
+            version: row.version,
             conversations: 0,
             up: 0,
             down: 0,
@@ -222,19 +232,25 @@ export function memoryAdminStore(): AdminStore {
       }
       return {
         turns: [...turnTotals.values()].sort(
-          (a, b) => by(a.day, b.day) || by(a.bot, b.bot) || by(a.model, b.model),
+          (a, b) =>
+            by(a.day, b.day) ||
+            by(a.bot, b.bot) ||
+            by(versionOf(a), versionOf(b)) ||
+            by(a.model, b.model),
         ),
-        bots: [...botTotals.values()].sort((a, b) => by(a.day, b.day) || by(a.bot, b.bot)),
+        bots: [...botTotals.values()].sort(
+          (a, b) => by(a.day, b.day) || by(a.bot, b.bot) || by(versionOf(a), versionOf(b)),
+        ),
       };
     },
 
     async conversations(query, signal) {
       signal?.throwIfAborted();
-      const { from, to, source } = checkRange(query);
+      const { from, to, source, version } = checkRange(query);
       checkLimit(query.limit);
       const summaries = new Map<
         string,
-        Mutable<AdminConversationSummary> & { source: AdminSource }
+        Mutable<AdminConversationSummary> & { source: AdminSource; versioned: boolean }
       >();
       const sorted = records().sort((a, b) => a.at - b.at);
       for (const record of sorted) {
@@ -243,6 +259,8 @@ export function memoryAdminStore(): AdminStore {
           summary = {
             conversationId: record.conversationId,
             bot: record.bot,
+            version: versionOf(record),
+            versioned: false,
             visitor: record.visitor,
             source: record.source,
             firstAt: record.at,
@@ -257,6 +275,11 @@ export function memoryAdminStore(): AdminStore {
         }
         summary.lastAt = record.at;
         if ('usage' in record) {
+          // The version of the first turn, which a rating or transcript before it can't change.
+          if (!summary.versioned) {
+            summary.version = versionOf(record);
+            summary.versioned = true;
+          }
           summary.turns += 1;
           addUsage(summary.usage, record.usage);
         } else if ('input' in record) {
@@ -272,6 +295,7 @@ export function memoryAdminStore(): AdminStore {
             day >= from &&
             day <= to &&
             source(summary.source) &&
+            version(summary) &&
             (query.bot === undefined || summary.bot === query.bot) &&
             (query.rated !== 'down' || summary.down > 0)
           );
@@ -282,13 +306,13 @@ export function memoryAdminStore(): AdminStore {
             b.lastAt - a.lastAt ||
             by(a.conversationId, b.conversationId),
         )
-        .map(({ source: _source, ...summary }) => summary);
+        .map(({ source: _source, versioned: _versioned, ...summary }) => summary);
       return page(items, query.limit, query.cursor);
     },
 
     async ratings(query, signal) {
       signal?.throwIfAborted();
-      const { from, to, source } = checkRange(query);
+      const { from, to, source, version } = checkRange(query);
       checkLimit(query.limit);
       const items = [...ratings.values()]
         .filter((rating) => {
@@ -297,6 +321,7 @@ export function memoryAdminStore(): AdminStore {
             day >= from &&
             day <= to &&
             source(rating.source) &&
+            version(rating) &&
             (query.bot === undefined || rating.bot === query.bot) &&
             (query.rating === undefined || rating.rating === query.rating)
           );

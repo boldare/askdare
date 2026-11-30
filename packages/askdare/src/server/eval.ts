@@ -227,6 +227,8 @@ export function createEvalRoute(
           text,
           attachments: [],
           context,
+          // The bot's own version, with no assignment (ADR-0039); 0.8-v4 adds `--version`.
+          version: bot.version,
           visitorId,
           conversationId: continued,
           signal: request.signal,
