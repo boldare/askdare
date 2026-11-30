@@ -170,6 +170,7 @@ describe('missingFileError', () => {
     ).toBeUndefined();
     expect(missingFileError(notFound("Conversation with id 'conv_1' not found"))).toBeUndefined();
     expect(missingFileError(notFound('Not found'))).toBeUndefined();
+    expect(missingFileError(notFound('Vector store file not found'))).toBeUndefined();
     expect(
       missingFileError(apiError(400, { message: 'Files [file-a1] were not found' })),
     ).toBeUndefined();

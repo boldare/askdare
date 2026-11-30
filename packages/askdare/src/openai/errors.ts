@@ -40,8 +40,10 @@ const FILES_NOT_FOUND = /\bFiles \[([^\]]*)\] were not found\b/;
  */
 export function missingFileError(error: unknown): readonly string[] | undefined {
   if (!(error instanceof NotFoundError) || error.code === 'model_not_found') return undefined;
-  if (/conversation/i.test(error.message) || !/\bfiles?\b/i.test(error.message)) return undefined;
-  const named = FILES_NOT_FOUND.exec(error.message)?.[1];
+  const { message } = error;
+  // A knowledge base's file is the vector store's, not an attachment.
+  if (/conversation|vector.store/i.test(message) || !/\bfiles?\b/i.test(message)) return undefined;
+  const named = FILES_NOT_FOUND.exec(message)?.[1];
   return named === undefined ? [] : named.split(',').flatMap((id) => id.trim() || []);
 }
 

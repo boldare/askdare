@@ -882,6 +882,18 @@ describe('attachments that expired at OpenAI', () => {
     expect(userContent(bodies[2])).toEqual(userContent(bodies[1]));
   });
 
+  it('fails as before when a file the visitor attaches in this turn is gone', async () => {
+    const where = await newConversation();
+    serve(filesNotFound(IMAGE));
+    await expect(
+      turn(where, {
+        bot: makeBot({ attachments: {} }),
+        attachments: [{ fileId: IMAGE, kind: 'image' }],
+      }).result,
+    ).rejects.toMatchObject({ code: 'upstream_error' });
+    expect(bodies).toHaveLength(1);
+  });
+
   it('leaves other 404s alone', async () => {
     const where = await withAttachments([{ fileId: IMAGE, kind: 'image' }]);
     serve(() =>

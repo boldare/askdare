@@ -113,6 +113,8 @@ class Replay {
    * rewritten in the store (ADR-0024, decision 3): a later turn finds them again.
    */
   readonly #missing = new Set<string>();
+  /** Files the visitor attached in this turn: just checked, so one missing is not an expiry. */
+  #attached: ReadonlySet<string> = new Set();
   #version: number;
   /**
    * Set while the first step after a compaction is still to be stored, when the bot compacts: its
@@ -147,6 +149,7 @@ class Replay {
     const visitor = visitorItem(request);
     await replay.#append([visitor]);
     replay.#items.push(...items, visitor);
+    replay.#attached = new Set(replayedFileIds([visitor]));
     return replay;
   }
 
@@ -160,9 +163,11 @@ class Replay {
     return replayInput(this.#items, this.#family, this.#missing);
   }
 
-  /** The OpenAI files the input still sends. */
+  /** The earlier turns' OpenAI files that the input still sends, which may have expired. */
   get fileIds(): string[] {
-    return replayedFileIds(this.#items).filter((id) => !this.#missing.has(id));
+    return replayedFileIds(this.#items).filter(
+      (id) => !this.#missing.has(id) && !this.#attached.has(id),
+    );
   }
 
   /** Sends these files as a placeholder from now on. */
@@ -377,7 +382,7 @@ async function turn(
             forgotFiles = true;
             replay.forget(missing);
             console.warn(
-              `[askdare] ${missing.length} attachment(s) of this conversation expired at OpenAI; the model gets a placeholder instead.`,
+              `[askdare] ${missing.length} attachment(s) of this conversation expired at OpenAI; the model gets a placeholder instead, on each turn of it.`,
             );
             input = replay.input;
             step -= 1;
