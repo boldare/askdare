@@ -877,7 +877,8 @@ export function adminStoreContract(
       rating,
       transcript,
     }) => {
-      // Written by a store's caller from before 0.8: core always sets the version.
+      // Written by a caller from before 0.8. Core always sets the version, and the turn record's
+      // type requires it, but a store must still read a record without one as `default`.
       const support = bot();
       const id = conversation();
       const { version: _version, ...old } = turn(id, {

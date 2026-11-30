@@ -9,7 +9,8 @@
  * the URI-encoded prompt version (ADR-0039). No key name holds a conversation ID, a visitor or any
  * content, only the owner's own labels:
  * - `<p>c:<h>`: the conversation's summary (hash), kept at write time. `vk` is its prompt version:
- *   its first turn's, else `iv`, the version of its first record.
+ *   its first turn's, else `iv`, the version of the record written to it first (kept through
+ *   sweeps; Postgres takes its earliest remaining record's, a rare difference).
  * - `<p>c:<h>:t`: its turns, `at` → `input cachedInput cacheWrite output reasoning vk` (counters and
  *   the version only; a turn written before 0.8 has no `vk` and reads as `default`).
  * - `<p>c:<h>:r`: its ratings, item ID → `at␟rating␟bk␟src␟row␟vk␟json` (before 0.8 without `vk`,

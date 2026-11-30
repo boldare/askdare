@@ -173,7 +173,7 @@ askdare writes the records itself, deletes them with their conversation, and app
 
 Its tables start with `askdare_admin_`. Every dashboard query reads a bounded day range through an index; transcripts hold what visitors wrote, so treat the tables as personal data.
 
-**Upgrading from 0.2** (askdare 0.7): run `migrate` once before the new code serves requests. It adds the prompt version to the admin tables, and everything recorded before reads as `default`, so filtering by version works on the old records too. Until the new code is live, the previous version's instances can't write admin records: each failed write reaches `onError` and never fails a turn, but its record is lost, so migrate just before the deploy.
+**Upgrading from 0.2** (askdare 0.7): run `migrate` once before the new code serves requests. It adds the prompt version to the admin tables, and everything recorded before reads as `default`, so filtering by version works on the old records too. Until the new code is live, the previous version's instances can't update the daily totals: their turns, new ratings and handoff and lead counts fail (each reaches `onError` and never fails a turn) and are lost, and a rating they remove is taken off every version's total for its day. Transcripts are kept. So migrate just before the deploy.
 
 ## Knowledge index
 
