@@ -10,15 +10,26 @@ import type {
   WireRating,
   WireTokens,
   WireTranscript,
+  WireVersions,
 } from '../wire';
-import { daysBetween, formatCost, formatInteger, formatRate, formatTime, lastDays } from './format';
+import {
+  daysBetween,
+  formatCost,
+  formatDecimal,
+  formatInteger,
+  formatRate,
+  formatShare,
+  formatTime,
+  lastDays,
+} from './format';
 import type { DashboardHost } from './host';
 
-type View = 'overview' | 'conversations' | 'ratings';
+type View = 'overview' | 'versions' | 'conversations' | 'ratings';
 interface Filter {
   readonly from: string;
   readonly to: string;
   readonly bot?: string;
+  readonly version?: string;
 }
 interface Props {
   readonly host: DashboardHost;
@@ -28,21 +39,29 @@ const RANGES = [7, 30, 90] as const;
 
 /**
  * The admin's choices, in memory while the page lives: the console's own review unmounts the
- * dashboard, and coming back returns to the same view, range, bot and order.
+ * dashboard, and coming back returns to the same view, range, bot, version and order.
  */
-const remembered: { days: number; bot: string; view: View; order: 'tokens' | 'latest' } = {
+const remembered: {
+  days: number;
+  bot: string;
+  version: string;
+  view: View;
+  order: 'tokens' | 'latest';
+} = {
   days: 30,
   bot: '',
+  version: '',
   view: 'overview',
   order: 'tokens',
 };
 
-/** Loads `action` with `input` whenever `key` changes. */
+/** Loads `action` with `input` whenever `key` changes; nothing while `input` is undefined. */
 function useQuery<T>(host: DashboardHost, action: string, input: unknown, key: string) {
   const [state, setState] = useState<{ data?: T; error?: string }>({});
   useEffect(() => {
     let live = true;
     setState({});
+    if (input === undefined) return;
     host.call(action, input).then(
       (data) => live && setState({ data: data as T }),
       (error: unknown) =>
@@ -63,19 +82,33 @@ export function App({ host }: Props) {
   const [bot, setBot] = useState<string>(
     host.bots && !host.bots.includes(remembered.bot) ? '' : remembered.bot,
   );
+  // Version names are per bot (ADR-0039): the filter needs one, and forgets its version with it.
+  const [version, setVersion] = useState<string>(bot ? remembered.version : '');
   // A viewer reads the daily totals only (ADR-0034): no lists, comments or transcripts.
   const lists = host.role !== 'viewer';
   const [chosen, setView] = useState<View>(remembered.view);
-  const view = lists ? chosen : 'overview';
+  const view = lists || chosen === 'versions' ? chosen : 'overview';
   remembered.days = days;
   remembered.bot = bot;
+  remembered.version = version;
   remembered.view = view;
   const [review, setReview] = useState<string | undefined>();
-  const filter: Filter = { ...lastDays(days), ...(bot ? { bot } : {}) };
+  const range = lastDays(days);
+  const filter: Filter = { ...range, ...(bot ? { bot, ...(version ? { version } : {}) } : {}) };
   const overview = useQuery<WireDays>(host, 'days', filter, JSON.stringify(filter));
+  // Every version of the bot in the range: the filter's choices and the Versions table.
+  const versionsInput = bot ? { ...range, bot } : undefined;
+  const versions = useQuery<WireVersions>(
+    host,
+    'versions',
+    versionsInput,
+    versionsInput ? JSON.stringify(versionsInput) : '',
+  );
   const bots = host.bots ?? overview.data?.bots ?? [];
   // A scope of several bots lists one at a time (ADR-0034, decision 3); totals sum the scope.
-  const pickBot = view !== 'overview' && !bot && (host.bots?.length ?? 0) > 1;
+  // Versions are compared within one bot.
+  const pickBot =
+    !bot && (view === 'versions' || (view !== 'overview' && (host.bots?.length ?? 0) > 1));
 
   return (
     <div class="askdare-dashboard">
@@ -84,11 +117,12 @@ export function App({ host }: Props) {
           {(
             [
               ['overview', 'Overview'],
+              ['versions', 'Versions'],
               ['conversations', 'Conversations'],
               ['ratings', '👎 answers'],
             ] as const
           )
-            .filter(([id]) => lists || id === 'overview')
+            .filter(([id]) => lists || id === 'overview' || id === 'versions')
             .map(([id, label]) => (
               <button
                 key={id}
@@ -116,7 +150,13 @@ export function App({ host }: Props) {
           </label>
           <label>
             Bot{' '}
-            <select value={bot} onChange={(event) => setBot(event.currentTarget.value)}>
+            <select
+              value={bot}
+              onChange={(event) => {
+                setBot(event.currentTarget.value);
+                setVersion('');
+              }}
+            >
               <option value="">All bots</option>
               {[...new Set([...bots, ...(bot ? [bot] : [])])].map((name) => (
                 <option key={name} value={name}>
@@ -125,16 +165,38 @@ export function App({ host }: Props) {
               ))}
             </select>
           </label>
+          {bot ? (
+            <label>
+              Version{' '}
+              <select value={version} onChange={(event) => setVersion(event.currentTarget.value)}>
+                <option value="">All versions</option>
+                {[
+                  ...new Set([
+                    ...(versions.data?.versions.map((row) => row.version) ?? []),
+                    ...(version ? [version] : []),
+                  ]),
+                ].map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
         </div>
       </header>
       {review !== undefined ? (
         <Review host={host} reference={review} onBack={() => setReview(undefined)} />
       ) : pickBot ? (
         <p class="ad-muted">
-          Pick a bot to list its {view === 'ratings' ? 'answers' : 'conversations'}.
+          {view === 'versions'
+            ? 'Pick a bot to compare its prompt versions.'
+            : `Pick a bot to list its ${view === 'ratings' ? 'answers' : 'conversations'}.`}
         </p>
       ) : view === 'overview' ? (
         <Overview state={overview} />
+      ) : view === 'versions' ? (
+        <Versions state={versions} />
       ) : view === 'conversations' ? (
         <Conversations host={host} filter={filter} onReview={setReview} />
       ) : (
@@ -321,6 +383,81 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
                 <td>{formatInteger(row.tokens.cachedInput)}</td>
                 <td>{formatInteger(row.tokens.output)}</td>
                 <td>{formatCost(row.cost)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** A rate with the count it is a share of. */
+function Rate({ rate }: { readonly rate: { rate: number | null; n: number } }) {
+  return (
+    <>
+      {formatShare(rate.rate)} <small class="ad-muted">n={formatInteger(rate.n)}</small>
+    </>
+  );
+}
+
+/**
+ * One bot's prompt versions side by side (ADR-0039, decision 4): numbers and their n, no verdicts.
+ * How to read a difference is in the docs.
+ */
+function Versions({ state }: { readonly state: { data?: WireVersions; error?: string } }) {
+  const data = state.data;
+  if (!data) return <Status error={state.error} />;
+  if (data.versions.length === 0) return <p class="ad-muted">No turns in this range.</p>;
+  return (
+    <section>
+      <p class="ad-muted">
+        Read each rate with its n, over days after the split last changed. Handoffs are a daily
+        ratio.
+      </p>
+      <div class="ad-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Version</th>
+              <th scope="col">First day</th>
+              <th scope="col">Conversations</th>
+              <th scope="col">Turns</th>
+              <th scope="col">Failed</th>
+              <th scope="col">Cost</th>
+              <th scope="col">Per conversation</th>
+              <th scope="col">👍</th>
+              <th scope="col">👎</th>
+              <th scope="col">👎 share</th>
+              <th scope="col">Unanswered</th>
+              <th scope="col">Handoff rate</th>
+              <th scope="col">Leads / 100</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.versions.map((row) => (
+              <tr key={row.version}>
+                <th scope="row">{row.version}</th>
+                <td>{row.firstDay ?? '–'}</td>
+                <td>{formatInteger(row.conversations)}</td>
+                <td>{formatInteger(row.turns)}</td>
+                <td>{formatInteger(row.failed)}</td>
+                <td>{formatCost(row.cost)}</td>
+                <td>
+                  {row.costPerConversation === null ? '–' : formatCost(row.costPerConversation)}
+                </td>
+                <td>{formatInteger(row.up)}</td>
+                <td>{formatInteger(row.down)}</td>
+                <td>
+                  <Rate rate={row.downShare} />
+                </td>
+                <td>
+                  <Rate rate={row.unanswered} />
+                </td>
+                <td>
+                  <Rate rate={row.handoffs} />
+                </td>
+                <td>{formatDecimal(row.leadsPer100)}</td>
               </tr>
             ))}
           </tbody>

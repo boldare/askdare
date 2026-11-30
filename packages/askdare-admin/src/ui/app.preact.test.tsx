@@ -26,6 +26,45 @@ const answers: Record<string, unknown> = {
       unpriced: [],
     },
   },
+  versions: {
+    from: '2026-11-24',
+    to: '2026-11-25',
+    bot: 'support',
+    versions: [
+      {
+        version: 'v1',
+        conversations: 400,
+        turns: 900,
+        failed: 3,
+        cost: 12.5,
+        costPerConversation: 0.03125,
+        up: 60,
+        down: 15,
+        downShare: { rate: 0.2, n: 75 },
+        unanswered: { rate: 0.125, n: 900 },
+        handoffs: { rate: 0.0525, n: 400 },
+        leads: 10,
+        leadsPer100: 2.5,
+        firstDay: '2026-11-24',
+      },
+      {
+        version: 'shorter',
+        conversations: 0,
+        turns: 0,
+        failed: 0,
+        cost: null,
+        costPerConversation: null,
+        up: 0,
+        down: 1,
+        downShare: { rate: 1, n: 1 },
+        unanswered: { rate: null, n: 0 },
+        handoffs: { rate: null, n: 0 },
+        leads: 0,
+        leadsPer100: null,
+        firstDay: null,
+      },
+    ],
+  },
   ratings: {
     items: [
       { ref: 'r1', bot: 'support', at: 0, rating: 'down', comment: '<img src=x onerror=alert(1)>' },
@@ -105,9 +144,13 @@ describe('dashboard app', () => {
     await act(() => render(<App host={viewer} />, root));
     await flush();
     const tabs = [...root.querySelectorAll('nav button')].map((button) => button.textContent);
-    expect(tabs).toEqual(['Overview']);
+    // The Versions table is daily totals too.
+    expect(tabs).toEqual(['Overview', 'Versions']);
     expect(root.textContent).toContain('Unanswered questions');
     expect(asked).toEqual(['days']);
+    await act(() => click(root, 'Versions'));
+    await flush();
+    expect(root.textContent).toContain('Pick a bot to compare its prompt versions.');
     render(null, root);
   });
 
@@ -159,6 +202,90 @@ describe('dashboard app', () => {
     expect(select.value).toBe('');
     expect([...select.options].map((option) => option.value)).toEqual(['', 'support']);
     expect(asked[0]).not.toHaveProperty('bot');
+    render(null, root);
+  });
+
+  it('filters by a version of the chosen bot, and compares its versions', async () => {
+    const asked: [string, unknown][] = [];
+    const recording: DashboardHost = {
+      call: async (action, input) => {
+        asked.push([action, input]);
+        return answers[action];
+      },
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={recording} />, root));
+    await flush();
+    await act(() => click(root, 'Versions'));
+    await flush();
+    expect(root.textContent).toContain('Pick a bot to compare its prompt versions.');
+    expect(asked.map(([action]) => action)).not.toContain('versions');
+    // No version filter without a bot.
+    expect(root.querySelectorAll('select')).toHaveLength(2);
+
+    const bot = root.querySelectorAll('select')[1] as HTMLSelectElement;
+    bot.value = 'support';
+    await act(() => {
+      bot.dispatchEvent(new Event('change'));
+    });
+    await flush();
+    const cells = (row: number) =>
+      [...(root.querySelectorAll('tbody tr')[row]?.children ?? [])].map((cell) => cell.textContent);
+    expect(cells(0)).toEqual([
+      'v1',
+      '2026-11-24',
+      '400',
+      '900',
+      '3',
+      '12.50',
+      '0.0313',
+      '60',
+      '15',
+      '20% n=75',
+      '12.5% n=900',
+      '5.3% n=400',
+      '2.5',
+    ]);
+    expect(cells(1)).toEqual([
+      'shorter',
+      '–',
+      '0',
+      '0',
+      '0',
+      'no price',
+      '–',
+      '0',
+      '1',
+      '100% n=1',
+      '– n=0',
+      '– n=0',
+      '–',
+    ]);
+
+    const version = root.querySelectorAll('select')[2] as HTMLSelectElement;
+    expect([...version.options].map((option) => option.value)).toEqual(['', 'v1', 'shorter']);
+    version.value = 'shorter';
+    await act(() => {
+      version.dispatchEvent(new Event('change'));
+    });
+    await flush();
+    expect(asked.at(-1)).toEqual([
+      'days',
+      expect.objectContaining({ bot: 'support', version: 'shorter' }),
+    ]);
+    // The table compares every version, whatever the filter.
+    expect(asked.filter(([action]) => action === 'versions').at(-1)?.[1]).not.toHaveProperty(
+      'version',
+    );
+
+    // Another bot forgets the version: names are per bot.
+    bot.value = '';
+    await act(() => {
+      bot.dispatchEvent(new Event('change'));
+    });
+    await flush();
+    expect(asked.at(-1)?.[1]).not.toHaveProperty('version');
     render(null, root);
   });
 });

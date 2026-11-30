@@ -115,3 +115,46 @@ export interface WireTranscriptTurn {
 export interface WireTranscript {
   readonly turns: readonly WireTranscriptTurn[];
 }
+
+/** A share and the count it is a share of: the n to read it with (ADR-0039, decision 4). */
+export interface WireRate {
+  /** From 0 to 1; `null` when `n` is 0. */
+  readonly rate: number | null;
+  readonly n: number;
+}
+
+/**
+ * One prompt version of one bot over the range, from its daily rows (ADR-0039, decision 4).
+ * Numbers, no verdicts: no p-values, intervals or winners.
+ */
+export interface WireVersion {
+  readonly version: string;
+  /** New conversations: the n of the conversation rates. */
+  readonly conversations: number;
+  readonly turns: number;
+  readonly failed: number;
+  /** `null` when a model the version answered with has no price. */
+  readonly cost: number | null;
+  readonly costPerConversation: number | null;
+  readonly up: number;
+  readonly down: number;
+  /** 👎 over rated answers. */
+  readonly downShare: WireRate;
+  /** Unanswered turns (ADR-0032's heuristic) over turns. */
+  readonly unanswered: WireRate;
+  /** Handoffs in any final state but `limited` over new conversations, a daily ratio within 0 and 1. */
+  readonly handoffs: WireRate;
+  readonly leads: number;
+  /** Leads per 100 new conversations; `null` without new conversations. */
+  readonly leadsPer100: number | null;
+  /** The first day in the range the version answered a turn; `null` when it answered none. */
+  readonly firstDay: string | null;
+}
+
+/** The `versions` action's answer: one bot's versions, the earliest to answer first. */
+export interface WireVersions {
+  readonly from: string;
+  readonly to: string;
+  readonly bot: string;
+  readonly versions: readonly WireVersion[];
+}

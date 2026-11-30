@@ -78,16 +78,38 @@ The experiment is code, so a change takes a deploy. Conversations already starte
 Every report and admin record carries `version`:
 
 - `onUsage`, `onTranscript`, `onHandoff` and `onLead` report the conversation's version, and `onFeedback` the version that wrote the rated answer ([Observability](observability.md#costs-and-ratings-per-prompt-version)).
-- The admin store keeps the version on each turn, rating, transcript and handoff or lead count, and its daily rows are per version. `AdminRange.version` filters the daily rows, the conversations and the ratings, for one `bot`. A conversation's version is the one of its first turn, and the console's review shows it. The dashboard's version filter and per-version table come in a later 0.8 step.
+- The admin store keeps the version on each turn, rating, transcript and handoff or lead count, and its daily rows are per version. `AdminRange.version` filters the daily rows, the conversations and the ratings, for one `bot`. A conversation's version is the one of its first turn, and the console's review shows it.
+- The [dashboard](admin.md#4-add-the-dashboard) has a **Version** filter next to the bot filter, on every view, once you pick a bot: the totals, the days, the conversations and the 👎 answers are then that version's only.
+- Its **Versions** view compares one bot's versions over the chosen days, one row per version, from the daily totals. Playground turns are left out.
 
-askdare shows numbers, not verdicts: no p-values or "winner" badges. Ratings are sparse and come from visitors who chose to rate, so read them with care:
+| Column | What it is | Its n |
+| --- | --- | --- |
+| First day | The first day in the range the version answered a turn. A version that answered none, say one that got a 👎 on an older answer, shows `–` and comes last | |
+| Conversations | New conversations started on the version | |
+| Turns, Failed | Turns it answered, and those that failed | |
+| Cost, Per conversation | Priced by the dashboard's `prices`; "no price" when a model it answered with has none | |
+| 👍, 👎, 👎 share | Ratings of its answers, and 👎 over rated answers | Rated answers |
+| Unanswered | Turns counted as unanswered (a heuristic: no sources from a bot with knowledge, withheld or failed) over turns | Turns |
+| Handoff rate | Handoffs in any final state but `limited`, over new conversations. Handoffs aren't tied to a conversation, so it is a ratio of daily counts, capped at 100 % | New conversations |
+| Leads / 100 | Leads per 100 new conversations | New conversations |
 
-- **Look at every rate next to its n**, the number of conversations or rated answers behind it.
-- **Compare over a range that starts after the split last changed.**
-- **Wait for a few hundred conversations per version** before reading anything into a difference.
-- **Check the difference.** A difference between two rates p₁ and p₂, over n₁ and n₂, is worth acting on when it is larger than 2·√(p₁(1−p₁)/n₁ + p₂(1−p₂)/n₂).
+## Reading a comparison
 
-For example, `v1` has 600 rated answers with 12 % 👎, and `shorter` 150 with 20 % 👎. The bound is 2·√(0.12·0.88/600 + 0.20·0.80/150) = 2·√(0.000176 + 0.001067) ≈ 0.071, or 7.1 points. The difference is 8 points, so `shorter` does get more 👎. With 100 rated answers for `shorter`, the bound would be 8.4 points, and the same 8 points could be chance.
+askdare shows numbers, not verdicts: no p-values, confidence intervals or "winner" badges, and it never promotes a version for you. Ratings are sparse and come from visitors who chose to rate, the unanswered count is a heuristic, and the handoff rate is a ratio of daily counts, so read them with care:
+
+- **Read every rate next to its n**, the number of rated answers, turns or conversations behind it. The table prints it as `n=`.
+- **Compare over a range that starts after the split last changed.** The **First day** column shows when each version started answering: pick a range from there on. Days before it mix in another split.
+- **Wait for a few hundred conversations per version** before reading anything into a difference. A version with 10 % of traffic gets there last.
+- **Check the difference.** A difference between two rates p₁ and p₂, over n₁ and n₂, is worth acting on when it is larger than 2·√(p₁(1−p₁)/n₁ + p₂(1−p₂)/n₂). It is a rough two-proportion check, about 95 % sure, and enough to tell a real difference from noise in this table. Teams that need more export the numbers.
+- **Before promoting a version, run your [eval cases](eval.md) on both,** so a version that is cheaper or better rated doesn't also cite worse.
+
+For example, `v1` has 600 rated answers with 12 % 👎, and `shorter` 150 with 20 % 👎: the table shows `12% n=600` and `20% n=150`.
+
+1. The bound is 2·√(0.12·0.88/600 + 0.20·0.80/150) = 2·√(0.000176 + 0.001067) = 2·√0.001243 ≈ 2·0.0353 ≈ 0.071, or 7.1 points.
+2. The difference is 20 − 12 = 8 points, larger than 7.1: `shorter` does get more 👎.
+3. With 100 rated answers for `shorter`, the bound would be 2·√(0.000176 + 0.0016) ≈ 0.084, or 8.4 points, and the same 8 points could be chance: wait for more.
+
+The same check works for the unanswered share (over turns) and the handoff rate (over new conversations).
 
 ## Promote a version
 

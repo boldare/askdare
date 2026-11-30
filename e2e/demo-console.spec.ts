@@ -98,6 +98,19 @@ test('one click on the home page opens the demo console as a reviewer', async ({
   await dashboard.getByRole('button', { name: '👎 answers' }).click();
   await expect(dashboard.getByText(DOWN_COMMENTS).first()).toBeVisible();
   expect(await axe(page)).toEqual([]);
+
+  // Prompt versions (ADR-0039) compare within one bot. The demo's bots name none: one row, `default`.
+  await dashboard.getByRole('button', { name: 'Versions' }).click();
+  await expect(dashboard.getByText('Pick a bot to compare its prompt versions.')).toBeVisible();
+  await dashboard.locator('label', { hasText: /^Bot/ }).locator('select').selectOption('support');
+  const versions = dashboard.getByRole('table');
+  await expect(versions.getByRole('rowheader')).toHaveText(['default']);
+  await expect(versions.getByRole('row').nth(1)).toContainText(/n=[1-9]/);
+  await expect(dashboard.locator('label', { hasText: /^Version/ }).locator('option')).toHaveText([
+    'All versions',
+    'default',
+  ]);
+  expect(await axe(page)).toEqual([]);
 });
 
 test('the demo handler serves its console only, to its own user only', async ({ request }) => {

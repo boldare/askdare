@@ -21,6 +21,8 @@ import type {
   WireRating,
   WireTokens,
   WireTranscript,
+  WireVersion,
+  WireVersions,
 } from './wire';
 
 /**
@@ -39,6 +41,8 @@ export type AdminPrices = Readonly<Record<string, AdminModelPrice>>;
 type Usage = AdminDays['turns'][number]['usage'];
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** ADR-0039's version names; `default` is one. */
+const VERSION = /^[a-z][a-z0-9-]{0,31}$/;
 const MAX_TEXT = 200;
 const MAX_REF = 4096;
 /** Prefix of sealed cursors, so a cursor can't pass for a conversation reference. */
@@ -86,7 +90,10 @@ function oneOf<const T extends string>(
   return value as T;
 }
 
-/** The day range: `from` and `to` as `YYYY-MM-DD`; the store checks the span. Playground turns are left out. */
+/**
+ * The day range: `from` and `to` as `YYYY-MM-DD`; the store checks the span. A prompt `version`
+ * needs the `bot` it belongs to (ADR-0039). Playground turns are left out.
+ */
 function range(input: Input): AdminRange {
   const from = text(input, 'from');
   const to = text(input, 'to');
@@ -94,7 +101,17 @@ function range(input: Input): AdminRange {
     throw invalid('from and to must be YYYY-MM-DD.');
   }
   const bot = text(input, 'bot');
-  return bot === undefined ? { from, to, source: 'chat' } : { from, to, bot, source: 'chat' };
+  const version = text(input, 'version');
+  if (version !== undefined && (bot === undefined || !VERSION.test(version))) {
+    throw invalid('version must be a version name, with the bot it belongs to.');
+  }
+  return {
+    from,
+    to,
+    ...(bot === undefined ? {} : { bot }),
+    ...(version === undefined ? {} : { version }),
+    source: 'chat',
+  };
 }
 
 function limit(input: Input): number {
@@ -225,6 +242,100 @@ function daysAnswer(days: AdminDays, from: string, to: string, prices: AdminPric
   };
 }
 
+const share = (count: number, n: number): { rate: number | null; n: number } => ({
+  rate: n === 0 ? null : Math.min(1, count / n),
+  n,
+});
+
+/**
+ * One bot's versions over the range (ADR-0039, decision 4), from its daily rows: per version, the
+ * sums and the rates of the comparison table, each rate with its n. The earliest version to answer
+ * comes first; one that answered no turn in the range (a 👍 or a lead on an older answer) last.
+ */
+function versionsAnswer(
+  days: AdminDays,
+  query: { from: string; to: string; bot: string },
+  prices: AdminPrices,
+): WireVersions {
+  interface Sums {
+    conversations: number;
+    turns: number;
+    failed: number;
+    unanswered: number;
+    cost: number | null;
+    up: number;
+    down: number;
+    handoffs: number;
+    leads: number;
+    firstDay: string | null;
+  }
+  const byVersion = new Map<string, Sums>();
+  const of = (row: { readonly version?: string | undefined }): Sums => {
+    const name = row.version ?? 'default';
+    let sums = byVersion.get(name);
+    if (sums === undefined) {
+      sums = {
+        conversations: 0,
+        turns: 0,
+        failed: 0,
+        unanswered: 0,
+        cost: 0,
+        up: 0,
+        down: 0,
+        handoffs: 0,
+        leads: 0,
+        firstDay: null,
+      };
+      byVersion.set(name, sums);
+    }
+    return sums;
+  };
+  for (const row of days.turns) {
+    const sums = of(row);
+    const rowCost = cost(tokens(row.usage), priceOf(prices, row.model));
+    sums.turns += row.turns;
+    sums.failed += row.failed;
+    sums.unanswered += row.unanswered;
+    sums.cost = sums.cost === null || rowCost === null ? null : sums.cost + rowCost;
+    if (row.turns > 0 && (sums.firstDay === null || row.day < sums.firstDay)) {
+      sums.firstDay = row.day;
+    }
+  }
+  for (const row of days.bots) {
+    const sums = of(row);
+    sums.conversations += row.conversations;
+    sums.up += row.up;
+    sums.down += row.down;
+    sums.handoffs += handedOff(row.handoffs);
+    sums.leads += row.leads;
+  }
+  const versions = [...byVersion].map(
+    ([version, sums]): WireVersion => ({
+      version,
+      conversations: sums.conversations,
+      turns: sums.turns,
+      failed: sums.failed,
+      cost: sums.cost,
+      costPerConversation:
+        sums.cost === null || sums.conversations === 0 ? null : sums.cost / sums.conversations,
+      up: sums.up,
+      down: sums.down,
+      downShare: share(sums.down, sums.up + sums.down),
+      unanswered: share(sums.unanswered, sums.turns),
+      handoffs: share(sums.handoffs, sums.conversations),
+      leads: sums.leads,
+      leadsPer100: sums.conversations === 0 ? null : (sums.leads / sums.conversations) * 100,
+      firstDay: sums.firstDay,
+    }),
+  );
+  // Code-unit order, as the stores sort: a locale's collation could differ by host.
+  const firstOf = (row: WireVersion): string => row.firstDay ?? '\uffff';
+  versions.sort((a, b) =>
+    firstOf(a) === firstOf(b) ? (a.version < b.version ? -1 : 1) : firstOf(a) < firstOf(b) ? -1 : 1,
+  );
+  return { from: query.from, to: query.to, bot: query.bot, versions };
+}
+
 /**
  * The least role of each handler (ADR-0034, decision 2): daily totals hold no conversation or
  * visitor, so a `viewer` may read them; lists, ratings' comments and transcripts need `reviewer`.
@@ -233,6 +344,7 @@ function daysAnswer(days: AdminDays, from: string, to: string, prices: AdminPric
  */
 export const HANDLER_ROLES: Readonly<Record<string, AdminRole>> = Object.freeze({
   days: 'viewer',
+  versions: 'viewer',
   conversations: 'reviewer',
   ratings: 'reviewer',
   transcript: 'reviewer',
@@ -251,6 +363,17 @@ export function createHandlers(
       const query = range(object(request.input));
       const days = await request.store.days(query, request.signal);
       return daysAnswer(days, query.from, query.to, prices);
+    },
+
+    /**
+     * One bot's prompt versions side by side, for the range (ADR-0039, decision 4). It compares
+     * every version, so it takes no version filter.
+     */
+    versions: async (request) => {
+      const { from, to, bot } = range(object(request.input));
+      if (bot === undefined) throw invalid('bot is required.');
+      const days = await request.store.days({ from, to, bot, source: 'chat' }, request.signal);
+      return versionsAnswer(days, { from, to, bot }, prices);
     },
 
     /**

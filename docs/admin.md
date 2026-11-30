@@ -211,7 +211,7 @@ Everyone who signs in has one of four roles, each including the one before ([ADR
 
 | Role | Sees and does | Spends tokens | Changes or erases data |
 | --- | --- | --- | --- |
-| `viewer` | The dashboard's daily totals: cost, turns, ratings counted, unanswered questions, leads, handoffs and the resolution rate. Nothing about one conversation or one visitor | No | No |
+| `viewer` | The dashboard's daily totals: cost, turns, ratings counted, unanswered questions, leads, handoffs and the resolution rate, and the comparison of [prompt versions](prompt-versions.md). Nothing about one conversation or one visitor | No | No |
 | `reviewer` | Also the conversations and their reviews, the dashboard's lists, the 👎 answers with their comments and stored transcripts, the **Bots** view, and drafting a test case from a 👎 answer, which the page builds and nothing stores | No | No |
 | `developer` | Also **Doctor**, the **Playground** and the **Tests** view, as everyone could before roles | Yes, within each bot's limits and budgets | Only its own playground conversations |
 | `owner` | Also deleting a conversation with its records and files ([Deletion requests](#deletion-requests)), and any later action that erases or changes stored data | Yes | Yes |
@@ -302,6 +302,7 @@ The dashboard has no route, sign-in or storage of its own: the console serves it
 - **Unanswered questions:** completed answers without sources from bots with knowledge, plus withheld and failed ones. A heuristic, and the dashboard says so.
 - **Leads and handoffs** per day, handoffs by outcome, and the **resolution rate**: the share of new conversations without a handoff, per day.
 - **The most expensive conversations,** and **the 👎 answers with the visitors' comments.** Open one to review the conversation.
+- **[Prompt versions](prompt-versions.md):** once you pick a bot, a **Version** filter narrows every view to one of its versions, and the **Versions** view compares them side by side: conversations, turns, cost, ratings, the unanswered share, the handoff rate, leads and the first day each version answered, every rate next to its n. See [Reading a comparison](prompt-versions.md#reading-a-comparison).
 
 `dashboard` needs `admin.store`; the route doesn't load without it. Playground turns are left out.
 

@@ -42,6 +42,7 @@ After signing into the console, the dashboard shows, for the last 7, 30 or 90 da
 - unanswered questions: a heuristic that counts answers without sources from bots with knowledge, and withheld or failed ones;
 - leads and handoffs per day, and the resolution rate: the share of new conversations without a handoff, per day;
 - the most expensive conversations, and the 👎 answers with the visitors' comments;
+- per [prompt version](https://askdare.vercel.app/docs/prompt-versions) of a bot: a filter on every view, and a table comparing the versions' conversations, cost, ratings, unanswered share, handoff rate and leads, each rate next to its n;
 - a review of a conversation from its stored transcript (with `admin.transcripts: true`), or from the conversation store through the console.
 
 askdare keeps tokens, not money, and holds no price table: set the prices you pay. Playground turns from the console are left out.

@@ -11,6 +11,7 @@ describe('adminDashboard', () => {
       'days',
       'ratings',
       'transcript',
+      'versions',
     ]);
   });
 
@@ -18,6 +19,7 @@ describe('adminDashboard', () => {
     const dashboard = adminDashboard();
     expect(dashboard.roles).toEqual({
       days: 'viewer',
+      versions: 'viewer',
       conversations: 'reviewer',
       ratings: 'reviewer',
       transcript: 'reviewer',
