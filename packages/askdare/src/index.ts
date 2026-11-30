@@ -67,6 +67,8 @@ export type {
   StoredPart,
 } from './conversations/port';
 export { VersionConflictError } from './conversations/port';
+export { memoryFiles } from './files/memory';
+export type { FileStore, FileStoreCheck, StoredFile, StoredFileInput } from './files/port';
 export type {
   Form,
   FormDefinition,

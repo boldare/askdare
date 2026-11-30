@@ -866,6 +866,7 @@ export type { EmbedChatConfig, EmbedRootProps };
 // ==== index.d.ts ====
 import { A as ThemeTokens, B as defineForm, C as ToolContext, D as ThemeDefinition, E as ColorScheme, F as HumanVerifier, G as AdminRole, H as AdminDashboard, I as Form, L as FormDefinition, M as VisitorIdentity, N as HumanChallenge, O as defineTheme, P as HumanCheckContext, R as FormField, S as Tool, T as defineTool, U as AdminDashboardHandler, V as FormText, W as AdminDashboardRequest, _ as GuardContext, a as BotLimits, b as GuardrailOptions, c as HandoffConfig, d as VoiceConfig, f as WidgetConfig, g as Verbosity, h as ReasoningEffort, i as BotHandle, j as ThemeVariants, k as PresetName, l as HandoffLimits, m as BotModel, n as BotContext, o as BotSecurity, p as defineBot, r as BotDefinition, s as HandoffAvailabilityContext, t as AttachmentConfig, u as KnowledgeConfig, v as GuardHook, w as ToolDefinition, x as ModerationConfig, y as GuardVerdict, z as FormFieldType } from "./define-bot.js";
 import { $ as StoredCitation, A as AdminStore, C as AdminHandoffState, D as AdminRatingRecord, E as AdminRatingQuery, F as AdminTurnRecord, G as CompactionModel, H as ErrorCode, I as AdminWriteOptions, J as ConversationOwner, K as ConversationContext, M as AdminSweepOptions, N as AdminTranscriptCitation, O as AdminRecordKey, P as AdminTranscriptRecord, Q as PositionedItem, S as AdminHandoffCounts, T as AdminRange, V as ERROR_CODES, X as ConversationStore, Y as ConversationPage, Z as ConversationStoreCheck, _ as AdminConversationQuery, a as Embedder, b as AdminDayRow, c as KnowledgeCheck, d as KnowledgeIndex, et as StoredItem, f as Passage, g as AdminCheckOutcome, h as AdminBotDayRow, i as RateLimitStore, j as AdminStoredRating, k as AdminSource, l as KnowledgeChunk, m as SyncReport, n as TurnEventLog, nt as VersionConflictError, o as Embeddings, p as SearchOptions, q as ConversationInfo, r as CounterHit, s as KnowledgeCallOptions, t as TurnEvent, tt as StoredPart, u as KnowledgeDocument, v as AdminConversationSummary, w as AdminPage, x as AdminDays, y as AdminCountEvent } from "./turn-log.js";
+import { i as StoredFileInput, n as FileStoreCheck, r as StoredFile, t as FileStore } from "./port.js";
 /**
  * Admin records in this process's memory, for tests and local development. Every instance has its
  * own, and a restart forgets them, so production warns.
@@ -877,6 +878,11 @@ export declare function memoryAdminStore(): AdminStore;
  * items statelessly.
  */
 export declare function memoryConversations(): ConversationStore;
+/**
+ * Files in this process's memory, for tests and local development. Every instance has its own,
+ * and a restart forgets them, so production warns.
+ */
+export declare function memoryFiles(): FileStore;
 /**
  * What the embedder sees for a chunk, and what makes a passage readable on its own: the document
  * title and section above the text. Every index embeds the same input for the same chunk.
@@ -967,7 +973,7 @@ interface TurnstileOptions {
  * ```
  */
 export declare function turnstile(options: TurnstileOptions): HumanVerifier;
-export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type SearchOptions, type StoredCitation, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
+export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
 
 // ==== next.d.ts ====
 import { A as AdminStore, B as ChatUsageReport, H as ErrorCode, L as ChatCompactionReport, R as ChatTokenUsage, U as MessageEndReason, W as ChatForm, X as ConversationStore, i as RateLimitStore, n as TurnEventLog, z as ChatToolCallReport } from "./turn-log.js";
@@ -1642,6 +1648,62 @@ export declare function embedPageHeaders(options: {
 }): EmbedPageHeader[];
 export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffEmail, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
+// ==== port.d.ts ====
+/** One file to store: a visitor's image or PDF, already checked by askdare. */
+interface StoredFileInput {
+  /** The file's bytes, exactly as they must come back. */
+  readonly bytes: Uint8Array;
+  /** Its media type, such as `image/png` or `application/pdf`. */
+  readonly mime: string;
+  /** The visitor's file name, shown in the history and sent to the model with a PDF. */
+  readonly name: string;
+}
+/** A stored file, as `get` returns it. */
+interface StoredFile extends StoredFileInput {
+  /** When `put` stored it. `sweep` deletes by this time. */
+  readonly storedAt: Date;
+}
+/** One finding of a file store's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
+interface FileStoreCheck {
+  readonly status: "ok" | "warn" | "fail";
+  readonly title: string;
+  /** What to do about a warning or failure. */
+  readonly fix?: string | undefined;
+}
+/** What every `FileStore` method takes besides its arguments. */
+interface FileStoreCallOptions {
+  /** Aborts the call, for example when the visitor goes away or the turn times out. */
+  readonly signal?: AbortSignal | undefined;
+}
+/**
+ * Where a visitor's attachments live in the app's own infrastructure (ADR-0037), such as
+ * `s3Files()` from `@boldare/askdare-s3`, or `memoryFiles()` for tests and local development.
+ *
+ * Every store must guarantee, and `fileStoreContract` from `@boldare/askdare/testing` checks:
+ * - IDs are chosen by the store, random and opaque: at least 128 random bits, letters, digits, `_`
+ *   and `-`, at most 128 characters. An ID reveals no bot, visitor, conversation or file name.
+ * - Bytes come back exactly as stored, with their type and name.
+ * - No listing: the port has no `list`, and the store's bytes are never public. Only `sweep` lists,
+ *   inside the store.
+ * - Nothing in logs but IDs, counts and error codes: never a file name or its bytes.
+ */
+interface FileStore {
+  /** Stores one file and returns its new ID. */
+  put(file: StoredFileInput, options?: FileStoreCallOptions): Promise<string>;
+  /** The file, or `undefined` when it is gone (deleted, swept or never stored). */
+  get(id: string, options?: FileStoreCallOptions): Promise<StoredFile | undefined>;
+  /** Deletes files. Unknown IDs are not an error, and deleting a file twice is fine. */
+  delete(ids: readonly string[], options?: FileStoreCallOptions): Promise<void>;
+  /**
+   * Optional: deletes up to `limit` files stored before `before`, for retention, and resolves to
+   * how many it deleted. An aborted `signal` stops it before it deletes more.
+   */
+  sweep?(before: Date, limit: number, options?: FileStoreCallOptions): Promise<number>;
+  /** Optional: small live checks for `askdare doctor`, such as writing, reading and deleting a file. */
+  diagnose?(options?: FileStoreCallOptions): Promise<readonly FileStoreCheck[]>;
+}
+export { StoredFileInput as i, FileStoreCheck as n, StoredFile as r, FileStore as t };
+
 // ==== react.d.ts ====
 
 import { _ as ChatFormOption, a as ToolResults, b as FormPurpose, c as ChatConfig, d as ChatWidget, g as ChatFormField, h as ChatForm, i as ToolRenderers, l as ChatHumanCheck, m as ThemeVariants, n as LinkProps, o as ToolResultsProps, p as PresetName, r as ToolRendererProps, s as ChatAttachments, t as Link, u as ChatStyles, v as FormFieldErrors, y as FormFieldType } from "./tool-results.js";
@@ -2302,6 +2364,7 @@ export { type AttachButtonProps, type Chat, type ChatActions, type ChatAttachmen
 
 // ==== testing.d.ts ====
 import { A as AdminStore, X as ConversationStore, a as Embedder, d as KnowledgeIndex, i as RateLimitStore, n as TurnEventLog, u as KnowledgeDocument } from "./turn-log.js";
+import { t as FileStore } from "./port.js";
 /**
  * The parts of a test runner the contract suites use. Vitest's and Jest's `describe`, `it` and
  * `expect` fit, so `@boldare/askdare/testing` depends on no runner.
@@ -2451,6 +2514,34 @@ interface ConversationStoreContractOptions extends ContractRunner {
  * Every conversation a test creates is deleted when it ends, also when it fails.
  */
 export declare function conversationStoreContract(name: string, createStore: () => ConversationStore, options: ConversationStoreContractOptions): void;
+interface FileStoreContractOptions extends ContractRunner {
+  /**
+   * The pause before and after the sweep test's cutoff, in milliseconds. Default 1,100, for stores
+   * that keep times to the second, such as S3's `LastModified`; a store with a finer clock may
+   * pass less.
+   */
+  readonly sweepGapMs?: number | undefined;
+  /** The size of the large file in the round-trip test. Default 4 MB, askdare's `attachments.maxBytes`. */
+  readonly largeBytes?: number | undefined;
+  /** Per-test timeout in milliseconds, for stores behind a network. Default: the runner's. */
+  readonly timeoutMs?: number | undefined;
+}
+/**
+ * The behaviour every `FileStore` must have (ADR-0037). Run it from your store's tests with your
+ * runner's `describe`, `it` and `expect`:
+ *
+ * ```ts
+ * import { fileStoreContract } from '@boldare/askdare/testing';
+ * import { describe, expect, it } from 'vitest';
+ *
+ * fileStoreContract('my store', () => myFiles(), { describe, it, expect });
+ * ```
+ *
+ * Every file a test stores is deleted when it ends, also when it fails (except one whose `put`
+ * failed after storing it: its ID is unknown). The sweep test deletes every file stored before its
+ * cutoff, so run the suite against a bucket or prefix of its own, with its tests one at a time.
+ */
+export declare function fileStoreContract(name: string, createStore: () => FileStore, options: FileStoreContractOptions): void;
 /**
  * The behaviour every `RateLimitStore` must have, so the in-memory store and add-ons such as
  * `@boldare/askdare-upstash` stay interchangeable. Run it with your runner's `describe`, `it` and
@@ -2464,7 +2555,7 @@ export declare function conversationStoreContract(name: string, createStore: () 
  * ```
  */
 export declare function rateLimitStoreContract(name: string, create: () => RateLimitStore, runner: ContractRunner): void;
-export type { AdminStoreContractOptions, ContractExpect, ContractRunner, ConversationStoreContractOptions, FakeEmbedderOptions, KnowledgeDocumentInput, KnowledgeIndexContractOptions, OpenKnowledgeIndex, TurnEventLogContractOptions };
+export type { AdminStoreContractOptions, ContractExpect, ContractRunner, ConversationStoreContractOptions, FakeEmbedderOptions, FileStoreContractOptions, KnowledgeDocumentInput, KnowledgeIndexContractOptions, OpenKnowledgeIndex, TurnEventLogContractOptions };
 
 // ==== tool-results.d.ts ====
 

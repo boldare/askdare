@@ -1,9 +1,10 @@
 # Custom stores
 
-askdare keeps three kinds of state outside the request, each behind a port you can implement:
+askdare keeps four kinds of state outside the request, each behind a port you can implement:
 
 - the [rate-limit store](#rate-limit-store) holds the counters behind rate limits and budgets;
 - the [conversation store](#conversation-store) holds the conversations themselves;
+- the [file store](#file-store) holds visitors' attachments in your own storage instead of OpenAI Files;
 - the [turn event log](#turn-event-log) holds the events of answers being written, for a few minutes, so a visitor whose connection drops can resume one.
 
 ## Rate-limit store
@@ -344,6 +345,64 @@ conversationStoreContract('myConversations', () => myConversations(), { describe
 | `timeoutMs` | the runner's | A per-test timeout for a store behind a network. |
 
 Run it against a real database: concurrent appends and sweeps can't be shown with a mock.
+
+## File store
+
+A file store keeps the images and PDFs visitors attach in your own storage, such as an S3 bucket, instead of [OpenAI Files](https://developers.openai.com/api/docs/guides/file-inputs). OpenAI Files keeps application state until deleted and isn't eligible for Zero Data Retention; with a file store and your own [conversation store](#conversation-store), every turn sends the files' bytes inline in the model request, and nothing stays at OpenAI ([ADR-0037](adr/0037-file-store.md)).
+
+`FileStore`, `StoredFile`, `StoredFileInput`, `FileStoreCheck` and `memoryFiles` are exported from `@boldare/askdare`. `memoryFiles()` keeps files in the server's memory, per instance and lost on restart, for tests and local development; in production it warns.
+
+The port is available to write and test a store against. The handler's `files` option, which uses it, is still being built for 0.8 ([ADR-0037](adr/0037-file-store.md), decisions 2 to 6): until then attachments go to OpenAI Files.
+
+### The interface
+
+```ts
+import type { FileStore, FileStoreCheck, StoredFile, StoredFileInput } from '@boldare/askdare';
+
+interface StoredFileInput { bytes: Uint8Array; mime: string; name: string }
+interface StoredFile extends StoredFileInput { storedAt: Date }
+
+interface FileStore {
+  put(file: StoredFileInput, options?: { signal?: AbortSignal }): Promise<string>;
+  get(id: string, options?: { signal?: AbortSignal }): Promise<StoredFile | undefined>;
+  delete(ids: readonly string[], options?: { signal?: AbortSignal }): Promise<void>;
+  sweep?(before: Date, limit: number, options?: { signal?: AbortSignal }): Promise<number>;
+  diagnose?(options?: { signal?: AbortSignal }): Promise<readonly FileStoreCheck[]>;
+}
+```
+
+| Method | What it must do |
+| --- | --- |
+| `put(file)` | Stores the file and returns a new ID that the store chooses: at least 128 random bits, as letters, digits, `_` and `-`, at most 128 characters, such as 16 random bytes in base64url. The ID, and any object key made from it, reveals no bot, visitor, conversation or file name. |
+| `get(id)` | The file with its bytes exactly as stored, its `mime`, `name` and `storedAt`; `undefined` when it is gone: deleted, swept, expired by a bucket rule, or never stored. With the handler's `files` option, askdare will then send the model a short placeholder instead of the file, so a conversation whose file is gone keeps working. |
+| `delete(ids)` | Deletes the files. An unknown ID is not an error, and deleting the same file twice is fine: deleting a conversation may race a retention sweep. |
+| `sweep(before, limit)` | Optional: deletes up to `limit` files stored before `before`, for retention, and resolves to how many it deleted. An aborted `signal` stops it before it deletes more. |
+| `diagnose()` | Optional: checks for `askdare doctor`, such as writing, reading and deleting one test file. Each check has a `status` (`ok`, `warn` or `fail`), a `title` and, for a problem, a `fix`. Never put a secret in them. |
+
+There is no `list`, on purpose: nothing outside the store enumerates its files, and askdare never gives a store's URL to the browser. Keep the bucket private, with no public reads or listing; only `sweep` lists, inside the store. The client never sees or chooses a file ID: the attachment handle that carries it is encrypted for one bot and visitor, and later turns reach a file only through the stored conversation that references it.
+
+Log nothing about a file but its ID, counts and error codes: never its name or bytes ([ADR-0004](adr/0004-threat-model.md)).
+
+### Test it
+
+`fileStoreContract` from `@boldare/askdare/testing` is the suite `memoryFiles()` passes. It checks the IDs' shape and randomness, that bytes, type and name come back exactly, that a deleted file answers `undefined`, that deleting is idempotent, `sweep` by age and limit, and that the store has no listing method. Every file a test stores is deleted when it ends, also when it fails:
+
+```ts
+// lib/file-store.test.ts
+import { fileStoreContract } from '@boldare/askdare/testing';
+import { describe, expect, it } from 'vitest';
+import { myFiles } from './file-store';
+
+fileStoreContract('myFiles', () => myFiles(), { describe, it, expect });
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `sweepGapMs` | 1,100 | The pause before and after the sweep test's cutoff. The default suits stores that keep times to the second, such as S3's `LastModified`. |
+| `largeBytes` | 4 MB | The size of the large file in the round-trip test: askdare's default `attachments.maxBytes`. |
+| `timeoutMs` | the runner's | A per-test timeout for a store behind a network. |
+
+The sweep test deletes every file stored before its cutoff, so run the suite against a bucket or prefix of its own, never one with real files, and run its tests one at a time, not with `describe.concurrent`. A file whose `put` failed after storing it can't be deleted by the suite, since its ID never came back; a lifecycle rule on the test bucket clears such leftovers.
 
 ## Turn event log
 
