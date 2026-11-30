@@ -125,19 +125,24 @@ export function addCommand(project: Project, packages: readonly string[]): strin
 /**
  * Environment as `next dev` sees it: the shell, then `.env.development.local`, `.env.local`,
  * `.env.development` and `.env`. An explicit `envFile` wins over the shell instead: it is what
- * the user asked to check. Read without changing `process.env`.
+ * the user asked to check. Read without changing `process.env`. `defaults` replaces the files read
+ * without `envFile`, first one winning.
  */
 export async function readEnv(
   root: string,
   envFile?: string,
   shell: NodeJS.ProcessEnv = process.env,
+  defaults: readonly string[] = [
+    '.env.development.local',
+    '.env.local',
+    '.env.development',
+    '.env',
+  ],
 ): Promise<{
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly files: string[];
 }> {
-  const files = envFile
-    ? [envFile]
-    : ['.env.development.local', '.env.local', '.env.development', '.env'];
+  const files = envFile ? [envFile] : defaults;
   const loaded: string[] = [];
   const env: Record<string, string | undefined> = {};
   for (const file of files.toReversed()) {
