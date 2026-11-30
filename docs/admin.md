@@ -181,7 +181,8 @@ export default async function AdminPage() {
 
 - The token is signed with `IDENTITY_SECRET`, as for [signed-in visitors](identity.md), with the audience `askdare:admin`, which no bot ID can have, so no visitor's token opens the console. `allow` needs `IDENTITY_SECRET`; without it, only `ADMIN_SECRET` signs in, and the server log says so once.
 - The token travels in the URL's fragment, which reaches neither the server, nor its logs, nor a `Referer`, and the console removes it from the address bar at once.
-- Removing a user from `allow` ends their sessions at their next request.
+- Removing a user from `allow`, or changing their role or bots ([Roles](#roles)), ends their sessions at their next request.
+- A list such as `['user_123', 'user_456']` makes each user a `developer` on every bot: what everyone could do before roles. To give someone less, or more, use a map ([Roles](#roles)). `ADMIN_SECRET` always signs in as an `owner` on every bot.
 
 Either way, the console then holds a session token for 15 minutes, in memory, sent with every request. It sets no cookies and stores nothing: a reload signs in again. Sign-ins are limited to 5 a minute per IP address and 20 an hour across the app, and the kill switch (`ASKDARE_DISABLED`) refuses them too. askdare checks every request itself, whatever your own sign-in did.
 
@@ -196,6 +197,44 @@ Either way, the console then holds a session token for 15 minutes, in memory, se
 | **Dashboard** | With `@boldare/askdare-admin` (next step) |
 
 The browser never gets a conversation's ID: lists carry references sealed to your session, which stop working when it ends. Every text from a conversation is shown as text, never as HTML.
+
+Each user sees the views of their role, and only the bots in their scope ([Roles](#roles)).
+
+## Roles
+
+Everyone who signs in has one of four roles, each including the one before ([ADR-0034](adr/0034-console-roles.md)):
+
+| Role | Sees and does | Spends tokens | Changes or erases data |
+| --- | --- | --- | --- |
+| `viewer` | The dashboard's daily totals: cost, turns, ratings counted, unanswered questions, leads, handoffs and the resolution rate. Nothing about one conversation or one visitor | No | No |
+| `reviewer` | Also the conversations and their reviews, the dashboard's lists, the 👎 answers with their comments and stored transcripts, and the **Bots** view | No | No |
+| `developer` | Also **Doctor** and the **Playground**, as everyone could before roles | Yes, within each bot's limits and budgets | Only its own playground conversations |
+| `owner` | Also deleting stored conversations, and any later action that erases or changes stored data | Yes | Yes |
+
+Give each user a role, and optionally limit them to some bots, with a map in `allow`:
+
+```ts
+// lib/chat.ts
+admin: {
+  store: postgresAdminStore(),
+  console: {
+    allow: {
+      user_1: 'owner',
+      user_2: { role: 'reviewer', bots: ['support'] },
+      user_3: 'viewer',
+      agency_client: { role: 'owner', bots: ['client-bot'] },
+    },
+    dashboard: adminDashboard({ prices }),
+  },
+},
+```
+
+- **A user limited to some bots** sees only those bots' configuration, records and totals: the dashboard's totals are sums over their bots, never the whole app. `doctor` and the playground run on their bots only. Lists show one bot at a time, which the console asks them to pick when they have several. Without `bots`, a user sees every bot, including records of bots you have since removed.
+- **A bot ID no bot has** is said once in the server log. The user sees nothing for it until records under that ID exist, so one typo doesn't lock anyone out.
+- **An unknown role, `bots: []` or an unknown key** in a user (such as `bot` for `bots`) is a setup error: the console answers an error until it is fixed, rather than guess. It is checked on the console's first request, so `next build` passes.
+- **A change takes effect at the user's next request:** changing a user's role or bots ends their sessions, and they sign in again to get the new ones.
+- **What a role can't use is hidden, and refused:** askdare checks the role and the bots on every request, whatever the page shows. A refused request answers `404`, as an action or a conversation that doesn't exist.
+- **Users and roles stay in your app.** askdare has no user list, invitations or role editing: you grant access by editing `allow` and deploying. There is no role claim in the identity token: the map is the one place that says who may do what, and it shows every grant in code review.
 
 ## 4. Add the dashboard
 
@@ -281,7 +320,7 @@ Every record but the daily totals carries the bot, the conversation's ID in your
 - **What is personal data:** ratings' comments and transcripts are what visitors wrote; pseudonyms and conversation IDs link records to a visitor. Daily totals hold none.
 - **Erasure:** a visitor who starts a new conversation deletes it, and its records go with it, in the same request. A sweep does the same for idle conversations. To delete one person's records on request, find their conversations by pseudonym (`visitor`) and delete each through your conversation store's tools and `store.deleteConversation(conversationId)`.
 - **Retention:** `retentionDays`, applied by your scheduled `sweep()`.
-- **Who sees it:** whoever signs in to the console. Treat `ADMIN_SECRET` and the `allow` list like access to your database.
+- **Who sees it:** transcripts and comments, whoever signs in to the console as a `reviewer` or above, for their bots ([Roles](#roles)); a `viewer` sees daily totals only. Treat `ADMIN_SECRET` and the `allow` list like access to your database.
 
 See [Privacy](privacy.md#admin-store) for the list to put in your notice.
 
