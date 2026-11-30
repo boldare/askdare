@@ -5,7 +5,8 @@ import { ADMIN_SECRET, IDENTITY_SECRET, REVIEWER_USER } from './support/admin';
 
 // The owners' console at /api/chat/admin (ADR-0032) with the memory admin store and the
 // @boldare/askdare-admin dashboard: who gets in and who doesn't. Sign-ins are limited to 5 a
-// minute per address, so this file signs in four times in all.
+// minute per address, and the files can run in the same minute: this file signs in four
+// times and e2e/admin-sign-in.spec.ts once, five in all. Keep it at that.
 const APP = 'http://localhost:3100';
 const CONSOLE = `${APP}/api/chat/admin`;
 
