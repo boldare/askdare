@@ -127,7 +127,7 @@ The questions left open in the draft, all settled as recommended. The alternativ
 6. **Configured on the handler or per bot?**
    - **Settled: on the handler,** `createChatHandler({ files })`, server-only like `conversations`, and outside `bot/define-bot.ts`, a hot file in 0.8. Only `maxPerConversation` is per bot, next to the other attachment limits.
 7. **The missing-file placeholder for OpenAI files too?**
-   - **Settled: not in this work.** An item store that replays an expired OpenAI `file_id` likely fails the turn today, and only OpenAI's answer says the file is gone, not our store. Its own task: [`0.8-h1`](../../tasks/0.8-h1-expired-openai-files.md).
+   - **Settled: not in this work.** An item store that replays an expired OpenAI `file_id` likely fails the turn today, and only OpenAI's answer says the file is gone, not our store. Its own task, `0.8-h1`, built it: OpenAI answers a replayed file that is gone with 404 `Files [<ids>] were not found` (verified live on 2026-11-30), and the turn and compaction retry once with this decision's placeholder in its place, nothing stored rewritten. Both paths use one text, `missingAttachmentText` in `attachments/missing.ts`.
 8. **MinIO in CI?**
    - **Settled: the last community image, pinned by digest** (decision 8). MinIO's community edition stopped publishing prebuilt images in 2025 (to be confirmed by the implementing task); a digest pin keeps working for a test emulator. If it can't be pulled, another S3-compatible server in a container takes its place, with path-style URLs.
 9. **Evidence before accepting, or as built?**
