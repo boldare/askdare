@@ -281,19 +281,29 @@ test('an identity token signs in a listed user only, with their role and bots', 
   // One bot: nothing to pick.
   await expect(page.getByRole('combobox', { name: 'Bot', exact: true })).toHaveCount(0);
   // A reviewer reads a review, and can't delete it.
+  // Each wait below is for the response of the request the step itself sends: the page opens a
+  // review in an effect after the click, so a review still on its way would otherwise land later,
+  // while the draft is open.
+  const review = () =>
+    page.waitForResponse((response) => response.url().endsWith('/api/conversation'));
   if (await table.isVisible()) {
+    const opened = review();
     await table
       .getByRole('button', { name: /Review/ })
       .first()
       .click();
+    await opened;
     await expect(page.getByRole('region', { name: /Conversation with sage/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
   }
 
   // A reviewer drafts a test case from the 👎 answer above (ADR-0035, decision 2): scrubbed, with
   // the comment and the answer beside the draft, never in it; copied or downloaded, never sent.
+  // The list's references are sealed per fetch, so the filtered list's row opens the review again.
+  const listed = page.waitForResponse((response) => response.url().endsWith('/api/conversations'));
   await page.getByRole('combobox', { name: 'Show' }).selectOption('down');
-  const loaded = page.waitForResponse((response) => response.url().endsWith('/api/conversation'));
+  await listed;
+  const loaded = review();
   await table
     .getByRole('button', { name: /Review/ })
     .first()
