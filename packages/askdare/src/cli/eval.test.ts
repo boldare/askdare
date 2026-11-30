@@ -30,7 +30,12 @@ let listings: EvalVersionsRequest[];
 /** What the fake app answers for a case: a result, or an error with its status. */
 type Answer =
   | { readonly passed: boolean; readonly notSay?: boolean; readonly tokens?: number }
-  | { readonly status: number; readonly code?: string; readonly message?: string };
+  | {
+      readonly status: number;
+      readonly code?: string;
+      readonly message?: string;
+      readonly params?: Record<string, string | number>;
+    };
 
 /** The fake app: answers each case's runs in turn from `answers[id]`, the last one repeated. */
 function app(answers: Record<string, readonly Answer[]>): typeof fetch {
@@ -63,7 +68,15 @@ function app(answers: Record<string, readonly Answer[]>): typeof fetch {
     const answer = list[Math.min(index, list.length - 1)] ?? { passed: true };
     if ('status' in answer) {
       return Response.json(
-        answer.code ? { error: { code: answer.code, message: answer.message ?? 'x' } } : {},
+        answer.code
+          ? {
+              error: {
+                code: answer.code,
+                message: answer.message ?? 'x',
+                ...(answer.params ? { params: answer.params } : {}),
+              },
+            }
+          : {},
         { status: answer.status },
       );
     }
@@ -451,6 +464,62 @@ describe('askdare eval exits 2 when it cannot run or finish', () => {
     expect(requests.map((request) => request.case.id)).toEqual(['a', 'b', 'b', 'b']);
     expect(output()).toContain('✔ support a  1/1');
     expect(output()).toContain('out of credit or quota');
+  });
+
+  it('waits out Flex without capacity, then reports the case as not run (exit 2)', async () => {
+    await cases([simple('a'), simple('busy')]);
+    const flex = { status: 502, code: 'upstream_error', params: { reason: 'flex_unavailable' } };
+    const waits: number[] = [];
+    const code = await evaluateWith(
+      { sleep: async (ms) => void waits.push(ms) },
+      app({ busy: [flex] }),
+      '--concurrency',
+      '1',
+    );
+    expect(code).toBe(2);
+    // Four waits, doubling: never a stop of the whole run, never a resend at Standard prices.
+    expect(waits).toEqual([15_000, 30_000, 60_000, 120_000]);
+    expect(requests.map((request) => request.case.id)).toEqual([
+      'a',
+      'busy',
+      'busy',
+      'busy',
+      'busy',
+      'busy',
+    ]);
+    expect(output()).toContain('✔ support a  1/1');
+    expect(output()).toContain("Not run: OpenAI's Flex tier had no capacity after 5 tries");
+    expect(output()).toContain('1 case could not finish a run.');
+  });
+
+  it('counts the tokens failed tries already spent toward the budget', async () => {
+    await cases([simple('busy'), simple('b'), simple('c')]);
+    // A multi-turn case: earlier turns were billed before the last one met a full Flex tier.
+    const flex = {
+      status: 502,
+      code: 'upstream_error',
+      params: { reason: 'flex_unavailable', spentTokens: 9_000 },
+    };
+    const code = await evaluate(
+      app({ busy: [flex, flex, { passed: true, tokens: 1_000 }] }),
+      '--concurrency',
+      '1',
+      '--max-tokens',
+      '15000',
+    );
+    // 2 × 9,000 + 1,000 spent: over the budget, so nothing new starts after "busy".
+    expect(code).toBe(2);
+    expect(requests.map((request) => request.case.id)).toEqual(['busy', 'busy', 'busy']);
+    expect(output()).toContain('Stopped: The budget of 15,000 tokens is spent.');
+  });
+
+  it('carries on when Flex has capacity again, and goes on to the next case', async () => {
+    await cases([simple('busy'), simple('b')]);
+    const flex = { status: 502, code: 'upstream_error', params: { reason: 'flex_unavailable' } };
+    expect(
+      await evaluate(app({ busy: [flex, flex, { passed: true }] }), '--concurrency', '1'),
+    ).toBe(0);
+    expect(requests.map((request) => request.case.id)).toEqual(['busy', 'busy', 'busy', 'b']);
   });
 
   it('waits out rate_limited and carries on', async () => {

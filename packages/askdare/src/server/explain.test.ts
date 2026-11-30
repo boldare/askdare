@@ -41,6 +41,15 @@ describe('explain', () => {
     );
   });
 
+  it('says what to change when OpenAI rejects eval.serviceTier', () => {
+    const rejected = Object.assign(new Error('OpenAI rejected eval.serviceTier: flex.'), {
+      status: 400,
+      code: 'model_setting_rejected',
+      setting: 'eval.serviceTier',
+    });
+    expect(explain(unavailable(rejected))).toContain('or remove eval.serviceTier');
+  });
+
   it('leaves other errors to their generic message', () => {
     expect(explain(new AskdareError('upstream_error', { cause: new Error('boom') }))).toBe(
       undefined,

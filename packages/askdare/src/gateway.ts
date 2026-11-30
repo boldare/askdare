@@ -143,6 +143,11 @@ export interface TurnRequest {
   /** Who runs the turn, for the tools' `ToolContext.source`. Default `chat`. */
   readonly source?: TurnSource | undefined;
   /**
+   * The eval path only (`createChatHandler({ eval: { serviceTier } })`, ADR-0036 as built): sent
+   * as `service_tier`. Never set for the chat or the console's playground.
+   */
+  readonly serviceTier?: 'flex' | undefined;
+  /**
    * The eval path only (ADR-0035): what the turn's searches returned and what the answer cited,
    * with knowledge paths and passage text, which the protocol never carries. Never set for the
    * chat or the console.
@@ -229,6 +234,8 @@ export interface CompactionRequest {
   readonly promptVersion?: string | undefined;
   /** The turn's `safety_identifier`. */
   readonly safetyIdentifier: string;
+  /** The turn's `serviceTier`, so the cache holds (`service_tier_changed`). */
+  readonly serviceTier?: 'flex' | undefined;
   /**
    * The conversation's version after the turn. When anything was written since, nothing is
    * compacted, and the compaction item is appended only at this version.
@@ -313,6 +320,8 @@ export interface GradeRequest {
   readonly maxOutputTokens: number;
   /** The run's pseudonymous visitor, as its turns sent it. */
   readonly safetyIdentifier: string;
+  /** `eval.serviceTier`, as the run's turns send it. */
+  readonly serviceTier?: 'flex' | undefined;
   readonly signal: AbortSignal;
 }
 

@@ -3,7 +3,7 @@ import type { Response } from 'openai/resources/responses/responses';
 import { z } from 'zod';
 import type { GradeRequest, GradeResult, GradeVerdict } from '../gateway';
 import { fromOpenAIError } from './errors';
-import { modelSettingsParams } from './model-settings';
+import { modelSettingsParams, serviceTierParams } from './model-settings';
 import { tokenUsage } from './stream-mapper';
 
 /** How long one grader attempt may take; a low effort answers in seconds (spike s11). */
@@ -111,13 +111,15 @@ export async function grade(client: OpenAI, request: GradeRequest): Promise<Grad
         },
         safety_identifier: request.safetyIdentifier,
         prompt_cache_key: GRADER_CACHE_KEY,
+        // `eval.serviceTier`: the grader only ever runs for eval (ADR-0036 as built).
+        ...serviceTierParams(request.serviceTier),
       },
       { signal, timeout: GRADER_TIMEOUT_MS, maxRetries: GRADER_MAX_RETRIES },
     );
   } catch (error) {
     // Redacted for logs, as in a turn: OpenAI's message may quote the input. The deadline is a
     // timeout; the caller's own abort is not an error.
-    throw fromOpenAIError(error, deadline.aborted && !request.signal.aborted);
+    throw fromOpenAIError(error, deadline.aborted && !request.signal.aborted, request.serviceTier);
   }
   const usage = tokenUsage(response.usage);
   const model = response.model || undefined;

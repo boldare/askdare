@@ -583,6 +583,45 @@ describe('runTurn', () => {
     await expect(gateway.runTurn(request)).rejects.toMatchObject(expected);
   });
 
+  it('sends service_tier flex only for an eval turn that opted in', async () => {
+    const tiers: unknown[] = [];
+    server.use(
+      http.post(`${OPENAI_TEST_BASE_URL}/responses`, async ({ request }) => {
+        tiers.push(((await request.json()) as Record<string, unknown>)['service_tier']);
+        return new HttpResponse(sseStream(textTurnEvents(['Hi'])), {
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }),
+    );
+    await gateway.runTurn(turn({ source: 'eval', serviceTier: 'flex' }).request);
+    // A visitor's or the playground's turn never runs at Flex, even if one were passed.
+    await gateway.runTurn(turn({ serviceTier: 'flex' }).request);
+    await gateway.runTurn(turn({ source: 'chat', serviceTier: 'flex' }).request);
+    await gateway.runTurn(turn({ source: 'console', serviceTier: 'flex' }).request);
+    await gateway.runTurn(turn({ source: 'eval' }).request);
+    expect(tiers).toEqual(['flex', undefined, undefined, undefined, undefined]);
+  });
+
+  it('reports an eval turn Flex had no capacity for as flex_unavailable', async () => {
+    const tiers: unknown[] = [];
+    server.use(
+      http.post(`${OPENAI_TEST_BASE_URL}/responses`, async ({ request }) => {
+        tiers.push(((await request.json()) as Record<string, unknown>)['service_tier']);
+        return HttpResponse.json(
+          { error: { message: 'Resource unavailable.', type: 'rate_limit_error' } },
+          { status: 429 },
+        );
+      }),
+    );
+    const { request } = turn({ source: 'eval', serviceTier: 'flex' });
+    await expect(gateway.runTurn(request)).rejects.toMatchObject({
+      code: 'upstream_error',
+      params: { reason: 'flex_unavailable' },
+    });
+    // Never resent without the tier, which would bill Standard prices.
+    expect(tiers).toEqual(['flex']);
+  });
+
   // Error bodies recorded from the live API in spike S1.
   it.each([
     [

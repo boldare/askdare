@@ -30,6 +30,9 @@ export function explain(error: AskdareError): string | undefined {
   if (code === MODEL_SETTING_REJECTED) {
     const { setting } = error.cause as { setting?: unknown };
     const name = typeof setting === 'string' ? setting : 'a model setting';
+    if (name === 'eval.serviceTier') {
+      return `OpenAI rejected eval.serviceTier: flex (${MODEL_SETTING_REJECTED}). Flex runs only on the models its pricing lists, and the OpenAI project must allow the Flex tier. Use such a model for the bot and the grader, or remove eval.serviceTier.`;
+    }
     return `The bot's model rejected ${name} (${MODEL_SETTING_REJECTED}). Models take different values: run npx @boldare/askdare doctor to see which, then change it in defineBot or remove it.`;
   }
   if (code === 'model_not_found') {

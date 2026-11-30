@@ -60,6 +60,15 @@ export interface EvalOptions {
    * library reads no files. Validated on the first eval request, as secrets are.
    */
   readonly cases?: readonly unknown[] | undefined;
+  /**
+   * `'flex'` runs eval turns and the grader on OpenAI's Flex tier: half the Standard price per
+   * token, slower, and turned away when Flex has no capacity. Then the CLI waits and tries again,
+   * and reports the case as not run (exit code 2): it never resends at Standard prices. Only eval
+   * runs use it (the CLI's and the console's Tests view), never a visitor's turn. Flex is in a
+   * wind-down beta at OpenAI and only some models take it. Default: the project's own tier. See
+   * docs/eval.md.
+   */
+  readonly serviceTier?: 'flex' | undefined;
 }
 
 /** Eval requests one instance runs at once; more answer `rate_limited` (ADR-0035, decision 4). */
@@ -108,11 +117,17 @@ export interface EvalRouteDependencies {
 export interface ResolvedEvalOptions {
   readonly grader: { readonly model: string; readonly settings: ModelSettings } | undefined;
   readonly cases: readonly EvalFile[];
+  readonly serviceTier: 'flex' | undefined;
 }
 
 /** Checks the `eval` option; throws a `TypeError` naming the setting, like a missing secret. */
 export function resolveEvalOptions(options: EvalOptions): ResolvedEvalOptions {
-  const { grader, cases } = options;
+  const { grader, cases, serviceTier } = options;
+  if (serviceTier !== undefined && serviceTier !== 'flex') {
+    throw new TypeError(
+      `[askdare] eval.serviceTier must be 'flex', or left out for the project's default tier.`,
+    );
+  }
   if (grader !== undefined) {
     if (typeof grader !== 'object' || grader === null || !('model' in grader)) {
       throw new TypeError('[askdare] eval.grader needs a model, such as { model: "<model ID>" }.');
@@ -149,6 +164,7 @@ export function resolveEvalOptions(options: EvalOptions): ResolvedEvalOptions {
       ? { model: modelId(grader.model), settings: modelSettings(grader.model) }
       : undefined,
     cases: files,
+    serviceTier,
   };
 }
 
@@ -161,7 +177,14 @@ interface TurnRecord {
   handoff: boolean;
   readonly forms: string[];
   end: MessageEndReason | undefined;
-  error: { readonly code: ErrorCode; readonly retryAfterMs: number | undefined } | undefined;
+  error:
+    | {
+        readonly code: ErrorCode;
+        readonly retryAfterMs: number | undefined;
+        readonly message: string;
+        readonly params: Readonly<Record<string, string | number>> | undefined;
+      }
+    | undefined;
   report: ChatUsageReport | undefined;
 }
 
@@ -178,6 +201,31 @@ const newTurn = (): TurnRecord => ({
 });
 
 const invalid = (message: string): AskdareError => new AskdareError('invalid_input', { message });
+
+/**
+ * An error answer of a run, with the tokens its model calls already spent as
+ * `params.spentTokens`, so the CLI's budget counts a failed run too (a later turn, or the grader,
+ * can fail after earlier calls were billed).
+ */
+function runError(
+  code: ErrorCode,
+  options: {
+    readonly retryAfterMs?: number | undefined;
+    readonly message?: string | undefined;
+    readonly params?: Readonly<Record<string, string | number>> | undefined;
+  },
+  spent: TokenUsage,
+): Response {
+  const spentTokens = spent.inputTokens + spent.outputTokens;
+  const params = { ...options.params, ...(spentTokens > 0 ? { spentTokens } : {}) };
+  return errorResponse(
+    new AskdareError(code, {
+      ...(options.retryAfterMs === undefined ? {} : { retryAfterMs: options.retryAfterMs }),
+      ...(options.message === undefined ? {} : { message: options.message }),
+      ...(Object.keys(params).length > 0 ? { params } : {}),
+    }),
+  );
+}
 
 /** Hands a usage report to `onUsage`; a failing hook is logged, never the run's failure. */
 async function reportUsage(config: HandlerConfig, usageReport: ChatUsageReport): Promise<void> {
@@ -246,9 +294,10 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
     request: Request,
     bot: Bot,
     body: EvalRequest,
-    grader: ResolvedEvalOptions['grader'],
+    options: ResolvedEvalOptions,
     reserve: EvalReserve = (target, keys) => config.limits.beginEvalTurn(target, keys),
   ): Promise<Response> => {
+    const { grader, serviceTier } = options;
     const testCase = body.case;
     // The holder of the eval token picks the version, never a visitor (ADR-0039, "How this fits
     // askdare eval"); an unknown name stops the CLI before any further case.
@@ -331,6 +380,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
           pseudonym: (value) => tokens.pseudonym(value),
           bot,
           source: 'eval',
+          serviceTier,
           text,
           attachments: [],
           context,
@@ -371,7 +421,12 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
                 turn.end = event.reason;
                 return;
               case 'error':
-                turn.error = { code: event.code, retryAfterMs: event.retryAfterMs };
+                turn.error = {
+                  code: event.code,
+                  retryAfterMs: event.retryAfterMs,
+                  message: event.message,
+                  params: event.params,
+                };
                 return;
               default:
                 return;
@@ -421,15 +476,9 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         );
         if (turn.error) {
           if (ANSWER_ERRORS.has(turn.error.code)) break;
-          // Already reported by the turn: answered as it is, not reported again.
-          return errorResponse(
-            new AskdareError(
-              turn.error.code,
-              turn.error.retryAfterMs === undefined
-                ? {}
-                : { retryAfterMs: turn.error.retryAfterMs },
-            ),
-          );
+          // Already reported by the turn: answered as it is, not reported again. With its
+          // message and params: `reason: 'flex_unavailable'` tells the CLI to wait, not to stop.
+          return runError(turn.error.code, turn.error, usage);
         }
         // Only a run whose CLI went away ends a turn without an answer or an error.
         if (turn.end === undefined) return errorResponse(new AskdareError('timeout'));
@@ -503,6 +552,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
             criteria: criteria.map((criterion) => criterion.id),
             maxOutputTokens: GRADER_MAX_OUTPUT_TOKENS,
             safetyIdentifier: visitor,
+            ...(serviceTier ? { serviceTier } : {}),
             signal: request.signal,
           });
         } catch (error) {
@@ -539,7 +589,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         if (failure) {
           // A credit or quota error ends the run as a turn's does: the CLI stops cleanly.
           if (failure.status >= 500) report(failure);
-          return errorResponse(failure);
+          return runError(failure.code, failure, usage);
         }
         if (outcome) {
           grading = { model, usage: used };
@@ -613,11 +663,11 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
       const botId = body.case.bot ?? body.bot;
       const bot = findBot(botId);
       if (!bot) throw invalid('This app has no bot with that ID.');
-      return run(request, bot, body, options.grader);
+      return run(request, bot, body, options);
     });
   };
   return Object.assign(route, {
     run: (request: Request, bot: Bot, body: EvalRequest, reserve: EvalReserve) =>
-      inSlot((options) => run(request, bot, body, options.grader, reserve)),
+      inSlot((options) => run(request, bot, body, options, reserve)),
   });
 }

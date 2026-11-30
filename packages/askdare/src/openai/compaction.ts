@@ -10,7 +10,7 @@ import { ZERO_USAGE } from '../usage';
 import { missingFiles, replayedFileIds } from './attachments';
 import { fromOpenAIError } from './errors';
 import { guardedInstructions } from './guardrails';
-import { modelSettingsParams } from './model-settings';
+import { modelSettingsParams, serviceTierParams } from './model-settings';
 import { compactionModel, promptCacheKey, replayInput } from './replay';
 import { tokenUsage } from './stream-mapper';
 import { responseTools } from './tools';
@@ -61,6 +61,8 @@ export async function compactConversation(
         ...modelSettingsParams(bot.modelSettings),
         safety_identifier: request.safetyIdentifier,
         prompt_cache_key: promptCacheKey(bot),
+        // The turn's tier too: another one would miss its cache (`service_tier_changed`).
+        ...serviceTierParams(request.serviceTier),
         // The turn's tools, so the prompt starts as the turn's did and the cache holds (S9).
         ...(tools.length > 0
           ? { tools, tool_choice: 'auto' as const, parallel_tool_calls: true }
@@ -78,7 +80,7 @@ export async function compactConversation(
     // As in a turn: what OpenAI says goes to logs and onError redacted, since it may quote the
     // conversation.
     .catch((error: unknown) => {
-      throw fromOpenAIError(error, signal.aborted);
+      throw fromOpenAIError(error, signal.aborted, request.serviceTier);
     });
   const usage = tokenUsage(response.usage);
   const output = response.output.find(

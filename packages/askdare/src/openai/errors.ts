@@ -8,7 +8,8 @@ import {
 import { MODEL_SETTING_REJECTED } from '../bot/model-settings';
 import { conversationGone } from '../conversations/owner';
 import { AskdareError, loggableMessage, TurnAbortedError } from '../errors';
-import { rejectedSetting } from './model-settings';
+import { FLEX_UNAVAILABLE } from '../protocol/eval';
+import { flexUnavailable, rejectedSetting, serviceTierRejected } from './model-settings';
 
 /** What OpenAI said, for logs and the developer: status, code, request ID and a loggable message. */
 function redacted(error: APIError): Error {
@@ -52,8 +53,13 @@ export function missingFileError(error: unknown): readonly string[] | undefined 
 /**
  * Maps SDK failures to client-safe errors. The SDK error is kept as `cause` for server logs only.
  * `deadlineExceeded` tells a server-side timeout apart from the visitor disconnecting.
+ * `serviceTier` is what the request sent: only an eval call sends `flex` (ADR-0036 as built).
  */
-export function fromOpenAIError(error: unknown, deadlineExceeded: boolean): Error {
+export function fromOpenAIError(
+  error: unknown,
+  deadlineExceeded: boolean,
+  serviceTier?: 'flex' | undefined,
+): Error {
   if (error instanceof AskdareError || error instanceof TurnAbortedError) return error;
   const isAbort =
     error instanceof APIUserAbortError ||
@@ -76,6 +82,30 @@ export function fromOpenAIError(error: unknown, deadlineExceeded: boolean): Erro
       return new AskdareError('bot_unavailable', { cause: redacted(error) });
     if (/conversation/i.test(error.message)) return conversationGone(redacted(error));
     return new AskdareError('upstream_error', { cause: redacted(error) });
+  }
+  if (serviceTier === 'flex' && error instanceof APIError) {
+    // Flex had no capacity: nothing was billed. The CLI waits and tries again, then reports the
+    // case as not run; it never resends at Standard prices.
+    if (flexUnavailable(error)) {
+      const retry = retryAfterMs(error.headers);
+      return new AskdareError('upstream_error', {
+        message: "OpenAI's Flex tier has no capacity right now.",
+        params: { reason: FLEX_UNAVAILABLE },
+        cause: redacted(error),
+        ...(retry === undefined ? {} : { retryAfterMs: retry }),
+      });
+    }
+    // The project, or the model, doesn't take Flex: configuration, as a rejected model setting.
+    if (serviceTierRejected(error)) {
+      const cause = Object.assign(new Error('OpenAI rejected eval.serviceTier: flex.'), {
+        name: 'ModelSettingRejected',
+        status: error.status,
+        code: MODEL_SETTING_REJECTED,
+        requestId: error.requestID,
+        setting: 'eval.serviceTier',
+      });
+      return new AskdareError('bot_unavailable', { cause });
+    }
   }
   const setting = rejectedSetting(error);
   if (setting !== undefined && error instanceof APIError) {

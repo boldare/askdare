@@ -32,7 +32,7 @@ import { missingFiles, replayedFileIds } from './attachments';
 import { fromOpenAIError } from './errors';
 import { guardedInstructions } from './guardrails';
 import { toResponseInput } from './items';
-import { modelSettingsParams } from './model-settings';
+import { modelSettingsParams, serviceTierParams } from './model-settings';
 import {
   compactionModel,
   fromResponseOutput,
@@ -227,6 +227,14 @@ class Replay {
   }
 }
 
+/** The turn's `serviceTier`, honoured only on the eval path: a visitor's turn never sends one. */
+export function evalServiceTier(request: {
+  readonly source?: TurnRequest['source'];
+  readonly serviceTier?: TurnRequest['serviceTier'];
+}): 'flex' | undefined {
+  return request.source === 'eval' ? request.serviceTier : undefined;
+}
+
 async function runStep(
   client: OpenAI,
   request: TurnRequest,
@@ -272,6 +280,8 @@ async function runStep(
       ...modelSettingsParams(bot.modelSettings),
       safety_identifier: request.safetyIdentifier,
       prompt_cache_key: promptCacheKey(bot),
+      // Flex only for an eval turn that opted in, never for a visitor's (ADR-0036 as built).
+      ...serviceTierParams(evalServiceTier(request)),
       ...(tools.length > 0 ? { tools, tool_choice: choice, parallel_tool_calls: true } : {}),
       // Bounds the step's web searches, which `allowed_tools` can't count (ADR-0038).
       ...(maxCalls === undefined ? {} : { max_tool_calls: maxCalls }),
@@ -610,7 +620,7 @@ async function turn(
     }
     return { reason: 'max_steps', usage, ...replay?.state };
   } catch (error) {
-    throw fromOpenAIError(error, isDeadline(request.signal));
+    throw fromOpenAIError(error, isDeadline(request.signal), evalServiceTier(request));
   } finally {
     await web.settled();
   }
