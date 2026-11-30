@@ -5,8 +5,10 @@ import {
   APIUserAbortError,
   NotFoundError,
 } from 'openai';
+import { MODEL_SETTING_REJECTED } from '../bot/model-settings';
 import { conversationGone } from '../conversations/owner';
 import { AskdareError, loggableMessage, TurnAbortedError } from '../errors';
+import { rejectedSetting } from './model-settings';
 
 /** What OpenAI said, for logs and the developer: status, code, request ID and a loggable message. */
 function redacted(error: APIError): Error {
@@ -54,6 +56,20 @@ export function fromOpenAIError(error: unknown, deadlineExceeded: boolean): Erro
       return new AskdareError('bot_unavailable', { cause: redacted(error) });
     if (/conversation/i.test(error.message)) return conversationGone(redacted(error));
     return new AskdareError('upstream_error', { cause: redacted(error) });
+  }
+  const setting = rejectedSetting(error);
+  if (setting !== undefined && error instanceof APIError) {
+    // The bot's configuration, not the visitor's message: every turn fails the same way until it
+    // changes (ADR-0036, decision 3). Logged with a stable code and the setting, never OpenAI's
+    // message, which names the model's other values and could change.
+    const cause = Object.assign(new Error(`The bot's model rejected ${setting}.`), {
+      name: 'ModelSettingRejected',
+      status: error.status,
+      code: MODEL_SETTING_REJECTED,
+      requestId: error.requestID,
+      setting,
+    });
+    return new AskdareError('bot_unavailable', { cause });
   }
   if (error instanceof APIError) {
     if (error.status === 400 && error.code === 'context_length_exceeded') {

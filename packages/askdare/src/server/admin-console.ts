@@ -191,6 +191,12 @@ export function consoleBotView(bot: Bot): Record<string, unknown> {
   return {
     id: bot.id,
     model: bot.model,
+    // ADR-0036: what every model call of the bot sends. Unset is not `null`, which the console
+    // shows as "None" and would read like the effort `none`.
+    modelSettings: {
+      reasoningEffort: bot.modelSettings.reasoningEffort ?? 'model default',
+      verbosity: bot.modelSettings.verbosity ?? 'model default',
+    },
     instructions,
     instructionsLocale: locale,
     tools,

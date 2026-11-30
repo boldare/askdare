@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -163,6 +164,64 @@ describe('runTurn', () => {
       safety_identifier: 'hashed-visitor',
       prompt_cache_key: 'askdare:support',
     });
+  });
+
+  it("sends the bot's model settings on every step, the forced last one included (ADR-0036)", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const call = [
+      { type: 'response.created', response: { id: 'resp_1', status: 'in_progress' } },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: {
+          id: 'fc_1',
+          type: 'function_call',
+          status: 'completed',
+          call_id: 'call_1',
+          name: 'ping',
+          arguments: '{}',
+        },
+      },
+      ...textTurnEvents([]).slice(-1),
+    ];
+    server.use(
+      http.post(`${OPENAI_TEST_BASE_URL}/responses`, async ({ request }) => {
+        bodies.push((await request.json()) as Record<string, unknown>);
+        return new HttpResponse(sseStream(bodies.length === 1 ? call : textTurnEvents(['Pong.'])), {
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }),
+    );
+    const { request } = turn({
+      bot: createBot({
+        id: 'tools',
+        model: { id: 'test-model', reasoning: { effort: 'low' }, verbosity: 'high' },
+        instructions: 'Use tools.',
+        limits: { maxSteps: 2 },
+        tools: [
+          defineTool({
+            name: 'ping',
+            description: 'Ping',
+            input: z.object({}),
+            execute: () => 'pong',
+          }),
+        ],
+      }),
+    });
+    await gateway.runTurn(request);
+    expect(bodies).toHaveLength(2);
+    // The last step switches function calls off and keeps the settings, so the cache holds.
+    expect(bodies[1]).toMatchObject({ tool_choice: 'none' });
+    for (const body of bodies) {
+      expect(body).toMatchObject({
+        model: 'test-model',
+        reasoning: { effort: 'low' },
+        text: { verbosity: 'high' },
+      });
+      for (const never of ['temperature', 'top_p', 'service_tier', 'max_tool_calls']) {
+        expect(body).not.toHaveProperty(never);
+      }
+    }
   });
 
   it('streams text deltas and reports usage', async () => {
@@ -569,6 +628,36 @@ describe('runTurn', () => {
     const { request } = turn();
     await expect(gateway.runTurn(request)).rejects.toMatchObject(expected);
   });
+
+  // Recorded live on 2026-11-30 (ADR-0036): a setting the model doesn't take is the bot's
+  // configuration, so the visitor gets bot_unavailable and the log gets a stable code.
+  it.each(['effortValue', 'effortParameter', 'verbosityValue'] as const)(
+    "maps a rejected model setting (%s) to bot_unavailable, without OpenAI's message",
+    async (name) => {
+      const recorded = JSON.parse(
+        readFileSync(
+          new URL('./testing/fixtures/model-setting-rejected.json', import.meta.url),
+          'utf8',
+        ),
+      )[name] as { status: number; body: { error: { message: string; param: string } } };
+      server.use(
+        http.post(`${OPENAI_TEST_BASE_URL}/responses`, () =>
+          HttpResponse.json(recorded.body, { status: recorded.status }),
+        ),
+      );
+      const { request } = turn();
+      const error = (await gateway.runTurn(request).catch((caught: unknown) => caught)) as Error;
+      const setting =
+        recorded.body.error.param === 'text.verbosity'
+          ? 'model.verbosity'
+          : 'model.reasoning.effort';
+      expect(error).toMatchObject({
+        code: 'bot_unavailable',
+        cause: { code: 'model_setting_rejected', status: 400, setting },
+      });
+      expect((error.cause as Error).message).toBe(`The bot's model rejected ${setting}.`);
+    },
+  );
 
   // Aborts use an injected fetch: MSW's socket interception trips an undici assertion on abort.
   function stalledGateway(): ModelGateway {

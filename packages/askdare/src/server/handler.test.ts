@@ -804,6 +804,10 @@ describe('doctor', () => {
     expect(diagnoses.find((request) => request.attachments)).toBeDefined();
     expect(diagnoses.find((request) => request.vectorStoreId?.startsWith('vs_'))).toBeDefined();
     expect(diagnoses.find((request) => request.transcriptionModel !== undefined)).toBeDefined();
+    // The dry request carries each bot's model settings and its output limit (ADR-0036).
+    for (const request of diagnoses) {
+      expect(request).toMatchObject({ modelSettings: {}, maxOutputTokens: expect.any(Number) });
+    }
   });
 
   it('allows a few runs per minute for the whole app', async () => {

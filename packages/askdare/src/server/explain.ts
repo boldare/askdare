@@ -1,3 +1,4 @@
+import { MODEL_SETTING_REJECTED } from '../bot/model-settings';
 import { type AskdareError, scrub } from '../errors';
 
 /** Where the troubleshooting guide sits in an installed package: always the matching version. */
@@ -25,6 +26,11 @@ export function explain(error: AskdareError): string | undefined {
   }
   if (status === 401 || status === 403) {
     return `OpenAI rejected the API key (${String(status)}). Check OPENAI_API_KEY and the key's project permissions.`;
+  }
+  if (code === MODEL_SETTING_REJECTED) {
+    const { setting } = error.cause as { setting?: unknown };
+    const name = typeof setting === 'string' ? setting : 'a model setting';
+    return `The bot's model rejected ${name} (${MODEL_SETTING_REJECTED}). Models take different values: run npx @boldare/askdare doctor to see which, then change it in defineBot or remove it.`;
   }
   if (code === 'model_not_found') {
     return `The bot's model doesn't exist or this OpenAI project can't use it: ${plain}`;

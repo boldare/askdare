@@ -412,6 +412,7 @@ describe('the admin console route', () => {
         'knowledge',
         'limits',
         'model',
+        'modelSettings',
         'pageContext',
         'replies',
         'security',
@@ -422,6 +423,11 @@ describe('the admin console route', () => {
     );
     expect(support['instructions']).toBe('Be brief.');
     expect(support['tools']).toEqual(['lookup']);
+    // Unset settings are not sent, so the model's own default applies (ADR-0036).
+    expect(support['modelSettings']).toEqual({
+      reasoningEffort: 'model default',
+      verbosity: 'model default',
+    });
     // Hooks are shown as whether they are set, never as code.
     expect(support['guardrails']).toMatchObject({ onInput: true, onOutput: false });
     expect(JSON.stringify(view)).not.toContain('owner-1');
@@ -447,13 +453,15 @@ describe('the admin console route', () => {
     const view = consoleBotView(
       createBot({
         id: 'support',
-        model: 'm',
+        model: { id: 'm', reasoning: { effort: 'low' }, verbosity: 'low' },
         instructions: 'Be brief.',
         forms: [contact],
         handoff: { form: 'contact', available, content: 'summary' },
         widget: { launcherGreeting: { delaySeconds: 3 } },
       }),
     );
+    expect(view['model']).toBe('m');
+    expect(view['modelSettings']).toEqual({ reasoningEffort: 'low', verbosity: 'low' });
     expect(view['handoff']).toEqual({
       model: true,
       button: true,

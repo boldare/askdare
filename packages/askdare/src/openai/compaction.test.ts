@@ -211,6 +211,19 @@ describe('compaction (ADR-0029)', () => {
     });
   });
 
+  it("sends the turn's reasoning effort and verbosity, and neither when the bot sets none (ADR-0036)", async () => {
+    const where = await conversation([user('Where is order 4711?'), assistant('It shipped.')]);
+    serve(compacted(), compacted());
+    const model = { id: 'gpt-6.1-terra', reasoning: { effort: 'low' }, verbosity: 'low' } as const;
+    await compact(where, where.version, { bot: makeBot({ model }) });
+    expect(bodies[0]).toMatchObject({ reasoning: { effort: 'low' }, text: { verbosity: 'low' } });
+
+    const plain = await conversation([user('Hi'), assistant('Hello.')]);
+    await compact(plain, plain.version);
+    expect(bodies[1]).not.toHaveProperty('reasoning');
+    expect(bodies[1]).not.toHaveProperty('text');
+  });
+
   it('stores a recorded compaction_trigger response and replays it in the next turn', async () => {
     // Recorded from gpt-6.1-terra by the live smoke test (SMOKE_RECORD_COMPACTION), redacted.
     const recorded = JSON.parse(
