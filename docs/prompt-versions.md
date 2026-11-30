@@ -46,7 +46,7 @@ Before giving it visitors, run your [eval cases](eval.md) against it, so a versi
 npx @boldare/askdare eval --version v1 --version shorter
 ```
 
-runs every case against both, reports them side by side, and compares each version with its own baseline: `shorter`'s cases are new until you record its baseline with `--update-baseline --version shorter`. Eval runs the version you name, never the experiment's split, and writes no admin records. See [Testing answers](eval.md#prompt-versions).
+runs every case against both, reports them side by side, and compares each version with its own baseline: `shorter`'s cases are new until you record its baseline with `--update-baseline --version shorter`. Eval runs the version you name, never the experiment's split, and writes no admin records. See [Testing answers](eval.md#prompt-versions). The console's **Tests** view has the playground's version picker too, for the cases passed to `eval.cases`.
 
 Run `npx @boldare/askdare doctor` after adding a version: it lists the bot's versions and split, and resolves every version's instructions for an anonymous visitor, so a function that throws for one version fails there and not on a visitor's first message.
 

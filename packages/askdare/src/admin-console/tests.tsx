@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ConsoleError, call } from './api';
-import type { BotView, Citation } from './types';
+import type { BotView, Citation, VersionView } from './types';
 import {
   describeError,
   Empty,
@@ -35,6 +35,8 @@ interface Verdict {
 }
 /** One run's result, as the eval path answers it (src/protocol/eval.ts). */
 interface Result {
+  /** The prompt version that ran (ADR-0039). */
+  readonly version?: string | undefined;
   readonly passed: boolean;
   readonly checks: readonly Verdict[];
   readonly warnings: readonly Verdict[];
@@ -96,13 +98,14 @@ function Checks(props: { readonly checks: readonly Verdict[]; readonly label: st
   );
 }
 
-function Outcome(props: { readonly result: Result }) {
+function Outcome(props: { readonly result: Result; readonly versioned: boolean }) {
   const { result } = props;
   return (
     <div class="ac-case-result">
       <div class="ac-case-answer">
         <p class="ac-meta">
           Answer{result.turns > 1 ? ` to turn ${result.turns}` : ''} · {result.model}
+          {props.versioned && result.version && ` · version ${result.version}`}
         </p>
         <div class="ac-bubble ac-md">
           {result.outcome === 'blocked' ? (
@@ -161,6 +164,8 @@ function Outcome(props: { readonly result: Result }) {
 function CaseCard(props: {
   readonly item: Case;
   readonly run: Run | undefined;
+  /** The bot has several prompt versions: name the one each result ran. */
+  readonly versioned: boolean;
   readonly disabled: boolean;
   readonly onRun: () => void;
 }) {
@@ -216,13 +221,22 @@ function CaseCard(props: {
         {item.notes && <> · {item.notes}</>}
       </p>
       {run?.state === 'error' && <ErrorNotice>{run.error}</ErrorNotice>}
-      {run?.state === 'done' && <Outcome result={run.result} />}
+      {run?.state === 'done' && <Outcome result={run.result} versioned={props.versioned} />}
     </li>
   );
 }
 
+/** The bot's prompt versions by name, its own first (ADR-0039), as the playground lists them. */
+const versionNames = (bot: BotView | undefined): readonly string[] =>
+  Array.isArray(bot?.['versions'])
+    ? (bot['versions'] as VersionView[]).map((version) => version.name)
+    : [];
+
 export function Tests(props: { readonly bots: readonly BotView[] }) {
   const [botId, setBotId] = useState(props.bots[0]?.id ?? '');
+  /** The prompt version the cases run, empty for the bot's own (ADR-0039, decision 5). */
+  const [version, setVersion] = useState('');
+  const versions = versionNames(props.bots.find((bot) => bot.id === botId));
   const [cases, setCases] = useState<readonly Case[]>();
   const [error, setError] = useState<string>();
   const [runs, setRuns] = useState<Readonly<Record<number, Run>>>({});
@@ -239,6 +253,7 @@ export function Tests(props: { readonly bots: readonly BotView[] }) {
     setError(undefined);
     setRuns({});
     setRunningAll(false);
+    setVersion('');
     // No configured bot in scope: nothing to list.
     if (!botId) {
       setCases([]);
@@ -264,7 +279,12 @@ export function Tests(props: { readonly bots: readonly BotView[] }) {
     for (;;) {
       set({ state: 'running' });
       try {
-        const result = await call<Result>('run-case', { bot: botId, index, id: item.id });
+        const result = await call<Result>('run-case', {
+          bot: botId,
+          index,
+          id: item.id,
+          ...(version ? { version } : {}),
+        });
         set({ state: 'done', result });
         return true;
       } catch (failure) {
@@ -336,6 +356,28 @@ export function Tests(props: { readonly bots: readonly BotView[] }) {
             </select>
           </label>
         )}
+        {versions.length > 1 && (
+          // Results belong to a version: another one clears them, as the playground starts over.
+          <label class="ac-field ac-inline">
+            <span>Version</span>
+            <select
+              value={version || versions[0]}
+              disabled={busy}
+              onChange={(event) => {
+                generation.current += 1;
+                setRuns({});
+                const picked = (event.currentTarget as HTMLSelectElement).value;
+                setVersion(picked === versions[0] ? '' : picked);
+              }}
+            >
+              {versions.map((name, index) => (
+                <option key={name} value={name}>
+                  {index === 0 ? `${name} (the bot's own)` : name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {cases && cases.length > 0 && (
           <>
             {runningAll ? (
@@ -389,6 +431,7 @@ createChatHandler({ bots, eval: { cases: [support] } });`}
               key={`${index}:${item.id}`}
               item={item}
               run={runs[index]}
+              versioned={versions.length > 1}
               disabled={busy}
               onRun={() => void runOne(index, false)}
             />

@@ -209,4 +209,5 @@ Amended on 2026-11-30 (task v4, `askdare eval --version`), where the code adds t
 - **Side by side:** with `--version`, a case line names its version as `bot@version`; the summary gives each bot's version its own pass rate and noise band against its own entries (no rate over all versions), and a case run in several versions gets one line with each version's result. JUnit has a suite per bot and version (`support@shorter`). The JSON report (version 1) has `version` on every result and `summary.versions`, one entry per bot and version, always, even for one.
 - **`askdare --version`** as the first argument still prints the CLI's version; after `eval` it is the flag.
 - **The site:** the docs bot has a draft version, `brief`, with no experiment, so the e2e runs the site's set against two versions with the OpenAI mock.
-- **Not yet:** the console's Tests view picker (0.8-q4's view was not merged when this was built), and the names in ADR-0006 (0.8-z1).
+- **The Tests view** (decision 4 of "How this fits"): the console's `run-case` action takes an optional `version`, checked by the eval path as the CLI's is, and the view has the playground's picker (shown for a bot with more than one version; the bot's own by default). Picking another version clears the page's results; each result names its version.
+- **Not yet:** the names in ADR-0006 (0.8-z1).

@@ -253,6 +253,7 @@ createChatHandler({ bots, admin: { store, console: { allow } }, eval: { cases: [
 
 - **Pick a bot, then run one case or all of them.** All runs one case at a time. Each result shows the answer as the chat renders it, its sources with their knowledge paths, the tools it called, its tokens and time, and every check's verdict with a short reason, warnings included. Results stay in the page: baselines and regressions are the CLI's.
 - **They are real turns.** They run through the eval path (`source: 'eval'` in `onUsage`, no admin records, nothing delivered for handoffs and forms, the conversation deleted after the run), and count against the playground's limits for you and each bot's budgets. When a limit asks to wait a short while, **Run all** waits and carries on.
+- **A bot with [prompt versions](prompt-versions.md)** gets the playground's **Version** picker: the cases run against the version picked, the bot's own by default, never the experiment's split, and each result names its version. Picking another version clears the results, which belong to the version that ran. Results aren't compared across versions here; `askdare eval --version` does that ([Testing answers](eval.md#prompt-versions)).
 - **A draft case** (`"draft": true`) is listed and can't run until someone reviews it and removes the marker.
 - **Without `eval.cases`,** the view says how to add them. A case file that isn't valid is a setup error the server log names.
 

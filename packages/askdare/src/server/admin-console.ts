@@ -127,6 +127,8 @@ const runCaseBody = z.object({
   /** The case's place in the bot's list, with its ID: a list from before a deploy runs nothing. */
   index: z.number().int().min(0).max(100_000),
   id: z.string().min(1).max(128),
+  /** The prompt version to run (ADR-0039, "How this fits askdare eval"); the eval path checks it. */
+  version: z.string().max(32).optional(),
 });
 const anyBody = z.unknown();
 /** Pages of 👎 ratings a review reads to find its conversation's (ADR-0035, decision 2). */
@@ -901,6 +903,9 @@ export function createAdminConsole(
         bot: bot.id,
         language: found.language,
         case: found.case,
+        // The owner picks it, as in the playground; an unknown name is `invalid_input`, naming the
+        // bot's versions. Without it, the bot's own.
+        ...(body.version === undefined ? {} : { version: body.version }),
         answer: true,
       },
       (target, keys) =>

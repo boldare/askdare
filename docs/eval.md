@@ -357,7 +357,7 @@ The server runs at most 8 eval requests at a time per instance, and answers `rat
 
 ## In the console
 
-With `eval.cases` and the [admin console](admin.md) on, a `developer` runs the cases from the console's **Tests** view: one at a time or all, with the answer and every check's verdict side by side ([Tests](admin.md#tests)). These runs go through the same eval path, counted against the playground's limits for the person running them and each bot's budgets, and reach `onUsage` with `source: 'eval'`. Their results stay in the page.
+With `eval.cases` and the [admin console](admin.md) on, a `developer` runs the cases from the console's **Tests** view: one at a time or all, against the bot's own version or one picked as in the playground, with the answer and every check's verdict side by side ([Tests](admin.md#tests)). These runs go through the same eval path, counted against the playground's limits for the person running them and each bot's budgets, and reach `onUsage` with `source: 'eval'`. Their results stay in the page.
 
 New cases often start from an answer a visitor rated 👎. A `reviewer` opens the conversation in the console and chooses **Draft a test case**: the page builds a case file from the visitor's turns, with personal data it can recognize replaced by placeholders, an empty `expect` and `"draft": true`, to copy into `evals/` ([Drafting a test case](admin.md#drafting-a-test-case-from-a-rated-answer)). The draft holds neither the visitor's comment nor the rated answer, and nothing about it is stored or sent. A file with a draft case doesn't run until you remove the marker.
 
