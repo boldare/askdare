@@ -1,11 +1,29 @@
 import { type Bot, offersForms } from '../bot/define-bot';
-import { AskdareError, toAskdareError } from '../errors';
+import {
+  type BotModel,
+  botModelSchema,
+  type ModelSettings,
+  modelId,
+  modelSettings,
+} from '../bot/model-settings';
+import { AskdareError, TurnAbortedError, toAskdareError } from '../errors';
 import { gradeTurn, type ObservedCitation } from '../eval/checks';
 import { type EvalFile, evalFileSchema, issuePath } from '../eval/format';
-import type { CitedSource, TokenUsage, TurnObserver } from '../gateway';
+import {
+  GRADER_MAX_OUTPUT_TOKENS,
+  gradedChecks,
+  graderCriteria,
+  graderInput,
+  graderInstructions,
+  hasGradedChecks,
+  type NotGradedReason,
+} from '../eval/grader';
+import type { CitedSource, GradeResult, TokenUsage, TurnObserver } from '../gateway';
 import { canonicalLocale } from '../i18n/texts';
 import {
+  EVAL_GRADER_VERSION,
   EVAL_PROTOCOL,
+  type EvalCheckVerdict,
   type EvalRequest,
   type EvalResult,
   evalRequestSchema,
@@ -23,10 +41,14 @@ import type { ChatUsageReport } from './usage-report';
  */
 export interface EvalOptions {
   /**
-   * The model that grades `reference`, `declines`, `rubric` and `answerLanguage` (0.8-q2). The
-   * library names no model and has no default: without a grader, deterministic cases still run.
+   * The model that grades `reference`, `declines`, `rubric` and `answerLanguage`, with the
+   * settings a bot's model takes (ADR-0036): `{ model: '<model ID>' }` or
+   * `{ model: { id: '<model ID>', reasoning: { effort: 'low' } } }`. One grader call per run of a
+   * case; its tokens count toward the bot's `dailyTokens` and reach `onUsage` with
+   * `source: 'eval'`. The library names no model and has no default: without a grader,
+   * deterministic cases still run, and a case with graded checks is refused. See docs/eval.md.
    */
-  readonly grader?: { readonly model: string } | undefined;
+  readonly grader?: { readonly model: string | BotModel } | undefined;
   /**
    * Case files the console's Tests view runs (0.8-q4), as the app imports them
    * (`import support from '@/evals/support.eval.json'`): Next bundles them at build time, so the
@@ -52,23 +74,25 @@ export interface EvalRouteDependencies {
   readonly deleteConversation: (conversationId: string, signal: AbortSignal) => Promise<void>;
 }
 
-/** The validated `eval` option, for the grader (0.8-q2) and the console (0.8-q4). */
+/** The validated `eval` option, for the grader and the console (0.8-q4). */
 export interface ResolvedEvalOptions {
-  readonly grader: { readonly model: string } | undefined;
+  readonly grader: { readonly model: string; readonly settings: ModelSettings } | undefined;
   readonly cases: readonly EvalFile[];
 }
 
 /** Checks the `eval` option; throws a `TypeError` naming the setting, like a missing secret. */
 export function resolveEvalOptions(options: EvalOptions): ResolvedEvalOptions {
   const { grader, cases } = options;
-  if (
-    grader !== undefined &&
-    (typeof grader !== 'object' ||
-      grader === null ||
-      typeof grader.model !== 'string' ||
-      grader.model.trim() === '')
-  ) {
-    throw new TypeError('[askdare] eval.grader needs a model, such as { model: "<model ID>" }.');
+  if (grader !== undefined) {
+    if (typeof grader !== 'object' || grader === null || !('model' in grader)) {
+      throw new TypeError('[askdare] eval.grader needs a model, such as { model: "<model ID>" }.');
+    }
+    const issue = botModelSchema.safeParse(grader.model).error?.issues[0];
+    if (issue) {
+      throw new TypeError(
+        `[askdare] eval.grader.${issuePath(['model', ...issue.path])} ${issue.message}: give a model ID, or { id, reasoning?, verbosity? } as defineBot's model takes.`,
+      );
+    }
   }
   if (cases !== undefined && !Array.isArray(cases)) {
     throw new TypeError('[askdare] eval.cases must be an array of imported case files.');
@@ -83,7 +107,12 @@ export function resolveEvalOptions(options: EvalOptions): ResolvedEvalOptions {
     }
     return parsed.data;
   });
-  return { grader, cases: files };
+  return {
+    grader: grader
+      ? { model: modelId(grader.model), settings: modelSettings(grader.model) }
+      : undefined,
+    cases: files,
+  };
 }
 
 /** What one turn of a run did, from its events and the gateway's observer. */
@@ -112,6 +141,15 @@ const newTurn = (): TurnRecord => ({
 });
 
 const invalid = (message: string): AskdareError => new AskdareError('invalid_input', { message });
+
+/** Hands a usage report to `onUsage`; a failing hook is logged, never the run's failure. */
+async function reportUsage(config: HandlerConfig, usageReport: ChatUsageReport): Promise<void> {
+  try {
+    await config.onUsage?.(usageReport);
+  } catch (error) {
+    console.error(`[askdare] the onUsage hook failed: ${hookError(error)}`);
+  }
+}
 
 /** Reads the request: a protocol it doesn't know answers `not_found`, so the CLI says to update. */
 async function readEvalRequest(request: Request): Promise<EvalRequest> {
@@ -157,11 +195,16 @@ export function createEvalRoute(
   dependencies: EvalRouteDependencies,
 ): (request: Request, findBot: (botId: string) => Bot | undefined) => Promise<Response> {
   const { config, report } = dependencies;
-  /** The option is checked on the first request, as secrets are; the grader and console use it later. */
-  let optionsChecked = false;
+  /** The option, checked on the first request as secrets are. */
+  let resolved: ResolvedEvalOptions | undefined;
   let running = 0;
 
-  const run = async (request: Request, bot: Bot, body: EvalRequest): Promise<Response> => {
+  const run = async (
+    request: Request,
+    bot: Bot,
+    body: EvalRequest,
+    grader: ResolvedEvalOptions['grader'],
+  ): Promise<Response> => {
     const testCase = body.case;
     const locale = canonicalLocale(testCase.language ?? body.language);
     if (locale === undefined) throw invalid('language must be a BCP 47 tag.');
@@ -178,6 +221,19 @@ export function createEvalRoute(
     }
     const tokens = await config.tokens();
     const gateway = config.gateway();
+    // Refused before any turn runs, so a run never spends tokens it can't grade (ADR-0035,
+    // decision 3); the CLI exits 2 naming the setting.
+    const graded = hasGradedChecks(testCase.expect);
+    if (graded && grader === undefined) {
+      throw new AskdareError('invalid_input', {
+        message:
+          'This app sets no eval.grader, which cases with reference, declines, rubric or answerLanguage need. See docs/eval.md.',
+        params: { setting: 'eval.grader' },
+      });
+    }
+    if (graded && gateway.grade === undefined) {
+      throw invalid('This app’s model provider path cannot grade answers.');
+    }
     // A pseudonymous visitor and owner per run: no visitor can resume the conversation, and two
     // runs never share one (ADR-0035, decision 4).
     const mac = await tokens.pseudonym(`eval:${crypto.randomUUID()}`);
@@ -351,7 +407,7 @@ export function createEvalRoute(
       );
     });
     const blocked = last.error !== undefined;
-    const grade = gradeTurn(testCase.expect, {
+    const deterministic = gradeTurn(testCase.expect, {
       answer: blocked ? '' : last.text,
       citations,
       droppedMarkers: last.dropped,
@@ -359,13 +415,88 @@ export function createEvalRoute(
       forms: last.forms,
       tools: last.report?.tools.map((tool) => tool.name) ?? [],
     });
+
+    // One grader call per run, only when the deterministic checks passed (ADR-0035, decision 1).
+    let gradedResults: EvalCheckVerdict[] = [];
+    let grading: EvalResult['grading'];
+    if (graded && grader !== undefined && gateway.grade !== undefined) {
+      const criteria = graderCriteria(testCase.expect, locale);
+      const skipped: NotGradedReason | undefined = !deterministic.passed
+        ? 'deterministic'
+        : blocked
+          ? 'blocked'
+          : undefined;
+      if (skipped !== undefined) {
+        gradedResults = gradedChecks(criteria, { skipped });
+      } else {
+        const instructions = graderInstructions({ turns }, locale, criteria);
+        const input = graderInput(last.text, citations);
+        const reservation = await config.limits.beginEvalGrade(bot, {
+          inputChars: instructions.length + input.length,
+          maxOutputTokens: GRADER_MAX_OUTPUT_TOKENS,
+        });
+        const gradeStartedAt = Date.now();
+        const visitor = await tokens.pseudonym(visitorId);
+        let outcome: GradeResult | undefined;
+        let failure: AskdareError | undefined;
+        try {
+          outcome = await gateway.grade({
+            model: grader.model,
+            modelSettings: grader.settings,
+            instructions,
+            input,
+            criteria: criteria.map((criterion) => criterion.id),
+            maxOutputTokens: GRADER_MAX_OUTPUT_TOKENS,
+            safetyIdentifier: visitor,
+            signal: request.signal,
+          });
+        } catch (error) {
+          // The CLI went away: nobody reads the result. The estimate stays charged, as a turn's.
+          if (error instanceof TurnAbortedError || request.signal.aborted) {
+            return errorResponse(new AskdareError('timeout'));
+          }
+          failure = toAskdareError(error);
+        }
+        const used = outcome?.usage ?? ZERO_USAGE;
+        if (outcome) {
+          await reservation.settle(used).catch((error: unknown) => report(toAskdareError(error)));
+        }
+        const model = outcome?.model ?? grader.model;
+        // The grader's own report: no conversation, the run's visitor, the grader's model.
+        await reportUsage(config, {
+          bot: bot.id,
+          source: 'eval',
+          model,
+          conversation: undefined,
+          visitor,
+          startedAt: gradeStartedAt,
+          durationMs: Date.now() - gradeStartedAt,
+          outcome: failure ? 'failed' : 'completed',
+          ...(failure ? { errorCode: failure.code } : {}),
+          usage: used,
+          steps: 1,
+          tools: [],
+        });
+        if (failure) {
+          // A credit or quota error ends the run as a turn's does: the CLI stops cleanly.
+          if (failure.status >= 500) report(failure);
+          return errorResponse(failure);
+        }
+        if (outcome) {
+          grading = { model, usage: used };
+          gradedResults = gradedChecks(criteria, { result: outcome });
+        }
+      }
+    }
+
     const result: EvalResult = {
       protocol: EVAL_PROTOCOL,
       id: testCase.id,
       bot: bot.id,
-      passed: grade.passed,
-      checks: [...grade.checks],
-      warnings: [...grade.warnings],
+      grader: EVAL_GRADER_VERSION,
+      passed: deterministic.passed,
+      checks: [...deterministic.checks, ...gradedResults],
+      warnings: [...deterministic.warnings],
       outcome: blocked ? 'blocked' : 'answered',
       ...(last.end ? { finishReason: last.end } : {}),
       turns: ran,
@@ -376,6 +507,7 @@ export function createEvalRoute(
       tools: last.report?.tools.map((tool) => tool.name) ?? [],
       usage,
       model: last.report?.model ?? bot.model,
+      ...(grading ? { grading } : {}),
       durationMs: Date.now() - startedAt,
       ...(body.answer ? { answer: blocked ? '' : last.text } : {}),
     };
@@ -386,10 +518,7 @@ export function createEvalRoute(
     const tokens = await config.tokens();
     await tokens.verifyEval(bearerToken(request));
     // A misconfigured option fails every run with its setting named, as a missing secret does.
-    if (!optionsChecked) {
-      resolveEvalOptions(dependencies.options);
-      optionsChecked = true;
-    }
+    resolved ??= resolveEvalOptions(dependencies.options);
     if (running >= MAX_EVAL_RUNS) {
       throw new AskdareError('rate_limited', { retryAfterMs: 1_000 });
     }
@@ -399,7 +528,7 @@ export function createEvalRoute(
       const botId = body.case.bot ?? body.bot;
       const bot = findBot(botId);
       if (!bot) throw invalid('This app has no bot with that ID.');
-      return await run(request, bot, body);
+      return await run(request, bot, body, resolved.grader);
     } finally {
       running -= 1;
     }

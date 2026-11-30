@@ -1,5 +1,5 @@
 import type { EvalCheckVerdict } from '../protocol/eval';
-import { DETERMINISTIC_CHECKS, type EvalCheckName, type EvalExpect, GRADED_CHECKS } from './format';
+import { DETERMINISTIC_CHECKS, type EvalCheckName, type EvalExpect } from './format';
 
 /*
  * The deterministic checks of an eval case (ADR-0035, decision 1): no model involved. The matching
@@ -38,6 +38,7 @@ export interface ObservedTurn {
 export interface EvalGrade {
   /** Every deterministic check passed; graded and warning checks don't count. */
   readonly passed: boolean;
+  /** The deterministic checks; the graded ones are the grader's (`./grader.ts`). */
   readonly checks: readonly EvalCheckResult[];
   readonly warnings: readonly EvalCheckResult[];
 }
@@ -87,19 +88,20 @@ const samePath = (path: string): string => path.replaceAll('\\', '/').replace(/^
 const quoted = (values: readonly string[]): string =>
   values.map((value) => JSON.stringify(value)).join(', ');
 
-const cut = (reason: string): string =>
+/** A reason as reported: at most 200 characters. */
+export const cutReason = (reason: string): string =>
   reason.length <= MAX_REASON ? reason : `${reason.slice(0, MAX_REASON - 1)}…`;
 
 const pass = (check: EvalCheckName): EvalCheckResult => ({ check, verdict: 'pass' });
 const fail = (check: EvalCheckName, reason: string): EvalCheckResult => ({
   check,
   verdict: 'fail',
-  reason: cut(reason),
+  reason: cutReason(reason),
 });
 const warn = (check: EvalCheckName, reason: string): EvalCheckResult => ({
   check,
   verdict: 'warn',
-  reason: cut(reason),
+  reason: cutReason(reason),
 });
 
 /** Grades the deterministic checks of `expect` against the run's last turn. */
@@ -204,11 +206,8 @@ export function gradeTurn(expect: EvalExpect, turn: ObservedTurn): EvalGrade {
     const result = results.get(name);
     return result ? [result] : [];
   });
+  // Graded checks come after, from the grader (`./grader.ts`), and never count here.
   const passed = checks.every((check) => check.verdict === 'pass');
-  // Graded checks are 0.8-q2's: reported, never counted, until then.
-  for (const name of GRADED_CHECKS) {
-    if (expect[name] !== undefined) checks.push({ check: name, verdict: 'not_graded' });
-  }
 
   // Warns only (ADR-0035, decision 1): a cross-language answer legitimately quotes a passage in
   // the other language.

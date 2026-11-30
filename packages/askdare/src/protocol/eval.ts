@@ -11,6 +11,13 @@ import { MESSAGE_END_REASONS, type MessageEndReason } from './events';
 
 export const EVAL_PROTOCOL: 1 = 1;
 
+/**
+ * The grader prompt's version (ADR-0035, decision 3), in every result: a new prompt makes earlier
+ * graded verdicts incomparable, so the CLI reports graded changes against a baseline of another
+ * version as "grader changed", not as regressions.
+ */
+export const EVAL_GRADER_VERSION: 1 = 1;
+
 /** One run of one case. */
 export interface EvalRequest {
   readonly protocol: 1;
@@ -35,6 +42,8 @@ export interface EvalResult {
   readonly protocol: 1;
   readonly id: string;
   readonly bot: string;
+  /** The grader prompt's version, whether or not the case had graded checks. */
+  readonly grader: 1;
   /** Every deterministic check passed. Graded checks and warnings don't count. */
   readonly passed: boolean;
   readonly checks: readonly EvalCheckVerdict[];
@@ -59,6 +68,8 @@ export interface EvalResult {
   readonly usage: ChatTokenUsage;
   /** The model that answered the last turn. */
   readonly model: string;
+  /** The grader call, when one ran: its model and tokens, apart from the turns' `usage`. */
+  readonly grading?: { readonly model: string; readonly usage: ChatTokenUsage } | undefined;
   readonly durationMs: number;
   readonly answer?: string | undefined;
 }
@@ -108,6 +119,8 @@ export const evalResultSchema: z.ZodType<EvalResult> = z.object({
   protocol: z.literal(EVAL_PROTOCOL),
   id: z.string().max(128),
   bot: z.string().max(64),
+  /** The grader prompt's version, whether or not the case had graded checks. */
+  grader: z.literal(EVAL_GRADER_VERSION),
   /** Every deterministic check passed. Graded checks and warnings don't count. */
   passed: z.boolean(),
   checks: z.array(check).max(32),
@@ -136,6 +149,8 @@ export const evalResultSchema: z.ZodType<EvalResult> = z.object({
   usage,
   /** The model that answered the last turn. */
   model: z.string().max(200),
+  /** The grader call, when one ran: its model and tokens, apart from the turns' `usage`. */
+  grading: z.object({ model: z.string().max(200), usage }).optional(),
   durationMs: z.number().int().min(0),
   answer: z.string().optional(),
 });

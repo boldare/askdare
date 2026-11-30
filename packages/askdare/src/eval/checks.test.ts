@@ -134,18 +134,13 @@ describe('gradeTurn', () => {
     expect(gradeTurn({ form: 'demo' }, turn()).checks[1]?.reason).toBe('Showed no form.');
   });
 
-  it('reports graded checks as not graded, and never counts them', () => {
+  it('leaves graded checks to the grader, and never counts them', () => {
     const grade = gradeTurn(
       { reference: 'x', declines: true, rubric: ['polite'], answerLanguage: true },
       turn(),
     );
     expect(grade.passed).toBe(true);
-    expect(grade.checks.slice(1)).toEqual([
-      { check: 'reference', verdict: 'not_graded' },
-      { check: 'declines', verdict: 'not_graded' },
-      { check: 'rubric', verdict: 'not_graded' },
-      { check: 'answerLanguage', verdict: 'not_graded' },
-    ]);
+    expect(grade.checks.map((check) => check.check)).toEqual(['noInventedSources']);
   });
 
   it('warns about grounded only with facts and cite, and never fails for it', () => {

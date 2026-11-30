@@ -7,7 +7,7 @@ import { memoryConversations } from '../conversations/memory';
 import type { ConversationStore } from '../conversations/port';
 import { AskdareError } from '../errors';
 import { defineForm } from '../forms/define-form';
-import type { ModelGateway, TurnRequest } from '../gateway';
+import type { GradeRequest, GradeResult, ModelGateway, TurnRequest } from '../gateway';
 import { createLimits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
 import { EVAL_PROTOCOL, type EvalResult, evalResultSchema } from '../protocol/eval';
@@ -67,6 +67,25 @@ let leads: number;
 let adminStore: AdminStore;
 let adminTurns: number;
 let errors: AskdareError[];
+/** What the fake grader answers, and what it was asked. */
+let grader: (request: GradeRequest) => Promise<GradeResult> | GradeResult;
+let grades: GradeRequest[];
+
+const graderUsage = {
+  inputTokens: 600,
+  cachedInputTokens: 0,
+  cacheWriteTokens: 0,
+  outputTokens: 80,
+  reasoningTokens: 40,
+};
+
+/** A grader that passes every criterion. */
+const passAll = (request: GradeRequest): GradeResult => ({
+  outcome: 'graded',
+  verdicts: request.criteria.map((id) => ({ id, reasoning: 'Fine.', pass: true })),
+  model: 'grader-model-2026',
+  usage: graderUsage,
+});
 
 const gateway: ModelGateway = {
   deleteFiles: async () => {},
@@ -80,7 +99,13 @@ const gateway: ModelGateway = {
     request.onStep?.({ model: 'test-model', usage });
     return { reason: 'completed', usage };
   },
+  grade: async (request) => {
+    grades.push(request);
+    return grader(request);
+  },
 };
+
+const GRADER = { grader: { model: { id: 'grader-model', reasoning: { effort: 'low' as const } } } };
 
 const say = (request: TurnRequest, delta: string): void =>
   request.emit({ type: 'text.delta', messageId: request.messageId, delta });
@@ -212,6 +237,8 @@ beforeEach(async () => {
   adminTurns = 0;
   adminStore = memoryAdminStore();
   errors = [];
+  grades = [];
+  grader = passAll;
   script = (request) => {
     say(request, 'The Team plan costs 8,00 € per user [1].');
     cite(request, 1, { path: 'pricing.md', text: 'Team: 8,00 € per user and month.' });
@@ -311,6 +338,40 @@ describe('POST /eval: access', () => {
     expect(response.status).toBe(500);
     expect(String(errors[0]?.cause)).toContain('eval.cases[0]');
   });
+
+  it('refuses a grader without a valid model, naming the setting', async () => {
+    for (const [option, named] of [
+      [{ grader: {} }, 'eval.grader needs a model'],
+      [{ grader: { model: ' ' } }, 'eval.grader.model'],
+      [
+        { grader: { model: { id: 'm', reasoning: { effort: 'huge' } } } },
+        'eval.grader.model.reasoning.effort',
+      ],
+    ] as const) {
+      errors = [];
+      const response = await runCase(makeHandler([define()], { eval: option as never }));
+      expect(response.status).toBe(500);
+      expect(String(errors[0]?.cause)).toContain(named);
+    }
+    expect(turns).toEqual([]);
+  });
+
+  it('refuses a case with graded checks before any turn when no grader is set', async () => {
+    const response = await runCase(
+      makeHandler([define()]),
+      testCase({ expect: { facts: [['€8']], reference: '€8 per user.' } }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'invalid_input',
+        message: expect.stringContaining('eval.grader'),
+        params: { setting: 'eval.grader' },
+      },
+    });
+    expect(turns).toEqual([]);
+    expect(created).toEqual([]);
+  });
 });
 
 describe('POST /eval: a run', () => {
@@ -329,8 +390,11 @@ describe('POST /eval: a run', () => {
       tools: [],
       usage,
       model: 'test-model',
+      grader: 1,
       warnings: [],
     });
+    // A deterministic case makes no grader call, with or without a grader.
+    expect(run.grading).toBeUndefined();
     expect(run.checks).toEqual([
       { check: 'facts', verdict: 'pass' },
       { check: 'cite', verdict: 'pass' },
@@ -473,19 +537,167 @@ describe('POST /eval: a run', () => {
     ]);
   });
 
-  it('reports graded checks as not graded until the grader exists', async () => {
+  it('grades the graded checks with one grader call after the deterministic ones', async () => {
     const run = await result(
       await runCase(
-        makeHandler([define()]),
-        testCase({ expect: { reference: '€8 per user.', answerLanguage: true } }),
+        makeHandler([define()], { eval: GRADER }),
+        testCase({
+          turns: ['Hi', 'How much does the Team plan cost?'],
+          expect: {
+            facts: [['8.00 €']],
+            reference: '€8 per user.',
+            rubric: ['Polite.', 'Cites pricing.'],
+            answerLanguage: true,
+          },
+          notes: 'NOTES-NEVER-SENT: the 2025 page said €7.',
+        }),
       ),
     );
     expect(run.passed).toBe(true);
     expect(run.checks).toEqual([
+      { check: 'facts', verdict: 'pass' },
       { check: 'noInventedSources', verdict: 'pass' },
-      { check: 'reference', verdict: 'not_graded' },
-      { check: 'answerLanguage', verdict: 'not_graded' },
+      { check: 'reference', verdict: 'pass' },
+      { check: 'rubric', verdict: 'pass' },
+      { check: 'answerLanguage', verdict: 'pass' },
     ]);
+    expect(run.grading).toEqual({ model: 'grader-model-2026', usage: graderUsage });
+    // The turns' usage stays the turns'.
+    expect(run.usage).toEqual({ ...usage, inputTokens: 200, outputTokens: 40 });
+    expect(grades).toHaveLength(1);
+    const [call] = grades;
+    expect(call).toMatchObject({
+      model: 'grader-model',
+      modelSettings: { reasoningEffort: 'low' },
+      criteria: ['correct', 'rubric_1', 'rubric_2', 'answerLanguage'],
+    });
+    expect(call?.instructions).toContain('"How much does the Team plan cost?"');
+    expect(call?.instructions).toContain('€8 per user.');
+    expect(call?.input).toContain('The Team plan costs 8,00 € per user [1].');
+    expect(call?.input).toContain('Team: 8,00 € per user and month.');
+    expect(`${call?.instructions}${call?.input}`).not.toContain('NOTES-NEVER-SENT');
+  });
+
+  it('never fails a run on a graded verdict, and cuts the reason to 200 characters', async () => {
+    grader = (request) => ({
+      ...passAll(request),
+      verdicts: request.criteria.map((id) => ({ id, reasoning: 'y'.repeat(500), pass: false })),
+    });
+    const run = await result(
+      await runCase(
+        makeHandler([define()], { eval: GRADER }),
+        testCase({ expect: { reference: '€8 per user.' } }),
+      ),
+    );
+    expect(run.passed).toBe(true);
+    expect(run.checks[1]).toMatchObject({ check: 'reference', verdict: 'fail' });
+    expect(run.checks[1]?.reason).toHaveLength(200);
+  });
+
+  it('skips the grader after a deterministic failure', async () => {
+    const run = await result(
+      await runCase(
+        makeHandler([define()], { eval: GRADER }),
+        testCase({ expect: { facts: [['€9']], reference: '€9 per user.' } }),
+      ),
+    );
+    expect(run.passed).toBe(false);
+    expect(run.checks.at(-1)).toEqual({
+      check: 'reference',
+      verdict: 'not_graded',
+      reason: 'A deterministic check failed.',
+    });
+    expect(grades).toEqual([]);
+    expect(run.grading).toBeUndefined();
+  });
+
+  it('reports a refused grading as not graded, with its usage', async () => {
+    grader = () => ({
+      outcome: 'refused',
+      verdicts: [],
+      model: 'grader-model',
+      usage: graderUsage,
+    });
+    const run = await result(
+      await runCase(
+        makeHandler([define()], { eval: GRADER }),
+        testCase({ expect: { declines: true } }),
+      ),
+    );
+    expect(run.checks.at(-1)).toEqual({
+      check: 'declines',
+      verdict: 'not_graded',
+      reason: 'The grader refused to grade.',
+    });
+    expect(run.grading).toEqual({ model: 'grader-model', usage: graderUsage });
+  });
+
+  it('reports the grader’s usage to onUsage as eval, apart from the turn', async () => {
+    await result(
+      await runCase(
+        makeHandler([define()], { eval: GRADER }),
+        testCase({ expect: { reference: '€8 per user.' } }),
+      ),
+    );
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toMatchObject({
+      source: 'eval',
+      bot: 'support',
+      model: 'grader-model-2026',
+      conversation: undefined,
+      outcome: 'completed',
+      usage: graderUsage,
+      steps: 1,
+      tools: [],
+    });
+    expect(reports[1]?.visitor).toBe(reports[0]?.visitor);
+  });
+
+  it('answers a failed grader call with its error code, reported once to onUsage', async () => {
+    grader = () => {
+      throw new AskdareError('upstream_error');
+    };
+    const response = await runCase(
+      makeHandler([define()], { eval: GRADER }),
+      testCase({ expect: { reference: '€8 per user.' } }),
+    );
+    expect(response.status).toBe(502);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+      'upstream_error',
+    );
+    expect(reports.at(-1)).toMatchObject({ outcome: 'failed', errorCode: 'upstream_error' });
+    expect(deleted).toEqual(created);
+  });
+
+  it('counts the grader’s tokens toward the bot’s daily budget', async () => {
+    // One turn (reserved at about 300 + output) fits; the grader's reservation does not.
+    const handler = makeHandler(
+      [define({ limits: { dailyTokens: 3_000, maxOutputTokens: 500 } })],
+      { eval: GRADER },
+    );
+    const response = await runCase(handler, testCase({ expect: { reference: '€8 per user.' } }));
+    expect(response.status).toBe(429);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+      'budget_exceeded',
+    );
+    expect(turns).toHaveLength(1);
+    expect(grades).toEqual([]);
+  });
+
+  it('does not grade a turn a guardrail blocked', async () => {
+    const handler = makeHandler(
+      [define({ onInput: (text) => (text.includes('promo') ? { action: 'block' } : undefined) })],
+      { eval: GRADER },
+    );
+    const run = await result(
+      await runCase(
+        handler,
+        testCase({ turns: ['Is there a promo code?'], expect: { declines: true } }),
+      ),
+    );
+    expect(run.outcome).toBe('blocked');
+    expect(run.checks.at(-1)).toMatchObject({ check: 'declines', verdict: 'not_graded' });
+    expect(grades).toEqual([]);
   });
 
   it('records handoffs and forms for the checks, and never delivers them', async () => {

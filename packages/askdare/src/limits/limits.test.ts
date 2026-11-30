@@ -600,4 +600,19 @@ describe('eval turns (ADR-0035)', () => {
       code: 'bot_unavailable',
     });
   });
+  it('reserve a grader call against the bot budget, then charge what it used', async () => {
+    const { limits, spent, disable } = setup();
+    const reservation = await limits.beginEvalGrade(bot, { inputChars: 400, maxOutputTokens: 300 });
+    expect(await spent()).toBe(500);
+    await reservation.settle(usage(150, 30));
+    expect(await spent()).toBe(180);
+    // The bot's daily budget (1,000) refuses one that can't fit.
+    await expect(
+      limits.beginEvalGrade(bot, { inputChars: 0, maxOutputTokens: 900 }),
+    ).rejects.toMatchObject({ code: 'budget_exceeded' });
+    disable();
+    await expect(
+      limits.beginEvalGrade(bot, { inputChars: 0, maxOutputTokens: 10 }),
+    ).rejects.toMatchObject({ code: 'bot_unavailable' });
+  });
 });

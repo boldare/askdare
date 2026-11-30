@@ -56,6 +56,13 @@ export interface TurnLimitKeys {
 
 export type EvalTurnLimitKeys = Pick<TurnLimitKeys, 'conversationId' | 'inputChars'>;
 
+/** What an eval run's grader call may cost, for its reservation. */
+export interface EvalGradeLimitKeys {
+  /** Characters of the grader's instructions and input. */
+  readonly inputChars: number;
+  readonly maxOutputTokens: number;
+}
+
 export interface HandoffLimitKeys {
   readonly conversationId: string;
   /** The signed-in user's key, else the visitor's ID. */
@@ -73,9 +80,12 @@ export interface TranscriptionReservation {
   settle(seconds: number): Promise<void>;
 }
 
-/** Budget held for a compaction after a turn. Without `settle`, the estimate stays charged. */
+/**
+ * Budget held for one model call besides a turn's: a compaction after a turn, or an eval run's
+ * grader. Without `settle`, the estimate stays charged.
+ */
 export interface CompactionReservation {
-  /** Replaces the estimate with the compaction's real usage. */
+  /** Replaces the estimate with the call's real usage. */
   settle(usage: TokenUsage): Promise<void>;
 }
 
@@ -109,6 +119,11 @@ export interface Limits {
    * count toward the bot's and the global daily budgets, and the kill switch stops it.
    */
   beginEvalTurn(bot: Bot, keys: EvalTurnLimitKeys): Promise<TurnReservation>;
+  /**
+   * The grader call of an eval run (ADR-0035, decision 3): reserved like an eval turn, against the
+   * bot's and the global daily budgets, since it is real spend.
+   */
+  beginEvalGrade(bot: Bot, keys: EvalGradeLimitKeys): Promise<CompactionReservation>;
   /**
    * Takes a conversation for one turn and resolves to its release; `rate_limited` while another
    * turn holds it. The hold expires on its own shortly after the turn's deadline.
@@ -557,6 +572,21 @@ export function createLimits(options: LimitsOptions): Limits {
         ? (await store.hit(`ask:ci:${keys.conversationId}`, CONVERSATION_TTL, 0)).count
         : 0;
       return startTurn(bot, budgets(bot, undefined), keys, historyTokens);
+    },
+
+    async beginEvalGrade(bot, keys) {
+      assertEnabled();
+      const list = budgets(bot, undefined);
+      const estimate = Math.ceil(keys.inputChars / 2) + keys.maxOutputTokens;
+      await reserve(list, estimate);
+      return {
+        async settle(usage) {
+          const actual = budgetTokens(usage);
+          await Promise.all(
+            list.map((budget) => store.hit(budget.key, 2 * DAY, actual - estimate)),
+          );
+        },
+      };
     },
   };
 }
