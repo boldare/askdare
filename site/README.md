@@ -61,6 +61,11 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
 
 The askdare team opens the console of the live site from **`/admin`** with their Google account. The site signs them in (OpenID Connect's code flow with PKCE, through `openid-client`), keeps their verified email in one cookie on `/admin` for up to 8 hours, and opens `/api/chat/admin` with a 5-minute identity token (`sub` the email, audience `askdare:admin`, signed with `IDENTITY_SECRET`), as `docs/admin.md` shows for any app. askdare checks the token against `ADMIN_ALLOW`, as `chat.ts` passes it to `console.allow`. No passwords, no sign-up: only the listed accounts get in, and removing one from `ADMIN_ALLOW` (and redeploying) shuts it out at its next request, on `/admin` and in the console. `ADMIN_SECRET` stays as the way in on preview deployments, whose addresses Google doesn't know, and when Google sign-in is broken: keep it set, but don't share it.
 
+A listed account goes straight on to the console: right after Google, and whenever it opens `/admin` again while its session lasts. `/admin` signs the token from the browser once the page has loaded (a server action that checks the session and `ADMIN_ALLOW` again), puts it only in the URL's fragment, and replaces itself in the history with the console, so Back doesn't open it again. An account that isn't listed sees "This account has no access" and **Sign out**; one that is but whose session or listing ended in between lands on `/admin?signout`, which says why.
+
+- **Sign out** of the site: open **`/admin?signout`**. It stays on the page, with **Sign out** and **Open the console**. The console's own **Sign out** ends only the console's 15-minute session; the `/admin` cookie stays, so `/admin` would open the console again.
+- **Reloading the console** shows its own sign-in page (askdare keeps the console's session in memory only), whatever the token's age; it never loops. Open `/admin` again for a fresh token.
+
 | Variable | Value |
 | --- | --- |
 | `ADMIN_ALLOW` | The team's Google emails, comma-separated, lowercase: `ana@boldare.com,bob@boldare.com` |
@@ -93,7 +98,7 @@ Setting it up, once, by a maintainer:
    ```
 
    `ADMIN_ALLOW` may exist already: change it in the project's settings, or `npx -y vercel@65.4.0 env rm ADMIN_ALLOW production` and add it again with the emails.
-4. **Deploy** (Actions → Deploy site → Run workflow, or the next push to `main`), then check by hand: a listed account at `https://askdare.vercel.app/admin` opens the console; an account that isn't listed sees "This account has no access" and no link; after an email is taken off `ADMIN_ALLOW` and the site redeployed, that account's open console signs out at its next request and `/admin` says it has no access.
+4. **Deploy** (Actions → Deploy site → Run workflow, or the next push to `main`), then check by hand: a listed account at `https://askdare.vercel.app/admin` lands in the console straight after Google, and `/admin?signout` signs it out; an account that isn't listed sees "This account has no access" and no link; after an email is taken off `ADMIN_ALLOW` and the site redeployed, that account's open console signs out at its next request and `/admin` says it has no access.
 5. **Locally:** the same variables in `site/.env.local`, with `ADMIN_ALLOW` holding your own email, and `pnpm --dir site dev` on port 3000.
 
 To take someone's access away, remove their email from `ADMIN_ALLOW` and redeploy. To sign everyone out of `/admin`, change `ADMIN_SESSION_SECRET`; to end every console session too, change `IDENTITY_SECRET` and `ADMIN_SECRET`.
