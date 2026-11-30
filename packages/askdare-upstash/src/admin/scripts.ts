@@ -5,18 +5,27 @@
  * and 0 for the other scripts, which keep the one the conversation's latest write stored.
  *
  * Keys, under the prefix (`<p>`), with `<h>` the SHA-1 of a conversation ID, `<n>` a UTC day number
- * (days since 1970-01-01), `<src>` `chat` or `console` and `<bk>` the URI-encoded bot name. No key
- * name holds a conversation ID, a visitor or any content:
- * - `<p>c:<h>`: the conversation's summary (hash), kept at write time.
- * - `<p>c:<h>:t`: its turns, `at` → `input cachedInput cacheWrite output reasoning` (counters only).
- * - `<p>c:<h>:r`: its ratings, item ID → `at␟rating␟bk␟src␟row␟json`.
+ * (days since 1970-01-01), `<src>` `chat` or `console`, `<bk>` the URI-encoded bot name and `<vk>`
+ * the URI-encoded prompt version (ADR-0039). No key name holds a conversation ID, a visitor or any
+ * content, only the owner's own labels:
+ * - `<p>c:<h>`: the conversation's summary (hash), kept at write time. `vk` is its prompt version:
+ *   its first turn's, else `iv`, the version of its first record.
+ * - `<p>c:<h>:t`: its turns, `at` → `input cachedInput cacheWrite output reasoning vk` (counters and
+ *   the version only; a turn written before 0.8 has no `vk` and reads as `default`).
+ * - `<p>c:<h>:r`: its ratings, item ID → `at␟rating␟bk␟src␟row␟vk␟json` (before 0.8 without `vk`,
+ *   see `ratingParts`).
  * - `<p>c:<h>:x`: its transcripts, `at␟itemId` → JSON.
  * - `<p>rec`: conversations by their oldest record's time, for `sweep`.
- * - `<p>i:<src>:<n>:<t|l|d>[:<bk>]`: conversations by the day they started on, scored by tokens
- *   (`t`, negated), by latest activity (`l`, negated), or with a 👎 (`d`).
- * - `<p>q:<src>:<n>:<all|up|down>[:<bk>]`: ratings by day, scored by time (negated).
- * - `<p>d:<n>`: the day's daily rows (hash of counters, no conversation or visitor).
+ * - `<p>i:<src>:<n>:<t|l|d>[:<bk>[:<vk>]]`: conversations by the day they started on, scored by
+ *   tokens (`t`, negated), by latest activity (`l`, negated), or with a 👎 (`d`).
+ * - `<p>q:<src>:<n>:<all|up|down>[:<bk>[:<vk>]]`: ratings by day, scored by time (negated).
+ * - `<p>d:<n>`: the day's daily rows (hash of counters, no conversation or visitor). A field is a
+ *   JSON key, `["t",src,bot,model,version]` or `["b",src,bot,version]`, then `␟` and the metric.
+ *   Fields written before 0.8 have no version and read as `default`.
  * - `<p>days`: the days that have daily rows, for `sweep`.
+ *
+ * The per-version indexes hold records written from 0.8 on: a conversation recorded before has no
+ * version until a later record refreshes it, and a rating before 0.8 has none.
  *
  * Conversation keys expire `ttl` after the conversation's latest record (the summary keeps it as
  * `ttl`, for a sweep's refresh; 400 days for a conversation written without one), and indexes no earlier
@@ -56,27 +65,47 @@ local function extend(key, target)
   if cur == -1 or NOW + cur < target then redis.call('PEXPIREAT', key, tostring(target)) end
 end
 
-local function convKeys(src, day, bk, o)
-  local base = P .. 'i:' .. src .. ':' .. day .. ':' .. o
-  return { base, base .. ':' .. bk }
+-- A rating's stored value as { at, rating, bk, src, row, vk, json }. One written before 0.8 has
+-- no vk (six parts) and gets ''. JSON never holds SEP raw, so the part count tells them apart.
+local function ratingParts(s)
+  local p = split(s, 7)
+  if p then return p end
+  p = split(s, 6)
+  if not p then return nil end
+  return { p[1], p[2], p[3], p[4], p[5], '', p[6] }
 end
 
-local function ratingKeys(src, day, bk, rating)
+-- vk is false or '' for a conversation or rating without a version: no per-version key.
+local function convKeys(src, day, bk, o, vk)
+  local base = P .. 'i:' .. src .. ':' .. day .. ':' .. o
+  local keys = { base, base .. ':' .. bk }
+  if vk and vk ~= '' then keys[3] = base .. ':' .. bk .. ':' .. vk end
+  return keys
+end
+
+local function ratingKeys(src, day, bk, rating, vk)
   local base = P .. 'q:' .. src .. ':' .. day .. ':'
-  return { base .. 'all', base .. 'all:' .. bk, base .. rating, base .. rating .. ':' .. bk }
+  local keys = { base .. 'all', base .. 'all:' .. bk, base .. rating, base .. rating .. ':' .. bk }
+  if vk and vk ~= '' then
+    keys[5] = base .. 'all:' .. bk .. ':' .. vk
+    keys[6] = base .. rating .. ':' .. bk .. ':' .. vk
+  end
+  return keys
 end
 
 local function unindexConversation(S)
-  local meta = redis.call('HMGET', S, 'bk', 'src', 'm', 'd')
+  local meta = redis.call('HMGET', S, 'bk', 'src', 'm', 'd', 'vk')
   if not meta[3] then return end
   for _, o in ipairs({ 't', 'l', 'd' }) do
-    for _, k in ipairs(convKeys(meta[2], meta[4], meta[1], o)) do redis.call('ZREM', k, meta[3]) end
+    for _, k in ipairs(convKeys(meta[2], meta[4], meta[1], o, meta[5])) do
+      redis.call('ZREM', k, meta[3])
+    end
   end
-  redis.call('HDEL', S, 'm', 'd')
+  redis.call('HDEL', S, 'm', 'd', 'vk')
 end
 
 local function unindexRating(h, item, p)
-  for _, k in ipairs(ratingKeys(p[4], dayOf(tonumber(p[1])), p[3], p[2])) do
+  for _, k in ipairs(ratingKeys(p[4], dayOf(tonumber(p[1])), p[3], p[2], p[6])) do
     redis.call('ZREM', k, h .. '|' .. item)
   end
 end
@@ -86,7 +115,7 @@ local function drop(h)
   unindexConversation(S)
   local rv = redis.call('HGETALL', S .. ':r')
   for i = 1, #rv, 2 do
-    local p = split(rv[i + 1], 6)
+    local p = ratingParts(rv[i + 1])
     if p then unindexRating(h, rv[i], p) end
   end
   redis.call('DEL', S, S .. ':t', S .. ':r', S .. ':x')
@@ -104,20 +133,26 @@ local function refresh(h)
     if not last or at > last then last = at end
   end
   local turns, u = 0, { 0, 0, 0, 0, 0 }
+  -- The version of the first turn; a turn written before 0.8 has none and was the default.
+  local firstTurn, vk = nil, nil
   local tv = redis.call('HGETALL', T)
   for i = 1, #tv, 2 do
-    seen(tonumber(tv[i]))
+    local at = tonumber(tv[i])
+    seen(at)
     turns = turns + 1
-    local j = 1
+    local j, tvk = 1, nil
     for x in string.gmatch(tv[i + 1], '%S+') do
-      u[j] = u[j] + tonumber(x)
+      if j <= 5 then u[j] = u[j] + tonumber(x) else tvk = x end
       j = j + 1
     end
+    if not firstTurn or at < firstTurn then firstTurn, vk = at, tvk or 'default' end
   end
+  -- Without turns, the version of its first record, if written from 0.8 on.
+  if not vk then vk = redis.call('HGET', S, 'iv') end
   local up, down, ratings = 0, 0, {}
   local rv = redis.call('HVALS', R)
   for i = 1, #rv do
-    local p = split(rv[i], 6)
+    local p = ratingParts(rv[i])
     if p then
       seen(tonumber(p[1]))
       if p[2] == 'up' then up = up + 1 else down = down + 1 end
@@ -149,8 +184,9 @@ local function refresh(h)
   redis.call('HSET', S, 'first', tostring(first), 'last', tostring(last), 'turns', turns,
     'i', u[1], 'ci', u[2], 'cw', u[3], 'o', u[4], 'r', u[5], 'up', up, 'down', down, 'tx', tx,
     'm', m, 'd', d, 'ttl', tostring(ttl))
+  if vk then redis.call('HSET', S, 'vk', vk) end
   local function put(o, score)
-    for _, k in ipairs(convKeys(src, d, bk, o)) do
+    for _, k in ipairs(convKeys(src, d, bk, o, vk)) do
       redis.call('ZADD', k, score, m)
       extend(k, target)
     end
@@ -159,19 +195,22 @@ local function refresh(h)
   put('l', -last)
   if down > 0 then put('d', 0) end
   for _, p in ipairs(ratings) do
-    for _, k in ipairs(ratingKeys(p[4], dayOf(tonumber(p[1])), p[3], p[2])) do extend(k, target) end
+    for _, k in ipairs(ratingKeys(p[4], dayOf(tonumber(p[1])), p[3], p[2], p[6])) do
+      extend(k, target)
+    end
   end
   redis.call('ZADD', P .. 'rec', tostring(first), h)
   for _, k in ipairs({ S, T, R, X }) do redis.call('PEXPIREAT', k, tostring(target)) end
 end
 
--- The conversation's fixed fields, set by its first record.
-local function init(S, id, bot, bk, visitor, src)
+-- The conversation's fixed fields, set by its first record (iv: that record's version).
+local function init(S, id, bot, bk, visitor, src, vk)
   redis.call('HSETNX', S, 'id', id)
   redis.call('HSETNX', S, 'bot', bot)
   redis.call('HSETNX', S, 'bk', bk)
   redis.call('HSETNX', S, 'vis', visitor)
   redis.call('HSETNX', S, 'src', src)
+  redis.call('HSETNX', S, 'iv', vk)
 end
 
 -- Adds to the day's rows: field and increment pairs from ARGV[from] on.
@@ -184,29 +223,32 @@ local function daily(day, target, from)
 end
 `;
 
-/** ARGV: h, id, bot, bk, visitor, src, at, usage, day, day expiry, then field/increment pairs. */
+/**
+ * ARGV: h, id, bot, bk, visitor, src, vk, at, usage and vk, day, day expiry, then field/increment
+ * pairs.
+ */
 export const TURN_SCRIPT: string = `${PRELUDE}
 local h = ARGV[4]
 local S = P .. 'c:' .. h
-if redis.call('HEXISTS', S .. ':t', ARGV[10]) == 1 then return 0 end
-init(S, ARGV[5], ARGV[6], ARGV[7], ARGV[8], ARGV[9])
-redis.call('HSET', S .. ':t', ARGV[10], ARGV[11])
-daily(ARGV[12], ARGV[13], 14)
+if redis.call('HEXISTS', S .. ':t', ARGV[11]) == 1 then return 0 end
+init(S, ARGV[5], ARGV[6], ARGV[7], ARGV[8], ARGV[9], ARGV[10])
+redis.call('HSET', S .. ':t', ARGV[11], ARGV[12])
+daily(ARGV[13], ARGV[14], 15)
 refresh(h)
 return 1
 `;
 
 /**
- * ARGV: h, id, bot, bk, visitor, src, item ID, at, rating (empty to remove), stored value, day, day
- * expiry, the bot row's field prefix.
+ * ARGV: h, id, bot, bk, visitor, src, vk, item ID, at, rating (empty to remove), stored value, day,
+ * day expiry, the bot row's field prefix.
  */
 export const RATING_SCRIPT: string = `${PRELUDE}
-local h, item = ARGV[4], ARGV[10]
+local h, item = ARGV[4], ARGV[11]
 local S = P .. 'c:' .. h
 local R = S .. ':r'
 local old = redis.call('HGET', R, item)
 if old then
-  local p = split(old, 6)
+  local p = ratingParts(old)
   if p then
     local D = P .. 'd:' .. dayOf(tonumber(p[1]))
     if redis.call('EXISTS', D) == 1 then redis.call('HINCRBY', D, p[5] .. SEP .. p[2], -1) end
@@ -214,30 +256,30 @@ if old then
   end
   redis.call('HDEL', R, item)
 end
-local rating = ARGV[12]
+local rating = ARGV[13]
 if rating ~= '' then
-  init(S, ARGV[5], ARGV[6], ARGV[7], ARGV[8], ARGV[9])
-  redis.call('HSET', R, item, ARGV[13])
-  local D = P .. 'd:' .. ARGV[14]
-  if tonumber(ARGV[15]) > NOW then
-    redis.call('HINCRBY', D, ARGV[16] .. SEP .. rating, 1)
-    redis.call('ZADD', P .. 'days', ARGV[14], ARGV[14])
-    redis.call('PEXPIREAT', D, ARGV[15])
+  init(S, ARGV[5], ARGV[6], ARGV[7], ARGV[8], ARGV[9], ARGV[10])
+  redis.call('HSET', R, item, ARGV[14])
+  local D = P .. 'd:' .. ARGV[15]
+  if tonumber(ARGV[16]) > NOW then
+    redis.call('HINCRBY', D, ARGV[17] .. SEP .. rating, 1)
+    redis.call('ZADD', P .. 'days', ARGV[15], ARGV[15])
+    redis.call('PEXPIREAT', D, ARGV[16])
   end
-  for _, k in ipairs(ratingKeys(ARGV[9], ARGV[14], ARGV[7], rating)) do
-    redis.call('ZADD', k, -tonumber(ARGV[11]), h .. '|' .. item)
+  for _, k in ipairs(ratingKeys(ARGV[9], ARGV[15], ARGV[7], rating, ARGV[10])) do
+    redis.call('ZADD', k, -tonumber(ARGV[12]), h .. '|' .. item)
   end
 end
 refresh(h)
 return 1
 `;
 
-/** ARGV: h, id, bot, bk, visitor, src, field (`at␟itemId`), JSON. */
+/** ARGV: h, id, bot, bk, visitor, src, vk, field (`at␟itemId`), JSON. */
 export const TRANSCRIPT_SCRIPT: string = `${PRELUDE}
 local h = ARGV[4]
 local S = P .. 'c:' .. h
-init(S, ARGV[5], ARGV[6], ARGV[7], ARGV[8], ARGV[9])
-redis.call('HSET', S .. ':x', ARGV[10], ARGV[11])
+init(S, ARGV[5], ARGV[6], ARGV[7], ARGV[8], ARGV[9], ARGV[10])
+redis.call('HSET', S .. ':x', ARGV[11], ARGV[12])
 refresh(h)
 return 1
 `;
@@ -281,7 +323,7 @@ local function purge(h, n)
   end
   local rv = redis.call('HGETALL', R)
   for i = 1, #rv, 2 do
-    local p = split(rv[i + 1], 6)
+    local p = ratingParts(rv[i + 1])
     if del < n and p and tonumber(p[1]) < before then
       unindexRating(h, rv[i], p)
       redis.call('HDEL', R, rv[i])
@@ -366,15 +408,16 @@ local function resolve(member)
     h = string.sub(member, 1, 40)
     local value = redis.call('HGET', P .. 'c:' .. h .. ':r', string.sub(member, 42))
     if not value then return nil end
-    local p = split(value, 6)
+    local p = ratingParts(value)
     if not p then return nil end
-    return '~' .. p[6]
+    return '~' .. p[7]
   end
   local s = redis.call('HMGET', P .. 'c:' .. h, 'id', 'bot', 'vis', 'first', 'last', 'turns',
-    'i', 'ci', 'cw', 'o', 'r', 'up', 'down', 'tx')
+    'i', 'ci', 'cw', 'o', 'r', 'up', 'down', 'tx', 'vk')
   if not s[1] or not s[4] then return nil end
   local item = { '~' .. s[1], '~' .. s[2], '~' .. s[3] }
   for i = 4, 14 do item[i] = tonumber(s[i]) end
+  item[15] = '~' .. (s[15] or '')
   return item
 end
 

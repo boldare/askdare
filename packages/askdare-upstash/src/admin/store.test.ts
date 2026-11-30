@@ -186,6 +186,117 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
       }
     });
 
+    it('reads what 0.7 wrote as the default version, and versions it from the next write', async () => {
+      // A prefix of its own, written by this store and then rewritten as 0.7 wrote it: daily
+      // fields, turns and ratings without a version, and no per-version index.
+      const own = `askdare-test-v07-${crypto.randomUUID()}:`;
+      const p = `${own}admin:`;
+      const store = upstashAdminStore({ prefix: own });
+      const conversationId = `old-${crypto.randomUUID()}`;
+      const at = Date.now() - 10 * DAY_MS;
+      const n = Math.floor(at / DAY_MS);
+      const day = new Date(n * DAY_MS).toISOString().slice(0, 10);
+      const base = { bot: 'support', conversationId, visitor: 'v', source: 'chat' } as const;
+      const turn = (time: number, version: string, newConversation: boolean) => ({
+        ...base,
+        at: time,
+        version,
+        model: 'model-a',
+        durationMs: 1,
+        outcome: 'completed' as const,
+        usage: {
+          inputTokens: 10,
+          cachedInputTokens: 0,
+          cacheWriteTokens: 0,
+          outputTokens: 1,
+          reasoningTokens: 0,
+        },
+        steps: 1,
+        tools: [],
+        citations: 0,
+        newConversation,
+        unanswered: false,
+      });
+      const SEP = '\u001f';
+      const hash = (await import('node:crypto'))
+        .createHash('sha1')
+        .update(conversationId)
+        .digest('hex');
+      const S = `${p}c:${hash}`;
+      await store.recordTurn(turn(at, 'default', true));
+      await store.recordRating({ ...base, at: at + 1, itemId: 'msg_1', rating: 'down' });
+      await store.count({ kind: 'lead', bot: 'support', version: 'default', at, source: 'chat' });
+      try {
+        const fields = (await redis.hgetall<Record<string, number>>(`${p}d:${n}`)) ?? {};
+        for (const [field, value] of Object.entries(fields)) {
+          const cut = field.lastIndexOf(SEP);
+          const key = JSON.parse(field.slice(0, cut)) as string[];
+          await redis.hdel(`${p}d:${n}`, field);
+          const old = JSON.stringify(key.slice(0, -1));
+          await redis.hincrby(`${p}d:${n}`, `${old}${SEP}${field.slice(cut + 1)}`, Number(value));
+        }
+        const turns = (await redis.hgetall<Record<string, string>>(`${S}:t`)) ?? {};
+        for (const [time, value] of Object.entries(turns)) {
+          await redis.hset(`${S}:t`, { [time]: String(value).split(' ').slice(0, 5).join(' ') });
+        }
+        const stored = String(await redis.hget(`${S}:r`, 'msg_1'));
+        const parts = stored.split(SEP);
+        const { version: _version, ...record } = JSON.parse(parts[6] ?? '{}');
+        await redis.hset(`${S}:r`, {
+          msg_1: [...parts.slice(0, 5), JSON.stringify(record)].join(SEP),
+        });
+        await redis.hdel(S, 'vk', 'iv');
+        await redis.del(
+          ...['t', 'l', 'd'].map((o) => `${p}i:chat:${n}:${o}:support:default`),
+          ...['all', 'down'].map((r) => `${p}q:chat:${n}:${r}:support:default`),
+        );
+
+        const range = { from: day, to: day, bot: 'support' };
+        const days = await store.days({ ...range, version: 'default' });
+        expect(days.turns.map((row) => [row.version, row.turns])).toEqual([['default', 1]]);
+        expect(
+          days.bots.map((row) => [row.version, row.conversations, row.down, row.leads]),
+        ).toEqual([['default', 1, 1, 1]]);
+        const latest = { ...range, order: 'latest' as const, limit: 10 };
+        expect((await store.conversations(latest)).items.map((item) => item.version)).toEqual([
+          'default',
+        ]);
+        // The lists filter by version from the upgrade on.
+        expect((await store.conversations({ ...latest, version: 'default' })).items).toEqual([]);
+        expect((await store.ratings({ ...range, limit: 10 })).items.length).toBe(1);
+        expect((await store.ratings({ ...range, version: 'default', limit: 10 })).items).toEqual(
+          [],
+        );
+
+        // The next turn refreshes the conversation: its first turn, from 0.7, was the default.
+        await store.recordTurn(turn(at + 2, 'default', false));
+        // Replacing the 0.7 rating takes it off the field it was counted in.
+        await store.recordRating({
+          ...base,
+          version: 'default',
+          at: at + 3,
+          itemId: 'msg_1',
+          rating: 'up',
+        });
+        const after = await store.days(range);
+        expect(after.turns.map((row) => [row.version, row.turns])).toEqual([['default', 2]]);
+        expect(after.bots.map((row) => [row.version, row.down, row.up])).toEqual([
+          ['default', 0, 1],
+        ]);
+        const listed = await store.conversations({ ...latest, version: 'default' });
+        expect(listed.items.map((item) => [item.conversationId, item.turns])).toEqual([
+          [conversationId, 2],
+        ]);
+        const rated = await store.ratings({ ...range, version: 'default', limit: 10 });
+        expect(rated.items.map((item) => item.rating)).toEqual(['up']);
+      } finally {
+        await store.deleteConversation(conversationId);
+        await store.sweep({ recordsBefore: Date.now(), daysBefore: '2100-01-01', limit: 100 });
+      }
+      const [, left] = await redis.scan('0', { match: `${own}*`, count: 1000 });
+      expect(left).toEqual([]);
+    });
+
     it('expires a conversation’s keys after the retention core passes, also after a sweep', async () => {
       const store = upstashAdminStore({ prefix });
       const conversationId = `ttl-conversation-${crypto.randomUUID()}`;
