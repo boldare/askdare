@@ -30,6 +30,17 @@ describe('explain', () => {
     expect(explain(unavailable(weak))).toBe('CHAT_SECRET must be at least 32 characters.');
   });
 
+  it('names a model setting the model rejected, with its log code (ADR-0036)', () => {
+    const rejected = Object.assign(new Error("The bot's model rejected model.verbosity."), {
+      status: 400,
+      code: 'model_setting_rejected',
+      setting: 'model.verbosity',
+    });
+    expect(explain(unavailable(rejected))).toBe(
+      "The bot's model rejected model.verbosity (model_setting_rejected). Models take different values: run npx @boldare/askdare doctor to see which, then change it in defineBot or remove it.",
+    );
+  });
+
   it('leaves other errors to their generic message', () => {
     expect(explain(new AskdareError('upstream_error', { cause: new Error('boom') }))).toBe(
       undefined,

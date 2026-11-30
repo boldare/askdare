@@ -51,6 +51,7 @@ export type {
   GuardVerdict,
   ModerationConfig,
 } from './bot/guardrails';
+export type { BotModel, ReasoningEffort, Verbosity } from './bot/model-settings';
 export { memoryConversations } from './conversations/memory';
 export type {
   CompactionModel,

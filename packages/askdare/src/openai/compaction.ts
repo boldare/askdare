@@ -8,6 +8,7 @@ import type { CompactionRequest, CompactionResult } from '../gateway';
 import { ZERO_USAGE } from '../usage';
 import { fromOpenAIError } from './errors';
 import { guardedInstructions } from './guardrails';
+import { modelSettingsParams } from './model-settings';
 import { compactionModel, promptCacheKey, replayInput } from './replay';
 import { tokenUsage } from './stream-mapper';
 import { responseTools } from './tools';
@@ -51,6 +52,8 @@ export async function compactConversation(
         // Nothing of the conversation stays at OpenAI, as in the turn (ADR-0024).
         store: false,
         max_output_tokens: COMPACTION_MAX_OUTPUT_TOKENS,
+        // The turn's settings: another effort or verbosity would miss its cache (ADR-0036).
+        ...modelSettingsParams(bot.modelSettings),
         safety_identifier: request.safetyIdentifier,
         prompt_cache_key: promptCacheKey(bot),
         // The turn's tools, so the prompt starts as the turn's did and the cache holds (S9).

@@ -1,5 +1,6 @@
 import type { AttachmentKind } from './attachments/files';
 import type { Bot, BotContext } from './bot/define-bot';
+import type { ModelSettings } from './bot/model-settings';
 import type { ConversationStore } from './conversations/port';
 import type { KnowledgeIndex } from './knowledge/port';
 import type { DoctorCheck } from './protocol/doctor';
@@ -221,6 +222,10 @@ export type AnswerVerdict =
 /** What `askdare doctor` checks for one bot: the features it uses, with the server's key. */
 export interface DiagnoseRequest {
   readonly model: string;
+  /** Sent with the dry request, so a value the model rejects fails here (ADR-0036). */
+  readonly modelSettings?: ModelSettings | undefined;
+  /** The bot's `limits.maxOutputTokens`, for the warning about a high effort. */
+  readonly maxOutputTokens?: number | undefined;
   readonly vectorStoreId?: string | undefined;
   /** The bot's own index (ADR-0025): its `diagnose()` checks join the report. */
   readonly knowledgeIndex?: KnowledgeIndex | undefined;

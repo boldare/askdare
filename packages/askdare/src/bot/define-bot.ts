@@ -25,6 +25,13 @@ import {
   guardrailShape,
   resolveGuardrails,
 } from './guardrails';
+import {
+  type BotModel,
+  botModelSchema,
+  type ModelSettings,
+  modelId,
+  modelSettings,
+} from './model-settings';
 
 /** Per-request context available when building instructions. */
 export interface BotContext {
@@ -322,8 +329,11 @@ export interface BotWidget {
 export interface BotDefinition extends GuardrailOptions {
   /** URL-safe identifier used in the script tag (`widget.js?bot=<id>`) and routes. */
   readonly id: string;
-  /** OpenAI model ID. Required on purpose: the library never assumes a model (ADR-0002). */
-  readonly model: string;
+  /**
+   * OpenAI model ID, or the ID with its reasoning effort and verbosity (ADR-0036). Required on
+   * purpose: the library never assumes a model (ADR-0002).
+   */
+  readonly model: string | BotModel;
   readonly instructions: string | ((context: BotContext) => string);
   readonly limits?: BotLimits;
   /** Server-side functions the model may call; see `defineTool`. Keep it under about 20. */
@@ -389,6 +399,8 @@ export interface BotHandle {
 export interface Bot extends BotHandle {
   readonly [BOT]: true;
   readonly model: string;
+  /** Sent with every model call of the bot; unset ones are not sent (ADR-0036). */
+  readonly modelSettings: ModelSettings;
   readonly instructions: (context: BotContext) => string;
   readonly limits: ResolvedLimits;
   readonly tools: readonly Tool[];
@@ -527,7 +539,7 @@ export const primarySubtag = (tag: string): string => (tag.split('-')[0] ?? tag)
 
 const definitionShape = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, 'use 1-48 lowercase letters, digits or dashes'),
-  model: z.string().trim().min(1, 'is required'),
+  model: botModelSchema,
   instructions: z.union([z.string().trim().min(1, 'must not be empty'), z.function()]),
   limits: z
     .object({
@@ -815,7 +827,7 @@ export function createBot(definition: BotDefinition): Bot {
       .map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`)
       .join('; ');
     // The most common first-run failure: the model comes from an environment variable that isn't set.
-    const hint = parsed.error.issues.some((issue) => issue.path.join('.') === 'model')
+    const hint = parsed.error.issues.some((issue) => /^model(\.id)?$/.test(issue.path.join('.')))
       ? ' Set the model in the bot definition, usually as model: process.env.ASKDARE_MODEL with ASKDARE_MODEL in .env.local and in every environment that builds or runs the app (on Vercel: Production and Preview).'
       : '';
     throw new TypeError(`[askdare] Invalid bot "${String(definition.id)}": ${issues}.${hint}`);
@@ -859,7 +871,8 @@ export function createBot(definition: BotDefinition): Bot {
   return Object.freeze({
     [BOT]: true as const,
     id: definition.id,
-    model: definition.model.trim(),
+    model: modelId(definition.model),
+    modelSettings: modelSettings(definition.model),
     instructions: typeof instructions === 'string' ? () => instructions : instructions,
     limits: Object.freeze({ ...DEFAULT_LIMITS, ...definition.limits }),
     tools: Object.freeze([...(definition.tools ?? [])]),

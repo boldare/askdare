@@ -191,6 +191,11 @@ export function consoleBotView(bot: Bot): Record<string, unknown> {
   return {
     id: bot.id,
     model: bot.model,
+    // ADR-0036: what every model call of the bot sends; None means the model's own default.
+    modelSettings: {
+      reasoningEffort: bot.modelSettings.reasoningEffort ?? null,
+      verbosity: bot.modelSettings.verbosity ?? null,
+    },
     instructions,
     instructionsLocale: locale,
     tools,

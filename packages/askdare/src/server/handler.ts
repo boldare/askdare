@@ -1370,6 +1370,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         const checks = gateway
           ? await gateway.diagnose({
               model: bot.model,
+              modelSettings: bot.modelSettings,
+              maxOutputTokens: bot.limits.maxOutputTokens,
               vectorStoreId: bot.knowledge?.vectorStoreId,
               knowledgeIndex: bot.knowledge?.index,
               transcriptionModel: bot.voice?.model,

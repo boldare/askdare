@@ -30,6 +30,7 @@ import { addUsage, ZERO_USAGE } from '../usage';
 import { fromOpenAIError } from './errors';
 import { guardedInstructions } from './guardrails';
 import { toResponseInput } from './items';
+import { modelSettingsParams } from './model-settings';
 import {
   compactionModel,
   fromResponseOutput,
@@ -238,6 +239,8 @@ async function runStep(
           }),
       stream: true,
       max_output_tokens: bot.limits.maxOutputTokens,
+      // The same on every step, the forced last one included, so the cache holds (ADR-0036).
+      ...modelSettingsParams(bot.modelSettings),
       safety_identifier: request.safetyIdentifier,
       prompt_cache_key: promptCacheKey(bot),
       ...(tools.length > 0 ? { tools, tool_choice: choice, parallel_tool_calls: true } : {}),

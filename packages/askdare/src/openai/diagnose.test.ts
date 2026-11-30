@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -275,5 +276,126 @@ describe('diagnose', () => {
       title: 'Vector store vs_kb has no searchable documents.',
     });
     expect(calls.some((call) => call.includes('/files') || call.includes('/audio'))).toBe(false);
+  });
+
+  describe('model settings (ADR-0036)', () => {
+    const recorded = (name: string) =>
+      (
+        JSON.parse(
+          readFileSync(
+            new URL('./testing/fixtures/model-setting-rejected.json', import.meta.url),
+            'utf8',
+          ),
+        ) as Record<string, { status: number; body: Record<string, unknown> }>
+      )[name];
+
+    it('sends the settings in the dry request and names them when they pass', async () => {
+      let body: Record<string, unknown> | undefined;
+      server.use(
+        http.post(url('/responses'), async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          // A reasoning model may spend 16 tokens thinking: incomplete still proves the settings.
+          return HttpResponse.json({
+            id: 'resp_1',
+            object: 'response',
+            status: 'incomplete',
+            incomplete_details: { reason: 'max_output_tokens' },
+            output: [],
+          });
+        }),
+        ...healthy,
+      );
+      const checks = await gateway.diagnose({
+        model: 'gpt-test',
+        modelSettings: { reasoningEffort: 'low', verbosity: 'low' },
+        maxOutputTokens: 1024,
+        attachments: false,
+      });
+      expect(body).toMatchObject({
+        max_output_tokens: 16,
+        store: false,
+        reasoning: { effort: 'low' },
+        text: { verbosity: 'low' },
+      });
+      expect(checks).toContainEqual({
+        status: 'ok',
+        title:
+          'The key can create responses with gpt-test (reasoning.effort: low, verbosity: low).',
+      });
+      expect(checks.some((check) => check.status !== 'ok')).toBe(false);
+    });
+
+    it.each([
+      ['effortValue', { reasoningEffort: 'none' }, 'model.reasoning.effort: none'],
+      ['verbosityValue', { verbosity: 'low' }, 'model.verbosity: low'],
+    ] as const)(
+      'fails with the model and the setting it rejected (%s)',
+      async (name, settings, named) => {
+        const fixture = recorded(name);
+        if (!fixture) throw new Error(`No recorded body ${name}.`);
+        server.use(
+          http.post(url('/responses'), () =>
+            HttpResponse.json(fixture.body, { status: fixture.status }),
+          ),
+          ...healthy,
+        );
+        const checks = await gateway.diagnose({
+          model: 'gpt-test',
+          modelSettings: settings,
+          attachments: false,
+        });
+        const failed = checks.find((check) => check.status === 'fail');
+        expect(failed?.title).toBe(`Model gpt-test rejected ${named}.`);
+        expect(failed?.fix).toContain('https://developers.openai.com/api/docs/models');
+        expect(JSON.stringify(checks)).not.toContain('Supported values');
+      },
+    );
+
+    it('sends neither setting for a bot that sets none', async () => {
+      let body: Record<string, unknown> | undefined;
+      server.use(
+        http.post(url('/responses'), async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json({
+            id: 'resp_1',
+            object: 'response',
+            status: 'completed',
+            output: [],
+          });
+        }),
+        ...healthy,
+      );
+      await gateway.diagnose({ model: 'gpt-test', attachments: false });
+      expect(body).not.toHaveProperty('reasoning');
+      expect(body).not.toHaveProperty('text');
+    });
+
+    it.each([
+      ['high', 4095, true],
+      ['max', 1024, true],
+      ['high', 4096, false],
+      ['medium', 1024, false],
+    ] as const)(
+      'warns about effort %s with maxOutputTokens %i: %s',
+      async (effort, tokens, warns) => {
+        server.use(...healthy);
+        const checks = await gateway.diagnose({
+          model: 'gpt-test',
+          modelSettings: { reasoningEffort: effort },
+          maxOutputTokens: tokens,
+          attachments: false,
+        });
+        const warning = checks.find((check) => check.status === 'warn');
+        if (!warns) {
+          expect(warning).toBeUndefined();
+          return;
+        }
+        expect(warning).toEqual({
+          status: 'warn',
+          title: `Reasoning effort ${effort} with limits.maxOutputTokens ${tokens}: the model may spend them all on reasoning and answer nothing.`,
+          fix: 'Raise limits.maxOutputTokens to at least 4096, or lower model.reasoning.effort.',
+        });
+      },
+    );
   });
 });

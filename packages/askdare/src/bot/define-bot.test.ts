@@ -323,4 +323,49 @@ describe('createBot', () => {
       expect(() => define({ texts: { en: { 'launcher.label': '' } } })).toThrow(/widget\.texts/);
     });
   });
+
+  describe('model settings (ADR-0036)', () => {
+    const base = { id: 'a', instructions: 'x' };
+
+    it('takes a string with no settings, as before', () => {
+      const bot = createBot({ ...base, model: ' gpt-test ' });
+      expect(bot.model).toBe('gpt-test');
+      expect(bot.modelSettings).toEqual({});
+    });
+
+    it('takes the ID with a reasoning effort and a verbosity, and keeps model a string', () => {
+      const bot = createBot({
+        ...base,
+        model: { id: ' gpt-test ', reasoning: { effort: 'low' }, verbosity: 'high' },
+      });
+      expect(bot.model).toBe('gpt-test');
+      expect(bot.modelSettings).toEqual({ reasoningEffort: 'low', verbosity: 'high' });
+      expect(createBot({ ...base, model: { id: 'm' } }).modelSettings).toEqual({});
+    });
+
+    it('rejects a typo at startup with the path of the field', () => {
+      const definition = (model: unknown) => ({ ...base, model }) as BotDefinition;
+      expect(() => createBot(definition({ id: 'm', reasoning: { effort: 'hihg' } }))).toThrow(
+        /model\.reasoning\.effort Invalid option/,
+      );
+      expect(() => createBot(definition({ id: 'm', verbosity: 'short' }))).toThrow(
+        /model\.verbosity Invalid option/,
+      );
+      expect(() => createBot(definition({ id: 'm', reasoningEffort: 'low' }))).toThrow(
+        /model Unrecognized key: "reasoningEffort"/,
+      );
+      expect(() =>
+        createBot(definition({ id: 'm', reasoning: { effort: 'low', mode: 'pro' } })),
+      ).toThrow(/model\.reasoning Unrecognized key: "mode"/);
+    });
+
+    it('names the environment variable when the ID is missing, in either form', () => {
+      const definition = (model: unknown) => ({ ...base, model }) as BotDefinition;
+      expect(() => createBot(definition(undefined))).toThrow(/ASKDARE_MODEL/);
+      expect(() => createBot(definition(''))).toThrow(/model is required.*ASKDARE_MODEL/);
+      expect(() => createBot(definition({ id: '', verbosity: 'low' }))).toThrow(
+        /model\.id is required.*ASKDARE_MODEL/,
+      );
+    });
+  });
 });
