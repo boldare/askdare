@@ -328,7 +328,6 @@ New cases often start from an answer a visitor rated 👎. A `reviewer` opens th
 - **Logs:** the server logs no case content, only status, error codes and usage, as for chat turns.
 - **Answers** are returned only when the CLI asks for them, for a person debugging locally: a bot whose tools read real data, such as an order lookup, can put that data in an answer.
 - **The grader reads untrusted text:** the answer and the passages it cited go in wrapped and JSON-encoded, and graded checks never fail a run, so an injection that fools the grader changes a reported verdict at most. The grader's reasons are model output: show them as plain text.
-
 - **Drafts from 👎 answers** carry a visitor's words toward your repository, so they pass through a person: scrubbed, marked as drafts, and copied by hand.
 
 See rows T43, T44 and T45 of the [threat model](../THREAT_MODEL.md).

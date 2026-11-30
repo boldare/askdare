@@ -45,6 +45,13 @@ interface Result {
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
   readonly model: string;
   readonly durationMs: number;
+  /** The grader call, when one ran (0.8-q2): its model and tokens, apart from the turns'. */
+  readonly grading?:
+    | {
+        readonly model: string;
+        readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
+      }
+    | undefined;
   readonly answer?: string | undefined;
 }
 type Run =
@@ -137,6 +144,10 @@ function Outcome(props: { readonly result: Result }) {
         <p class="ac-muted">
           {formatNumber(result.usage.inputTokens + result.usage.outputTokens)} tokens ·{' '}
           {formatNumber(Math.round(result.durationMs / 100) / 10)} s
+          {result.grading &&
+            ` · graded by ${result.grading.model}, ${formatNumber(
+              result.grading.usage.inputTokens + result.grading.usage.outputTokens,
+            )} tokens`}
         </p>
       </div>
       <div>

@@ -33,6 +33,7 @@ const result = (passed: boolean) =>
     usage: { inputTokens: 1200, outputTokens: 34 },
     model: 'test-model',
     durationMs: 2300,
+    grading: { model: 'grader-model', usage: { inputTokens: 300, outputTokens: 20 } },
     answer: 'It costs **€7**.',
   });
 
@@ -120,6 +121,7 @@ describe('the Tests view', () => {
     expect(text).toContain('pricing.md');
     expect(text).toContain('lookup');
     expect(text).toContain('1,234 tokens');
+    expect(text).toContain('graded by grader-model, 320 tokens');
     expect(button(/^Run again/, card(0))).toBeDefined();
   });
 
