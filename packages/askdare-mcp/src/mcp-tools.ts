@@ -496,10 +496,13 @@ export function mcpTools(options: McpToolsOptions): Tool[] {
       });
     }
     const refused = [...result.tools].filter(([, tool]) => tool.refused && !tool.changed);
-    for (const [name, tool] of refused) {
+    if (refused.length > 0) {
       checks.push({
         status: 'warn',
-        title: `${label}: "${name}" is left out because ${tool.refused}.`,
+        title: `${label} leaves out ${refused.map(([name, tool]) => `"${name}" (${tool.refused})`).join('; ')}.`,
+        fix: refused.some(([, tool]) => tool.refused?.includes('readOnlyHint'))
+          ? 'A tool that may write needs approval: { summary } or approval: false in allow.'
+          : 'Check the tool’s definition on the server: askdare can’t use it as listed.',
       });
     }
     const prints = [...result.tools].map(([name, tool]) => `${name} ${tool.fingerprint}`);
