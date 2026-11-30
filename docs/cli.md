@@ -189,6 +189,7 @@ Runs the test cases in `evals/*.eval.json` against your running app, one run per
 | `--bot <id>` | every bot | Only that bot's cases. Repeatable. |
 | `--case <id>` | every case | Only that case; `pricing/*` for every ID that starts with `pricing/`. Repeatable. |
 | `--tag <tag>` | every case | Only cases with that tag. Repeatable. |
+| `--version <name>` | the bot's own version | Run the cases against that [prompt version](prompt-versions.md), or `all` for every version of each bot. Repeatable; versions are reported side by side, each against its own baseline. An unknown version stops the run before any case. See [Testing answers](eval.md#prompt-versions). |
 | `--concurrency <n>` | `4` | Runs at once, 1 to 8. The app runs at most 8 eval requests per instance. |
 | `--retries <n>` | `2` | Re-runs of a case that failed, until one passes, 0 to 5. |
 | `--max-tokens <n>` | `1000000` | The run's budget in tokens. A run estimated above it is refused, and no new run starts once it is spent. |
@@ -309,7 +310,7 @@ npx @boldare/askdare --version
 npx @boldare/askdare --help
 ```
 
-- `-v` or `--version` prints the installed version of `@boldare/askdare`.
+- `-v` or `--version` prints the installed version of `@boldare/askdare`. After `eval`, `--version` names a prompt version instead.
 - `-h`, `--help` or no command prints the usage of every command. `init --help` and `doctor --help` print the same text; `eval --help` and `kb sync --help` print the usage of their command.
 
 ## Exit codes
@@ -331,4 +332,4 @@ npx @boldare/askdare --help
 | --- | --- |
 | `0` | No case regressed and no `notSay` check failed. |
 | `1` | A case regressed: it passed every baseline run and failed every run now. Or a `notSay` check failed in any run: a forbidden string is never noise. Without a baseline, any case that failed every run; with `--fail-on fail`, that too even with a baseline. Graded checks count toward none of these in 0.8. |
-| `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, a wrong option, no `CHAT_SECRET`, the app unreachable, without the eval endpoint or rejecting the token, a case the app refused, the budget refused or spent, the bot's daily budget used up, or OpenAI failing (out of credit or quota). The results so far are still reported. |
+| `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, a wrong option, no `CHAT_SECRET`, the app unreachable, without the eval endpoint or rejecting the token, a bot or `--version` the app doesn't have, a case the app refused, the budget refused or spent, the bot's daily budget used up, or OpenAI failing (out of credit or quota). The results so far are still reported. |

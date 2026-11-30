@@ -183,6 +183,45 @@ Summary
 
 A case file with a `"draft": true` case (one drafted in the console from a 👎 answer) stops the run with exit code `2`, naming the case: review it, write its `expect`, and remove the marker.
 
+## Prompt versions
+
+A bot with [prompt versions](prompt-versions.md) runs its own version in eval, never the experiment's split. Run the same cases against another version before giving it visitors:
+
+```bash
+npx @boldare/askdare eval --version shorter
+npx @boldare/askdare eval --version v1 --version shorter
+npx @boldare/askdare eval --version all
+```
+
+`--version` is repeatable, or `all` for every version of each bot. Before any case runs, the CLI asks the app for its bots' versions, so a version the bot doesn't have, or a bot the app doesn't have, stops the run with exit code `2` and the bot's versions listed. With several bots in the folder, pick the cases of the bot that has the version with `--bot`. The app checks the name again on every run: the version is chosen by the holder of `CHAT_SECRET`, never by a visitor.
+
+```text
+askdare eval: 32 cases, versions v1, shorter, against http://localhost:3000/api/chat; estimated 196,000 of 1,000,000 tokens.
+
+  ✔ support@v1 pricing/team  1/1
+  ✘ support@shorter pricing/team  0/3  regression
+      facts: Missing: €8
+  …
+
+Summary
+  Versions:
+    support@v1: Pass rate 96.9% of 32 cases (first runs): 31 passed, 1 failed, 0 flaky.
+                Baseline 96.9% ± 4.1 points over the same 32 cases; now 96.9%: within the noise band.
+    support@shorter: Pass rate 87.5% of 32 cases (first runs): 28 passed, 3 failed, 1 flaky.
+                     Baseline 96.9% ± 4.1 points over the same 32 cases; now 87.5%: outside the noise band.
+  Regressions (1): pricing/team (shorter)
+  Side by side:
+    support pricing/team: v1 ✔ 1/1 · shorter ✘ 0/3  regression
+    …
+```
+
+- **Each version is a case of its own.** The baseline, the results and the reports are keyed by bot, version and case: a baseline recorded for `v1` is never compared with a run of `shorter`, whose cases are **new** until you record one for it with `--update-baseline --version shorter` (or `all`). Recording one version keeps the other versions' entries; entries of a version the bot no longer has go.
+- **Side by side:** with `--version`, every case line names its version (`support@shorter`), the summary gives each version's pass rate against its own baseline, and a case that ran in several versions gets one line with each version's result. The JUnit report has a test suite per bot and version (`support@shorter`), and the JSON report has `version` on every result and a `summary.versions` list.
+- **The budget** counts every version: two versions are twice the tokens. The estimate takes each version's own tokens per run from the baseline.
+- **`onUsage`** reports eval turns with `source: 'eval'` and the version that ran, the grader's call included. Eval turns write no admin records, so the dashboard's Versions table doesn't move.
+
+Eval compares versions side by side and leaves the verdict to you: there is no statistical comparison of two versions in 0.8.
+
 ## The baseline
 
 Models answer differently each time, so one failed run doesn't prove a regression. The CLI compares with a **baseline**: how often each case passed in earlier runs, which you commit next to the cases as `evals/baseline.json`.
@@ -193,7 +232,7 @@ npx @boldare/askdare eval --update-baseline
 
 runs every case 3 times (`--runs`) and writes the baseline, but only when every run finished: an incomplete run never overwrites it. It exits by the same rules as any run, so the first baseline of a set with a case that fails every run exits `1`, though it is written. Commit it with the change that made it. Record it again when you accept a change in the answers, such as new documents or a new model. Entries of cases left out by `--bot`, `--case` or `--tag` stay as they were; entries of cases you deleted go.
 
-What it holds, per bot and case: how many runs ran and passed, the checks that failed, the case's hash, the model that answered, the grader prompt's version and the tokens per run. Never an answer. It is a JSON file with `"version": 1`.
+What it holds, per bot, [prompt version](#prompt-versions) and case: how many runs ran and passed, the checks that failed, the case's hash, the model that answered, the grader prompt's version and the tokens per run. Never an answer. It is a JSON file with `"version": 1`.
 
 Against a baseline, a case is:
 
@@ -221,8 +260,8 @@ Why "every run" and not "most runs": spike s11 measured how often each rule flag
 npx @boldare/askdare eval --reporter pretty --reporter junit=reports/eval.xml --reporter json=reports/eval.json
 ```
 
-- **`junit=<file>`:** a test suite per bot and a test case per case, its failing checks as the failure message. Most CI systems show it as a test report.
-- **`json=<file>`:** the whole run, `"version": 1`: the summary (pass rates, the noise band, tags, tokens per model, the budget), and per case its status, its change against the baseline and each run's checks, warnings, citations (titles and knowledge paths), tools, usage, model and duration. Answers only with `--answers`.
+- **`junit=<file>`:** a test suite per bot (per bot and version with `--version`) and a test case per case, its failing checks as the failure message. Most CI systems show it as a test report.
+- **`json=<file>`:** the whole run, `"version": 1`: the summary (pass rates, the noise band, tags, tokens per model, the budget, and each bot's version apart under `versions`), and per case its prompt version, its status, its change against the baseline and each run's checks, warnings, citations (titles and knowledge paths), tools, usage, model and duration. Answers only with `--answers`.
 - **`pretty`** is the terminal output above. Given only `junit` or `json`, nothing is printed but errors; add `pretty` to see both.
 
 The exit code:
@@ -231,7 +270,7 @@ The exit code:
 | --- | --- |
 | `0` | No regression and no forbidden string. |
 | `1` | A regression; a `notSay` check that failed; without a baseline (or with `--fail-on fail`), a case that fails every run. |
-| `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, no `CHAT_SECRET`, the app unreachable, without `eval` or with another `CHAT_SECRET`, a case the app refused (an unknown bot, too many turns, a graded case without a grader), the budget refused or spent, the bot's daily budget used up, or OpenAI failing. The results so far are reported, and the baseline isn't written. |
+| `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, no `CHAT_SECRET`, the app unreachable, without `eval` or with another `CHAT_SECRET`, an unknown bot or `--version`, a case the app refused (too many turns, a graded case without a grader), the budget refused or spent, the bot's daily budget used up, or OpenAI failing. The results so far are reported, and the baseline isn't written. |
 
 ## The budget
 
@@ -297,10 +336,10 @@ jobs:
 
 ## What an eval turn does
 
-An eval turn runs the bot as configured: its instructions, tools, knowledge, model and output checks, with the case's language as `locale`, as an anonymous visitor. It differs from a visitor's turn in a few ways:
+An eval turn runs the bot as configured: its instructions (the bot's own version, or the one `--version` names, never the experiment's split), tools, knowledge, model and output checks, with the case's language as `locale`, as an anonymous visitor. It differs from a visitor's turn in a few ways:
 
 - **Skipped:** the human check and bot protection, the origin check, the per-IP and per-visitor rate limits and budgets, `onTranscript`, `onFeedback` and the admin store. Eval turns aren't visitors' and don't move the dashboard.
-- **Counted:** each bot's `dailyTokens` and the global budget count eval tokens, since they are real spend, and the kill switch (`ASKDARE_DISABLED`) stops them. `onUsage` receives every eval turn with `source: 'eval'`, so cost tracking can tell them apart from `'chat'` and the console's `'console'` turns.
+- **Counted:** each bot's `dailyTokens` and the global budget count eval tokens, since they are real spend, and the kill switch (`ASKDARE_DISABLED`) stops them. `onUsage` receives every eval turn with `source: 'eval'` and the prompt version that ran, so cost tracking can tell them apart from `'chat'` and the console's `'console'` turns.
 - **Handoffs and forms** are recorded for the checks and never delivered: `onHandoff`, `onLead`, `webhookHandoff` and `emailHandoff` are not called, and the model hears what a saved handoff tells it.
 - **Your own tools run for real**, with `context.source` set to `'eval'`. A tool with side effects, such as creating a ticket, can stub them:
 
