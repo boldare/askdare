@@ -320,7 +320,7 @@ Every record but the daily totals carries the bot, the conversation's ID in your
 
 - **Where it lives:** your Postgres or Upstash database. Name its host in your privacy notice, as for [your own conversation store](privacy.md#with-your-own-conversation-store).
 - **What is personal data:** ratings' comments and transcripts are what visitors wrote; pseudonyms and conversation IDs link records to a visitor. Daily totals hold none.
-- **Erasure:** a visitor who starts a new conversation deletes it, and its records go with it, in the same request. A sweep does the same for idle conversations. An `owner` deletes one on request from the console ([Deletion requests](#deletion-requests)).
+- **Erasure:** a visitor who starts a new conversation deletes it, and its records go with it, in the same request. A sweep does the same for idle conversations. An `owner` deletes one on request from the console ([Deletion requests](#deletion-requests)). Without the console, find the person's conversations by pseudonym (`visitor`) and delete each with your conversation store's tools and `store.deleteConversation(conversationId)`.
 - **Retention:** `retentionDays`, applied by your scheduled `sweep()`.
 - **Who sees it:** transcripts and comments, whoever signs in to the console as a `reviewer` or above, for their bots ([Roles](#roles)); a `viewer` sees daily totals only. Treat `ADMIN_SECRET` and the `allow` list like access to your database.
 

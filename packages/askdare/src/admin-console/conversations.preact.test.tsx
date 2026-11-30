@@ -122,6 +122,20 @@ describe("the review's delete", () => {
     );
   });
 
+  it('opens again after the browser closed it on its own', async () => {
+    await show(true);
+    await click(root.querySelectorAll<HTMLButtonElement>('tbody button')[0]);
+    await click(button(/^Delete$/));
+    const dialog = root.querySelector('dialog');
+    expect(dialog?.open).toBe(true);
+    // As a second Escape without a click between does in Chrome: closed, with no cancel to stop.
+    await act(() => dialog?.close());
+    await settle();
+    expect(dialog?.open).toBe(false);
+    await click(button(/^Delete$/));
+    expect(dialog?.open).toBe(true);
+  });
+
   it('keeps the review and says why when the server refuses', async () => {
     answerDelete = () =>
       Response.json({ error: { code: 'not_found', message: 'Not found.' } }, { status: 404 });

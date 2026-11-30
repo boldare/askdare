@@ -123,6 +123,11 @@ function DeleteDialog(props: {
         event.preventDefault();
         if (!busy) props.onCancel();
       }}
+      // The browser may still close it on its own (a second Escape without a click between):
+      // the review's state follows, so Delete opens it again.
+      onClose={() => {
+        if (props.open) props.onCancel();
+      }}
     >
       <h2 id="ac-delete-title">Delete this conversation?</h2>
       <div id="ac-delete-what">
@@ -374,7 +379,7 @@ export function Conversations(props: {
           )}
         </div>
         {!items && !error && <Spinner label="Loading conversations…" />}
-        {items?.length === 0 && (
+        {items?.length === 0 && !cursor && (
           <Empty title="No conversations here yet" icon="inbox">
             <p class="ac-muted">
               Conversations of the last {props.retentionDays} days show here once visitors chat.

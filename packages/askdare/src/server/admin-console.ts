@@ -709,16 +709,16 @@ export function createAdminConsole(
     const id = await openReference(session, body.conversation);
     // Not the request's signal: an owner who leaves right after confirming still gets it deleted.
     const signal = AbortSignal.timeout(60_000);
-    const [records, info] = await Promise.all([
-      store.transcript(id, signal),
-      config.conversations.info(id, signal),
-    ]);
-    const bots = [...records.map((record) => record.bot), ...(info ? [info.botId] : [])];
-    if (
-      session.bots !== undefined &&
-      (bots.length === 0 || !bots.every((bot) => inScope(session, bot)))
-    ) {
-      throw new AskdareError('not_found');
+    // Every bot is in an unscoped owner's scope: nothing to look up.
+    if (session.bots !== undefined) {
+      const [records, info] = await Promise.all([
+        store.transcript(id, signal),
+        config.conversations.info(id, signal),
+      ]);
+      const bots = [...records.map((record) => record.bot), ...(info ? [info.botId] : [])];
+      if (bots.length === 0 || !bots.every((bot) => inScope(session, bot))) {
+        throw new AskdareError('not_found');
+      }
     }
     await dependencies.deleteConversation(id, signal);
     return new Response(null, { status: 204, headers: CONSOLE_HEADERS });
