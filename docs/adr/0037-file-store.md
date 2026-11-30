@@ -1,9 +1,9 @@
 # ADR-0037: Attachments in your own storage: the `FileStore` port and `@boldare/askdare-s3`
 
-- **Status:** Proposed. Open questions at the end, each with a recommendation; the maintainer accepts or amends them.
+- **Status:** Accepted on 2026-11-30: the maintainer settled every question as recommended ("Settled with the maintainer", below). The tasks that build it amend it where building shows otherwise.
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0024](0024-conversation-store.md). Decision 6 there (files deleted with their conversation, and by `sweep`) reaches a file store too. [ADR-0032](0032-admin-store.md), decision 4, keeps its order; only its last step changes.
-- **Evidence:** OpenAI's docs, read through the `openaiDeveloperDocs` MCP server on 2026-11-29 (below). No spike: the numbers are from the docs and askdare's own defaults, and the implementing task measures what they leave open (open question 9).
+- **Evidence:** OpenAI's docs, read through the `openaiDeveloperDocs` MCP server on 2026-11-29 (below). No spike: the numbers are from the docs and askdare's own defaults, and the implementing task measures what they leave open (settled question 9).
 
 ## Context
 
@@ -38,7 +38,7 @@ With askdare's defaults (`attachments.maxBytes` 4 MB, `maxPerMessage` 3, `maxPdf
 
 Tokens are the same however the file arrives: the model reads the same pages and pixels. The money that differs, egress, is about 0.01 USD per conversation against tens of thousands of input tokens. What differs in a way that matters is determinism, where the bytes travel, and whether the bucket must be public-facing. That decides it for inline (decision 2).
 
-One side note on tokens, not for this ADR: askdare sends images with `detail: 'auto'` and estimates 1,500 tokens each, but on the newest model families `auto` now means `original`, up to 30,000 patches per image. The estimate is checked separately (see the open questions' last item).
+One side note on tokens, not for this ADR: askdare sends images with `detail: 'auto'` and estimates 1,500 tokens each, but on the newest model families `auto` now means `original`, up to 30,000 patches per image. The estimate is checked separately, in [`0.8-h2`](../../tasks/0.8-h2-image-token-estimate.md).
 
 ## Decision
 
@@ -69,7 +69,7 @@ One side note on tokens, not for this ADR: askdare sends images with `detail: 'a
 
    Ownership stays where it is today: the attachment handle (a JWE for one bot and visitor, valid for 1 hour) carries the ID, so the client never sees or chooses one, and later turns reach a file only through the stored conversation that references it.
 2. **Inline, not URLs.** With a file store, every turn that sends a file sends its bytes: images as `input_image` with a Base64 data URL in `image_url` (`detail` as today), PDFs as `input_file` with `filename` and `file_data`. Core reads the files from the store and hands them to the gateway; only `src/openai/` builds the request (ADR-0002). The same stored part always maps to the same JSON, so the prompt cache and ADR-0024's determinism hold. Nothing leaves the app but the model request, and the bucket can stay private, even on a network OpenAI can't reach.
-3. **Only with an item store.** A file store needs a conversation store that replays (`memoryConversations()`, `postgresConversations()`). With `openaiConversations()` the inline bytes would be stored in the OpenAI conversation, which isn't ZDR-eligible either, so `createChatHandler` refuses that combination at startup with a message saying why (open question 3).
+3. **Only with an item store.** A file store needs a conversation store that replays (`memoryConversations()`, `postgresConversations()`). With `openaiConversations()` the inline bytes would be stored in the OpenAI conversation, which isn't ZDR-eligible either, so `createChatHandler` refuses that combination at startup with a message saying why (settled question 3).
 4. **A cap per conversation.** Every turn replays every file still in the window, and OpenAI takes at most 50 MB of files per request. A new option, `attachments.maxPerConversation` (default **8**: 8 × 4 MB × 4/3 = 42.7 MB, with room for the rest of the request), refuses one more upload with a clear message, as `maxPerMessage` does. It applies only with a file store; files before a compaction ([ADR-0029](0029-compaction-for-item-stores.md)) aren't replayed and don't count.
 5. **The stored part says where the file is.** A `file` part (`StoredPart`, ADR-0024) gains where its bytes live: OpenAI Files or the app's file store. A part without it is an OpenAI file, so conversations from before the switch keep working until their files expire there. The attachment handle's file ID check accepts both kinds, each only for its own place.
 6. **Lifecycle.**
@@ -77,7 +77,7 @@ One side note on tokens, not for this ADR: askdare sends images with `detail: 'a
    - **`sweep()` on the handlers** deletes the files of the conversations it swept the same way, and then calls `files.sweep(before, limit)` with `files.retentionDays` (default **30**, today's OpenAI expiry). That also removes files uploaded but never sent (their handle expired after an hour). `sweep()`'s result counts both.
    - **A file older than the retention** is gone even if its conversation lives on, as an OpenAI file is today after 30 days. Apps can add a bucket lifecycle rule with the same age as a backstop; the docs show one for S3 and R2.
    - **A conversation whose file is gone** keeps working. When `get` answers `undefined`, the turn sends a text part in its place, such as `[Attachment "invoice.pdf" is no longer available.]`, the same every time, so only the turn that first misses it loses the cache. The history still shows the file's name, as today; only the model gets the placeholder.
-7. **The add-on: `@boldare/askdare-s3`,** exporting `s3Files({ bucket, prefix?, endpoint?, region?, credentials, forcePathStyle? })`. One client for AWS S3, Cloudflare R2 and MinIO, speaking the S3 API over `fetch` with SigV4: `PutObject`, `GetObject`, `DeleteObjects` (in batches of up to 1,000), `ListObjectsV2` for `sweep`, and `diagnose()` writing, reading and deleting one test object. Object keys are `<prefix><id>`; the type and name go in the object's metadata. Server-side encryption is the bucket's setting, which the README tells apps to turn on. The client library is open question 4.
+7. **The add-on: `@boldare/askdare-s3`,** exporting `s3Files({ bucket, prefix?, endpoint?, region?, credentials, forcePathStyle? })`. One client for AWS S3, Cloudflare R2 and MinIO, speaking the S3 API over `fetch` with SigV4: `PutObject`, `GetObject`, `DeleteObjects` (in batches of up to 1,000), `ListObjectsV2` for `sweep`, and `diagnose()` writing, reading and deleting one test object. Object keys are `<prefix><id>`; the type and name go in the object's metadata. Server-side encryption is the bucket's setting, which the README tells apps to turn on. The client is a small SigV4 one, not the AWS SDK (settled question 4).
 8. **Tests.** `fileStoreContract` joins the suites in `@boldare/askdare/testing` (ADR-0024, decision 10), with the same `(name, create, { describe, it, expect })` shape; it deletes everything it writes, also after a failed test. Core gets `memoryFiles()` for tests and local development, with the per-instance warning in production that `memoryConversations()` has. The S3 add-on runs the suite in CI against MinIO in a service container **pinned by digest**, with path-style URLs; a live smoke script (`scripts/smoke-*.ts`) runs it against AWS S3 and R2 before a release, as the Upstash stores were checked live for 0.7.
 9. **Defaults.** Without `files`, nothing changes: OpenAI Files, uploaded and deleted as today. `askdare doctor` says which store each bot's attachments use, and why it matters: "OpenAI Files (not eligible for Zero Data Retention)" or "your file store". With a file store, `doctor` runs its `diagnose()` and uploads no test file to OpenAI, so a ZDR project's `doctor` run touches `/v1/files` no more.
 10. **Public surface** (added to [ADR-0006](0006-support-matrix-and-versioning.md) when this is built): the `FileStore` port and its file and check types, `memoryFiles`, the `files` option of `createChatHandler` (the store and `retentionDays`), `attachments.maxPerConversation`, `fileStoreContract` in `@boldare/askdare/testing`, and `@boldare/askdare-s3`'s `s3Files`. A minor changeset for core, a new package for the add-on. The protocol doesn't change: the widget uploads and sends handles as before.
@@ -91,7 +91,7 @@ One side note on tokens, not for this ADR: askdare sends images with `detail: 'a
 ## Consequences
 
 - An app on its own conversation store, with a file store, keeps nothing at OpenAI beyond abuse-monitoring logs, and with ZDR not even those, except flagged CSAM. The table in [own your data](../own-your-data.md#what-stays-at-openai) loses its last "Not eligible" row for such apps, once built.
-- Each turn of a conversation with files reads them from the bucket and sends them again: about 5.3 MB more request per 4 MB PDF, on every turn. Conversations with several large PDFs are slower to start answering than with `file_id`, by roughly 0.04 to 0.4 s per such file, to be measured (open question 9). Most attachments are photos under 1 MB.
+- Each turn of a conversation with files reads them from the bucket and sends them again: about 5.3 MB more request per 4 MB PDF, on every turn. Conversations with several large PDFs are slower to start answering than with `file_id`, by roughly 0.04 to 0.4 s per such file, to be measured (settled question 9). Most attachments are photos under 1 MB.
 - Requests get large. The SDK's timeout and the app's function memory must allow the 42.7 MB worst case at the default cap.
 - One more service to run: a bucket, its credentials, its encryption and lifecycle settings. The docs cover AWS S3 and R2.
 - Mixed conversations are possible during a switch: old files at OpenAI, new ones in the bucket, both deleted with the conversation.
@@ -106,15 +106,32 @@ One side note on tokens, not for this ADR: askdare sends images with `detail: 'a
 - **Text extracted from PDFs instead of the file:** loses page images, which the model reads for scans, tables and charts.
 - **A `@boldare/askdare-postgres` file store first:** most apps that need ZDR for files already have a bucket, and S3-compatible storage is one API for three hosts.
 
-## Open questions, with recommendations
+## Settled with the maintainer (2026-11-30)
 
-1. **Inline or URL?** Inline (decision 2). The URL's only gain is request size, and it costs determinism, privacy and a reachable bucket.
-2. **The cap per conversation: 8 files, a byte budget, or dropping old files from the replay?** A count of 8 (decision 4). A byte budget is more exact but harder to explain; dropping old files silently changes what the model sees. Whether OpenAI's 50 MB counts encoded or decoded bytes isn't documented; 8 fits either.
-3. **A file store with `openaiConversations()`: refuse or allow?** Refuse at startup (decision 3). Allowing it would store the bytes in a non-ZDR conversation while the app believes they are in its bucket. It can be allowed later without breaking anyone.
-4. **The S3 client: `@aws-sdk/client-s3` or a small SigV4 client?** A small one: [`aws4fetch`](https://github.com/mhart/aws4fetch) (one file, no dependencies, MIT), pinned, or the same in about 150 lines of our own over WebCrypto. The AWS SDK v3 is many packages and slower cold starts for four calls. The cost: no AWS credential chain built in, so `credentials` also takes an async function, and an app on IAM roles passes the SDK's provider itself. Choose the SDK instead if role-based credentials on AWS are expected to be common.
-5. **Never-sent uploads: deleted by age only, or marked as sent?** By age only, with `retentionDays` (decision 6). Marking a file when its first turn sends it (an S3 object tag, which a lifecycle rule can match) would let unsent files go after a day, at one more request per file. Later, if someone asks.
-6. **Configured on the handler or per bot?** On the handler, `createChatHandler({ files })`, server-only like `conversations`, and outside `bot/define-bot.ts`, a hot file in 0.8. Only `maxPerConversation` is per bot, next to the other attachment limits.
-7. **The missing-file placeholder for OpenAI files too?** Not in this work. An item store replaying an expired OpenAI `file_id` today likely fails the turn; it needs its own check, since OpenAI's answer, not our store, says the file is gone. A follow-up task.
-8. **MinIO in CI.** Pin the last community image by digest (decision 8). MinIO's community edition stopped publishing prebuilt images in 2025 (to be confirmed by the implementing task); a digest pin keeps working for a test emulator. If it can't be pulled, another S3-compatible server in a container takes its place, with path-style URLs.
-9. **Evidence before Accepted, or as built?** As built. The port task's live smoke run sends a 4 MB PDF inline over 10 turns on the model in `examples/starter`, and records the added time per turn, the cached share of input, and whether 50 MB counts encoded bytes. The ADR is amended with those numbers, as ADR-0024 and ADR-0032 were. A separate spike would measure the same thing without the code.
-10. **Image token estimate** (noticed while reading the vision docs, not part of this decision): `IMAGE_TOKENS` (1,500) assumes high detail, but `auto` means `original` on the newest families. A Hygiene task should check it against the token counting API and decide whether askdare sends `detail: 'high'`.
+The questions left open in the draft, all settled as recommended. The alternative each one weighed is kept here.
+
+1. **Inline or URL?**
+   - **Settled: inline** (decision 2). The URL's only gain is request size, and it costs determinism, privacy and a reachable bucket.
+   - **The alternative, signed URLs,** is under "Alternatives considered".
+2. **How is the replay kept under OpenAI's 50 MB of files per request?**
+   - **Settled: a count, `attachments.maxPerConversation`, default 8** (decision 4). Whether the 50 MB counts encoded or decoded bytes isn't documented; 8 fits either.
+   - **The alternatives:** a byte budget, more exact but harder to explain; or dropping old files from the replay, which silently changes what the model sees.
+3. **A file store with `openaiConversations()`?**
+   - **Settled: refused at startup** (decision 3). Allowing it would store the bytes in a conversation that isn't ZDR-eligible while the app believes they are in its bucket. It can be allowed later without breaking anyone.
+4. **The S3 client?**
+   - **Settled: a small SigV4 client,** [`aws4fetch`](https://github.com/mhart/aws4fetch) (one file, no dependencies, MIT) pinned, or the same in about 150 lines of our own over WebCrypto; the implementing task picks between the two. `credentials` also takes an async function, so an app on IAM roles passes the AWS SDK's provider itself.
+   - **The alternative, `@aws-sdk/client-s3`,** has the AWS credential chain built in, but is many packages and slower cold starts for four calls.
+5. **Uploads that are never sent?**
+   - **Settled: deleted by age only,** with `files.retentionDays` (decision 6).
+   - **The alternative:** mark a file when its first turn sends it (an S3 object tag, which a lifecycle rule can match), so unsent files go after a day, at one more request per file. Later, if someone asks.
+6. **Configured on the handler or per bot?**
+   - **Settled: on the handler,** `createChatHandler({ files })`, server-only like `conversations`, and outside `bot/define-bot.ts`, a hot file in 0.8. Only `maxPerConversation` is per bot, next to the other attachment limits.
+7. **The missing-file placeholder for OpenAI files too?**
+   - **Settled: not in this work.** An item store that replays an expired OpenAI `file_id` likely fails the turn today, and only OpenAI's answer says the file is gone, not our store. Its own task: [`0.8-h1`](../../tasks/0.8-h1-expired-openai-files.md).
+8. **MinIO in CI?**
+   - **Settled: the last community image, pinned by digest** (decision 8). MinIO's community edition stopped publishing prebuilt images in 2025 (to be confirmed by the implementing task); a digest pin keeps working for a test emulator. If it can't be pulled, another S3-compatible server in a container takes its place, with path-style URLs.
+9. **Evidence before accepting, or as built?**
+   - **Settled: as built.** The port task's live smoke run sends a 4 MB PDF inline over 10 turns on the model in `examples/starter`, and records the added time per turn, the cached share of input, and whether OpenAI's 50 MB counts encoded bytes. This ADR is amended with those numbers, as ADR-0024 and ADR-0032 were.
+   - **The alternative, a spike first,** would measure the same thing without the code.
+10. **The image token estimate** (noticed while reading the vision docs, not part of this decision):
+    - **Settled: a Hygiene task,** [`0.8-h2`](../../tasks/0.8-h2-image-token-estimate.md). `IMAGE_TOKENS` (1,500) assumes high detail, but `auto` means `original` on the newest model families.
