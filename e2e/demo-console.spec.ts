@@ -118,20 +118,24 @@ test('the demo handler serves its console only, to its own user only', async ({ 
   });
   expect(secret.status()).toBe(401);
 
-  // The demo's token is signed with a secret of its own: the site's console refuses it.
+  // The demo's token is signed with a secret of its own, not the site's IDENTITY_SECRET, so the
+  // site's console can't take it. Checked here rather than by signing in there: e2e/admin.spec.ts
+  // and e2e/admin-sign-in.spec.ts, running alongside, use up that console's 5 sign-ins a minute.
   const redirect = await request.get(`${APP}/demo-console`, { maxRedirects: 0 });
   expect(redirect.status()).toBe(303);
   expect(redirect.headers()['cache-control']).toContain('no-store');
   const location = redirect.headers()['location'] ?? '';
   expect(location).toMatch(/^\/api\/demo\/admin#identity=[\w-]+\.[\w-]+\.[\w-]+$/);
-  const demoToken = location.slice(location.indexOf('=') + 1);
-  const elsewhere = await request.post(`${APP}/api/chat/admin/api/session`, {
-    headers: JSON_HEADERS,
-    data: { identity: demoToken },
+  const [header = '', payload = '', signature] = location
+    .slice(location.indexOf('=') + 1)
+    .split('.');
+  expect(JSON.parse(Buffer.from(payload, 'base64url').toString())).toMatchObject({
+    sub: 'demo',
+    aud: 'askdare:admin',
   });
-  // Refused, or limited after the sign-ins of e2e/admin.spec.ts and e2e/admin-sign-in.spec.ts,
-  // which this one attempt shares the site console's limit with: never a session.
-  expect([401, 429]).toContain(elsewhere.status());
+  expect(signature).not.toBe(
+    createHmac('sha256', IDENTITY_SECRET).update(`${header}.${payload}`).digest('base64url'),
+  );
 
   // And a token the site's own IDENTITY_SECRET signs for `demo` doesn't open the demo.
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
