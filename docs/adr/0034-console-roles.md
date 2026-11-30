@@ -1,6 +1,6 @@
 # ADR-0034: Roles and a bot scope in the admin console
 
-- **Status:** Accepted on 2026-11-29: the maintainer settled every question as recommended ("Settled with the maintainer", below). 0.8-a1, a2 and e1 amend it where building shows otherwise; their amendments are under "As built in 0.8-a1", "As built in 0.8-e1" and "As built in 0.8-a2".
+- **Status:** Accepted on 2026-11-29: the maintainer settled every question as recommended ("Settled with the maintainer", below). 0.8-a1, a2, e1 and q4 amend it where building shows otherwise; their amendments are under "As built in 0.8-a1", "As built in 0.8-e1", "As built in 0.8-a2" and "As built in 0.8-q4".
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0032](0032-admin-store.md), decisions 7 to 9 (the console's routes, its admin token and sealed references, the dashboard's handlers), and [ADR-0016](0016-admin.md), which stays accepted: no accounts, no hosted dashboard, the app's own sign-in for identity.
 - **Built by:** 0.8-a1 (roles and scope), 0.8-a2 (an owner deletes a conversation), 0.8-e1 (the site's demo). They amend this ADR where building shows otherwise.
