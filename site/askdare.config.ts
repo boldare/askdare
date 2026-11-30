@@ -11,8 +11,14 @@ const allowedOrigins = (process.env.ASKDARE_ALLOWED_ORIGINS ?? '')
 
 /** Everything but the look: the same assistant behind every theme of the demo page. */
 const assistant = {
-  // The library never assumes a model; pick a current one for your project.
-  model: process.env.ASKDARE_MODEL ?? 'gpt-6-luna',
+  // The library never assumes a model; pick a current one for your project. Low effort and
+  // verbosity, as OpenAI recommends for chat assistants (ADR-0036, settled 7); run doctor when
+  // ASKDARE_MODEL changes, since models take different values.
+  model: {
+    id: process.env.ASKDARE_MODEL ?? 'gpt-6-luna',
+    reasoning: { effort: 'low' },
+    verbosity: 'low',
+  },
   instructions: ({ locale, identity }: BotContext) =>
     [
       'You are the website assistant of Brightloop, a fictional project management app.',
