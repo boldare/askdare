@@ -105,6 +105,8 @@ export const IT: Dictionary = {
   'error.attachmentExpired': 'Un allegato è scaduto o non è valido. Allegalo di nuovo.',
   'error.filesNotAccepted': 'Questo assistente non accetta file.',
   'error.tooManyFiles': 'Allega fino a {count} file per messaggio.',
+  'error.conversationFiles':
+    'Questa conversazione può avere fino a {max} file. Iniziane una nuova per allegarne altri.',
   'error.fileType.images': 'Sono supportate solo immagini (PNG, JPEG, WebP, GIF).',
   'error.fileType.pdf': 'Sono supportati solo file PDF.',
   'error.fileType.both': 'Sono supportati solo immagini (PNG, JPEG, WebP, GIF) e file PDF.',

@@ -33,6 +33,7 @@ export type {
   ChatHandlerAdminConsoleOptions,
   ChatHandlerAdminOptions,
   ChatHandlerAdminUser,
+  ChatHandlerFilesOptions,
   ChatHandlerLimitsOptions,
   ChatHandlerOptions,
   ChatHandlerResumeOptions,

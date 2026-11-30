@@ -323,7 +323,11 @@ export async function diagnoseBot(
         OPTIONS,
       );
       await client.files.delete(file.id, OPTIONS);
-      checks.push({ status: 'ok', title: "The key can upload visitors' files." });
+      checks.push({
+        status: 'ok',
+        title:
+          "Attachments go to OpenAI Files (not eligible for Zero Data Retention), and the key can upload visitors' files.",
+      });
     } catch (error) {
       checks.push(failed('upload files', failureOf(error), 'Allow "Files: Write" for the key.'));
     }

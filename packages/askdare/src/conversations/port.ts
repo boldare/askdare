@@ -43,12 +43,17 @@ export type StoredPart =
     }
   /** What the host page said about itself (ADR-0013); sent to the model, never shown. */
   | { readonly type: 'page_context'; readonly text: string }
-  /** A file from a verified attachment handle: the provider's file ID, never one from the client. */
+  /**
+   * A file from a verified attachment handle, never an ID from the client: an OpenAI file's ID, or
+   * with `location: 'file-store'` the ID the app's file store gave it (ADR-0037).
+   */
   | {
       readonly type: 'file';
       readonly fileId: string;
       readonly kind: 'image' | 'pdf';
       readonly name?: string | undefined;
+      /** Where the bytes live: absent for OpenAI Files, `file-store` for the app's `FileStore`. */
+      readonly location?: 'file-store' | undefined;
     }
   | { readonly type: 'refusal'; readonly text: string };
 

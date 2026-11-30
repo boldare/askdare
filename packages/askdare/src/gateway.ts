@@ -1,7 +1,7 @@
 import type { AttachmentKind } from './attachments/files';
 import type { Bot, BotContext } from './bot/define-bot';
 import type { ModelSettings } from './bot/model-settings';
-import type { ConversationStore } from './conversations/port';
+import type { ConversationStore, StoredItem } from './conversations/port';
 import type { KnowledgeIndex } from './knowledge/port';
 import type { DoctorCheck } from './protocol/doctor';
 import type { MessageEndReason, ProtocolEvent } from './protocol/events';
@@ -56,6 +56,37 @@ export interface ToolCallRecord {
 export interface TurnAttachment {
   readonly fileId: string;
   readonly kind: AttachmentKind;
+  /** Absent for an OpenAI file; `file-store` for one in the app's `FileStore` (ADR-0037). */
+  readonly location?: 'file-store' | undefined;
+}
+
+/** A file read back from the app's file store for a model request, its type checked again. */
+export interface InlineFile {
+  readonly bytes: Uint8Array;
+  readonly mime: string;
+  /** A safe file name with the type's extension, sent with a PDF. */
+  readonly filename: string;
+}
+
+/**
+ * The app's file store as a turn sees it (ADR-0037): core reads the files, the gateway sends their
+ * bytes inline. Only for conversations in an item store.
+ */
+export interface TurnFiles {
+  /**
+   * The files, by ID: `undefined` for one the store no longer has, which the model gets as a
+   * placeholder. Rejects when the store fails.
+   */
+  read(
+    ids: readonly string[],
+    signal: AbortSignal,
+  ): Promise<ReadonlyMap<string, InlineFile | undefined>>;
+  /**
+   * Refuses the turn's new files when the replay window (the stored items after the latest
+   * compaction, and the turn's opening message) would hold more than the bot's
+   * `attachments.maxPerConversation`. Called before the opening message is stored.
+   */
+  admit(window: readonly StoredItem[], attached: number): void;
 }
 
 export interface UploadRequest {
@@ -95,6 +126,11 @@ export interface TurnRequest {
   /** May be empty when the message only carries attachments. */
   readonly text: string;
   readonly attachments?: readonly TurnAttachment[];
+  /**
+   * The app's file store, when `createChatHandler` has one (ADR-0037). Absent: a file part kept
+   * there goes to the model as a placeholder.
+   */
+  readonly files?: TurnFiles | undefined;
   readonly context: BotContext;
   /**
    * The conversation's prompt version (ADR-0039), whose instructions the turn sends; the bot's own
@@ -255,6 +291,8 @@ export interface CompactionRequest {
   readonly bot: Bot;
   readonly conversationId: string;
   readonly conversations: ConversationStore;
+  /** The turn's file store, which the replayed window's files are read from (ADR-0037). */
+  readonly files?: TurnFiles | undefined;
   /** The turn's context, for the bot's instructions: the same prompt prefix, so the cache holds. */
   readonly context: BotContext;
   /** The turn's prompt version, for the same instructions. */
@@ -385,6 +423,7 @@ export interface DiagnoseRequest {
   /** The bot's own index (ADR-0025): its `diagnose()` checks join the report. */
   readonly knowledgeIndex?: KnowledgeIndex | undefined;
   readonly transcriptionModel?: string | undefined;
+  /** Whether the bot takes attachments that go to OpenAI Files: false with a file store. */
   readonly attachments: boolean;
   /** Whether the bot turns `webSearch` on, for the regional endpoints without it. */
   readonly webSearch?: boolean | undefined;

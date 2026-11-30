@@ -1,7 +1,9 @@
 import type OpenAI from 'openai';
 import { NotFoundError } from 'openai';
 import type { StoredItem } from '../conversations/port';
+import type { TurnFiles } from '../gateway';
 import { missingFileError } from './errors';
+import { type InlineInput, inlineInput } from './items';
 
 /** Longest expiry OpenAI allows; attachments outlive no conversation by more than this. */
 export const FILE_TTL_SECONDS: number = 30 * 24 * 60 * 60;
@@ -49,12 +51,47 @@ export async function deleteFiles(client: OpenAI, fileIds: readonly string[]): P
 
 /** The OpenAI files that replayed items send, oldest first, each once. */
 export function replayedFileIds(items: readonly StoredItem[]): string[] {
+  return replayedFiles(items, undefined);
+}
+
+/** The app's file store's files that replayed items send, oldest first, each once (ADR-0037). */
+export function storedFileIds(items: readonly StoredItem[]): string[] {
+  return replayedFiles(items, 'file-store');
+}
+
+function replayedFiles(items: readonly StoredItem[], location: 'file-store' | undefined): string[] {
   const ids = new Set<string>();
   for (const item of items) {
     if (item.type !== 'message') continue;
-    for (const part of item.parts) if (part.type === 'file') ids.add(part.fileId);
+    for (const part of item.parts) {
+      if (part.type === 'file' && part.location === location) ids.add(part.fileId);
+    }
   }
   return [...ids];
+}
+
+/**
+ * Reads the file store's files that `items` send, for one request or turn, and encodes each once.
+ * Without a file store, none: every such file goes in as its placeholder.
+ */
+export async function readInlineFiles(
+  files: TurnFiles | undefined,
+  items: readonly StoredItem[],
+  signal: AbortSignal,
+  known: Map<string, InlineInput | undefined> = new Map(),
+): Promise<Map<string, InlineInput | undefined>> {
+  const wanted = storedFileIds(items).filter((id) => !known.has(id));
+  if (wanted.length === 0) return known;
+  if (!files) {
+    for (const id of wanted) known.set(id, undefined);
+    return known;
+  }
+  const read = await files.read(wanted, signal);
+  for (const id of wanted) {
+    const file = read.get(id);
+    known.set(id, file ? inlineInput(file) : undefined);
+  }
+  return known;
 }
 
 /**

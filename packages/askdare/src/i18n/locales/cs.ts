@@ -110,6 +110,8 @@ export const CS: Dictionary = {
   'error.attachmentExpired': 'Platnost přílohy vypršela nebo je neplatná. Přiložte ji znovu.',
   'error.filesNotAccepted': 'Tento asistent nepřijímá soubory.',
   'error.tooManyFiles': 'K jedné zprávě přiložte nejvýše {count} souborů.',
+  'error.conversationFiles':
+    'Tato konverzace může mít nejvýše {max} souborů. Pro další přílohy začněte novou.',
   'error.fileType.images': 'Podporovány jsou jen obrázky (PNG, JPEG, WebP, GIF).',
   'error.fileType.pdf': 'Podporovány jsou jen soubory PDF.',
   'error.fileType.both': 'Podporovány jsou jen obrázky (PNG, JPEG, WebP, GIF) a soubory PDF.',

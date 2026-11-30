@@ -3,6 +3,7 @@ import type { ResponseInputContent, ResponseInputItem } from 'openai/resources/r
 import { missingAttachmentText } from '../attachments/missing';
 import { newItemId } from '../conversations/items';
 import type { StoredItem, StoredPart } from '../conversations/port';
+import type { InlineFile } from '../gateway';
 import { type CitationContext, textCitations } from './citations';
 import { PAGE_CONTEXT_MARKER, pageContextPart } from './page-context';
 
@@ -12,7 +13,28 @@ const PAGE_CONTEXT_PREFIX = (pageContextPart('') as { text: string }).text;
 /** File IDs that OpenAI no longer has, which a request sends as a placeholder instead. */
 export type MissingFiles = ReadonlySet<string>;
 
+/** A file from the app's file store, as a request sends it: its bytes as a Base64 data URL. */
+export interface InlineInput {
+  readonly url: string;
+  readonly filename: string;
+}
+
+/**
+ * The file store's files a request sends inline (ADR-0037, decision 2), by ID. A file part kept
+ * in the file store that isn't here, or is here as `undefined`, goes in as a placeholder.
+ */
+export type InlineFiles = ReadonlyMap<string, InlineInput | undefined>;
+
 const NONE: MissingFiles = new Set();
+const NO_INLINE: InlineFiles = new Map();
+
+/** A file's bytes as a data URL, once per turn: the same bytes always give the same string. */
+export function inlineInput(file: InlineFile): InlineInput {
+  return {
+    url: `data:${file.mime};base64,${Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength).toString('base64')}`,
+    filename: file.filename,
+  };
+}
 
 /**
  * The detail images are sent with. `high` caps an image at 2,500 patches on current models, so
@@ -22,19 +44,32 @@ const NONE: MissingFiles = new Set();
  */
 export const IMAGE_DETAIL = 'high';
 
-function inputContent(part: StoredPart, missing: MissingFiles): ResponseInputContent | undefined {
+function inputContent(
+  part: StoredPart,
+  missing: MissingFiles,
+  inline: InlineFiles,
+): ResponseInputContent | undefined {
   switch (part.type) {
     case 'text':
     case 'refusal':
       return { type: 'input_text', text: part.text };
     case 'page_context':
       return pageContextPart(part.text);
-    case 'file':
+    case 'file': {
+      if (part.location === 'file-store') {
+        // The bytes themselves, in the same JSON on every replay (ADR-0037, decision 2).
+        const file = inline.get(part.fileId);
+        if (!file) return { type: 'input_text', text: missingAttachmentText(part) };
+        return part.kind === 'image'
+          ? { type: 'input_image', image_url: file.url, detail: IMAGE_DETAIL }
+          : { type: 'input_file', filename: file.filename, file_data: file.url };
+      }
       if (missing.has(part.fileId))
         return { type: 'input_text', text: missingAttachmentText(part) };
       return part.kind === 'image'
         ? { type: 'input_image', file_id: part.fileId, detail: IMAGE_DETAIL }
         : { type: 'input_file', file_id: part.fileId };
+    }
     default:
       return undefined;
   }
@@ -43,12 +78,14 @@ function inputContent(part: StoredPart, missing: MissingFiles): ResponseInputCon
 /**
  * A stored item as Responses API input, for appending to an OpenAI conversation. Deterministic:
  * the same item always gives the same JSON. A message of one plain text part is sent as a string,
- * as askdare always has. Another provider's native items have no OpenAI form. A file in `missing`
- * goes in as a text placeholder (ADR-0037, decision 6).
+ * as askdare always has. Another provider's native items have no OpenAI form. A file in `missing`,
+ * or a file-store file that `inline` doesn't have, goes in as a text placeholder (ADR-0037,
+ * decision 6).
  */
 export function toResponseInput(
   item: StoredItem,
   missing: MissingFiles = NONE,
+  inline: InlineFiles = NO_INLINE,
 ): ResponseInputItem | undefined {
   switch (item.type) {
     case 'message': {
@@ -75,7 +112,7 @@ export function toResponseInput(
       return {
         type: 'message',
         role: item.role,
-        content: item.parts.flatMap((part) => inputContent(part, missing) ?? []),
+        content: item.parts.flatMap((part) => inputContent(part, missing, inline) ?? []),
       };
     }
     case 'call':

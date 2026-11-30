@@ -8,6 +8,8 @@ import { checkHostedTools } from '../bot/web-search';
 import type { ConversationStore } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
 import { AskdareError, forLog } from '../errors';
+import { FILE_RETENTION_DAYS } from '../files/attachments';
+import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
 import type { ModelGateway } from '../gateway';
 import {
@@ -43,6 +45,9 @@ import { type ChatSweepOptions, type ChatSweepResult, createSweep } from '../ser
 import type { ChatTranscriptReport } from '../server/transcript-report';
 import type { ChatUsageReport } from '../server/usage-report';
 
+/** OpenAI's limit on the files of one request, together (ADR-0037). */
+const MAX_REQUEST_FILE_BYTES = 50_000_000;
+
 export interface ChatHandlerOptions {
   readonly bots: readonly BotHandle[];
   /** Path of the catch-all route. Default `/api/chat` (route file `app/api/chat/[...path]/route.ts`). */
@@ -65,6 +70,13 @@ export interface ChatHandlerOptions {
    * with no database of yours. Chosen on the server only; the widget never picks it.
    */
   readonly conversations?: ConversationStore;
+  /**
+   * Visitors' attachments in your own storage (ADR-0037), such as `s3Files()` from
+   * `@boldare/askdare-s3`: each turn reads them back and sends them inline, so nothing is kept at
+   * OpenAI Files. Needs a `conversations` store that keeps items, such as `postgresConversations()`;
+   * refused with `openaiConversations()`. Without it, attachments go to OpenAI Files.
+   */
+  readonly files?: ChatHandlerFilesOptions;
   /**
    * Resuming an answer after a dropped connection (ADR-0027): each turn writes its events to a
    * log for a few minutes, and a client that lost its stream continues it from there.
@@ -134,6 +146,16 @@ export interface ChatHandlerOptions {
    * for a `developer`. See docs/eval.md.
    */
   readonly eval?: EvalOptions;
+}
+
+export interface ChatHandlerFilesOptions {
+  /** Where the files live, such as `s3Files()` from `@boldare/askdare-s3`, or `memoryFiles()`. */
+  readonly store: FileStore;
+  /**
+   * Days a file is kept, once the app calls `sweep()` on a schedule: older files are deleted even
+   * while their conversation lives on, and the model then gets a placeholder. Default 30, at most 400.
+   */
+  readonly retentionDays?: number;
 }
 
 export interface ChatHandlerAdminOptions {
@@ -310,6 +332,34 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   for (const warning of compactionWarnings(bots, historyReader(conversations) !== undefined)) {
     console.warn(`[askdare] ${warning}`);
   }
+  const fileOptions = options.files;
+  const fileRetentionDays = fileOptions?.retentionDays ?? FILE_RETENTION_DAYS;
+  if (fileOptions) {
+    if (!Number.isInteger(fileRetentionDays) || fileRetentionDays < 1 || fileRetentionDays > 400) {
+      throw new TypeError(
+        '[askdare] files.retentionDays must be a whole number of days, 1 to 400.',
+      );
+    }
+    // An OpenAI conversation would store the inline bytes at OpenAI, which isn't eligible for Zero
+    // Data Retention either, while the app believes they are in its bucket (ADR-0037, decision 3).
+    if (historyReader(conversations) !== undefined) {
+      throw new TypeError(
+        '[askdare] files needs a conversation store that keeps items, such as postgresConversations() from @boldare/askdare-postgres. With openaiConversations(), each turn would store the files inline in the OpenAI conversation, which is kept at OpenAI and not eligible for Zero Data Retention.',
+      );
+    }
+    for (const bot of bots) {
+      const allowed = bot.attachments;
+      // Every turn replays every file, and OpenAI takes at most 50 MB of files per request.
+      if (
+        allowed &&
+        allowed.maxPerConversation * Math.ceil(allowed.maxBytes / 3) * 4 > MAX_REQUEST_FILE_BYTES
+      ) {
+        throw new TypeError(
+          `[askdare] Bot "${bot.id}": attachments.maxPerConversation × maxBytes, Base64-encoded, must stay under OpenAI's 50 MB of files per request. Lower one of them.`,
+        );
+      }
+    }
+  }
   const adminOptions = options.admin;
   const retentionDays = adminOptions?.retentionDays ?? 30;
   if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 400) {
@@ -412,6 +462,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     explain: development ? explain : undefined,
     sharedLimits: store.shared,
     conversations,
+    files: fileOptions?.store,
     resume: turnLog,
     gateway: gatewayOf,
     eval: options.eval,
@@ -474,6 +525,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   const sweep = createSweep({
     conversations,
     gateway: gatewayOf,
+    files: fileOptions ? { store: fileOptions.store, retentionDays: fileRetentionDays } : undefined,
     admin: writer ? { writer, retentionDays } : undefined,
     onError: report,
   });

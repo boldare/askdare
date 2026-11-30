@@ -7,7 +7,7 @@ import { contextWindow, newItemId } from '../conversations/items';
 import { type StoredItem, VersionConflictError } from '../conversations/port';
 import type { CompactionRequest, CompactionResult } from '../gateway';
 import { ZERO_USAGE } from '../usage';
-import { missingFiles, replayedFileIds } from './attachments';
+import { missingFiles, readInlineFiles, replayedFileIds } from './attachments';
 import { fromOpenAIError } from './errors';
 import { guardedInstructions } from './guardrails';
 import { modelSettingsParams, serviceTierParams } from './model-settings';
@@ -45,6 +45,8 @@ export async function compactConversation(
   if (compactionStopped(items)) return { outcome: 'skipped', usage: ZERO_USAGE };
 
   const tools = responseTools(bot);
+  // The file store's files, inline as in the turn, so the prompt matches its cache (ADR-0037).
+  const inline = await readInlineFiles(request.files, items, signal);
   const compact = (missing?: ReadonlySet<string>) =>
     client.responses.create(
       {
@@ -53,7 +55,10 @@ export async function compactConversation(
           bot,
           instructionsFor(bot, request.promptVersion)(request.context),
         ),
-        input: [...replayInput(items, model.family, missing), { type: 'compaction_trigger' }],
+        input: [
+          ...replayInput(items, model.family, missing, inline),
+          { type: 'compaction_trigger' },
+        ],
         // Nothing of the conversation stays at OpenAI, as in the turn (ADR-0024).
         store: false,
         max_output_tokens: COMPACTION_MAX_OUTPUT_TOKENS,

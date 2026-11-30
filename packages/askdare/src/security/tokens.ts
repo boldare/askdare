@@ -3,6 +3,7 @@ import { ADMIN_ROLES, type AdminRole } from '../admin/dashboard';
 import type { AttachmentKind } from '../attachments/files';
 import { VERSION_NAME } from '../bot/versions';
 import { AskdareError } from '../errors';
+import { isStoreFileId, OPENAI_FILE_ID } from '../files/attachments';
 import type { VerifiedIdentity, VisitorIdentity } from './identity';
 
 const ISSUER = 'askdare';
@@ -50,7 +51,6 @@ const MIN_DISTINCT_CHARACTERS = 12;
 const VISITOR_ID = /^v_[0-9a-f]{32}$/;
 /** OpenAI's `conv_…`, or another conversation store's own ID, such as a UUID (ADR-0024). */
 const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const FILE_ID = /^file-[A-Za-z0-9_-]{1,128}$/;
 /**
  * The ID of an answer a feedback handle names: OpenAI's `msg_…` in its conversations, an item
  * store's `itm_…` (`newItemId`), which stateless turns write (ADR-0024).
@@ -181,6 +181,8 @@ export interface AttachmentGrant {
   readonly visitorId: string;
   readonly fileId: string;
   readonly kind: AttachmentKind;
+  /** Absent for an OpenAI file; `file-store` for one in the app's file store (ADR-0037). */
+  readonly location?: 'file-store' | undefined;
   /** Server estimate of the input tokens the file adds to a turn. */
   readonly tokens: number;
 }
@@ -485,6 +487,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         fid: grant.fileId,
         knd: grant.kind,
         est: grant.tokens,
+        ...(grant.location ? { loc: grant.location } : {}),
       }),
 
     async verifyAttachment(token, botId) {
@@ -500,12 +503,14 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       } catch (error) {
         throw invalid(error);
       }
-      const { fid, knd, est } = payload;
+      const { fid, knd, est, loc } = payload;
       if (
         typeof payload.sub !== 'string' ||
         !VISITOR_ID.test(payload.sub) ||
         typeof fid !== 'string' ||
-        !FILE_ID.test(fid) ||
+        (loc !== undefined && loc !== 'file-store') ||
+        // Each kind of ID only for its own place (ADR-0037, decision 5).
+        !(loc === 'file-store' ? isStoreFileId(fid) : OPENAI_FILE_ID.test(fid)) ||
         (knd !== 'image' && knd !== 'pdf') ||
         typeof est !== 'number' ||
         !Number.isSafeInteger(est) ||
@@ -513,7 +518,13 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       ) {
         throw invalid();
       }
-      return { visitorId: payload.sub, fileId: fid, kind: knd, tokens: est };
+      return {
+        visitorId: payload.sub,
+        fileId: fid,
+        kind: knd,
+        tokens: est,
+        ...(loc === 'file-store' ? { location: loc } : {}),
+      };
     },
 
     issueFeedback: (botId, grant) =>

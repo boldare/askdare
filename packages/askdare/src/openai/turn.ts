@@ -32,10 +32,10 @@ import {
 } from '../tools/show-form';
 import { SUGGEST_REPLIES, suggestedReplies } from '../tools/suggest-replies';
 import { addUsage, ZERO_USAGE } from '../usage';
-import { missingFiles, replayedFileIds } from './attachments';
+import { missingFiles, readInlineFiles, replayedFileIds, storedFileIds } from './attachments';
 import { fromOpenAIError } from './errors';
 import { guardedInstructions } from './guardrails';
-import { toResponseInput } from './items';
+import { type InlineFiles, toResponseInput } from './items';
 import { modelSettingsParams, serviceTierParams } from './model-settings';
 import {
   compactionModel,
@@ -173,6 +173,8 @@ class Replay {
   readonly #missing = new Set<string>();
   /** Files the visitor attached in this turn: just checked, so one missing is not an expiry. */
   #attached: ReadonlySet<string> = new Set();
+  /** The file store's files the window sends, read and encoded once per turn (ADR-0037). */
+  #inline: InlineFiles = new Map();
   #version: number;
   /**
    * Set while the first step after a compaction is still to be stored, when the bot compacts: its
@@ -210,6 +212,18 @@ class Replay {
     const opening = request.approval
       ? storedOutputs(await answer())
       : [...unapproved(request, items), visitorItem(request)];
+    // Before anything is stored: the cap on the conversation's files, and the files themselves,
+    // so a store that fails leaves no message behind (ADR-0037).
+    request.files?.admit([...items, ...opening], request.attachments?.length ?? 0);
+    const inline = await readInlineFiles(request.files, [...items, ...opening], request.signal);
+    if (storedFileIds(opening).some((id) => inline.get(id) === undefined)) {
+      // Just attached and already gone: the visitor attaches it again, as with an expired handle.
+      throw new AskdareError('invalid_input', {
+        message: 'An attachment expired or is invalid. Please attach it again.',
+        key: 'error.attachmentExpired',
+      });
+    }
+    replay.#inline = inline;
     await replay.#append(opening);
     replay.#items.push(...items, ...opening);
     replay.#attached = new Set(replayedFileIds(opening));
@@ -223,7 +237,7 @@ class Replay {
 
   /** The input of the next model call: the whole conversation so far. */
   get input(): ResponseInputItem[] {
-    return replayInput(this.#items, this.#family, this.#missing);
+    return replayInput(this.#items, this.#family, this.#missing, this.#inline);
   }
 
   /** The earlier turns' OpenAI files that the input still sends, which may have expired. */
@@ -524,6 +538,15 @@ async function turn(
           request.signal,
         );
       });
+    if (
+      context.kind === 'provider' &&
+      request.attachments?.some((file) => file.location === 'file-store')
+    ) {
+      // createChatHandler refuses a file store with a provider store (ADR-0037, decision 3).
+      throw new AskdareError('bot_unavailable', {
+        cause: "A file store's attachments need a conversation store that keeps items.",
+      });
+    }
     if (context.kind === 'provider' && context.provider !== 'openai') {
       // Another provider's conversation can't continue in an OpenAI response.
       throw new AskdareError('bot_unavailable', {

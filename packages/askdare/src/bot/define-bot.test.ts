@@ -50,6 +50,7 @@ describe('createBot', () => {
       maxBytes: 4_000_000,
       maxPerMessage: 3,
       maxPdfPages: 40,
+      maxPerConversation: 8,
     });
     expect(() =>
       createBot({

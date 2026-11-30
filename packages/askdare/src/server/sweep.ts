@@ -1,11 +1,14 @@
 /**
  * `sweep()` on the handlers (ADR-0032, decision 4): deletes idle conversations with their files
- * and admin records, then the admin store's records past their retention. The app calls it from
+ * and admin records, then the file store's files past their retention (ADR-0037), then the admin
+ * store's records past their retention. The app calls it from
  * its own cron route; askdare schedules nothing.
  */
 import { dayOf } from '../admin/bounds';
 import type { ConversationStore } from '../conversations/port';
 import { AskdareError } from '../errors';
+import { deleteAttachmentFiles } from '../files/attachments';
+import type { FileStore } from '../files/port';
 import type { ModelGateway } from '../gateway';
 import type { AdminWriter } from './admin-records';
 import { hookError } from './stream-turn';
@@ -30,7 +33,10 @@ export interface ChatSweepOptions {
 export interface ChatSweepResult {
   /** Conversations deleted. */
   readonly conversations: number;
-  /** Their attached files deleted. */
+  /**
+   * Files deleted: the swept conversations' attachments, and with a file store, its files older
+   * than `files.retentionDays` (ADR-0037, decision 6).
+   */
   readonly files: number;
   /** Admin records and daily rows deleted for their age. */
   readonly records: number;
@@ -41,6 +47,8 @@ export interface ChatSweepResult {
 export interface SweepDependencies {
   readonly conversations: ConversationStore;
   readonly gateway: () => ModelGateway;
+  /** The app's file store and how many days its files are kept (ADR-0037). */
+  readonly files?: { readonly store: FileStore; readonly retentionDays: number } | undefined;
   readonly admin?: { readonly writer: AdminWriter; readonly retentionDays: number } | undefined;
   readonly onError: (error: AskdareError) => void;
   /** Clock in ms, for tests. */
@@ -91,7 +99,15 @@ export function createSweep(
             );
           }
         }
-        if (fileIds.length > 0) await dependencies.gateway().deleteFiles(fileIds);
+        await deleteAttachmentFiles(
+          fileIds,
+          {
+            gateway: dependencies.gateway,
+            files: dependencies.files?.store,
+            onError: dependencies.onError,
+          },
+          signal,
+        );
         swept += batch.length;
         files += fileIds.length;
         if (batch.length < asked) break;
@@ -99,7 +115,28 @@ export function createSweep(
       if (swept >= limit) more = true;
     }
 
-    // 2. Admin records past the retention, and daily rows past 400 days.
+    // 2. The file store's files past their retention, whatever conversation still names them; also
+    // files uploaded but never sent, whose handles expired (ADR-0037, decision 6).
+    const fileStore = dependencies.files;
+    if (fileStore?.store.sweep) {
+      const before = new Date(time - fileStore.retentionDays * DAY_MS);
+      const cap = limit * 10;
+      let old = 0;
+      for (;;) {
+        signal?.throwIfAborted();
+        const asked = Math.min(RECORD_BATCH, cap - old);
+        const deleted = await fileStore.store.sweep(before, asked, { signal });
+        old += deleted;
+        if (deleted < asked) break;
+        if (old >= cap) {
+          more = true;
+          break;
+        }
+      }
+      files += old;
+    }
+
+    // 3. Admin records past the retention, and daily rows past 400 days.
     let records = 0;
     if (admin) {
       const cap = limit * 10;
