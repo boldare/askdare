@@ -15,7 +15,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "cd examples/starter && { grep -q '^ASKDARE_MODEL=.' .env .env.local 2>/dev/null || export ASKDARE_MODEL=gpt-6.1-terra; } && exec ./node_modules/.bin/next dev --port 3001"
+        "cd examples/starter && { grep -q '^ASKDARE_MODEL=.' .env .env.local 2>/dev/null || export ASKDARE_MODEL=gpt-6-luna; } && exec ./node_modules/.bin/next dev --port 3001"
       ],
       "port": 3001
     },

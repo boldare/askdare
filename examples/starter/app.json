@@ -16,7 +16,7 @@
     },
     "ASKDARE_MODEL": {
       "description": "A current OpenAI model your project may use. The build fails without it.",
-      "value": "gpt-6.1-terra"
+      "value": "gpt-6-luna"
     },
     "ASKDARE_INSTRUCTIONS": {
       "description": "What the bot does and how it answers. The reply language follows the visitor's.",
