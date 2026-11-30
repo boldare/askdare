@@ -139,4 +139,26 @@ describe('dashboard app', () => {
     expect(asked).toContain('conversations');
     render(null, root);
   });
+
+  it('drops a bot chosen earlier in the tab that is outside the scope', async () => {
+    // The test before left `docs` chosen; this user sees `support` only.
+    const asked: unknown[] = [];
+    const scoped: DashboardHost = {
+      role: 'reviewer',
+      bots: ['support'],
+      call: async (action, input) => {
+        asked.push(input);
+        return answers[action];
+      },
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={scoped} />, root));
+    await flush();
+    const select = root.querySelectorAll('select')[1] as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect([...select.options].map((option) => option.value)).toEqual(['', 'support']);
+    expect(asked[0]).not.toHaveProperty('bot');
+    render(null, root);
+  });
 });

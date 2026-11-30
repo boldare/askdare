@@ -12,6 +12,9 @@ import type { AdminStore } from './port';
  */
 export type AdminRole = 'viewer' | 'reviewer' | 'developer' | 'owner';
 
+/** The roles from least to most: each includes what the ones before it may do. Internal. */
+export const ADMIN_ROLES: readonly AdminRole[] = ['viewer', 'reviewer', 'developer', 'owner'];
+
 /** What a dashboard handler gets for one request, once core has checked access. */
 export interface AdminDashboardRequest {
   /**

@@ -34,8 +34,9 @@ describe('hasRole', () => {
 });
 
 describe('readAllow', () => {
-  it('reads the 0.7 list as developers on every bot', () => {
-    const { users } = readAllow(['a', 'b'], BOTS);
+  it('reads the 0.7 list as developers on every bot, skipping empty entries as 0.7 did', () => {
+    expect(readAllow([''], BOTS).users.size).toBe(0);
+    const { users } = readAllow(['a', '', 'b'], BOTS);
     expect([...users]).toEqual([
       ['a', { role: 'developer' }],
       ['b', { role: 'developer' }],
@@ -79,7 +80,6 @@ describe('readAllow', () => {
       { a: null },
       { a: ['reviewer'] },
       ['a', 3],
-      ['' as string],
     ]) {
       expect(() => readAllow(allow as never, BOTS), JSON.stringify(allow)).toThrow(
         /admin\.console\.allow/,

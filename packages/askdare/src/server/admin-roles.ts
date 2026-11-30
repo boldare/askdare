@@ -3,13 +3,11 @@
  * The roles are fixed and each includes the one before; the scope is a list of bot IDs, or every
  * bot. `admin.console.allow` assigns them, and nothing about access is read from a request.
  */
-import type { AdminDashboardRequest, AdminRole } from '../admin/dashboard';
+import { ADMIN_ROLES, type AdminDashboardRequest, type AdminRole } from '../admin/dashboard';
 import type { AdminDays, AdminPage, AdminStore } from '../admin/port';
 
 export type { AdminRole };
-
-/** The roles from least to most: each includes what the ones before it may do. */
-export const ADMIN_ROLES: readonly AdminRole[] = ['viewer', 'reviewer', 'developer', 'owner'];
+export { ADMIN_ROLES };
 
 /** Whether `role` includes `least`. A role that isn't one of the four ranks as none of them. */
 export function hasRole(role: AdminRole, least: AdminRole): boolean {
@@ -56,7 +54,9 @@ export function readAllow(
   if (allow === undefined) return { users, unknownBots: [] };
   if (Array.isArray(allow)) {
     for (const id of allow as readonly unknown[]) {
-      if (typeof id !== 'string' || id.length === 0) fail('every user must be a non-empty string.');
+      if (typeof id !== 'string') fail('every user must be a string.');
+      // As in 0.7, an empty entry (from splitting an unset variable) lets nobody in.
+      if (id === '') continue;
       users.set(id as string, { role: 'developer' });
     }
     return { users, unknownBots: [] };

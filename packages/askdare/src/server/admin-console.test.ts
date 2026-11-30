@@ -1128,7 +1128,8 @@ describe('roles and a bot scope (ADR-0034)', () => {
       dashboard: true,
     });
     const scoped = await signInAs(handler, 'two-bots');
-    expect(scoped).toMatchObject({ role: 'reviewer', bots: ['docs', 'support'], scoped: true });
+    // Configured bots first, in their order.
+    expect(scoped).toMatchObject({ role: 'reviewer', bots: ['support', 'docs'], scoped: true });
     const secret = (await (
       await handler(post('/admin/api/session', { secret: ADMIN_SECRET }))
     ).json()) as {
@@ -1203,7 +1204,8 @@ describe('roles and a bot scope (ADR-0034)', () => {
       await handler(new Request(`${BASE}/admin`));
       await handler(new Request(`${BASE}/admin`));
       const user = await signInAs(handler, 'a');
-      expect(user.bots).toEqual(['retired', 'support']);
+      // The configured bot first, so the page starts on one that exists.
+      expect(user.bots).toEqual(['support', 'retired']);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]?.[0])).toContain('retired');
     } finally {

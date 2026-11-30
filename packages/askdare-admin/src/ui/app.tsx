@@ -59,7 +59,10 @@ const tokenSum = (tokens: WireTokens): number => tokens.input + tokens.output;
 
 export function App({ host }: Props) {
   const [days, setDays] = useState<number>(remembered.days);
-  const [bot, setBot] = useState<string>(remembered.bot);
+  // A bot chosen before, by someone else in this tab, may be outside this user's scope.
+  const [bot, setBot] = useState<string>(
+    host.bots && !host.bots.includes(remembered.bot) ? '' : remembered.bot,
+  );
   // A viewer reads the daily totals only (ADR-0034): no lists, comments or transcripts.
   const lists = host.role !== 'viewer';
   const [chosen, setView] = useState<View>(remembered.view);
@@ -247,7 +250,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         />
       </div>
 
-      <h3>By day</h3>
+      <h2>By day</h2>
       <div class="ad-scroll">
         <table>
           <thead>
@@ -294,7 +297,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         </table>
       </div>
 
-      <h3>By bot and model</h3>
+      <h2>By bot and model</h2>
       <div class="ad-scroll">
         <table>
           <thead>

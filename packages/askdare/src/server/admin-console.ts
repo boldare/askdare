@@ -536,8 +536,14 @@ export function createAdminConsole(
       token: issued.token,
       expiresAt: issued.expiresAt,
       role: access.role,
-      // A scope lists its bots, configured or not: records of a removed bot stay reachable.
-      bots: access.bots ?? config.bots.map((bot) => bot.id),
+      // A scope lists its bots, configured or not: records of a removed bot stay reachable. The
+      // configured ones come first, in their order, so the page starts on a bot that exists.
+      bots: access.bots
+        ? [
+            ...config.bots.map((bot) => bot.id).filter((id) => access.bots?.includes(id)),
+            ...access.bots.filter((id) => !config.bots.some((bot) => bot.id === id)),
+          ]
+        : config.bots.map((bot) => bot.id),
       scoped: access.bots !== undefined,
       store: writer ? { name: writer.store.name, transcripts: writer.transcripts } : null,
       retentionDays: admin.retentionDays,
@@ -722,11 +728,12 @@ export function createAdminConsole(
   const readHistory = async (
     id: string,
     signal: AbortSignal,
-    known?: ConversationInfo,
+    /** The conversation store's answer, when the caller already asked it. */
+    known?: { readonly info: ConversationInfo | undefined },
   ): Promise<
     { readonly messages: readonly HistoryMessage[]; readonly console: boolean } | undefined
   > => {
-    const info = known ?? (await config.conversations.info(id, signal));
+    const info = known ? known.info : await config.conversations.info(id, signal);
     const bot = info ? config.bots.find((candidate) => candidate.id === info.botId) : undefined;
     if (!info || !bot) return undefined;
     const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
@@ -769,7 +776,7 @@ export function createAdminConsole(
     } =
       records.length > 0 && !marks
         ? {}
-        : await readHistory(id, request.signal, info).then(
+        : await readHistory(id, request.signal, records.length > 0 ? undefined : { info }).then(
             (history) => ({ history }),
             (error: unknown) => ({ error }),
           );

@@ -1,5 +1,5 @@
 import { EncryptJWT, errors, jwtDecrypt } from 'jose';
-import type { AdminRole } from '../admin/dashboard';
+import { ADMIN_ROLES, type AdminRole } from '../admin/dashboard';
 import type { AttachmentKind } from '../attachments/files';
 import { AskdareError } from '../errors';
 import type { VerifiedIdentity, VisitorIdentity } from './identity';
@@ -27,7 +27,6 @@ const ADMIN_REF_AUDIENCE = 'askdare-admin-ref';
 /** An admin session lasts 15 minutes; a reload signs in again (ADR-0032, decision 8). */
 const ADMIN_TTL_SECONDS = 15 * 60;
 const ADMIN_SESSION = /^s_[0-9a-f]{32}$/;
-const ADMIN_ROLE_NAMES: readonly AdminRole[] = ['viewer', 'reviewer', 'developer', 'owner'];
 /** A store's page cursor inside a history cursor: OpenAI's item IDs, a Postgres `seq`. */
 const STORE_CURSOR_MAX = 1024;
 const DOCTOR_AUDIENCE = 'askdare-doctor';
@@ -612,7 +611,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           !ADMIN_SESSION.test(payload.sub) ||
           typeof adm !== 'string' ||
           typeof afp !== 'string' ||
-          !ADMIN_ROLE_NAMES.includes(rol as AdminRole) ||
+          !ADMIN_ROLES.includes(rol as AdminRole) ||
           (bts !== undefined &&
             !(Array.isArray(bts) && bts.every((bot) => typeof bot === 'string'))) ||
           typeof exp !== 'number'
