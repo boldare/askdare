@@ -812,6 +812,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           : undefined,
       reserveCall: () => reservation.extend(),
       reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
+      takeRemoteCall: () =>
+        config.limits.takeRemoteCall(bot, {
+          subject: key ?? visitorId,
+          clientIp: config.clientIp(request),
+        }),
       lockConversation: checksOutput(bot.guardrails)
         ? (id) => config.limits.lockConversation(bot, id)
         : undefined,

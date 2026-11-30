@@ -767,6 +767,12 @@ export function createAdminConsole(
         : undefined,
       reserveCall: () => reservation.extend(),
       reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
+      // The playground's calls reach the same servers, so they count as a visitor's do.
+      takeRemoteCall: () =>
+        config.limits.takeRemoteCall(bot, {
+          subject: visitorId,
+          clientIp: config.clientIp(request),
+        }),
       lockConversation: checksOutput(bot.guardrails)
         ? (id) => config.limits.lockConversation(bot, id)
         : undefined,

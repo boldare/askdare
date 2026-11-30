@@ -367,6 +367,29 @@ describe('streamTurn', () => {
     ]);
   });
 
+  it('limits remote calls per turn before taking them from the day (ADR-0038)', async () => {
+    let answers: boolean[] = [];
+    const gateway = fakeGateway(async (request) => {
+      const remoteCall = request.remoteCall;
+      if (!remoteCall) throw new Error('no remote call limit');
+      answers = await Promise.all(Array.from({ length: 7 }, () => remoteCall()));
+      return COMPLETED;
+    });
+    let day = 4;
+    const takeRemoteCall = vi.fn(async () => {
+      day -= 1;
+      return day >= 0;
+    });
+    const limited: Bot = { ...bot, limits: { ...bot.limits, remoteCallsPerTurn: 5 } };
+    await collect(streamTurn(options({ gateway, bot: limited, takeRemoteCall })));
+    // Five for the turn, of which the day had four; the turn's limit refused the rest uncounted.
+    expect(answers).toEqual([true, true, true, true, false, false, false]);
+    expect(takeRemoteCall).toHaveBeenCalledTimes(5);
+    // Without daily limits (the eval path's are its own), the turn's limit still holds.
+    await collect(streamTurn(options({ gateway, bot: limited })));
+    expect(answers).toEqual([true, true, true, true, true, false, false]);
+  });
+
   it('reports a failed turn with what it spent before failing', async () => {
     const gateway = fakeGateway(async (request) => {
       request.onStep?.({ model: undefined, usage: COMPLETED.usage });

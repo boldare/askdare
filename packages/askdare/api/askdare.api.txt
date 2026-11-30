@@ -398,6 +398,13 @@ interface ToolContext {
 type Jsonified<T> = T extends {
   toJSON(): infer R;
 } ? Jsonified<R> : T extends bigint | symbol | ((...args: never[]) => unknown) | undefined ? never : T extends readonly (infer Item)[] ? Jsonified<Item>[] : T extends object ? { [Key in keyof T as Jsonified<T[Key]> extends never ? never : Key]: Jsonified<T[Key]>; } : T;
+/**
+ * What a tool reaches when it runs. `http` and `mcp` tools call another server: each call counts
+ * against `limits.remoteCallsPerTurn` and `limits.remoteCalls`, and a failure is logged by its
+ * error's class only, since its message may hold a URL or data. `httpTool` sets `http`, and the
+ * MCP add-on `mcp`; a `defineTool` that calls a server itself may say so too. Default `function`.
+ */
+type ToolKind = "function" | "http" | "mcp";
 interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unknown, Name extends string = string> {
   /** Name the model calls, 1–64 letters, digits, `_` or `-`. */
   readonly name: Name;
@@ -412,6 +419,8 @@ interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unkno
   readonly execute: (input: z.infer<Input>, context: ToolContext) => Output | PromiseLike<Output>;
   /** Default 10 s. */
   readonly timeoutMs?: number;
+  /** What the tool reaches, for the limits and the usage report; see {@link ToolKind}. */
+  readonly kind?: ToolKind;
   /**
    * Options the visitor can click under the answer, derived from a successful result (ADR-0015).
    * It gets the result as the model received it, parsed back from JSON (a `Date` is a string), so
@@ -441,6 +450,8 @@ interface Tool<Name extends string = string, Ui = unknown> {
   readonly input: z.ZodObject;
   readonly execute: (input: unknown, context: ToolContext) => unknown;
   readonly timeoutMs: number;
+  /** Absent means `function`. */
+  readonly kind?: ToolKind | undefined;
   readonly replies?: ((output: unknown) => readonly string[] | undefined) | undefined;
   readonly ui?: ((output: unknown) => Ui | null | undefined) | undefined;
 }
@@ -602,6 +613,20 @@ interface BotLimits {
    * `openaiConversations()` never compacts.
    */
   readonly compactAt?: number;
+  /**
+   * Remote calls (`httpTool`, MCP) per turn; past it, a call fails and the model is told to
+   * answer without it. Default 5.
+   */
+  readonly remoteCallsPerTurn?: number;
+  /** Remote calls (`httpTool`, MCP) per UTC day. A call counts as it starts, failed or not. */
+  readonly remoteCalls?: RemoteCallLimits;
+}
+/** Daily limits on a bot's remote calls (ADR-0038, decision 5). */
+interface RemoteCallLimits {
+  /** Across all visitors; then `onError` hears it once a day. Default 1 000. */
+  readonly perBotPerDay?: number;
+  /** Per visitor or signed-in user, and per client IP. Default 100. */
+  readonly perVisitorPerDay?: number;
 }
 interface BotSecurity {
   /**
@@ -873,7 +898,7 @@ interface BotHandle {
  * visitor's message.
  */
 declare function defineBot(definition: BotDefinition): BotHandle;
-export { defineTheme as A, FormField as B, ModerationConfig as C, defineTool as D, ToolDefinition as E, HumanChallenge as F, AdminDashboardHandler as G, defineForm as H, HumanCheckContext as I, AdminDashboardRequest as K, HumanVerifier as L, ThemeTokens as M, ThemeVariants as N, ColorScheme as O, VisitorIdentity as P, Form as R, GuardrailOptions as S, ToolContext as T, FormText as U, FormFieldType as V, AdminDashboard as W, ReasoningEffort as _, BotHandle as a, GuardHook as b, BotVersion as c, HandoffLimits as d, KnowledgeConfig as f, BotModel as g, defineBot as h, BotExperiment as i, PresetName as j, ThemeDefinition as k, HandoffAvailabilityContext as l, WidgetConfig as m, BotContext as n, BotLimits as o, VoiceConfig as p, AdminRole as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, HandoffConfig as u, Verbosity as v, Tool as w, GuardVerdict as x, GuardContext as y, FormDefinition as z };
+export { defineTool as A, HumanVerifier as B, GuardrailOptions as C, ToolContext as D, Tool as E, ThemeTokens as F, defineForm as G, FormDefinition as H, ThemeVariants as I, AdminDashboardHandler as J, FormText as K, VisitorIdentity as L, ThemeDefinition as M, defineTheme as N, ToolDefinition as O, PresetName as P, HumanChallenge as R, GuardVerdict as S, Jsonified as T, FormField as U, Form as V, FormFieldType as W, AdminRole as X, AdminDashboardRequest as Y, BotModel as _, BotHandle as a, GuardContext as b, BotVersion as c, HandoffLimits as d, KnowledgeConfig as f, defineBot as g, WidgetConfig as h, BotExperiment as i, ColorScheme as j, ToolKind as k, HandoffAvailabilityContext as l, VoiceConfig as m, BotContext as n, BotLimits as o, RemoteCallLimits as p, AdminDashboard as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, HandoffConfig as u, ReasoningEffort as v, ModerationConfig as w, GuardHook as x, Verbosity as y, HumanCheckContext as z };
 
 // ==== embed.d.ts ====
 
@@ -897,9 +922,10 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { A as defineTheme, B as FormField, C as ModerationConfig, D as defineTool, E as ToolDefinition, F as HumanChallenge, G as AdminDashboardHandler, H as defineForm, I as HumanCheckContext, K as AdminDashboardRequest, L as HumanVerifier, M as ThemeTokens, N as ThemeVariants, O as ColorScheme, P as VisitorIdentity, R as Form, S as GuardrailOptions, T as ToolContext, U as FormText, V as FormFieldType, W as AdminDashboard, _ as ReasoningEffort, a as BotHandle, b as GuardHook, c as BotVersion, d as HandoffLimits, f as KnowledgeConfig, g as BotModel, h as defineBot, i as BotExperiment, j as PresetName, k as ThemeDefinition, l as HandoffAvailabilityContext, m as WidgetConfig, n as BotContext, o as BotLimits, p as VoiceConfig, q as AdminRole, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, u as HandoffConfig, v as Verbosity, w as Tool, x as GuardVerdict, y as GuardContext, z as FormDefinition } from "./define-bot.js";
+import { A as defineTool, B as HumanVerifier, C as GuardrailOptions, D as ToolContext, E as Tool, F as ThemeTokens, G as defineForm, H as FormDefinition, I as ThemeVariants, J as AdminDashboardHandler, K as FormText, L as VisitorIdentity, M as ThemeDefinition, N as defineTheme, O as ToolDefinition, P as PresetName, R as HumanChallenge, S as GuardVerdict, T as Jsonified, U as FormField, V as Form, W as FormFieldType, X as AdminRole, Y as AdminDashboardRequest, _ as BotModel, a as BotHandle, b as GuardContext, c as BotVersion, d as HandoffLimits, f as KnowledgeConfig, g as defineBot, h as WidgetConfig, i as BotExperiment, j as ColorScheme, k as ToolKind, l as HandoffAvailabilityContext, m as VoiceConfig, n as BotContext, o as BotLimits, p as RemoteCallLimits, q as AdminDashboard, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, u as HandoffConfig, v as ReasoningEffort, w as ModerationConfig, x as GuardHook, y as Verbosity, z as HumanCheckContext } from "./define-bot.js";
 import { $ as StoredCitation, A as AdminStore, C as AdminHandoffState, D as AdminRatingRecord, E as AdminRatingQuery, F as AdminTurnRecord, G as CompactionModel, H as ErrorCode, I as AdminWriteOptions, J as ConversationOwner, K as ConversationContext, M as AdminSweepOptions, N as AdminTranscriptCitation, O as AdminRecordKey, P as AdminTranscriptRecord, Q as PositionedItem, S as AdminHandoffCounts, T as AdminRange, V as ERROR_CODES, X as ConversationStore, Y as ConversationPage, Z as ConversationStoreCheck, _ as AdminConversationQuery, a as Embedder, b as AdminDayRow, c as KnowledgeCheck, d as KnowledgeIndex, et as StoredItem, f as Passage, g as AdminCheckOutcome, h as AdminBotDayRow, i as RateLimitStore, j as AdminStoredRating, k as AdminSource, l as KnowledgeChunk, m as SyncReport, n as TurnEventLog, nt as VersionConflictError, o as Embeddings, p as SearchOptions, q as ConversationInfo, r as CounterHit, s as KnowledgeCallOptions, t as TurnEvent, tt as StoredPart, u as KnowledgeDocument, v as AdminConversationSummary, w as AdminPage, x as AdminDays, y as AdminCountEvent } from "./turn-log.js";
 import { i as StoredFileInput, n as FileStoreCheck, r as StoredFile, t as FileStore } from "./port.js";
+import { z } from "zod";
 /**
  * Admin records in this process's memory, for tests and local development. Every instance has its
  * own, and a restart forgets them, so production warns.
@@ -1006,11 +1032,91 @@ interface TurnstileOptions {
  * ```
  */
 export declare function turnstile(options: TurnstileOptions): HumanVerifier;
-export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
+/** The methods `httpTool` sends. Any but `GET` changes something, so it needs approval. */
+type HttpToolMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+/** A query parameter's value; `null` and `undefined` leave the parameter out. */
+type HttpToolQueryValue = string | number | boolean | null | undefined;
+interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, Name extends string = string> {
+  /** Name the model calls, 1–64 letters, digits, `_` or `-`. */
+  readonly name: Name;
+  /** Tells the model when and how to use the tool. */
+  readonly description: string;
+  /**
+   * Arguments schema, as for `defineTool`. Every field of the URL is a top-level string, number,
+   * boolean, enum or literal field here, required and not nullable.
+   */
+  readonly input: Input;
+  /**
+   * The endpoint, as an absolute `https:` URL (`http://localhost`, `127.0.0.1` or `[::1]` outside
+   * production) with `{field}` placeholders in its path, such as
+   * `https://shop.example.com/api/orders/{orderId}`. Scheme, host, port and the path before the
+   * first placeholder are fixed. Each value is encoded with `encodeURIComponent`, so it stays in
+   * its place; an empty value, `.`, `..`, or one with `/`, `\` or `%` fails the call. No query or
+   * fragment: use `query`.
+   */
+  readonly url: string;
+  /** Default `GET`. Any other method needs `approval: false` until the visitor can approve calls. */
+  readonly method?: HttpToolMethod;
+  /** Query parameters, set through `URLSearchParams`. */
+  readonly query?: (input: z.infer<Input>, context: ToolContext) => Readonly<Record<string, HttpToolQueryValue>> | PromiseLike<Readonly<Record<string, HttpToolQueryValue>>>;
+  /**
+   * Headers for the request, such as the app's API key or a token for the signed-in visitor
+   * (`context.identity`). Never filled from the model's arguments; nothing of the visitor's own
+   * request is forwarded. Never logged.
+   */
+  readonly headers?: (context: ToolContext) => Readonly<Record<string, string>> | PromiseLike<Readonly<Record<string, string>>>;
+  /** The JSON body, for methods other than `GET`; none when absent or `undefined`. May be async. */
+  readonly body?: (input: z.infer<Input>, context: ToolContext) => unknown;
+  /**
+   * Methods other than `GET` act on something, so they will need the visitor's approval in the
+   * chat (ADR-0038, decision 4). Until askdare supports that, such a tool must say
+   * `approval: false` to run without it, and is refused at startup otherwise.
+   */
+  readonly approval?: false;
+  /**
+   * Shapes the parsed JSON body into what the model sees, so it gets only the fields it needs.
+   * Without it, the whole body goes on. The body is the remote server's data, unchecked: type it
+   * as you expect it, and check what matters. A `204 No Content` or `205 Reset Content` gives
+   * `null`. May be async.
+   */
+  readonly response?: (body: Body, meta: {
+    readonly status: number;
+  }) => Output | PromiseLike<Output>;
+  /** The most of the response body read, in bytes; a longer body fails the call. Default 64 KB, at most 1 MB. */
+  readonly maxResponseBytes?: number;
+  /** Default 10 s, at most 120 s: the request, reading the body and `response` together. */
+  readonly timeoutMs?: number;
+  /** Options under the answer, from a successful result, as for `defineTool`. */
+  readonly replies?: (output: Jsonified<Output>) => readonly string[] | undefined;
+  /** What the visitor may see of a successful result, as for `defineTool`. */
+  readonly ui?: (output: Jsonified<Output>) => Ui | null | undefined;
+}
+/**
+ * Calls one endpoint of the app's own API as a tool (ADR-0038, decision 2): a fixed URL template
+ * whose placeholders the model fills with validated values, so it can't send the request anywhere
+ * else.
+ *
+ * ```ts
+ * const orderStatus = httpTool({
+ *   name: 'order_status',
+ *   description: 'Looks up the status of one of the signed-in customer’s orders.',
+ *   input: z.object({ orderId: z.string().regex(/^[A-Z0-9]{8}$/) }),
+ *   url: 'https://shop.example.com/api/orders/{orderId}',
+ *   headers: (context) => ({ authorization: `Bearer ${process.env.SHOP_API_TOKEN}` }),
+ *   response: (body: { status: string }) => ({ status: body.status }),
+ * });
+ * ```
+ *
+ * Only a `2xx` answer with a JSON body counts. Anything else fails the call, and the model sees
+ * `{ "error": "http_error", "status": 404 }`, never the body. Redirects aren't followed. Each call
+ * counts against `limits.remoteCallsPerTurn` and `limits.remoteCalls`.
+ */
+export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
+export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type ToolKind, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
 
 // ==== next.d.ts ====
 import { A as AdminStore, B as ChatUsageReport, H as ErrorCode, L as ChatCompactionReport, R as ChatTokenUsage, U as MessageEndReason, W as ChatForm, X as ConversationStore, i as RateLimitStore, n as TurnEventLog, z as ChatToolCallReport } from "./turn-log.js";
-import { N as ThemeVariants, P as VisitorIdentity, W as AdminDashboard, a as BotHandle, g as BotModel, j as PresetName, q as AdminRole } from "./define-bot.js";
+import { I as ThemeVariants, L as VisitorIdentity, P as PresetName, X as AdminRole, _ as BotModel, a as BotHandle, q as AdminDashboard } from "./define-bot.js";
 import "zod";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
@@ -3176,13 +3282,27 @@ interface ChatTokenUsage {
   /** Output tokens spent on reasoning; part of `outputTokens`. */
   readonly reasoningTokens: number;
 }
-/** One function call of a turn. Its arguments and result are never reported. */
+/**
+ * One tool call of a turn. Its arguments, result, URL and headers are never reported (ADR-0038,
+ * decision 5).
+ */
 interface ChatToolCallReport {
   readonly name: string;
   /** Epoch milliseconds. */
   readonly startedAt: number;
   readonly durationMs: number;
   readonly outcome: "ok" | "error" | "timeout";
+  /**
+   * What the call reached: `function` (a `defineTool` or a reserved tool such as
+   * `search_knowledge`), `http` (an `httpTool`), `mcp` (an MCP server's tool) or `web_search`.
+   * Since 0.8.
+   */
+  readonly kind: "function" | "http" | "mcp" | "web_search";
+  /**
+   * For `http`: the remote server's status code, when it answered, also for a failed call (a
+   * `404`, a `302` that wasn't followed). Absent when the request never got an answer.
+   */
+  readonly status?: number | undefined;
 }
 /**
  * The compaction after a turn (ADR-0029), when one was due: the turn's last model call read at

@@ -42,6 +42,7 @@ export type {
   HandoffConfig,
   HandoffLimits,
   KnowledgeConfig,
+  RemoteCallLimits,
   VoiceConfig,
   WidgetConfig,
 } from './bot/define-bot';

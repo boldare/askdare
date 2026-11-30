@@ -92,11 +92,27 @@ export interface BotLimits {
    * `openaiConversations()` never compacts.
    */
   readonly compactAt?: number;
+  /**
+   * Remote calls (`httpTool`, MCP) per turn; past it, a call fails and the model is told to
+   * answer without it. Default 5.
+   */
+  readonly remoteCallsPerTurn?: number;
+  /** Remote calls (`httpTool`, MCP) per UTC day. A call counts as it starts, failed or not. */
+  readonly remoteCalls?: RemoteCallLimits;
+}
+
+/** Daily limits on a bot's remote calls (ADR-0038, decision 5). */
+export interface RemoteCallLimits {
+  /** Across all visitors; then `onError` hears it once a day. Default 1 000. */
+  readonly perBotPerDay?: number;
+  /** Per visitor or signed-in user, and per client IP. Default 100. */
+  readonly perVisitorPerDay?: number;
 }
 
 /** The bot's limits with their defaults; `compactAt` stays unset unless the bot sets it. */
-export type ResolvedLimits = Required<Omit<BotLimits, 'compactAt'>> & {
+export type ResolvedLimits = Required<Omit<BotLimits, 'compactAt' | 'remoteCalls'>> & {
   readonly compactAt: number | undefined;
+  readonly remoteCalls: Required<RemoteCallLimits>;
 };
 
 export interface BotSecurity {
@@ -492,6 +508,8 @@ const DEFAULT_LIMITS: ResolvedLimits = {
   voiceSecondsPerDay: 3_600,
   voiceSecondsPerIpPerDay: 600,
   compactAt: undefined,
+  remoteCallsPerTurn: 5,
+  remoteCalls: { perBotPerDay: 1_000, perVisitorPerDay: 100 },
 };
 
 /**
@@ -625,6 +643,14 @@ const definitionShape = z.object({
       voiceSecondsPerDay: z.number().int().min(60).optional(),
       voiceSecondsPerIpPerDay: z.number().int().min(60).optional(),
       compactAt: z.number().int().min(COMPACT_AT.min).max(COMPACT_AT.max).optional(),
+      remoteCallsPerTurn: z.number().int().min(0).max(50).optional(),
+      remoteCalls: z
+        .object({
+          perBotPerDay: z.number().int().min(0).max(1_000_000).optional(),
+          perVisitorPerDay: z.number().int().min(0).max(100_000).optional(),
+        })
+        .strict()
+        .optional(),
     })
     .optional(),
   tools: z
@@ -1006,7 +1032,14 @@ export function createBot(definition: BotDefinition): Bot {
           ),
         })
       : undefined,
-    limits: Object.freeze({ ...DEFAULT_LIMITS, ...definition.limits }),
+    limits: Object.freeze({
+      ...DEFAULT_LIMITS,
+      ...definition.limits,
+      remoteCalls: Object.freeze({
+        ...DEFAULT_LIMITS.remoteCalls,
+        ...definition.limits?.remoteCalls,
+      }),
+    }),
     tools: Object.freeze([...(definition.tools ?? [])]),
     pageContext: definition.pageContext ?? false,
     knowledge: resolveKnowledge(definition.knowledge),

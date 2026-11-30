@@ -133,6 +133,12 @@ export interface StreamTurnOptions {
   /** Holds the budget for one more model call before a tool round; see `TurnRequest`. */
   readonly reserveCall?: (() => Promise<boolean>) | undefined;
   /**
+   * Takes one remote call from the day's limits (`limits.remoteCalls`); false when one is used
+   * up. The turn's own limit, `limits.remoteCallsPerTurn`, is counted here first. Absent: only
+   * the turn's limit applies.
+   */
+  readonly takeRemoteCall?: (() => Promise<boolean>) | undefined;
+  /**
    * Holds the budget for a compaction after the turn, which rereads `inputTokens`; resolves to its
    * settlement, or undefined when a budget can't cover it. Absent means it is covered.
    */
@@ -349,6 +355,14 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         unlogged.length = 0;
       };
 
+      // Remote calls of this turn (ADR-0038, decision 5): counted as each starts, before the day's.
+      let remoteCalls = 0;
+      const remoteCall = async (): Promise<boolean> => {
+        remoteCalls += 1;
+        if (remoteCalls > bot.limits.remoteCallsPerTurn) return false;
+        return options.takeRemoteCall ? options.takeRemoteCall() : true;
+      };
+
       const guard: GuardOptions = {
         bot,
         gateway,
@@ -418,6 +432,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           source: options.source ?? 'chat',
           ...(options.observe ? { observe: options.observe } : {}),
           reserveCall: options.reserveCall,
+          remoteCall,
           onStep: (step) => {
             steps += 1;
             model = step.model ?? model;
