@@ -33,8 +33,20 @@ const REPORT: ChatUsageReport = {
   },
   steps: 2,
   tools: [
-    { name: 'get_order', startedAt: 1_800_000_000_900, durationMs: 300, outcome: 'ok' },
-    { name: 'get_stock', startedAt: 1_800_000_000_900, durationMs: 5_000, outcome: 'timeout' },
+    {
+      name: 'get_order',
+      startedAt: 1_800_000_000_900,
+      durationMs: 300,
+      outcome: 'ok',
+      kind: 'function',
+    },
+    {
+      name: 'get_stock',
+      startedAt: 1_800_000_000_900,
+      durationMs: 5_000,
+      outcome: 'timeout',
+      kind: 'function',
+    },
   ],
 };
 

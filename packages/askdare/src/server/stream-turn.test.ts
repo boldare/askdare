@@ -313,7 +313,14 @@ describe('streamTurn', () => {
     const step = { ...COMPLETED.usage, cacheWriteTokens: 3, reasoningTokens: 2 };
     const gateway = fakeGateway(async (request) => {
       request.onStep?.({ model: 'test-model-2026', usage: step });
-      request.onToolCall?.({ name: 'lookup', startedAt: 1, durationMs: 4, outcome: 'ok' });
+      request.onToolCall?.({
+        name: 'lookup',
+        startedAt: 1,
+        durationMs: 4,
+        outcome: 'ok',
+        kind: 'http',
+        status: 200,
+      });
       request.onStep?.({ model: 'test-model-2026', usage: step });
       return COMPLETED;
     });
@@ -353,7 +360,9 @@ describe('streamTurn', () => {
           reasoningTokens: 4,
         },
         steps: 2,
-        tools: [{ name: 'lookup', startedAt: 1, durationMs: 4, outcome: 'ok' }],
+        tools: [
+          { name: 'lookup', startedAt: 1, durationMs: 4, outcome: 'ok', kind: 'http', status: 200 },
+        ],
       },
     ]);
   });

@@ -112,5 +112,11 @@ export { turnstile } from './security/turnstile';
 export type { PresetName, ThemeTokens, ThemeVariants } from './theme/presets';
 export type { ColorScheme, ThemeDefinition } from './theme/theme';
 export { defineTheme } from './theme/theme';
-export type { Tool, ToolContext, ToolDefinition } from './tools/define-tool';
+export type { Tool, ToolContext, ToolDefinition, ToolKind } from './tools/define-tool';
 export { defineTool } from './tools/define-tool';
+export type {
+  HttpToolDefinition,
+  HttpToolMethod,
+  HttpToolQueryValue,
+} from './tools/http-tool';
+export { httpTool } from './tools/http-tool';

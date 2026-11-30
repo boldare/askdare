@@ -12,13 +12,27 @@ export interface ChatTokenUsage {
   readonly reasoningTokens: number;
 }
 
-/** One function call of a turn. Its arguments and result are never reported. */
+/**
+ * One tool call of a turn. Its arguments, result, URL and headers are never reported (ADR-0038,
+ * decision 5).
+ */
 export interface ChatToolCallReport {
   readonly name: string;
   /** Epoch milliseconds. */
   readonly startedAt: number;
   readonly durationMs: number;
   readonly outcome: 'ok' | 'error' | 'timeout';
+  /**
+   * What the call reached: `function` (a `defineTool` or a reserved tool such as
+   * `search_knowledge`), `http` (an `httpTool`), `mcp` (an MCP server's tool) or `web_search`.
+   * Since 0.8.
+   */
+  readonly kind: 'function' | 'http' | 'mcp' | 'web_search';
+  /**
+   * For `http`: the remote server's status code, when it answered, also for a failed call (a
+   * `404`, a `302` that wasn't followed). Absent when the request never got an answer.
+   */
+  readonly status?: number | undefined;
 }
 
 /**

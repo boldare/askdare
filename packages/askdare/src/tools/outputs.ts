@@ -5,18 +5,33 @@ export const FAILURES = {
   timeout: { error: 'The tool timed out.' },
   failed: { error: 'The tool failed.' },
   tooLarge: { error: 'The tool returned too much data.' },
+  /** A value for an `httpTool` URL was empty, `.` or `..`. */
+  badValue: { error: 'A value cannot be used in the URL.' },
+  /** The turn's or a day's remote calls are used up (`limits.remoteCallsPerTurn`, `limits.remoteCalls`). */
+  remoteLimit: {
+    error: 'Too many calls to other services for now. Answer without this tool.',
+  },
 } as const;
+
+/** What the model gets when an `httpTool`'s server answered with anything but a `2xx` JSON body. */
+export function httpFailure(status: number): {
+  readonly error: 'http_error';
+  readonly status: number;
+} {
+  return { error: 'http_error', status };
+}
 
 const FAILED_OUTPUTS: ReadonlySet<string> = new Set(
   Object.values(FAILURES).map((failure) => JSON.stringify(failure)),
 );
+const HTTP_FAILURE = /^\{"error":"http_error","status":\d{1,3}\}$/;
 
 /**
  * Whether a stored output is one askdare wrote for a call that failed while running. Calls with
  * invalid arguments are recognized by their arguments instead (`readToolReplies`).
  */
 export function isFailedOutput(output: string): boolean {
-  return FAILED_OUTPUTS.has(output);
+  return FAILED_OUTPUTS.has(output) || HTTP_FAILURE.test(output);
 }
 
 /** The key that wraps a tool's result as untrusted data (`toolResults: 'untrusted'`). */
