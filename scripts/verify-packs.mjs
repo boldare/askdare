@@ -219,6 +219,7 @@ try {
     'askdare-otel',
     'askdare-postgres',
     'askdare-admin',
+    'askdare-s3',
   ]) {
     run('npx', ['-y', PNPM, 'pack', '--pack-destination', work], join(repo, 'packages', name));
   }
@@ -268,7 +269,7 @@ try {
     [
       '--input-type=module',
       '-e',
-      "const { upstashStore } = await import('@boldare/askdare-upstash'); const { otelUsage } = await import('@boldare/askdare-otel'); const { migrate } = await import('@boldare/askdare-postgres'); const { adminDashboard } = await import('@boldare/askdare-admin'); if (typeof upstashStore !== 'function' || typeof otelUsage !== 'function' || typeof migrate !== 'function' || typeof adminDashboard !== 'function') process.exit(1);",
+      "const { upstashStore } = await import('@boldare/askdare-upstash'); const { otelUsage } = await import('@boldare/askdare-otel'); const { migrate } = await import('@boldare/askdare-postgres'); const { adminDashboard } = await import('@boldare/askdare-admin'); const { s3Files } = await import('@boldare/askdare-s3'); if (typeof upstashStore !== 'function' || typeof otelUsage !== 'function' || typeof migrate !== 'function' || typeof adminDashboard !== 'function' || typeof s3Files !== 'function') process.exit(1);",
     ],
     app,
   );

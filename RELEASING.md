@@ -10,13 +10,14 @@ For maintainers: everything to check before and after a release, in order. Copy 
 - [ ] Security-relevant work had `/security-review` and `/code-review`, and their findings are fixed or written down.
 - [ ] CI is green on that commit: `pnpm check` on Node 22, 24 and 26 (it type-checks the starter too), end-to-end in three browsers and on a phone (Chromium on Android, WebKit on an iPhone), the visual baselines on Linux, the starter's build, published types on every TypeScript version, CodeQL and the secret scan.
 - [ ] The last nightly canary (`.github/workflows/canary.yml`) is green: tomorrow's Next.js and today's OpenAI SDK in three browsers, and `pnpm verify:packs` (the packed packages in a fresh `create-next-app`, `init`, `doctor`, both bundlers and a chat against the mock). Red, or older than the release commit? Run it from the Actions tab (Run workflow).
+- [ ] The live smoke of `@boldare/askdare-s3` against AWS S3 and R2 (`pnpm smoke packages/askdare-s3`, [Live testing](docs/live-testing.md#the-s3-file-store-against-aws-s3-and-r2)) passed, when the add-on changed since the last release.
 - [ ] Locally, only what CI can't see: `pnpm test:visual` on macOS (CI compares the `-linux` baselines; after a change to the look, refresh both with `pnpm test:visual:update` and `scripts/visual-linux.sh`).
 - [ ] The dry run gives the versions you expect: in a throwaway worktree, `pnpm changeset version`, then read the `version` of each `packages/*/package.json`.
 
 ## 2. Documentation
 
 - [ ] `README.md`: the install command fits the release (`@rc` during release candidates, plain once it is `latest`), and the features, documentation list and packages table cover what is new.
-- [ ] Each package's `README.md` (`packages/askdare`, `packages/askdare-upstash`, `packages/askdare-otel`, `packages/askdare-postgres`, `packages/askdare-admin`).
+- [ ] Each package's `README.md` (`packages/askdare`, `packages/askdare-upstash`, `packages/askdare-otel`, `packages/askdare-postgres`, `packages/askdare-admin`, `packages/askdare-s3`).
 - [ ] `docs/`: every new feature has a guide or a section, `configuration.md` lists every new option, `cli.md` every command, `styling.md` every new part, `texts.md` every new text key, and `privacy.md` everything new the chat stores or sends.
 - [ ] Nothing describes features of a later version as available, and nothing says "to come".
 - [ ] `llms.txt` and `skills/askdare/SKILL.md` know the new features.
