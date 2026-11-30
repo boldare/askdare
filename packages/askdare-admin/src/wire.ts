@@ -133,7 +133,7 @@ export interface WireVersion {
   readonly conversations: number;
   readonly turns: number;
   readonly failed: number;
-  /** `null` when a model the version answered with has no price. */
+  /** `null` when a model the version answered with has no price, or it answered no turn. */
   readonly cost: number | null;
   readonly costPerConversation: number | null;
   readonly up: number;

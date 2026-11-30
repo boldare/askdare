@@ -183,6 +183,42 @@ describe('dashboard app', () => {
     render(null, root);
   });
 
+  it('compares the versions of a scope of one bot without a pick', async () => {
+    const asked: [string, unknown][] = [];
+    const single: DashboardHost = {
+      role: 'viewer',
+      bots: ['support'],
+      call: async (action, input) => {
+        asked.push([action, input]);
+        return answers[action];
+      },
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={single} />, root));
+    await flush();
+    await act(() => click(root, 'Versions'));
+    await flush();
+    expect(root.querySelector('tbody th')?.textContent).toBe('v1');
+    expect(asked).toContainEqual(['versions', expect.objectContaining({ bot: 'support' })]);
+    const version = root.querySelectorAll('select')[2] as HTMLSelectElement;
+    version.value = 'v1';
+    await act(() => {
+      version.dispatchEvent(new Event('change'));
+    });
+    await flush();
+    expect(asked.at(-1)).toEqual([
+      'days',
+      expect.objectContaining({ bot: 'support', version: 'v1' }),
+    ]);
+    // Leaves the tab's remembered version as the tests after expect it.
+    version.value = '';
+    await act(() => {
+      version.dispatchEvent(new Event('change'));
+    });
+    render(null, root);
+  });
+
   it('drops a bot chosen earlier in the tab that is outside the scope', async () => {
     // The test before left `docs` chosen; this user sees `support` only.
     const asked: unknown[] = [];
@@ -253,7 +289,7 @@ describe('dashboard app', () => {
       '0',
       '0',
       '0',
-      'no price',
+      '–',
       '–',
       '0',
       '1',

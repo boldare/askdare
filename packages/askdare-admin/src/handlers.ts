@@ -315,7 +315,8 @@ function versionsAnswer(
       conversations: sums.conversations,
       turns: sums.turns,
       failed: sums.failed,
-      cost: sums.cost,
+      // No turn, nothing priced: not a cost of zero.
+      cost: sums.turns === 0 ? null : sums.cost,
       costPerConversation:
         sums.cost === null || sums.conversations === 0 ? null : sums.cost / sums.conversations,
       up: sums.up,

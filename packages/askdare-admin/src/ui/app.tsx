@@ -82,8 +82,10 @@ export function App({ host }: Props) {
   const [bot, setBot] = useState<string>(
     host.bots && !host.bots.includes(remembered.bot) ? '' : remembered.bot,
   );
-  // Version names are per bot (ADR-0039): the filter needs one, and forgets its version with it.
-  const [version, setVersion] = useState<string>(bot ? remembered.version : '');
+  // Version names are per bot (ADR-0039): the filter needs one, the chosen bot or the scope's
+  // only one, and forgets its version with it.
+  const oneBot = bot || (host.bots?.length === 1 ? (host.bots[0] ?? '') : '');
+  const [version, setVersion] = useState<string>(oneBot ? remembered.version : '');
   // A viewer reads the daily totals only (ADR-0034): no lists, comments or transcripts.
   const lists = host.role !== 'viewer';
   const [chosen, setView] = useState<View>(remembered.view);
@@ -94,10 +96,14 @@ export function App({ host }: Props) {
   remembered.view = view;
   const [review, setReview] = useState<string | undefined>();
   const range = lastDays(days);
-  const filter: Filter = { ...range, ...(bot ? { bot, ...(version ? { version } : {}) } : {}) };
+  const filter: Filter = {
+    ...range,
+    ...(bot ? { bot } : {}),
+    ...(oneBot && version ? { bot: oneBot, version } : {}),
+  };
   const overview = useQuery<WireDays>(host, 'days', filter, JSON.stringify(filter));
   // Every version of the bot in the range: the filter's choices and the Versions table.
-  const versionsInput = bot ? { ...range, bot } : undefined;
+  const versionsInput = oneBot ? { ...range, bot: oneBot } : undefined;
   const versions = useQuery<WireVersions>(
     host,
     'versions',
@@ -107,8 +113,7 @@ export function App({ host }: Props) {
   const bots = host.bots ?? overview.data?.bots ?? [];
   // A scope of several bots lists one at a time (ADR-0034, decision 3); totals sum the scope.
   // Versions are compared within one bot.
-  const pickBot =
-    !bot && (view === 'versions' || (view !== 'overview' && (host.bots?.length ?? 0) > 1));
+  const pickBot = view === 'versions' ? !oneBot : !bot && view !== 'overview' && !!host.bots?.[1];
 
   return (
     <div class="askdare-dashboard">
@@ -165,7 +170,7 @@ export function App({ host }: Props) {
               ))}
             </select>
           </label>
-          {bot ? (
+          {oneBot ? (
             <label>
               Version{' '}
               <select value={version} onChange={(event) => setVersion(event.currentTarget.value)}>
@@ -442,7 +447,7 @@ function Versions({ state }: { readonly state: { data?: WireVersions; error?: st
                 <td>{formatInteger(row.conversations)}</td>
                 <td>{formatInteger(row.turns)}</td>
                 <td>{formatInteger(row.failed)}</td>
-                <td>{formatCost(row.cost)}</td>
+                <td>{row.turns === 0 ? '–' : formatCost(row.cost)}</td>
                 <td>
                   {row.costPerConversation === null ? '–' : formatCost(row.costPerConversation)}
                 </td>

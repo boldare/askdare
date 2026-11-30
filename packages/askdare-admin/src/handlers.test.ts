@@ -409,6 +409,7 @@ describe('dashboard handlers', () => {
         unanswered: { rate: null, n: 0 },
         handoffs: { rate: null, n: 0 },
         leadsPer100: null,
+        cost: null,
         costPerConversation: null,
         firstDay: null,
       });
