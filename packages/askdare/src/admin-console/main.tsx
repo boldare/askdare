@@ -16,18 +16,22 @@ import { BoldareLogo, Orb } from './marks';
 import { Playground } from './playground';
 import { SignIn } from './sign-in';
 import { type ConfigView, can, type SessionView } from './types';
-import { describeError, ErrorNotice, Icon, type IconName, Spinner } from './ui';
+import { describeError, ErrorNotice, Icon, type IconName, Lazy, lazyView, Spinner } from './ui';
 import './console.css';
+
+/** The Tests view, from a chunk of its own: only a `developer` who opens it needs it. */
+const tests = lazyView(() => import('./tests').then((module) => module.Tests));
 
 const root = document.getElementById('askdare-console');
 const [dashboardScript, dashboardStyle] = (root?.dataset['dashboard'] ?? '').split(' ');
 
-const VIEWS = ['Bots', 'Doctor', 'Playground', 'Conversations', 'Dashboard'] as const;
+const VIEWS = ['Bots', 'Doctor', 'Playground', 'Tests', 'Conversations', 'Dashboard'] as const;
 type View = (typeof VIEWS)[number];
 const VIEW_ICONS: Readonly<Record<View, IconName>> = {
   Bots: 'bots',
   Doctor: 'doctor',
   Playground: 'chat',
+  Tests: 'ok',
   Conversations: 'inbox',
   Dashboard: 'chart',
 };
@@ -45,6 +49,8 @@ function intro(view: View, session: SessionView): ComponentChildren {
       return 'Live checks of every bot with this server’s OpenAI key and stores.';
     case 'Playground':
       return 'Talk to a bot as a visitor would. These are real turns: they count against the bot’s limits and budgets and reach onUsage.';
+    case 'Tests':
+      return 'Each bot’s test cases from eval.cases, run through the same path as npx @boldare/askdare eval. These are real turns: they count against the bot’s limits and budgets and reach onUsage. Results stay in this page.';
     case 'Conversations':
       return `The last ${session.retentionDays} days in the admin store “${session.store?.name ?? ''}”.${
         session.store?.transcripts
@@ -55,6 +61,15 @@ function intro(view: View, session: SessionView): ComponentChildren {
       return 'Cost, ratings, unanswered questions, leads and handoffs over time.';
   }
 }
+
+/** Each bot's language, `auto` included, for drafts from 👎 answers. */
+const languagesOf = (config: ConfigView): Record<string, string> =>
+  Object.fromEntries(
+    config.bots.map((bot) => [
+      bot.id,
+      String((bot['widget'] as { locale?: unknown } | undefined)?.locale ?? 'auto'),
+    ]),
+  );
 
 function Console(props: { readonly session: SessionView; readonly onSignOut: () => void }) {
   const { session } = props;
@@ -153,6 +168,7 @@ function Console(props: { readonly session: SessionView; readonly onSignOut: () 
         {config && view === 'Bots' && <Bots config={config} />}
         {config && view === 'Doctor' && <Doctor bots={config.bots} />}
         {config && view === 'Playground' && <Playground bots={config.bots} />}
+        {config && view === 'Tests' && <Lazy view={tests} props={{ bots: config.bots }} />}
         {config && view === 'Conversations' && (
           <Conversations
             retentionDays={session.retentionDays}
@@ -160,6 +176,7 @@ function Console(props: { readonly session: SessionView; readonly onSignOut: () 
             scoped={session.scoped}
             reviewing={reviewing}
             canDelete={can(role, 'owner')}
+            languages={languagesOf(config)}
           />
         )}
         {view === 'Dashboard' && dashboardScript && dashboardStyle && (

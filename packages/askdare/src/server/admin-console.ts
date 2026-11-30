@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { dayOf } from '../admin/bounds';
 import type { AdminDashboard } from '../admin/dashboard';
-import type { AdminConversationSummary } from '../admin/port';
+import type { AdminConversationSummary, AdminStore } from '../admin/port';
 import { type Bot, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
 import { hasVersion, instructionsFor, versionNames } from '../bot/versions';
@@ -14,8 +14,10 @@ import { itemHistory } from '../conversations/history';
 import type { ConversationInfo, ConversationStoreCheck } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
 import { AskdareError, toAskdareError } from '../errors';
+import type { EvalCase } from '../eval/format';
 import type { ChatHandoffReport } from '../handoff/report';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
+import { EVAL_PROTOCOL } from '../protocol/eval';
 import type { HistoryMessage } from '../protocol/history';
 import type { AdminGrant } from '../security/tokens';
 import type { AdminWriter } from './admin-records';
@@ -30,6 +32,7 @@ import {
   SECRET_ACCESS,
   scopedReads,
 } from './admin-roles';
+import { createEvalRoute, type EvalRoute, resolveEvalOptions } from './eval';
 import { explain } from './explain';
 import type { HandlerConfig } from './handler';
 import type { Handoffs, HandoffVisitor } from './handoff';
@@ -49,10 +52,13 @@ export interface ConsoleAssets {
   readonly ADMIN_CSS: string;
   readonly ADMIN_JS_FILE: string;
   readonly ADMIN_CSS_FILE: string;
-  /** The script's chunks by published name: Preact, shared, and the Markdown renderer. */
+  /**
+   * The script's chunks by published name: Preact and the console's common parts, which it
+   * imports at once, and the Markdown renderer, the Tests view and the draft, loaded on use.
+   */
   readonly ADMIN_CHUNKS: Readonly<Record<string, string>>;
-  /** The chunk the script imports at once, preloaded beside it. */
-  readonly ADMIN_PRELOAD_FILE: string;
+  /** The chunks the script imports at once, preloaded beside it. */
+  readonly ADMIN_PRELOAD_FILES: readonly string[];
 }
 
 export interface AdminConsoleConfig {
@@ -115,7 +121,16 @@ const conversationsBody = z.object({
   source: z.enum(['chat', 'console', 'all']).optional(),
   cursor: z.string().min(1).max(1024).optional(),
 });
+const casesBody = z.object({ bot: z.string().min(1).max(64) });
+const runCaseBody = z.object({
+  bot: z.string().min(1).max(64),
+  /** The case's place in the bot's list, with its ID: a list from before a deploy runs nothing. */
+  index: z.number().int().min(0).max(100_000),
+  id: z.string().min(1).max(128),
+});
 const anyBody = z.unknown();
+/** Pages of 👎 ratings a review reads to find its conversation's (ADR-0035, decision 2). */
+const RATING_PAGES = 5;
 const doctorBody = z.object({ stream: z.boolean().optional() });
 
 /** What the console's doctor streams while it runs: the shared store checks, then each bot's own. */
@@ -158,6 +173,52 @@ function reviewMarkers(message: HistoryMessage): Record<string, unknown> {
       ? { forms: message.forms.map(({ name, purpose, state }) => ({ name, purpose, state })) }
       : {}),
   };
+}
+
+/**
+ * The 👎 ratings of one conversation, by the rated answer's item ID, with the visitor's comment.
+ * The admin store lists ratings by day and bot, not by conversation, so this reads the days the
+ * conversation was active and the day after, newest first, a few pages at most: a rating given
+ * later, or past those pages on a very busy bot, isn't found, and the review shows no draft for it.
+ */
+export async function conversationRatings(
+  store: AdminStore,
+  conversation: {
+    readonly id: string;
+    readonly bot: string;
+    readonly firstAt: number;
+    readonly lastAt: number;
+  },
+  signal: AbortSignal,
+  now: number = Date.now(),
+): Promise<ReadonlyMap<string, { readonly comment?: string | undefined }>> {
+  const found = new Map<string, { readonly comment?: string | undefined }>();
+  // Within the 400 days a store answers, and never past today.
+  const to = Math.min(now, conversation.lastAt + DAY_MS);
+  const from = Math.max(conversation.firstAt, to - 399 * DAY_MS);
+  let cursor: string | undefined;
+  for (let page = 0; page < RATING_PAGES; page += 1) {
+    const result = await store.ratings(
+      {
+        from: dayOf(from),
+        to: dayOf(to),
+        bot: conversation.bot,
+        source: 'all',
+        rating: 'down',
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      },
+      signal,
+    );
+    for (const rating of result.items) {
+      if (rating.conversationId === conversation.id && !found.has(rating.itemId)) {
+        found.set(rating.itemId, rating.comment ? { comment: rating.comment } : {});
+      }
+    }
+    cursor = result.cursor;
+    if (!cursor) break;
+  }
+  return found;
 }
 
 /** Compares two strings in constant time for their length, through their SHA-256 digests. */
@@ -766,6 +827,87 @@ export function createAdminConsole(
     return new Response(null, { status: 204, headers: CONSOLE_HEADERS });
   };
 
+  /** The eval path, for the Tests view: only with `eval` set (ADR-0035, decision 6). */
+  const evalRoute: EvalRoute | undefined = config.eval
+    ? createEvalRoute({
+        config,
+        options: config.eval,
+        report,
+        deleteConversation: dependencies.deleteConversation,
+      })
+    : undefined;
+  let evalFiles: ReturnType<typeof resolveEvalOptions>['cases'] | undefined;
+  /**
+   * One bot's cases from `eval.cases`, in the order of the files and their cases, each with the
+   * language it runs in. Checked on the first request that needs them, as secrets are.
+   */
+  const casesOf = (
+    botId: string,
+  ): readonly { readonly language: string; readonly case: EvalCase }[] => {
+    if (!config.eval) return [];
+    if (!evalFiles) {
+      try {
+        evalFiles = resolveEvalOptions(config.eval).cases;
+      } catch (error) {
+        // An invalid case file is the app's mistake: the logs name it, the page says to look.
+        throw new AskdareError('bot_unavailable', { cause: error });
+      }
+    }
+    return evalFiles.flatMap((file) =>
+      file.cases
+        .filter((item) => (item.bot ?? file.bot) === botId)
+        .map((item) => ({ language: item.language ?? file.language, case: item })),
+    );
+  };
+
+  /** A bot's eval cases for the Tests view (`developer`, the bot in scope). */
+  const listCases = async (request: Request, session: Session): Promise<Response> => {
+    const body = await readJson(request, casesBody);
+    const bot = findBot(body.bot);
+    if (!inScope(session, bot.id)) throw new AskdareError('not_found');
+    return json({
+      cases: casesOf(bot.id).map((found) => ({ ...found.case, language: found.language })),
+    });
+  };
+
+  /**
+   * One run of one case, through the eval path (ADR-0035, decision 6), with the answer. Its turns
+   * count against the playground's limits for this admin and the bot's budgets, and reach
+   * `onUsage` with `source: 'eval'`; the result stays in the page (ADR-0016).
+   */
+  const runCase = async (request: Request, session: Session): Promise<Response> => {
+    const body = await readJson(request, runCaseBody);
+    const bot = findBot(body.bot);
+    if (!evalRoute || !inScope(session, bot.id)) throw new AskdareError('not_found');
+    const found = casesOf(bot.id)[body.index];
+    if (!found || found.case.id !== body.id) throw new AskdareError('not_found');
+    const { visitorId } = await playgroundOwner(session);
+    const clientIp = config.clientIp(request);
+    const response = await evalRoute.run(
+      request,
+      bot,
+      {
+        protocol: EVAL_PROTOCOL,
+        bot: bot.id,
+        language: found.language,
+        case: found.case,
+        answer: true,
+      },
+      (target, keys) =>
+        config.limits.beginTurn(target, {
+          clientIp,
+          visitorId,
+          conversationId: keys.conversationId,
+          inputChars: keys.inputChars,
+          attachmentTokens: 0,
+        }),
+    );
+    for (const [name, value] of Object.entries(CONSOLE_HEADERS)) {
+      response.headers.set(name, value);
+    }
+    return response;
+  };
+
   /**
    * The admin store's conversations of the last `retentionDays`, with sealed references: of the
    * scope's bots only, and with a scope of several, of the one the page names.
@@ -863,28 +1005,85 @@ export function createAdminConsole(
           (message) => [message.id, reviewMarkers(message)] as const,
         ),
       );
+      const first = records[0];
+      const rated = await ratedAnswers(store, id, request.signal, {
+        bot: first?.bot ?? '',
+        firstAt: first?.at ?? 0,
+        lastAt: records.at(-1)?.at ?? 0,
+      });
       return json({
         // The playground's conversations: their handoffs were previews, never delivered.
-        source: records[0]?.source ?? 'chat',
+        source: first?.source ?? 'chat',
+        bot: first?.bot,
         transcript: records.map(({ conversationId: _id, visitor: _visitor, ...record }) => ({
           ...record,
           ...(record.itemId ? marked.get(record.itemId) : {}),
+          ...(record.itemId ? rated.marks.get(record.itemId) : {}),
         })),
+        ...(rated.signedIn ? { signedIn: true } : {}),
       });
     }
     if ('error' in read) throw read.error;
     const history = read.history;
-    if (!history) return json({ transcript: [] });
+    if (!history || !info) return json({ transcript: [] });
+    const rated = await ratedAnswers(store, id, request.signal, {
+      bot: info.botId,
+      firstAt: info.createdAt,
+      lastAt: info.updatedAt,
+      info,
+    });
     return json({
       source: history.console ? 'console' : 'chat',
+      bot: info.botId,
       messages: history.messages.map((message) => ({
         role: message.role,
         text: message.text,
         attachments: message.attachments,
         citations: message.citations,
         ...reviewMarkers(message),
+        ...(message.role === 'assistant' ? rated.marks.get(message.id) : {}),
       })),
+      ...(rated.signedIn ? { signedIn: true } : {}),
     });
+  };
+
+  /**
+   * The review's 👎 answers, marked with the visitor's comment, so a reviewer can draft a test case
+   * from one (ADR-0035, decision 2); and, when there are any, whether the visitor was signed in,
+   * since askdare keeps no identity with a conversation and the draft can't scrub it. Best effort:
+   * a review without the marks is still a review.
+   */
+  const ratedAnswers = async (
+    store: AdminStore,
+    id: string,
+    signal: AbortSignal,
+    conversation: {
+      readonly bot: string;
+      readonly firstAt: number;
+      readonly lastAt: number;
+      readonly info?: ConversationInfo | undefined;
+    },
+  ): Promise<{
+    readonly marks: ReadonlyMap<string, { readonly rated: 'down'; readonly comment?: string }>;
+    readonly signedIn: boolean;
+  }> => {
+    try {
+      const ratings = await conversationRatings(store, { id, ...conversation }, signal);
+      if (ratings.size === 0) return { marks: new Map(), signedIn: false };
+      const info = conversation.info ?? (await config.conversations.info(id, signal));
+      return {
+        marks: new Map(
+          [...ratings].map(([itemId, { comment }]) => [
+            itemId,
+            { rated: 'down' as const, ...(comment ? { comment } : {}) },
+          ]),
+        ),
+        signedIn: info?.owner.startsWith('user:') === true,
+      };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { marks: new Map(), signedIn: false };
+    }
   };
 
   /**
@@ -1009,7 +1208,7 @@ export function createAdminConsole(
 <title>askdare console</title>
 <link rel="icon" href="${CONSOLE_ICON}">
 <link rel="stylesheet" href="${base}/${built.ADMIN_CSS_FILE}">
-<link rel="modulepreload" href="${base}/${built.ADMIN_PRELOAD_FILE}">
+${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${base}/${file}">`).join('\n')}
 <script type="module" src="${base}/${built.ADMIN_JS_FILE}"></script>
 </head>
 <body>
@@ -1033,6 +1232,8 @@ export function createAdminConsole(
     conversations: listConversations,
     conversation: readConversation,
     'delete-conversation': deleteAny,
+    cases: listCases,
+    'run-case': runCase,
   };
 
   const route = async (request: Request, path: string, method: string): Promise<Response> => {

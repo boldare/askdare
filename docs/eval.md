@@ -25,9 +25,9 @@ Only a caller that knows your app's `CHAT_SECRET` can use it: the CLI mints a sh
 | Option | What it is |
 |---|---|
 | `grader` | `{ model }`: the model that grades `reference`, `declines`, `rubric` and `answerLanguage`, as `defineBot`'s `model` takes it (an ID, or `{ id, reasoning, verbosity }`). askdare names no model and has no default. Without it, cases with only deterministic checks still run. See [The grader](#the-grader). |
-| `cases` | Case files the console's Tests view runs, imported by your route (`import support from '@/evals/support.eval.json'`). Next bundles them at build time, so askdare reads no files. |
+| `cases` | Case files the console's **Tests** view runs, imported by your route (`import support from '@/evals/support.eval.json'`). Next bundles them at build time, so askdare reads no files. The CLI reads `evals/` itself and never asks the server for them. |
 
-Both are checked on the first eval request: a wrong value fails every eval request with the setting named, as a missing secret does.
+Both are checked on the first request that needs them: a wrong value fails every eval request, and the Tests view, with the setting named, as a missing secret does.
 
 ## Case files
 
@@ -316,11 +316,18 @@ An eval turn runs the bot as configured: its instructions, tools, knowledge, mod
 
 The server runs at most 8 eval requests at a time per instance, and answers `rate_limited` beyond that. Each request is one run of one case; the CLI decides how many to run and how often to repeat them.
 
+## In the console
+
+With `eval.cases` and the [admin console](admin.md) on, a `developer` runs the cases from the console's **Tests** view: one at a time or all, with the answer and every check's verdict side by side ([Tests](admin.md#tests)). These runs go through the same eval path, counted against the playground's limits for the person running them and each bot's budgets, and reach `onUsage` with `source: 'eval'`. Their results stay in the page.
+
+New cases often start from an answer a visitor rated 👎. A `reviewer` opens the conversation in the console and chooses **Draft a test case**: the page builds a case file from the visitor's turns, with personal data it can recognize replaced by placeholders, an empty `expect` and `"draft": true`, to copy into `evals/` ([Drafting a test case](admin.md#drafting-a-test-case-from-a-rated-answer)). The draft holds neither the visitor's comment nor the rated answer, and nothing about it is stored or sent. A file with a draft case doesn't run until you remove the marker.
+
 ## Safety
 
 - **Who can run cases:** only holders of `CHAT_SECRET`, who can already chat with any text by minting visitor tokens. The endpoint is off unless you set `eval`.
 - **Logs:** the server logs no case content, only status, error codes and usage, as for chat turns.
 - **Answers** are returned only when the CLI asks for them, for a person debugging locally: a bot whose tools read real data, such as an order lookup, can put that data in an answer.
 - **The grader reads untrusted text:** the answer and the passages it cited go in wrapped and JSON-encoded, and graded checks never fail a run, so an injection that fools the grader changes a reported verdict at most. The grader's reasons are model output: show them as plain text.
+- **Drafts from 👎 answers** carry a visitor's words toward your repository, so they pass through a person: scrubbed, marked as drafts, and copied by hand.
 
-See rows T43 and T44 of the [threat model](../THREAT_MODEL.md).
+See rows T43, T44 and T45 of the [threat model](../THREAT_MODEL.md).

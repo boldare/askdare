@@ -120,6 +120,9 @@ export const ACTION_ROLES: Readonly<Record<string, AdminRole>> = {
   conversations: 'reviewer',
   conversation: 'reviewer',
   'delete-conversation': 'owner',
+  // The Tests view (0.8-q4): its runs spend tokens, as the playground's do.
+  cases: 'developer',
+  'run-case': 'developer',
 };
 
 /** What a dashboard handler may read. */

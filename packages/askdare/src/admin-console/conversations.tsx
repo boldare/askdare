@@ -6,9 +6,23 @@
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { call } from './api';
+import type { DraftSource } from './draft-dialog';
 import { type Message, Thread } from './thread';
 import type { Citation, Markers } from './types';
-import { describeError, Empty, ErrorNotice, formatDate, formatNumber, Icon, Spinner } from './ui';
+import {
+  describeError,
+  Empty,
+  ErrorNotice,
+  formatDate,
+  formatNumber,
+  Icon,
+  Lazy,
+  lazyView,
+  Spinner,
+} from './ui';
+
+/** The draft of a test case, from a chunk of its own: loaded when a reviewer first opens one. */
+const draftDialog = lazyView(() => import('./draft-dialog').then((module) => module.DraftDialog));
 
 interface Summary {
   readonly reference: string;
@@ -31,17 +45,24 @@ interface TranscriptTurn extends Markers {
   readonly citations?: readonly Citation[] | undefined;
   readonly check?: string | undefined;
   readonly reason?: string | undefined;
+  readonly rated?: 'down' | undefined;
+  readonly comment?: string | undefined;
 }
 interface Review {
   /** `console` for the playground's conversations, whose handoffs were never delivered. */
   readonly source?: 'chat' | 'console' | undefined;
+  readonly bot?: string | undefined;
   readonly transcript?: readonly TranscriptTurn[];
   readonly messages?: readonly (Markers & {
     readonly role: 'user' | 'assistant';
     readonly text: string;
     readonly attachments?: number;
     readonly citations?: readonly Citation[];
+    readonly rated?: 'down' | undefined;
+    readonly comment?: string | undefined;
   })[];
+  /** The visitor was signed in; said only for a conversation with a 👎 answer. */
+  readonly signedIn?: boolean | undefined;
 }
 interface Filters {
   /** `''` for every bot, where the scope allows it. */
@@ -72,6 +93,8 @@ function threadOf(review: Review): Message[] {
         citations: turn.citations,
         handoff: turn.handoff,
         forms: turn.forms,
+        rated: turn.rated,
+        comment: turn.comment,
         note:
           (turn.check && NOTE[turn.check]) ??
           (turn.reason && NOTE[turn.reason]) ??
@@ -161,8 +184,12 @@ function ReviewPane(props: {
   readonly onClose: () => void;
   /** Set for an `owner`: the review offers to delete the conversation. */
   readonly onDeleted?: (() => void) | undefined;
+  /** Each bot's language, for drafts: a `reviewer` and up may draft a test case from a 👎. */
+  readonly languages?: Readonly<Record<string, string>> | undefined;
 }) {
   const [review, setReview] = useState<Review>();
+  /** The 👎 answer a draft is open for, by its place in the thread. */
+  const [drafting, setDrafting] = useState<number>();
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -172,6 +199,7 @@ function ReviewPane(props: {
     setReview(undefined);
     setError(undefined);
     setConfirming(false);
+    setDrafting(undefined);
     heading.current?.focus();
     call<Review>('conversation', { conversation: props.reference }).then(
       (data) => live && setReview(data),
@@ -182,7 +210,27 @@ function ReviewPane(props: {
     };
   }, [props.reference]);
   const messages = review ? threadOf(review) : [];
-  const { summary } = props;
+  const { summary, languages } = props;
+  const bot = review?.bot ?? summary?.bot;
+  const draftFrom = (index: number): DraftSource | undefined => {
+    const answer = messages[index];
+    if (!languages || !bot || !answer) return undefined;
+    const language = languages[bot];
+    const known = language !== undefined && language !== 'auto';
+    return {
+      bot,
+      language: known ? language : 'en',
+      guessedLanguage: !known,
+      turns: messages
+        .slice(0, index)
+        .filter((message) => message.role === 'user')
+        .map((message) => ({ text: message.text, attachments: message.attachments })),
+      answer: answer.text,
+      comment: answer.comment,
+      signedIn: review?.signedIn === true,
+    };
+  };
+  const draft = drafting === undefined ? undefined : draftFrom(drafting);
   const title = summary ? `Conversation with ${summary.bot}` : 'Conversation';
   // Which prompt version answered (ADR-0039): the list's, else the first stored turn's. An unnamed
   // one, `default`, goes unsaid, as in the list.
@@ -229,6 +277,7 @@ function ReviewPane(props: {
             label="Transcript"
             messages={messages}
             fromConsole={review.source === 'console'}
+            onDraft={languages && bot ? setDrafting : undefined}
           />
         ) : (
           <Empty title="Nothing is stored for this conversation" icon="inbox">
@@ -238,6 +287,9 @@ function ReviewPane(props: {
             </p>
           </Empty>
         ))}
+      {draft && (
+        <Lazy view={draftDialog} props={{ source: draft, onClose: () => setDrafting(undefined) }} />
+      )}
       {props.onDeleted && (
         <DeleteDialog
           reference={props.reference}
@@ -263,6 +315,8 @@ export function Conversations(props: {
   readonly reviewing?: string | undefined;
   /** An `owner` may delete a conversation from its review (ADR-0034, decision 2). */
   readonly canDelete?: boolean | undefined;
+  /** Each bot's language: with it, a 👎 answer offers a draft test case (ADR-0035, decision 2). */
+  readonly languages?: Readonly<Record<string, string>> | undefined;
 }) {
   const [filters, setFilters] = useState<Filters>({
     bot: props.scoped ? (props.bots[0] ?? '') : '',
@@ -472,6 +526,7 @@ export function Conversations(props: {
           reference={open}
           summary={items?.find((item) => item.reference === open)}
           onClose={() => review(undefined)}
+          languages={props.languages}
           onDeleted={
             props.canDelete
               ? () => {

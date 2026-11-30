@@ -1525,7 +1525,8 @@ interface ChatHandlerOptions {
    * regression tests of the bots' answers, run against this app by a caller that knows
    * `CHAT_SECRET`. Eval turns count toward each bot's `dailyTokens` and reach `onUsage` with
    * `source: 'eval'`; they never reach `onTranscript`, `onFeedback`, `onHandoff`, `onLead` or the
-   * admin store. Off unless set. See docs/eval.md.
+   * admin store. Off unless set. With `cases`, the console's Tests view runs those case files too,
+   * for a `developer`. See docs/eval.md.
    */
   readonly eval?: EvalOptions;
 }
