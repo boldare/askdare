@@ -321,6 +321,7 @@ The text defaults come from the built-in dictionary of the configured language. 
 | `onHandoff` | `(report: ChatHandoffReport) => void \| Promise<void>` | none | Receives each request for a person, such as `webhookHandoff()` or `emailHandoff()`. Awaited, with 10 seconds: a throw means the request failed. Required when a bot has `handoff`. See [Handoff to a person](handoff.md#where-requests-go). |
 | `onLead` | `(report: ChatLeadReport) => void \| Promise<void>` | none | Receives the values of each sent form, after the response. Required when a bot offers forms to the model. See [Forms and leads](forms.md#what-onlead-receives). |
 | `admin` | `ChatHandlerAdminOptions` | off | The admin store and the console. See [`admin`](#admin). |
+| `eval` | `EvalOptions` | off | Turns on `POST <basePath>/eval` for regression tests of the answers, run by holders of `CHAT_SECRET`. See [Testing answers](eval.md). |
 | `gallery` | `boolean` | `false` | Serves the state gallery. See [`gallery`](#gallery). |
 
 A wrong `basePath`, a duplicate bot ID, an empty `bots` list, an unsupported conversation store, a bot with `handoff` but no `onHandoff`, or a bot whose forms the model may show but no `onLead` throws a `TypeError` when the route loads. A missing key or a missing or weak secret doesn't stop the route from loading. Instead, requests that need it answer `bot_unavailable`, and `onError` receives the reason. In development (`next dev`), the chat itself says what to fix.
@@ -420,6 +421,7 @@ It may be async. askdare calls it after the stream has closed, so it never delay
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `bot` | `string` | The bot's ID. |
+| `source` | `'chat' \| 'console' \| 'eval'` | Who ran the turn: a visitor's chat, the console's [playground](admin.md), or [`askdare eval`](eval.md). |
 | `model` | `string` | The model that answered, as OpenAI reports it. The configured model if none answered. |
 | `conversation` | `string \| undefined` | A pseudonym (HMAC) of the conversation, the same for every turn of it. Undefined when none was created. |
 | `visitor` | `string` | A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's when nobody is signed in: the same value OpenAI gets as `safety_identifier`. |
