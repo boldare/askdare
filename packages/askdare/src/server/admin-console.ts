@@ -10,7 +10,7 @@ import type { AdminConversationSummary } from '../admin/port';
 import { type Bot, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
 import { itemHistory } from '../conversations/history';
-import type { ConversationStoreCheck } from '../conversations/port';
+import type { ConversationInfo, ConversationStoreCheck } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
 import { AskdareError, toAskdareError } from '../errors';
 import type { ChatHandoffReport } from '../handoff/report';
@@ -18,6 +18,17 @@ import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
 import type { HistoryMessage } from '../protocol/history';
 import type { AdminGrant } from '../security/tokens';
 import type { AdminWriter } from './admin-records';
+import {
+  ACTION_ROLES,
+  type AdminAccess,
+  type AdminAllow,
+  type AdminRole,
+  hasRole,
+  inScope,
+  readAllow,
+  SECRET_ACCESS,
+  scopedReads,
+} from './admin-roles';
 import { explain } from './explain';
 import type { HandlerConfig } from './handler';
 import type { Handoffs, HandoffVisitor } from './handoff';
@@ -44,8 +55,11 @@ export interface ConsoleAssets {
 }
 
 export interface AdminConsoleConfig {
-  /** `sub` values of identity tokens allowed in (ADR-0009, audience `askdare:admin`). */
-  readonly allow: readonly string[];
+  /**
+   * Who may sign in with an identity token (ADR-0009, audience `askdare:admin`), by `sub`, and
+   * with which role and bots (ADR-0034). Read on the console's first request.
+   */
+  readonly allow?: AdminAllow | undefined;
   readonly dashboard?: AdminDashboard | undefined;
   /** `ADMIN_SECRET`, checked; undefined when the secret sign-in is off. Throws for a weak one. */
   readonly secret: () => string | undefined;
@@ -92,6 +106,7 @@ const messageBody = z.object({
 });
 const referenceBody = z.object({ conversation: z.string().min(1).max(4096) });
 const conversationsBody = z.object({
+  bot: z.string().min(1).max(64).optional(),
   order: z.enum(['latest', 'tokens']).default('latest'),
   rated: z.literal('down').optional(),
   source: z.enum(['chat', 'console', 'all']).optional(),
@@ -308,7 +323,11 @@ export interface AdminConsoleDependencies {
   readonly console: AdminConsoleConfig;
   readonly findBot: (botId: string) => Bot;
   readonly report: (error: AskdareError) => void;
-  readonly doctor: (onProgress?: (event: DoctorProgress) => void) => Promise<DoctorReport>;
+  /** The shared store checks, then each bot's own, of the bots `only` keeps (every bot without). */
+  readonly doctor: (
+    onProgress?: (event: DoctorProgress) => void,
+    only?: (botId: string) => boolean,
+  ) => Promise<DoctorReport>;
   /** Deletes a conversation the caller checked: admin records, the conversation, then its files. */
   readonly deleteConversation: (conversationId: string, signal: AbortSignal) => Promise<void>;
   /**
@@ -342,7 +361,8 @@ export function createAdminConsole(
   const consoleConfig = dependencies.console;
   const writer = admin.writer;
   const dashboard = consoleConfig.dashboard;
-  const allow = new Set(consoleConfig.allow);
+  /** `allow` read once, on the console's first request (ADR-0034, decision 4). */
+  let users: ReadonlyMap<string, AdminAccess> | undefined;
   let assets: Promise<ConsoleAssets> | undefined;
   const loadAssets = (): Promise<ConsoleAssets> => {
     assets ??= consoleConfig.assets().catch((error: unknown) => {
@@ -373,7 +393,26 @@ export function createAdminConsole(
    * error; `allow` without IDENTITY_SECRET is said once, since no identity sign-in can work.
    */
   let warnedIdentity = false;
-  const checkSetup = (): void => {
+  const checkSetup = (): ReadonlyMap<string, AdminAccess> => {
+    if (users === undefined) {
+      let read: ReturnType<typeof readAllow>;
+      try {
+        read = readAllow(
+          consoleConfig.allow,
+          config.bots.map((bot) => bot.id),
+        );
+      } catch (error) {
+        // An unknown role or `bots: []` is a mistake: nobody signs in until it is fixed.
+        throw new AskdareError('bot_unavailable', { cause: error });
+      }
+      users = read.users;
+      if (read.unknownBots.length > 0) {
+        console.warn(
+          `[askdare] admin.console.allow names bots no bot has: ${read.unknownBots.join(', ')}. Their users see only the records stored under those IDs.`,
+        );
+      }
+    }
+    const allow = users;
     const secret = consoleConfig.secret();
     if (secret === undefined && allow.size === 0) {
       throw new AskdareError('bot_unavailable', {
@@ -397,63 +436,113 @@ export function createAdminConsole(
         );
       }
     }
+    return allow;
   };
 
-  const fingerprint = async (subject: string, secret?: string): Promise<string> => {
+  /**
+   * A pseudonym of `ADMIN_SECRET`, or of a user with their role and bots (ADR-0034, decision 5):
+   * rotating the secret, or changing a user's role or bots, changes it.
+   */
+  const fingerprint = async (
+    who: { readonly secret: string } | { readonly user: string; readonly access: AdminAccess },
+  ): Promise<string> => {
     const tokens = await config.tokens();
     return tokens.pseudonym(
-      secret === undefined ? `askdare-admin-user:${subject}` : `askdare-admin-secret:${secret}`,
+      'secret' in who
+        ? `askdare-admin-secret:${who.secret}`
+        : `askdare-admin-user:${JSON.stringify([who.user, who.access.role, who.access.bots ?? null])}`,
     );
   };
 
-  /** The session behind the request's Bearer token, still valid for the current configuration. */
-  const authorize = async (request: Request): Promise<Session> => {
+  /** The access a subject has under the current configuration; undefined once it has none. */
+  const currentAccess = async (
+    allow: ReadonlyMap<string, AdminAccess>,
+    subject: string,
+  ): Promise<{ readonly access: AdminAccess; readonly fingerprint: string } | undefined> => {
+    if (subject === 'secret') {
+      const secret = consoleConfig.secret();
+      return secret === undefined
+        ? undefined
+        : { access: SECRET_ACCESS, fingerprint: await fingerprint({ secret }) };
+    }
+    if (!subject.startsWith('user:') || !config.identity?.()) return undefined;
+    const user = subject.slice('user:'.length);
+    const access = allow.get(user);
+    return access && { access, fingerprint: await fingerprint({ user, access }) };
+  };
+
+  const sameScope = (a: AdminAccess, b: AdminAccess): boolean =>
+    a.role === b.role && JSON.stringify(a.bots ?? null) === JSON.stringify(b.bots ?? null);
+
+  /**
+   * The session behind the request's Bearer token, still valid for the current configuration: a
+   * rotated secret, or a user removed from `allow` or given another role or bots, ends it here.
+   */
+  const authorize = async (
+    request: Request,
+    allow: ReadonlyMap<string, AdminAccess>,
+  ): Promise<Session> => {
     config.limits.checkAdmin();
     assertSameOrigin(request);
     const tokens = await config.tokens();
     const session = await tokens.verifyAdmin(bearerToken(request));
-    let current: string | undefined;
-    if (session.subject === 'secret') {
-      const secret = consoleConfig.secret();
-      current = secret === undefined ? undefined : await fingerprint('secret', secret);
-    } else if (session.subject.startsWith('user:')) {
-      const id = session.subject.slice('user:'.length);
-      current = allow.has(id) && config.identity?.() ? await fingerprint(id) : undefined;
-    }
-    // A rotated secret, or a user removed from `allow`, ends the session here.
-    if (current === undefined || current !== session.fingerprint) {
+    const current = await currentAccess(allow, session.subject);
+    if (
+      current === undefined ||
+      current.fingerprint !== session.fingerprint ||
+      !sameScope(current.access, session)
+    ) {
       throw new AskdareError('unauthorized');
     }
     return session;
   };
 
-  const signIn = async (request: Request): Promise<Response> => {
+  /**
+   * Signs in, and answers with what the page needs to draw itself for the role (ADR-0034,
+   * decision 2): the bots in scope, the admin store and whether there is a dashboard. A `viewer`
+   * then never asks for `config`.
+   */
+  const signIn = async (
+    request: Request,
+    allow: ReadonlyMap<string, AdminAccess>,
+  ): Promise<Response> => {
     assertSameOrigin(request);
     await config.limits.checkAdminSignIn(config.clientIp(request));
     const body = await readJson(request, signInBody);
     const tokens = await config.tokens();
     let subject: string | undefined;
-    let print: string | undefined;
     if ('secret' in body) {
       const secret = consoleConfig.secret();
-      if (secret !== undefined && (await sameSecret(body.secret, secret))) {
-        subject = 'secret';
-        print = await fingerprint('secret', secret);
-      }
+      if (secret !== undefined && (await sameSecret(body.secret, secret))) subject = 'secret';
     } else {
       const verifier = config.identity?.();
       const result = verifier
         ? await verifier.verify(body.identity, ADMIN_IDENTITY_AUDIENCE, ADMIN_IDENTITY_MAX_SECONDS)
         : undefined;
       if (result?.ok && allow.has(result.verified.identity.id)) {
-        const id = result.verified.identity.id;
-        subject = `user:${id}`;
-        print = await fingerprint(id);
+        subject = `user:${result.verified.identity.id}`;
       }
     }
-    if (subject === undefined || print === undefined) throw new AskdareError('unauthorized');
-    const issued = await tokens.issueAdmin({ subject, fingerprint: print });
-    return json({ token: issued.token, expiresAt: issued.expiresAt });
+    const current = subject === undefined ? undefined : await currentAccess(allow, subject);
+    if (subject === undefined || current === undefined) throw new AskdareError('unauthorized');
+    const { access } = current;
+    const issued = await tokens.issueAdmin({
+      subject,
+      fingerprint: current.fingerprint,
+      role: access.role,
+      ...(access.bots === undefined ? {} : { bots: access.bots }),
+    });
+    return json({
+      token: issued.token,
+      expiresAt: issued.expiresAt,
+      role: access.role,
+      // A scope lists its bots, configured or not: records of a removed bot stay reachable.
+      bots: access.bots ?? config.bots.map((bot) => bot.id),
+      scoped: access.bots !== undefined,
+      store: writer ? { name: writer.store.name, transcripts: writer.transcripts } : null,
+      retentionDays: admin.retentionDays,
+      dashboard: dashboard !== undefined && writer !== undefined,
+    });
   };
 
   /** The playground's pseudonymous visitor and owner for this admin (ADR-0032, decision 7). */
@@ -474,17 +563,18 @@ export function createAdminConsole(
   const seal = async (session: Session, conversationId: string): Promise<string> =>
     (await config.tokens()).sealAdminReference(conversationId, session.session, session.expiresAt);
 
-  const configView = (): Response =>
+  /** The configured bots in scope; the page's other needs came with the sign-in answer. */
+  const configView = (session: Session): Response =>
     json({
-      bots: config.bots.map(consoleBotView),
-      store: writer ? { name: writer.store.name, transcripts: writer.transcripts } : null,
-      retentionDays: admin.retentionDays,
+      bots: config.bots.filter((bot) => inScope(session, bot.id)).map(consoleBotView),
     });
 
   /** A playground turn: the normal turn path, with the bot's limits, marked `console`. */
   const sendMessage = async (request: Request, session: Session): Promise<Response> => {
     const body = await readJson(request, messageBody);
     const bot = findBot(body.botId);
+    // A bot outside the scope answers as an unknown one does.
+    if (!inScope(session, bot.id)) throw new AskdareError('not_found');
     const tokens = await config.tokens();
     const { visitorId, owner } = await playgroundOwner(session);
     const conversationId =
@@ -583,7 +673,9 @@ export function createAdminConsole(
     const { owner } = await playgroundOwner(session);
     const signal = AbortSignal.timeout(60_000);
     const info = await config.conversations.info(id, signal);
-    if (info?.owner === owner) await dependencies.deleteConversation(id, signal);
+    if (info?.owner === owner && inScope(session, info.botId)) {
+      await dependencies.deleteConversation(id, signal);
+    }
     return new Response(null, { status: 204, headers: CONSOLE_HEADERS });
   };
 
@@ -592,9 +684,12 @@ export function createAdminConsole(
     return writer;
   };
 
-  /** The admin store's conversations of the last `retentionDays`, with sealed references. */
+  /**
+   * The admin store's conversations of the last `retentionDays`, with sealed references: of the
+   * scope's bots only, and with a scope of several, of the one the page names.
+   */
   const listConversations = async (request: Request, session: Session): Promise<Response> => {
-    const { store } = requireStore();
+    const store = scopedReads(requireStore().store, session);
     const body = await readJson(request, conversationsBody);
     const now = Date.now();
     const days = Math.min(admin.retentionDays, 400);
@@ -604,6 +699,7 @@ export function createAdminConsole(
         to: dayOf(now),
         order: body.order,
         limit: 25,
+        ...(body.bot ? { bot: body.bot } : {}),
         ...(body.rated ? { rated: body.rated } : {}),
         ...(body.source ? { source: body.source } : {}),
         ...(body.cursor ? { cursor: body.cursor } : {}),
@@ -626,10 +722,11 @@ export function createAdminConsole(
   const readHistory = async (
     id: string,
     signal: AbortSignal,
+    known?: ConversationInfo,
   ): Promise<
     { readonly messages: readonly HistoryMessage[]; readonly console: boolean } | undefined
   > => {
-    const info = await config.conversations.info(id, signal);
+    const info = known ?? (await config.conversations.info(id, signal));
     const bot = info ? config.bots.find((candidate) => candidate.id === info.botId) : undefined;
     if (!info || !bot) return undefined;
     const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
@@ -651,6 +748,14 @@ export function createAdminConsole(
     const body = await readJson(request, referenceBody);
     const id = await openReference(session, body.conversation);
     const records = await store.transcript(id, request.signal);
+    // The conversation's bot must be in scope (ADR-0034, decision 3), checked here rather than
+    // trusting the list the reference came from: from its records, else the conversation store.
+    const info =
+      records.length > 0 ? undefined : await config.conversations.info(id, request.signal);
+    if (!inScope(session, records[0]?.bot ?? info?.botId)) throw new AskdareError('not_found');
+    if (records.some((record) => !inScope(session, record.bot))) {
+      throw new AskdareError('not_found');
+    }
     // The history gives the transcript records their markers, or without records is the review
     // itself. With records, it is read only for a bot that can hand off or show forms, so other
     // bots' reviews cost no extra store request.
@@ -664,7 +769,7 @@ export function createAdminConsole(
     } =
       records.length > 0 && !marks
         ? {}
-        : await readHistory(id, request.signal).then(
+        : await readHistory(id, request.signal, info).then(
             (history) => ({ history }),
             (error: unknown) => ({ error }),
           );
@@ -703,9 +808,11 @@ export function createAdminConsole(
    * Doctor from the page. With `stream`, an SSE stream of each finished part (`stores`, then a
    * `bot` per bot), then `done`, or an `error`: seven bots take about 40 seconds, one at a time.
    */
-  const runDoctor = async (request: Request): Promise<Response> => {
+  const runDoctor = async (request: Request, session: Session): Promise<Response> => {
     const body = await readJson(request, doctorBody);
-    if (!body.stream) return json(await dependencies.doctor());
+    // The shared store checks name the stores and hold no bot's data; bots run in scope only.
+    const only = session.bots === undefined ? undefined : (id: string) => inScope(session, id);
+    if (!body.stream) return json(await dependencies.doctor(undefined, only));
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -717,7 +824,7 @@ export function createAdminConsole(
           }
         };
         try {
-          await dependencies.doctor(send);
+          await dependencies.doctor(send, only);
           send({ type: 'done' });
         } catch (error) {
           const failure = toAskdareError(error);
@@ -741,6 +848,13 @@ export function createAdminConsole(
     });
   };
 
+  /** The least role of a dashboard action: as the dashboard declares it, else `owner`. */
+  const dashboardRole = (action: string): AdminRole =>
+    (dashboard?.roles && Object.hasOwn(dashboard.roles, action)
+      ? dashboard.roles[action]
+      : undefined) ?? 'owner';
+
+  /** A dashboard handler, with the admin store's reads limited to the session's scope. */
   const runDashboard = async (
     request: Request,
     session: Session,
@@ -751,7 +865,7 @@ export function createAdminConsole(
         ? dashboard.handlers[action]
         : undefined;
     if (!handler) throw new AskdareError('not_found');
-    const store = requireStore().store;
+    const store = scopedReads(requireStore().store, session);
     const input = await readJson(request, anyBody);
     const tokens = await config.tokens();
     let result: unknown;
@@ -824,34 +938,44 @@ export function createAdminConsole(
     });
   };
 
+  /** The console's actions; `ACTION_ROLES` says who may run each. */
+  const actions: Readonly<
+    Record<string, (request: Request, session: Session) => Promise<Response> | Response>
+  > = {
+    config: (_request, session) => configView(session),
+    doctor: runDoctor,
+    message: sendMessage,
+    delete: deletePlayground,
+    conversations: listConversations,
+    conversation: readConversation,
+  };
+
   const route = async (request: Request, path: string, method: string): Promise<Response> => {
-    checkSetup();
+    const allow = checkSetup();
     if (method === 'GET') {
       if (path === '') return servePage();
       const file = /^\/([a-z]+\.[0-9a-f]{6,16}\.(?:js|css))$/.exec(path);
       if (file?.[1]) return serveFile(file[1]);
     } else if (method === 'POST') {
-      if (path === '/api/session') return signIn(request);
+      if (path === '/api/session') return signIn(request, allow);
       const api = /^\/api\/([a-z-]+)(?:\/([^/]+))?$/.exec(path);
       if (api?.[1]) {
-        const session = await authorize(request);
-        const action = api[1];
-        if (api[2] !== undefined) {
-          if (action === 'dashboard' && ACTION.test(api[2])) {
-            return runDashboard(request, session, api[2]);
+        const session = await authorize(request, allow);
+        const [, action, sub] = api;
+        // The permission table (ADR-0034, decision 2), checked before an action reads its body. A
+        // role too low answers as an action that doesn't exist.
+        if (sub !== undefined) {
+          if (
+            action === 'dashboard' &&
+            ACTION.test(sub) &&
+            hasRole(session.role, dashboardRole(sub))
+          ) {
+            return runDashboard(request, session, sub);
           }
-        } else if (action === 'config') {
-          return configView();
-        } else if (action === 'doctor') {
-          return runDoctor(request);
-        } else if (action === 'message') {
-          return sendMessage(request, session);
-        } else if (action === 'delete') {
-          return deletePlayground(request, session);
-        } else if (action === 'conversations') {
-          return listConversations(request, session);
-        } else if (action === 'conversation') {
-          return readConversation(request, session);
+        } else if (Object.hasOwn(actions, action) && Object.hasOwn(ACTION_ROLES, action)) {
+          const least = ACTION_ROLES[action];
+          const run = actions[action];
+          if (least && run && hasRole(session.role, least)) return run(request, session);
         }
       }
     }

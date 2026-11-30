@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ConsoleError, call, setToken } from './api';
 import { BoldareLogo, Orb } from './marks';
+import type { SessionView } from './types';
 import { describeError, ErrorNotice, Icon, Spinner } from './ui';
 
 /** The identity token the app's admin page links with, taken off the address bar at once. */
@@ -30,7 +31,7 @@ function signInError(error: unknown, withLink: boolean): string {
 }
 
 export function SignIn(props: {
-  readonly onSignedIn: () => void;
+  readonly onSignedIn: (session: SessionView) => void;
   /** Why the person is back here, such as an ended session. */
   readonly notice?: string | undefined;
 }) {
@@ -41,9 +42,9 @@ export function SignIn(props: {
     setBusy(true);
     setError(undefined);
     try {
-      const session = await call<{ token: string }>('session', body);
+      const session = await call<SessionView & { token: string }>('session', body);
       setToken(session.token);
-      props.onSignedIn();
+      props.onSignedIn(session);
     } catch (failure) {
       setError(signInError(failure, 'identity' in body));
       setBusy(false);

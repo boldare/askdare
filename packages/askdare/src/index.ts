@@ -2,6 +2,7 @@ export type {
   AdminDashboard,
   AdminDashboardHandler,
   AdminDashboardRequest,
+  AdminRole,
 } from './admin/dashboard';
 export { memoryAdminStore } from './admin/memory';
 export type {

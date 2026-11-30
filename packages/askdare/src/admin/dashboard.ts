@@ -5,10 +5,20 @@
  */
 import type { AdminStore } from './port';
 
+/**
+ * A console user's role (ADR-0034), each including the one before: `viewer` sees the dashboard's
+ * daily totals, `reviewer` also the conversations, their transcripts and the bots' configuration,
+ * `developer` also runs `doctor` and the playground, which spend tokens, and `owner` also erases.
+ */
+export type AdminRole = 'viewer' | 'reviewer' | 'developer' | 'owner';
+
 /** What a dashboard handler gets for one request, once core has checked access. */
 export interface AdminDashboardRequest {
-  /** The admin store the handler reads from. */
-  readonly store: AdminStore;
+  /**
+   * The admin store's reads, limited to the signed-in user's bots (ADR-0034, decision 3): a record
+   * of a bot outside their scope is never returned. Handlers read; core alone writes and deletes.
+   */
+  readonly store: Pick<AdminStore, 'days' | 'conversations' | 'ratings' | 'transcript'>;
   /** The request's JSON body, parsed and size-limited by core. The handler validates its shape. */
   readonly input: unknown;
   /**
@@ -32,4 +42,9 @@ export interface AdminDashboard {
   readonly style: string;
   /** Read handlers by action name (`a-z`, digits and `-`), called with POST requests only. */
   readonly handlers: Readonly<Record<string, AdminDashboardHandler>>;
+  /**
+   * The least role that may call each handler, by action name (ADR-0034, decision 2). Core checks
+   * it before the handler runs; an action not named here needs `owner`.
+   */
+  readonly roles?: Readonly<Record<string, AdminRole>> | undefined;
 }

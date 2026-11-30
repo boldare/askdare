@@ -30,6 +30,7 @@ export type {
   ChatErrorReport,
   ChatHandlerAdminConsoleOptions,
   ChatHandlerAdminOptions,
+  ChatHandlerAdminUser,
   ChatHandlerLimitsOptions,
   ChatHandlerOptions,
   ChatHandlerResumeOptions,
