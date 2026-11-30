@@ -36,7 +36,7 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 
 ## 0.8: quality and reach
 
-- **`askdare eval`:** regression tests for answers and citations, run in CI. 👎 conversations from admin become test cases. OpenAI's own Evals go read-only on 2026-11-30. It starts from spike S8's questions and grading (`spikes/s8-retrieval/`), plus a harder set: 100 or more documents, questions across languages, multi-turn follow-ups and PDFs. S8's set showed parity between `file_search` and our own retrieval, not a margin.
+- **`askdare eval`:** regression tests for answers and citations, run in CI. 👎 conversations from admin become test cases. OpenAI's own Evals go read-only on 2026-11-30. It starts from spike S8's questions and grading (`spikes/s8-retrieval/`), plus a harder set: 100 or more documents, questions across languages, multi-turn follow-ups and PDFs. S8's set showed parity between `file_search` and our own retrieval, not a margin. Decided in [ADR-0035](docs/adr/0035-eval.md), accepted 2026-11-30 with s11's evidence: JSON cases in the app's repository, run against the running app, deterministic checks gating CI and a model-graded `correct` reported until a person's grading confirms it, a 3-run baseline with per-case regressions, `--version` for prompt versions (ADR-0039).
 - **Prompt versions and A/B tests** in `defineBot`.
 - **More tools:** remote MCP tools, an `httpTool` preset, `web_search` as a fallback when `file_search` finds nothing, and approving a tool call in the chat.
 - **Model settings:** reasoning effort and verbosity, passed through and checked per model, with no model IDs in the library.
@@ -60,12 +60,12 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
   everything ───→ z1 → y1
   ```
 
-  - **Decisions:** [`x1`](tasks/0.8-x1-console-roles-adr.md) roles, [`x2`](tasks/0.8-x2-eval-adr.md) eval with spike [`s11`](tasks/0.8-s11-eval-spike.md), [`x3`](tasks/0.8-x3-model-settings-adr.md) model settings, [`x4`](tasks/0.8-x4-file-store-adr.md) file store, [`x5`](tasks/0.8-x5-tools-adr.md) tools, [`x6`](tasks/0.8-x6-prompt-versions-adr.md) prompt versions. ADR numbers 0034 to 0039 are reserved in that order.
+  - **Decisions:** [`x1`](tasks/0.8-x1-console-roles-adr.md) roles, [`x2`](docs/adr/0035-eval.md) eval (done, ADR-0035) with spike [`s11`](tasks/0.8-s11-eval-spike.md), [`x3`](tasks/0.8-x3-model-settings-adr.md) model settings, [`x4`](tasks/0.8-x4-file-store-adr.md) file store, [`x5`](tasks/0.8-x5-tools-adr.md) tools, [`x6`](tasks/0.8-x6-prompt-versions-adr.md) prompt versions. ADR numbers 0034 to 0039 are reserved in that order.
   - **Room first:** [`b1`](tasks/0.8-b1-make-room.md) frees space in the React entry and the headless case before approving a tool call adds to the chat.
   - **Hot files in 0.8:** `bot/define-bot.ts` takes model settings, prompt versions and the tool presets one after another, in that order; the protocol, `chat/*` and `react/headless.ts` change only for approving a tool call. Ports and add-ons (eval's runner, the file store and its S3 add-on, the console's roles) run beside them.
 - **Follow-ups from 0.7:**
   - **size headroom, a risk:** after 0.7 the React entry has 538 bytes left of its 34 KB and the headless case (`Root` and `useChat`) 86 of its 12 KB (gzipped, on `release/0.7` in CI; 501 and 86 with a local Node's zlib). A 0.8 feature that reaches the chat, such as approving a tool call, makes room first (ADR-0028, decision 3) or comes with an ADR that raises a budget;
-  - the console's test questions per bot (ADR-0016), which ADR-0032 left without a configuration surface; they fit `askdare eval`'s test cases;
+  - the console's test questions per bot (ADR-0016), which ADR-0032 left without a configuration surface; ADR-0035 makes them `askdare eval`'s test cases;
   - a form whose submission runs a model turn, as an opt-in per form (ADR-0031 left it out of 0.7);
   - admin metrics per conversation: handoff facts per conversation, so the resolution rate isn't a daily ratio; a better "unanswered questions" signal than the citation heuristic, such as a flag for searches that found nothing; more dashboard queries, each with its Upstash backfill (ADR-0032). They feed `askdare eval`;
   - the greeting's text follows a language switch while it is shown, if someone asks for it (ADR-0033).
