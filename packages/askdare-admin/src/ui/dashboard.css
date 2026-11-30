@@ -140,7 +140,9 @@
   color: var(--ad-error);
   font-weight: 500;
 }
-.ad-scroll {
+/* A section, so it is a named region a keyboard can focus, laid out as the block it was. */
+.askdare-dashboard .ad-scroll {
+  display: block;
   border: 1px solid var(--ad-line);
   border-radius: 16px;
   background: var(--ad-card);
