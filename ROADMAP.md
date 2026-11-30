@@ -36,11 +36,11 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 
 ## 0.8: quality and reach
 
-- **`askdare eval`:** regression tests for answers and citations, run in CI. 👎 conversations from admin become test cases. OpenAI's own Evals go read-only on 2026-11-30. It starts from spike S8's questions and grading (`spikes/s8-retrieval/`), plus a harder set: 100 or more documents, questions across languages, multi-turn follow-ups and PDFs. S8's set showed parity between `file_search` and our own retrieval, not a margin. Decided in [ADR-0035](docs/adr/0035-eval.md), accepted 2026-11-30 with s11's evidence: JSON cases in the app's repository, run against the running app, deterministic checks gating CI and a model-graded `correct` reported until a person's grading confirms it, a 3-run baseline with per-case regressions, `--version` for prompt versions (ADR-0039).
-- **Prompt versions and A/B tests** in `defineBot`: named versions of a bot's instructions, a split of new conversations by visitor, sticky per conversation, and a `version` on every report and admin record, compared in the dashboard and in `askdare eval --version` ([ADR-0039](docs/adr/0039-prompt-versions.md), accepted).
-- **More tools:** remote MCP tools, an `httpTool` preset, `web_search` as a fallback when `file_search` finds nothing, and approving a tool call in the chat. 0.8-x5, done: [ADR-0038](docs/adr/0038-tools.md), accepted 2026-11-30, decides: askdare as the MCP client in an add-on, `@boldare/askdare-mcp`; `httpTool` with a fixed URL template in core; web search off by default; approval answered through `POST /messages` with a sealed handle, about +200 B headless and +500 B in the React entry after b1. Built in this order: `httpTool` and web search side by side, then approval (after b1), then MCP.
-- **Model settings** ([ADR-0036](docs/adr/0036-model-settings.md), accepted 2026-11-30): reasoning effort and verbosity, passed through and checked per model, with no model IDs in the library.
-- **Attachments in your own storage:** a file store port with an S3-compatible add-on, so attachments are sent inline and kept in your own bucket instead of OpenAI Files, closing the last "kept at OpenAI" exception (see Known gaps). 0.8-x4, done: [ADR-0037](docs/adr/0037-file-store.md), accepted 2026-11-30: bytes sent inline, not as signed URLs, only with an item store, and at most 8 files per conversation; the port and the S3 add-on are tasks still to write. Two Hygiene tasks it found: `0.8-h1`, done: a conversation in an item store keeps working after its OpenAI file expired, with a placeholder in the file's place (OpenAI answers 404 "Files [...] were not found", verified live); `0.8-h2`, done: the token estimates for images and PDF pages checked against the newest models; images now go with detail `high` and reserve 3,100 tokens, PDF pages 4,000, and `maxPdfPages` defaults to 40.
+- **`askdare eval`:** regression tests for answers and citations, run in CI. 👎 conversations from admin become test cases. OpenAI's own Evals go read-only on 2026-11-30. It starts from spike S8's questions and grading (`spikes/s8-retrieval/`), plus a harder set: 100 or more documents, questions across languages, multi-turn follow-ups and PDFs. S8's set showed parity between `file_search` and our own retrieval, not a margin. Decided in [ADR-0035](docs/adr/0035-eval.md), accepted 2026-11-30 with s11's evidence: JSON cases in the app's repository, run against the running app, deterministic checks gating CI and a model-graded `correct` reported until a person's grading confirms it, a 3-run baseline with per-case regressions, `--version` for prompt versions (ADR-0039). Done: `0.8-q1` the case format and the eval endpoint, then side by side `0.8-q2` the grader, `0.8-q3` the CLI, baselines and CI, and `0.8-q4` the console's Tests view and drafts from 👎.
+- **Prompt versions and A/B tests** in `defineBot`: named versions of a bot's instructions, a split of new conversations by visitor, sticky per conversation, and a `version` on every report and admin record, compared in the dashboard and in `askdare eval --version` ([ADR-0039](docs/adr/0039-prompt-versions.md), accepted 2026-11-30). Done: `0.8-v1` versions and splits in `defineBot`, reports and the console; `0.8-v2` the Postgres and Upstash stores; `0.8-v3` the dashboard's filter and table; `0.8-v4` `askdare eval --version`.
+- **More tools:** remote MCP tools, an `httpTool` preset, `web_search` as a fallback when `file_search` finds nothing, and approving a tool call in the chat. 0.8-x5, done: [ADR-0038](docs/adr/0038-tools.md), accepted 2026-11-30, decides: askdare as the MCP client in an add-on, `@boldare/askdare-mcp`; `httpTool` with a fixed URL template in core; web search off by default; approval answered through `POST /messages` with a sealed handle, about +200 B headless and +500 B in the React entry after b1. Done, in this order: `0.8-t1` `httpTool` with the remote-call limits and `0.8-t2` web search side by side, then `0.8-t3` approval (b1 made room), then `0.8-t4` the MCP add-on.
+- **Model settings** ([ADR-0036](docs/adr/0036-model-settings.md), accepted 2026-11-30): reasoning effort and verbosity, passed through and checked per model, with no model IDs in the library. Done: `0.8-m1`.
+- **Attachments in your own storage:** a file store port with an S3-compatible add-on, so attachments are sent inline and kept in your own bucket instead of OpenAI Files, closing the last "kept at OpenAI" exception (see Known gaps). 0.8-x4, done: [ADR-0037](docs/adr/0037-file-store.md), accepted 2026-11-30: bytes sent inline, not as signed URLs, only with an item store, and at most 8 files per conversation. Done: `0.8-f1` the `FileStore` port, `memoryFiles()` and its contract; `0.8-f2` `@boldare/askdare-s3`. In progress: [`f3`](tasks/0.8-f3-file-store-in-the-handler.md) the store in the handler, sent inline, last on the hot files. Two Hygiene tasks it found: `0.8-h1`, done: a conversation in an item store keeps working after its OpenAI file expired, with a placeholder in the file's place (OpenAI answers 404 "Files [...] were not found", verified live); `0.8-h2`, done: the token estimates for images and PDF pages checked against the newest models; images now go with detail `high` and reserve 3,100 tokens, PDF pages 4,000, and `maxPdfPages` defaults to 40.
 - **The console for teams** (planned 2026-11-29): roles and a public demo, in this order:
   - 0.8-x1, done: [ADR-0034](docs/adr/0034-console-roles.md), accepted 2026-11-29, roles (`viewer`, `reviewer`, `developer`, `owner`) and an optional scope to some bots, assigned in `admin.console.allow`; users and invitations stay in the app (ADR-0016), and `owner` is the super admin;
   - `0.8-a1`, done: roles and bot scope built, checked on the server for every console and dashboard action (ADR-0034, "As built in 0.8-a1");
@@ -48,22 +48,27 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
   - `0.8-e1`, done: a one-click, read-only demo console on the site (`/demo-console`), a `reviewer` on made-up records in a handler of its own that never reaches the site's real conversations (ADR-0034, decision 7 and "As built in 0.8-e1");
   - `0.8-s1`, done: the site's own console opened from `/admin` with a Google account on `ADMIN_ALLOW` (`openid-client`, one cookie on `/admin`, a 5-minute identity token), no passwords and no open sign-up, as ADR-0034 leaves accounts to the app; with a1, `ADMIN_ALLOW` takes roles (`email:role:bot+bot`) and `/admin` matches the email part of each entry;
   - `npx @boldare/askdare init` can turn the console on, with a generated `ADMIN_SECRET` (a task when the CLI's next change is planned).
-- **Order** (planned 2026-11-29). Decisions first, all at once; each implementation task is written when its ADR is accepted, so it builds what was decided:
+- **Order** (planned 2026-11-29; implementation tasks written 2026-11-30 from the accepted ADRs). Each line runs left to right; names separated by `·` run at the same time:
 
   ```
-  Ready now:  x1 · x2 · x3 · x4 · x5 · x6 · s11 · b1
-  x1 ───────────→ a1 → a2 · e1            console roles (ADR-0034)
-  x2 + s11 ─────→ eval tasks              askdare eval (ADR-0035)
-  x3 ───────────→ model settings task     reasoning effort, verbosity (ADR-0036)
-  x4 ───────────→ file store port → S3 add-on   attachments in your bucket (ADR-0037)
-  x5 + b1 ──────→ one task per tool kind  MCP, httpTool, web search, approval (ADR-0038)
-  x6 ───────────→ prompt versions task    (ADR-0039)
-  everything ───→ z1 → y1
+  First:      m1 · q1 · f1           (beside a2 · e1 · h1 · h2)
+  m1 + q1 ─→ v1 ─┬─→ t1 · t2 ─→ t3 ─┬─→ t4          more tools (ADR-0038)
+                 │                  └─→ f3 ← f1 + h1   attachments in your bucket (ADR-0037)
+                 ├─→ v2 · v3                         versions in the stores and dashboard (ADR-0039)
+                 └───────────────┐
+  q1 ─→ q2 · q3 · q4 ────────────┴─→ v4              askdare eval (ADR-0035), then --version
+  f1 ─→ f2                                           the S3 add-on, beside everything
+  everything ─→ z1 → y1
   ```
 
+  q2 also waits for m1 (the grader takes a bot model's settings). Every code task branches from `release/0.8` and its pull request targets it. Status on 2026-11-30: every task in the chart is merged on `release/0.8` except f3 (in progress), then z1 and y1.
   - **Decisions,** all accepted: [ADR-0034](docs/adr/0034-console-roles.md) roles (x1), [ADR-0035](docs/adr/0035-eval.md) eval (x2, with spike s11), [ADR-0036](docs/adr/0036-model-settings.md) model settings (x3), [ADR-0037](docs/adr/0037-file-store.md) file store (x4), [ADR-0038](docs/adr/0038-tools.md) tools (x5), [ADR-0039](docs/adr/0039-prompt-versions.md) prompt versions (x6). Each implementation task is written from its ADR.
-  - **Room first:** b1 (done) freed space in the React entry and the headless case before approving a tool call adds to the chat: 1,595 of 34,816 bytes and 613 of 12,288 left, gzipped with CI's zlib. Approving a call (t3) took 526 and 321 of them: 1,069 and 292 bytes left (ADR-0038, "As built in 0.8-t3").
-  - **Hot files in 0.8:** `bot/define-bot.ts` takes model settings, prompt versions and the tool presets one after another, in that order; the protocol, `chat/*` and `react/headless.ts` change only for approving a tool call. Ports and add-ons (eval's runner, the file store and its S3 add-on, the console's roles) run beside them.
+  - **Room first:** b1 (done) freed space in the React entry and the headless case before approving a tool call adds to the chat: 1,595 of 34,816 bytes and 613 of 12,288 left, gzipped with CI's zlib. Approving a call (t3) took 526 and 321 of them: 1,069 and 292 bytes left (ADR-0038, "As built in 0.8-t3"). `marked` 18.3.0, taken on `release/0.8` for its two quadratic-time fixes, took 725 more of the React entry: 344 bytes left, the headless case unchanged.
+  - **Hot files in 0.8,** one task at a time each:
+    - `bot/define-bot.ts`: m1 (model settings) → v1 (prompt versions) → t1 · t2 (the tool presets) → f3 (`attachments.maxPerConversation`); all but f3 done;
+    - `server/handler.ts`: q1 (mounting `/eval`) → v1 → t3 → f3; all but f3 done;
+    - the protocol, `chat/*`, `react/headless.ts` and `i18n/texts.ts` with its locales: t3 only, approving a tool call (done).
+    - Ports and add-ons touched none of them and ran beside: f1, f2, q2, q3, q4, v2, v3, v4, t4, and the console's a2 and e1.
 - **Follow-ups from 0.7:**
   - **size headroom:** after 0.7 the React entry had 362 bytes left of its 34 KB and the headless case (`Root` and `useChat`) 61 of its 12 KB (gzipped with CI's zlib, which Node 24 bundles; a Homebrew Node uses macOS's zlib and measures about 140 and 25 bytes less). b1 made room: 1,595 and 613 bytes left. A 0.8 feature that reaches the chat, such as approving a tool call, still makes room first (ADR-0028, decision 3) or comes with an ADR that raises a budget;
   - the console's test questions per bot (ADR-0016), which ADR-0032 left without a configuration surface; ADR-0035 makes them `askdare eval`'s test cases;
@@ -80,6 +85,25 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 - **Handoff adapters and live chat:** Slack, HubSpot and Zendesk. With a person writing in the chat, a setting stops the bot after a handoff (ADR-0030), and a person's reply reaches the widget as `message.received`, so the unread badge counts it (ADR-0033).
 - **Handoff and lead records in the admin store,** beyond counts, only if ADR-0031's "askdare stores no form values" is revisited for these adapters (ADR-0032).
 - **`askdare eval` skips unchanged cases:** reuse a case's baseline result when the case, the bot's prompt version, its model and settings, and the knowledge it searches haven't changed since the baseline, so a run pays only for what a change can move. Needs the baseline to record what it ran against, such as a hash of the instructions and of the synced documents (ADR-0035). The maintainer chose it for 0.9, after 0.8's path filters and Flex.
+
+## The studio: bots managed in a database (own track)
+
+An opt-in package, `@boldare/askdare-studio`, released on its own from 0.1.0: bots, console users, roles and an audit log kept in the app's own database and edited in the console, with code still deciding which tools, knowledge, models and budget ceilings a bot may use. Core stays database-free and gains one port. Proposed in [ADR-0040](docs/adr/0040-studio.md); its eight open questions stay open until the audit and spike report.
+
+Planned, not started (2026-11-30): no work and no task files until the maintainer schedules this track. Then, in this order:
+- **s12, the audit, then a spike.** Its task file is written when the track is scheduled. The audit comes first and covers:
+  - everything that assumes bots are fixed code: the handler's startup checks, `server/handler.ts`'s bot map, `getChatConfig` and `getEmbedConfig`, `embedPath` in `proxy.ts`, the console, `doctor`, limits and the loader;
+  - each `BotDefinition` field: database, registry by name, or code only;
+  - state keyed by bot (sealed grants, budgets, admin records, resume, prompt versions) across a new revision, a deleted bot and a recreated one;
+  - the threat model for a console account that rewrites a bot;
+  - the public API the port needs (ADR-0006);
+  - conflicts with the 0.8 work;
+  - prior art (prompt management tools, bot builders, edge config).
+
+  The spike then prototypes only what the audit ranks as risky, on a branch that is never merged. It measures the cache's latency, publishing during a live conversation, a database outage and access through a function form of `allow`. `FINDINGS.md` gives evidence for each open question and a go or no-go for the port;
+- the bot source port in core, in a core minor set when that release is planned, before 1.0 freezes the API;
+- studio 0.1.0: instructions, texts, greeting, model and settings, limits and an off switch per bot; drafts, publish and rollback as prompt versions (ADR-0039); users, invitations and roles (ADR-0034's four); the audit log; memory and Postgres stores;
+- later, a task each: forms, tools and knowledge picked from code's registry, experiments in the UI, uploading documents to knowledge, Upstash if asked.
 
 ## 1.0: stable
 
