@@ -97,6 +97,15 @@ describe('SSE encoding and decoding', () => {
     expect(parseAll(['event: x\ndata: a\ndata: b\n\n'])).toEqual([{ event: 'x', data: 'a\nb' }]);
   });
 
+  it('splits a field at its first colon and drops one leading space of the value', () => {
+    expect(parseAll(['event:x\ndata:  a: b c\ndata\nevent with space: y\n\n', 'data\n\n'])).toEqual(
+      [
+        { event: 'x', data: ' a: b c\n' },
+        { event: 'message', data: '' },
+      ],
+    );
+  });
+
   it('frames an event with its sequence number as the SSE id', () => {
     const event = SAMPLE_EVENTS[1] as ProtocolEvent;
     expect(encodeEvent(event, 7)).toBe(`id: 7\n${encodeEvent(event)}`);

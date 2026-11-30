@@ -1,5 +1,5 @@
-import { PROTOCOL_EVENT_TYPES, type ProtocolEvent } from './events';
-import { parseEvent } from './validate';
+import type { ProtocolEvent } from './events';
+import { isEventType, parseEvent } from './validate';
 
 /** One event as framed on the wire, before protocol validation. */
 export interface RawSseEvent {
@@ -35,14 +35,12 @@ export function encodeComment(text: string): string {
   return `: ${text.replaceAll(/[\r\n]/g, ' ')}\n\n`;
 }
 
-const KNOWN_TYPES: ReadonlySet<string> = new Set(PROTOCOL_EVENT_TYPES);
-
 /**
  * Validates a framed event against the protocol. Unknown event types are reported, not thrown,
  * so older clients keep working when newer servers add events.
  */
 export function decodeEvent(raw: RawSseEvent): DecodeResult {
-  if (!KNOWN_TYPES.has(raw.event)) {
+  if (!isEventType(raw.event)) {
     return { ok: false, reason: 'unknown_type', type: raw.event };
   }
   let json: unknown;
@@ -66,6 +64,7 @@ export function decodeEvent(raw: RawSseEvent): DecodeResult {
  */
 export class SseParser {
   #buffer = '';
+  /** The last chunk ended in CR: a LF that starts the next one ends the same line. */
   #pendingCr = false;
   #started = false;
   #eventType = '';
@@ -80,49 +79,35 @@ export class SseParser {
       if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     }
     if (this.#pendingCr && text.startsWith('\n')) text = text.slice(1);
-    this.#pendingCr = false;
-
-    this.#buffer += text;
+    this.#pendingCr = text.endsWith('\r');
+    const lines = (this.#buffer + text).split(/\r\n|\r|\n/);
+    // The last piece has no line ending yet.
+    this.#buffer = lines.pop() ?? '';
     const events: RawSseEvent[] = [];
-    let lineStart = 0;
-    for (let i = 0; i < this.#buffer.length; i += 1) {
-      const char = this.#buffer[i];
-      if (char !== '\n' && char !== '\r') continue;
-      const line = this.#buffer.slice(lineStart, i);
-      if (char === '\r') {
-        if (i + 1 === this.#buffer.length) this.#pendingCr = true;
-        else if (this.#buffer[i + 1] === '\n') i += 1;
+    for (const line of lines) {
+      if (line === '') {
+        if (this.#dataLines.length > 0) {
+          events.push({
+            event: this.#eventType || 'message',
+            data: this.#dataLines.join('\n'),
+            ...(this.#lastEventId === '' ? {} : { id: this.#lastEventId }),
+          });
+        }
+        this.#eventType = '';
+        this.#dataLines = [];
+      } else if (!line.startsWith(':')) {
+        // The field up to the first colon, the value after it without one leading space. The
+        // pattern matches any line, with both groups.
+        const [, field, value] = /^([^:]*):? ?(.*)$/s.exec(line) as unknown as [
+          string,
+          string,
+          string,
+        ];
+        if (field === 'event') this.#eventType = value;
+        else if (field === 'data') this.#dataLines.push(value);
+        else if (field === 'id' && !value.includes('\0')) this.#lastEventId = value;
       }
-      lineStart = i + 1;
-      const event = this.#processLine(line);
-      if (event) events.push(event);
     }
-    this.#buffer = this.#buffer.slice(lineStart);
     return events;
-  }
-
-  #processLine(line: string): RawSseEvent | undefined {
-    if (line === '') return this.#dispatch();
-    if (line.startsWith(':')) return undefined;
-    const colon = line.indexOf(':');
-    const field = colon === -1 ? line : line.slice(0, colon);
-    let value = colon === -1 ? '' : line.slice(colon + 1);
-    if (value.startsWith(' ')) value = value.slice(1);
-    if (field === 'event') this.#eventType = value;
-    else if (field === 'data') this.#dataLines.push(value);
-    else if (field === 'id' && !value.includes('\0')) this.#lastEventId = value;
-    return undefined;
-  }
-
-  #dispatch(): RawSseEvent | undefined {
-    const hasData = this.#dataLines.length > 0;
-    const event: RawSseEvent = {
-      event: this.#eventType === '' ? 'message' : this.#eventType,
-      data: this.#dataLines.join('\n'),
-      ...(this.#lastEventId === '' ? {} : { id: this.#lastEventId }),
-    };
-    this.#eventType = '';
-    this.#dataLines = [];
-    return hasData ? event : undefined;
   }
 }

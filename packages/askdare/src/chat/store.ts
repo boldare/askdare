@@ -183,12 +183,6 @@ export function focusRequests(): {
   };
 }
 
-const MICROPHONE_MESSAGES: Readonly<Record<MicrophoneError['reason'], TextKey>> = {
-  blocked: 'microphone.blocked',
-  missing: 'microphone.missing',
-  failed: 'microphone.failed',
-};
-
 /** As the server's limit for a rating's comment. */
 const MAX_COMMENT = 500;
 
@@ -206,13 +200,16 @@ export function createChatStore(
   // Both change when the language switches in place; everything reads the current ones.
   let config = initialConfig;
   let t = translator(config.widget.texts);
-  /** The session waiting for the visitor to pass the human check, if any (ADR-0019). */
-  let humanCheck: { resolve(token: string): void; reject(error: Error): void } | undefined;
+  /**
+   * The session waiting for the visitor to pass the human check, if any (ADR-0019). It is rejected
+   * without a reason: the client shows its own text for any rejection (`error.humanCheck`).
+   */
+  let humanCheck: { resolve(token: string): void; reject(): void } | undefined;
   /** Mounted `HumanCheck` components; without one, the check can never be passed. */
   let checkers = 0;
   const requestHumanCheck = (): Promise<string> =>
     new Promise<string>((resolve, reject) => {
-      humanCheck?.reject(new Error('replaced'));
+      humanCheck?.reject();
       humanCheck = { resolve, reject };
       if (checkers === 0) {
         console.warn('[askdare] Render <HumanCheck />: this bot needs a human check to connect.');
@@ -224,7 +221,7 @@ export function createChatStore(
     humanCheck = undefined;
     if (state.humanCheck) set({ humanCheck: false });
     if (token) waiting?.resolve(token);
-    else waiting?.reject(new Error('The human check failed.'));
+    else waiting?.reject();
   };
   const client =
     options.client ??
@@ -583,7 +580,7 @@ export function createChatStore(
         started = await recorder.startRecording(voice.maxSeconds);
       } catch (error) {
         set({
-          error: t(MICROPHONE_MESSAGES[error instanceof MicrophoneError ? error.reason : 'failed']),
+          error: t(`microphone.${error instanceof MicrophoneError ? error.reason : 'failed'}`),
         });
         return;
       } finally {
