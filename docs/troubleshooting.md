@@ -223,7 +223,7 @@ For a bot that checks answers (`onOutput`, or `moderation` of output), a convers
 
 A dictation that hits a speech budget says "Dictation is unavailable for the rest of the day. You can still type." Typing still works.
 
-**It happens right after attaching a PDF:** each PDF page reserves about 2,000 tokens for every model call, so a 50-page PDF holds 100,000 tokens, half of the default `dailyTokensPerIp`. A visitor who sends several large PDFs uses up their day quickly. On a bot with tools, a call that the budget can't cover is skipped: the model answers from the files without calling tools. Lower `attachments.maxPdfPages` or raise `dailyTokensPerIp` if visitors need more.
+**It happens right after attaching a PDF:** each PDF page reserves 4,000 tokens for every model call, so a 40-page PDF holds 160,000 tokens, most of the default `dailyTokensPerIp`. A visitor who sends several large PDFs uses up their day quickly. On a bot with tools, a call that the budget can't cover is skipped: the model answers from the files without calling tools. Lower `attachments.maxPdfPages` or raise `dailyTokensPerIp` if visitors need more.
 
 When a whole bot's budget or the global one runs out, the server log says so once a day, for example `[askdare] budget_exceeded: The daily token budget of bot "support" (limits.dailyTokens) is used up until 00:00 UTC.`, and `onError` receives it. A single visitor's budget is never reported.
 
@@ -301,7 +301,7 @@ A conversation can also disappear without a message. The browser's handle to it 
 | "This assistant does not accept files." | The bot has no `attachments`. Add `attachments: {}` ([Attachments](attachments.md)) |
 | "This file type is not supported." or "Only images (PNG, JPEG, WebP, GIF) and PDF files are supported." | The type is detected from the file's bytes. SVG, animated GIF and WebP, and anything else are refused. With `images: false` or `pdf: false` the text names the remaining type |
 | "Too large (max {size})." or "Files can be up to {size}." | Larger than `maxBytes` (default 4 MB). On Vercel, requests can't exceed 4.5 MB, so don't raise it there |
-| "PDFs can have up to {max} pages." | More pages than `maxPdfPages` (default 50) |
+| "PDFs can have up to {max} pages." | More pages than `maxPdfPages` (default 40) |
 | "You can attach up to {count} files per message." or "Attach up to {count} files per message." | More than `maxPerMessage` (default 3) |
 | "An attachment expired or is invalid. Please attach it again." | Uploaded files must be sent within 1 hour, by the same visitor. It also happens after `CHAT_SECRET` changed |
 | "The file could not be uploaded." | The upload answered with something unexpected; check the network tab |

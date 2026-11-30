@@ -217,7 +217,7 @@ The extra call counts against `maxSteps` and the budgets like a tool round: askd
 
 ## Attachments
 
-- askdare reserves about 1,500 tokens per image and 2,000 per PDF page before the message. A 50-page PDF reserves 100,000 tokens, half of the default `dailyTokensPerIp`.
+- askdare reserves 3,100 tokens per image and 4,000 per PDF page before the message: enough for any image and for Letter or A4 pages on current models (measured on 2026-11-30, see [what a file costs](attachments.md#what-a-file-costs)). A 40-page PDF, the default `maxPdfPages`, reserves 160,000 tokens, most of the default `dailyTokensPerIp`.
 - Every model call reads the files again. A bot with tools reserves the files once per call it actually makes, so a large PDF can mean the model answers without calling tools when the visitor's budget can't hold another call.
 - Keep attachments off for bots that don't need them, and lower `maxPdfPages` if long PDFs aren't expected. See [Attachments](attachments.md).
 
