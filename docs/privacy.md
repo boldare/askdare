@@ -276,6 +276,7 @@ The note exists for the transparency duty in Article 50 of the EU AI Act: people
 | Your handoff receiver or mail provider | With `onHandoff` | Requests for a person: contact details, and message content if you turn it on. See [Handoffs and leads](#handoffs-and-leads) |
 | Your CRM, or wherever `onLead` sends leads | With `onLead` | What visitors type into forms |
 | The host of your admin store (Postgres, Upstash) | With `admin.store` | Usage records, ratings with comments, and transcripts if you turn them on. See [Admin store](#admin-store) |
+| The operator of an MCP server | With `@boldare/askdare-mcp` | The arguments of each call of its allowed tools, which can include what the visitor typed, and the headers you send it. See [Tools from an MCP server](tools.md#where-the-data-goes) |
 
 Your tools may send data to further services of your own.
 

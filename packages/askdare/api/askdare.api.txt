@@ -420,6 +420,38 @@ type ToolKind = "function" | "http" | "mcp";
 interface ToolApproval<Input = unknown> {
   readonly summary: (input: Input) => string;
 }
+/** One finding of a tool's own `doctor` checks (`Tool.diagnose`). Never secrets or remote text. */
+interface ToolCheck {
+  readonly status: "ok" | "warn" | "fail";
+  readonly title: string;
+  /** What to do about a warning or failure. */
+  readonly fix?: string | undefined;
+}
+/** What a tool's `load` gets before a turn. */
+interface ToolLoadContext {
+  readonly botId: string;
+  /** Aborted when the turn's deadline passes. */
+  readonly signal: AbortSignal;
+  /**
+   * Reports a problem to the handler's `onError`, as an `internal_error` with this error's
+   * message, which must hold no URL, header, argument or remote text.
+   */
+  readonly report: (error: Error) => void;
+}
+/**
+ * A tool's definition as read at runtime for one turn (`Tool.load`): what the model sees and the
+ * arguments are checked against.
+ */
+interface LoadedTool {
+  /** Tells the model when and how to use the tool. */
+  readonly description: string;
+  /** The arguments' JSON Schema, sent to the model as it is: a `type: 'object'` schema. */
+  readonly parameters: Readonly<Record<string, unknown>>;
+  /** Whether `parameters` fits OpenAI's strict mode; `false` sends it best effort. */
+  readonly strict: boolean;
+  /** Checks the arguments against `parameters` before `execute` runs. */
+  readonly input: z.ZodObject;
+}
 interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unknown, Name extends string = string> {
   /** Name the model calls, 1–64 letters, digits, `_` or `-`. */
   readonly name: Name;
@@ -461,6 +493,18 @@ interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unkno
    * over a limit is dropped whole. An answer shows at most 4, in call order.
    */
   readonly ui?: (output: Jsonified<Output>) => Ui | null | undefined;
+  /**
+   * For add-ons whose tools are defined elsewhere, such as an MCP server's (ADR-0038, decision 1):
+   * runs before each turn and returns the definition the model sees in it, which replaces
+   * `description` and `input` for that turn. `undefined`, a rejection or a timeout (6 s) leave
+   * the tool out of the turn.
+   */
+  readonly load?: ((context: ToolLoadContext) => Promise<LoadedTool | undefined>) | undefined;
+  /**
+   * The tool's own `askdare doctor` checks. Tools that share one function (an add-on's tools of
+   * one server) are checked once.
+   */
+  readonly diagnose?: ((signal: AbortSignal) => Promise<readonly ToolCheck[]>) | undefined;
 }
 /**
  * A tool the bot can call. `Name` and `Ui` carry the tool's name and the type its `ui` returns,
@@ -478,6 +522,10 @@ interface Tool<Name extends string = string, Ui = unknown> {
   readonly approval?: ToolApproval | undefined;
   readonly replies?: ((output: unknown) => readonly string[] | undefined) | undefined;
   readonly ui?: ((output: unknown) => Ui | null | undefined) | undefined;
+  /** Present when the tool's definition is read before each turn; see `ToolDefinition.load`. */
+  readonly load?: ((context: ToolLoadContext) => Promise<LoadedTool | undefined>) | undefined;
+  /** The tool's own `askdare doctor` checks; see `ToolDefinition.diagnose`. */
+  readonly diagnose?: ((signal: AbortSignal) => Promise<readonly ToolCheck[]>) | undefined;
 }
 /**
  * Declares a server-side function the model may call. Arguments are validated with the schema
@@ -962,7 +1010,7 @@ interface BotHandle {
  * visitor's message.
  */
 declare function defineBot(definition: BotDefinition): BotHandle;
-export { AdminRole as $, ToolContext as A, VisitorIdentity as B, GuardHook as C, Jsonified as D, ModerationConfig as E, ThemeDefinition as F, FormDefinition as G, HumanCheckContext as H, defineTheme as I, defineForm as J, FormField as K, PresetName as L, ToolKind as M, defineTool as N, Tool as O, ColorScheme as P, AdminDashboardRequest as Q, ThemeTokens as R, GuardContext as S, GuardrailOptions as T, HumanVerifier as U, HumanChallenge as V, Form as W, AdminDashboard as X, FormText as Y, AdminDashboardHandler as Z, WebSearchConfig as _, BotHandle as a, ReasoningEffort as b, BotVersion as c, HandoffLimits as d, KnowledgeConfig as f, defineBot as g, WidgetConfig as h, BotExperiment as i, ToolDefinition as j, ToolApproval as k, HandoffAvailabilityContext as l, VoiceConfig as m, BotContext as n, BotLimits as o, RemoteCallLimits as p, FormFieldType as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, HandoffConfig as u, WebSearchLimits as v, GuardVerdict as w, Verbosity as x, BotModel as y, ThemeVariants as z };
+export { AdminDashboard as $, ToolApproval as A, PresetName as B, GuardHook as C, Jsonified as D, ModerationConfig as E, ToolLoadContext as F, HumanCheckContext as G, ThemeVariants as H, defineTool as I, FormDefinition as J, HumanVerifier as K, ColorScheme as L, ToolContext as M, ToolDefinition as N, LoadedTool as O, ToolKind as P, FormText as Q, ThemeDefinition as R, GuardContext as S, GuardrailOptions as T, VisitorIdentity as U, ThemeTokens as V, HumanChallenge as W, FormFieldType as X, FormField as Y, defineForm as Z, WebSearchConfig as _, BotHandle as a, ReasoningEffort as b, BotVersion as c, HandoffLimits as d, AdminDashboardHandler as et, KnowledgeConfig as f, defineBot as g, WidgetConfig as h, BotExperiment as i, ToolCheck as j, Tool as k, HandoffAvailabilityContext as l, VoiceConfig as m, BotContext as n, AdminRole as nt, BotLimits as o, RemoteCallLimits as p, Form as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, AdminDashboardRequest as tt, HandoffConfig as u, WebSearchLimits as v, GuardVerdict as w, Verbosity as x, BotModel as y, defineTheme as z };
 
 // ==== embed.d.ts ====
 
@@ -986,7 +1034,7 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { $ as AdminRole, A as ToolContext, B as VisitorIdentity, C as GuardHook, D as Jsonified, E as ModerationConfig, F as ThemeDefinition, G as FormDefinition, H as HumanCheckContext, I as defineTheme, J as defineForm, K as FormField, L as PresetName, M as ToolKind, N as defineTool, O as Tool, P as ColorScheme, Q as AdminDashboardRequest, R as ThemeTokens, S as GuardContext, T as GuardrailOptions, U as HumanVerifier, V as HumanChallenge, W as Form, X as AdminDashboard, Y as FormText, Z as AdminDashboardHandler, _ as WebSearchConfig, a as BotHandle, b as ReasoningEffort, c as BotVersion, d as HandoffLimits, f as KnowledgeConfig, g as defineBot, h as WidgetConfig, i as BotExperiment, j as ToolDefinition, k as ToolApproval, l as HandoffAvailabilityContext, m as VoiceConfig, n as BotContext, o as BotLimits, p as RemoteCallLimits, q as FormFieldType, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, u as HandoffConfig, v as WebSearchLimits, w as GuardVerdict, x as Verbosity, y as BotModel, z as ThemeVariants } from "./define-bot.js";
+import { $ as AdminDashboard, A as ToolApproval, B as PresetName, C as GuardHook, D as Jsonified, E as ModerationConfig, F as ToolLoadContext, G as HumanCheckContext, H as ThemeVariants, I as defineTool, J as FormDefinition, K as HumanVerifier, L as ColorScheme, M as ToolContext, N as ToolDefinition, O as LoadedTool, P as ToolKind, Q as FormText, R as ThemeDefinition, S as GuardContext, T as GuardrailOptions, U as VisitorIdentity, V as ThemeTokens, W as HumanChallenge, X as FormFieldType, Y as FormField, Z as defineForm, _ as WebSearchConfig, a as BotHandle, b as ReasoningEffort, c as BotVersion, d as HandoffLimits, et as AdminDashboardHandler, f as KnowledgeConfig, g as defineBot, h as WidgetConfig, i as BotExperiment, j as ToolCheck, k as Tool, l as HandoffAvailabilityContext, m as VoiceConfig, n as BotContext, nt as AdminRole, o as BotLimits, p as RemoteCallLimits, q as Form, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, tt as AdminDashboardRequest, u as HandoffConfig, v as WebSearchLimits, w as GuardVerdict, x as Verbosity, y as BotModel, z as defineTheme } from "./define-bot.js";
 import { $ as StoredCitation, A as AdminStore, C as AdminHandoffState, D as AdminRatingRecord, E as AdminRatingQuery, F as AdminTurnRecord, G as CompactionModel, H as ErrorCode, I as AdminWriteOptions, J as ConversationOwner, K as ConversationContext, M as AdminSweepOptions, N as AdminTranscriptCitation, O as AdminRecordKey, P as AdminTranscriptRecord, Q as PositionedItem, S as AdminHandoffCounts, T as AdminRange, V as ERROR_CODES, X as ConversationStore, Y as ConversationPage, Z as ConversationStoreCheck, _ as AdminConversationQuery, a as Embedder, b as AdminDayRow, c as KnowledgeCheck, d as KnowledgeIndex, et as StoredItem, f as Passage, g as AdminCheckOutcome, h as AdminBotDayRow, i as RateLimitStore, j as AdminStoredRating, k as AdminSource, l as KnowledgeChunk, m as SyncReport, n as TurnEventLog, nt as VersionConflictError, o as Embeddings, p as SearchOptions, q as ConversationInfo, r as CounterHit, s as KnowledgeCallOptions, t as TurnEvent, tt as StoredPart, u as KnowledgeDocument, v as AdminConversationSummary, w as AdminPage, x as AdminDays, y as AdminCountEvent } from "./turn-log.js";
 import { i as StoredFileInput, n as FileStoreCheck, r as StoredFile, t as FileStore } from "./port.js";
 import { z } from "zod";
@@ -1177,11 +1225,11 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
  * counts against `limits.remoteCallsPerTurn` and `limits.remoteCalls`.
  */
 export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
-export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolContext, type ToolDefinition, type ToolKind, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
+export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
 
 // ==== next.d.ts ====
 import { A as AdminStore, B as ChatUsageReport, H as ErrorCode, L as ChatCompactionReport, R as ChatTokenUsage, U as MessageEndReason, W as ChatForm, X as ConversationStore, i as RateLimitStore, n as TurnEventLog, z as ChatToolCallReport } from "./turn-log.js";
-import { $ as AdminRole, B as VisitorIdentity, L as PresetName, X as AdminDashboard, a as BotHandle, y as BotModel, z as ThemeVariants } from "./define-bot.js";
+import { $ as AdminDashboard, B as PresetName, H as ThemeVariants, U as VisitorIdentity, a as BotHandle, nt as AdminRole, y as BotModel } from "./define-bot.js";
 import "zod";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {

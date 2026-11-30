@@ -21,6 +21,7 @@ import type { MessageEndReason, ProtocolEvent } from '../protocol/events';
 import type { ToolUi } from '../protocol/tool-ui';
 import { needsApproval } from '../tools/define-tool';
 import { HANDOFF, handoffOutput } from '../tools/handoff';
+import { configuredBot } from '../tools/load';
 import { APPROVAL_OUTPUTS } from '../tools/outputs';
 import {
   modelForms,
@@ -100,7 +101,8 @@ function unapproved(request: TurnRequest, items: readonly StoredItem[]): StoredI
   return items.flatMap((item): StoredItem[] =>
     item.type === 'call' &&
     !answered.has(item.callId) &&
-    needsApproval(request.bot.tools.find((tool) => tool.name === item.name))
+    // The configured tools: one that couldn't be loaded for this turn still waited for approval.
+    needsApproval(configuredBot(request.bot).tools.find((tool) => tool.name === item.name))
       ? [
           {
             id: newItemId(),
@@ -120,15 +122,15 @@ function unapproved(request: TurnRequest, items: readonly StoredItem[]): StoredI
  */
 async function danglingOutput(request: TurnRequest, callId: string): Promise<string> {
   const interrupted = JSON.stringify({ error: 'The previous request was interrupted.' });
-  if (!request.bot.tools.some((tool) => tool.approval)) return interrupted;
+  const tools = configuredBot(request.bot).tools;
+  if (!tools.some((tool) => tool.approval)) return interrupted;
   try {
     const { items } = await request.conversations.page(request.conversationId, {
       limit: 50,
       signal: request.signal,
     });
     const call = items.find((item) => item.type === 'call' && item.callId === callId);
-    return call?.type === 'call' &&
-      needsApproval(request.bot.tools.find((tool) => tool.name === call.name))
+    return call?.type === 'call' && needsApproval(tools.find((tool) => tool.name === call.name))
       ? APPROVAL_OUTPUTS.notApproved
       : interrupted;
   } catch {

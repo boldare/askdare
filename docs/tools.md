@@ -195,13 +195,80 @@ The rules:
 
 The card is the `ToolApproval` primitive ([React](react.md#approving-a-tool-call)) in the default look, in the script-tag widget too, with its texts in [`approval.*`](texts.md).
 
+## Tools from an MCP server
+
+A bot can use the tools of a remote [MCP](https://modelcontextprotocol.io) server your site already runs or buys (a CRM, a booking system, a docs server) with the add-on [`@boldare/askdare-mcp`](../packages/askdare-mcp). askdare is the MCP client: it lists the server's tools, checks each call and calls the server itself, so the timeout, the output cap, the untrusted wrapper, the remote call limits and the visitor's approval all apply ([ADR-0038](adr/0038-tools.md), decision 1). It never uses OpenAI's hosted MCP tool.
+
+```bash
+pnpm add @boldare/askdare-mcp
+```
+
+```ts
+import { mcpTools } from '@boldare/askdare-mcp';
+
+const crm = mcpTools({
+  server: 'crm',
+  url: 'https://mcp.example.com/mcp',
+  headers: (context) => ({ authorization: `Bearer ${process.env.CRM_MCP_TOKEN}` }),
+  allow: [
+    'find_contact',
+    {
+      name: 'create_ticket',
+      approval: { summary: (input) => `Create the ticket "${String(input.title)}"` },
+    },
+  ],
+});
+
+defineBot({ tools: [...crm, orderStatus] });
+```
+
+The model sees the tools as `crm__find_contact` and `crm__create_ticket`, so two servers can't collide with each other or with your own tools.
+
+### The allowlist
+
+`allow` is required and names each tool the bot may use. A tool the server lists but `allow` doesn't name doesn't exist for the bot: the model never sees it, and a call to it is an unknown tool. Tool names with characters other than letters, digits, `_` and `-` can't be allowed.
+
+The description and input schema come from the server's `tools/list`, read before a turn and reused for 10 minutes by every turn of the server instance. If the listing fails (5 s), the server's tools sit out the turns for 30 seconds before it is tried again, and `onError` hears about it once until a listing succeeds. Before each call, askdare checks the arguments against the listed schema; a schema OpenAI's strict mode can't take is sent with `strict: false`. A tool whose schema askdare can't check, or whose description is longer than 4,000 characters, is left out, and `askdare doctor` says why.
+
+### Approval and `readOnlyHint`
+
+A tool that may change something needs the visitor's [approval](#approving-a-call). An MCP server says a tool only reads with the annotation `readOnlyHint: true`; such tools run without approval. Any other tool needs one of these in `allow`:
+
+- `approval: { summary }`: the visitor approves each call, with the sentence `summary` writes from the arguments;
+- `approval: false`: it runs without approval, whatever the server says.
+
+A tool with neither is left out, and `doctor` warns. `readOnlyHint` is the server's word, not a guarantee: read what a tool does before you trust it, and give a tool from a server you don't control a summary even when it says it only reads.
+
+### Where the data goes
+
+- **To the MCP server:** whatever the model passes in the arguments, which can include what the visitor typed, goes to the server under its own retention and residency, not OpenAI's. Treat it as you would any processor of the visitor's data, in your privacy notice too.
+- **Headers** come from your `headers(context)`: for a call, `context` has the bot, the locale, `source`, the pseudonymous `visitorId` and the verified `identity` of a signed-in visitor, so you can send a token minted for that user. A listing is shared by every visitor, so its `context` is `{ operation: 'list' }` only. Headers are never logged and never reach OpenAI or the browser; nothing of the visitor's request (cookies, `Authorization`, IP headers) is forwarded.
+- **Back to the model:** the text of the result and its `structuredContent`, wrapped as untrusted data whatever your `toolResults` says, within the 16,000-character cap. Images, audio and resources are dropped and never fetched. An `isError` result is a failed call, and the model sees askdare's "The tool failed.", never the server's text.
+- **Logs:** askdare logs the tool's name and an error's class, never the URL, headers, arguments or results.
+
+Each call gets a connection of its own, so one visitor's headers never carry another's call. The client declares no capabilities: a server can't ask for sampling, roots or elicitation, so it can't make the model write, read your files or prompt the visitor. Redirects fail the request, each response is read up to 1 MB, and a call takes at most `timeoutMs` (10 s by default, at most 30 s). Every call counts against `limits.remoteCallsPerTurn` and `limits.remoteCalls`, like an `httpTool`'s.
+
+### Fingerprints
+
+A server can change a tool's description or schema at any time, and a changed description is a new instruction to your model. `askdare doctor` prints a fingerprint of each allowed tool's definition (its name, description, input schema and `readOnlyHint`):
+
+```
+✓ MCP server "crm" fingerprints: find_contact sha256:3f…, create_ticket sha256:9b…
+```
+
+Pin it in `allow` to be told about changes: `{ name: 'find_contact', fingerprint: 'sha256:3f…' }`. When the server's definition no longer matches, the tool sits out every turn, `onError` hears about it, and `doctor` warns, until you read the new definition and pin its fingerprint.
+
+### `doctor`
+
+For each server, `askdare doctor` checks that it answers and lists its tools within 5 s (with the headers of a listing), that every name in `allow` exists and can be used, and that no pinned fingerprint changed, then prints the fingerprints.
+
 ## Rules
 
 - **Every field is required.** OpenAI's strict mode demands it: use `.nullable()` instead of `.optional()`. `defineTool` fails at startup otherwise.
 - **Describe well.** The model picks tools by `description` and fills fields by their `.describe()`.
 - **Never trust the model with identity.** The model can be talked into anything, so a tool must not take user IDs, emails or permissions from its arguments. The second argument of `execute` holds what askdare verified: `botId`, `visitorId` (pseudonymous, created by the server), `locale`, `identity` (the signed-in user, when your site [identifies](identity.md) them), `source` (`'chat'`, the console's `'console'` playground, or `'eval'` for [test runs](eval.md), so a tool with side effects can stub them) and an abort `signal`.
 - **Ask before acting.** A tool that changes data (places an order, sends an email) should wait for the visitor's [approval](#approving-a-call), or act only on what a visitor may do at will. An `httpTool` with any method but `GET` needs `approval`: a summary, or `false` to run without one.
-- **A tool that calls another server** itself can say `kind: 'http'` in `defineTool`, so its calls count against the remote call limits and its failures are logged by class only, like an `httpTool`'s.
+- **A tool that calls another server** itself can say `kind: 'http'` in `defineTool`, so its calls count against the remote call limits and its failures are logged by class only, like an `httpTool`'s. An MCP server's tools have `kind: 'mcp'`.
 - **Keep results small.** Return the fields the model needs. Large results cost input tokens on every later message.
 - **Keep it under about 20 tools per bot.** More tools make the model slower and less accurate.
 - **Reserved names.** `file_search` (a knowledge base in a vector store), `search_knowledge` (a knowledge base in your own index, see [Knowledge base](knowledge-base.md#your-own-index)), `web_search` ([web search](knowledge-base.md#web-search-as-a-fallback)) and `suggest_replies` (reply options, `widget.replies: 'suggest'`) are built in; `defineBot` refuses a tool with any of these names. `suggest_replies` runs none of your code and shows no status to the visitor.

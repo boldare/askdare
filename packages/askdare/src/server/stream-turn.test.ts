@@ -850,3 +850,47 @@ describe('streamTurn', () => {
     });
   });
 });
+
+describe('streamTurn: tools read at runtime', () => {
+  it('gives the gateway the tools loaded for the turn, and passes their reports to onError', async () => {
+    const { defineTool } = await import('../tools/define-tool');
+    const { z } = await import('zod');
+    const listed = defineTool({
+      name: 'crm__find',
+      description: 'Placeholder.',
+      input: z.looseObject({}),
+      execute: () => 'ok',
+      kind: 'mcp',
+      load: async () => ({
+        description: 'Listed.',
+        parameters: { type: 'object' },
+        strict: false,
+        input: z.looseObject({}),
+      }),
+    });
+    const down = defineTool({
+      name: 'crm__down',
+      description: 'Placeholder.',
+      input: z.looseObject({}),
+      execute: () => 'ok',
+      kind: 'mcp',
+      load: async (context) => {
+        context.report(new Error('MCP server "crm" could not be listed.'));
+        return undefined;
+      },
+    });
+    const gateway = fakeGateway(async () => COMPLETED);
+    const onError = vi.fn();
+    await collect(
+      streamTurn(options({ gateway, onError, bot: { ...bot, tools: [listed, down] } })),
+    );
+    const sent = gateway.requests[0]?.bot.tools ?? [];
+    expect(sent.map((tool) => [tool.name, tool.description])).toEqual([['crm__find', 'Listed.']]);
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'internal_error',
+        message: 'MCP server "crm" could not be listed.',
+      }),
+    );
+  });
+});

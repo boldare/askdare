@@ -29,6 +29,7 @@ import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../protocol/version';
 import { turnKey, turnLogTtl } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
 import { type TurnLogWriter, turnLogWriter } from '../resume/turn-log-writer';
+import { loadTurnTools } from '../tools/load';
 import { addUsage, ZERO_USAGE } from '../usage';
 import { blockedError, type GuardOptions, guardInput, guardOutput } from './guardrails';
 import type { ChatTranscriptCitation, ChatTranscriptReport } from './transcript-report';
@@ -387,6 +388,15 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         unlogged.length = 0;
       };
 
+      // The bot as the turn sees it, with the tools it loaded (ADR-0038, decision 1).
+      let turnBot: Bot = bot;
+      // A tool's own report: its message names no URL, header or remote text (`ToolLoadContext`).
+      const reportTool = (error: Error): void => {
+        const message = error.message.slice(0, 300);
+        if (options.onError) options.onError(new AskdareError('internal_error', { message }));
+        else console.error(`[askdare] ${message}`);
+      };
+
       // Remote calls of this turn (ADR-0038, decision 5): counted as each starts, before the day's.
       let remoteCalls = 0;
       const remoteCall = async (): Promise<boolean> => {
@@ -447,10 +457,12 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         void logged?.flush();
         safetyIdentifier = await options.pseudonym(subject);
         const actions = await options.actions?.(conversationId);
+        // Tools read at runtime (an MCP server's) for this turn; one that can't be read sits out.
+        turnBot = await loadTurnTools(bot, { signal: deadline, report: reportTool });
         ran = true;
         const result = await gateway.runTurn({
           ...actions,
-          bot,
+          bot: turnBot,
           conversationId,
           conversations,
           text,
@@ -614,7 +626,8 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             return;
           }
           result = await gateway.compact({
-            bot,
+            // The turn's tools, so the compaction's prompt starts as the turn's did.
+            bot: turnBot,
             conversationId: id,
             conversations,
             context: options.context,
