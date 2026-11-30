@@ -10,6 +10,7 @@ npx @boldare/askdare <command> [options]
 | --- | --- |
 | [`init`](#init) | Adds askdare to the app: a bot config, the route, `.env.local` and the chat script. |
 | [`doctor`](#doctor) | Checks the project, its environment and the running app. |
+| [`eval`](#eval) | Runs the app's test cases against the running app and compares them with the committed baseline. |
 | [`kb sync <folder>`](#kb-sync) | Makes an OpenAI vector store, or your own knowledge index in Postgres, mirror a folder of documents. |
 | [`add ui`](#add-ui) | Copies the chat's default look into the app as your own React components. |
 | [`-v`, `--version`](#version-and-help) | Prints the installed version. |
@@ -171,6 +172,35 @@ npx @boldare/askdare doctor --url https://app.example.com --env-file .env.produc
 
 For an app that isn't on your machine, `doctor` skips the local `OPENAI_API_KEY` and `ASKDARE_MODEL` checks: the live checks test the deployed app's own key and model. Keep the file out of git; `init` already ignores `.env*.local`. See [Deployment](deployment.md).
 
+## eval
+
+```bash
+npx @boldare/askdare eval
+```
+
+Runs the test cases in `evals/*.eval.json` against your running app, one run per request to the app's eval endpoint, and compares the results with the baseline you committed. The app needs `createChatHandler({ eval: {} })`. The case format, the baseline and a CI setup are in [Testing answers](eval.md).
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--url <url>` | `http://localhost:3000` | Where the app runs. `https`, or plain `http` for `localhost` only. |
+| `--base-path <path>` | `/api/chat` | Where the askdare route is mounted. |
+| `--env-file <path>` | `.env.local` and `.env`, then the shell | Where `CHAT_SECRET` is read from. It must be the secret of the app at `--url`. A file given here wins over the shell. |
+| `--dir <folder>` | `evals` | Where the case files are, in subfolders too. |
+| `--bot <id>` | every bot | Only that bot's cases. Repeatable. |
+| `--case <id>` | every case | Only that case; `pricing/*` for every ID that starts with `pricing/`. Repeatable. |
+| `--tag <tag>` | every case | Only cases with that tag. Repeatable. |
+| `--concurrency <n>` | `4` | Runs at once, 1 to 8. The app runs at most 8 eval requests per instance. |
+| `--retries <n>` | `2` | Re-runs of a case that failed, until one passes, 0 to 5. |
+| `--max-tokens <n>` | `1000000` | The run's budget in tokens. A run estimated above it is refused, and no new run starts once it is spent. |
+| `--baseline <file>` | `<dir>/baseline.json` | The baseline to compare with. Read when it exists. |
+| `--update-baseline` | | Run every case `--runs` times, without re-runs, and write the baseline. Written only when the run finished without errors. |
+| `--runs <n>` | `3` | Runs per case for `--update-baseline`, 1 to 10. |
+| `--reporter <reporter>` | `pretty` | `pretty` (the terminal), `junit=<file>` or `json=<file>`. Repeatable; they combine, and `pretty` is printed only when it is given or no reporter is. |
+| `--fail-on fail` | | Exit `1` on a case that fails every run, even when the baseline knows it fails. |
+| `--answers` | | Print the bot's answers, and put them in the JSON report. For debugging on your machine only: an answer can hold data your tools read. |
+
+`--url` takes the same care as for `doctor`: the eval token is signed with `CHAT_SECRET`, so it never travels over plain `http` beyond `localhost`.
+
 ## kb sync
 
 Makes an OpenAI vector store, or your own knowledge index in Postgres, mirror a folder of documents, for the bot's knowledge base. Re-running without changes does nothing.
@@ -280,7 +310,7 @@ npx @boldare/askdare --help
 ```
 
 - `-v` or `--version` prints the installed version of `@boldare/askdare`.
-- `-h`, `--help` or no command prints the usage of every command. `init --help` and `doctor --help` print the same text; `kb sync --help` prints the usage of `kb sync`.
+- `-h`, `--help` or no command prints the usage of every command. `init --help` and `doctor --help` print the same text; `eval --help` and `kb sync --help` print the usage of their command.
 
 ## Exit codes
 
@@ -290,6 +320,15 @@ npx @boldare/askdare --help
 | `doctor` | No problems. Warnings don't count. | At least one `✗` problem. |
 | `kb sync` | Done, or nothing to do. | At least one file failed to upload. |
 | `add ui` | Done. | The folder isn't a Next.js app with React, `--dir` is outside it, or a file is already there. |
+| `eval` | Nothing regressed and no forbidden string was said. See below. | See below. |
 | All | | An unknown command or option, or a missing or invalid value, such as a `--url` without `https`, no `OPENAI_API_KEY` for `kb sync`, or `kb sync --index` without `@boldare/askdare-postgres` installed. The usage is printed with the error. Any other error is printed as `askdare: <message>`. |
 
 `doctor` exits with `1` while there is a problem, so you can run it in CI after a deploy.
+
+`eval` has three exit codes, so a CI job can gate on it ([ADR-0035](adr/0035-eval.md), decision 4):
+
+| Code | When |
+| --- | --- |
+| `0` | No case regressed and no `notSay` check failed. |
+| `1` | A case regressed: it passed every baseline run and failed every run now. Or a `notSay` check failed in any run: a forbidden string is never noise. Without a baseline, any case that failed every run; with `--fail-on fail`, that too even with a baseline. Graded checks count toward none of these in 0.8. |
+| `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, a wrong option, no `CHAT_SECRET`, the app unreachable, without the eval endpoint or rejecting the token, a case the app refused, the budget refused or spent, the bot's daily budget used up, or OpenAI failing (out of credit or quota). The results so far are still reported. |

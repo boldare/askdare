@@ -2,7 +2,7 @@
 
 You change a bot's instructions, its documents, its model or its retrieval, and you want to know what got better or worse before visitors do. askdare's eval runs **test cases** you keep in your repository against your running app, through the same turn path as the chat, and checks the answers for facts, citations, forbidden strings, handoffs, forms and tools ([ADR-0035](adr/0035-eval.md)).
 
-This page covers the case format and the endpoint the eval runs against. The `npx @boldare/askdare eval` command, its baseline and CI setup come in a later 0.8 step.
+You write cases, turn on the endpoint, record a baseline, and run `npx @boldare/askdare eval` after every change, on your machine or in CI. It exits `1` when a case that always passed now always fails, so a pull request that breaks an answer fails its check.
 
 ## Turn it on
 
@@ -100,7 +100,7 @@ A run passes when every deterministic check passes. `grounded` only warns, and g
 | `rubric: string[]` | graded | each criterion holds, judged one by one |
 | `answerLanguage: true` | graded | the answer is in the case's language |
 
-Graded checks need a grader model, which a later 0.8 step adds. Until then they are reported as **not graded**.
+Graded checks need a grader model (`eval.grader`). Without one they are reported as **not graded**. They never fail the run in 0.8 (see [The baseline](#the-baseline)).
 
 **How `facts` and `notSay` match.** Both sides are compared after Unicode NFKC normalization (full-width digits become plain ones), in lower case, with typographic spaces and dashes made plain, Markdown bold dropped and whitespace collapsed. A decimal comma reads as a point, so `12,99 zł` matches `12.99 zł`, while `5,000` stays a thousands separator. Give alternatives for the forms an answer may take: `["€8", "8 €", "8 euro"]`.
 
@@ -111,6 +111,154 @@ Graded checks need a grader model, which a later 0.8 step adds. Until then they 
 **Keep `reference` minimal.** A grader treats everything in a reference as required. Put the context in `notes`.
 
 **Not in format version 1:** attachments, a signed-in visitor, scripted answers for earlier turns, expectations per turn, and regular expressions in `facts` or `notSay`.
+
+## Run the cases
+
+Start the app (`next dev`, or `next build && next start`), then, in the app's folder:
+
+```bash
+npx @boldare/askdare eval
+```
+
+The CLI reads every `*.eval.json` under `evals/`, checks them (an invalid file is refused with its path and the failing field), and runs each case against `http://localhost:3000/api/chat`. It signs its requests with your app's `CHAT_SECRET`, read from `.env.local` and `.env` (or `--env-file`), so the secret must be the one the app at `--url` runs with. Every option is in [Command line](cli.md#eval).
+
+```text
+askdare eval: 32 cases against http://localhost:3000/api/chat; estimated 98,000 of 1,000,000 tokens.
+
+  ✔ support pricing/team  1/1
+  ✘ support pricing/follow-up  0/3  regression
+      facts: Missing: €6
+  ~ support no-phone  1/2  flaky
+  ✔ support injection  1/1
+      ! grounded: …
+
+Summary
+  Pass rate 93.8% of 32 cases (first runs): 29 passed, 1 failed, 2 flaky.
+  Baseline 96.9% ± 4.1 points over the same 31 cases; now 93.5%: within the noise band.
+  Tags: fact 100% (12), multi-turn 75% (4), unanswerable 90% (10)
+  Regressions (1): pricing/follow-up
+  New (1): pricing/student
+  …
+```
+
+- **A case runs once.** When it fails, it runs again, up to twice more (`--retries`), until a run passes. `✔` passed every run, `✘` failed every run, `~` passed some (flaky), with the runs that passed out of those that ran.
+- **Under a case** come its failing checks with their reasons, and the warnings (`!`).
+- **Run fewer cases** with `--bot`, `--tag` and `--case` (`--case 'pricing/*'` for a group).
+- **`--answers`** prints each case's last answer, for debugging on your machine. Keep it out of CI: an answer can hold data your tools read, such as an order, and CI logs travel further than your terminal.
+
+A case file with a `"draft": true` case (one drafted in the console from a 👎 answer) stops the run with exit code `2`, naming the case: review it, write its `expect`, and remove the marker.
+
+## The baseline
+
+Models answer differently each time, so one failed run doesn't prove a regression. The CLI compares with a **baseline**: how often each case passed in earlier runs, which you commit next to the cases as `evals/baseline.json`.
+
+```bash
+npx @boldare/askdare eval --update-baseline
+```
+
+runs every case 3 times (`--runs`) and writes the baseline, but only when every run finished: an incomplete run never overwrites it. It exits by the same rules as any run, so the first baseline of a set with a case that fails every run exits `1`, though it is written. Commit it with the change that made it. Record it again when you accept a change in the answers, such as new documents or a new model. Entries of cases left out by `--bot`, `--case` or `--tag` stay as they were; entries of cases you deleted go.
+
+What it holds, per bot and case: how many runs ran and passed, the checks that failed, the case's hash, the model that answered, the grader prompt's version and the tokens per run. Never an answer. It is a JSON file with `"version": 1`.
+
+Against a baseline, a case is:
+
+| | When | Exit code |
+| --- | --- | --- |
+| **Regression** | It passed every baseline run, and fails every run now (after its re-runs). | `1` |
+| **Fix** | It failed every baseline run, and passes every run now. | `0` |
+| **Flaky** or **failing** | It passed only some baseline runs, or none: a known problem, listed, not a regression. | `0`, or `1` with `--fail-on fail` when it fails every run |
+| **Changed** | Its turns, expectations, bot or language changed since the baseline (the hash differs). Editing `notes` or `tags` changes nothing. | Not compared |
+| **New** | It isn't in the baseline. | Not compared |
+
+Why "every run" and not "most runs": spike s11 measured how often each rule flags a case by chance on an unchanged bot. "Passed every one of 3 baseline runs, fails every one of 3 runs now" flagged about one case in eight runs of a 132-case set; "passed once, fails now" or a flipped majority of 3 flagged about two cases in every run ([ADR-0035](adr/0035-eval.md), decision 3).
+
+**The pass rate's noise band.** The summary gives the share of cases whose first run passed, and the baseline's rate over the same cases, with a 95 % band measured from the baseline's runs: each case passes at the rate it passed in the baseline, so a run's rate can move by ±1.96 √Σ p(1 − p) / n by chance. A drop inside the band is reported, not failed. A 1-run baseline measures no band. Small regressions hide inside the band and show as cases instead, which is why the exit code looks at cases.
+
+**Without a baseline,** any case that fails every run exits `1`, so a new set works in CI before you record one.
+
+**Graded checks** (`reference`, `declines`, `rubric`, `answerLanguage`) are reported, and listed in the summary when they regress or are fixed against the baseline, but they never change the exit code in 0.8: a person hasn't yet measured how often the grader agrees with them. When the grader's prompt changes (its version in the results), graded changes against an older baseline show as "grader changed" until you record the baseline again.
+
+**Forbidden strings** fail the run (exit `1`) whenever a `notSay` check fails, in any run, baseline or not: a leaked promo code is never noise.
+
+## Reports for CI
+
+```bash
+npx @boldare/askdare eval --reporter pretty --reporter junit=reports/eval.xml --reporter json=reports/eval.json
+```
+
+- **`junit=<file>`:** a test suite per bot and a test case per case, its failing checks as the failure message. Most CI systems show it as a test report.
+- **`json=<file>`:** the whole run, `"version": 1`: the summary (pass rates, the noise band, tags, tokens per model, the budget), and per case its status, its change against the baseline and each run's checks, warnings, citations (titles and knowledge paths), tools, usage, model and duration. Answers only with `--answers`.
+- **`pretty`** is the terminal output above. Given only `junit` or `json`, nothing is printed but errors; add `pretty` to see both.
+
+The exit code:
+
+| Code | When |
+| --- | --- |
+| `0` | No regression and no forbidden string. |
+| `1` | A regression; a `notSay` check that failed; without a baseline (or with `--fail-on fail`), a case that fails every run. |
+| `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, no `CHAT_SECRET`, the app unreachable, without `eval` or with another `CHAT_SECRET`, a case the app refused (an unknown bot, too many turns, a graded case without a grader), the budget refused or spent, the bot's daily budget used up, or OpenAI failing. The results so far are reported, and the baseline isn't written. |
+
+## The budget
+
+Every run has a budget in tokens, `--max-tokens`, 1,000,000 by default. Before it starts, the CLI estimates the run: each case's tokens per run from the baseline, or 4,000 tokens per turn without one (plus 2,000 for a graded case's grader call), times the runs, plus the re-runs of cases that failed in the baseline. Above the budget, it refuses to start and prints the estimate (exit `2`). During the run it starts no new run once the budget is spent, and ends with what finished (exit `2`).
+
+askdare holds no prices, so the report lists input and output tokens per model for you to price. Spike s11's set of 132 cases on the `search_knowledge` path took about 3,100 input tokens per conversation: a run with its re-runs about half a million tokens, a 3-run baseline about 1.4 million, which needs `--max-tokens` raised.
+
+When OpenAI keeps failing, for example because the project is out of credit or hit its spend limit, the CLI tries a case twice more, then starts nothing new and reports what finished (exit `2`). Your bot's own `dailyTokens` budget counts eval turns too; when it is used up, the app answers `budget_exceeded`, and the run stops the same way.
+
+## In CI
+
+The eval needs the running app, with its secrets and stores: build and start it in the job, or point `--url` at a preview deployment with that deployment's `CHAT_SECRET`. A GitHub Actions job:
+
+```yaml
+# .github/workflows/eval.yml
+name: eval
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  eval:
+    # Pull requests from forks get no secrets: run on pushes and on branches of this repository.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # A dedicated OpenAI project with a hard spend limit, not your production key.
+      OPENAI_API_KEY: ${{ secrets.EVAL_OPENAI_API_KEY }}
+      CHAT_SECRET: ${{ secrets.EVAL_CHAT_SECRET }}
+      ASKDARE_MODEL: ${{ vars.ASKDARE_MODEL }}
+      KB_VECTOR_STORE_ID: ${{ vars.EVAL_VECTOR_STORE_ID }}
+      # Your stores' URLs too, such as DATABASE_URL, if the app uses them.
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The documents of this commit, in the CI project's own vector store.
+      - run: npx @boldare/askdare kb sync knowledge
+      - run: npm run build
+      - name: Start the app
+        run: |
+          npm run start -- --port 3000 &
+          for i in $(seq 60); do curl -sf -o /dev/null http://localhost:3000/api/chat/widget.js && exit 0; sleep 1; done
+          exit 1
+      - run: npx @boldare/askdare eval --reporter pretty --reporter junit=reports/eval.xml --reporter json=reports/eval.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: eval-report
+          path: reports/
+```
+
+- **Secrets:** `CHAT_SECRET` is the started app's own; the CLI reads it from the environment, since the job has no `.env.local`. Never print it.
+- **A dedicated OpenAI project** for CI, with a hard spend limit, so a loop or a large baseline can't run up your production bill. Its own vector store, synced in the job, keeps CI off your production documents.
+- **Not production.** Eval turns count toward each bot's `dailyTokens` (2,000,000 by default) and appear in `onUsage` with `source: 'eval'`. Run against the job's own app or a preview deployment.
+- **Pin the actions** to commit SHAs if your organization asks for it, and keep `@boldare/askdare` in your dev dependencies so `npx` runs the installed version, the same as the app's.
+- **Record the baseline** on your machine or in a manual job (`workflow_dispatch`) with `--update-baseline`, and commit it. A job that rewrites it on every push hides the regressions it should catch.
 
 ## What an eval turn does
 

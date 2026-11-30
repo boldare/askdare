@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { isBasePath } from '../base-path';
 import { AddUiError, addUi } from './add-ui';
 import { doctor, isLocal } from './doctor';
+import { EVAL_USAGE, evalCommand } from './eval';
 import { InitError, init } from './init';
 import { KB_USAGE, kbSync } from './kb-sync';
 import { UsageError } from './usage';
@@ -31,6 +32,10 @@ Commands:
                      overwrites files. For the chat inside a page: docs/react.md
     --dir <folder>     Where to put it (default: components/askdare, under src/
                        if the app has one)
+
+  eval               Run the app's test cases (evals/*.eval.json) against the
+                     running app and compare them with the committed baseline.
+                     See: npx @boldare/askdare eval --help
 
   kb sync <folder>   Make an OpenAI vector store, or your own knowledge index
                      (--index), mirror a folder of documents.
@@ -146,10 +151,37 @@ async function runDoctor(args: readonly string[]): Promise<number> {
   return failures > 0 ? 1 : 0;
 }
 
+/** `askdare eval`: its own exit codes, 2 for anything that kept the run from finishing. */
+async function runEval(args: readonly string[]): Promise<number> {
+  const controller = new AbortController();
+  // Ctrl-C stops the run and reports what finished; a second one quits at once.
+  const interrupt = () => {
+    controller.abort();
+    process.once('SIGINT', () => process.exit(130));
+  };
+  process.once('SIGINT', interrupt);
+  try {
+    // The version only labels the JSON report: unknown when run from the sources.
+    let label: string | undefined;
+    try {
+      label = version();
+    } catch {
+      label = undefined;
+    }
+    return await evalCommand(args, { signal: controller.signal, version: label });
+  } catch (error) {
+    console.error(`askdare eval: ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
+  } finally {
+    process.off('SIGINT', interrupt);
+  }
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (command === 'init') return runInit(rest);
   if (command === 'doctor') return runDoctor(rest);
+  if (command === 'eval') return runEval(rest);
   if (command === 'add' && rest[0] === 'ui') return runAddUi(rest.slice(1));
   if (command === 'kb' && rest[0] === 'sync') return kbSync(rest.slice(1));
   if (command === '-v' || command === '--version') {
@@ -170,7 +202,8 @@ main(process.argv.slice(2)).then(
   (error: unknown) => {
     const parseError = (error as { code?: unknown }).code?.toString().startsWith('ERR_PARSE_ARGS');
     if (error instanceof UsageError || parseError) {
-      const usage = process.argv[2] === 'kb' ? KB_USAGE : USAGE;
+      const usage =
+        process.argv[2] === 'kb' ? KB_USAGE : process.argv[2] === 'eval' ? EVAL_USAGE : USAGE;
       console.error(`${(error as Error).message}\n\n${usage}`);
     } else console.error(`askdare: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;

@@ -40,6 +40,9 @@ export const chat: ChatHandlers = createChatHandler({
   // A visitor whose connection drops resumes the answer on any instance; without Upstash, only on
   // the instance that wrote it, else the chat reloads the conversation.
   ...(shared ? { resume: { log: upstashTurnLog() } } : {}),
+  // `askdare eval` runs site/evals/ against this route (docs/eval.md). Only a holder of
+  // CHAT_SECRET reaches it; eval turns count toward the bots' daily budgets.
+  eval: {},
   // Counters of every turn, rating, lead and handoff for the console's dashboard, and transcripts
   // so its conversation review has something to show (docs/privacy.md, "Admin store"). Kept for
   // the default 30 days, which the daily cron route enforces with sweep(). In memory without

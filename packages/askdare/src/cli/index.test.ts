@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   addUi: vi.fn(async (_options: unknown) => {}),
   doctor: vi.fn(async (_options: unknown) => 0),
   kbSync: vi.fn(async (_args: readonly string[]) => 0),
+  evalCommand: vi.fn(async (_args: readonly string[], _dependencies?: unknown) => 0),
 }));
 
 // The commands have their own tests; here only the argument parsing and exit codes matter.
@@ -23,6 +24,11 @@ vi.mock('./doctor', async (importOriginal) => ({
 vi.mock('./kb-sync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./kb-sync')>()),
   kbSync: mocks.kbSync,
+}));
+
+vi.mock('./eval', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./eval')>()),
+  evalCommand: mocks.evalCommand,
 }));
 
 let out: string[];
@@ -210,5 +216,29 @@ describe('askdare kb sync', () => {
     expect(await cli('kb', 'sync')).toBe(1);
     expect(err.join('\n')).toContain('Expected exactly one folder.');
     expect(err.join('\n')).toContain('Usage: npx @boldare/askdare kb sync <folder>');
+  });
+});
+
+describe('askdare eval', () => {
+  it('hands the remaining arguments to eval and returns its exit code', async () => {
+    mocks.evalCommand.mockImplementationOnce(async () => 1);
+    expect(await cli('eval', '--tag', 'fact')).toBe(1);
+    expect(mocks.evalCommand).toHaveBeenCalledWith(
+      ['--tag', 'fact'],
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it('exits 2 on an unexpected error: the run could not run', async () => {
+    mocks.evalCommand.mockImplementationOnce(async () => {
+      throw new Error('disk full');
+    });
+    expect(await cli('eval')).toBe(2);
+    expect(err.join('\n')).toBe('askdare eval: disk full');
+  });
+
+  it('lists eval in the usage', async () => {
+    expect(await cli('--help')).toBe(0);
+    expect(out.join('\n')).toContain('eval --help');
   });
 });
