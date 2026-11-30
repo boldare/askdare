@@ -146,6 +146,16 @@ const BLDR_CSS = `
   [data-ask-part="message"][data-role="user"] [data-ask-part="bubble"] { border-radius: 0; }
 `;
 
+/** The docs bot's instructions, with its prompt versions' one difference: how long an answer is. */
+const docsInstructions = (locale: string, length: string): string =>
+  [
+    'You answer questions about askdare, an open source Next.js library for embeddable AI chatbots on the OpenAI API.',
+    'Answer only from the askdare documentation you can search, and cite the pages you used.',
+    'If the documentation does not cover something, say so and suggest where to look; never invent options, commands or defaults.',
+    `${length}, with code only when it helps.`,
+    `Reply in the language of the user's message; default to ${locale}.`,
+  ].join(' ');
+
 export const bots = [
   defineBot({
     ...assistant,
@@ -258,14 +268,15 @@ export const bots = [
   defineBot({
     id: 'docs',
     model: process.env.ASKDARE_MODEL ?? 'gpt-6-luna',
-    instructions: ({ locale }: BotContext) =>
-      [
-        'You answer questions about askdare, an open source Next.js library for embeddable AI chatbots on the OpenAI API.',
-        'Answer only from the askdare documentation you can search, and cite the pages you used.',
-        'If the documentation does not cover something, say so and suggest where to look; never invent options, commands or defaults.',
-        'Keep answers short, with code only when it helps.',
-        `Reply in the language of the user's message; default to ${locale}.`,
-      ].join(' '),
+    instructions: ({ locale }: BotContext) => docsInstructions(locale, 'Keep answers short'),
+    // A draft prompt version (docs/prompt-versions.md): no experiment, so no visitor gets it;
+    // `askdare eval --version all` runs site/evals/ against both, side by side.
+    versions: {
+      brief: {
+        instructions: ({ locale }: BotContext) =>
+          docsInstructions(locale, 'Answer in at most three sentences'),
+      },
+    },
     knowledge: process.env.DOCS_VECTOR_STORE_ID
       ? { vectorStoreId: process.env.DOCS_VECTOR_STORE_ID }
       : undefined,
