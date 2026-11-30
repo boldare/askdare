@@ -53,9 +53,11 @@ const LOREM =
   'The quarterly report lists revenue, costs and headcount for each office, with notes on hiring, travel and the new contracts signed this year. ';
 
 /**
- * A PDF with a valid cross-reference table, on US Letter pages by default. `text` pages hold about 45 lines of
- * 11-point text each (a dense page of prose); `scan` pages hold one full-page grayscale image
- * at 150 dpi and no text, as a scanner makes them.
+ * A PDF with a valid cross-reference table, on US Letter pages by default:
+ * - `text`: a dense page of prose, 11-point lines from top to bottom (45 on Letter);
+ * - `scan`: one full-page grayscale image (150 dpi on Letter) and no text, as a scanner makes;
+ * - `mixed`: the text, with the image as a picture in a corner;
+ * - `vector`: a bar chart drawn with paths, no text and no image.
  */
 function pagedPdf(
   pages: number,
