@@ -67,8 +67,9 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  * fileStoreContract('my store', () => myFiles(), { describe, it, expect });
  * ```
  *
- * Every file a test stores is deleted when it ends, also when it fails. The sweep test deletes
- * every file stored before its cutoff, so run the suite against a bucket or prefix of its own.
+ * Every file a test stores is deleted when it ends, also when it fails (except one whose `put`
+ * failed after storing it: its ID is unknown). The sweep test deletes every file stored before its
+ * cutoff, so run the suite against a bucket or prefix of its own, with its tests one at a time.
  */
 export function fileStoreContract(
   name: string,

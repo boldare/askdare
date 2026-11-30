@@ -46,3 +46,16 @@ describe('memoryFiles', () => {
     expect(await store.get(id)).toBeDefined();
   });
 });
+
+describe('memoryFiles with Node buffers', () => {
+  it('copies a Buffer instead of keeping a view of it', async () => {
+    const store = memoryFiles();
+    const bytes = Buffer.from([1, 2, 3]);
+    const id = await store.put({ bytes, mime: 'image/png', name: 'a.png' });
+    bytes.fill(0);
+    const read = await store.get(id);
+    expect([...(read?.bytes ?? [])]).toEqual([1, 2, 3]);
+    read?.bytes.fill(9);
+    expect([...((await store.get(id))?.bytes ?? [])]).toEqual([1, 2, 3]);
+  });
+});

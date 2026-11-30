@@ -402,7 +402,7 @@ fileStoreContract('myFiles', () => myFiles(), { describe, it, expect });
 | `largeBytes` | 4 MB | The size of the large file in the round-trip test: askdare's default `attachments.maxBytes`. |
 | `timeoutMs` | the runner's | A per-test timeout for a store behind a network. |
 
-The sweep test deletes every file stored before its cutoff, so run the suite against a bucket or prefix of its own, never one with real files.
+The sweep test deletes every file stored before its cutoff, so run the suite against a bucket or prefix of its own, never one with real files, and run its tests one at a time, not with `describe.concurrent`. A file whose `put` failed after storing it can't be deleted by the suite, since its ID never came back; a lifecycle rule on the test bucket clears such leftovers.
 
 ## Turn event log
 

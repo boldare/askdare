@@ -22,7 +22,8 @@ export function memoryFiles(): FileStore {
   const files = new Map<string, StoredFile>();
   // Copies in and out, so nobody changes stored bytes behind the store's back.
   const copy = (file: StoredFile): StoredFile => ({
-    bytes: file.bytes.slice(),
+    // Not `slice()`: on a Node Buffer it returns a view of the same memory.
+    bytes: new Uint8Array(file.bytes),
     mime: file.mime,
     name: file.name,
     storedAt: new Date(file.storedAt),
