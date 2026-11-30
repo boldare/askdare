@@ -647,6 +647,7 @@ describe('POST /eval: a run', () => {
     expect(reports[1]).toMatchObject({
       source: 'eval',
       bot: 'support',
+      version: reports[0]?.version,
       model: 'grader-model-2026',
       conversation: undefined,
       outcome: 'completed',

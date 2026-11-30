@@ -472,6 +472,9 @@ export function createEvalRoute(
         // The grader's own report: no conversation, the run's visitor, the grader's model.
         await reportUsage(config, {
           bot: bot.id,
+          // The version of the run it graded, as the turns report it; 0.8-v4's `--version` passes
+          // the requested one to both. The grader's own prompt has its version in the result.
+          version: bot.version,
           source: 'eval',
           model,
           conversation: undefined,

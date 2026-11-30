@@ -1010,7 +1010,7 @@ export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuer
 
 // ==== next.d.ts ====
 import { A as AdminStore, B as ChatUsageReport, H as ErrorCode, L as ChatCompactionReport, R as ChatTokenUsage, U as MessageEndReason, W as ChatForm, X as ConversationStore, i as RateLimitStore, n as TurnEventLog, z as ChatToolCallReport } from "./turn-log.js";
-import { N as ThemeVariants, P as VisitorIdentity, W as AdminDashboard, a as BotHandle, j as PresetName, q as AdminRole } from "./define-bot.js";
+import { N as ThemeVariants, P as VisitorIdentity, W as AdminDashboard, a as BotHandle, g as BotModel, j as PresetName, q as AdminRole } from "./define-bot.js";
 import "zod";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
@@ -1401,11 +1401,15 @@ interface ChatFeedbackReport {
  */
 interface EvalOptions {
   /**
-   * The model that grades `reference`, `declines`, `rubric` and `answerLanguage` (0.8-q2). The
-   * library names no model and has no default: without a grader, deterministic cases still run.
+   * The model that grades `reference`, `declines`, `rubric` and `answerLanguage`, with the
+   * settings a bot's model takes (ADR-0036): `{ model: '<model ID>' }` or
+   * `{ model: { id: '<model ID>', reasoning: { effort: 'low' } } }`. One grader call per run of a
+   * case; its tokens count toward the bot's `dailyTokens` and reach `onUsage` with
+   * `source: 'eval'`. The library names no model and has no default: without a grader,
+   * deterministic cases still run, and a case with graded checks is refused. See docs/eval.md.
    */
   readonly grader?: {
-    readonly model: string;
+    readonly model: string | BotModel;
   } | undefined;
   /**
    * Case files the console's Tests view runs (0.8-q4), as the app imports them
