@@ -14,6 +14,12 @@ export interface ToolContext {
    * visitors. Trust only this for who the visitor is, never the model's arguments.
    */
   readonly identity?: VisitorIdentity | undefined;
+  /**
+   * Who runs the turn: a visitor's `chat`, the console's playground (`console`) or `askdare eval`
+   * (`eval`), so a tool with side effects can stub them outside the chat. Always set by askdare;
+   * optional for tests that call `execute` themselves.
+   */
+  readonly source?: 'chat' | 'console' | 'eval' | undefined;
   /** Aborted when the visitor leaves, the turn deadline passes or the tool times out. */
   readonly signal: AbortSignal;
 }

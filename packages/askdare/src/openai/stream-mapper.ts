@@ -1,14 +1,15 @@
 import type {
+  ResponseFileSearchToolCall,
   ResponseOutputItem,
   ResponseStreamEvent,
   ResponseUsage,
 } from 'openai/resources/responses/responses';
 import { MarkerMerger } from '../citation-markers';
 import { AskdareError } from '../errors';
-import type { TokenUsage } from '../gateway';
+import type { TokenUsage, TurnObserver } from '../gateway';
 import { MarkerRewriter } from '../knowledge/markers';
 import { citationKey, PassageLookup, passageCitation } from '../knowledge/passages';
-import type { KnowledgeIndex } from '../knowledge/port';
+import type { KnowledgeIndex, Passage } from '../knowledge/port';
 import type { ProtocolEvent } from '../protocol/events';
 import { ZERO_USAGE } from '../usage';
 import { addSources, citationSource, type KnowledgeSources } from './citations';
@@ -41,9 +42,70 @@ export class CitationRegistry {
   readonly sources: KnowledgeSources = new Map();
   /** Passages of the bot's own index this turn can cite; undefined without one. */
   readonly passages: PassageLookup | undefined;
+  /** The eval path's observer (ADR-0035); undefined for the chat. */
+  readonly #observe: TurnObserver | undefined;
+  /** For the observer: each searched file's knowledge path and the text the model read. */
+  readonly #files = new Map<string, { readonly path: string | undefined; readonly text: string }>();
+  /** Files and passages already reported as cited. */
+  readonly #cited = new Set<string>();
 
-  constructor(index?: KnowledgeIndex) {
+  constructor(index?: KnowledgeIndex, observe?: TurnObserver) {
     this.passages = index ? new PassageLookup(index) : undefined;
+    this.#observe = observe;
+  }
+
+  /** Remembers how to cite each file a search returned, and tells the observer. */
+  addFileSearch(call: ResponseFileSearchToolCall): void {
+    addSources(call, this.sources);
+    const observe = this.#observe;
+    if (!observe) return;
+    for (const result of call.results ?? []) {
+      if (!result.file_id) continue;
+      const attribute = result.attributes?.['path'];
+      const path = typeof attribute === 'string' && attribute !== '' ? attribute : undefined;
+      const text = result.text ?? '';
+      const known = this.#files.get(result.file_id);
+      this.#files.set(result.file_id, { path, text: known ? `${known.text}\n${text}` : text });
+      observe.searched({ key: `file:${result.file_id}`, path, text });
+    }
+  }
+
+  /** Remembers the passages a `search_knowledge` call returned, and tells the observer. */
+  addPassages(passages: readonly Passage[]): void {
+    this.passages?.add(passages);
+    for (const passage of passages) {
+      this.#observe?.searched({
+        key: `passage:${passage.sourceId}`,
+        path: passage.path,
+        text: passage.text,
+      });
+    }
+  }
+
+  /** Tells the observer what a text annotation cites, once per file or link. */
+  citedAnnotation(index: number, annotation: unknown): void {
+    const observe = this.#observe;
+    if (!observe || typeof annotation !== 'object' || annotation === null) return;
+    if ('file_id' in annotation && typeof annotation.file_id === 'string') {
+      const key = `file:${annotation.file_id}`;
+      if (this.#cited.has(key)) return;
+      this.#cited.add(key);
+      const file = this.#files.get(annotation.file_id);
+      observe.cited({ index, key, kind: 'file', path: file?.path, text: file?.text });
+    } else if ('url' in annotation && typeof annotation.url === 'string') {
+      const key = `url:${annotation.url}`;
+      if (this.#cited.has(key)) return;
+      this.#cited.add(key);
+      observe.cited({ index, key, kind: 'web', path: undefined, text: undefined });
+    }
+  }
+
+  /** Tells the observer about a cited passage of the bot's own index, once per passage. */
+  citedPassage(index: number, passage: Passage): void {
+    const key = `passage:${passage.sourceId}`;
+    if (!this.#observe || this.#cited.has(key)) return;
+    this.#cited.add(key);
+    this.#observe.cited({ index, key, kind: 'passage', path: passage.path, text: passage.text });
   }
 
   /** Returns the marker for a source and whether it is new. */
@@ -156,7 +218,7 @@ export class ResponseStreamMapper {
         if (event.item.type === 'reasoning') {
           this.#emit({ type: 'reasoning', messageId: this.#messageId, state: 'done' });
         } else if (event.item.type === 'file_search_call') {
-          addSources(event.item, this.#citations.sources);
+          this.#citations.addFileSearch(event.item);
         } else if (event.item.type === 'function_call') {
           this.#functionCalls.push({
             callId: event.item.call_id,
@@ -239,6 +301,7 @@ export class ResponseStreamMapper {
       }
       const citation = passageCitation(passage);
       const { index, isNew } = this.#citations.register(citationKey(citation));
+      this.#citations.citedPassage(index, passage);
       if (isNew) {
         this.#emit({
           type: 'citation',
@@ -260,6 +323,7 @@ export class ResponseStreamMapper {
     const source = citationSource(annotation, this.#citations.sources);
     if (!source) return;
     const { index, isNew } = this.#citations.register(source.key);
+    this.#citations.citedAnnotation(index, annotation);
     if (isNew) {
       this.#emit({
         type: 'citation',

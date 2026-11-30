@@ -57,6 +57,7 @@ import {
   renderEmbedPage,
   themeAsset,
 } from './embed-page';
+import { createEvalRoute, type EvalOptions } from './eval';
 import type { ChatFeedbackReport } from './feedback-report';
 import { createHandoffs, type HandoffsConfig, type HandoffVisitor } from './handoff';
 import {
@@ -137,6 +138,8 @@ export interface HandlerConfig {
   readonly resume?: TurnEventLog | undefined;
   /** The admin store and console (ADR-0032); without it, `<basePath>/admin…` answers 404. */
   readonly admin?: AdminHandlerConfig | undefined;
+  /** `POST <basePath>/eval` for `askdare eval` (ADR-0035); without it, `/eval` answers 404. */
+  readonly eval?: EvalOptions | undefined;
 }
 
 export type RequestHandler = (request: Request) => Promise<Response>;
@@ -743,6 +746,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       owns: resumed ? (info) => ownsConversation(info, bot.id, resumed) : undefined,
       pseudonym: (value) => tokens.pseudonym(value),
       bot,
+      source: 'chat',
       text,
       attachments,
       pageContext,
@@ -1453,6 +1457,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         })
       : undefined;
 
+  // Off by default, like the console: without `eval`, `/eval` answers 404 (ADR-0035).
+  const evalRoute = config.eval
+    ? createEvalRoute({ config, options: config.eval, report, deleteConversation: deleteOwned })
+    : undefined;
+
   const route = async (request: Request): Promise<Response> => {
     const { pathname } = new URL(request.url);
     if (!pathname.startsWith(`${config.basePath}/`)) throw new AskdareError('not_found');
@@ -1484,6 +1493,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       if (path === '/attachments') return uploadAttachment(request);
       if (path === '/transcriptions') return transcribe(request);
       if (path === '/doctor') return runDoctor(request);
+      if (path === '/eval' && evalRoute) return evalRoute(request, (id) => bots.get(id));
     } else if (method === 'DELETE') {
       if (path === '/conversation') return deleteConversation(request);
     }

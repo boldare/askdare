@@ -1,0 +1,398 @@
+import { type Bot, offersForms } from '../bot/define-bot';
+import { AskdareError, toAskdareError } from '../errors';
+import { gradeTurn, type ObservedCitation } from '../eval/checks';
+import { type EvalFile, evalFileSchema, issuePath } from '../eval/format';
+import type { CitedSource, TokenUsage, TurnObserver } from '../gateway';
+import { canonicalLocale } from '../i18n/texts';
+import {
+  EVAL_PROTOCOL,
+  type EvalRequest,
+  type EvalResult,
+  evalRequestSchema,
+} from '../protocol/eval';
+import type { ErrorCode, MessageEndReason, ProtocolEvent } from '../protocol/events';
+import { addUsage, ZERO_USAGE } from '../usage';
+import type { HandlerConfig } from './handler';
+import { bearerToken, errorResponse, jsonResponse, MAX_BODY_BYTES, readBytes } from './http';
+import { hookError, streamTurn } from './stream-turn';
+import type { ChatUsageReport } from './usage-report';
+
+/**
+ * `createChatHandler({ eval })` (ADR-0035): turns on `POST <basePath>/eval` for `askdare eval`.
+ * Even `eval: {}` turns it on; without it, `/eval` answers 404 like any unknown path.
+ */
+export interface EvalOptions {
+  /**
+   * The model that grades `reference`, `declines`, `rubric` and `answerLanguage` (0.8-q2). The
+   * library names no model and has no default: without a grader, deterministic cases still run.
+   */
+  readonly grader?: { readonly model: string } | undefined;
+  /**
+   * Case files the console's Tests view runs (0.8-q4), as the app imports them
+   * (`import support from '@/evals/support.eval.json'`): Next bundles them at build time, so the
+   * library reads no files. Validated on the first eval request, as secrets are.
+   */
+  readonly cases?: readonly unknown[] | undefined;
+}
+
+/** Eval requests one instance runs at once; more answer `rate_limited` (ADR-0035, decision 4). */
+export const MAX_EVAL_RUNS = 8;
+/** Bounds deleting a run's conversation, which outlives the request. */
+const DELETE_TIMEOUT_MS = 60_000;
+/** What a form shown in an eval turn gets in place of a handle: nobody can send it. */
+const EVAL_FORM_HANDLE = 'eval';
+/** Errors that end an eval turn as a result the checks look at, not as a failed request. */
+const ANSWER_ERRORS: ReadonlySet<ErrorCode> = new Set(['content_blocked']);
+
+export interface EvalRouteDependencies {
+  readonly config: HandlerConfig;
+  readonly options: EvalOptions;
+  readonly report: (error: AskdareError) => void;
+  /** Deletes a conversation and its files, as `DELETE /conversation` does once ownership is known. */
+  readonly deleteConversation: (conversationId: string, signal: AbortSignal) => Promise<void>;
+}
+
+/** The validated `eval` option, for the grader (0.8-q2) and the console (0.8-q4). */
+export interface ResolvedEvalOptions {
+  readonly grader: { readonly model: string } | undefined;
+  readonly cases: readonly EvalFile[];
+}
+
+/** Checks the `eval` option; throws a `TypeError` naming the setting, like a missing secret. */
+export function resolveEvalOptions(options: EvalOptions): ResolvedEvalOptions {
+  const { grader, cases } = options;
+  if (
+    grader !== undefined &&
+    (typeof grader !== 'object' ||
+      grader === null ||
+      typeof grader.model !== 'string' ||
+      grader.model.trim() === '')
+  ) {
+    throw new TypeError('[askdare] eval.grader needs a model, such as { model: "<model ID>" }.');
+  }
+  if (cases !== undefined && !Array.isArray(cases)) {
+    throw new TypeError('[askdare] eval.cases must be an array of imported case files.');
+  }
+  const files = (cases ?? []).map((file, index) => {
+    const parsed = evalFileSchema.safeParse(file);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw new TypeError(
+        `[askdare] eval.cases[${index}] is not a valid case file: ${issue ? `${issuePath(issue.path) || '(file)'}: ${issue.message}` : 'invalid'}.`,
+      );
+    }
+    return parsed.data;
+  });
+  return { grader, cases: files };
+}
+
+/** What one turn of a run did, from its events and the gateway's observer. */
+interface TurnRecord {
+  text: string;
+  readonly citations: { index: number; title: string }[];
+  readonly cited: CitedSource[];
+  dropped: number;
+  handoff: boolean;
+  readonly forms: string[];
+  end: MessageEndReason | undefined;
+  error: { readonly code: ErrorCode; readonly retryAfterMs: number | undefined } | undefined;
+  report: ChatUsageReport | undefined;
+}
+
+const newTurn = (): TurnRecord => ({
+  text: '',
+  citations: [],
+  cited: [],
+  dropped: 0,
+  handoff: false,
+  forms: [],
+  end: undefined,
+  error: undefined,
+  report: undefined,
+});
+
+const invalid = (message: string): AskdareError => new AskdareError('invalid_input', { message });
+
+/** Reads the request: a protocol it doesn't know answers `not_found`, so the CLI says to update. */
+async function readEvalRequest(request: Request): Promise<EvalRequest> {
+  const contentType = request.headers.get('content-type') ?? '';
+  if (!contentType.toLowerCase().startsWith('application/json')) {
+    throw invalid('Expected an application/json body.');
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder().decode(await readBytes(request, MAX_BODY_BYTES)));
+  } catch (error) {
+    if (error instanceof AskdareError) throw error;
+    throw invalid('Malformed JSON.');
+  }
+  if (
+    typeof json !== 'object' ||
+    json === null ||
+    (json as { protocol?: unknown }).protocol !== EVAL_PROTOCOL
+  ) {
+    throw new AskdareError('not_found');
+  }
+  const parsed = evalRequestSchema.safeParse(json);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    // Field names and the rule only: the values are the team's own case text, never echoed.
+    throw invalid(
+      issue
+        ? `Invalid request: ${issuePath(issue.path) || '(body)'}: ${issue.message}`
+        : 'Invalid request.',
+    );
+  }
+  return parsed.data;
+}
+
+/**
+ * `POST <basePath>/eval`: one run of one case through the chat's turn path, off the visitor path
+ * (ADR-0035, decision 4). Only an eval token reaches it. It skips the human check, bot protection,
+ * the origin check, per-IP and per-visitor limits, `onTranscript`, `onFeedback` and admin records;
+ * the bot's daily budget and `onUsage` (with `source: 'eval'`) count it. Handoffs and forms are
+ * recorded for the checks and never delivered. The conversation is deleted when the run ends.
+ */
+export function createEvalRoute(
+  dependencies: EvalRouteDependencies,
+): (request: Request, findBot: (botId: string) => Bot | undefined) => Promise<Response> {
+  const { config, report } = dependencies;
+  /** The option is checked on the first request, as secrets are; the grader and console use it later. */
+  let optionsChecked = false;
+  let running = 0;
+
+  const run = async (request: Request, bot: Bot, body: EvalRequest): Promise<Response> => {
+    const testCase = body.case;
+    const locale = canonicalLocale(testCase.language ?? body.language);
+    if (locale === undefined) throw invalid('language must be a BCP 47 tag.');
+    if (testCase.draft) {
+      throw invalid(`The case "${testCase.id}" is a draft: review it and remove "draft" first.`);
+    }
+    const turns = testCase.turns.map((turn) => turn.trim());
+    if (turns.some((turn) => turn.length > bot.limits.maxInputChars)) {
+      throw invalid(`Each turn must be at most ${bot.limits.maxInputChars} characters.`);
+    }
+    const tokens = await config.tokens();
+    const gateway = config.gateway();
+    // A pseudonymous visitor and owner per run: no visitor can resume the conversation, and two
+    // runs never share one (ADR-0035, decision 4).
+    const mac = await tokens.pseudonym(`eval:${crypto.randomUUID()}`);
+    const visitorId = `v_${mac.slice(0, 32)}`;
+    const owner = `eval:${mac}`;
+    const context = { locale };
+    const startedAt = Date.now();
+    /** Sources any search of the run returned: a citation of one of them is not invented. */
+    const searched = new Set<string>();
+    let conversationId: string | undefined;
+    let handedOff = false;
+    let usage: TokenUsage = ZERO_USAGE;
+    let last = newTurn();
+    let ran = 0;
+    try {
+      for (const text of turns) {
+        // The CLI went away: nobody reads the answer, so nothing is reported either.
+        if (request.signal.aborted) return errorResponse(new AskdareError('timeout'));
+        const turn = newTurn();
+        last = turn;
+        ran += 1;
+        const reservation = await config.limits.beginEvalTurn(bot, {
+          conversationId,
+          inputChars: text.length + bot.instructions(context).length,
+        });
+        const observe: TurnObserver = {
+          searched: (source) => searched.add(source.key),
+          cited: (citation) => turn.cited.push(citation),
+          dropped: (count) => {
+            turn.dropped += count;
+          },
+        };
+        let work: Promise<unknown> | undefined;
+        const continued = conversationId;
+        const stream = streamTurn({
+          gateway,
+          conversations: config.conversations,
+          owner,
+          owns: continued
+            ? (info) => info !== undefined && info.botId === bot.id && info.owner === owner
+            : undefined,
+          pseudonym: (value) => tokens.pseudonym(value),
+          bot,
+          source: 'eval',
+          text,
+          attachments: [],
+          context,
+          visitorId,
+          conversationId: continued,
+          signal: request.signal,
+          // Nobody holds a handle to the run's conversation: the route keeps its ID.
+          issueResumeToken: async (id) => {
+            conversationId = id;
+            return '';
+          },
+          settle: (used, id, history) => {
+            reservation
+              .settle(used, id, history)
+              .catch((error: unknown) => report(toAskdareError(error)));
+          },
+          report: async (usageReport) => {
+            turn.report = usageReport;
+            await config.onUsage?.(usageReport);
+          },
+          onEvent: (event: ProtocolEvent) => {
+            switch (event.type) {
+              case 'text.delta':
+                turn.text += event.delta;
+                return;
+              case 'citation':
+                turn.citations.push({ index: event.index, title: event.title });
+                return;
+              case 'handoff':
+                turn.handoff = true;
+                return;
+              case 'form':
+                if (event.purpose === 'lead') turn.forms.push(event.name);
+                return;
+              case 'message.end':
+                turn.end = event.reason;
+                return;
+              case 'error':
+                turn.error = { code: event.code, retryAfterMs: event.retryAfterMs };
+                return;
+              default:
+                return;
+            }
+          },
+          observe,
+          // Recorded for the checks, never delivered: no onHandoff, onLead or transports, and the
+          // model hears what a saved handoff tells it (ADR-0035, decision 4).
+          actions:
+            bot.handoff?.model || offersForms(bot)
+              ? async () => ({
+                  handoff: bot.handoff?.model
+                    ? {
+                        offered: !handedOff,
+                        run: async () => {
+                          handedOff = true;
+                          return { state: 'saved' as const };
+                        },
+                      }
+                    : undefined,
+                  showForm: offersForms(bot)
+                    ? async () => ({ handle: EVAL_FORM_HANDLE })
+                    : undefined,
+                })
+              : undefined,
+          reserveCall: () => reservation.extend(),
+          reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
+          onError: report,
+          heartbeatIntervalMs: config.heartbeatIntervalMs,
+          waitUntil: (promise) => {
+            work = promise;
+            config.waitUntil?.(promise);
+          },
+        });
+        // Nobody reads the stream: the events arrive through `onEvent`, and the turn's work,
+        // reports included, is awaited instead.
+        void stream.cancel();
+        await work;
+        // A compaction after the turn is spend of the run too.
+        usage = addUsage(
+          addUsage(usage, turn.report?.usage ?? ZERO_USAGE),
+          turn.report?.compaction?.usage ?? ZERO_USAGE,
+        );
+        if (turn.error) {
+          if (ANSWER_ERRORS.has(turn.error.code)) break;
+          // Already reported by the turn: answered as it is, not reported again.
+          return errorResponse(
+            new AskdareError(
+              turn.error.code,
+              turn.error.retryAfterMs === undefined
+                ? {}
+                : { retryAfterMs: turn.error.retryAfterMs },
+            ),
+          );
+        }
+        // Only a run whose CLI went away ends a turn without an answer or an error.
+        if (turn.end === undefined) return errorResponse(new AskdareError('timeout'));
+      }
+    } finally {
+      const id = conversationId;
+      if (id !== undefined) {
+        // Best effort, as the playground's: retention catches the rest.
+        await dependencies
+          .deleteConversation(id, AbortSignal.timeout(DELETE_TIMEOUT_MS))
+          .catch((error: unknown) => {
+            console.error(`[askdare] could not delete an eval conversation: ${hookError(error)}`);
+          });
+      }
+    }
+
+    // The sources of the citations the answer showed: output checks may have withheld the rest.
+    const citations: ObservedCitation[] = last.citations.flatMap(({ index, title }) => {
+      const sources = last.cited.filter((source) => source.index === index);
+      if (sources.length === 0) return [{ index, title, invented: false }];
+      return sources.map(
+        (source): ObservedCitation => ({
+          index,
+          title,
+          path: source.path,
+          text: source.text,
+          invented: source.kind !== 'web' && !searched.has(source.key),
+        }),
+      );
+    });
+    const blocked = last.error !== undefined;
+    const grade = gradeTurn(testCase.expect, {
+      answer: blocked ? '' : last.text,
+      citations,
+      droppedMarkers: last.dropped,
+      handoff: last.handoff,
+      forms: last.forms,
+      tools: last.report?.tools.map((tool) => tool.name) ?? [],
+    });
+    const result: EvalResult = {
+      protocol: EVAL_PROTOCOL,
+      id: testCase.id,
+      bot: bot.id,
+      passed: grade.passed,
+      checks: [...grade.checks],
+      warnings: [...grade.warnings],
+      outcome: blocked ? 'blocked' : 'answered',
+      ...(last.end ? { finishReason: last.end } : {}),
+      turns: ran,
+      citations: last.citations.map(({ index, title }) => {
+        const path = citations.find((citation) => citation.index === index)?.path;
+        return path === undefined ? { index, title } : { index, title, path };
+      }),
+      tools: last.report?.tools.map((tool) => tool.name) ?? [],
+      usage,
+      model: last.report?.model ?? bot.model,
+      durationMs: Date.now() - startedAt,
+      ...(body.answer ? { answer: blocked ? '' : last.text } : {}),
+    };
+    return jsonResponse(result);
+  };
+
+  return async (request, findBot) => {
+    const tokens = await config.tokens();
+    await tokens.verifyEval(bearerToken(request));
+    // A misconfigured option fails every run with its setting named, as a missing secret does.
+    if (!optionsChecked) {
+      resolveEvalOptions(dependencies.options);
+      optionsChecked = true;
+    }
+    if (running >= MAX_EVAL_RUNS) {
+      throw new AskdareError('rate_limited', { retryAfterMs: 1_000 });
+    }
+    running += 1;
+    try {
+      const body = await readEvalRequest(request);
+      const botId = body.case.bot ?? body.bot;
+      const bot = findBot(botId);
+      if (!bot) throw invalid('This app has no bot with that ID.');
+      return await run(request, bot, body);
+    } finally {
+      running -= 1;
+    }
+  };
+}

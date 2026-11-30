@@ -618,6 +618,7 @@ export function createAdminConsole(
         : undefined,
       pseudonym: (value) => tokens.pseudonym(value),
       bot,
+      source: 'console',
       text,
       attachments: [],
       context,

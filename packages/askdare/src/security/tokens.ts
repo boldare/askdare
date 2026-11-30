@@ -10,6 +10,7 @@ const RESUME_TYP = 'askdare-resume+jwt';
 const ATTACHMENT_TYP = 'askdare-attachment+jwt';
 const FEEDBACK_TYP = 'askdare-feedback+jwt';
 const DOCTOR_TYP = 'askdare-doctor+jwt';
+const EVAL_TYP = 'askdare-eval+jwt';
 const HISTORY_TYP = 'askdare-history+jwt';
 const FORM_TYP = 'askdare-form+jwt';
 /** A form handle is valid for 24 hours (ADR-0031, decision 4). */
@@ -31,6 +32,9 @@ const ADMIN_SESSION = /^s_[0-9a-f]{32}$/;
 const STORE_CURSOR_MAX = 1024;
 const DOCTOR_AUDIENCE = 'askdare-doctor';
 const DOCTOR_TTL_SECONDS = 120;
+const EVAL_AUDIENCE = 'askdare-eval';
+/** Checked when a run starts; `askdare eval` mints one per request (ADR-0035, decision 4). */
+const EVAL_TTL_SECONDS = 300;
 const MIN_SECRET_LENGTH = 32;
 const MIN_DISTINCT_CHARACTERS = 12;
 const VISITOR_ID = /^v_[0-9a-f]{32}$/;
@@ -190,6 +194,13 @@ export interface TokenService {
   issueDoctor(): Promise<IssuedToken>;
   /** Throws `unauthorized`. */
   verifyDoctor(token: string): Promise<void>;
+  /**
+   * A 5-minute token with which `askdare eval` proves it knows `CHAT_SECRET` (ADR-0035): a type
+   * and audience of its own, so it reaches `/eval` only and nothing else reaches `/eval`.
+   */
+  issueEval(): Promise<IssuedToken>;
+  /** Throws `unauthorized`. */
+  verifyEval(token: string): Promise<void>;
   /** A 15-minute console session token (ADR-0032). */
   issueAdmin(
     grant: Omit<AdminGrant, 'session'>,
@@ -586,6 +597,17 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     async verifyDoctor(token) {
       try {
         await verify(token, DOCTOR_TYP, DOCTOR_AUDIENCE);
+      } catch {
+        throw new AskdareError('unauthorized');
+      }
+    },
+
+    issueEval: () => issue(EVAL_TYP, EVAL_AUDIENCE, 'eval', EVAL_TTL_SECONDS),
+
+    async verifyEval(token) {
+      try {
+        const { payload } = await verify(token, EVAL_TYP, EVAL_AUDIENCE);
+        if (payload.sub !== 'eval') throw new AskdareError('unauthorized');
       } catch {
         throw new AskdareError('unauthorized');
       }

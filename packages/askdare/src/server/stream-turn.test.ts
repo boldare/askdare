@@ -335,6 +335,7 @@ describe('streamTurn', () => {
     expect(reports).toEqual([
       {
         bot: 'support',
+        source: 'chat',
         model: 'test-model-2026',
         conversation: 'hmac(conversation:conv_new)',
         visitor: 'hmac(visitor-1)',
