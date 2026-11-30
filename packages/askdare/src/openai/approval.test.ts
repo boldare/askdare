@@ -249,15 +249,20 @@ describe('a turn that asks for approval', () => {
       '[askdare] approval summary of tool "long_summary" was refused: the approval summary is not plain text of 1 to 200 characters.',
     );
 
+    // A card whose handle can't be issued still takes the turn's one card, as the history reads it.
     const failed = serve([
-      askStep(functionCall('call_x', 'book_call', ARGS)),
+      askStep(
+        functionCall('call_x', 'book_call', ARGS, 1),
+        functionCall('call_y', 'book_call', ARGS, 2),
+      ),
       textTurnEvents(['No.']),
     ]);
     const without = await run(bot(), { requestApproval: undefined });
     expect(without.events.some((event) => event.type === 'tool.approval')).toBe(false);
-    expect(outputs(failed.bodies[1])[0]?.output).toBe(
-      JSON.stringify({ error: 'The tool failed.' }),
-    );
+    expect(outputs(failed.bodies[1]).map((item) => item.output)).toEqual([
+      APPROVAL_OUTPUTS.unavailable,
+      APPROVAL_OUTPUTS.oneAtATime,
+    ]);
   });
 
   it('reads a summary as one line of plain text', async () => {
@@ -528,6 +533,26 @@ describe('cards in the history', () => {
     expect(page.waiting).toEqual(new Map([['c4', ARGS]]));
     // A card is a question: not rated.
     expect(page.rated).toEqual(['a2', 'a4']);
+  });
+
+  it('shows no card where the live turn couldn’t show one, nor for a call after it', () => {
+    const page = historyPageFromItems(
+      [
+        user('u1', 'Book.'),
+        answer('a1', 'Approve?'),
+        call('c1'),
+        call('c2'),
+        output('c1', APPROVAL_OUTPUTS.unavailable),
+        output('c2', APPROVAL_OUTPUTS.oneAtATime),
+        answer('a2', 'Sorry, I can’t book it now.'),
+      ],
+      { approval: read },
+    );
+    expect(page.messages.map((message) => [message.id, message.approval?.state])).toEqual([
+      ['u1', undefined],
+      ['a1', undefined],
+      ['a2', undefined],
+    ]);
   });
 
   it('shows no card for a bot that no longer asks, or for arguments that no longer fit', () => {

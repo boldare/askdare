@@ -476,10 +476,11 @@ export interface ApprovalCard {
 
 /**
  * Triages a step's calls of tools that need approval (ADR-0038, decision 4): none of them runs.
- * The first whose arguments fit and whose summary can be written becomes the turn's card, when
- * the turn has none yet and a handle can be issued: it stays without output until the visitor
- * answers. Every other one is answered now: `one_at_a_time` after the card, an argument error, or
- * a failure. The live turn and the history pick the card the same way (`approvalSummary`).
+ * The first whose arguments fit and whose summary can be written is the turn's card, when the turn
+ * has none yet: it stays without output until the visitor answers, or gets `approval_unavailable`
+ * when its handle can't be issued. Every other one is answered now: an argument error or a failure
+ * before it, `one_at_a_time` after it. The live turn and the history pick the card the same way
+ * (`approvalSummary`).
  */
 export async function triageApprovals(
   calls: readonly FunctionCall[],
@@ -487,6 +488,8 @@ export async function triageApprovals(
   carded: boolean,
 ): Promise<{ readonly card?: ApprovalCard | undefined; readonly outputs: ResponseInputItem[] }> {
   let card: ApprovalCard | undefined;
+  // A card that couldn't be shown still takes the turn's one card, as the history reads it.
+  let tried = carded;
   const outputs: ResponseInputItem[] = [];
   const answer = (call: FunctionCall, output: string): void => {
     outputs.push({ type: 'function_call_output', call_id: call.callId, output });
@@ -494,7 +497,7 @@ export async function triageApprovals(
   for (const call of calls) {
     const tool = request.bot.tools.find((each) => each.name === call.name);
     if (!tool || !needsApproval(tool)) continue;
-    if (carded || card) {
+    if (tried) {
       answer(call, APPROVAL_OUTPUTS.oneAtATime);
       continue;
     }
@@ -530,8 +533,13 @@ export async function triageApprovals(
               console.error(`[askdare] could not issue an approval handle: ${errorKind(error)}.`);
               return undefined;
             });
-    if (summary === undefined || handle === undefined) {
+    if (summary === undefined) {
       answer(call, JSON.stringify(FAILURES.failed));
+      continue;
+    }
+    tried = true;
+    if (handle === undefined) {
+      answer(call, APPROVAL_OUTPUTS.unavailable);
       continue;
     }
     card = { callId: call.callId, name: call.name, summary, handle };

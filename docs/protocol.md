@@ -286,11 +286,12 @@ data: {"type":"tool.approval","messageId":"msg_1","callId":"call_3","name":"book
 
 It is a turn like a message: the same limits, budgets and event stream, with no `conversation.created` and no visitor message of its own. The server reads the call's arguments from the stored conversation, checks them against the handle's hash, and answers the call: the tool's output when approved, `{"status":"declined"}` when not. Then the model writes a new answer, with its own `message.start`; any `tool.ui` or `replies` of the approved call come with it.
 
+- **Too many:** answers count against the history's rate limit before the conversation is read, then against the message limits like any turn.
 - **Not this card:** `404` with `not_found` for a forged, expired or foreign handle, one for another conversation, or one whose stored call no longer matches. Show the card as expired.
 - **Already answered:** `409` with `invalid_input` and the key `error.approvalAnswered`, for a handle used before, one whose call has an output, or a second answer while the first runs.
 - **Refused body:** `400` with `invalid_input` for an answer with text, attachments or no `resumeToken`.
 
-A card the visitor doesn't answer, because they write a message instead or its 10 minutes pass, is answered `{"status":"not_approved"}` before the next message; a client marks it expired as it sends. A second approval call in the same answer gets `{"status":"one_at_a_time"}` and no card.
+A card the visitor doesn't answer, because they write a message instead or its 10 minutes pass, is answered `{"status":"not_approved"}` before the next message; a client marks it expired once that message's answer starts. A second approval call in the same answer gets `{"status":"one_at_a_time"}` and no card, and a call whose card couldn't be issued gets `{"status":"approval_unavailable"}`. A bot with an approval tool takes one turn at a time per conversation: a second one while a turn runs answers `rate_limited`.
 
 ### In the history
 

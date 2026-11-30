@@ -392,6 +392,58 @@ describe('answering a card', () => {
     expect(answers).toEqual([]);
   });
 
+  it('takes one turn at a time on the conversation, so a message can’t close a running answer', async () => {
+    const handler = makeHandler();
+    const visitor = await asked(handler);
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const running = gateway.runTurn;
+    gateway.runTurn = async (request) => {
+      await held;
+      return running(request);
+    };
+    try {
+      const first = answer(handler, visitor, { handle: visitor.handle, approve: true });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // Read without waiting for the turns' work: the first one is held.
+      const response = await handler(
+        post(
+          '/messages',
+          { botId: 'support', text: 'Never mind', resumeToken: visitor.resumeToken },
+          visitor.auth,
+        ),
+      );
+      const typed = new SseParser().push(await response.text()).flatMap((raw) => {
+        const result = decodeEvent(raw);
+        return result.ok ? [result.event] : [];
+      });
+      expect(typed).toContainEqual(
+        expect.objectContaining({ type: 'error', code: 'rate_limited' }),
+      );
+      release();
+      expect((await streamed(await first)).some((event) => event.type === 'error')).toBe(false);
+    } finally {
+      gateway.runTurn = running;
+    }
+  });
+
+  it('limits refused answers like history reads, before reading the conversation', async () => {
+    const handler = makeHandler();
+    const visitor = await asked(handler);
+    await streamed(await answer(handler, visitor, { handle: visitor.handle, approve: true }));
+    const page = vi.spyOn(conversations, 'page');
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      statuses.push(
+        (await answer(handler, visitor, { handle: visitor.handle, approve: true })).status,
+      );
+    }
+    expect(statuses).toContain(429);
+    expect(page.mock.calls.length).toBeLessThan(40);
+  });
+
   it('gives the card back when the turn fails before answering it', async () => {
     const handler = makeHandler();
     const visitor = await asked(handler);

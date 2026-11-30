@@ -209,7 +209,11 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
           'approved',
         ),
       }),
-      message('a2', 'assistant', 'Booked: see you on Tuesday at 10:00.'),
+      message(
+        'a2',
+        'assistant',
+        'Booked: see you on Tuesday at 10:00. [Add it to your calendar](https://example.com/calendar).',
+      ),
       message('u2', 'user', 'And one on Friday at 9:00?'),
       message('a3', 'assistant', 'Please approve it below.', {
         approval: card(

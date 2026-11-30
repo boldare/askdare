@@ -460,13 +460,15 @@ export function createChatStore(
 
   /**
    * Runs one turn: the visitor's message, or their answer to a card, and the answer to it. Resolves
-   * to the error's code when the turn failed before an answer started.
+   * to the error when the turn failed before an answer started.
    */
-  const converse = async (message: OutgoingMessage): Promise<ErrorCode | undefined> => {
+  const converse = async (
+    message: OutgoingMessage,
+  ): Promise<{ readonly code: ErrorCode; readonly key?: string | undefined } | undefined> => {
     const controller = new AbortController();
     turn = controller;
     const begun = Date.now();
-    let failed: ErrorCode | undefined;
+    let failed: { readonly code: ErrorCode; readonly key?: string | undefined } | undefined;
     let answer: string | undefined;
     const end = (outcome: 'completed' | 'stopped' | 'failed'): void => {
       if (endTurn !== end) return;
@@ -481,8 +483,12 @@ export function createChatStore(
       });
     };
     endTurn = end;
-    const fail = (problem: { readonly code: ErrorCode; readonly message: string }): void => {
-      failed = problem.code;
+    const fail = (problem: {
+      readonly code: ErrorCode;
+      readonly message: string;
+      readonly key?: string | undefined;
+    }): void => {
+      failed = problem;
       events.emit({ type: 'error', bot, code: problem.code });
       set({ error: problem.message, messages: failStreaming(state.messages) });
     };
@@ -491,7 +497,18 @@ export function createChatStore(
       (event) => {
         const next = activityFor(event, t);
         if (next !== undefined) set({ activity: next });
-        if (event.type === 'message.start') answer = event.messageId;
+        if (event.type === 'message.start') {
+          answer = event.messageId;
+          // A card still waiting when the next answer starts was not approved: the server answered
+          // it so (ADR-0038).
+          set({
+            messages: state.messages.map((item) =>
+              item.approval?.state === 'pending'
+                ? { ...item, approval: { ...item.approval, state: 'expired' } }
+                : item,
+            ),
+          });
+        }
         if (event.type === 'error') fail(event);
         else apply(event);
       },
@@ -544,12 +561,7 @@ export function createChatStore(
         error: undefined,
         busy: true,
         messages: [
-          // A card left waiting is not approved: the server answers it so (ADR-0038).
-          ...state.messages.map((item) =>
-            item.approval?.state === 'pending'
-              ? { ...item, approval: { ...item.approval, state: 'expired' as const } }
-              : item,
-          ),
+          ...state.messages,
           {
             id: nextLocalId(),
             role: 'user',
@@ -834,8 +846,8 @@ export function createChatStore(
       const failed = await converse({ text: '', approval: { handle, approve } });
       // Refused before the answer started: gone (404), or still waiting. One answered before (409)
       // keeps what this visitor chose.
-      if (failed === 'not_found') mark('expired');
-      else if (failed && failed !== 'invalid_input') mark('pending');
+      if (failed?.code === 'not_found') mark('expired');
+      else if (failed && failed.key !== 'error.approvalAnswered') mark('pending');
     },
 
     dismissComment() {

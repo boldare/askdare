@@ -150,7 +150,7 @@ async function storeOutputs(request: TurnRequest, items: ResponseInputItem[]): P
   } catch (error) {
     // The answer is complete: only a visitor who left ends the turn here, not the deadline.
     if (request.signal.aborted && !isDeadline(request.signal)) throw error;
-    console.error('[askdare] could not store the answer to suggest_replies; the next turn will.');
+    console.error("[askdare] could not store the outputs of the step's calls; the next turn will.");
   }
 }
 

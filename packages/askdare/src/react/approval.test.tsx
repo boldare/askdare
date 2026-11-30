@@ -97,6 +97,41 @@ describe('ToolApproval', () => {
     expect(card.textContent).toContain('This request expired.');
   });
 
+  it('keeps a card waiting when the message is refused, and the choice on a 409', async () => {
+    const { card } = await chat((text, body) =>
+      body['approval']
+        ? Response.json(
+            {
+              error: {
+                code: 'invalid_input',
+                message: 'This request was already answered.',
+                key: 'error.approvalAnswered',
+              },
+            },
+            { status: 409 },
+          )
+        : text === 'Book it'
+          ? asking
+          : Response.json(
+              { error: { code: 'rate_limited', message: 'Too many messages.' } },
+              { status: 429 },
+            ),
+    );
+    const field = screen.getByRole('textbox');
+    fireEvent.change(field, { target: { value: 'Never mind' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await screen.findByText('Too many messages.', { ignore: '[data-ask-part="announcement"]' });
+    expect(card.getAttribute('data-state')).toBe('pending');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Approve' }).hasAttribute('disabled')).toBe(false),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await screen.findByText('This request was already answered.', {
+      ignore: '[data-ask-part="announcement"]',
+    });
+    expect(card.getAttribute('data-state')).toBe('approved');
+  });
+
   it('expires a waiting card when the visitor writes instead', async () => {
     const { card } = await chat((text) => (text === 'Book it' ? asking : reply('msg_3', 'Sure.')));
     const field = screen.getByRole('textbox');

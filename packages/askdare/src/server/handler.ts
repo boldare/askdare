@@ -758,6 +758,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       if (!needsApproval(bot.tools.find((tool) => tool.name === card.name))) {
         throw new AskdareError('not_found');
       }
+      // Reading the conversation costs upstream calls: limited like a history read, before it,
+      // since a refused answer never reaches the turn's own limits.
+      await config.limits.checkConversationAccess(bot, visitorId);
       const [info, stored] = await Promise.all([
         config.conversations.info(grant.conversationId, request.signal),
         storedCall(config.conversations, grant.conversationId, card.callId, request.signal),
@@ -911,9 +914,13 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           subject: key ?? visitorId,
           clientIp: config.clientIp(request),
         }),
-      lockConversation: checksOutput(bot.guardrails)
-        ? (id) => config.limits.lockConversation(bot, id)
-        : undefined,
+      // One turn at a time: with output checks, so turns can't settle each other's answers
+      // (ADR-0022); with approval tools, so a message can't close a call that an answer is running
+      // (ADR-0038).
+      lockConversation:
+        checksOutput(bot.guardrails) || approvalReader(bot)
+          ? (id) => config.limits.lockConversation(bot, id)
+          : undefined,
       onError: report,
       explain: config.explain,
       heartbeatIntervalMs: config.heartbeatIntervalMs,

@@ -166,8 +166,11 @@ interface Turn {
   plain: boolean;
   /** Handoff and form notes in this turn, oldest first (ADR-0030, ADR-0031). */
   readonly notes: HandoffNote[];
-  /** The call its answer asked the visitor to approve (ADR-0038), and how it ended once answered. */
-  approval?: TurnApproval;
+  /**
+   * The call its answer asked the visitor to approve (ADR-0038), and how it ended once answered;
+   * `null` once its card couldn't be shown, which still takes the turn's one card.
+   */
+  approval?: TurnApproval | null;
 }
 
 interface TurnApproval {
@@ -298,7 +301,9 @@ function readTurns(
     if (item.type === 'call_output') {
       const output = unwrapToolOutput(item.output);
       const card = turn.approval;
-      if (card?.callId === item.callId && card.state === undefined) {
+      if (card?.callId === item.callId && item.output === APPROVAL_OUTPUTS.unavailable) {
+        turn.approval = null;
+      } else if (card?.callId === item.callId && card.state === undefined) {
         // The visitor's answer starts an answer of its own, as it did live: the card stays under
         // the answer that asked, and what the approved call defines goes under the new one.
         card.state = approvalState(item.output);
@@ -315,7 +320,7 @@ function readTurns(
       const call = { name: item.name, arguments: item.arguments, callId: item.callId };
       pending.push(call);
       // The turn's first call that could be approved is its card, as in the live turn.
-      const summary = turn.approval || !approve ? undefined : approve(call);
+      const summary = turn.approval !== undefined || !approve ? undefined : approve(call);
       if (summary !== undefined) turn.approval = { ...call, summary, itemId: item.id };
       continue;
     }
