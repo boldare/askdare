@@ -107,6 +107,25 @@ describe('fromOpenAIError', () => {
     expect(asAskdare(fromOpenAIError(unavailable, false)).params).toBeUndefined();
   });
 
+  it('tells a streamed Flex request without capacity to wait', () => {
+    // Verified live on 2026-12-01: a stream's error event, so no HTTP status.
+    const streamed = new APIError(
+      undefined,
+      {
+        code: 'flex_unavailable',
+        message:
+          'Flex processing is temporarily unavailable. Please try again later or use standard processing.',
+      },
+      undefined,
+      new Headers(),
+    );
+    expect(asAskdare(fromOpenAIError(streamed, false, 'flex'))).toMatchObject({
+      code: 'upstream_error',
+      params: { reason: 'flex_unavailable' },
+    });
+    expect(asAskdare(fromOpenAIError(streamed, false)).params).toBeUndefined();
+  });
+
   it('stops on billing errors of a Flex request as on any other', () => {
     for (const code of [
       'credit_balance_exhausted',

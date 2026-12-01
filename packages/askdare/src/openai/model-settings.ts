@@ -64,10 +64,14 @@ const BILLING_CODES: ReadonlySet<string> = new Set([
  * Whether a Flex request was turned away for lack of capacity: OpenAI answers `429 Resource
  * Unavailable` and bills nothing (flex-processing guide, "Resource unavailable errors"). The guide
  * gives no `code` for it, so any 429 of a Flex request that isn't a billing error counts; a rate
- * limit is handled the same way, by waiting.
+ * limit is handled the same way, by waiting. A streamed request learns it from the stream instead,
+ * as an error with the code `flex_unavailable` and no HTTP status ("Flex processing is temporarily
+ * unavailable", verified live on 2026-12-01).
  */
 export function flexUnavailable(error: unknown): boolean {
-  if (!(error instanceof APIError) || error.status !== 429) return false;
+  if (!(error instanceof APIError)) return false;
+  if (error.code === 'flex_unavailable') return true;
+  if (error.status !== 429) return false;
   const { code, type } = error;
   return !((typeof code === 'string' && BILLING_CODES.has(code)) || type === 'insufficient_quota');
 }
