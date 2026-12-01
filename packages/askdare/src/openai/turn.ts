@@ -8,7 +8,7 @@ import {
   floorTooHigh,
 } from '../conversations/compaction';
 import { contextWindow, newItemId, visitorItem } from '../conversations/items';
-import { conversationBusy, storeFailure } from '../conversations/owner';
+import { conversationBusy, conversationGone, storeFailure } from '../conversations/owner';
 import {
   type ConversationContext,
   type StoredItem,
@@ -33,7 +33,7 @@ import {
 import { SUGGEST_REPLIES, suggestedReplies } from '../tools/suggest-replies';
 import { addUsage, ZERO_USAGE } from '../usage';
 import { missingFiles, readInlineFiles, replayedFileIds, storedFileIds } from './attachments';
-import { fromOpenAIError } from './errors';
+import { fromOpenAIError, missingFileError } from './errors';
 import { guardedInstructions } from './guardrails';
 import { type InlineFiles, toResponseInput } from './items';
 import { modelSettingsParams, serviceTierParams } from './model-settings';
@@ -113,6 +113,29 @@ function unapproved(request: TurnRequest, items: readonly StoredItem[]): StoredI
         ]
       : [],
   );
+}
+
+/**
+ * A turn in an OpenAI conversation that failed because files are gone at OpenAI. The conversation
+ * keeps its items there, so askdare can't put a placeholder in an expired file's place, as it does
+ * for its own stores (0.8-h1): OpenAI answers 404 on every later turn (verified live on
+ * 2026-12-01). One of this turn's own files: the visitor attaches it again. An earlier file: the
+ * conversation can't go on, so it answers as a gone one and the chat starts a new conversation.
+ */
+function throwIfFilesGone(request: TurnRequest, error: unknown): void {
+  const named = missingFileError(error);
+  if (named === undefined) return;
+  const attached = new Set((request.attachments ?? []).map((attachment) => attachment.fileId));
+  if (named.length === 0 ? attached.size > 0 : named.some((id) => attached.has(id))) {
+    throw new AskdareError('invalid_input', {
+      message: 'An attachment expired or is invalid. Please attach it again.',
+      key: 'error.attachmentExpired',
+    });
+  }
+  console.warn(
+    '[askdare] An attachment of this OpenAI conversation expired at OpenAI (30 days), so the conversation can no longer continue; the visitor starts a new one.',
+  );
+  throw conversationGone(fromOpenAIError(error, false));
 }
 
 /**
@@ -600,6 +623,7 @@ async function turn(
             continue;
           }
         }
+        if (!replay) throwIfFilesGone(request, error);
         // An item store never holds a call without its output, so only OpenAI's can dangle.
         const callId = replay ? undefined : danglingCallId(error);
         if (!callId || repairs >= MAX_REPAIRS) throw error;

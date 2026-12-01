@@ -241,12 +241,38 @@ describe.each<Mode>(['conversation', 'stateless'])(
         await expect(turn).resolves.toMatchObject({ reason: 'completed' });
         expect(calls).toBe(2);
       } else {
-        // An OpenAI conversation keeps its own items; askdare sends no old file IDs to replace.
-        await expect(turn).rejects.toMatchObject({ code: 'upstream_error' });
+        // An OpenAI conversation keeps its own items, so it can't go on (verified live on
+        // 2026-12-01): it answers as a gone conversation, and the chat starts a new one.
+        await expect(turn).rejects.toMatchObject({
+          code: 'not_found',
+          key: 'error.conversationGone',
+        });
         expect(calls).toBe(1);
       }
       warn.mockRestore();
     });
+
+    it.runIf(mode === 'conversation')(
+      "asks for the file again when one of the turn's own attachments is gone",
+      async () => {
+        const { responses } = JSON.parse(fixture('missing-files', 'json')) as {
+          responses: { status: number; body: { error: { message: string } } };
+        };
+        const fileId = /Files \[([^,\]]+)/.exec(responses.body.error.message)?.[1] ?? '';
+        server.use(
+          http.post(`${OPENAI_TEST_BASE_URL}/responses`, () =>
+            HttpResponse.json(responses.body, { status: responses.status }),
+          ),
+        );
+        const events: ProtocolEvent[] = [];
+        await expect(
+          gateway.runTurn({
+            ...request(events, await target(mode)),
+            attachments: [{ fileId, kind: 'pdf' }],
+          }),
+        ).rejects.toMatchObject({ code: 'invalid_input', key: 'error.attachmentExpired' });
+      },
+    );
 
     it('maps a file_search turn to text plus one file citation', async () => {
       const { events, steps } = await replay('file-search', mode);

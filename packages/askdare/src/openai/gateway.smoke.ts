@@ -742,10 +742,10 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
   }, 120_000);
 
   it.each([
-    ['the memory store', 'items'],
-    ['an OpenAI conversation', 'openai'],
+    ['the memory store keeps answering', 'items'],
+    ['an OpenAI conversation answers as a gone one', 'openai'],
   ] as const)(
-    'keeps answering in %s after its attachments were deleted at OpenAI (0.8-h1)',
+    'after its attachments were deleted at OpenAI, %s (0.8-h1)',
     async (_, kind) => {
       // A deleted file stands in for one that expired after 30 days: OpenAI answers both with
       // 404 "Files [...] were not found" (recorded in testing/fixtures/missing-files.json).
@@ -797,9 +797,16 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
           { fileId: fileIds[1] ?? '', kind: 'pdf' },
         ]);
         await gateway.deleteFiles(fileIds);
-        const later = await ask('Thanks. Reply with exactly one word: done.');
-        expect(later.result.reason).toBe('completed');
-        expect(later.answer.toLowerCase()).toContain('done');
+        const later = ask('Thanks. Reply with exactly one word: done.');
+        if (kind === 'openai') {
+          // OpenAI keeps the conversation's items and answers 404 for the missing files on every
+          // later turn (verified on 2026-12-01), so the chat starts a new conversation.
+          await expect(later).rejects.toMatchObject({ code: 'not_found' });
+          return;
+        }
+        const { result, answer } = await later;
+        expect(result.reason).toBe('completed');
+        expect(answer.toLowerCase()).toContain('done');
       } finally {
         await store.delete(conversationId);
         await gateway.deleteFiles(fileIds);
