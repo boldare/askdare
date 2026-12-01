@@ -122,16 +122,27 @@ export function createSweep(
       const before = new Date(time - fileStore.retentionDays * DAY_MS);
       const cap = limit * 10;
       let old = 0;
-      for (;;) {
-        signal?.throwIfAborted();
-        const asked = Math.min(RECORD_BATCH, cap - old);
-        const deleted = await fileStore.store.sweep(before, asked, { signal });
-        old += deleted;
-        if (deleted < asked) break;
-        if (old >= cap) {
-          more = true;
-          break;
+      try {
+        for (;;) {
+          signal?.throwIfAborted();
+          const asked = Math.min(RECORD_BATCH, cap - old);
+          const deleted = await fileStore.store.sweep(before, asked, { signal });
+          old += deleted;
+          if (deleted < asked) break;
+          if (old >= cap) {
+            more = true;
+            break;
+          }
         }
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        // The admin records' retention still runs; the files wait for the next call.
+        more = true;
+        dependencies.onError(
+          new AskdareError('internal_error', {
+            message: `The file store could not delete files past their retention: ${hookError(error)}.`,
+          }),
+        );
       }
       files += old;
     }

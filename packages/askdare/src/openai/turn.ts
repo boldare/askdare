@@ -207,16 +207,14 @@ class Replay {
     const { compactAt } = request.bot.limits;
     if (compactAt !== undefined && firstAfterCompaction(items, model)) replay.#floorAt = compactAt;
     replay.#stopped = compactionStopped(items);
-    // A visitor's answer to a card opens the turn with the call's output; a message, with the
-    // outputs of calls still waiting for approval, which it leaves unapproved (ADR-0038).
-    const opening = request.approval
-      ? storedOutputs(await answer())
-      : [...unapproved(request, items), visitorItem(request)];
-    // Before anything is stored: the cap on the conversation's files, and the files themselves,
-    // so a store that fails leaves no message behind (ADR-0037).
-    request.files?.admit([...items, ...opening], request.attachments?.length ?? 0);
-    const inline = await readInlineFiles(request.files, [...items, ...opening], request.signal);
-    if (storedFileIds(opening).some((id) => inline.get(id) === undefined)) {
+    const visitor = request.approval ? undefined : visitorItem(request);
+    const sent = visitor ? [...items, visitor] : items;
+    // Before anything runs or is stored: the cap on the conversation's files, and the files
+    // themselves, so a store that fails neither leaves a message behind nor runs an approved tool
+    // whose output it then couldn't store (ADR-0037).
+    request.files?.admit(sent, request.attachments?.length ?? 0);
+    const inline = await readInlineFiles(request.files, sent, request.signal);
+    if (visitor && storedFileIds([visitor]).some((id) => inline.get(id) === undefined)) {
       // Just attached and already gone: the visitor attaches it again, as with an expired handle.
       throw new AskdareError('invalid_input', {
         message: 'An attachment expired or is invalid. Please attach it again.',
@@ -224,6 +222,11 @@ class Replay {
       });
     }
     replay.#inline = inline;
+    // A visitor's answer to a card opens the turn with the call's output; a message, with the
+    // outputs of calls still waiting for approval, which it leaves unapproved (ADR-0038).
+    const opening = visitor
+      ? [...unapproved(request, items), visitor]
+      : storedOutputs(await answer());
     await replay.#append(opening);
     replay.#items.push(...items, ...opening);
     replay.#attached = new Set(replayedFileIds(opening));

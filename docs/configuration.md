@@ -202,7 +202,7 @@ Absent, attachments are off. `attachments: {}` turns them on with the defaults.
 | `maxBytes` | `number` | `4_000_000` | Largest file in bytes, 1,000–20,000,000. The default fits Vercel's 4.5 MB request limit. |
 | `maxPerMessage` | `number` | `3` | Files per message, 1–10. |
 | `maxPdfPages` | `number` | `40` | Longest PDF in pages, 1–500. Each page reserves 4,000 tokens. |
-| `maxPerConversation` | `number` | `8` | Files per conversation, 1–50, only with a file store (`createChatHandler({ files })`). Files before a compaction don't count. With a file store, `maxPerConversation` × `maxBytes`, Base64-encoded, must stay under 50 MB. |
+| `maxPerConversation` | `number` | `8` | Files per conversation, 1–50, only with a file store (`createChatHandler({ files })`), and then at least `maxPerMessage`. Files before a compaction don't count. With a file store, `maxPerConversation` × `maxBytes`, Base64-encoded, must stay under 50 MB. |
 
 `images` and `pdf` can't both be `false`. See [Attachments](attachments.md).
 

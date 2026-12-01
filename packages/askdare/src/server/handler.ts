@@ -1609,7 +1609,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               },
             ];
         // The handler refuses to start without them, so these only confirm the setup.
-        const handoffChecks: DoctorCheck[] = [
+        const setupChecks: DoctorCheck[] = [
           ...(bot.attachments && config.files
             ? [
                 {
@@ -1642,17 +1642,17 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           DOCTOR_BOT_CHECKS -
           checks.length -
           versions.length -
-          handoffChecks.length -
+          setupChecks.length -
           storeChecks.length;
         const tools = await toolChecks(bot, AbortSignal.timeout(DOCTOR_STORE_TIMEOUT_MS), room);
         onProgress?.({
           type: 'bot',
           id: bot.id,
-          checks: [...checks, ...versions, ...handoffChecks, ...tools],
+          checks: [...checks, ...versions, ...setupChecks, ...tools],
         });
         bots.push({
           id: bot.id,
-          checks: [...checks, ...versions, ...handoffChecks, ...tools, ...storeChecks],
+          checks: [...checks, ...versions, ...setupChecks, ...tools, ...storeChecks],
           turnTimeoutMs: bot.limits.turnTimeoutMs,
           disclosure: bot.widget.disclosure !== false,
           ...(bot.embedPath === undefined

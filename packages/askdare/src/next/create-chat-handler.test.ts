@@ -679,6 +679,15 @@ describe('the admin option', () => {
       expect(() => createChatHandler({ bots: [big], conversations, files: { store } })).toThrow(
         /50 MB/,
       );
+      const small = defineBot({
+        id: 'small',
+        model: 'test-model',
+        instructions: 'x',
+        attachments: { maxPerConversation: 2 },
+      });
+      expect(() => createChatHandler({ bots: [small], conversations, files: { store } })).toThrow(
+        /at least maxPerMessage/,
+      );
       // Without a file store, the cap doesn't apply.
       expect(() => createChatHandler({ bots: [big], conversations })).not.toThrow();
     });

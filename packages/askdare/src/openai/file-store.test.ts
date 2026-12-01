@@ -1,6 +1,7 @@
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { type BotDefinition, createBot } from '../bot/define-bot';
 import { memoryConversations } from '../conversations/memory';
 import type { ConversationStore, PositionedItem } from '../conversations/port';
@@ -9,6 +10,7 @@ import { putAttachment, turnFiles } from '../files/attachments';
 import { memoryFiles } from '../files/memory';
 import type { FileStore } from '../files/port';
 import type { ModelGateway, TurnAttachment, TurnRequest } from '../gateway';
+import { defineTool } from '../tools/define-tool';
 import { createOpenAIGateway } from './gateway';
 import { IMAGE_DETAIL } from './items';
 import { OPENAI_TEST_BASE_URL, sseStream, textTurnEvents } from './testing/msw';
@@ -337,6 +339,51 @@ describe('attachments in the file store', () => {
       await turn(where, { bot, text: 'Two', attachments: [two] });
       expect(inputOf(bodies[1])).toHaveLength(2);
     });
+  });
+
+  it("doesn't run an approved tool when the store can't give the files back", async () => {
+    const files = memoryFiles();
+    let down = false;
+    const where = await newConversation({
+      ...files,
+      get: async (id, options) => {
+        if (down) throw new Error('bucket unreachable');
+        return files.get(id, options);
+      },
+    });
+    const booked: unknown[] = [];
+    const bot = makeBot({
+      tools: [
+        defineTool({
+          name: 'book_call',
+          description: 'Books a call.',
+          input: z.object({ day: z.string() }),
+          approval: { summary: ({ day }) => `Book a call on ${day}` },
+          execute: (input) => {
+            booked.push(input);
+            return { booked: true };
+          },
+        }),
+      ],
+    });
+    const image = await attach(where, PNG, 'image', 'photo.png');
+    serve(textTurnEvents(['Got it.']));
+    await turn(where, { bot, text: 'Look', attachments: [image] });
+    const before = await stored(where);
+    down = true;
+    const answered = turn(where, {
+      bot,
+      text: '',
+      approval: {
+        callId: 'call_book',
+        name: 'book_call',
+        arguments: '{"day":"Monday"}',
+        approve: true,
+      },
+    });
+    await expect(answered).rejects.toThrow();
+    expect(booked).toEqual([]);
+    expect(await stored(where)).toEqual(before);
   });
 
   it('refuses file-store attachments in a conversation the provider keeps', async () => {

@@ -347,8 +347,18 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
         '[askdare] files needs a conversation store that keeps items, such as postgresConversations() from @boldare/askdare-postgres. With openaiConversations(), each turn would store the files inline in the OpenAI conversation, which is kept at OpenAI and not eligible for Zero Data Retention.',
       );
     }
+    if (!fileOptions.store.sweep) {
+      console.warn(
+        '[askdare] The file store has no sweep(), so files.retentionDays deletes nothing: add a lifecycle rule to its bucket that deletes files after that many days.',
+      );
+    }
     for (const bot of bots) {
       const allowed = bot.attachments;
+      if (allowed && allowed.maxPerConversation < allowed.maxPerMessage) {
+        throw new TypeError(
+          `[askdare] Bot "${bot.id}": attachments.maxPerConversation (${allowed.maxPerConversation}) must be at least maxPerMessage (${allowed.maxPerMessage}).`,
+        );
+      }
       // Every turn replays every file, and OpenAI takes at most 50 MB of files per request.
       if (
         allowed &&

@@ -170,6 +170,33 @@ describe('sweep()', () => {
       ]);
     });
 
+    it('still sweeps admin records when the file store fails, and reports it by class name', async () => {
+      const store = memoryAdminStore();
+      await store.recordTurn(turn('conv_old', NOW - 40 * DAY));
+      const errors: string[] = [];
+      const sweep = createSweep({
+        conversations: { name: 'openai' } as ConversationStore,
+        gateway: () => ({}) as ModelGateway,
+        files: {
+          store: {
+            sweep: async () => {
+              throw new TypeError('s3://private-bucket denied');
+            },
+          } as unknown as FileStore,
+          retentionDays: 30,
+        },
+        admin: {
+          writer: adminWriter(store, { transcripts: false, retentionDays: 30, onError: () => {} }),
+          retentionDays: 30,
+        },
+        onError: (error) => errors.push(error.message),
+        now: () => NOW,
+      });
+      expect(await sweep()).toEqual({ conversations: 0, files: 0, records: 1, more: true });
+      expect(errors[0]).toContain('TypeError');
+      expect(errors[0]).not.toContain('private-bucket');
+    });
+
     it('says more is left when the store deleted as many as asked', async () => {
       const store = {
         sweep: async (_: Date, limit: number) => limit,
