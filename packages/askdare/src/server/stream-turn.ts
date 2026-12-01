@@ -11,6 +11,7 @@ import type {
   ToolCallRecord,
   TurnApprovalAnswer,
   TurnAttachment,
+  TurnFiles,
   TurnObserver,
   TurnRequest,
   TurnSource,
@@ -75,6 +76,8 @@ export interface StreamTurnOptions {
   readonly releaseApproval?: (() => Promise<void>) | undefined;
   /** Files from verified attachment handles. */
   readonly attachments?: readonly TurnAttachment[];
+  /** The app's file store, which replayed files are read from (ADR-0037). */
+  readonly files?: TurnFiles | undefined;
   /** What the host page says about itself; untrusted. */
   readonly pageContext?: string | undefined;
   readonly context: BotContext;
@@ -467,6 +470,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           conversations,
           text,
           attachments: options.attachments ?? [],
+          ...(options.files ? { files: options.files } : {}),
           pageContext: options.pageContext,
           context: options.context,
           promptVersion: options.version,
@@ -630,6 +634,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             bot: turnBot,
             conversationId: id,
             conversations,
+            ...(options.files ? { files: options.files } : {}),
             context: options.context,
             promptVersion: options.version,
             safetyIdentifier,

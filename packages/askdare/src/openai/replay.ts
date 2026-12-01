@@ -8,7 +8,7 @@ import type { Bot } from '../bot/define-bot';
 import { newItemId } from '../conversations/items';
 import type { CompactionModel, StoredItem, StoredPart } from '../conversations/port';
 import { type CitationContext, textCitations } from './citations';
-import { type MissingFiles, toResponseInput } from './items';
+import { type InlineFiles, type MissingFiles, toResponseInput } from './items';
 
 /** The `provider` of native items written by OpenAI models. */
 const PROVIDER = 'openai';
@@ -44,12 +44,13 @@ export function promptCacheKey(bot: Bot): string {
  * - assistant messages go back in their output form, with their phase;
  * - native OpenAI items go back as they came, reasoning only to the model family that wrote it;
  * - everything else as `toResponseInput` writes it for an OpenAI conversation, with a placeholder
- *   for each file in `missing`.
+ *   for each file in `missing`, and the file store's files inline from `inline`.
  */
 export function toReplayInput(
   item: StoredItem,
   family: string,
   missing?: MissingFiles,
+  inline?: InlineFiles,
 ): ResponseInputItem | undefined {
   if (item.type === 'native') {
     if (item.provider !== PROVIDER) return undefined;
@@ -72,7 +73,7 @@ export function toReplayInput(
       // The SDK types want the output message's ID, which a stateless request doesn't need.
     } as unknown as ResponseInputItem;
   }
-  return toResponseInput(item, missing);
+  return toResponseInput(item, missing, inline);
 }
 
 /** Stored items as the input of a stateless request, oldest first. */
@@ -80,8 +81,9 @@ export function replayInput(
   items: readonly StoredItem[],
   family: string,
   missing?: MissingFiles,
+  inline?: InlineFiles,
 ): ResponseInputItem[] {
-  return items.flatMap((item) => toReplayInput(item, family, missing) ?? []);
+  return items.flatMap((item) => toReplayInput(item, family, missing, inline) ?? []);
 }
 
 function messageParts(message: ResponseOutputMessage, context: CitationContext): StoredPart[] {

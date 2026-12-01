@@ -188,6 +188,12 @@ export interface AttachmentConfig {
    * a PDF whose pages can't be counted is charged as if it had this many. Default 40.
    */
   readonly maxPdfPages?: number;
+  /**
+   * Files per conversation, with a file store (`createChatHandler({ files })`): every turn sends
+   * each file again, and OpenAI takes at most 50 MB of files per request. Files before a compaction
+   * aren't sent and don't count. Without a file store, it doesn't apply. Default 8 (ADR-0037).
+   */
+  readonly maxPerConversation?: number;
 }
 
 /** What `handoff.available` gets: the bot and the visitor it is asked for. */
@@ -772,6 +778,7 @@ const definitionShape = z.object({
       maxBytes: z.number().int().min(1_000).max(20_000_000).optional(),
       maxPerMessage: z.number().int().min(1).max(10).optional(),
       maxPdfPages: z.number().int().min(1).max(500).optional(),
+      maxPerConversation: z.number().int().min(1).max(50).optional(),
     })
     .refine((value) => value.images !== false || value.pdf !== false, 'must allow images or pdf')
     .optional(),
@@ -1077,6 +1084,7 @@ export function createBot(definition: BotDefinition): Bot {
           maxBytes: definition.attachments.maxBytes ?? 4_000_000,
           maxPerMessage: definition.attachments.maxPerMessage ?? 3,
           maxPdfPages: definition.attachments.maxPdfPages ?? 40,
+          maxPerConversation: definition.attachments.maxPerConversation ?? 8,
         })
       : undefined,
     voice: definition.voice

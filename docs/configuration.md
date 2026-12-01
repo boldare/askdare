@@ -202,6 +202,7 @@ Absent, attachments are off. `attachments: {}` turns them on with the defaults.
 | `maxBytes` | `number` | `4_000_000` | Largest file in bytes, 1,000–20,000,000. The default fits Vercel's 4.5 MB request limit. |
 | `maxPerMessage` | `number` | `3` | Files per message, 1–10. |
 | `maxPdfPages` | `number` | `40` | Longest PDF in pages, 1–500. Each page reserves 4,000 tokens. |
+| `maxPerConversation` | `number` | `8` | Files per conversation, 1–50, only with a file store (`createChatHandler({ files })`), and then at least `maxPerMessage`. Files before a compaction don't count. With a file store, `maxPerConversation` × `maxBytes`, Base64-encoded, must stay under 50 MB. |
 
 `images` and `pdf` can't both be `false`. See [Attachments](attachments.md).
 
@@ -379,7 +380,7 @@ The text defaults come from the built-in dictionary of the configured language. 
 
 ## `createChatHandler`
 
-`createChatHandler(options: ChatHandlerOptions): ChatHandlers` returns `GET`, `POST` and `DELETE` for the catch-all route, and `sweep()` for your scheduled job ([Own your data](own-your-data.md#8-sweep-old-conversations)). Its types are exported from `@boldare/askdare/next`: `ChatHandlerOptions`, `ChatHandlerLimitsOptions`, `ChatHandlerResumeOptions`, `ChatHandlerAdminOptions`, `ChatHandlerAdminConsoleOptions`, `ChatErrorReport`, `ChatUsageReport`, `ChatTokenUsage`, `ChatToolCallReport`, `ChatFeedbackReport`, `ChatTranscriptReport`, `ChatTranscriptCitation`, `ChatHandoffReport`, `ChatHandoffMessage`, `ChatLeadReport`, `ChatSweepOptions`, `ChatSweepResult`, `TrustProxy`, `ChatHandlers` and `RouteHandler`. `openaiConversations`, `webhookHandoff` and `emailHandoff` come from there too, with their option types.
+`createChatHandler(options: ChatHandlerOptions): ChatHandlers` returns `GET`, `POST` and `DELETE` for the catch-all route, and `sweep()` for your scheduled job ([Own your data](own-your-data.md#8-sweep-old-conversations)). Its types are exported from `@boldare/askdare/next`: `ChatHandlerOptions`, `ChatHandlerLimitsOptions`, `ChatHandlerResumeOptions`, `ChatHandlerFilesOptions`, `ChatHandlerAdminOptions`, `ChatHandlerAdminConsoleOptions`, `ChatErrorReport`, `ChatUsageReport`, `ChatTokenUsage`, `ChatToolCallReport`, `ChatFeedbackReport`, `ChatTranscriptReport`, `ChatTranscriptCitation`, `ChatHandoffReport`, `ChatHandoffMessage`, `ChatLeadReport`, `ChatSweepOptions`, `ChatSweepResult`, `TrustProxy`, `ChatHandlers` and `RouteHandler`. `openaiConversations`, `webhookHandoff` and `emailHandoff` come from there too, with their option types.
 
 | Option | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -391,6 +392,7 @@ The text defaults come from the built-in dictionary of the configured language. 
 | `identitySecret` | `string` | `process.env.IDENTITY_SECRET` | Checks identity tokens from your site's backend. Same rule as `secret`, and it must differ from it. Without one, identity is off. See [Signed-in visitors](identity.md). |
 | `limits` | `ChatHandlerLimitsOptions` | see [Handler limits](#handler-limits) | The counter store, the client IP and a budget across bots. |
 | `conversations` | `ConversationStore` | `openaiConversations()` | Where conversations are stored. The default keeps them at OpenAI, with the handler's `openaiApiKey`; `openaiConversations({ apiKey })` takes its own key. A store that keeps the items itself, such as `memoryConversations()` or `@boldare/askdare-postgres`, runs each turn statelessly (`store: false`). See [Custom stores](custom-store.md#conversation-store). |
+| `files` | `ChatHandlerFilesOptions` | off | Visitors' attachments in your own storage instead of OpenAI Files: `{ store, retentionDays? }`, such as `{ store: s3Files({ … }) }` from `@boldare/askdare-s3`, or `memoryFiles()` for tests. Each turn sends the files inline. Needs a `conversations` store that keeps items; refused with `openaiConversations()`. `retentionDays` (default 30, 1–400) is how long `sweep()` keeps a file. See [Attachments](attachments.md#in-your-own-storage). |
 | `resume` | `ChatHandlerResumeOptions` | in memory, per process | Where answers being written are kept for a few minutes, so a visitor whose connection drops can resume one. See [`resume`](#resume). |
 | `onError` | `(report: ChatErrorReport) => void \| Promise<void>` | one `console.error` line | Your error reporting. See [`onError`](#onerror). |
 | `onUsage` | `(report: ChatUsageReport) => void \| Promise<void>` | none | Each turn's tokens, timings and tool calls, for cost tracking and tracing. See [`onUsage`](#onusage). |
@@ -402,7 +404,7 @@ The text defaults come from the built-in dictionary of the configured language. 
 | `eval` | `EvalOptions` | off | Turns on `POST <basePath>/eval` for regression tests of the answers, run by holders of `CHAT_SECRET`. See [Testing answers](eval.md). |
 | `gallery` | `boolean` | `false` | Serves the state gallery. See [`gallery`](#gallery). |
 
-A wrong `basePath`, a duplicate bot ID, an empty `bots` list, an unsupported conversation store, a bot with `handoff` but no `onHandoff`, or a bot whose forms the model may show but no `onLead` throws a `TypeError` when the route loads. A missing key or a missing or weak secret doesn't stop the route from loading. Instead, requests that need it answer `bot_unavailable`, and `onError` receives the reason. In development (`next dev`), the chat itself says what to fix.
+A wrong `basePath`, a duplicate bot ID, an empty `bots` list, an unsupported conversation store, `files` with `openaiConversations()` or with a bot whose `attachments.maxPerConversation` × `maxBytes` passes 50 MB once Base64-encoded, a bot with `handoff` but no `onHandoff`, or a bot whose forms the model may show but no `onLead` throws a `TypeError` when the route loads. A missing key or a missing or weak secret doesn't stop the route from loading. Instead, requests that need it answer `bot_unavailable`, and `onError` receives the reason. In development (`next dev`), the chat itself says what to fix.
 
 ### Handler limits
 

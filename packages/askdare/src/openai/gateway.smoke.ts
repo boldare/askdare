@@ -16,6 +16,8 @@ import { createBot } from '../bot/define-bot';
 import { itemHistory } from '../conversations/history';
 import { memoryConversations } from '../conversations/memory';
 import { type HistoryReader, historyReader } from '../conversations/provider-history';
+import { putAttachment, turnFiles } from '../files/attachments';
+import { memoryFiles } from '../files/memory';
 import { defineForm } from '../forms/define-form';
 import type { TurnHandoff, TurnRequest } from '../gateway';
 import { HANDOFF_REASONS } from '../handoff/report';
@@ -65,15 +67,23 @@ function solidPng(size: number, [red, green, blue]: readonly [number, number, nu
   ]);
 }
 
-/** A one-page PDF with one line of text, with a valid cross-reference table. */
-function textPdf(text: string): Uint8Array {
+/**
+ * A one-page PDF with one line of text, with a valid cross-reference table. `padding` adds an
+ * unreferenced stream of that many random hex characters, for a large file.
+ */
+function textPdf(text: string, padding = 0): Uint8Array {
   const content = `BT /F1 18 Tf 20 70 Td (${text}) Tj ET`;
+  const filler = Buffer.from(crypto.getRandomValues(new Uint8Array(65_536)))
+    .toString('hex')
+    .repeat(Math.ceil(padding / 131_072))
+    .slice(0, padding);
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ...(padding > 0 ? [`<< /Length ${filler.length} >>\nstream\n${filler}\nendstream`] : []),
   ];
   let pdf = '%PDF-1.4\n';
   const offsets = objects.map((object, index) => {
@@ -783,6 +793,59 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     },
     120_000,
   );
+
+  it('sends a 4 MB PDF from a file store inline over 10 turns, and reports time and cache (0.8-f3)', async () => {
+    // ADR-0037, settled question 9: the numbers go into the ADR's "As built in 0.8-f3".
+    const store = memoryConversations();
+    const files = memoryFiles();
+    const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
+    const bot = createBot({
+      id: 'smoke',
+      model: model ?? '',
+      instructions: 'Answer in one short sentence.',
+      limits: { maxOutputTokens: 512 },
+      attachments: {},
+    });
+    const pdf = textPdf('The secret word is HERON.', 3_990_000);
+    const fileId = await putAttachment(
+      files,
+      { bytes: pdf, mime: 'application/pdf', name: 'note.pdf' },
+      AbortSignal.timeout(10_000),
+    );
+    const conversationId = await store.create({ botId: bot.id, owner: 'visitor:smoke' });
+    const rows: string[] = [];
+    try {
+      for (let turn = 1; turn <= 10; turn += 1) {
+        const started = performance.now();
+        let first: number | undefined;
+        const result = await gateway.runTurn({
+          bot,
+          conversationId,
+          conversations: store,
+          files: turnFiles(files, bot),
+          text: turn === 1 ? 'What is the secret word in the PDF?' : `Turn ${turn}: say ok.`,
+          attachments: turn === 1 ? [{ fileId, kind: 'pdf', location: 'file-store' }] : [],
+          context: { locale: 'en' },
+          safetyIdentifier: 'askdare-smoke',
+          visitorId: `v_${'0f'.repeat(16)}`,
+          messageId: 'msg_smoke',
+          signal: AbortSignal.timeout(120_000),
+          emit: (event) => {
+            if (event.type === 'text.delta') first ??= performance.now();
+          },
+        });
+        expect(result.reason).toBe('completed');
+        const { inputTokens, cachedInputTokens } = result.usage;
+        rows.push(
+          `turn ${turn}: first text after ${Math.round((first ?? performance.now()) - started)} ms, input ${inputTokens} tokens, cached ${cachedInputTokens} (${Math.round((cachedInputTokens / Math.max(1, inputTokens)) * 100)}%)`,
+        );
+      }
+    } finally {
+      await store.delete(conversationId);
+      await files.delete([fileId]);
+    }
+    console.log(`[smoke] inline 4 MB PDF (${pdf.byteLength} bytes):\n${rows.join('\n')}`);
+  }, 600_000);
 
   it.skipIf(!audioFile || !transcribeModel)(
     'transcribes recorded speech and reports the billed seconds',

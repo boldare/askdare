@@ -50,7 +50,18 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
       variants: resolved.variants,
       colorScheme: resolved.colorScheme,
     },
-    ...(bot.attachments ? { attachments: bot.attachments } : {}),
+    // The widget's own checks; the per-conversation cap is the server's (ADR-0037).
+    ...(bot.attachments
+      ? {
+          attachments: {
+            images: bot.attachments.images,
+            pdf: bot.attachments.pdf,
+            maxBytes: bot.attachments.maxBytes,
+            maxPerMessage: bot.attachments.maxPerMessage,
+            maxPdfPages: bot.attachments.maxPdfPages,
+          },
+        }
+      : {}),
     // Never a form's description, `model` or `toModel` (ADR-0031, decision 3).
     ...(bot.forms.length > 0 ? { forms: bot.forms.map((form) => publicForm(form, locale)) } : {}),
     // Only whether the button shows; the rest of the handoff settings stay on the server.

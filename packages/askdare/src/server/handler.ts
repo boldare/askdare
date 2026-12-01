@@ -15,12 +15,15 @@ import { conversationGone, ownerOf, ownsConversation } from '../conversations/ow
 import type { ConversationStore } from '../conversations/port';
 import { type HistoryPosition, historyReader } from '../conversations/provider-history';
 import { AskdareError, forLog, toAskdareError } from '../errors';
+import { deleteAttachmentFiles, putAttachment, turnFiles } from '../files/attachments';
+import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
 import type {
   ApprovalCall,
   ModelGateway,
   RepliesReader,
   TurnAttachment,
+  TurnFiles,
   UiReader,
 } from '../gateway';
 import type { ChatHandoffReport } from '../handoff/report';
@@ -102,6 +105,11 @@ export interface HandlerConfig {
   readonly gateway: () => ModelGateway;
   /** Where conversations live (ADR-0024). */
   readonly conversations: ConversationStore;
+  /**
+   * The app's file store for attachments (ADR-0037); without it, they go to OpenAI Files. Only
+   * with a conversation store that keeps items, which `createChatHandler` checks.
+   */
+  readonly files?: FileStore | undefined;
   readonly tokens: () => Promise<TokenService>;
   readonly limits: Limits;
   /** Best-effort client IP for rate-limit keys. */
@@ -272,6 +280,7 @@ async function verifyAttachments(
   tokens: TokenService,
   visitorId: string,
   handles: readonly string[],
+  fileStore: boolean,
 ): Promise<{ attachments: TurnAttachment[]; attachmentTokens: number }> {
   const unique = [...new Set(handles)];
   if (unique.length === 0) return { attachments: [], attachmentTokens: 0 };
@@ -292,17 +301,41 @@ async function verifyAttachments(
   let attachmentTokens = 0;
   for (const handle of unique) {
     const grant = await tokens.verifyAttachment(handle, bot.id);
-    if (grant.visitorId !== visitorId) {
+    // A file store's handle after the store was taken out of the config names nothing to send.
+    if (grant.visitorId !== visitorId || (grant.location === 'file-store' && !fileStore)) {
       throw new AskdareError('invalid_input', {
         message: 'An attachment expired or is invalid. Please attach it again.',
         key: 'error.attachmentExpired',
       });
     }
     if (files.has(grant.fileId)) continue;
-    files.set(grant.fileId, { fileId: grant.fileId, kind: grant.kind });
+    files.set(
+      grant.fileId,
+      grant.location
+        ? { fileId: grant.fileId, kind: grant.kind, location: grant.location }
+        : { fileId: grant.fileId, kind: grant.kind },
+    );
     attachmentTokens += grant.tokens;
   }
   return { attachments: [...files.values()], attachmentTokens };
+}
+
+/** The file store's own checks for `askdare doctor` (ADR-0037, decision 9), never its errors. */
+async function fileStoreChecks(files: FileStore): Promise<DoctorCheck[]> {
+  if (!files.diagnose) {
+    return [{ status: 'ok', title: "Attachments go to the app's file store." }];
+  }
+  return [
+    ...(await files
+      .diagnose({ signal: AbortSignal.timeout(DOCTOR_STORE_TIMEOUT_MS) })
+      .catch((): DoctorCheck[] => [
+        {
+          status: 'fail',
+          title: 'The file store could not be checked.',
+          fix: 'Check its bucket, endpoint and credentials.',
+        },
+      ])),
+  ];
 }
 
 /**
@@ -357,6 +390,18 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   const report =
     config.onError ??
     ((error: AskdareError) => console.error(`[askdare] ${error.code}`, forLog(error.cause)));
+
+  /** Each bot's view of the file store, with its own cap (ADR-0037). */
+  const filesOf = new Map<string, TurnFiles>();
+  const turnFilesOf = (bot: Bot): TurnFiles | undefined => {
+    if (!config.files) return undefined;
+    let files = filesOf.get(bot.id);
+    if (!files) {
+      files = turnFiles(config.files, bot);
+      filesOf.set(bot.id, files);
+    }
+    return files;
+  };
 
   const findBot = (botId: string): Bot => {
     const bot = bots.get(botId);
@@ -782,6 +827,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       tokens,
       visitorId,
       body.attachments ?? [],
+      config.files !== undefined,
     );
     const text = body.text.trim();
     if (
@@ -853,6 +899,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           }
         : {}),
       attachments,
+      files: turnFilesOf(bot),
       pageContext,
       context,
       version,
@@ -932,8 +979,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   };
 
   /**
-   * Stores one file for the visitor's next message. The body is the raw file; its type is detected
-   * from its bytes. Returns an encrypted handle, so the client never learns the OpenAI file ID.
+   * Stores one file for the visitor's next message, in the app's file store when there is one
+   * (ADR-0037), in OpenAI Files otherwise. The body is the raw file; its type is detected from its
+   * bytes. Returns an encrypted handle, so the client never learns the file's ID.
    */
   const uploadAttachment = async (request: Request): Promise<Response> => {
     assertSameOrigin(request);
@@ -996,17 +1044,20 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       cost = (pages ?? allowed.maxPdfPages) * PDF_PAGE_TOKENS;
     }
     const name = attachmentName(request.headers.get(FILENAME_HEADER), file);
-    const fileId = await config.gateway().uploadFile({
-      bytes,
-      filename: name,
-      mime: file.mime,
-      signal: request.signal,
-    });
+    const fileId = config.files
+      ? await putAttachment(config.files, { bytes, mime: file.mime, name }, request.signal)
+      : await config.gateway().uploadFile({
+          bytes,
+          filename: name,
+          mime: file.mime,
+          signal: request.signal,
+        });
     const handle = await tokens.issueAttachment(bot.id, {
       visitorId,
       fileId,
       kind: file.kind,
       tokens: cost,
+      ...(config.files ? { location: 'file-store' as const } : {}),
     });
     return jsonResponse({
       attachment: { id: handle.token, kind: file.kind, name, size: bytes.byteLength },
@@ -1457,12 +1508,16 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   /**
    * Deletes a conversation whose ownership was checked: its admin records first, so a failure
    * leaves the conversation for a retry to find (ADR-0032, decision 4), then the conversation, then
-   * its files.
+   * its files, each where it lives (ADR-0037, decision 6).
    */
   const deleteOwned = async (conversationId: string, signal: AbortSignal): Promise<void> => {
     await adminWriter?.store.deleteConversation(conversationId, signal);
     const { fileIds } = await config.conversations.delete(conversationId, signal);
-    if (fileIds.length > 0) await config.gateway().deleteFiles(fileIds);
+    await deleteAttachmentFiles(
+      fileIds,
+      { gateway: config.gateway, files: config.files, onError: report },
+      signal,
+    );
   };
 
   const deleteConversation = async (request: Request): Promise<Response> => {
@@ -1529,6 +1584,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           )),
         );
       }
+      // And the file store: its checks, and no test upload to OpenAI (ADR-0037, decision 9).
+      if (config.files) storeChecks.push(...(await fileStoreChecks(config.files)));
       onProgress?.({ type: 'stores', checks: storeChecks });
       const bots: DoctorReport['bots'][number][] = [];
       for (const bot of config.bots) {
@@ -1541,7 +1598,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               vectorStoreId: bot.knowledge?.vectorStoreId,
               knowledgeIndex: bot.knowledge?.index,
               transcriptionModel: bot.voice?.model,
-              attachments: bot.attachments !== undefined,
+              attachments: bot.attachments !== undefined && !config.files,
               webSearch: bot.webSearch !== undefined,
             })
           : [
@@ -1552,7 +1609,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               },
             ];
         // The handler refuses to start without them, so these only confirm the setup.
-        const handoffChecks: DoctorCheck[] = [
+        const setupChecks: DoctorCheck[] = [
+          ...(bot.attachments && config.files
+            ? [
+                {
+                  status: 'ok' as const,
+                  title: `Attachments go to your file store, up to ${bot.attachments.maxPerConversation} per conversation; nothing is kept at OpenAI Files.`,
+                },
+              ]
+            : []),
           ...(bot.handoff
             ? [
                 {
@@ -1577,17 +1642,17 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           DOCTOR_BOT_CHECKS -
           checks.length -
           versions.length -
-          handoffChecks.length -
+          setupChecks.length -
           storeChecks.length;
         const tools = await toolChecks(bot, AbortSignal.timeout(DOCTOR_STORE_TIMEOUT_MS), room);
         onProgress?.({
           type: 'bot',
           id: bot.id,
-          checks: [...checks, ...versions, ...handoffChecks, ...tools],
+          checks: [...checks, ...versions, ...setupChecks, ...tools],
         });
         bots.push({
           id: bot.id,
-          checks: [...checks, ...versions, ...handoffChecks, ...tools, ...storeChecks],
+          checks: [...checks, ...versions, ...setupChecks, ...tools, ...storeChecks],
           turnTimeoutMs: bot.limits.turnTimeoutMs,
           disclosure: bot.widget.disclosure !== false,
           ...(bot.embedPath === undefined

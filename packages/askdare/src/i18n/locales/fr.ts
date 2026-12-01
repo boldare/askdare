@@ -112,6 +112,8 @@ export const FR: Dictionary = {
     'Une pièce jointe a expiré ou n’est pas valide. Veuillez la joindre à nouveau.',
   'error.filesNotAccepted': 'Cet assistant n’accepte pas de fichiers.',
   'error.tooManyFiles': 'Joignez jusqu’à {count} fichiers par message.',
+  'error.conversationFiles':
+    'Cette conversation peut contenir jusqu’à {max} fichiers. Commencez-en une nouvelle pour en joindre d’autres.',
   'error.fileType.images': 'Seules les images (PNG, JPEG, WebP, GIF) sont prises en charge.',
   'error.fileType.pdf': 'Seuls les fichiers PDF sont pris en charge.',
   'error.fileType.both':

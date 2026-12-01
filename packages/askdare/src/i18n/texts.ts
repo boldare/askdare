@@ -114,6 +114,8 @@ const EN = {
   'error.attachmentExpired': 'An attachment expired or is invalid. Please attach it again.',
   'error.filesNotAccepted': 'This assistant does not accept files.',
   'error.tooManyFiles': 'Attach up to {count} files per message.',
+  'error.conversationFiles':
+    'This conversation can have up to {max} files. Start a new one to attach more.',
   'error.fileType.images': 'Only images (PNG, JPEG, WebP, GIF) are supported.',
   'error.fileType.pdf': 'Only PDF files are supported.',
   'error.fileType.both': 'Only images (PNG, JPEG, WebP, GIF) and PDF files are supported.',
@@ -253,6 +255,8 @@ const PL: Dictionary = {
   'error.attachmentExpired': 'Załącznik wygasł lub jest nieprawidłowy. Dołącz go ponownie.',
   'error.filesNotAccepted': 'Ten asystent nie przyjmuje plików.',
   'error.tooManyFiles': 'Limit plików w jednej wiadomości: {count}.',
+  'error.conversationFiles':
+    'Ta rozmowa może mieć maksymalnie {max} plików. Zacznij nową, aby dołączyć kolejne.',
   'error.fileType.images': 'Obsługujemy tylko obrazy (PNG, JPEG, WebP, GIF).',
   'error.fileType.pdf': 'Obsługujemy tylko pliki PDF.',
   'error.fileType.both': 'Obsługujemy tylko obrazy (PNG, JPEG, WebP, GIF) i pliki PDF.',

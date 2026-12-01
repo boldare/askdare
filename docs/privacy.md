@@ -215,6 +215,8 @@ With the default store, askdare stores each model response (`store: true`), beca
 - The file name goes to OpenAI too, cleaned of unusual characters.
 - Files are never served back to browsers. See [Attachments](attachments.md).
 
+With a [file store](attachments.md#in-your-own-storage) (`createChatHandler({ files })`), none of this happens at OpenAI: files go to your own storage, such as an S3 bucket, and every turn sends their bytes inline in the stateless model request, which OpenAI doesn't keep. They are deleted with their conversation, and by `sweep()` once older than `files.retentionDays` (default 30); name the bucket's host as a processor and that retention in your notice. Objects are named by random IDs, with the cleaned file name in their metadata; turn on the bucket's encryption, keep it private, and add a lifecycle rule with the same age as a backstop.
+
 ### Dictations
 
 The recording goes to OpenAI's transcription API and nowhere else, and askdare stores no audio. The transcript lands in the message field; it reaches the conversation only if the visitor sends it. See [Voice input](voice-input.md).
@@ -231,7 +233,7 @@ Only for a bot with [`webSearch`](knowledge-base.md#web-search-as-a-fallback). O
 
 ### Zero Data Retention
 
-OpenAI grants Zero Data Retention only after approval, and its data controls page lists the Conversations API as not eligible, so the default store doesn't work for a ZDR organisation. With your [own conversation store](#with-your-own-conversation-store), turns run statelessly (`store: false`), which ZDR organisations can use, and the conversations stay in a database you choose, in the region you choose. Attached files are still uploaded to OpenAI.
+OpenAI grants Zero Data Retention only after approval, and its data controls page lists the Conversations API as not eligible, so the default store doesn't work for a ZDR organisation. With your [own conversation store](#with-your-own-conversation-store), turns run statelessly (`store: false`), which ZDR organisations can use, and the conversations stay in a database you choose, in the region you choose. Attached files are still uploaded to OpenAI Files, which isn't eligible, unless you add a [file store](attachments.md#in-your-own-storage).
 
 ## At Cloudflare
 
@@ -313,4 +315,5 @@ There is no previous-secret setting for `IDENTITY_SECRET`. When you change it:
 - [ ] Mention IP addresses in rate limits and their retention.
 - [ ] If the turn log is in Upstash, say that answers are kept there for a few minutes while they are written.
 - [ ] Decide on a retention policy for conversations. With your own store, name its database host as a processor, and sweep conversations older than the policy allows.
+- [ ] With attachments, say where files are kept: at OpenAI for 30 days by default, or with a file store in your bucket for `files.retentionDays`, with its host as a processor.
 - [ ] Keep the AI disclosure, and link this notice from it with `privacyUrl`.

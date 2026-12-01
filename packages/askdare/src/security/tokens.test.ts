@@ -194,6 +194,20 @@ describe('attachment handles', () => {
     clock += 60 * 60 + 1;
     await expect(tokens.verifyAttachment(token, 'support')).rejects.toMatchObject(invalid);
   });
+
+  it("round-trips a file store's file, and checks each kind of ID only for its own place", async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const stored = { ...grant, fileId: 'A1b2C3d4E5f6G7h8I9j0K_', location: 'file-store' } as const;
+    const { token } = await tokens.issueAttachment('support', stored);
+    await expect(tokens.verifyAttachment(token, 'support')).resolves.toEqual(stored);
+    const invalid = { code: 'invalid_input' };
+    // An OpenAI file ID in a file store's handle, and a file store's ID in an OpenAI one.
+    const mixed = await tokens.issueAttachment('support', { ...grant, location: 'file-store' });
+    await expect(tokens.verifyAttachment(mixed.token, 'support')).rejects.toMatchObject(invalid);
+    const { location: _, ...openai } = stored;
+    const swapped = await tokens.issueAttachment('support', openai);
+    await expect(tokens.verifyAttachment(swapped.token, 'support')).rejects.toMatchObject(invalid);
+  });
 });
 
 describe('feedback handles', () => {

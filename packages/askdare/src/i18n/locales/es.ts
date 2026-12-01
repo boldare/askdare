@@ -105,6 +105,8 @@ export const ES: Dictionary = {
   'error.attachmentExpired': 'Un archivo adjunto caducó o no es válido. Vuelve a adjuntarlo.',
   'error.filesNotAccepted': 'Este asistente no acepta archivos.',
   'error.tooManyFiles': 'Adjunta hasta {count} archivos por mensaje.',
+  'error.conversationFiles':
+    'Esta conversación puede tener hasta {max} archivos. Empieza una nueva para adjuntar más.',
   'error.fileType.images': 'Solo se admiten imágenes (PNG, JPEG, WebP, GIF).',
   'error.fileType.pdf': 'Solo se admiten archivos PDF.',
   'error.fileType.both': 'Solo se admiten imágenes (PNG, JPEG, WebP, GIF) y archivos PDF.',

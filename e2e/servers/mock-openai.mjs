@@ -290,8 +290,17 @@ function statelessResponse(response, body) {
     return streamResponse(response, '', undefined, clock, [clock]);
   }
   const scripted = ANSWERS.get(userText);
+  // Files a file store sends inline (ADR-0037): every visitor message's, on every request.
+  const inline = visitor
+    .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
+    .filter(
+      (part) =>
+        (part.type === 'input_image' && String(part.image_url ?? '').startsWith('data:')) ||
+        (part.type === 'input_file' && String(part.file_data ?? '').startsWith('data:')),
+    ).length;
   const reply =
-    scripted?.text ?? `You said: ${userText} (stateless, visitor message ${visitor.length})`;
+    scripted?.text ??
+    `You said: ${userText} (stateless, visitor message ${visitor.length})${inline ? ` [${inline} inline files]` : ''}`;
   const message = {
     id: `msg_stateless_${n}`,
     type: 'message',
