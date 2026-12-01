@@ -1,6 +1,6 @@
 # ADR-0038: More tools: remote MCP, `httpTool`, web search, and approving a call
 
-- **Status:** Accepted on 2026-11-30 by the maintainer, with every recommendation of the first draft (see "Settled with the maintainer"). Built by one task per part (decision 6).
+- **Status:** Accepted on 2026-11-30 by the maintainer, with every recommendation of the first draft (see "Settled with the maintainer"). Built by one task per part (decision 6); where building differs, "As built in 0.8-t1", "0.8-t2", "0.8-t3", "0.8-t4" and "0.8-z1" say so.
 - **Date:** 2026-11-29
 - **Related:** [ADR-0004](0004-threat-model.md) (the client never chooses tools), [ADR-0015](0015-reply-options.md) and [ADR-0030](0030-handoff.md) (a button the server acts on), [ADR-0017](0017-tool-renderers.md) (tool cards), [ADR-0022](0022-guardrails-implementation.md) (`toolResults`), [ADR-0025](0025-knowledge-index.md) (retrieval as a tool), [ADR-0026](0026-provider-path.md) (provider path), [ADR-0028](0028-react-budget-34-kb.md) (the React budget). Decided in task 0.8-x5; approving a call is built after 0.8-b1.
 
@@ -186,6 +186,15 @@ Amended on 2026-11-30 (task t1, `httpTool` and the remote call limits), where th
 - **Decision 5, the counts:** `limits.remoteCalls.perTurn` is counted in the turn; the daily counters per visitor or user, per IP (both `perVisitorPerDay`) and per bot are taken when the call starts, after its arguments were validated, and refunded together when one refuses it, as handoff's are. A call refused by the turn's limit takes nothing from the day. The console's playground counts like a visitor; `askdare eval` counts against the bot's daily count only (ADR-0035, decision 4). A rate-limit store that fails refuses the call. The kill switch refuses every remote call.
 - **Decision 5, the report:** `ChatToolCallReport.kind` is required (every report since 0.8 has it) and `status` is set for `http` calls whose server answered, failed ones included.
 
+## As built in 0.8-t2
+
+Written at the release (task y1, 2026-12-01) from t2's hand-over, where web search as built differs from or adds to decision 3:
+- **Where it lives:** `webSearch` in `defineBot` with its own `limits` (`perTurn`, `perVisitorPerDay`, `perBotPerDay`), not in `BotLimits`; the types are `WebSearchConfig` and `WebSearchLimits`. `fallback` on a bot without `knowledge` is a setup error, and `web_search` is refused as a tool name.
+- **The report:** web searches aren't function calls, but they join `onUsage`'s `tools` with `kind: 'web_search'` (name, duration and outcome, never the query), and `ChatUsageReport.webSearchCalls` counts the searches OpenAI billed. The admin records don't carry the count, so the dashboard's costs leave the search fees out.
+- **`doctor`'s regional check** names four endpoints without hosted web search on 2026-11-30: Australia, India, Japan and, new since this ADR was written, the United Arab Emirates.
+- **The widget** shows a search as any tool's status (`status.tool`, "Using web_search…"); a text of its own, such as "Searching the web…", needs the chat's texts and is left for later.
+- **Not verified live** (the smoke project had no credit): `{ type: 'web_search' }` inside `allowed_tools` on the fallback's later steps, `max_tool_calls` bounding the searches, and the stream's shape. Unit tests use streams built from the web search guide; `src/openai/web-search.smoke.ts` records the real fixture (`testing/fixtures/web-search.sse`) with `SMOKE_RECORD=1`.
+
 ## As built in 0.8-t3
 
 Amended on 2026-11-30 (task t3, approving a call), where the code differs from or adds to decisions 2 and 4:
@@ -217,6 +226,7 @@ Amended on 2026-11-30 (task t4, the MCP add-on), where the code differs from or 
 - **Fingerprints** are `sha256:` and 32 hex digits (128 bits) of the SHA-256 of the canonical JSON of the tool's name, description, input schema and `readOnlyHint`, what the model sees and what decides approval. Beyond decision 1's `doctor` warning, a tool whose pinned fingerprint no longer matches sits out every turn until it is pinned again, as a pin is meant to stop a changed definition from reaching the model.
 - **`doctor`:** per server, `mcp.reachable` (connect, initialize and list within 5 s, failing otherwise), `mcp.allowed` (a warning naming the missing tools), `mcp.changed` (a warning naming the changed ones), one warning for tools left out with why, and the fingerprints, four per line.
 - **Not checked live:** against a third-party MCP server, and OpenAI's acceptance of the schemas real servers list with `strict: false`; a schema the API refuses would fail the bot's turns until the tool is taken out of `allow`.
+- **Checked at the release (y1, 2026-12-01):** `src/mcp.smoke.ts` listed DeepWiki's public server (`https://mcp.deepwiki.com/mcp`, Streamable HTTP, three tools), passed `doctor`'s checks, printed the fingerprints and loaded `read_wiki_structure` and `read_wiki_contents` as a turn does. The turn on a real model, and with it OpenAI accepting the listed schemas, waits for the funded run in `tasks/0.8-y1-release.md`.
 
 ## As built in 0.8-z1 (the API review)
 

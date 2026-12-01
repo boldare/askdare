@@ -49,7 +49,8 @@ test('sends files from its own store inline on every turn, never to OpenAI Files
   const requests = (await (await request.get(`${MOCK_OPENAI}/debug/requests`)).json()) as {
     input: string;
   }[];
-  const last = requests.at(-1)?.input ?? '';
+  // The mock's log is shared by every worker: find this turn's request, not the latest one.
+  const last = requests.findLast((sent) => sent.input.includes('And now?'))?.input ?? '';
   expect(last).toContain('data:image/jpeg;base64,');
   expect(last).toContain('data:application/pdf;base64,');
   expect(last).not.toContain('file_id');

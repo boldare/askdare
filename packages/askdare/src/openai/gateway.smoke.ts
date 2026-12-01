@@ -5,6 +5,8 @@
  *   OPENAI_API_KEY=… SMOKE_MODEL=<cheap current model> pnpm smoke
  * Add SMOKE_VECTOR_STORE_ID (a store synced from site/knowledge) for the file search turns,
  * and SMOKE_AUDIO_FILE (a short recording of speech) with SMOKE_TRANSCRIBE_MODEL for dictation.
+ * SMOKE_EFFORT and SMOKE_VERBOSITY (ADR-0036) give every bot below those model settings, so every
+ * call of every turn sends them, compaction included: `SMOKE_EFFORT=low SMOKE_VERBOSITY=low`.
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import { extname } from 'node:path';
@@ -13,6 +15,7 @@ import OpenAI, { NotFoundError } from 'openai';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createBot } from '../bot/define-bot';
+import type { BotModel, ReasoningEffort, Verbosity } from '../bot/model-settings';
 import { itemHistory } from '../conversations/history';
 import { memoryConversations } from '../conversations/memory';
 import { type HistoryReader, historyReader } from '../conversations/provider-history';
@@ -40,6 +43,17 @@ const model = process.env['SMOKE_MODEL'];
 const vectorStoreId = process.env['SMOKE_VECTOR_STORE_ID'];
 const audioFile = process.env['SMOKE_AUDIO_FILE'];
 const transcribeModel = process.env['SMOKE_TRANSCRIBE_MODEL'];
+const effort = process.env['SMOKE_EFFORT'] as ReasoningEffort | undefined;
+const verbosity = process.env['SMOKE_VERBOSITY'] as Verbosity | undefined;
+/** The bots' model: with the settings when SMOKE_EFFORT or SMOKE_VERBOSITY is set (`createBot` checks them). */
+const botModel: string | BotModel =
+  effort || verbosity
+    ? {
+        id: model ?? '',
+        ...(effort ? { reasoning: { effort } } : {}),
+        ...(verbosity ? { verbosity } : {}),
+      }
+    : (model ?? '');
 
 /** A solid-color PNG, built by hand so the test needs no image library. */
 function solidPng(size: number, [red, green, blue]: readonly [number, number, number]): Uint8Array {
@@ -174,7 +188,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions: 'Reply with exactly one word: pong.',
       limits: { maxOutputTokens: 64 },
     });
@@ -207,7 +221,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions:
         'You help visitors choose between the Basic plan ($5) and the Pro plan ($15). Answer in one sentence.',
       limits: { maxOutputTokens: 512 },
@@ -263,7 +277,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions:
         'You are the support assistant of a web shop. When the visitor asks for a person, call the handoff tool, then tell them in one sentence what happens next.',
       limits: { maxOutputTokens: 512 },
@@ -320,7 +334,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions:
         'You are the sales assistant of a software company. When the visitor asks for an offer, show the offer form and say in one sentence that the team will reply.',
       limits: { maxOutputTokens: 512 },
@@ -383,7 +397,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       });
       const bot = createBot({
         id: 'smoke',
-        model: model ?? '',
+        model: botModel,
         instructions:
           'Answer from the documents you can search. When the visitor asks for a person, call the handoff tool; when they ask for an offer, show the offer form.',
         limits: { maxOutputTokens: 512, maxSteps: 1 },
@@ -437,7 +451,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions:
         'Answer in one short sentence. Use lookup_order for any order number the visitor gives.',
       limits: { maxOutputTokens: 512 },
@@ -516,7 +530,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       'Section 612: the warranty on every kettle is 7 years, counted from the delivery date.';
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions: 'Answer in one short sentence.',
       limits: { maxOutputTokens: 512, compactAt: 20_000 },
     });
@@ -623,7 +637,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
       const bot = createBot({
         id: 'smoke',
-        model: model ?? '',
+        model: botModel,
         instructions: 'Answer from the documents you can search and cite them.',
         // One step: functions are off, file search must stay available (allowed_tools).
         limits: { maxOutputTokens: 512, maxSteps: 1 },
@@ -676,7 +690,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions: 'Answer in one short sentence.',
       limits: { maxOutputTokens: 512 },
       attachments: {},
@@ -739,7 +753,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
       const bot = createBot({
         id: 'smoke',
-        model: model ?? '',
+        model: botModel,
         instructions: 'Answer in one short sentence.',
         limits: { maxOutputTokens: 512 },
         attachments: {},
@@ -801,7 +815,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions: 'Answer in one short sentence.',
       limits: { maxOutputTokens: 512 },
       attachments: {},
@@ -846,6 +860,52 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     }
     console.log(`[smoke] inline 4 MB PDF (${pdf.byteLength} bytes):\n${rows.join('\n')}`);
   }, 600_000);
+
+  it.runIf(process.env['SMOKE_PROBE_50MB'] === '1')(
+    'probes whether the 50 MB of files per request counts Base64 or decoded bytes (0.8-f3)',
+    async () => {
+      // ADR-0037, settled question 9. Ten 4 MB PDFs: 40 MB decoded, 53.3 MB as Base64. Accepted
+      // means OpenAI counts decoded bytes (or allows more); refused, read its message. Logs only:
+      // `attachments.maxPerConversation` (8) fits either way.
+      const client = new OpenAI({ apiKey: apiKey ?? '', maxRetries: 0 });
+      const pdfs = Array.from({ length: 10 }, (_, index) =>
+        textPdf(`This is file ${index + 1}.`, 3_990_000),
+      );
+      const files = pdfs.map((pdf, index) => ({
+        type: 'input_file' as const,
+        filename: `file-${index + 1}.pdf`,
+        file_data: `data:application/pdf;base64,${Buffer.from(pdf).toString('base64')}`,
+      }));
+      const decoded = pdfs.reduce((total, pdf) => total + pdf.byteLength, 0);
+      const encoded = files.reduce((total, file) => total + file.file_data.length, 0);
+      const sizes = `${(decoded / 1e6).toFixed(1)} MB decoded, ${(encoded / 1e6).toFixed(1)} MB encoded`;
+      try {
+        const response = await client.responses.create({
+          model: model ?? '',
+          store: false,
+          max_output_tokens: 256,
+          input: [
+            {
+              role: 'user',
+              content: [
+                ...files,
+                { type: 'input_text', text: 'How many files did you get? Reply with a number.' },
+              ],
+            },
+          ],
+        });
+        console.log(
+          `[smoke] 50 MB probe: accepted (${sizes}), so the limit counts decoded bytes or is higher; input ${response.usage?.input_tokens} tokens, answer ${JSON.stringify(response.output_text)}`,
+        );
+      } catch (error) {
+        const status = error instanceof OpenAI.APIError ? error.status : undefined;
+        console.log(
+          `[smoke] 50 MB probe: refused (${sizes}): ${status} ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    },
+    300_000,
+  );
 
   it.skipIf(!audioFile || !transcribeModel)(
     'transcribes recorded speech and reports the billed seconds',

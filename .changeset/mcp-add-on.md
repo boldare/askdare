@@ -13,4 +13,4 @@ New package `@boldare/askdare-mcp`: tools from a remote MCP server for a bot, wi
 - a tool the server doesn't mark `readOnlyHint: true` needs the visitor's approval, so `allow` gives it `approval: { summary }` (or `approval: false`); without either it is left out;
 - an `allow` entry may pin `fingerprint`; a tool whose definition no longer matches is left out until you pin the new one. `askdare doctor` checks that the server answers in 5 s, that every allowed tool exists and is usable, and prints each tool's fingerprint.
 
-It depends on the official MCP SDK client, `@modelcontextprotocol/client` 2.4.0, pinned.
+It depends on the official MCP SDK client, `@modelcontextprotocol/client` 2.4.0, pinned. Use it with `@boldare/askdare` 0.8 or later. See [Tools from an MCP server](https://askdare.vercel.app/docs/tools#tools-from-an-mcp-server).
