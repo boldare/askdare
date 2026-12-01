@@ -150,6 +150,23 @@ describe.each<Mode>(['conversation', 'stateless'])(
       expect(events.every((event) => event.type === 'text.delta')).toBe(true);
     });
 
+    it('maps a step that searched the web to its status, cited pages and one billed search', async () => {
+      // Recorded live on 2026-12-01 (y1, web-search.smoke.ts with SMOKE_RECORD=1): the step after
+      // search_knowledge found nothing, with max_tool_calls 1.
+      const { events, reason, steps } = await replay('web-search', mode);
+      expect(reason).toBe('completed');
+      expect(events.filter((event) => event.type === 'tool.status')).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: 'web_search' })]),
+      );
+      const citations = events.filter((event) => event.type === 'citation');
+      expect(citations.length).toBeGreaterThan(0);
+      for (const citation of citations)
+        expect(citation).toMatchObject({ url: expect.stringMatching(/^https:\/\//) });
+      expect(steps).toEqual([expect.objectContaining({ model: 'gpt-6-luna', webSearchCalls: 1 })]);
+      // The queries never reach the browser.
+      expect(JSON.stringify(events)).not.toContain('site:');
+    });
+
     it('maps a turn that compacts the conversation to its answer alone', async () => {
       // Compaction items arrive before and after the message; they stay on the server.
       const { events, reason, steps } = await replay('compaction-turn', mode);
