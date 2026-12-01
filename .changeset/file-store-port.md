@@ -11,4 +11,4 @@ import { describe, expect, it } from 'vitest';
 fileStoreContract('myFiles', () => myFiles(), { describe, it, expect });
 ```
 
-Nothing uses a file store yet: attachments still go to OpenAI Files until the handler's `files` option lands. See "File store" in the custom stores guide (`docs/custom-store.md`).
+See "File store" in the custom stores guide (`docs/custom-store.md`).
