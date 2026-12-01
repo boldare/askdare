@@ -1,5 +1,4 @@
 import { getChatConfig } from '@boldare/askdare/next';
-import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { bots, DEMO_BOTS } from '@/askdare.config';
 import { HeroShape } from './_shape/hero-shape';
@@ -99,22 +98,40 @@ const NEW: readonly {
   readonly demo?: true;
 }[] = [
   {
-    title: 'Handoff to a person',
-    text: 'Visitors ask with "Talk to a person", or the bot decides a person should take over. Each request goes to your webhook or inbox; askdare keeps none of it.',
-    href: '/docs/handoff',
-    more: 'Handoff',
+    title: 'Tests for your answers',
+    text: 'npx @boldare/askdare eval runs your test cases against the running app: facts, citations, handoffs and tools, a baseline, and regressions per case, with exit codes for CI.',
+    href: '/docs/eval',
+    more: 'Testing answers',
   },
   {
-    title: 'Forms and leads',
-    text: 'The bot shows a form you defined under its answer. Values are checked on the server and go to your onLead, not to the model.',
-    href: '/docs/forms',
-    more: 'Forms and leads',
+    title: 'Prompt versions and A/B tests',
+    text: "Named versions of a bot's instructions and a split of new conversations between them. Every report says which version answered, and the dashboard compares them.",
+    href: '/docs/prompt-versions',
+    more: 'Prompt versions',
   },
   {
-    title: 'An admin console',
-    text: "For the site's owner, not its visitors: each bot's configuration, doctor, a playground and the conversations, behind a secret or your own sign-in. Two minutes to try locally, or open the demo: a read-only console on made-up conversations.",
-    href: '/docs/admin#try-it-locally',
-    more: 'Try it locally',
+    title: 'More tools',
+    text: 'httpTool calls your own API behind a fixed URL, web search steps in when your documents have nothing, and the visitor approves a call before it runs.',
+    href: '/docs/tools',
+    more: 'Tools',
+  },
+  {
+    title: 'Tools from an MCP server',
+    text: 'Add @boldare/askdare-mcp and a bot uses the tools you allow from a remote MCP server, pinned by fingerprint, with approval for any tool that may write.',
+    href: '/docs/tools#tools-from-an-mcp-server',
+    more: 'MCP tools',
+  },
+  {
+    title: 'Attachments in your bucket',
+    text: "With @boldare/askdare-s3, visitors' images and PDFs stay in your own S3, R2 or MinIO bucket and are sent inline, so nothing is kept at OpenAI.",
+    href: '/docs/attachments#in-your-own-storage',
+    more: 'Your own storage',
+  },
+  {
+    title: 'The console for teams',
+    text: "For the site's owner and their team, not visitors: roles from viewer to owner, each limited to some bots if you like, tests, prompt versions and the conversations. Two minutes to try locally, or open the demo: a read-only console on made-up conversations.",
+    href: '/docs/admin#roles',
+    more: 'Roles',
     demo: true,
     media: (
       <LoopVideo
@@ -125,34 +142,6 @@ const NEW: readonly {
         label="The admin console in 31 seconds: signing in, a bot's configuration, doctor checking every bot, a question in the playground, a conversation with a lead form and a handoff, and the dashboard."
       />
     ),
-  },
-  {
-    title: 'A dashboard',
-    text: 'Add @boldare/askdare-admin and the console shows you cost per bot and model, ratings, unanswered questions, leads, handoffs and the resolution rate.',
-    href: '/docs/admin#4-add-the-dashboard',
-    more: 'The dashboard',
-    demo: true,
-    media: (
-      <Image
-        src="/console/dashboard.png"
-        width={1280}
-        height={800}
-        sizes="(max-width: 900px) 100vw, 560px"
-        alt="The dashboard: cost, new conversations, turns, ratings, unanswered questions, leads, handoffs and the resolution rate, then a table by day."
-      />
-    ),
-  },
-  {
-    title: 'Records in your database',
-    text: 'Counters, ratings and, if you turn them on, transcripts, in your Postgres or Upstash. Deleted with the conversation and swept after 30 days.',
-    href: '/docs/admin#1-choose-an-admin-store',
-    more: 'Admin store',
-  },
-  {
-    title: 'A greeting at the launcher',
-    text: 'A short hello next to the closed launcher after a few seconds, and a badge counting the answers that arrived while the chat was closed.',
-    href: '/docs/embedding#a-greeting-and-an-unread-badge',
-    more: 'Greeting and badge',
   },
 ] as const;
 
@@ -292,7 +281,7 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
 
         <section id="new" className="section features" aria-labelledby="new-title">
           <h2 id="new-title">
-            <span>New in 0.7:</span> <strong>from answers to leads</strong>
+            <span>New in 0.8:</span> <strong>quality and reach</strong>
           </h2>
           <ul className="features-list">
             {NEW.map((feature) => (
