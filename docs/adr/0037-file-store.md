@@ -144,7 +144,7 @@ Amended on 2026-11-30 (task f1, the port), where the code differs from or adds t
 - **Decision 1, `diagnose`:** it resolves to `readonly FileStoreCheck[]`, not one check, as `ConversationStore` and `AdminStore` do, so `doctor` lists each finding. `FileStoreCheck` has their check's shape: `status` (`ok`, `warn` or `fail`), `title` and an optional `fix`.
 - **Decision 8, the suite:** `fileStoreContract` also takes `sweepGapMs` (default 1,100 ms, the pause around the sweep test's cutoff, for S3's `LastModified` kept to the second), `largeBytes` (default 4 MB) and `timeoutMs`, exported as `FileStoreContractOptions`. It checks 128 random bits as far as a test can: IDs of at least 22 characters, unique, and at least 22 characters each past any prefix they share, such as a time. The sweep test deletes everything stored before its cutoff, so the suite runs against a prefix of its own, one test at a time.
 - **Decision 8, the warning:** `memoryFiles()` warns once per store created in production, as `memoryConversations()` does, and copies bytes in and out.
-- **Not yet:** the handler's `files` option, `maxPerConversation`, the stored part's place and the inline request are 0.8-f3; `s3Files` is 0.8-f2. `docs/custom-store.md` says so until f3.
+- **Not yet** (when f1 merged; both done in 0.8, below): the handler's `files` option, `maxPerConversation`, the stored part's place and the inline request are 0.8-f3; `s3Files` is 0.8-f2. `docs/custom-store.md` says so until f3.
 
 ## As built in 0.8-f2
 

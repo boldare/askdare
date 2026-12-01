@@ -1,6 +1,6 @@
 # ADR-0039: Prompt versions and A/B tests in `defineBot`
 
-- **Status:** Accepted on 2026-11-30 by the maintainer, with every open question settled as recommended ("Settled with the maintainer").
+- **Status:** Accepted on 2026-11-30 by the maintainer, with every open question settled as recommended ("Settled with the maintainer"). Built in 0.8 by v1 to v4; each task's "As built" section below amends it where the code differs.
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0012](0012-server-hooks-and-telemetry.md) (`onUsage` and the other reports gain a `version`) and [ADR-0032](0032-admin-store.md) (the admin records, daily rows and the dashboard gain one, with a Postgres migration and new Upstash keys). Both stay accepted.
 - **Lines up with:** ADR-0035 (`askdare eval`), Proposed at the same time. What this ADR needs from eval is under "How this fits `askdare eval`".
@@ -189,7 +189,7 @@ Amended on 2026-11-30 (task v1, core), where the code differs from or adds to th
 - **Decision 5, the console:** the allowlist is `consoleBotView` in `server/admin-console.ts`, not `server/explain.ts`: it adds `version`, `versions` (every version, the bot's own first, as `{ name, share, instructions }`, `share` `null` without an experiment) and `experiment` (its name or `null`). The playground's `version` is checked against the bot's versions (`invalid_input` naming them) and sealed into the console's conversation reference, so a playground conversation keeps its version as a visitor's does; the picker starts a new conversation. The review shows a conversation's version from its list entry or its first transcript record.
 - **Decision 5, `doctor`:** the checks run in the app (`server/version-checks.ts`), where the instructions functions are, and reach the CLI as bot checks: a line listing the versions and shares for a bot with named versions or an experiment, and a failure for any version whose instructions throw (named by the error's class only) or are empty, for an anonymous visitor in the bot's language. A bot with one unnamed version gets a line only when its instructions fail.
 - **Eval:** eval turns run the bot's own version until `--version` (0.8-v4), and report it.
-- **Not yet:** Postgres and Upstash (0.8-v2), the dashboard's filter and Versions table (0.8-v3), `askdare eval --version` and the Tests view's picker (0.8-v4), and the names in ADR-0006 (0.8-z1).
+- **Not yet** (when v1 merged; each is done in 0.8, below): Postgres and Upstash (0.8-v2), the dashboard's filter and Versions table (0.8-v3), `askdare eval --version` and the Tests view's picker (0.8-v4), and the names in ADR-0006 (0.8-z1).
 
 ## As built in 0.8-v2
 
@@ -199,6 +199,13 @@ Amended on 2026-11-30 (task v2, the Postgres and Upstash admin stores), where th
 - **Postgres:** migration 2 of the `admin` part, as decided. The daily tables' keys are rebuilt and the summaries' index built in the migration's transaction, blocking admin writes for a moment; askdare writes them after the response, so no answer waits. Once it has run, 0.7's store can't write the daily rows (its `on conflict` names the old keys, which can't stay unique once rows split by version), so its turns, new ratings and counts are lost until the new code is live, each failure reaching `onError`, and a rating it removes comes off every version's row of its day; the README says to migrate just before the deploy.
 - **Upstash:** besides the daily-row fields, a turn's stored value gains the version as a last token, so a conversation's version is recomputed from its remaining turns as Postgres and memory do; a turn stored before 0.8 has none and reads as `default`. A rating's stored value gains the version as a part before its JSON (`at␟rating␟bk␟src␟row␟vk␟json`); one stored before 0.8 has six parts and no per-version index entry. A conversation without turns has the version of the record written to it first (`iv`), kept through sweeps, where Postgres takes its earliest remaining record's. A conversation recorded before 0.8 joins its version's list at its next record, as `default` when its first turn is from before.
 - **Live checks:** both stores ran the contract against Postgres 17 and against Redis behind Upstash's REST proxy (the CI services). A run against an Upstash database is left to the release, as in 0.7.
+
+## As built in 0.8-v3
+
+Written at the release (task y1, 2026-12-01) from v3's hand-over: the dashboard's filter and Versions table (decision 4), all in `@boldare/askdare-admin`, no change to core.
+- **The filter:** once a bot is chosen (or a user's scope has one bot), a **Version** select narrows every view; its options come from the versions the store has rows for. It resets when the bot changes. The dashboard's `range()` checks the name's pattern and refuses a version without a bot, as core's `checkRange` does.
+- **The Versions view,** for `viewer` and up like the other daily totals: one row per version from the `chat` daily rows of the chosen days and bot: new conversations, turns and failed turns, cost and cost per conversation (none when a model has no price or a version had no turn), 👍 and 👎 with the 👎 share of rated answers, the unanswered share, the handoff rate (handoffs capped at one per conversation, as the resolution rate counts them), leads per 100 conversations, and the first day the version answered. Each rate sits next to its n; there are no p-values or winner badges, and `docs/prompt-versions.md` ("Reading a comparison") shows how to check a difference by hand. Rows are sorted by first day, then name, with versions that had no turn last. The view ignores a version filter.
+- **Size:** the dashboard is 9,179 of its 12,288 bytes gzipped. Its wide table scrolls in a focusable, named region, which axe asked for on CI's fonts.
 
 ## As built in 0.8-v4
 

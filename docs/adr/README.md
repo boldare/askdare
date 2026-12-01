@@ -37,12 +37,12 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0031](0031-forms-and-leads.md) | Forms in the chat and leads | Accepted (tasks p3, c1 to c4; amended as built) |
 | [0032](0032-admin-store.md) | The admin console and the `AdminStore` port | Accepted (tasks p2, a1 to a3, c5; amended as built; roles and bot scope added by ADR-0034) |
 | [0033](0033-greeting-and-loader-budget.md) | A proactive greeting and an unread badge in the loader, and its budget | Accepted (spike S10, tasks l1 and l2; amended as built) |
-| [0034](0034-console-roles.md) | Roles and a bot scope in the admin console | Accepted (task 0.8-x1; built by a1, a2, e1) |
-| [0035](0035-eval.md) | `askdare eval`: regression tests for a bot's answers | Accepted (task 0.8-x2, spike s11; `--version` from ADR-0039) |
-| [0036](0036-model-settings.md) | Model settings: reasoning effort and verbosity | Accepted (task 0.8-x3; built by the model settings task) |
-| [0037](0037-file-store.md) | Attachments in your own storage: the `FileStore` port and `@boldare/askdare-s3` | Accepted (task 0.8-x4; built by the file store tasks) |
-| [0038](0038-tools.md) | More tools: remote MCP, `httpTool`, web search, and approving a call | Accepted (task 0.8-x5; built by one task per part) |
-| [0039](0039-prompt-versions.md) | Prompt versions and A/B tests in `defineBot` | Accepted (task 0.8-x6) |
+| [0034](0034-console-roles.md) | Roles and a bot scope in the admin console | Accepted (task 0.8-x1; built in 0.8 by a1, a2, e1 and q4; amended as built) |
+| [0035](0035-eval.md) | `askdare eval`: regression tests for a bot's answers | Accepted (task 0.8-x2, spike s11; built in 0.8 by q1 to q4, v4 and the eval cost task; amended as built; `--version` from ADR-0039) |
+| [0036](0036-model-settings.md) | Model settings: reasoning effort and verbosity | Accepted (task 0.8-x3; built in 0.8 by m1; amended as built) |
+| [0037](0037-file-store.md) | Attachments in your own storage: the `FileStore` port and `@boldare/askdare-s3` | Accepted (task 0.8-x4; built in 0.8 by f1 to f3; amended as built) |
+| [0038](0038-tools.md) | More tools: remote MCP, `httpTool`, web search, and approving a call | Accepted (task 0.8-x5; built in 0.8 by t1 to t4; amended as built and by z1) |
+| [0039](0039-prompt-versions.md) | Prompt versions and A/B tests in `defineBot` | Accepted (task 0.8-x6; built in 0.8 by v1 to v4; amended as built) |
 | [0040](0040-studio.md) | Bots managed in a database: `@boldare/askdare-studio` | Proposed (waits on spike s12) |
 
 ## Template
