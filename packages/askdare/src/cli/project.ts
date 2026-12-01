@@ -200,7 +200,7 @@ export async function gitIgnores(root: string, name: string): Promise<boolean> {
       continue;
     }
     const regex = new RegExp(
-      `^${pattern.replace(/[.+^${}()|]/g, '\\$&').replaceAll('*', '[^/]*')}$`,
+      `^${pattern.replace(/[.+^${}()|\\]/g, '\\$&').replaceAll('*', '[^/]*')}$`,
     );
     // The last matching line wins, as in git.
     if (regex.test(name)) ignored = !negated;
