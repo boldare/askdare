@@ -47,7 +47,16 @@ export const chat: ChatHandlers = createChatHandler({
   // CHAT_SECRET reaches it; eval turns count toward the bots' daily budgets. The console's Tests
   // view runs `cases` for a developer: the same docs cases, and two support cases for the e2e
   // tests (site/console-cases/, outside site/evals/ so a live run doesn't read them).
-  eval: { cases: [docsCases, docsPlCases, consoleCases] },
+  // The docs cases' graded checks need a grader model (ASKDARE_EVAL_GRADER_MODEL); without it a
+  // run that reaches one stops, so pick deterministic cases with `--case`.
+  // ASKDARE_EVAL_FLEX=1 runs eval turns and the grader on OpenAI's Flex tier, at half the price.
+  eval: {
+    cases: [docsCases, docsPlCases, consoleCases],
+    ...(process.env.ASKDARE_EVAL_GRADER_MODEL
+      ? { grader: { model: process.env.ASKDARE_EVAL_GRADER_MODEL } }
+      : {}),
+    ...(process.env.ASKDARE_EVAL_FLEX === '1' ? { serviceTier: 'flex' as const } : {}),
+  },
   // Counters of every turn, rating, lead and handoff for the console's dashboard, and transcripts
   // so its conversation review has something to show (docs/privacy.md, "Admin store"). Kept for
   // the default 30 days, which the daily cron route enforces with sweep(). In memory without

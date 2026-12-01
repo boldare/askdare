@@ -32,6 +32,7 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
    | `KB_VECTOR_STORE_ID` | The demo bots' documents (Brightloop), synced with `pnpm --dir site kb:sync` |
    | `DOCS_VECTOR_STORE_ID` | The docs chat's store, synced with `node site/scripts/docs-kb.mjs` |
    | `ASKDARE_GALLERY` | Optional: `1` to serve `/gallery` |
+   | `ASKDARE_EVAL_GRADER_MODEL`, `ASKDARE_EVAL_FLEX` | Optional: the grader model for `askdare eval`'s graded checks on the docs cases, and `1` to run eval on OpenAI's Flex tier. Without a grader, a run that reaches a case with graded checks stops |
    | `HANDOFF_WEBHOOK_URL`, `HANDOFF_WEBHOOK_SECRET` | Optional: a test webhook (https, Standard Webhooks `whsec_…`) that "Talk to a person" posts to; without them the log gets a line per request. Never a real support inbox: the demo promises nobody an answer |
    | `ADMIN_SECRET` | Optional: turns on the admin console at `/api/chat/admin` with the dashboard. 32+ random characters, different from `CHAT_SECRET`; store it as **Secret**. With the console on, the admin store keeps visitors' messages and answers (transcripts) for the conversation review, for 30 days |
    | `ADMIN_ALLOW`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_SESSION_SECRET`, `IDENTITY_SECRET` | Optional: the askdare team opens the console from `/admin` with Google, without `ADMIN_SECRET`. See [Console sign-in](#console-sign-in) |
