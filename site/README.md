@@ -68,13 +68,13 @@ Mission Control (`/examples/space`, 0.9-d2) and the travel desk recipe (`docs/`,
 - When an API is down or limits us, the tool answers from the cache if it has a copy and says how old it is, or returns `{ error }`, so the model says the data is unavailable and no card is drawn. The e2e tests answer from recorded JSON (`e2e/servers/space-apis.mjs`) and never call these APIs.
 - No logo of NASA, The Space Devs or Yr, and nothing that suggests any of them endorses askdare or Boldare.
 
-| | wheretheiss.at | Launch Library 2 | NASA APOD | MET Norway Locationforecast |
-| --- | --- | --- | --- | --- |
-| Used by | Mission Control: `get_iss_position` | Mission Control: `get_next_launches` | Mission Control: `get_space_picture` | Travel desk recipe: the weather |
-| Key | None | None; optional `SPACEDEVS_API_KEY` | None | None |
-| Limit | 350 requests per 5 minutes, per IP | 15 requests an hour, per IP, without a key | None published | 20 requests a second, all of the site's traffic together |
-| Cache | 10 seconds | 10 minutes | Past dates 24 hours; today 1 hour | Until the `Expires` header |
-| Credit | "Position: wheretheiss.at" | "Launch data: The Space Devs" | APOD's own credit line, "Astronomy Picture of the Day, NASA" | "Weather data from MET Norway" |
+| | wheretheiss.at | Launch Library 2 | NASA APOD | MET Norway Locationforecast | OpenHolidays API |
+| --- | --- | --- | --- | --- | --- |
+| Used by | Mission Control: `get_iss_position` | Mission Control: `get_next_launches` | Mission Control: `get_space_picture` | Travel desk recipe: the weather | Travel desk recipe: public holidays |
+| Key | None | None; optional `SPACEDEVS_API_KEY` | None | None | None |
+| Limit | 350 requests per 5 minutes, per IP | 15 requests an hour, per IP, without a key | None published | 20 requests a second, all of the site's traffic together | None published |
+| Cache | 10 seconds | 10 minutes | Past dates 24 hours; today 1 hour | Until the `Expires` header | 24 hours |
+| Credit | "Position: wheretheiss.at" | "Launch data: The Space Devs" | APOD's own credit line, "Astronomy Picture of the Day, NASA" | "Weather data from MET Norway" | "Holiday data: OpenHolidays API, ODbL" |
 
 ### wheretheiss.at: where the ISS is
 
@@ -103,7 +103,7 @@ Mission Control (`/examples/space`, 0.9-d2) and the travel desk recipe (`docs/`,
 
   On 2026-12-02 the RSS feed answered in under a second, while the JSON route often took more than 30 seconds for a date that wasn't cached. Read today's and recent pictures from the feed; use the JSON route for older dates, with a 10-second `timeoutMs`.
 - **Key:** none. The new endpoints don't take one, so the site needs no NASA key. (The old API's limits, for the record: `DEMO_KEY` 30 an hour and 50 a day per IP, a free key 1,000 an hour.)
-- **Terms and image rights:** no terms for the endpoints. The [APOD about page](https://science.nasa.gov/apod/apod-about) says some images are copyrighted, that using them "publicly or commercially" needs the owner's permission, and that "Neither NASA nor APOD can grant permission". NASA's own images are public domain, but [NASA's media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/) ask that NASA be credited and that nothing suggests NASA endorses a commercial product, and NASA's insignia and logos aren't public domain. Every entry of the new endpoints fills `copyright`, NASA's own images included, so the field no longer tells public-domain images from others. So the card shows the title, the date, the credit line and a link to the picture on NASA's site (`permalink`), and doesn't show the image. A `video` or `iframe` gets the same link and no player.
+- **Terms and image rights:** no terms for the endpoints. The [APOD about page](https://science.nasa.gov/apod/apod-about) says some images are copyrighted, that using them "publicly or commercially" needs the owner's permission, and that "Neither NASA nor APOD can grant permission". NASA's own images are public domain, but [NASA's media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/) ask that NASA be credited and that nothing suggests NASA endorses a commercial product, and NASA's insignia and logos aren't public domain. The plan was to show the image when it is public domain (credited only to NASA or another US government source) and only a link otherwise, but the endpoints can't tell the two apart: in the 30 entries of the feed on 2026-12-02, `copyright` always equals `credit`, and every entry's HTML has the same "Image Credit & Copyright:" label, NASA's own pictures included. A rule on the credit's names would have shown none of those 30, since each NASA one also names a processor, ESA or a licence ("Processing & License: …"). So the card shows the title, the date, the credit line and a link to the picture on NASA's site (`permalink`), and never the image. If the feed later marks copyright separately again, revisit this. A `video` or `iframe` gets the same link and no player.
 - **Credit:** APOD's own credit line from `credit`, as plain text with its links, then "Astronomy Picture of the Day, NASA" linked to the `permalink`.
 - **Cache:** the endpoints send `Cache-Control: max-age=60`. A past date's picture doesn't change: cache it for 24 hours. Cache today's for 1 hour, since the pages don't say when the next one appears.
 - **When it's down:** the cached entry for that date; then `{ error }`.
@@ -118,11 +118,10 @@ Mission Control (`/examples/space`, 0.9-d2) and the travel desk recipe (`docs/`,
 - **Cache:** never request again before the `Expires` header's time; send `If-Modified-Since` with the last `Last-Modified` and keep using the cached copy on a 304. Forecasts update every hour in the Nordic area and every 6 hours elsewhere, so wait at least half of that before asking again. Never schedule requests on the hour.
 - **When it's down:** the site serves no travel desk bot, so it calls MET Norway only if a recipe's code runs, never in the build or the e2e tests. The recipe's tool returns the cached forecast while it hasn't expired, then `{ error }`; it treats a 403 as a setup error (a missing `User-Agent` or too many decimals), not as an outage. No SLA: "There are no guarantees of delivery".
 
-### Public holidays (travel desk recipe, optional)
+### OpenHolidays API: public holidays (travel desk recipe)
 
 - **Nager.Date doesn't qualify.** `date.nager.at` now redirects to `nagerholidays.com`, whose [terms](https://nagerholidays.com/legal/termsofservice) (2023-09-15) allow the Web API for "private or non-profit projects" and require "active sponsorship" for commercial ones. Not on a company site without a sponsorship.
-- **The replacement, if the recipe keeps a holidays tool:** [OpenHolidays API](https://www.openholidaysapi.org/en/). Its [FAQ](https://www.openholidaysapi.org/en/faq/) says commercial use is permitted and free; the data is under the [ODbL](https://opendatacommons.org/licenses/odbl/), which asks for a credit: "Holiday data: OpenHolidays API, ODbL", with links. No key and no published limit. It covers 36 countries, most of them in Europe, plus Brazil, Mexico and South Africa: `https://openholidaysapi.org/PublicHolidays?countryIsoCode=PL&validFrom=2026-12-01&validTo=2026-12-31&languageIsoCode=EN`. Holidays for a year don't change: cache them for 24 hours. When it's down, the tool returns `{ error }` and the recipe still answers the weather. Without network access, the `date-holidays` package (ISC, with data under CC BY-SA 3.0, 207 countries) is the other option.
-- The maintainer decides between the OpenHolidays API and no holidays tool.
+- **The replacement, chosen by the maintainer on 2026-12-02:** [OpenHolidays API](https://www.openholidaysapi.org/en/), as the travel desk's holidays tool. Its [FAQ](https://www.openholidaysapi.org/en/faq/) says commercial use is permitted and free; the data is under the [ODbL](https://opendatacommons.org/licenses/odbl/), which asks for a credit: "Holiday data: OpenHolidays API, ODbL", with links. No key and no published limit. It covers 36 countries, most of them in Europe, plus Brazil, Mexico and South Africa: `https://openholidaysapi.org/PublicHolidays?countryIsoCode=PL&validFrom=2026-12-01&validTo=2026-12-31&languageIsoCode=EN`. Holidays for a year don't change: cache them for 24 hours. When it's down, the tool returns `{ error }` and the recipe still answers the weather. The [data's licence](https://github.com/openpotato/openholidaysapi.data/blob/main/LICENSE) is the ODbL; the service's code is AGPL-3.0, which doesn't apply to calling it. Without network access, the `date-holidays` package (ISC, with data under CC BY-SA 3.0, 207 countries) is the other option.
 
 ## Console sign-in
 
