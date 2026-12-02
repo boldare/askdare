@@ -1,8 +1,8 @@
 # ADR-0041: Themes switched at runtime
 
-- **Status:** Proposed. Waiting on the maintainer: accept, amend or reject (see "Open questions").
+- **Status:** Accepted on 2026-12-02 by the maintainer, with every recommendation (see "Settled with the maintainer"). Built by tasks 0.9-r1a, r1b and r1c, and on the site by 0.9-r2.
 - **Date:** 2026-12-02
-- **Amends, once accepted:** [ADR-0008](0008-ui-customization-and-themes.md) (one bot gets several looks; `configure` also accepts a look and a color scheme, as [ADR-0014](0014-runtime-language.md) added the locale) and [ADR-0011](0011-react-api-and-inline-chat.md) (`Theme` and `DefaultChat` take a look's name; the theme root gains `data-ask-theme`; a bot with several looks gets one inline stylesheet per look).
+- **Amends:** [ADR-0008](0008-ui-customization-and-themes.md) (one bot gets several looks; `configure` also accepts a look and a color scheme, as [ADR-0014](0014-runtime-language.md) added the locale) and [ADR-0011](0011-react-api-and-inline-chat.md) (`Theme` and `DefaultChat` take a look's name; the theme root gains `data-ask-theme`; a bot with several looks gets one inline stylesheet per look).
 - **Related:** [ADR-0004](0004-threat-model.md) (the client picks among the server's looks, never behavior), [ADR-0028](0028-react-budget-34-kb.md) (the React budget), [ADR-0033](0033-greeting-and-loader-budget.md) (the loader's budget), [ADR-0040](0040-studio.md) (bots in a database, Proposed).
 - **Evidence:** a prototype on a local branch, `spike/runtime-themes`, never merged or pushed. Sizes are gzipped and measured with the repository's own checks (`scripts/inline-assets.mjs` for the loader and the iframe app, `scripts/react-size.mjs` for React).
 
@@ -179,6 +179,12 @@ It doesn't touch `chat/state.ts`, `chat/reducer.ts`, `chat/store.ts`, `chat/even
 
 Nothing in 0.9 has to wait on themes except the site's demo task. If the planning session orders 0.9 differently, the only constraint from this ADR is that the server part of themes holds `define-bot.ts` and `handler.ts` for one short task.
 
+**Fitted to the 0.9 plan (2026-12-02).** The plan's Core order is c1 → b1 → r1 → h1 → h2, with r1 after b1 so b1 could make room for it first. The tasks written from this ADR keep r1 before h1 but don't make all of it wait for b1:
+- **r1a, the server part,** needs no room and touches neither `chat/*` nor React. It starts once `release/0.9` has 0.8.x-p1 (which changes `server/handler.ts` on `main`), in parallel with c1 and b1, and holds `define-bot.ts`, `handler.ts` and `protocol/launcher.ts` before h1.
+- **r1b, React with the iframe and `EmbedRoot`,** fits without b1 (decision 5), but runs after b1 and never beside it, because both change the React entry's files and its measurement.
+- **r1c, the loader,** runs after r1a, beside r1b; `embed/loader.ts` is its alone.
+- **r2, the site,** follows all three.
+
 ### 8. The studio
 
 Looks stay in code: tokens and CSS are written in `defineBot` or `defineTheme`, never typed in a console.
@@ -227,9 +233,21 @@ ADR-0040's "theme choice" in the database becomes a pick by name: a studio bot c
 - **A look's CSS appended to `widget.css`** instead of replacing it. Rules written for the default look would leak into every other one, and a look couldn't drop them.
 - **Looks that also carry texts** (title, greeting, launcher label). Closer to the demo's five bots, but it multiplies the launcher's texts per look and language in `widget.js`. Without it, a page sets the greeting with `configure`.
 
-## Open questions
+## Settled with the maintainer (2026-12-02)
 
-Each has a recommendation; the maintainer settles them when accepting.
+Accepted with every recommendation under "Open questions", relayed by the session that plans 0.9. In the maintainer's words, in short: a switch changes the look only, and the session and the conversation stay as they were. So:
+1. Looks are visual only; texts stay per bot.
+2. A look's `css` replaces `widget.css`.
+3. At most 8 looks besides the default.
+4. The iframe's stylesheet carries both color schemes for every bot.
+5. `useChat` reads the look; no `useLook()` hook.
+6. An unknown name in React shows the default look; the loader keeps the current one.
+7. The look stays out of every report; the console lists the names.
+8. The order in 0.9 as in decision 7, fitted to the plan as written there.
+
+## Open questions (settled above)
+
+Each had a recommendation, and the maintainer accepted them all.
 
 1. **Looks are visual only** (decision 1). Recommended: yes; texts stay per bot. Alternative: a few texts per look (title, greeting, launcher label).
 2. **A look's `css` replaces `widget.css`** (decision 1). Recommended: replaces. Alternative: appends.
