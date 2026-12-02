@@ -75,6 +75,7 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
       'support',
     ],
   },
+  { title: 'Examples', pages: ['recipe-mcp'] },
   { title: 'Reference', pages: ['protocol', 'migrating-from-openai-assistant', 'adr'] },
 ];
 
