@@ -26,6 +26,32 @@ test('finds a section by its words and opens it', async ({ page }) => {
   await expect(page).toHaveURL(/\/docs\/[a-z-]+#/);
 });
 
+test('the examples lead to a recipe, whose code links to GitHub', async ({ page }) => {
+  await page.goto(`${APP}/docs/examples`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Examples');
+  // The sidebar has the recipes in their own group (collapsed on phones, so no role queries).
+  const group = page.locator('.d-side-group', { hasText: 'Examples' });
+  await expect(group.locator('a[href="/docs/recipe-booking"]')).toHaveCount(1);
+
+  await page
+    .locator('.d-article')
+    .getByRole('link', { name: 'Order status for a signed-in customer', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/docs\/recipe-order-status$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Order status for a signed-in customer',
+  );
+  // The tool's code, highlighted.
+  await expect(page.locator('.code pre', { hasText: "name: 'get_order_status'" })).toHaveCount(1);
+  // The recipe's code lives in site/recipes/, outside docs/: its links go to GitHub.
+  await expect(
+    page.locator('.d-article').getByRole('link', { name: 'tools.ts', exact: true }).first(),
+  ).toHaveAttribute(
+    'href',
+    'https://github.com/boldare/askdare/blob/main/site/recipes/order-status/tools.ts',
+  );
+});
+
 test('a guide has no axe violations', async ({ page }) => {
   await page.goto(`${APP}/docs/configuration`);
   const results = await new AxeBuilder({ page }).include('.docs').analyze();
