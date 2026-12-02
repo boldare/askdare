@@ -71,6 +71,7 @@ Planned on 2026-12-02, scope settled with the maintainer: OpenRouter as the one 
 - **Live chat and handoff adapters:** [`x4`](tasks/0.9-x4-live-chat-adr.md) decides in ADR-0044 how the bot stops after a handoff (ADR-0030), how a person's replies reach the widget and its badge as `message.received` (ADR-0033), the live channel port and the adapters' shape. Then [`h1`](tasks/0.9-h1-live-chat-server.md), live chat on the server; [`h2`](tasks/0.9-h2-live-chat-ui.md), live chat in the chat; [`h3`](tasks/0.9-h3-slack-adapter.md), Slack, with live chat in a thread; [`h4`](tasks/0.9-h4-hubspot-handoff.md) and [`h5`](tasks/0.9-h5-zendesk-handoff.md), HubSpot and Zendesk tickets, one-way. Two-way HubSpot and Zendesk need their paid tiers (Sales or Service Hub Professional, Suite Professional) and are under Later.
 - **`askdare eval` skips unchanged cases** ([`e1`](tasks/0.9-e1-eval-skip-unchanged.md)): a server-side fingerprint per bot and prompt version (instructions, model and settings, tools, knowledge, core's version, the grader) kept in the baseline, so a candidate run reuses the result of every case nothing has changed for; `--all` runs everything. It amends ADR-0035.
 - **Smaller, from "Known gaps":** [`c1`](tasks/0.9-c1-web-search-status.md), "Searching the web…" instead of "Using web_search…"; [`w1`](tasks/0.9-w1-web-search-fees.md), web search fees in the admin records and the dashboard.
+- **The MCP add-on, from 0.9-d8:** [`a1`](tasks/0.9-a1-mcp-fixed-arguments.md), `mcpTools` fixing an argument to a value the model can't change, and no duplicated `structuredContent` in a tool's output. Add-ons lane (`packages/askdare-mcp`), beside Core; d8's pull request adds the task file.
 - **Room in the chat first** ([`b1`](tasks/0.9-b1-make-room.md)): 344 bytes are left in the React entry and 292 in the headless case. b1 frees what ADR-0041's React part and ADR-0044's live chat UI measure, with the same behavior, before either lands (ADR-0028). If it can't, ADR-0044 decides between a lazy live chat chunk and a budget raise by its own ADR. OpenRouter, eval and the interop add-ons add nothing to the React entry; the loader (348 bytes left) is r1's alone, since the badge already counts `message.received`.
 
 Not in 0.9: verifying Hugging Face and local servers, native adapters, and handoff and lead records in the admin store (all under Later).
@@ -89,12 +90,13 @@ x3 ───────→ i1 · i2                                  Add-ons
 x4 ───────→ h4 · h5                                  Add-ons, one-way tickets
 x4 + h1 ──→ h3                                       Slack
 x4 + b1 ──→ h2 (after h1)
+a1 beside everything                                 Add-ons (from d8)
 everything → z1 → y1
 ```
 
 - **Hot files in 0.9:** `bot/define-bot.ts` and `server/handler.ts` take r1 and then h1, never both at once; `protocol/*` takes e1's `protocol/eval.ts` (the CLI's internal request, which nothing else changes) and then h1; `chat/*` and `i18n/*` take c1, then b1, then h2; `react/headless.ts` takes b1, maybe r1, then h2; `embed/loader.ts` takes only r1. 0.8.x-p1 changes `server/handler.ts` on `main` and reaches `release/0.9` before r1 or h1 starts.
 - **Where x1 can change this order:** r1 goes before h1 because ADR-0041 is being written now and ADR-0044 isn't. If ADR-0044 is accepted first, h1 takes the hot files first and r1 waits for it. If ADR-0041 adds nothing to `react/headless.ts` or the React entry, r1 doesn't wait for b1, and b1 targets live chat alone. If r1 also touches `protocol/*` or `chat/*`, it follows e1 or c1 there too.
-- **The critical path** is x4 → h1 → h2 → z1, through Core, with b1 and r1 before h2. Ports and add-ons (o1, i1, i2, h3 to h5, w1) don't wait on Core. z1 (the API review and ADR-0006) and y1 (the release) get their task files when the code is in.
+- **The critical path** is x4 → h1 → h2 → z1, through Core, with b1 and r1 before h2. Ports and add-ons (o1, i1, i2, h3 to h5, w1, a1) don't wait on Core. z1 (the API review and ADR-0006) and y1 (the release) get their task files when the code is in.
 - **ADR numbers:** 0041 is x1's, 0042 x2's, 0043 x3's, 0044 x4's.
 
 **Branch.** 0.9's code lands on `release/0.9`, created from `main` when the first code task (c1, e1 or w1) starts. Creating it needs the maintainer's yes. Decisions, docs, the examples and the 0.8.x patches land on `main`, and `main` is merged into `release/0.9` after each patch. y1 merges it into `main`.
