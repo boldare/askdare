@@ -35,14 +35,14 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 - `0.7-d2`, done: screenshots of every view in `docs/admin.md`, a 31-second video on the site's console card and in the README, and the dashboard on its card, recorded with `tools/recording/` (`record:console`, then `edit:console`) on the e2e mock;
 - `0.7-d3`, done: ["Try it locally"](docs/admin.md#try-it-locally), the console on your own machine in two minutes, linked from getting started and the site.
 
-## 0.8.x: examples on live data
+## 0.9: examples on live data
 
 Planned 2026-12-01. The demo shows Brightloop's FAQ, and the docs' tool examples (`shop.example.com`) can't be run, so tools, tool cards and reply options are the least visible part of askdare. Brightloop stays the product demo; beside it come one live bot on public APIs, recipes for real use cases, and examples of 0.8's tools. The site doesn't grow in bots: Mission Control replaces the `own-page` bot, the travel desk is a recipe rather than a bot, and once themes switch at runtime (0.9) the five theme bots become one, leaving three (`demo`, `space`, `docs`). Pokémon and other franchises were considered and rejected (their images and names aren't licensed for a company site), and so was Open-Meteo's free tier (non-commercial only).
-- [`d1`](tasks/0.8-d1-example-apis.md): the public APIs' terms, keys, limits and credits checked and written down, with the maintainer;
-- [`d2`](tasks/0.8-d2-mission-control.md): Mission Control, a space bot on wheretheiss.at, Launch Library 2 and NASA's picture of the day, with cards, reply options, attachments and a lead form, on `/examples/space`, in place of the `own-page` bot;
-- [`d3`](tasks/0.8-d3-recipes.md): an Examples section in the docs, a recipe per use case (order status for a signed-in customer, booking, a product page, handoff to Slack and leads to a CRM, analytics, a travel desk with MET Norway's weather), with code the site's build compiles;
-- [`d5`](tasks/0.8-d5-mission-control-example.md): `examples/mission-control` to clone with `create-next-app --example`;
-- 0.8's tools on Mission Control and the docs bot: [`d6`](tasks/0.8-d6-http-tool-example.md) a tool rewritten with `httpTool`, before and after; [`d7`](tasks/0.8-d7-approval-example.md) approving a launch watchlist; [`d8`](tasks/0.8-d8-mcp-example.md) the docs bot reading askdare's code through DeepWiki's public MCP server, which 0.8's live checks already used.
+- [`d1`](tasks/0.9-d1-example-apis.md): the public APIs' terms, keys, limits and credits checked and written down, with the maintainer;
+- [`d2`](tasks/0.9-d2-mission-control.md): Mission Control, a space bot on wheretheiss.at, Launch Library 2 and NASA's picture of the day, with cards, reply options, attachments and a lead form, on `/examples/space`, in place of the `own-page` bot;
+- [`d3`](tasks/0.9-d3-recipes.md): an Examples section in the docs, a recipe per use case (order status for a signed-in customer, booking, a product page, handoff to Slack and leads to a CRM, analytics, a travel desk with MET Norway's weather), with code the site's build compiles;
+- [`d5`](tasks/0.9-d5-mission-control-example.md): `examples/mission-control` to clone with `create-next-app --example`;
+- 0.8's tools on Mission Control and the docs bot: [`d6`](tasks/0.9-d6-http-tool-example.md) a tool rewritten with `httpTool`, before and after; [`d7`](tasks/0.9-d7-approval-example.md) approving a launch watchlist; [`d8`](tasks/0.9-d8-mcp-example.md) the docs bot reading askdare's code through DeepWiki's public MCP server, which 0.8's live checks already used.
 
 They touch only `site/`, `docs/` and `examples/`, use released features and land on `main`:
 
