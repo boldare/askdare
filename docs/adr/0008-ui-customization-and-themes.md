@@ -1,6 +1,6 @@
 # ADR-0008: UI customization layers and built-in themes
 
-- **Status:** Accepted. Amended by [ADR-0014](0014-runtime-language.md): `configure` also accepts the locale.
+- **Status:** Accepted. Amended by [ADR-0014](0014-runtime-language.md): `configure` also accepts the locale. Amended by [ADR-0041](0041-runtime-themes.md) (Proposed): a bot may list several looks, and `configure` also accepts a look and a color scheme.
 - **Date:** 2026-10-29
 
 ## Context

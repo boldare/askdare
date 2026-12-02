@@ -44,6 +44,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0038](0038-tools.md) | More tools: remote MCP, `httpTool`, web search, and approving a call | Accepted (task 0.8-x5; built in 0.8 by t1 to t4; amended as built and by z1) |
 | [0039](0039-prompt-versions.md) | Prompt versions and A/B tests in `defineBot` | Accepted (task 0.8-x6; built in 0.8 by v1 to v4; amended as built) |
 | [0040](0040-studio.md) | Bots managed in a database: `@boldare/askdare-studio` | Proposed (waits on spike s12) |
+| [0041](0041-runtime-themes.md) | Themes switched at runtime | Proposed (task 0.9-x1; prototype measured; waits on the maintainer) |
 
 ## Template
 
