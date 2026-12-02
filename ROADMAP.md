@@ -35,9 +35,28 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 - `0.7-d2`, done: screenshots of every view in `docs/admin.md`, a 31-second video on the site's console card and in the README, and the dashboard on its card, recorded with `tools/recording/` (`record:console`, then `edit:console`) on the e2e mock;
 - `0.7-d3`, done: ["Try it locally"](docs/admin.md#try-it-locally), the console on your own machine in two minutes, linked from getting started and the site.
 
+## 0.9: examples on live data
+
+Planned 2026-12-01. The demo shows Brightloop's FAQ, and the docs' tool examples (`shop.example.com`) can't be run, so tools, tool cards and reply options are the least visible part of askdare. Brightloop stays the product demo; beside it come one live bot on public APIs, recipes for real use cases, and examples of 0.8's tools. The site doesn't grow in bots: Mission Control replaces the `own-page` bot, the travel desk is a recipe rather than a bot, and once themes switch at runtime (0.9) the five theme bots become one, leaving three (`demo`, `space`, `docs`). Pokémon and other franchises were considered and rejected (their images and names aren't licensed for a company site), and so was Open-Meteo's free tier (non-commercial only).
+- [`d1`](tasks/0.9-d1-example-apis.md): the public APIs' terms, keys, limits and credits checked and written down, with the maintainer;
+- [`d2`](tasks/0.9-d2-mission-control.md): Mission Control, a space bot on wheretheiss.at, Launch Library 2 and NASA's picture of the day, with cards, reply options, attachments and a lead form, on `/examples/space`, in place of the `own-page` bot;
+- [`d3`](tasks/0.9-d3-recipes.md): an Examples section in the docs, a recipe per use case (order status for a signed-in customer, booking, a product page, handoff to Slack and leads to a CRM, analytics, a travel desk with MET Norway's weather), with code the site's build compiles;
+- [`d5`](tasks/0.9-d5-mission-control-example.md): `examples/mission-control` to clone with `create-next-app --example`;
+- 0.8's tools on Mission Control and the docs bot: [`d6`](tasks/0.9-d6-http-tool-example.md) a tool rewritten with `httpTool`, before and after; [`d7`](tasks/0.9-d7-approval-example.md) approving a launch watchlist; [`d8`](tasks/0.9-d8-mcp-example.md) the docs bot reading askdare's code through DeepWiki's public MCP server, which 0.8's live checks already used.
+
+They touch only `site/`, `docs/` and `examples/`, use released features and land on `main`:
+
+```
+d1 ─→ d2 ─┬─→ d5 · d6 · d7
+          d3 beside them, its travel desk recipe after d1
+d8 beside everything
+```
+
 ## 0.9: next
 
 The next minor. When it is planned, its features come from the lines below and get their task files. It starts with 344 bytes left in the React entry and 292 in the headless case, so its plan says which feature makes room in the chat first (ADR-0028).
+
+- **Themes switched at runtime** (planned 2026-12-01): one bot with several looks, `askdare('configure', { theme, colorScheme })` and `Root`'s props switching between them while the conversation goes on, so a site's own dark-mode switch can drive the widget and one assistant can wear several brands. The handler's gallery mode and the in-place language switch are the starting points. [`0.9-x1`](tasks/0.9-x1-runtime-themes.md) decides it in ADR-0041, with the loader and React bytes measured. Then the site's five theme bots become one `demo` bot whose dock switches the look without a reload.
 
 - **A second provider path** ([ADR-0026](docs/adr/0026-provider-path.md)): OpenRouter as a stateless provider profile of the existing OpenAI gateway, on 0.6's own store and retrieval. A profile carries its capabilities, the request fields its provider needs (such as `cache_control` for prompt caching), the forced-last-step note and an error classifier. Support covers verified models only, listed in the docs: Claude Haiku 5.5 passed spike S6b, `gpt-oss-120b` did not.
 - **Verify Hugging Face and local servers** for a profile each: rerun the S6b probes in `spikes/s6b-open-responses/` with a funded Hugging Face account (about 5 USD) and, for Ollama or another local server, on a machine that can run a model with tools. What to look at: errors that arrive as HTTP 200 with `response.failed`, and Hugging Face refusing `allowed_tools`. S6b couldn't run either (402 without credits; the 16 GB laptop froze), so they are not verified, not rejected.
