@@ -1,6 +1,6 @@
 {
   "name": "@boldare/askdare-mcp",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Tools from a remote MCP server for @boldare/askdare bots, with askdare as the MCP client: an allowlist, timeouts, an output cap and the visitor's approval.",
   "license": "MIT",
   "author": {
