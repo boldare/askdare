@@ -1,5 +1,32 @@
 # @boldare/askdare-otel
 
+## 0.2.0
+
+### Minor Changes
+
+- 9ff14aa: Each `execute_tool` span's `gen_ai.tool.type` now follows the tool call's `kind`: `function` for a `defineTool`, `extension` for an `httpTool` or an MCP tool, `datastore` for web search. Until now every tool was `function`. The new `askdare.tool.kind` attribute keeps askdare's own kind (`function`, `http`, `mcp` or `web_search`), and an `httpTool` call that got an answer adds `http.response.status_code`. Spans still never carry URLs, headers, arguments or results.
+
+### Patch Changes
+
+- Updated dependencies [71ad627]
+- Updated dependencies [5a6792c]
+- Updated dependencies [932cd1c]
+- Updated dependencies [325a0f5]
+- Updated dependencies [98ac49f]
+- Updated dependencies [a6ed242]
+- Updated dependencies [92e1ae6]
+- Updated dependencies [0c790cc]
+- Updated dependencies [e872465]
+- Updated dependencies [c305b56]
+- Updated dependencies
+- Updated dependencies [a147682]
+- Updated dependencies [5ea7014]
+- Updated dependencies [0abdf89]
+- Updated dependencies [18e6611]
+- Updated dependencies [6979228]
+- Updated dependencies [e6eb63c]
+  - @boldare/askdare@0.8.0
+
 ## 0.1.5
 
 ### Patch Changes

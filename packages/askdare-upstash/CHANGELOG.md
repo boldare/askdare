@@ -1,5 +1,36 @@
 # @boldare/askdare-upstash
 
+## 0.4.0
+
+### Minor Changes
+
+- e0fd8a2: `upstashAdminStore()` keeps [prompt versions](https://askdare.vercel.app/docs/prompt-versions) (ADR-0039): the daily totals are kept per version, conversations have the version of their first turn, and `days`, `conversations` and `ratings` filter by `version` for one `bot`, the lists through a per-version index beside the per-bot one.
+  
+  Nothing to run on upgrade. Daily totals recorded before read as the `default` version. The conversation and rating lists filter by version from the upgrade on: records from before show without a version filter.
+  
+  Not yet verified against a hosted Upstash database: this release is tested against Redis behind Upstash's REST proxy.
+
+### Patch Changes
+
+- Updated dependencies [71ad627]
+- Updated dependencies [5a6792c]
+- Updated dependencies [932cd1c]
+- Updated dependencies [325a0f5]
+- Updated dependencies [98ac49f]
+- Updated dependencies [a6ed242]
+- Updated dependencies [92e1ae6]
+- Updated dependencies [0c790cc]
+- Updated dependencies [e872465]
+- Updated dependencies [c305b56]
+- Updated dependencies
+- Updated dependencies [a147682]
+- Updated dependencies [5ea7014]
+- Updated dependencies [0abdf89]
+- Updated dependencies [18e6611]
+- Updated dependencies [6979228]
+- Updated dependencies [e6eb63c]
+  - @boldare/askdare@0.8.0
+
 ## 0.3.0
 
 ### Minor Changes

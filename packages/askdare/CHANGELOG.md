@@ -1,5 +1,129 @@
 # @boldare/askdare
 
+## 0.8.0
+
+### Minor Changes
+
+- 71ad627: An `owner` deletes a conversation from the admin console, for a deletion request: its review has a **Delete** button that asks first, then deletes the conversation's admin records (turns, ratings with their comments, the transcript), the conversation in your conversation store and the files attached in it, in the same order as a visitor's own delete. Daily totals keep counting it. Other roles don't see the button, and the server answers `404` to them; an `owner` limited to some bots deletes only those bots' conversations. See "Deletion requests" in the admin docs.
+- 5a6792c: The admin console has roles and a bot scope (ADR-0034). `admin.console.allow` also takes a map from each user to a role, `viewer`, `reviewer`, `developer` or `owner`, or to `{ role, bots }` to limit them to some bots:
+  
+  ```ts
+  console: {
+    allow: {
+      user_1: 'owner',
+      user_2: { role: 'reviewer', bots: ['support'] },
+      user_3: 'viewer',
+    },
+  },
+  ```
+  
+  A `viewer` sees the dashboard's daily totals only; a `reviewer` also the conversations, transcripts, comments and the bots' configuration; a `developer` also runs `doctor` and the playground; an `owner` also erases. A user limited to some bots sees only those bots' configuration, records and totals. askdare checks the role and the bots on every request, and the page hides what a role can't use; a refused request answers `404`. Changing a user's role or bots ends their sessions at their next request.
+  
+  Nothing changes on upgrade: a list such as `['user_1']` still works and makes each user a `developer` on every bot, everything the console allowed before, and `ADMIN_SECRET` signs in as an `owner`. An unknown role, `bots: []` or an unknown key in a user is a setup error on the console's first request.
+  
+  For add-on authors: `AdminDashboard` gains `roles`, the least role of each handler (an action it doesn't name needs `owner`), and `AdminDashboardRequest.store` is now the admin store's reads only (`days`, `conversations`, `ratings`, `transcript`), limited to the user's bots. The new `AdminRole` type is exported from `@boldare/askdare`, and `ChatHandlerAdminUser` from `@boldare/askdare/next`. Upgrade `@boldare/askdare-admin` with it: an older dashboard declares no roles, so only owners could use it.
+- 932cd1c: `askdare eval --version <name>` runs your test cases against a prompt version of the bot, before you give it visitors. Repeat the flag for several versions, or pass `all` for every version of each bot:
+  
+  ```bash
+  npx @boldare/askdare eval --version v1 --version shorter
+  ```
+  
+  Without the flag, eval runs each bot's own version, never the experiment's split. Results and the baseline are kept per bot, version and case, so a baseline recorded for one version is never compared with a run of another; record one for a new version with `--update-baseline --version <name>`, which keeps the other versions' entries. With `--version`, the output names each case's version (`support@shorter`), gives each version's pass rate against its own baseline, and shows a case run in several versions on one line; JUnit has a suite per bot and version, and the JSON report has `version` on every result and a `summary.versions` list. A version or bot the app doesn't have stops the run before any case, with exit code `2` and the bot's versions listed. `onUsage` reports eval turns, and the grader's call, with the version that ran. The admin console's **Tests** view gets the playground's version picker, so a `developer` can run the cases against a draft version there too.
+- 325a0f5: `npx @boldare/askdare eval`: regression tests for your bots' answers (ADR-0035). Write test cases (`evals/*.eval.json`), turn the endpoint on with `createChatHandler({ eval: {} })`, record a baseline with `--update-baseline` (3 runs of every case, committed as `evals/baseline.json`), then run `eval` after every change to instructions, documents, model or retrieval to see what regressed.
+  
+  - **The endpoint.** `eval` turns on `POST <basePath>/eval`, reachable only with an eval token minted from `CHAT_SECRET`; without it, `/eval` answers 404. A case runs through the chat's own turn path, as an anonymous visitor in the case's language. Eval turns count toward each bot's `dailyTokens` and skip the per-visitor limits, `onTranscript`, `onFeedback` and the admin store; handoffs and forms are recorded, never delivered; the conversation is deleted when the run ends.
+  - **Case files** (format version 1) with a published JSON Schema, `@boldare/askdare/eval.schema.json`, and the types `EvalOptions`, `EvalFile`, `EvalCase` and `EvalExpect` from `@boldare/askdare/next`. Deterministic checks: `facts`, `cite` (by the knowledge path `kb sync` stores), the always-on `noInventedSources`, `notSay`, `handoff`, `form` and `tools`, with `grounded` as a warning.
+  - **Graded checks** (`reference`, `declines`, `rubric`, `answerLanguage`) need `eval: { grader: { model } }`, a model the app chooses, in the form a bot's `model` takes. askdare names no model and has no default; a case with graded checks sent to an app without a grader is refused before any turn runs. One grader call per run of a case, only when the deterministic checks passed, with strict Structured Outputs and `store: false`; the answer and its cited passages reach the grader JSON-encoded inside the `untrusted_tool_result` wrapper, and the case's `notes` never do. Verdicts are pass or fail with a reason of at most 200 characters, or not graded with why. In 0.8 graded verdicts are reported and never fail a run. The grader's tokens count toward the bot's `dailyTokens` and reach `onUsage` as their own report.
+  - **Regressions.** A case regresses when it passed every baseline run and fails every run now, after two re-runs (`--retries`). Fixes, new, changed, flaky and failing cases are listed, and the pass rate comes with a noise band measured from the baseline.
+  - **Exit codes** for CI: `0` nothing regressed; `1` a regression, a failed `notSay` check, or (without a baseline, or with `--fail-on fail`) a case that fails every run; `2` the run couldn't run or finish (an invalid or draft case file, the app unreachable, a wrong `CHAT_SECRET`, the budget refused or spent, OpenAI out of credit).
+  - **A token budget** per run (`--max-tokens`, default 1,000,000), estimated before the run starts. Reports: `--reporter pretty`, `junit=<file>` and `json=<file>` (a versioned report), combined as you like; answers appear only with `--answers`. Filter with `--bot`, `--case` and `--tag`; point at another app with `--url`, `--base-path` and `--env-file`.
+  - **Cheaper runs:** `eval: { serviceTier: 'flex' }` runs eval turns and the grader on OpenAI's Flex tier, half the Standard price, slower, and only on the models OpenAI lists for Flex; a visitor's turn never runs at Flex. When Flex has no capacity, the CLI waits 15, 30, 60 and 120 seconds between tries of that case, then reports it as not run (exit code 2); it never resends at Standard prices. A project or model that refuses Flex fails the run with `bot_unavailable`, and the log names `eval.serviceTier`. The docs' "In CI" recommends running eval rarely: a `--tag smoke` subset on pull requests that change the bot, the full set by hand and before a release, each with its own `--max-tokens`, on an OpenAI project with a hard spend limit.
+  - **In the admin console:** with the case files your route imports (`eval: { cases: [support] }`, from `import support from '@/evals/support.eval.json'`), a new **Tests** view lists each bot's cases and runs one or all of them through the same path, with the answer, its sources and tools beside every check's verdict and reason. It needs the `developer` role and the bot in scope; its runs count against the playground's limits and each bot's budgets. In a conversation's review, a 👎 answer shows the visitor's comment and, for a `reviewer` and up, **Draft a test case**: a case file built from the visitor's turns up to that answer, with email addresses, phone numbers, URLs with a query string and long numbers replaced by highlighted placeholders, an empty `expect` and `"draft": true`, to copy or download. Nothing is stored or sent. Both load on first use, so the console's page stays within its budget.
+  - **`source`** on `ChatUsageReport` and on the tools' `ToolContext`: `'chat'`, `'console'` or `'eval'`, so cost tracking can tell eval turns apart and a tool with side effects can stub them outside the chat.
+  
+  See [Testing answers](https://askdare.vercel.app/docs/eval) and [Admin console, Tests](https://askdare.vercel.app/docs/admin#tests).
+- 92e1ae6: Attachments in your own storage: `createChatHandler({ files: { store, retentionDays } })` puts visitors' images and PDFs in your file store, such as `s3Files()` from `@boldare/askdare-s3` or `memoryFiles()`, and every turn sends their bytes inline to OpenAI, so nothing is kept at OpenAI Files (ADR-0037). Needs a conversation store that keeps items; `openaiConversations()` is refused at startup. A new `attachments.maxPerConversation` (default 8) caps the files a conversation sends, files are deleted with their conversation and by `sweep()` after `retentionDays` (default 30), a file the store no longer has goes to the model as a placeholder, and `askdare doctor` runs the store's checks instead of a test upload to OpenAI. Without `files`, nothing changes.
+  
+  To write a file store of your own: `@boldare/askdare` exports the `FileStore` port's types (`FileStore`, `StoredFile`, `StoredFileInput`, `FileStoreCheck`) and `memoryFiles()`, an in-memory store for tests and local development that warns in production, and `@boldare/askdare/testing` adds `fileStoreContract`, the suite any file store can run:
+  
+  ```ts
+  import { fileStoreContract } from '@boldare/askdare/testing';
+  import { describe, expect, it } from 'vitest';
+  
+  fileStoreContract('myFiles', () => myFiles(), { describe, it, expect });
+  ```
+  
+  See [Attachments, in your own storage](https://askdare.vercel.app/docs/attachments#in-your-own-storage) and "File store" in [Custom stores](https://askdare.vercel.app/docs/custom-store#file-store).
+- e872465: `httpTool` calls one endpoint of your own API as a tool, in a few lines: `httpTool({ name, description, input, url: 'https://shop.example.com/api/orders/{orderId}', headers, response })`. The URL is a template fixed at startup; the model only fills its placeholders with validated values, each encoded so it stays in its path segment (a value with `/`, `\`, `%`, or `.` or `..` alone, fails the call), so it can't send the request to another host, port or path. Redirects aren't followed, headers come only from your server's `headers(context)`, and only a `2xx` JSON answer counts: the body is read up to `maxResponseBytes` (64 KB by default) and shaped by `response` before the model sees it, and any other answer reaches the model as its status code alone. A method other than `GET` needs `approval`: the visitor's approval with `{ summary }`, or `false` to run without it (see the approval changeset). See "Calling your own API with `httpTool`" in the tools docs.
+  
+  Remote calls (`httpTool` and MCP tools) have limits: `limits.remoteCalls: { perTurn: 5, perBotPerDay: 1_000, perVisitorPerDay: 100 }` (the defaults), named as `webSearch.limits` are, counted in your rate-limit store as each call starts. Past a limit the call fails and the model answers without it; when a bot's daily count runs out, `onError` hears it once a day. A `defineTool` that calls another server itself can say `kind: 'http'` to count the same way.
+  
+  Each tool call in `onUsage`'s `tools` now has `kind` (`function`, `http`, `mcp` or `web_search`) and, for `http`, the server's `status` code. Code that builds a `ChatToolCallReport` itself, such as a test fixture, needs `kind`.
+- a147682: A bot can set its model's reasoning effort and verbosity next to the model ID (ADR-0036):
+  
+  ```ts
+  defineBot({
+    id: 'support',
+    model: {
+      id: process.env.ASKDARE_MODEL!,
+      reasoning: { effort: 'low' },
+      verbosity: 'low',
+    },
+    instructions: '…',
+  });
+  ```
+  
+  Every model call of the bot sends them: each step of a turn, the last one included, and compaction, so the prompt cache holds. The effort takes `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, and verbosity `low`, `medium` or `high`; a typo fails at startup with the field's path. Which values a model takes depends on the model: `npx @boldare/askdare doctor` sends the settings in its dry request and names a value the model rejects, and warns when the effort is `high` or above with `limits.maxOutputTokens` under 4,096. In production, a rejected setting answers `bot_unavailable`, logged as `model_setting_rejected` with the setting's name. The admin console shows the settings with the bot's configuration.
+  
+  Nothing changes on upgrade: a string `model` sends neither setting, as before, and askdare has no default for either. The new types `BotModel`, `ReasoningEffort` and `Verbosity` are exported from `@boldare/askdare`.
+- 5ea7014: A bot can carry named versions of its instructions and split new conversations between them (ADR-0039):
+  
+  ```ts
+  export const support = defineBot({
+    id: 'support',
+    model: process.env.ASKDARE_MODEL,
+    instructions: supportV1,
+    version: 'v1',
+    versions: { shorter: { instructions: supportShorter } },
+    experiment: { name: 'shorter-answers', split: { v1: 90, shorter: 10 } },
+  });
+  ```
+  
+  - **`version`** names the bot's own instructions; it is `default` when absent. Change the text, change the name.
+  - **`versions`** maps other names to `{ instructions }`, a string or a function of the context, as `instructions`. A version replaces the instructions only; the model, tools, knowledge and everything else stay the bot's. At most 10 versions per bot, its own included.
+  - **`experiment`** gives each version a share of new conversations: whole numbers that add up to 100. A visitor lands in the same version in every new conversation (by the pseudonym `onUsage` reports), and a conversation keeps its version for life, across sign-in and later changes to the split. Renaming the experiment re-buckets everyone; removing it is the off switch.
+  
+  `defineBot` checks the names (1-32 lowercase letters, digits or dashes, starting with a letter), that they are unique, and the split, so a bad one fails at startup. The visitor can neither choose nor see the version: it is sealed in the conversation's encrypted handles, and the protocol doesn't change.
+  
+  Every report says which version answered: `version` on `ChatUsageReport`, `ChatTranscriptReport`, `ChatFeedbackReport`, `ChatHandoffReport` and `ChatLeadReport`. The admin store records it too: `version` on `AdminTurnRecord`, `AdminRatingRecord`, `AdminTranscriptRecord` and `AdminCountEvent`, daily rows keyed by it, the version of a conversation's first turn on `AdminConversationSummary`, and `AdminRange.version` to filter by it (with a `bot`, since names are per bot). A record or row without a version, from a store written before this release, reads as `default`. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` group and filter by version. `adminStoreContract` in `@boldare/askdare/testing` checks all of it, so a store of your own shows what it lacks: the daily rows kept apart per version, the `version` filter and its refusal without a `bot`, a conversation having its first turn's version, and a record without a version reading as `default`.
+  
+  A version removed from `versions` while conversations still use it answers them with the bot's own instructions, reports them under its name, and warns once per name. The admin console shows each version's instructions and share, its playground can run any version, and the review shows a conversation's version. `askdare doctor` lists each bot's versions and split and resolves every version's instructions. See the new prompt versions guide.
+- 18e6611: A tool can wait for the visitor's approval before it runs. Give it `approval: { summary: (input) => '…' }` in `defineTool` or `httpTool`, and the chat shows the summary under the answer with **Approve** and **Decline**; the tool runs only after Approve, with the arguments the server stored when the model made the call. A decline, or a message written instead, tells the model the call wasn't approved, and it answers again. A card is valid for 10 minutes, and an answer shows one at most. See "Approving a call" in the tools docs.
+  
+  - `httpTool` takes the same `approval`; a method other than `GET` needs `{ summary }` or `false`, and is refused at startup with neither. The type of `approval` is exported as `ToolApproval` from `@boldare/askdare`.
+  - React: the `ToolApproval` primitive (parts `tool-approval`, `approve`, `decline`, with `data-state`), shown in the default look and the script-tag widget, `ChatMessage.approval`, `actions.approve(handle, approve)`, and the texts `approval.approve`, `approval.decline`, `approval.approved`, `approval.declined`, `approval.expired` and `error.approvalAnswered` in every built-in language.
+  - Protocol, additive in version 1: the `tool.approval` event, `approval` in the body of `POST /messages`, and `approval` on answers in `POST /history`. Older clients ignore them.
+  - `askdare eval` ends a turn at the card without approving it, and its `tools` check counts the requested call.
+- 6979228: Hooks for tools defined outside the app's code, which `@boldare/askdare-mcp` uses for an MCP server's tools (ADR-0038, decision 1). A `defineTool` may take `load(context)`, which runs before each turn and returns the definition the model sees in it (`LoadedTool`: a description, the arguments' JSON Schema, whether it fits strict mode, and the Zod schema that checks the arguments); a tool that loads none, fails or takes over 6 s sits the turn out. It may also take `diagnose(signal)`, whose `ToolCheck`s `askdare doctor` shows once per function, however many tools share it. A tool with `kind: 'mcp'` has its results wrapped as untrusted whatever `toolResults` says, and the rule for wrapped results joins the instructions. `LoadedTool`, `ToolCheck` and `ToolLoadContext` are exported from `@boldare/askdare`.
+- e6eb63c: Web search, off by default, as a fallback after the documents (ADR-0038, decision 3).
+  
+  - **`webSearch` in `defineBot`** turns on OpenAI's hosted `web_search` tool: `when` (`'fallback'`, the default, or `'always'`), `allowedDomains`, `contextSize`, `liveAccess`, `country` and `limits` (`perTurn` 2, `perVisitorPerDay` 10, `perBotPerDay` 200). New types `WebSearchConfig` and `WebSearchLimits`. Without it a bot never searches the web.
+  - **`fallback`** is enforced on bots with their own index: `web_search` is allowed only on the steps after a `search_knowledge` call of the turn returned no passages, with the tool list unchanged on every step, so the prompt cache holds. On vector-store bots it is a rule in the instructions. Without `knowledge`, `defineBot` refuses it.
+  - **Citations** of web pages show in the answer's source list as links, through the same http(s) check as documents; searches show as `tool.status` events named `web_search`, and the queries never reach the browser. No protocol change.
+  - **Cost:** 8,000 input tokens per allowed search are reserved before a turn and settled on real usage; `max_tool_calls` bounds each response; the daily counters take the tool out until midnight UTC when they run out. `ChatUsageReport` gets `webSearchCalls`, the searches OpenAI billed, and its `tools` list each search with `kind: 'web_search'`, never its query.
+  - **`web_search`** is a reserved tool name. `askdare doctor` fails a bot with `webSearch` on OpenAI's regional endpoints without hosted tools (Australia, India, Japan, the UAE).
+  
+  See [Knowledge base](https://askdare.vercel.app/docs/knowledge-base#web-search-as-a-fallback).
+
+### Patch Changes
+
+- 98ac49f: A conversation kept at OpenAI (`openaiConversations()`, the default) whose attached file expired at OpenAI, 30 days after upload, now starts over instead of failing every later turn: OpenAI refuses each request that continues it, so the visitor sees "This conversation is no longer available." and the chat opens a new conversation, as for a deleted one. Before, every message got "The assistant is temporarily unavailable." A file attached in the turn itself that is already gone asks the visitor to attach it again. Conversations in your own store keep answering with a note in the file's place, as before. See [Attachments](https://askdare.vercel.app/docs/attachments#conversations-older-than-30-days).
+- a6ed242: A conversation in your own conversation store (`memoryConversations()`, `postgresConversations()`) keeps answering after one of its attachments expired at OpenAI, 30 days after upload. When OpenAI answers that a replayed file is gone, the turn is sent again once with a short note in the file's place, such as `[An attached PDF is no longer available.]`, and compaction does the same. Before, every later turn of that conversation failed. The stored conversation doesn't change. See [Attachments](https://github.com/boldare/askdare/blob/main/docs/attachments.md#conversations-older-than-30-days).
+- 0c790cc: `askdare eval` with `eval: { serviceTier: 'flex' }` now waits when OpenAI's Flex tier has no capacity, as documented, instead of stopping the whole run as if OpenAI were down. OpenAI reports it inside the answer's stream, with the code `flex_unavailable` and no HTTP status, which askdare didn't recognize; the case is now retried after 15, 30, 60 and 120 seconds and reported as not run if Flex stays unavailable.
+- c305b56: Attachments reserve what the model really reads. Images are now sent with detail `high`, which caps them at 2,500 patches, and reserve 3,100 tokens instead of 1,500: with `auto`, the newest models read an image at full size, so a photo from the widget cost 3,687 tokens and a large image from an API client over 14,000. PDF pages reserve 4,000 tokens instead of 2,000, since a Letter or A4 page with a picture costs up to 3,841 on GPT-5.6 and later. To keep the longest PDF within the default `dailyTokensPerIp`, the default `attachments.maxPdfPages` is now 40 instead of 50. In a conversation kept in an item store, such as `postgresConversations()`, the first turn after the upgrade reads a history with images uncached once, since they are now sent differently. Measured on 2026-11-30; see [what a file costs](https://github.com/boldare/askdare/blob/main/docs/attachments.md#what-a-file-costs).
+- Answers render Markdown faster and more correctly: the bundled `marked` is updated to 18.3.0. It removes two cases where lexing took quadratic time, both reachable from model output while it streams (many adjacent inline links, and a long run of characters before `@` in a GFM autolink), and fixes indented code after a list paragraph, tabs after a closing code fence and entities in image alt text. `@boldare/askdare/react` grows by about 0.7 KB gzipped and stays within its budget.
+- 0abdf89: `@boldare/askdare/react` is smaller, with the same behavior: about 1.2 KB less gzipped for the whole entry and 550 bytes less for a page that uses only `Root` and `useChat`. The chat checks what the server sends with smaller code, and the bundled Markdown lexer leaves out marked's rules that askdare never turns on (pedantic, line breaks, and the non-GFM rules that GFM replaces).
+
 ## 0.7.1
 
 ### Patch Changes

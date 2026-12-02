@@ -1,5 +1,33 @@
 # @boldare/askdare-admin
 
+## 0.2.0
+
+### Minor Changes
+
+- 5a6792c: The dashboard follows the console's roles (ADR-0034): it declares the least role of each handler, so a `viewer` gets the daily totals and a `reviewer` and above also the conversations, the 👎 answers and transcripts. A user limited to some bots sees only theirs, with totals summed over them and lists of one bot at a time. Use it with `@boldare/askdare` 0.8 or later, where core enforces the roles and gives the handlers a store view limited to the user's bots.
+- 61e074f: The dashboard compares prompt versions (ADR-0039). Once you pick a bot, a **Version** filter narrows every view to one of its versions, and a new **Versions** view shows one row per version for the chosen days: new conversations, turns and failed turns, cost and cost per conversation, 👍 and 👎 with the 👎 share of rated answers, the unanswered share, the handoff rate, leads per 100 conversations and the first day the version answered. Every rate sits next to its n; there are no p-values or winner badges, and the docs' "Reading a comparison" shows how to check a difference. A `viewer` sees it, as the other daily totals. Use it with `@boldare/askdare` 0.8 or later.
+
+### Patch Changes
+
+- Updated dependencies [71ad627]
+- Updated dependencies [5a6792c]
+- Updated dependencies [932cd1c]
+- Updated dependencies [325a0f5]
+- Updated dependencies [98ac49f]
+- Updated dependencies [a6ed242]
+- Updated dependencies [92e1ae6]
+- Updated dependencies [0c790cc]
+- Updated dependencies [e872465]
+- Updated dependencies [c305b56]
+- Updated dependencies
+- Updated dependencies [a147682]
+- Updated dependencies [5ea7014]
+- Updated dependencies [0abdf89]
+- Updated dependencies [18e6611]
+- Updated dependencies [6979228]
+- Updated dependencies [e6eb63c]
+  - @boldare/askdare@0.8.0
+
 ## 0.1.1
 
 ### Patch Changes

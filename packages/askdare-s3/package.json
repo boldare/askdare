@@ -1,6 +1,6 @@
 {
   "name": "@boldare/askdare-s3",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A file store for @boldare/askdare: visitors' attachments in your own bucket on AWS S3, Cloudflare R2 or MinIO.",
   "license": "MIT",
   "author": {
