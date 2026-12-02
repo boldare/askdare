@@ -1,12 +1,16 @@
 import { createHmac } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { ADMIN_SECRET, ADMIN_USER, IDENTITY_SECRET } from './support/admin';
+import { ADMIN_SECRET, IDENTITY_SECRET, REVIEWER_USER } from './support/admin';
 
 // The owners' console at /api/chat/admin (ADR-0032) with the memory admin store and the
-// @boldare/askdare-admin dashboard: who gets in and who doesn't. Sign-ins are limited to 5 a
-// minute per address, and the files can run in the same minute: this file signs in four
-// times and e2e/admin-sign-in.spec.ts once, five in all. Keep it at that.
+// @boldare/askdare-admin dashboard: who gets in and who doesn't, an owner's delete (0.8-a2), the
+// Tests view and a reviewer's draft of a test case from a 👎 answer (0.8-q4). The Tests view runs
+// in the owner's session, which holds every developer's action, rather than in a sign-in of its
+// own: the sign-in budget below is spent (the roles themselves are unit-tested per action).
+// Sign-ins are limited to 5 a minute per address, and the files can run in the same minute: this
+// file signs in four times and e2e/admin-sign-in.spec.ts once, five in all. Keep it at that.
 const APP = 'http://localhost:3100';
 const CONSOLE = `${APP}/api/chat/admin`;
 
@@ -148,6 +152,26 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(answer.locator('b')).toHaveCount(0);
   expect(await axe(page)).toEqual([]);
 
+  // The Tests view runs site/console-cases/support.eval.json through the eval path (0.8-q4). The mock
+  // echoes, so the first case passes and the second fails on its facts.
+  await view(page, 'Tests');
+  const cases = page.locator('.ac-case');
+  await expect(cases).toHaveCount(2);
+  await expect(cases.first()).toContainText('console/free-plan');
+  await page.getByRole('button', { name: 'Run all 2' }).click();
+  await expect(page.getByRole('status').filter({ hasText: /passed ·/ })).toHaveText(
+    '1 passed · 1 failed · 0 not run',
+    { timeout: 30_000 },
+  );
+  await expect(cases.first().locator('.ac-status-ok')).toBeVisible();
+  await expect(cases.first().locator('.ac-case-answer')).toContainText(
+    'You said: Is there a free plan?',
+  );
+  const failing = cases.nth(1);
+  await expect(failing.locator('.ac-status-fail')).toBeVisible();
+  await expect(failing.getByRole('row', { name: /facts/ })).toContainText('Failed');
+  expect(await axe(page)).toEqual([]);
+
   // The visitor's conversation above, with where the handoff happened.
   await view(page, 'Conversations');
   const rows = page.getByRole('row').filter({ has: page.getByText('sage', { exact: true }) });
@@ -165,6 +189,26 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(review.getByText(/^Handoff /)).toBeVisible();
   expect(await axe(page)).toEqual([]);
 
+  // An owner deletes it for a deletion request (0.8-a2): asked first, and Cancel keeps it.
+  const listed = page.getByRole('table', { name: 'Conversations' }).locator('tbody tr');
+  const before = await listed.count();
+  const remove = review.getByRole('button', { name: 'Delete', exact: true });
+  await remove.click();
+  const confirm = page.getByRole('dialog', { name: 'Delete this conversation?' });
+  await expect(confirm).toContainText('This can’t be undone.');
+  await expect(confirm).toContainText('the files the visitor attached');
+  expect(await axe(page)).toEqual([]);
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Delete conversation' }).click();
+  await expect(
+    page.getByText('The conversation was deleted, with its records and files.'),
+  ).toBeFocused();
+  await expect(review).toBeHidden();
+  await expect(listed).toHaveCount(before - 1);
+
   await view(page, 'Dashboard');
   const dashboard = page.locator('.askdare-dashboard');
   await expect(dashboard.getByRole('navigation', { name: 'Dashboard views' })).toBeVisible();
@@ -177,7 +221,10 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await expect(page.getByLabel('Admin secret')).toBeVisible();
 });
 
-test('an identity token signs in a listed user only', async ({ page }) => {
+test('an identity token signs in a listed user only, with their role and bots', async ({
+  page,
+  request,
+}) => {
   // Someone the app signed in, but not in `admin.console.allow`.
   await page.goto(`${CONSOLE}#identity=${adminToken('someone-else')}`);
   await expect(page.getByRole('alert')).toHaveText(/This sign-in link didn’t work/);
@@ -185,9 +232,130 @@ test('an identity token signs in a listed user only', async ({ page }) => {
   // The token leaves the address bar at once.
   expect(new URL(page.url()).hash).toBe('');
 
-  // A new page load: a change of the fragment alone isn't one.
+  // A visitor rates a `sage` answer 👎, with personal data in their question and a comment.
+  await page.goto(`${APP}/api/chat/embed/sage`);
+  const box = page.getByRole('textbox', { name: 'Type your message…' });
+  await box.fill('I am eve.draft@example.com, order 12345678. Can I pay yearly?');
+  await box.press('Enter');
+  const rated = page.locator('[data-ask-part="message"][data-role="assistant"]').last();
+  await expect(rated).toHaveAttribute('data-status', 'done');
+  await rated.getByRole('button', { name: 'Not helpful' }).click();
+  await page.getByLabel('What went wrong?').fill('It never said whether yearly billing exists.');
+  const rating = page.waitForResponse((response) => response.url().endsWith('/feedback'));
+  await page.getByRole('button', { name: 'Send feedback' }).click();
+  expect((await rating).status()).toBe(204);
+
+  // A new page load: a change of the fragment alone isn't one. A reviewer limited to `sage`
+  // (ADR-0034): what only reads, of that bot only.
   await page.goto('about:blank');
-  await page.goto(`${CONSOLE}#identity=${adminToken(ADMIN_USER)}`);
+  const config = page.waitForRequest(`${CONSOLE}/api/config`);
+  await page.goto(`${CONSOLE}#identity=${adminToken(REVIEWER_USER)}`);
   await expect(consoleHeader(page)).toBeVisible();
   expect(new URL(page.url()).hash).toBe('');
+  const views = consoleHeader(page).getByRole('button');
+  await expect(views).toHaveText(['Bots', 'Conversations', 'Dashboard']);
+  const bots = page.getByRole('navigation', { name: 'Bots' }).getByRole('button');
+  await expect(bots).toHaveCount(1);
+  await expect(bots).toContainText('sage');
+  await expect(page.getByRole('heading', { name: 'sage', exact: true })).toBeVisible();
+
+  // The server refuses what the page hides, as if the action didn't exist.
+  const authorization = (await config).headers()['authorization'] ?? '';
+  for (const action of ['doctor', 'message', 'delete-conversation']) {
+    const refused = await request.post(`${CONSOLE}/api/${action}`, {
+      headers: { origin: APP, 'content-type': 'application/json', authorization },
+      data: { botId: 'support', text: 'Hi' },
+    });
+    expect(refused.status(), action).toBe(404);
+  }
+
+  await view(page, 'Conversations');
+  const table = page.getByRole('table', { name: 'Conversations' });
+  const empty = page.getByText('No conversations here yet');
+  await expect(table.or(empty)).toBeVisible();
+  if (await table.isVisible()) {
+    await expect(table.locator('tbody .ac-chip')).toHaveText(
+      new Array(await table.locator('tbody tr').count()).fill('sage'),
+    );
+  }
+  // One bot: nothing to pick.
+  await expect(page.getByRole('combobox', { name: 'Bot', exact: true })).toHaveCount(0);
+  // A reviewer reads a review, and can't delete it.
+  // Each wait below is for the response of the request the step itself sends: the page opens a
+  // review in an effect after the click, so a review still on its way would otherwise land later,
+  // while the draft is open.
+  const review = () =>
+    page.waitForResponse((response) => response.url().endsWith('/api/conversation'));
+  if (await table.isVisible()) {
+    const opened = review();
+    await table
+      .getByRole('button', { name: /Review/ })
+      .first()
+      .click();
+    await opened;
+    await expect(page.getByRole('region', { name: /Conversation with sage/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  }
+
+  // A reviewer drafts a test case from the 👎 answer above (ADR-0035, decision 2): scrubbed, with
+  // the comment and the answer beside the draft, never in it; copied or downloaded, never sent.
+  // The list's references are sealed per fetch, so the filtered list's row opens the review again.
+  const listed = page.waitForResponse((response) => response.url().endsWith('/api/conversations'));
+  await page.getByRole('combobox', { name: 'Show' }).selectOption('down');
+  await listed;
+  const loaded = review();
+  await table
+    .getByRole('button', { name: /Review/ })
+    .first()
+    .click();
+  await loaded;
+  const reviewed = page.getByRole('region', { name: /Conversation with sage/ });
+  await expect(reviewed.getByText('Rated 👎 by the visitor')).toBeVisible();
+  await expect(reviewed).toContainText('It never said whether yearly billing exists.');
+  const requests: string[] = [];
+  page.on('request', (sent) => {
+    if (sent.method() === 'POST') requests.push(new URL(sent.url()).pathname);
+  });
+  await reviewed.getByRole('button', { name: 'Draft a test case' }).click();
+  const draft = page.getByRole('dialog', { name: 'Draft a test case' });
+  await expect(draft).toBeVisible();
+  const json = draft.locator('pre');
+  await expect(json).toContainText('"draft": true');
+  await expect(json).toContainText('I am [email], order [number]. Can I pay yearly?');
+  await expect(json.locator('mark')).toHaveText(['[email]', '[number]']);
+  for (const leaked of ['eve.draft', '12345678', 'yearly billing exists', 'You said']) {
+    await expect(json).not.toContainText(leaked);
+  }
+  await expect(draft.locator('.ac-draft-ref')).toContainText(
+    'It never said whether yearly billing exists.',
+  );
+  expect(await axe(page)).toEqual([]);
+  const download = page.waitForEvent('download');
+  await draft.getByRole('button', { name: 'Download' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('sage-draft.eval.json');
+  const saved = JSON.parse(await readFile((await file.path()) ?? '', 'utf8')) as {
+    bot: string;
+    cases: { turns: string[]; expect: object; draft: boolean }[];
+  };
+  expect(saved.bot).toBe('sage');
+  expect(saved.cases[0]).toEqual(
+    expect.objectContaining({
+      turns: ['I am [email], order [number]. Can I pay yearly?'],
+      expect: {},
+      draft: true,
+    }),
+  );
+  await draft.getByRole('button', { name: 'Close' }).click();
+  await expect(draft).toBeHidden();
+  // Nothing about the draft reached the server.
+  expect(requests).toEqual([]);
+
+  await view(page, 'Dashboard');
+  const dashboard = page.locator('.askdare-dashboard');
+  await expect(dashboard.locator('label', { hasText: /^Bot/ }).locator('option')).toHaveText([
+    'All bots',
+    'sage',
+  ]);
+  expect(await axe(page)).toEqual([]);
 });

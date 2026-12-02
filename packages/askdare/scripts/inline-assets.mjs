@@ -1,7 +1,7 @@
 // Turns the built iframe app and loader into a TypeScript module, so the library serves them
 // from memory and never reads files at runtime (ADR-0005). Output: src/generated/assets.ts
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -18,6 +18,19 @@ const CSS_BUDGET_BYTES = 8 * 1024;
 const CONSOLE_BUDGET_BYTES = 30 * 1024;
 /** The console's Markdown renderer (marked's Lexer and src/react/markdown.tsx), loaded on first use. */
 const CONSOLE_MARKDOWN_BUDGET_BYTES = 14 * 1024;
+/** Each of the console's other chunks loaded on first use: the Tests view, the draft of a case. */
+const CONSOLE_LAZY_BUDGET_BYTES = 6 * 1024;
+/**
+ * The console's chunks besides its script (vite.admin.config.ts), in an order where each imports
+ * only chunks before it, so each can be named by its content after those it points at:
+ * - `shared`: Preact, imports nothing;
+ * - `markdown`: the Markdown renderer, loaded on first use;
+ * - `common`: the console's API client and small parts, which the script and later chunks share;
+ * - `tests` and `draftdialog`: the Tests view and the draft of a test case, loaded on first use.
+ */
+const CONSOLE_CHUNKS = ['shared', 'markdown', 'common', 'tests', 'draftdialog'];
+/** Chunks the page imports at once, preloaded beside its script. */
+const CONSOLE_EAGER = new Set(['shared', 'common']);
 /** Fonts a preset downloads (Latin and Latin Extended), at most (ADR-0008). */
 const FONT_BUDGET_BYTES = 82 * 1024;
 
@@ -41,7 +54,16 @@ const PRESET_FONTS = {
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 const hash = (content) => createHash('sha256').update(content).digest('hex').slice(0, 12);
 
-const [loaderJs, widgetJs, widgetCss, skinCss, consoleJs, consoleCss, sharedJs, markdownJs] =
+const consoleFiles = (await readdir(new URL('../.assets/admin/', import.meta.url))).sort();
+const expectedFiles = ['console.css', 'console.js', ...CONSOLE_CHUNKS.map((name) => `${name}.js`)];
+if (consoleFiles.join() !== expectedFiles.sort().join()) {
+  console.error(
+    `The console's build made ${consoleFiles.join(', ')}; scripts/inline-assets.mjs expects ${expectedFiles.join(', ')}.`,
+  );
+  process.exit(1);
+}
+
+const [loaderJs, widgetJs, widgetCss, skinCss, consoleJs, consoleCss, ...chunkSources] =
   await Promise.all([
     read('.assets/loader/loader.js'),
     read('.assets/widget/widget.js'),
@@ -50,8 +72,7 @@ const [loaderJs, widgetJs, widgetCss, skinCss, consoleJs, consoleCss, sharedJs, 
     read('.assets/skin/skin.css'),
     read('.assets/admin/console.js'),
     read('.assets/admin/console.css'),
-    read('.assets/admin/shared.js'),
-    read('.assets/admin/markdown.js'),
+    ...CONSOLE_CHUNKS.map((name) => read(`.assets/admin/${name}.js`)),
   ]);
 
 const require = createRequire(import.meta.url);
@@ -95,25 +116,27 @@ if (consoleFonts.length === 0) {
 const adminCss = consoleFonts.join('') + consoleCss;
 
 /**
- * The console's chunks get content-hashed names, and each file's imports are pointed at them:
- * `shared` (Preact) imports nothing, `markdown` imports `shared`, the console imports both.
+ * The console's chunks get content-hashed names, in CONSOLE_CHUNKS' order, and each file's imports
+ * are pointed at the names of the chunks before it. An import of anything else stops the build.
  */
-const pointAt = (code, from, to) => {
-  const pattern = new RegExp(`(["'\`])\\./${from.replace('.', '\\.')}\\1`, 'g');
-  if (!pattern.test(code)) {
-    console.error(`The console's build no longer imports ./${from} where expected.`);
-    process.exit(1);
-  }
-  return code.replace(pattern, `$1./${to}$1`);
-};
-if (/["'`]\.\/[a-z]+\.js["'`]/.test(sharedJs)) {
-  console.error("The console's shared chunk must import nothing.");
-  process.exit(1);
-}
-const sharedFile = `shared.${hash(sharedJs)}.js`;
-const adminMarkdownJs = pointAt(markdownJs, 'shared.js', sharedFile);
-const markdownFile = `markdown.${hash(adminMarkdownJs)}.js`;
-const adminJs = pointAt(pointAt(consoleJs, 'shared.js', sharedFile), 'markdown.js', markdownFile);
+const chunkFiles = new Map();
+const pointed = new Map();
+const pointAt = (what, code) =>
+  code.replace(/(["'`])\.\/([a-z]+)\.js\1/g, (_match, quote, name) => {
+    const file = chunkFiles.get(name);
+    if (!file) {
+      console.error(`The console's ${what} imports ./${name}.js, which isn't a chunk before it.`);
+      process.exit(1);
+    }
+    return `${quote}./${file}${quote}`;
+  });
+CONSOLE_CHUNKS.forEach((name, index) => {
+  const code = pointAt(`${name} chunk`, chunkSources[index]);
+  pointed.set(name, code);
+  chunkFiles.set(name, `${name}.${hash(code)}.js`);
+});
+const adminJs = pointAt('script', consoleJs);
+const chunkGzip = (name) => gzipSync(pointed.get(name)).length;
 
 // The server swaps this token for each bot's launcher look; it must survive minification once.
 if ((loaderJs.match(/(['"`])__ASKDARE_LAUNCHERS__\1/g) ?? []).length !== 1) {
@@ -125,8 +148,11 @@ const loaderGzip = gzipSync(loaderJs).length;
 const widgetGzip = gzipSync(widgetJs).length;
 const cssGzip = gzipSync(widgetCss).length;
 const consoleGzip =
-  gzipSync(adminJs).length + gzipSync(sharedJs).length + gzipSync(adminCss).length;
-const markdownGzip = gzipSync(adminMarkdownJs).length;
+  gzipSync(adminJs).length +
+  gzipSync(adminCss).length +
+  [...CONSOLE_EAGER].reduce((sum, name) => sum + chunkGzip(name), 0);
+const markdownGzip = chunkGzip('markdown');
+const lazyGzip = CONSOLE_CHUNKS.filter((name) => name !== 'markdown' && !CONSOLE_EAGER.has(name));
 // What a visitor downloads: the loader on every page, the chat app when they open it.
 for (const [what, size, budget] of [
   ['Loader', loaderGzip, LOADER_BUDGET_BYTES],
@@ -135,6 +161,7 @@ for (const [what, size, budget] of [
   ['Skin styles', gzipSync(skinCss).length, CSS_BUDGET_BYTES],
   ['Admin console', consoleGzip, CONSOLE_BUDGET_BYTES],
   ['Admin console Markdown', markdownGzip, CONSOLE_MARKDOWN_BUDGET_BYTES],
+  ...lazyGzip.map((name) => [`Admin console ${name}`, chunkGzip(name), CONSOLE_LAZY_BUDGET_BYTES]),
 ]) {
   if (size > budget) {
     console.error(`${what} is ${size} B gzipped; the budget is ${budget} B.`);
@@ -173,15 +200,16 @@ export const ADMIN_JS: string = ${JSON.stringify(adminJs)};
 export const ADMIN_CSS: string = ${JSON.stringify(adminCss)};
 export const ADMIN_JS_FILE: string = ${JSON.stringify(`console.${hash(adminJs)}.js`)};
 export const ADMIN_CSS_FILE: string = ${JSON.stringify(`console.${hash(adminCss)}.css`)};
-/** The script's chunks by published name: the shared one it imports, and the Markdown one. */
-export const ADMIN_CHUNKS: Readonly<Record<string, string>> = ${JSON.stringify({
-    [sharedFile]: sharedJs,
-    [markdownFile]: adminMarkdownJs,
-  })};
-/** What the page preloads beside the script: the chunk it imports at once. */
-export const ADMIN_PRELOAD_FILE: string = ${JSON.stringify(sharedFile)};
+/** The script's chunks by published name: those it imports at once, and those it loads on use. */
+export const ADMIN_CHUNKS: Readonly<Record<string, string>> = ${JSON.stringify(
+    Object.fromEntries(CONSOLE_CHUNKS.map((name) => [chunkFiles.get(name), pointed.get(name)])),
+  )};
+/** What the page preloads beside the script: the chunks it imports at once. */
+export const ADMIN_PRELOAD_FILES: readonly string[] = ${JSON.stringify(
+    [...CONSOLE_EAGER].map((name) => chunkFiles.get(name)),
+  )};
 `,
 );
 console.log(
-  `inline-assets: loader ${loaderGzip} B gz, widget ${widgetGzip} B gz, css ${cssGzip} B gz, console ${consoleGzip} B gz (+${markdownGzip} B gz Markdown), fonts ${Object.keys(fontFiles).length} files`,
+  `inline-assets: loader ${loaderGzip} B gz, widget ${widgetGzip} B gz, css ${cssGzip} B gz, console ${consoleGzip} B gz (+${markdownGzip} B gz Markdown, ${lazyGzip.map((name) => `${chunkGzip(name)} B gz ${name}`).join(', ')} on use), fonts ${Object.keys(fontFiles).length} files`,
 );

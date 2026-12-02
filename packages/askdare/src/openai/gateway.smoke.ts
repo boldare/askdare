@@ -5,6 +5,8 @@
  *   OPENAI_API_KEY=… SMOKE_MODEL=<cheap current model> pnpm smoke
  * Add SMOKE_VECTOR_STORE_ID (a store synced from site/knowledge) for the file search turns,
  * and SMOKE_AUDIO_FILE (a short recording of speech) with SMOKE_TRANSCRIBE_MODEL for dictation.
+ * SMOKE_EFFORT and SMOKE_VERBOSITY (ADR-0036) give every bot below those model settings, so every
+ * call of every turn sends them, compaction included: `SMOKE_EFFORT=low SMOKE_VERBOSITY=low`.
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import { extname } from 'node:path';
@@ -13,11 +15,14 @@ import OpenAI, { NotFoundError } from 'openai';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createBot } from '../bot/define-bot';
+import type { BotModel, ReasoningEffort, Verbosity } from '../bot/model-settings';
 import { itemHistory } from '../conversations/history';
 import { memoryConversations } from '../conversations/memory';
 import { type HistoryReader, historyReader } from '../conversations/provider-history';
+import { putAttachment, turnFiles } from '../files/attachments';
+import { memoryFiles } from '../files/memory';
 import { defineForm } from '../forms/define-form';
-import type { TurnHandoff } from '../gateway';
+import type { TurnHandoff, TurnRequest } from '../gateway';
 import { HANDOFF_REASONS } from '../handoff/report';
 import type { ProtocolEvent } from '../protocol/events';
 import { streamTurn } from '../server/stream-turn';
@@ -38,6 +43,17 @@ const model = process.env['SMOKE_MODEL'];
 const vectorStoreId = process.env['SMOKE_VECTOR_STORE_ID'];
 const audioFile = process.env['SMOKE_AUDIO_FILE'];
 const transcribeModel = process.env['SMOKE_TRANSCRIBE_MODEL'];
+const effort = process.env['SMOKE_EFFORT'] as ReasoningEffort | undefined;
+const verbosity = process.env['SMOKE_VERBOSITY'] as Verbosity | undefined;
+/** The bots' model: with the settings when SMOKE_EFFORT or SMOKE_VERBOSITY is set (`createBot` checks them). */
+const botModel: string | BotModel =
+  effort || verbosity
+    ? {
+        id: model ?? '',
+        ...(effort ? { reasoning: { effort } } : {}),
+        ...(verbosity ? { verbosity } : {}),
+      }
+    : (model ?? '');
 
 /** A solid-color PNG, built by hand so the test needs no image library. */
 function solidPng(size: number, [red, green, blue]: readonly [number, number, number]): Uint8Array {
@@ -65,15 +81,23 @@ function solidPng(size: number, [red, green, blue]: readonly [number, number, nu
   ]);
 }
 
-/** A one-page PDF with one line of text, with a valid cross-reference table. */
-function textPdf(text: string): Uint8Array {
+/**
+ * A one-page PDF with one line of text, with a valid cross-reference table. `padding` adds an
+ * unreferenced stream of that many random hex characters, for a large file.
+ */
+function textPdf(text: string, padding = 0): Uint8Array {
   const content = `BT /F1 18 Tf 20 70 Td (${text}) Tj ET`;
+  const filler = Buffer.from(crypto.getRandomValues(new Uint8Array(65_536)))
+    .toString('hex')
+    .repeat(Math.ceil(padding / 131_072))
+    .slice(0, padding);
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ...(padding > 0 ? [`<< /Length ${filler.length} >>\nstream\n${filler}\nendstream`] : []),
   ];
   let pdf = '%PDF-1.4\n';
   const offsets = objects.map((object, index) => {
@@ -164,7 +188,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions: 'Reply with exactly one word: pong.',
       limits: { maxOutputTokens: 64 },
     });
@@ -197,7 +221,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions:
         'You help visitors choose between the Basic plan ($5) and the Pro plan ($15). Answer in one sentence.',
       limits: { maxOutputTokens: 512 },
@@ -253,7 +277,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions:
         'You are the support assistant of a web shop. When the visitor asks for a person, call the handoff tool, then tell them in one sentence what happens next.',
       limits: { maxOutputTokens: 512 },
@@ -310,7 +334,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions:
         'You are the sales assistant of a software company. When the visitor asks for an offer, show the offer form and say in one sentence that the team will reply.',
       limits: { maxOutputTokens: 512 },
@@ -373,7 +397,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       });
       const bot = createBot({
         id: 'smoke',
-        model: model ?? '',
+        model: botModel,
         instructions:
           'Answer from the documents you can search. When the visitor asks for a person, call the handoff tool; when they ask for an offer, show the offer form.',
         limits: { maxOutputTokens: 512, maxSteps: 1 },
@@ -427,7 +451,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions:
         'Answer in one short sentence. Use lookup_order for any order number the visitor gives.',
       limits: { maxOutputTokens: 512 },
@@ -506,7 +530,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       'Section 612: the warranty on every kettle is 7 years, counted from the delivery date.';
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions: 'Answer in one short sentence.',
       limits: { maxOutputTokens: 512, compactAt: 20_000 },
     });
@@ -532,6 +556,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
         bot,
         text,
         context: { locale: 'en' },
+        version: bot.version,
         visitorId: `v_${'0f'.repeat(16)}`,
         conversationId,
         signal: new AbortController().signal,
@@ -612,7 +637,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
       const bot = createBot({
         id: 'smoke',
-        model: model ?? '',
+        model: botModel,
         instructions: 'Answer from the documents you can search and cite them.',
         // One step: functions are off, file search must stay available (allowed_tools).
         limits: { maxOutputTokens: 512, maxSteps: 1 },
@@ -665,7 +690,7 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
     const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
     const bot = createBot({
       id: 'smoke',
-      model: model ?? '',
+      model: botModel,
       instructions: 'Answer in one short sentence.',
       limits: { maxOutputTokens: 512 },
       attachments: {},
@@ -715,6 +740,179 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       await expect(client.files.retrieve(id)).rejects.toBeInstanceOf(NotFoundError);
     }
   }, 120_000);
+
+  it.each([
+    ['the memory store keeps answering', 'items'],
+    ['an OpenAI conversation answers as a gone one', 'openai'],
+  ] as const)(
+    'after its attachments were deleted at OpenAI, %s (0.8-h1)',
+    async (_, kind) => {
+      // A deleted file stands in for one that expired after 30 days: OpenAI answers both with
+      // 404 "Files [...] were not found" (recorded in testing/fixtures/missing-files.json).
+      const store = kind === 'items' ? memoryConversations() : conversations;
+      const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
+      const bot = createBot({
+        id: 'smoke',
+        model: botModel,
+        instructions: 'Answer in one short sentence.',
+        limits: { maxOutputTokens: 512 },
+        attachments: {},
+      });
+      const fileIds = [
+        await gateway.uploadFile({
+          bytes: solidPng(64, [20, 20, 220]),
+          filename: 'square.png',
+          mime: 'image/png',
+        }),
+        await gateway.uploadFile({
+          bytes: textPdf('The secret word is HERON.'),
+          filename: 'note.pdf',
+          mime: 'application/pdf',
+        }),
+      ];
+      const conversationId = await store.create({ botId: bot.id, owner: 'visitor:smoke' });
+      const ask = async (text: string, attachments: TurnRequest['attachments'] = []) => {
+        const events: ProtocolEvent[] = [];
+        const result = await gateway.runTurn({
+          bot,
+          conversationId,
+          conversations: store,
+          text,
+          attachments,
+          context: { locale: 'en' },
+          safetyIdentifier: 'askdare-smoke',
+          visitorId: `v_${'0f'.repeat(16)}`,
+          messageId: 'msg_smoke',
+          signal: AbortSignal.timeout(60_000),
+          emit: (event) => events.push(event),
+        });
+        const answer = events
+          .flatMap((event) => (event.type === 'text.delta' ? [event.delta] : []))
+          .join('');
+        return { result, answer };
+      };
+      try {
+        await ask('What color is the image, and what is the secret word in the PDF?', [
+          { fileId: fileIds[0] ?? '', kind: 'image' },
+          { fileId: fileIds[1] ?? '', kind: 'pdf' },
+        ]);
+        await gateway.deleteFiles(fileIds);
+        const later = ask('Thanks. Reply with exactly one word: done.');
+        if (kind === 'openai') {
+          // OpenAI keeps the conversation's items and answers 404 for the missing files on every
+          // later turn (verified on 2026-12-01), so the chat starts a new conversation.
+          await expect(later).rejects.toMatchObject({ code: 'not_found' });
+          return;
+        }
+        const { result, answer } = await later;
+        expect(result.reason).toBe('completed');
+        expect(answer.toLowerCase()).toContain('done');
+      } finally {
+        await store.delete(conversationId);
+        await gateway.deleteFiles(fileIds);
+      }
+    },
+    120_000,
+  );
+
+  it('sends a 4 MB PDF from a file store inline over 10 turns, and reports time and cache (0.8-f3)', async () => {
+    // ADR-0037, settled question 9: the numbers go into the ADR's "As built in 0.8-f3".
+    const store = memoryConversations();
+    const files = memoryFiles();
+    const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
+    const bot = createBot({
+      id: 'smoke',
+      model: botModel,
+      instructions: 'Answer in one short sentence.',
+      limits: { maxOutputTokens: 512 },
+      attachments: {},
+    });
+    const pdf = textPdf('The secret word is HERON.', 3_990_000);
+    const fileId = await putAttachment(
+      files,
+      { bytes: pdf, mime: 'application/pdf', name: 'note.pdf' },
+      AbortSignal.timeout(10_000),
+    );
+    const conversationId = await store.create({ botId: bot.id, owner: 'visitor:smoke' });
+    const rows: string[] = [];
+    try {
+      for (let turn = 1; turn <= 10; turn += 1) {
+        const started = performance.now();
+        let first: number | undefined;
+        const result = await gateway.runTurn({
+          bot,
+          conversationId,
+          conversations: store,
+          files: turnFiles(files, bot),
+          text: turn === 1 ? 'What is the secret word in the PDF?' : `Turn ${turn}: say ok.`,
+          attachments: turn === 1 ? [{ fileId, kind: 'pdf', location: 'file-store' }] : [],
+          context: { locale: 'en' },
+          safetyIdentifier: 'askdare-smoke',
+          visitorId: `v_${'0f'.repeat(16)}`,
+          messageId: 'msg_smoke',
+          signal: AbortSignal.timeout(120_000),
+          emit: (event) => {
+            if (event.type === 'text.delta') first ??= performance.now();
+          },
+        });
+        expect(result.reason).toBe('completed');
+        const { inputTokens, cachedInputTokens } = result.usage;
+        rows.push(
+          `turn ${turn}: first text after ${Math.round((first ?? performance.now()) - started)} ms, input ${inputTokens} tokens, cached ${cachedInputTokens} (${Math.round((cachedInputTokens / Math.max(1, inputTokens)) * 100)}%)`,
+        );
+      }
+    } finally {
+      await store.delete(conversationId);
+      await files.delete([fileId]);
+    }
+    console.log(`[smoke] inline 4 MB PDF (${pdf.byteLength} bytes):\n${rows.join('\n')}`);
+  }, 600_000);
+
+  it.runIf(process.env['SMOKE_PROBE_50MB'] === '1')(
+    'probes whether the 50 MB of files per request counts Base64 or decoded bytes (0.8-f3)',
+    async () => {
+      // ADR-0037, settled question 9. Ten 4 MB PDFs: 40 MB decoded, 53.3 MB as Base64. Accepted
+      // means OpenAI counts decoded bytes (or allows more); refused, read its message. Logs only:
+      // `attachments.maxPerConversation` (8) fits either way.
+      const client = new OpenAI({ apiKey: apiKey ?? '', maxRetries: 0 });
+      const pdfs = Array.from({ length: 10 }, (_, index) =>
+        textPdf(`This is file ${index + 1}.`, 3_990_000),
+      );
+      const files = pdfs.map((pdf, index) => ({
+        type: 'input_file' as const,
+        filename: `file-${index + 1}.pdf`,
+        file_data: `data:application/pdf;base64,${Buffer.from(pdf).toString('base64')}`,
+      }));
+      const decoded = pdfs.reduce((total, pdf) => total + pdf.byteLength, 0);
+      const encoded = files.reduce((total, file) => total + file.file_data.length, 0);
+      const sizes = `${(decoded / 1e6).toFixed(1)} MB decoded, ${(encoded / 1e6).toFixed(1)} MB encoded`;
+      try {
+        const response = await client.responses.create({
+          model: model ?? '',
+          store: false,
+          max_output_tokens: 256,
+          input: [
+            {
+              role: 'user',
+              content: [
+                ...files,
+                { type: 'input_text', text: 'How many files did you get? Reply with a number.' },
+              ],
+            },
+          ],
+        });
+        console.log(
+          `[smoke] 50 MB probe: accepted (${sizes}), so the limit counts decoded bytes or is higher; input ${response.usage?.input_tokens} tokens, answer ${JSON.stringify(response.output_text)}`,
+        );
+      } catch (error) {
+        const status = error instanceof OpenAI.APIError ? error.status : undefined;
+        console.log(
+          `[smoke] 50 MB probe: refused (${sizes}): ${status} ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    },
+    300_000,
+  );
 
   it.skipIf(!audioFile || !transcribeModel)(
     'transcribes recorded speech and reports the billed seconds',

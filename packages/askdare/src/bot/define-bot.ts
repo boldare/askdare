@@ -25,6 +25,22 @@ import {
   guardrailShape,
   resolveGuardrails,
 } from './guardrails';
+import {
+  type BotModel,
+  botModelSchema,
+  type ModelSettings,
+  modelId,
+  modelSettings,
+} from './model-settings';
+import { DEFAULT_VERSION, MAX_VERSIONS, VERSION_NAME } from './versions';
+import {
+  FALLBACK_WITHOUT_KNOWLEDGE,
+  type ResolvedWebSearch,
+  resolveWebSearch,
+  WEB_SEARCH,
+  type WebSearchConfig,
+  webSearchSchema,
+} from './web-search';
 
 /** Per-request context available when building instructions. */
 export interface BotContext {
@@ -84,11 +100,27 @@ export interface BotLimits {
    * `openaiConversations()` never compacts.
    */
   readonly compactAt?: number;
+  /**
+   * Remote calls (`httpTool`, MCP) per turn and per UTC day. A call counts as it starts, failed
+   * or not; past a limit, it fails and the model is told to answer without it.
+   */
+  readonly remoteCalls?: RemoteCallLimits;
+}
+
+/** Limits on a bot's remote calls (ADR-0038, decision 5), named as `webSearch.limits` are. */
+export interface RemoteCallLimits {
+  /** In one turn. Default 5. */
+  readonly perTurn?: number;
+  /** Across all visitors; then `onError` hears it once a day. Default 1 000. */
+  readonly perBotPerDay?: number;
+  /** Per visitor or signed-in user, and per client IP. Default 100. */
+  readonly perVisitorPerDay?: number;
 }
 
 /** The bot's limits with their defaults; `compactAt` stays unset unless the bot sets it. */
-export type ResolvedLimits = Required<Omit<BotLimits, 'compactAt'>> & {
+export type ResolvedLimits = Required<Omit<BotLimits, 'compactAt' | 'remoteCalls'>> & {
   readonly compactAt: number | undefined;
+  readonly remoteCalls: Required<RemoteCallLimits>;
 };
 
 export interface BotSecurity {
@@ -152,10 +184,16 @@ export interface AttachmentConfig {
   /** Files per message. Default 3. */
   readonly maxPerMessage?: number;
   /**
-   * Longest PDF accepted. Each page costs about 2,000 input tokens, reserved before the turn; a
-   * PDF whose pages can't be counted is charged as if it had this many. Default 50.
+   * Longest PDF accepted. Each page costs up to about 4,000 input tokens, reserved before the turn;
+   * a PDF whose pages can't be counted is charged as if it had this many. Default 40.
    */
   readonly maxPdfPages?: number;
+  /**
+   * Files per conversation, with a file store (`createChatHandler({ files })`): every turn sends
+   * each file again, and OpenAI takes at most 50 MB of files per request. Files before a compaction
+   * aren't sent and don't count. Without a file store, it doesn't apply. Default 8 (ADR-0037).
+   */
+  readonly maxPerConversation?: number;
 }
 
 /** What `handoff.available` gets: the bot and the visitor it is asked for. */
@@ -318,13 +356,51 @@ export interface BotWidget {
   readonly theme: ResolvedTheme;
 }
 
+/** Another version of a bot's instructions (ADR-0039). Everything else is the bot's. */
+export interface BotVersion {
+  /** As the bot's `instructions`: a string, or a function of the request's context. */
+  readonly instructions: string | ((context: BotContext) => string);
+}
+
+/**
+ * Splits new conversations between a bot's versions by visitor (ADR-0039). A conversation keeps the
+ * version it got; changing the split or the name affects new conversations only.
+ */
+export interface BotExperiment {
+  /**
+   * Names the experiment, as a version is named: 1-32 lowercase letters, digits or dashes,
+   * starting with a letter. Another name re-buckets every visitor.
+   */
+  readonly name: string;
+  /**
+   * Each version's share of new conversations: integers from 0 to 100 that add up to 100, keyed by
+   * the bot's `version` and the names in `versions`. The shares become ranges in this order.
+   */
+  readonly split: Readonly<Record<string, number>>;
+}
+
 /** A bot's settings; the guardrail options (`moderation`, `onInput`, …) are in `GuardrailOptions`. */
 export interface BotDefinition extends GuardrailOptions {
   /** URL-safe identifier used in the script tag (`widget.js?bot=<id>`) and routes. */
   readonly id: string;
-  /** OpenAI model ID. Required on purpose: the library never assumes a model (ADR-0002). */
-  readonly model: string;
+  /**
+   * OpenAI model ID, or the ID with its reasoning effort and verbosity (ADR-0036). Required on
+   * purpose: the library never assumes a model (ADR-0002).
+   */
+  readonly model: string | BotModel;
   readonly instructions: string | ((context: BotContext) => string);
+  /**
+   * Names `instructions`, for the reports and the admin store (ADR-0039): 1-32 lowercase letters,
+   * digits or dashes, starting with a letter. Default `default`. Change the text, change the name.
+   */
+  readonly version?: string | undefined;
+  /**
+   * Other versions of the instructions by name, at most 9. A version answers new conversations
+   * only through `experiment`; without a share it is still there for the console's playground.
+   */
+  readonly versions?: Readonly<Record<string, BotVersion>> | undefined;
+  /** Splits new conversations between the versions. Off when absent: the bot's own answers. */
+  readonly experiment?: BotExperiment | undefined;
   readonly limits?: BotLimits;
   /** Server-side functions the model may call; see `defineTool`. Keep it under about 20. */
   readonly tools?: readonly Tool[];
@@ -339,6 +415,11 @@ export interface BotDefinition extends GuardrailOptions {
    * the bot's own index (the `search_knowledge` tool).
    */
   readonly knowledge?: KnowledgeConfig | undefined;
+  /**
+   * Web search with OpenAI's hosted tool (ADR-0038): by default only after `knowledge` found
+   * nothing. Off when absent, so the bot never searches the web.
+   */
+  readonly webSearch?: WebSearchConfig | undefined;
   /**
    * Lets visitors attach images and PDFs. Off when absent. Files go to OpenAI (purpose
    * `user_data`) and expire after 30 days, or when the visitor deletes the conversation.
@@ -389,11 +470,27 @@ export interface BotHandle {
 export interface Bot extends BotHandle {
   readonly [BOT]: true;
   readonly model: string;
+  /** Sent with every model call of the bot; unset ones are not sent (ADR-0036). */
+  readonly modelSettings: ModelSettings;
+  /** The bot's own version's instructions. A conversation's are `instructionsFor(bot, version)`. */
   readonly instructions: (context: BotContext) => string;
+  /** The name of the bot's own instructions (ADR-0039). */
+  readonly version: string;
+  /** The other versions' instructions, in their definition's order. */
+  readonly versions: ReadonlyMap<string, (context: BotContext) => string>;
+  /** Off when undefined. The split's entries keep its order; every share is above 0. */
+  readonly experiment:
+    | {
+        readonly name: string;
+        readonly split: readonly (readonly [version: string, share: number])[];
+      }
+    | undefined;
   readonly limits: ResolvedLimits;
   readonly tools: readonly Tool[];
   readonly pageContext: boolean;
   readonly knowledge: ResolvedKnowledge | undefined;
+  /** Off when undefined. */
+  readonly webSearch: ResolvedWebSearch | undefined;
   readonly attachments: Required<AttachmentConfig> | undefined;
   readonly voice: Required<VoiceConfig> | undefined;
   readonly security: {
@@ -432,6 +529,7 @@ const DEFAULT_LIMITS: ResolvedLimits = {
   voiceSecondsPerDay: 3_600,
   voiceSecondsPerIpPerDay: 600,
   compactAt: undefined,
+  remoteCalls: { perTurn: 5, perBotPerDay: 1_000, perVisitorPerDay: 100 },
 };
 
 /**
@@ -525,10 +623,26 @@ export function languageTexts(
 /** The language part of a BCP 47 tag, lowercase: `pl` for `pl-PL`. */
 export const primarySubtag = (tag: string): string => (tag.split('-')[0] ?? tag).toLowerCase();
 
+const instructionsSchema = z.union([z.string().trim().min(1, 'must not be empty'), z.function()]);
+const versionName = z
+  .string()
+  .regex(VERSION_NAME, 'use 1-32 lowercase letters, digits or dashes, starting with a letter');
+
 const definitionShape = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, 'use 1-48 lowercase letters, digits or dashes'),
-  model: z.string().trim().min(1, 'is required'),
-  instructions: z.union([z.string().trim().min(1, 'must not be empty'), z.function()]),
+  model: botModelSchema,
+  instructions: instructionsSchema,
+  version: versionName.optional(),
+  versions: z
+    .record(versionName, z.object({ instructions: instructionsSchema }).strict())
+    .optional(),
+  experiment: z
+    .object({
+      name: versionName,
+      split: z.record(versionName, z.number().int('must be a whole number').min(0).max(100)),
+    })
+    .strict()
+    .optional(),
   limits: z
     .object({
       maxOutputTokens: z.number().int().min(16).max(128_000).optional(),
@@ -549,6 +663,14 @@ const definitionShape = z.object({
       voiceSecondsPerDay: z.number().int().min(60).optional(),
       voiceSecondsPerIpPerDay: z.number().int().min(60).optional(),
       compactAt: z.number().int().min(COMPACT_AT.min).max(COMPACT_AT.max).optional(),
+      remoteCalls: z
+        .object({
+          perTurn: z.number().int().min(0).max(50).optional(),
+          perBotPerDay: z.number().int().min(0).max(1_000_000).optional(),
+          perVisitorPerDay: z.number().int().min(0).max(100_000).optional(),
+        })
+        .strict()
+        .optional(),
     })
     .optional(),
   tools: z
@@ -578,6 +700,10 @@ const definitionShape = z.object({
     .refine(
       (tools) => tools.every((tool) => tool.name !== HANDOFF && tool.name !== SHOW_FORM),
       `must not use the reserved names ${HANDOFF} and ${SHOW_FORM}`,
+    )
+    .refine(
+      (tools) => tools.every((tool) => tool.name !== WEB_SEARCH),
+      `must not use the reserved name ${WEB_SEARCH}`,
     )
     .optional(),
   handoff: z
@@ -644,6 +770,7 @@ const definitionShape = z.object({
       'must have either vectorStoreId or index, not both',
     )
     .optional(),
+  webSearch: webSearchSchema.optional(),
   attachments: z
     .object({
       images: z.boolean().optional(),
@@ -651,6 +778,7 @@ const definitionShape = z.object({
       maxBytes: z.number().int().min(1_000).max(20_000_000).optional(),
       maxPerMessage: z.number().int().min(1).max(10).optional(),
       maxPdfPages: z.number().int().min(1).max(500).optional(),
+      maxPerConversation: z.number().int().min(1).max(50).optional(),
     })
     .refine((value) => value.images !== false || value.pdf !== false, 'must allow images or pdf')
     .optional(),
@@ -729,7 +857,50 @@ const definitionShape = z.object({
   ...guardrailShape,
 });
 
+/** ADR-0039, decision 1: unique names, at most 10 versions, a split of them that adds up to 100. */
+function checkVersions(
+  definition: Pick<z.infer<typeof definitionShape>, 'version' | 'versions' | 'experiment'>,
+  context: z.RefinementCtx,
+): void {
+  const own = definition.version ?? DEFAULT_VERSION;
+  const others = Object.keys(definition.versions ?? {});
+  if (others.includes(own)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['versions', own],
+      message: `must not repeat the bot's own version "${own}"`,
+    });
+  }
+  if (others.length + 1 > MAX_VERSIONS) {
+    context.addIssue({
+      code: 'custom',
+      path: ['versions'],
+      message: `has more than ${MAX_VERSIONS - 1}: a bot has at most ${MAX_VERSIONS} versions, its own included`,
+    });
+  }
+  const split = definition.experiment?.split;
+  if (!split) return;
+  for (const name of Object.keys(split)) {
+    if (name !== own && !others.includes(name)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['experiment', 'split', name],
+        message: `must name the bot's version or one in versions, got "${name}"`,
+      });
+    }
+  }
+  const total = Object.values(split).reduce((sum, share) => sum + share, 0);
+  if (total !== 100) {
+    context.addIssue({
+      code: 'custom',
+      path: ['experiment', 'split'],
+      message: `must add up to 100, got ${total}`,
+    });
+  }
+}
+
 const definitionSchema = definitionShape.superRefine((definition, context) => {
+  checkVersions(definition, context);
   const { handoff } = definition;
   const name = typeof handoff === 'object' ? handoff.form : undefined;
   if (name !== undefined && !(definition.forms ?? []).some((form) => form.name === name)) {
@@ -737,6 +908,13 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
       code: 'custom',
       path: ['handoff', 'form'],
       message: `must name a form in forms, got "${name}"`,
+    });
+  }
+  if (definition.webSearch && definition.webSearch.when !== 'always' && !definition.knowledge) {
+    context.addIssue({
+      code: 'custom',
+      path: ['webSearch', 'when'],
+      message: FALLBACK_WITHOUT_KNOWLEDGE,
     });
   }
 });
@@ -787,6 +965,12 @@ export function compactionWarnings(bots: readonly Bot[], providerStore: boolean)
     );
 }
 
+/** Whether `model` names a model, as a string or as `id`; without one, the hint names ASKDARE_MODEL. */
+function hasModelId(model: unknown): boolean {
+  const id = typeof model === 'object' && model !== null ? (model as { id?: unknown }).id : model;
+  return typeof id === 'string' && id.trim() !== '';
+}
+
 /**
  * Declares a chatbot. Validates eagerly so misconfiguration fails at startup, not on the first
  * visitor's message.
@@ -815,12 +999,14 @@ export function createBot(definition: BotDefinition): Bot {
       .map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`)
       .join('; ');
     // The most common first-run failure: the model comes from an environment variable that isn't set.
-    const hint = parsed.error.issues.some((issue) => issue.path.join('.') === 'model')
+    const hint = !hasModelId(definition.model)
       ? ' Set the model in the bot definition, usually as model: process.env.ASKDARE_MODEL with ASKDARE_MODEL in .env.local and in every environment that builds or runs the app (on Vercel: Production and Preview).'
       : '';
     throw new TypeError(`[askdare] Invalid bot "${String(definition.id)}": ${issues}.${hint}`);
   }
   const { instructions } = definition;
+  const asFunction = (value: string | ((context: BotContext) => string)) =>
+    typeof value === 'string' ? () => value : value;
   const widget = definition.widget ?? {};
   const locale = widget.locale ?? 'en';
   const perLanguage = isPerLanguage(widget.texts);
@@ -859,19 +1045,46 @@ export function createBot(definition: BotDefinition): Bot {
   return Object.freeze({
     [BOT]: true as const,
     id: definition.id,
-    model: definition.model.trim(),
-    instructions: typeof instructions === 'string' ? () => instructions : instructions,
-    limits: Object.freeze({ ...DEFAULT_LIMITS, ...definition.limits }),
+    model: modelId(definition.model),
+    modelSettings: modelSettings(definition.model),
+    instructions: asFunction(instructions),
+    version: definition.version ?? DEFAULT_VERSION,
+    versions: new Map(
+      Object.entries(definition.versions ?? {}).map(([name, version]) => [
+        name,
+        asFunction(version.instructions),
+      ]),
+    ),
+    experiment: definition.experiment
+      ? Object.freeze({
+          name: definition.experiment.name,
+          split: Object.freeze(
+            Object.entries(definition.experiment.split)
+              .filter(([, share]) => share > 0)
+              .map(([name, share]) => Object.freeze([name, share] as const)),
+          ),
+        })
+      : undefined,
+    limits: Object.freeze({
+      ...DEFAULT_LIMITS,
+      ...definition.limits,
+      remoteCalls: Object.freeze({
+        ...DEFAULT_LIMITS.remoteCalls,
+        ...definition.limits?.remoteCalls,
+      }),
+    }),
     tools: Object.freeze([...(definition.tools ?? [])]),
     pageContext: definition.pageContext ?? false,
     knowledge: resolveKnowledge(definition.knowledge),
+    webSearch: resolveWebSearch(definition.webSearch),
     attachments: definition.attachments
       ? Object.freeze({
           images: definition.attachments.images ?? true,
           pdf: definition.attachments.pdf ?? true,
           maxBytes: definition.attachments.maxBytes ?? 4_000_000,
           maxPerMessage: definition.attachments.maxPerMessage ?? 3,
-          maxPdfPages: definition.attachments.maxPdfPages ?? 50,
+          maxPdfPages: definition.attachments.maxPdfPages ?? 40,
+          maxPerConversation: definition.attachments.maxPerConversation ?? 8,
         })
       : undefined,
     voice: definition.voice

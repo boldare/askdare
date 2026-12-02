@@ -6,23 +6,41 @@
 import { z } from 'zod';
 import { dayOf } from '../admin/bounds';
 import type { AdminDashboard } from '../admin/dashboard';
-import type { AdminConversationSummary } from '../admin/port';
+import type { AdminConversationSummary, AdminStore } from '../admin/port';
 import { type Bot, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
+import { hasVersion, instructionsFor, versionNames } from '../bot/versions';
 import { itemHistory } from '../conversations/history';
-import type { ConversationStoreCheck } from '../conversations/port';
+import type { ConversationInfo, ConversationStoreCheck } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
 import { AskdareError, toAskdareError } from '../errors';
+import type { EvalCase } from '../eval/format';
 import type { ChatHandoffReport } from '../handoff/report';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
+import { EVAL_PROTOCOL } from '../protocol/eval';
 import type { HistoryMessage } from '../protocol/history';
 import type { AdminGrant } from '../security/tokens';
 import type { AdminWriter } from './admin-records';
+import {
+  ACTION_ROLES,
+  type AdminAccess,
+  type AdminAllow,
+  type AdminRole,
+  hasRole,
+  inScope,
+  readAllow,
+  SECRET_ACCESS,
+  scopedReads,
+} from './admin-roles';
+import { createEvalRoute, type EvalRoute, resolveEvalOptions } from './eval';
 import { explain } from './explain';
 import type { HandlerConfig } from './handler';
 import type { Handoffs, HandoffVisitor } from './handoff';
 import { assertSameOrigin, bearerToken, errorResponse, jsonResponse, readJson } from './http';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
+
+/** The handle of a playground's approval card, which only the chat can answer (ADR-0038). */
+const PLAYGROUND_APPROVAL_HANDLE = 'console';
 
 const DAY_MS = 86_400_000;
 /** An identity token for the console lives at most 10 minutes (ADR-0032, decision 8). */
@@ -37,15 +55,21 @@ export interface ConsoleAssets {
   readonly ADMIN_CSS: string;
   readonly ADMIN_JS_FILE: string;
   readonly ADMIN_CSS_FILE: string;
-  /** The script's chunks by published name: Preact, shared, and the Markdown renderer. */
+  /**
+   * The script's chunks by published name: Preact and the console's common parts, which it
+   * imports at once, and the Markdown renderer, the Tests view and the draft, loaded on use.
+   */
   readonly ADMIN_CHUNKS: Readonly<Record<string, string>>;
-  /** The chunk the script imports at once, preloaded beside it. */
-  readonly ADMIN_PRELOAD_FILE: string;
+  /** The chunks the script imports at once, preloaded beside it. */
+  readonly ADMIN_PRELOAD_FILES: readonly string[];
 }
 
 export interface AdminConsoleConfig {
-  /** `sub` values of identity tokens allowed in (ADR-0009, audience `askdare:admin`). */
-  readonly allow: readonly string[];
+  /**
+   * Who may sign in with an identity token (ADR-0009, audience `askdare:admin`), by `sub`, and
+   * with which role and bots (ADR-0034). Read on the console's first request.
+   */
+  readonly allow?: AdminAllow | undefined;
   readonly dashboard?: AdminDashboard | undefined;
   /** `ADMIN_SECRET`, checked; undefined when the secret sign-in is off. Throws for a weak one. */
   readonly secret: () => string | undefined;
@@ -89,15 +113,29 @@ const messageBody = z.object({
   text: z.string(),
   conversation: z.string().min(1).max(4096).optional(),
   locale: z.string().max(35).optional(),
+  /** The prompt version to run (ADR-0039, decision 5): the owner picks it, the server checks it. */
+  version: z.string().max(32).optional(),
 });
 const referenceBody = z.object({ conversation: z.string().min(1).max(4096) });
 const conversationsBody = z.object({
+  bot: z.string().min(1).max(64).optional(),
   order: z.enum(['latest', 'tokens']).default('latest'),
   rated: z.literal('down').optional(),
   source: z.enum(['chat', 'console', 'all']).optional(),
   cursor: z.string().min(1).max(1024).optional(),
 });
+const casesBody = z.object({ bot: z.string().min(1).max(64) });
+const runCaseBody = z.object({
+  bot: z.string().min(1).max(64),
+  /** The case's place in the bot's list, with its ID: a list from before a deploy runs nothing. */
+  index: z.number().int().min(0).max(100_000),
+  id: z.string().min(1).max(128),
+  /** The prompt version to run (ADR-0039, "How this fits askdare eval"); the eval path checks it. */
+  version: z.string().max(32).optional(),
+});
 const anyBody = z.unknown();
+/** Pages of 👎 ratings a review reads to find its conversation's (ADR-0035, decision 2). */
+const RATING_PAGES = 5;
 const doctorBody = z.object({ stream: z.boolean().optional() });
 
 /** What the console's doctor streams while it runs: the shared store checks, then each bot's own. */
@@ -142,6 +180,52 @@ function reviewMarkers(message: HistoryMessage): Record<string, unknown> {
   };
 }
 
+/**
+ * The 👎 ratings of one conversation, by the rated answer's item ID, with the visitor's comment.
+ * The admin store lists ratings by day and bot, not by conversation, so this reads the days the
+ * conversation was active and the day after, newest first, a few pages at most: a rating given
+ * later, or past those pages on a very busy bot, isn't found, and the review shows no draft for it.
+ */
+export async function conversationRatings(
+  store: AdminStore,
+  conversation: {
+    readonly id: string;
+    readonly bot: string;
+    readonly firstAt: number;
+    readonly lastAt: number;
+  },
+  signal: AbortSignal,
+  now: number = Date.now(),
+): Promise<ReadonlyMap<string, { readonly comment?: string | undefined }>> {
+  const found = new Map<string, { readonly comment?: string | undefined }>();
+  // Within the 400 days a store answers, and never past today.
+  const to = Math.min(now, conversation.lastAt + DAY_MS);
+  const from = Math.max(conversation.firstAt, to - 399 * DAY_MS);
+  let cursor: string | undefined;
+  for (let page = 0; page < RATING_PAGES; page += 1) {
+    const result = await store.ratings(
+      {
+        from: dayOf(from),
+        to: dayOf(to),
+        bot: conversation.bot,
+        source: 'all',
+        rating: 'down',
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      },
+      signal,
+    );
+    for (const rating of result.items) {
+      if (rating.conversationId === conversation.id && !found.has(rating.itemId)) {
+        found.set(rating.itemId, rating.comment ? { comment: rating.comment } : {});
+      }
+    }
+    cursor = result.cursor;
+    if (!cursor) break;
+  }
+  return found;
+}
+
 /** Compares two strings in constant time for their length, through their SHA-256 digests. */
 async function sameSecret(given: string, expected: string): Promise<boolean> {
   const encoder = new TextEncoder();
@@ -165,19 +249,37 @@ async function sameSecret(given: string, expected: string): Promise<boolean> {
  */
 export function consoleBotView(bot: Bot): Record<string, unknown> {
   const locale = bot.widget.locale === 'auto' ? 'en' : bot.widget.locale;
-  let instructions: string;
-  try {
-    instructions = bot.instructions({ locale });
-  } catch {
-    instructions = '(the instructions function threw for an anonymous visitor)';
-  }
+  const resolve = (version: string): string => {
+    try {
+      return instructionsFor(bot, version)({ locale });
+    } catch {
+      return '(the instructions function threw for an anonymous visitor)';
+    }
+  };
+  const instructions = resolve(bot.version);
+  const shares = new Map(bot.experiment?.split);
   const tools = bot.tools.map((tool) => tool.name);
   const { widget, limits, knowledge, attachments, voice, guardrails } = bot;
   return {
     id: bot.id,
     model: bot.model,
+    // ADR-0036: what every model call of the bot sends. Unset is not `null`, which the console
+    // shows as "None" and would read like the effort `none`.
+    modelSettings: {
+      reasoningEffort: bot.modelSettings.reasoningEffort ?? 'model default',
+      verbosity: bot.modelSettings.verbosity ?? 'model default',
+    },
     instructions,
     instructionsLocale: locale,
+    // ADR-0039: every version's instructions, the bot's own first, and its share of new
+    // conversations; `null` shares without an experiment.
+    version: bot.version,
+    versions: versionNames(bot).map((name) => ({
+      name,
+      share: bot.experiment ? (shares.get(name) ?? 0) : null,
+      instructions: name === bot.version ? instructions : resolve(name),
+    })),
+    experiment: bot.experiment?.name ?? null,
     tools,
     replies: widget.replies,
     pageContext: bot.pageContext,
@@ -308,7 +410,11 @@ export interface AdminConsoleDependencies {
   readonly console: AdminConsoleConfig;
   readonly findBot: (botId: string) => Bot;
   readonly report: (error: AskdareError) => void;
-  readonly doctor: (onProgress?: (event: DoctorProgress) => void) => Promise<DoctorReport>;
+  /** The shared store checks, then each bot's own, of the bots `only` keeps (every bot without). */
+  readonly doctor: (
+    onProgress?: (event: DoctorProgress) => void,
+    only?: (botId: string) => boolean,
+  ) => Promise<DoctorReport>;
   /** Deletes a conversation the caller checked: admin records, the conversation, then its files. */
   readonly deleteConversation: (conversationId: string, signal: AbortSignal) => Promise<void>;
   /**
@@ -342,7 +448,8 @@ export function createAdminConsole(
   const consoleConfig = dependencies.console;
   const writer = admin.writer;
   const dashboard = consoleConfig.dashboard;
-  const allow = new Set(consoleConfig.allow);
+  /** `allow` read once, on the console's first request (ADR-0034, decision 4). */
+  let users: ReadonlyMap<string, AdminAccess> | undefined;
   let assets: Promise<ConsoleAssets> | undefined;
   const loadAssets = (): Promise<ConsoleAssets> => {
     assets ??= consoleConfig.assets().catch((error: unknown) => {
@@ -373,7 +480,26 @@ export function createAdminConsole(
    * error; `allow` without IDENTITY_SECRET is said once, since no identity sign-in can work.
    */
   let warnedIdentity = false;
-  const checkSetup = (): void => {
+  const checkSetup = (): ReadonlyMap<string, AdminAccess> => {
+    if (users === undefined) {
+      let read: ReturnType<typeof readAllow>;
+      try {
+        read = readAllow(
+          consoleConfig.allow,
+          config.bots.map((bot) => bot.id),
+        );
+      } catch (error) {
+        // An unknown role or `bots: []` is a mistake: nobody signs in until it is fixed.
+        throw new AskdareError('bot_unavailable', { cause: error });
+      }
+      users = read.users;
+      if (read.unknownBots.length > 0) {
+        console.warn(
+          `[askdare] admin.console.allow names bots no bot has: ${read.unknownBots.join(', ')}. Their users see only the records stored under those IDs.`,
+        );
+      }
+    }
+    const allow = users;
     const secret = consoleConfig.secret();
     if (secret === undefined && allow.size === 0) {
       throw new AskdareError('bot_unavailable', {
@@ -397,63 +523,119 @@ export function createAdminConsole(
         );
       }
     }
+    return allow;
   };
 
-  const fingerprint = async (subject: string, secret?: string): Promise<string> => {
+  /**
+   * A pseudonym of `ADMIN_SECRET`, or of a user with their role and bots (ADR-0034, decision 5):
+   * rotating the secret, or changing a user's role or bots, changes it.
+   */
+  const fingerprint = async (
+    who: { readonly secret: string } | { readonly user: string; readonly access: AdminAccess },
+  ): Promise<string> => {
     const tokens = await config.tokens();
     return tokens.pseudonym(
-      secret === undefined ? `askdare-admin-user:${subject}` : `askdare-admin-secret:${secret}`,
+      'secret' in who
+        ? `askdare-admin-secret:${who.secret}`
+        : `askdare-admin-user:${JSON.stringify([who.user, who.access.role, who.access.bots ?? null])}`,
     );
   };
 
-  /** The session behind the request's Bearer token, still valid for the current configuration. */
-  const authorize = async (request: Request): Promise<Session> => {
+  /** The access a subject has under the current configuration; undefined once it has none. */
+  const currentAccess = async (
+    allow: ReadonlyMap<string, AdminAccess>,
+    subject: string,
+  ): Promise<{ readonly access: AdminAccess; readonly fingerprint: string } | undefined> => {
+    if (subject === 'secret') {
+      const secret = consoleConfig.secret();
+      return secret === undefined
+        ? undefined
+        : { access: SECRET_ACCESS, fingerprint: await fingerprint({ secret }) };
+    }
+    if (!subject.startsWith('user:') || !config.identity?.()) return undefined;
+    const user = subject.slice('user:'.length);
+    const access = allow.get(user);
+    return access && { access, fingerprint: await fingerprint({ user, access }) };
+  };
+
+  const sameScope = (a: AdminAccess, b: AdminAccess): boolean =>
+    a.role === b.role && JSON.stringify(a.bots ?? null) === JSON.stringify(b.bots ?? null);
+
+  /**
+   * The session behind the request's Bearer token, still valid for the current configuration: a
+   * rotated secret, or a user removed from `allow` or given another role or bots, ends it here.
+   */
+  const authorize = async (
+    request: Request,
+    allow: ReadonlyMap<string, AdminAccess>,
+  ): Promise<Session> => {
     config.limits.checkAdmin();
     assertSameOrigin(request);
     const tokens = await config.tokens();
     const session = await tokens.verifyAdmin(bearerToken(request));
-    let current: string | undefined;
-    if (session.subject === 'secret') {
-      const secret = consoleConfig.secret();
-      current = secret === undefined ? undefined : await fingerprint('secret', secret);
-    } else if (session.subject.startsWith('user:')) {
-      const id = session.subject.slice('user:'.length);
-      current = allow.has(id) && config.identity?.() ? await fingerprint(id) : undefined;
-    }
-    // A rotated secret, or a user removed from `allow`, ends the session here.
-    if (current === undefined || current !== session.fingerprint) {
+    const current = await currentAccess(allow, session.subject);
+    if (
+      current === undefined ||
+      current.fingerprint !== session.fingerprint ||
+      !sameScope(current.access, session)
+    ) {
       throw new AskdareError('unauthorized');
     }
     return session;
   };
 
-  const signIn = async (request: Request): Promise<Response> => {
+  /**
+   * Signs in, and answers with what the page needs to draw itself for the role (ADR-0034,
+   * decision 2): the bots in scope, the admin store and whether there is a dashboard. A `viewer`
+   * then never asks for `config`.
+   */
+  const signIn = async (
+    request: Request,
+    allow: ReadonlyMap<string, AdminAccess>,
+  ): Promise<Response> => {
     assertSameOrigin(request);
     await config.limits.checkAdminSignIn(config.clientIp(request));
     const body = await readJson(request, signInBody);
     const tokens = await config.tokens();
     let subject: string | undefined;
-    let print: string | undefined;
     if ('secret' in body) {
       const secret = consoleConfig.secret();
-      if (secret !== undefined && (await sameSecret(body.secret, secret))) {
-        subject = 'secret';
-        print = await fingerprint('secret', secret);
-      }
+      if (secret !== undefined && (await sameSecret(body.secret, secret))) subject = 'secret';
     } else {
       const verifier = config.identity?.();
       const result = verifier
         ? await verifier.verify(body.identity, ADMIN_IDENTITY_AUDIENCE, ADMIN_IDENTITY_MAX_SECONDS)
         : undefined;
       if (result?.ok && allow.has(result.verified.identity.id)) {
-        const id = result.verified.identity.id;
-        subject = `user:${id}`;
-        print = await fingerprint(id);
+        subject = `user:${result.verified.identity.id}`;
       }
     }
-    if (subject === undefined || print === undefined) throw new AskdareError('unauthorized');
-    const issued = await tokens.issueAdmin({ subject, fingerprint: print });
-    return json({ token: issued.token, expiresAt: issued.expiresAt });
+    const current = subject === undefined ? undefined : await currentAccess(allow, subject);
+    if (subject === undefined || current === undefined) throw new AskdareError('unauthorized');
+    const { access } = current;
+    const issued = await tokens.issueAdmin({
+      subject,
+      fingerprint: current.fingerprint,
+      role: access.role,
+      ...(access.bots === undefined ? {} : { bots: access.bots }),
+    });
+    return json({
+      token: issued.token,
+      expiresAt: issued.expiresAt,
+      role: access.role,
+      // A scope lists its bots, configured or not: records of a removed bot stay reachable. The
+      // configured ones come first, in their order, so the page starts on a bot that exists.
+      bots: access.bots
+        ? [
+            ...config.bots.map((bot) => bot.id).filter((id) => access.bots?.includes(id)),
+            ...access.bots.filter((id) => !config.bots.some((bot) => bot.id === id)),
+          ]
+        : config.bots.map((bot) => bot.id),
+      scoped: access.bots !== undefined,
+      store: writer ? { name: writer.store.name, transcripts: writer.transcripts } : null,
+      retentionDays: admin.retentionDays,
+      dashboard: dashboard !== undefined && writer !== undefined,
+    });
   };
 
   /** The playground's pseudonymous visitor and owner for this admin (ADR-0032, decision 7). */
@@ -465,30 +647,55 @@ export function createAdminConsole(
     return { visitorId: `v_${mac.slice(0, 32)}`, owner: `admin:${mac}` };
   };
 
-  const openReference = async (session: Session, reference: string): Promise<string> => {
+  /** The conversation behind a reference, with the prompt version a playground one runs. */
+  const openSealed = async (
+    session: Session,
+    reference: string,
+  ): Promise<{ readonly conversationId: string; readonly version?: string }> => {
     const tokens = await config.tokens();
-    const id = await tokens.openAdminReference(reference, session.session);
-    if (id === undefined) throw new AskdareError('not_found');
-    return id;
+    const opened = await tokens.openAdminReference(reference, session.session);
+    if (opened === undefined) throw new AskdareError('not_found');
+    return opened;
   };
-  const seal = async (session: Session, conversationId: string): Promise<string> =>
-    (await config.tokens()).sealAdminReference(conversationId, session.session, session.expiresAt);
+  const openReference = async (session: Session, reference: string): Promise<string> =>
+    (await openSealed(session, reference)).conversationId;
+  const seal = async (
+    session: Session,
+    conversationId: string,
+    version?: string,
+  ): Promise<string> =>
+    (await config.tokens()).sealAdminReference(
+      conversationId,
+      session.session,
+      session.expiresAt,
+      version,
+    );
 
-  const configView = (): Response =>
+  /** The configured bots in scope; the page's other needs came with the sign-in answer. */
+  const configView = (session: Session): Response =>
     json({
-      bots: config.bots.map(consoleBotView),
-      store: writer ? { name: writer.store.name, transcripts: writer.transcripts } : null,
-      retentionDays: admin.retentionDays,
+      bots: config.bots.filter((bot) => inScope(session, bot.id)).map(consoleBotView),
     });
 
   /** A playground turn: the normal turn path, with the bot's limits, marked `console`. */
   const sendMessage = async (request: Request, session: Session): Promise<Response> => {
     const body = await readJson(request, messageBody);
     const bot = findBot(body.botId);
+    // A bot outside the scope answers as an unknown one does.
+    if (!inScope(session, bot.id)) throw new AskdareError('not_found');
     const tokens = await config.tokens();
     const { visitorId, owner } = await playgroundOwner(session);
-    const conversationId =
-      body.conversation === undefined ? undefined : await openReference(session, body.conversation);
+    // The owner picks the version (ADR-0039, decision 5), one of the bot's; a conversation keeps
+    // the one it started with, sealed in its reference.
+    if (body.version !== undefined && !hasVersion(bot, body.version)) {
+      throw new AskdareError('invalid_input', {
+        message: `Unknown version. This bot has: ${versionNames(bot).join(', ')}.`,
+      });
+    }
+    const opened =
+      body.conversation === undefined ? undefined : await openSealed(session, body.conversation);
+    const conversationId = opened?.conversationId;
+    const version = opened ? (opened.version ?? bot.version) : (body.version ?? bot.version);
     const text = body.text.trim();
     if (text.length === 0 || text.length > bot.limits.maxInputChars) {
       throw new AskdareError('invalid_input', {
@@ -510,7 +717,7 @@ export function createAdminConsole(
       clientIp: config.clientIp(request),
       visitorId,
       conversationId,
-      inputChars: text.length + bot.instructions(context).length,
+      inputChars: text.length + instructionsFor(bot, version)(context).length,
       attachmentTokens: 0,
     });
     const stream = streamTurn({
@@ -522,14 +729,16 @@ export function createAdminConsole(
         : undefined,
       pseudonym: (value) => tokens.pseudonym(value),
       bot,
+      source: 'console',
       text,
       attachments: [],
       context,
+      version,
       visitorId,
       conversationId,
       signal: request.signal,
       // The browser holds sealed references, never the conversation's ID or a resume token.
-      issueResumeToken: (id) => seal(session, id),
+      issueResumeToken: (id) => seal(session, id, version),
       settle: (usage, id, history) => {
         reservation
           .settle(usage, id, history)
@@ -542,26 +751,41 @@ export function createAdminConsole(
       consoleFrames: (write) => {
         writeFrame = write;
       },
-      actions: handoffs
-        ? async (id) => {
-            // The admin's playground visitor: form handles are bound to it and the conversation.
-            const visitor: HandoffVisitor = {
-              visitorId,
-              key: undefined,
-              identity: undefined,
-              locale: context.locale,
-              clientIp: config.clientIp(request),
-            };
-            return {
-              handoff: await handoffs.forTurn(tokens, bot, visitor, id),
-              showForm: offersForms(bot)
-                ? (name, callId) => handoffs.showForm(tokens, bot, visitor, id, name, callId)
-                : undefined,
-            };
-          }
-        : undefined,
+      actions:
+        handoffs || bot.tools.some((tool) => tool.approval)
+          ? async (id) => {
+              // The admin's playground visitor: form handles are bound to it and the conversation.
+              const visitor: HandoffVisitor = {
+                visitorId,
+                key: undefined,
+                identity: undefined,
+                locale: context.locale,
+                clientIp: config.clientIp(request),
+                version,
+              };
+              return {
+                handoff: await handoffs?.forTurn(tokens, bot, visitor, id),
+                showForm:
+                  handoffs && offersForms(bot)
+                    ? (name, callId) => handoffs.showForm(tokens, bot, visitor, id, name, callId)
+                    : undefined,
+                // The playground can't approve: the turn ends at the card, and nothing runs.
+                requestApproval: async () => PLAYGROUND_APPROVAL_HANDLE,
+              };
+            }
+          : undefined,
       reserveCall: () => reservation.extend(),
+      // The playground's searches cost the bot's daily searches like a visitor's (ADR-0038).
+      webSearch: bot.webSearch
+        ? config.limits.webSearches(bot, { subject: visitorId, clientIp: config.clientIp(request) })
+        : undefined,
       reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
+      // The playground's calls reach the same servers, so they count as a visitor's do.
+      takeRemoteCall: () =>
+        config.limits.takeRemoteCall(bot, {
+          subject: visitorId,
+          clientIp: config.clientIp(request),
+        }),
       lockConversation: checksOutput(bot.guardrails)
         ? (id) => config.limits.lockConversation(bot, id)
         : undefined,
@@ -583,7 +807,9 @@ export function createAdminConsole(
     const { owner } = await playgroundOwner(session);
     const signal = AbortSignal.timeout(60_000);
     const info = await config.conversations.info(id, signal);
-    if (info?.owner === owner) await dependencies.deleteConversation(id, signal);
+    if (info?.owner === owner && inScope(session, info.botId)) {
+      await dependencies.deleteConversation(id, signal);
+    }
     return new Response(null, { status: 204, headers: CONSOLE_HEADERS });
   };
 
@@ -592,9 +818,124 @@ export function createAdminConsole(
     return writer;
   };
 
-  /** The admin store's conversations of the last `retentionDays`, with sealed references. */
-  const listConversations = async (request: Request, session: Session): Promise<Response> => {
+  /**
+   * Deletes any conversation of a bot in scope, for a deletion request (ADR-0034, decision 2:
+   * `owner` only): its admin records, the conversation, then its files, as a visitor's own delete
+   * does. The bot is checked again from every place that names it, the transcript records and the
+   * conversation store, rather than trusted from the list the reference came from. A scoped owner
+   * can't delete a conversation whose bot nothing names any more; retention removes its records.
+   */
+  const deleteAny = async (request: Request, session: Session): Promise<Response> => {
     const { store } = requireStore();
+    const body = await readJson(request, referenceBody);
+    const id = await openReference(session, body.conversation);
+    // Not the request's signal: an owner who leaves right after confirming still gets it deleted.
+    const signal = AbortSignal.timeout(60_000);
+    // Every bot is in an unscoped owner's scope: nothing to look up.
+    if (session.bots !== undefined) {
+      const [records, info] = await Promise.all([
+        store.transcript(id, signal),
+        config.conversations.info(id, signal),
+      ]);
+      const bots = [...records.map((record) => record.bot), ...(info ? [info.botId] : [])];
+      if (bots.length === 0 || !bots.every((bot) => inScope(session, bot))) {
+        throw new AskdareError('not_found');
+      }
+    }
+    await dependencies.deleteConversation(id, signal);
+    return new Response(null, { status: 204, headers: CONSOLE_HEADERS });
+  };
+
+  /** The eval path, for the Tests view: only with `eval` set (ADR-0035, decision 6). */
+  const evalRoute: EvalRoute | undefined = config.eval
+    ? createEvalRoute({
+        config,
+        options: config.eval,
+        report,
+        deleteConversation: dependencies.deleteConversation,
+      })
+    : undefined;
+  let evalFiles: ReturnType<typeof resolveEvalOptions>['cases'] | undefined;
+  /**
+   * One bot's cases from `eval.cases`, in the order of the files and their cases, each with the
+   * language it runs in. Checked on the first request that needs them, as secrets are.
+   */
+  const casesOf = (
+    botId: string,
+  ): readonly { readonly language: string; readonly case: EvalCase }[] => {
+    if (!config.eval) return [];
+    if (!evalFiles) {
+      try {
+        evalFiles = resolveEvalOptions(config.eval).cases;
+      } catch (error) {
+        // An invalid case file is the app's mistake: the logs name it, the page says to look.
+        throw new AskdareError('bot_unavailable', { cause: error });
+      }
+    }
+    return evalFiles.flatMap((file) =>
+      file.cases
+        .filter((item) => (item.bot ?? file.bot) === botId)
+        .map((item) => ({ language: item.language ?? file.language, case: item })),
+    );
+  };
+
+  /** A bot's eval cases for the Tests view (`developer`, the bot in scope). */
+  const listCases = async (request: Request, session: Session): Promise<Response> => {
+    const body = await readJson(request, casesBody);
+    const bot = findBot(body.bot);
+    if (!inScope(session, bot.id)) throw new AskdareError('not_found');
+    return json({
+      cases: casesOf(bot.id).map((found) => ({ ...found.case, language: found.language })),
+    });
+  };
+
+  /**
+   * One run of one case, through the eval path (ADR-0035, decision 6), with the answer. Its turns
+   * count against the playground's limits for this admin and the bot's budgets, and reach
+   * `onUsage` with `source: 'eval'`; the result stays in the page (ADR-0016).
+   */
+  const runCase = async (request: Request, session: Session): Promise<Response> => {
+    const body = await readJson(request, runCaseBody);
+    const bot = findBot(body.bot);
+    if (!evalRoute || !inScope(session, bot.id)) throw new AskdareError('not_found');
+    const found = casesOf(bot.id)[body.index];
+    if (!found || found.case.id !== body.id) throw new AskdareError('not_found');
+    const { visitorId } = await playgroundOwner(session);
+    const clientIp = config.clientIp(request);
+    const response = await evalRoute.run(
+      request,
+      bot,
+      {
+        protocol: EVAL_PROTOCOL,
+        bot: bot.id,
+        language: found.language,
+        case: found.case,
+        // The owner picks it, as in the playground; an unknown name is `invalid_input`, naming the
+        // bot's versions. Without it, the bot's own.
+        ...(body.version === undefined ? {} : { version: body.version }),
+        answer: true,
+      },
+      (target, keys) =>
+        config.limits.beginTurn(target, {
+          clientIp,
+          visitorId,
+          conversationId: keys.conversationId,
+          inputChars: keys.inputChars,
+          attachmentTokens: 0,
+        }),
+    );
+    for (const [name, value] of Object.entries(CONSOLE_HEADERS)) {
+      response.headers.set(name, value);
+    }
+    return response;
+  };
+
+  /**
+   * The admin store's conversations of the last `retentionDays`, with sealed references: of the
+   * scope's bots only, and with a scope of several, of the one the page names.
+   */
+  const listConversations = async (request: Request, session: Session): Promise<Response> => {
+    const store = scopedReads(requireStore().store, session);
     const body = await readJson(request, conversationsBody);
     const now = Date.now();
     const days = Math.min(admin.retentionDays, 400);
@@ -604,6 +945,7 @@ export function createAdminConsole(
         to: dayOf(now),
         order: body.order,
         limit: 25,
+        ...(body.bot ? { bot: body.bot } : {}),
         ...(body.rated ? { rated: body.rated } : {}),
         ...(body.source ? { source: body.source } : {}),
         ...(body.cursor ? { cursor: body.cursor } : {}),
@@ -626,10 +968,12 @@ export function createAdminConsole(
   const readHistory = async (
     id: string,
     signal: AbortSignal,
+    /** The conversation store's answer, when the caller already asked it. */
+    known?: { readonly info: ConversationInfo | undefined },
   ): Promise<
     { readonly messages: readonly HistoryMessage[]; readonly console: boolean } | undefined
   > => {
-    const info = await config.conversations.info(id, signal);
+    const info = known ? known.info : await config.conversations.info(id, signal);
     const bot = info ? config.bots.find((candidate) => candidate.id === info.botId) : undefined;
     if (!info || !bot) return undefined;
     const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
@@ -651,6 +995,14 @@ export function createAdminConsole(
     const body = await readJson(request, referenceBody);
     const id = await openReference(session, body.conversation);
     const records = await store.transcript(id, request.signal);
+    // The conversation's bot must be in scope (ADR-0034, decision 3), checked here rather than
+    // trusting the list the reference came from: from its records, else the conversation store.
+    const info =
+      records.length > 0 ? undefined : await config.conversations.info(id, request.signal);
+    if (!inScope(session, records[0]?.bot ?? info?.botId)) throw new AskdareError('not_found');
+    if (records.some((record) => !inScope(session, record.bot))) {
+      throw new AskdareError('not_found');
+    }
     // The history gives the transcript records their markers, or without records is the review
     // itself. With records, it is read only for a bot that can hand off or show forms, so other
     // bots' reviews cost no extra store request.
@@ -664,7 +1016,7 @@ export function createAdminConsole(
     } =
       records.length > 0 && !marks
         ? {}
-        : await readHistory(id, request.signal).then(
+        : await readHistory(id, request.signal, records.length > 0 ? undefined : { info }).then(
             (history) => ({ history }),
             (error: unknown) => ({ error }),
           );
@@ -675,37 +1027,96 @@ export function createAdminConsole(
           (message) => [message.id, reviewMarkers(message)] as const,
         ),
       );
+      const first = records[0];
+      const rated = await ratedAnswers(store, id, request.signal, {
+        bot: first?.bot ?? '',
+        firstAt: first?.at ?? 0,
+        lastAt: records.at(-1)?.at ?? 0,
+      });
       return json({
         // The playground's conversations: their handoffs were previews, never delivered.
-        source: records[0]?.source ?? 'chat',
+        source: first?.source ?? 'chat',
+        bot: first?.bot,
         transcript: records.map(({ conversationId: _id, visitor: _visitor, ...record }) => ({
           ...record,
           ...(record.itemId ? marked.get(record.itemId) : {}),
+          ...(record.itemId ? rated.marks.get(record.itemId) : {}),
         })),
+        ...(rated.signedIn ? { signedIn: true } : {}),
       });
     }
     if ('error' in read) throw read.error;
     const history = read.history;
-    if (!history) return json({ transcript: [] });
+    if (!history || !info) return json({ transcript: [] });
+    const rated = await ratedAnswers(store, id, request.signal, {
+      bot: info.botId,
+      firstAt: info.createdAt,
+      lastAt: info.updatedAt,
+      info,
+    });
     return json({
       source: history.console ? 'console' : 'chat',
+      bot: info.botId,
       messages: history.messages.map((message) => ({
         role: message.role,
         text: message.text,
         attachments: message.attachments,
         citations: message.citations,
         ...reviewMarkers(message),
+        ...(message.role === 'assistant' ? rated.marks.get(message.id) : {}),
       })),
+      ...(rated.signedIn ? { signedIn: true } : {}),
     });
+  };
+
+  /**
+   * The review's 👎 answers, marked with the visitor's comment, so a reviewer can draft a test case
+   * from one (ADR-0035, decision 2); and, when there are any, whether the visitor was signed in,
+   * since askdare keeps no identity with a conversation and the draft can't scrub it. Best effort:
+   * a review without the marks is still a review.
+   */
+  const ratedAnswers = async (
+    store: AdminStore,
+    id: string,
+    signal: AbortSignal,
+    conversation: {
+      readonly bot: string;
+      readonly firstAt: number;
+      readonly lastAt: number;
+      readonly info?: ConversationInfo | undefined;
+    },
+  ): Promise<{
+    readonly marks: ReadonlyMap<string, { readonly rated: 'down'; readonly comment?: string }>;
+    readonly signedIn: boolean;
+  }> => {
+    try {
+      const ratings = await conversationRatings(store, { id, ...conversation }, signal);
+      if (ratings.size === 0) return { marks: new Map(), signedIn: false };
+      const info = conversation.info ?? (await config.conversations.info(id, signal));
+      return {
+        marks: new Map(
+          [...ratings].map(([itemId, { comment }]) => [
+            itemId,
+            { rated: 'down' as const, ...(comment ? { comment } : {}) },
+          ]),
+        ),
+        signedIn: info?.owner.startsWith('user:') === true,
+      };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { marks: new Map(), signedIn: false };
+    }
   };
 
   /**
    * Doctor from the page. With `stream`, an SSE stream of each finished part (`stores`, then a
    * `bot` per bot), then `done`, or an `error`: seven bots take about 40 seconds, one at a time.
    */
-  const runDoctor = async (request: Request): Promise<Response> => {
+  const runDoctor = async (request: Request, session: Session): Promise<Response> => {
     const body = await readJson(request, doctorBody);
-    if (!body.stream) return json(await dependencies.doctor());
+    // The shared store checks name the stores and hold no bot's data; bots run in scope only.
+    const only = session.bots === undefined ? undefined : (id: string) => inScope(session, id);
+    if (!body.stream) return json(await dependencies.doctor(undefined, only));
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -717,7 +1128,7 @@ export function createAdminConsole(
           }
         };
         try {
-          await dependencies.doctor(send);
+          await dependencies.doctor(send, only);
           send({ type: 'done' });
         } catch (error) {
           const failure = toAskdareError(error);
@@ -741,6 +1152,13 @@ export function createAdminConsole(
     });
   };
 
+  /** The least role of a dashboard action: as the dashboard declares it, else `owner`. */
+  const dashboardRole = (action: string): AdminRole =>
+    (dashboard?.roles && Object.hasOwn(dashboard.roles, action)
+      ? dashboard.roles[action]
+      : undefined) ?? 'owner';
+
+  /** A dashboard handler, with the admin store's reads limited to the session's scope. */
   const runDashboard = async (
     request: Request,
     session: Session,
@@ -751,7 +1169,7 @@ export function createAdminConsole(
         ? dashboard.handlers[action]
         : undefined;
     if (!handler) throw new AskdareError('not_found');
-    const store = requireStore().store;
+    const store = scopedReads(requireStore().store, session);
     const input = await readJson(request, anyBody);
     const tokens = await config.tokens();
     let result: unknown;
@@ -760,7 +1178,8 @@ export function createAdminConsole(
         store,
         input,
         seal: (conversationId) => seal(session, conversationId),
-        open: (reference) => tokens.openAdminReference(reference, session.session),
+        open: async (reference) =>
+          (await tokens.openAdminReference(reference, session.session))?.conversationId,
         signal: request.signal,
       });
     } catch (error) {
@@ -811,7 +1230,7 @@ export function createAdminConsole(
 <title>askdare console</title>
 <link rel="icon" href="${CONSOLE_ICON}">
 <link rel="stylesheet" href="${base}/${built.ADMIN_CSS_FILE}">
-<link rel="modulepreload" href="${base}/${built.ADMIN_PRELOAD_FILE}">
+${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${base}/${file}">`).join('\n')}
 <script type="module" src="${base}/${built.ADMIN_JS_FILE}"></script>
 </head>
 <body>
@@ -824,34 +1243,47 @@ export function createAdminConsole(
     });
   };
 
+  /** The console's actions; `ACTION_ROLES` says who may run each. */
+  const actions: Readonly<
+    Record<string, (request: Request, session: Session) => Promise<Response> | Response>
+  > = {
+    config: (_request, session) => configView(session),
+    doctor: runDoctor,
+    message: sendMessage,
+    delete: deletePlayground,
+    conversations: listConversations,
+    conversation: readConversation,
+    'delete-conversation': deleteAny,
+    cases: listCases,
+    'run-case': runCase,
+  };
+
   const route = async (request: Request, path: string, method: string): Promise<Response> => {
-    checkSetup();
+    const allow = checkSetup();
     if (method === 'GET') {
       if (path === '') return servePage();
       const file = /^\/([a-z]+\.[0-9a-f]{6,16}\.(?:js|css))$/.exec(path);
       if (file?.[1]) return serveFile(file[1]);
     } else if (method === 'POST') {
-      if (path === '/api/session') return signIn(request);
+      if (path === '/api/session') return signIn(request, allow);
       const api = /^\/api\/([a-z-]+)(?:\/([^/]+))?$/.exec(path);
       if (api?.[1]) {
-        const session = await authorize(request);
-        const action = api[1];
-        if (api[2] !== undefined) {
-          if (action === 'dashboard' && ACTION.test(api[2])) {
-            return runDashboard(request, session, api[2]);
+        const session = await authorize(request, allow);
+        const [, action, sub] = api;
+        // The permission table (ADR-0034, decision 2), checked before an action reads its body. A
+        // role too low answers as an action that doesn't exist.
+        if (sub !== undefined) {
+          if (
+            action === 'dashboard' &&
+            ACTION.test(sub) &&
+            hasRole(session.role, dashboardRole(sub))
+          ) {
+            return runDashboard(request, session, sub);
           }
-        } else if (action === 'config') {
-          return configView();
-        } else if (action === 'doctor') {
-          return runDoctor(request);
-        } else if (action === 'message') {
-          return sendMessage(request, session);
-        } else if (action === 'delete') {
-          return deletePlayground(request, session);
-        } else if (action === 'conversations') {
-          return listConversations(request, session);
-        } else if (action === 'conversation') {
-          return readConversation(request, session);
+        } else if (Object.hasOwn(actions, action) && Object.hasOwn(ACTION_ROLES, action)) {
+          const least = ACTION_ROLES[action];
+          const run = actions[action];
+          if (least && run && hasRole(session.role, least)) return run(request, session);
         }
       }
     }

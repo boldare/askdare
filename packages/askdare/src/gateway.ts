@@ -1,6 +1,7 @@
 import type { AttachmentKind } from './attachments/files';
 import type { Bot, BotContext } from './bot/define-bot';
-import type { ConversationStore } from './conversations/port';
+import type { ModelSettings } from './bot/model-settings';
+import type { ConversationStore, StoredItem } from './conversations/port';
 import type { KnowledgeIndex } from './knowledge/port';
 import type { DoctorCheck } from './protocol/doctor';
 import type { MessageEndReason, ProtocolEvent } from './protocol/events';
@@ -23,6 +24,19 @@ export interface StepRecord {
   /** The model that answered, as the provider reports it. */
   readonly model: string | undefined;
   readonly usage: TokenUsage;
+  /** Web searches the call ran, as OpenAI bills them (ADR-0038, decision 3). */
+  readonly webSearchCalls?: number | undefined;
+}
+
+/**
+ * The daily web search counters of one turn (ADR-0038, decision 3): checked before the search is
+ * offered, and counted as each search starts.
+ */
+export interface TurnWebSearch {
+  /** Searches the day's counters still allow, read without counting. */
+  left(): Promise<number>;
+  /** Counts searches that started; they stay counted whatever they return. */
+  count(searches: number): Promise<void>;
 }
 
 /** One function call of a turn, reported as it ends. */
@@ -32,12 +46,47 @@ export interface ToolCallRecord {
   readonly startedAt: number;
   readonly durationMs: number;
   readonly outcome: 'ok' | 'error' | 'timeout';
+  /** What the call reached: a function, an `httpTool`'s endpoint, an MCP server or a web search. */
+  readonly kind: 'function' | 'http' | 'mcp' | 'web_search';
+  /** For an `httpTool`: the remote server's status code, when it answered. */
+  readonly status?: number | undefined;
 }
 
 /** A file from a verified attachment handle, never an ID taken from the client. */
 export interface TurnAttachment {
   readonly fileId: string;
   readonly kind: AttachmentKind;
+  /** Absent for an OpenAI file; `file-store` for one in the app's `FileStore` (ADR-0037). */
+  readonly location?: 'file-store' | undefined;
+}
+
+/** A file read back from the app's file store for a model request, its type checked again. */
+export interface InlineFile {
+  readonly bytes: Uint8Array;
+  readonly mime: string;
+  /** A safe file name with the type's extension, sent with a PDF. */
+  readonly filename: string;
+}
+
+/**
+ * The app's file store as a turn sees it (ADR-0037): core reads the files, the gateway sends their
+ * bytes inline. Only for conversations in an item store.
+ */
+export interface TurnFiles {
+  /**
+   * The files, by ID: `undefined` for one the store no longer has, which the model gets as a
+   * placeholder. Rejects when the store fails.
+   */
+  read(
+    ids: readonly string[],
+    signal: AbortSignal,
+  ): Promise<ReadonlyMap<string, InlineFile | undefined>>;
+  /**
+   * Refuses the turn's new files when the replay window (the stored items after the latest
+   * compaction, and the turn's opening message) would hold more than the bot's
+   * `attachments.maxPerConversation`. Called before the opening message is stored.
+   */
+  admit(window: readonly StoredItem[], attached: number): void;
 }
 
 export interface UploadRequest {
@@ -77,7 +126,17 @@ export interface TurnRequest {
   /** May be empty when the message only carries attachments. */
   readonly text: string;
   readonly attachments?: readonly TurnAttachment[];
+  /**
+   * The app's file store, when `createChatHandler` has one (ADR-0037). Absent: a file part kept
+   * there goes to the model as a placeholder.
+   */
+  readonly files?: TurnFiles | undefined;
   readonly context: BotContext;
+  /**
+   * The conversation's prompt version (ADR-0039), whose instructions the turn sends; the bot's own
+   * when absent or no longer defined.
+   */
+  readonly promptVersion?: string | undefined;
   /** What the host page says about itself (askdare('configure')); untrusted. */
   readonly pageContext?: string | undefined;
   /** Server-generated visitor ID, handed to tools as verified context. */
@@ -98,6 +157,17 @@ export interface TurnRequest {
   /** Called after each function call. */
   readonly onToolCall?: ((call: ToolCallRecord) => void) | undefined;
   /**
+   * Counts one remote call (an `http` or `mcp` tool) as it starts, against the turn's and the
+   * day's limits (ADR-0038, decision 5). False when one is used up: the call then fails without
+   * running. Absent means no limit.
+   */
+  readonly remoteCall?: (() => Promise<boolean>) | undefined;
+  /**
+   * The daily web search counters, for a bot with `webSearch`. Absent: only the bot's `perTurn`
+   * bounds its searches.
+   */
+  readonly webSearch?: TurnWebSearch | undefined;
+  /**
    * Runs a `handoff` call (ADR-0030); absent when the bot's model can't hand off. `offered` is
    * false once the conversation used its handoffs: the tool is then not allowed on any step.
    */
@@ -106,6 +176,79 @@ export interface TurnRequest {
   readonly showForm?:
     | ((name: string, callId: string) => Promise<{ readonly handle: string } | undefined>)
     | undefined;
+  /**
+   * Issues the handle of a call that waits for the visitor's approval (ADR-0038, decision 4).
+   * Undefined when it can't: the call then fails without running. Absent: the turn fails such calls.
+   */
+  readonly requestApproval?: ((call: ApprovalCall) => Promise<string | undefined>) | undefined;
+  /**
+   * The visitor's answer to a card, in place of a message: the turn answers the call first (runs
+   * the tool when approved, `{"status":"declined"}` otherwise), then the model goes on. The call's
+   * arguments are those the server read from the stored conversation and checked against the
+   * handle, never the request's. `text` is empty then.
+   */
+  readonly approval?: TurnApprovalAnswer | undefined;
+  /** Who runs the turn, for the tools' `ToolContext.source`. Default `chat`. */
+  readonly source?: TurnSource | undefined;
+  /**
+   * The eval path only (`createChatHandler({ eval: { serviceTier } })`, ADR-0036 as built): sent
+   * as `service_tier`. Never set for the chat or the console's playground.
+   */
+  readonly serviceTier?: 'flex' | undefined;
+  /**
+   * The eval path only (ADR-0035): what the turn's searches returned and what the answer cited,
+   * with knowledge paths and passage text, which the protocol never carries. Never set for the
+   * chat or the console.
+   */
+  readonly observe?: TurnObserver | undefined;
+}
+
+/** A stored call of a tool that needs approval. */
+export interface ApprovalCall {
+  readonly callId: string;
+  readonly name: string;
+  /** JSON, as the model wrote it and the conversation stored it. */
+  readonly arguments: string;
+}
+
+/** The visitor's answer to a card, as the turn gets it (ADR-0038, decision 4). */
+export interface TurnApprovalAnswer extends ApprovalCall {
+  readonly approve: boolean;
+  /** Called once, as the turn answers the call: before the tool runs, or with the decline. */
+  readonly answering?: (() => void) | undefined;
+}
+
+/** Who runs a turn: a visitor's chat, the console's playground, or `askdare eval`. */
+export type TurnSource = 'chat' | 'console' | 'eval';
+
+/** A source a search of the turn returned, as the eval path sees it. */
+export interface SearchedSource {
+  /** `file:<id>` for a vector store's file, `passage:<id>` for an own index's passage. */
+  readonly key: string;
+  /** The knowledge path `askdare kb sync` stored; undefined for a file without one. */
+  readonly path: string | undefined;
+  /** The text the model read of it. */
+  readonly text: string;
+}
+
+/** A source the answer cites, as the eval path sees it: once per file or passage. */
+export interface CitedSource {
+  /** The `[n]` the visitor sees; several files or passages of one page share it. */
+  readonly index: number;
+  /** As in {@link SearchedSource}; `web` for a link the provider's web search cited. */
+  readonly key: string;
+  readonly kind: 'file' | 'passage' | 'web';
+  readonly path: string | undefined;
+  /** What the model read of it, when this turn knows. */
+  readonly text: string | undefined;
+}
+
+/** Receives what eval needs to know about a turn's knowledge (ADR-0035, decision 1). */
+export interface TurnObserver {
+  searched(source: SearchedSource): void;
+  cited(citation: CitedSource): void;
+  /** Citation markers dropped because they named passages the index doesn't have. */
+  dropped(count: number): void;
 }
 
 /** What a turn needs to run the model's handoff: the server decides everything else. */
@@ -148,10 +291,16 @@ export interface CompactionRequest {
   readonly bot: Bot;
   readonly conversationId: string;
   readonly conversations: ConversationStore;
+  /** The turn's file store, which the replayed window's files are read from (ADR-0037). */
+  readonly files?: TurnFiles | undefined;
   /** The turn's context, for the bot's instructions: the same prompt prefix, so the cache holds. */
   readonly context: BotContext;
+  /** The turn's prompt version, for the same instructions. */
+  readonly promptVersion?: string | undefined;
   /** The turn's `safety_identifier`. */
   readonly safetyIdentifier: string;
+  /** The turn's `serviceTier`, so the cache holds (`service_tier_changed`). */
+  readonly serviceTier?: 'flex' | undefined;
   /**
    * The conversation's version after the turn. When anything was written since, nothing is
    * compacted, and the compaction item is appended only at this version.
@@ -218,14 +367,66 @@ export type AnswerVerdict =
   | { readonly action: 'withheld' }
   | { readonly action: 'replaced'; readonly text: string };
 
+/**
+ * One grader call of an eval run (ADR-0035, decision 3): every graded criterion of a case at
+ * once. The prompt is core's (`src/eval/grader.ts`); a gateway only sends it and reads the
+ * verdicts back.
+ */
+export interface GradeRequest {
+  /** The app's grader model (`eval.grader`), never the bot's. */
+  readonly model: string;
+  readonly modelSettings: ModelSettings;
+  /** The grader prompt with the case's own text: the team's, so trusted. */
+  readonly instructions: string;
+  /** The answer and the passages it cited, JSON-encoded inside ADR-0019's wrapper: untrusted. */
+  readonly input: string;
+  /** The criteria's IDs: the output has exactly one verdict for each. */
+  readonly criteria: readonly string[];
+  readonly maxOutputTokens: number;
+  /** The run's pseudonymous visitor, as its turns sent it. */
+  readonly safetyIdentifier: string;
+  /** `eval.serviceTier`, as the run's turns send it. */
+  readonly serviceTier?: 'flex' | undefined;
+  readonly signal: AbortSignal;
+}
+
+/** One criterion's verdict, with the grader's reasoning, written before the verdict. */
+export interface GradeVerdict {
+  readonly id: string;
+  readonly reasoning: string;
+  readonly pass: boolean;
+}
+
+export interface GradeResult {
+  /**
+   * - `graded`: one verdict per criterion;
+   * - `refused`: the model refused to grade;
+   * - `incomplete`: the output was cut off (`maxOutputTokens`, or the provider stopped it);
+   * - `malformed`: the output didn't match the schema.
+   */
+  readonly outcome: 'graded' | 'refused' | 'incomplete' | 'malformed';
+  /** In the request's order of criteria; empty unless `graded`. */
+  readonly verdicts: readonly GradeVerdict[];
+  /** The model that graded, as the provider reports it. */
+  readonly model: string | undefined;
+  readonly usage: TokenUsage;
+}
+
 /** What `askdare doctor` checks for one bot: the features it uses, with the server's key. */
 export interface DiagnoseRequest {
   readonly model: string;
+  /** Sent with the dry request, so a value the model rejects fails here (ADR-0036). */
+  readonly modelSettings?: ModelSettings | undefined;
+  /** The bot's `limits.maxOutputTokens`, for the warning about a high effort. */
+  readonly maxOutputTokens?: number | undefined;
   readonly vectorStoreId?: string | undefined;
   /** The bot's own index (ADR-0025): its `diagnose()` checks join the report. */
   readonly knowledgeIndex?: KnowledgeIndex | undefined;
   readonly transcriptionModel?: string | undefined;
+  /** Whether the bot takes attachments that go to OpenAI Files: false with a file store. */
   readonly attachments: boolean;
+  /** Whether the bot turns `webSearch` on, for the regional endpoints without it. */
+  readonly webSearch?: boolean | undefined;
 }
 
 /**
@@ -248,6 +449,11 @@ export interface ModelGateway {
   compact?(request: CompactionRequest): Promise<CompactionResult>;
   /** Classifies texts for `moderation` (ADR-0019). Absent: moderation is unavailable and skipped. */
   moderate?(request: ModerationRequest): Promise<ModerationResult>;
+  /**
+   * Grades an eval run's last answer (ADR-0035, decision 3). Absent: cases with graded checks are
+   * refused on this provider path.
+   */
+  grade?(request: GradeRequest): Promise<GradeResult>;
   /** Small live requests that show whether the key, model and stores work (`askdare doctor`). */
   diagnose(request: DiagnoseRequest): Promise<readonly DoctorCheck[]>;
 }

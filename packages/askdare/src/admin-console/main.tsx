@@ -15,24 +15,28 @@ import { Doctor, forgetDoctorRun } from './doctor';
 import { BoldareLogo, Orb } from './marks';
 import { Playground } from './playground';
 import { SignIn } from './sign-in';
-import type { ConfigView } from './types';
-import { describeError, ErrorNotice, Icon, type IconName, Spinner } from './ui';
+import { type ConfigView, can, type SessionView } from './types';
+import { describeError, ErrorNotice, Icon, type IconName, Lazy, lazyView, Spinner } from './ui';
 import './console.css';
+
+/** The Tests view, from a chunk of its own: only a `developer` who opens it needs it. */
+const tests = lazyView(() => import('./tests').then((module) => module.Tests));
 
 const root = document.getElementById('askdare-console');
 const [dashboardScript, dashboardStyle] = (root?.dataset['dashboard'] ?? '').split(' ');
 
-const VIEWS = ['Bots', 'Doctor', 'Playground', 'Conversations', 'Dashboard'] as const;
+const VIEWS = ['Bots', 'Doctor', 'Playground', 'Tests', 'Conversations', 'Dashboard'] as const;
 type View = (typeof VIEWS)[number];
 const VIEW_ICONS: Readonly<Record<View, IconName>> = {
   Bots: 'bots',
   Doctor: 'doctor',
   Playground: 'chat',
+  Tests: 'ok',
   Conversations: 'inbox',
   Dashboard: 'chart',
 };
 
-function intro(view: View, config: ConfigView): ComponentChildren {
+function intro(view: View, session: SessionView): ComponentChildren {
   switch (view) {
     case 'Bots':
       return (
@@ -45,9 +49,11 @@ function intro(view: View, config: ConfigView): ComponentChildren {
       return 'Live checks of every bot with this server’s OpenAI key and stores.';
     case 'Playground':
       return 'Talk to a bot as a visitor would. These are real turns: they count against the bot’s limits and budgets and reach onUsage.';
+    case 'Tests':
+      return 'Each bot’s test cases from eval.cases, run through the same path as npx @boldare/askdare eval. These are real turns: they count against the bot’s limits and budgets and reach onUsage. Results stay in this page.';
     case 'Conversations':
-      return `The last ${config.retentionDays} days in the admin store “${config.store?.name ?? ''}”.${
-        config.store?.transcripts
+      return `The last ${session.retentionDays} days in the admin store “${session.store?.name ?? ''}”.${
+        session.store?.transcripts
           ? ''
           : ' Transcripts are off (admin.transcripts), so a review shows what the conversation store still holds.'
       }`;
@@ -56,14 +62,37 @@ function intro(view: View, config: ConfigView): ComponentChildren {
   }
 }
 
-function Console(props: { readonly onSignOut: () => void }) {
+/** Each bot's language, `auto` included, for drafts from 👎 answers. */
+const languagesOf = (config: ConfigView): Record<string, string> =>
+  Object.fromEntries(
+    config.bots.map((bot) => [
+      bot.id,
+      String((bot['widget'] as { locale?: unknown } | undefined)?.locale ?? 'auto'),
+    ]),
+  );
+
+function Console(props: { readonly session: SessionView; readonly onSignOut: () => void }) {
+  const { session } = props;
+  const { role } = session;
+  // The views of the role (ADR-0034); the server refuses the others whatever the page shows.
+  const views = VIEWS.filter((name) =>
+    name === 'Dashboard'
+      ? dashboardScript && session.dashboard
+      : name === 'Conversations'
+        ? session.store && can(role, 'reviewer')
+        : can(role, name === 'Bots' ? 'reviewer' : 'developer'),
+  );
+  // A viewer never needs the bots' configuration, and isn't sent it.
+  const needsConfig = can(role, 'reviewer');
   const [config, setConfig] = useState<ConfigView>();
-  const [view, setView] = useState<View>('Bots');
+  const [view, setView] = useState<View | undefined>(views[0]);
   const [reviewing, setReviewing] = useState<string>();
   const [error, setError] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per session
   useEffect(() => {
+    if (!needsConfig) return;
     call<ConfigView>('config')
       .then(setConfig)
       .catch((failure: unknown) => setError(describeError(failure)));
@@ -79,10 +108,6 @@ function Console(props: { readonly onSignOut: () => void }) {
     setReviewing(undefined);
     setView(next);
   };
-  const views = VIEWS.filter(
-    (name) =>
-      (name !== 'Conversations' || config?.store) && (name !== 'Dashboard' || dashboardScript),
-  );
   return (
     <div class="ac-app">
       <a class="ac-skip" href="#ac-content">
@@ -127,22 +152,39 @@ function Console(props: { readonly onSignOut: () => void }) {
       <main class="ac-main" id="ac-content">
         <header class="ac-page-head">
           <h1 ref={heading} tabIndex={-1}>
-            {view}
+            {view ?? 'Nothing to show'}
           </h1>
-          {config && <p class="ac-lead">{intro(view, config)}</p>}
+          {view ? (
+            <p class="ac-lead">{intro(view, session)}</p>
+          ) : (
+            <p class="ac-lead">
+              Your role, {role}, sees the dashboard, and this app has none. Ask whoever runs it for
+              another role.
+            </p>
+          )}
         </header>
         {error && <ErrorNotice>{error}</ErrorNotice>}
-        {!config && !error && <Spinner label="Loading the configuration…" />}
+        {needsConfig && !config && !error && <Spinner label="Loading the configuration…" />}
         {config && view === 'Bots' && <Bots config={config} />}
         {config && view === 'Doctor' && <Doctor bots={config.bots} />}
         {config && view === 'Playground' && <Playground bots={config.bots} />}
+        {config && view === 'Tests' && <Lazy view={tests} props={{ bots: config.bots }} />}
         {config && view === 'Conversations' && (
-          <Conversations retentionDays={config.retentionDays} reviewing={reviewing} />
+          <Conversations
+            retentionDays={session.retentionDays}
+            bots={session.bots}
+            scoped={session.scoped}
+            reviewing={reviewing}
+            canDelete={can(role, 'owner')}
+            languages={languagesOf(config)}
+          />
         )}
         {view === 'Dashboard' && dashboardScript && dashboardStyle && (
           <Dashboard
             script={dashboardScript}
             style={dashboardStyle}
+            role={role}
+            bots={session.scoped ? session.bots : undefined}
             onReview={(reference) => {
               setView('Conversations');
               setReviewing(reference);
@@ -159,32 +201,33 @@ function Console(props: { readonly onSignOut: () => void }) {
 }
 
 function App() {
-  const [signedIn, setSignedIn] = useState(false);
+  const [session, setSession] = useState<SessionView>();
   const [notice, setNotice] = useState<string>();
   useEffect(
     () =>
       whenSignedOut(() => {
         forgetDoctorRun();
         setNotice('Your session has ended. Sign in again to carry on.');
-        setSignedIn(false);
+        setSession(undefined);
       }),
     [],
   );
-  return signedIn ? (
+  return session ? (
     <Console
+      session={session}
       onSignOut={() => {
         setToken(undefined);
         forgetDoctorRun();
         setNotice('You’re signed out.');
-        setSignedIn(false);
+        setSession(undefined);
       }}
     />
   ) : (
     <SignIn
       notice={notice}
-      onSignedIn={() => {
+      onSignedIn={(signedIn) => {
         setNotice(undefined);
-        setSignedIn(true);
+        setSession(signedIn);
       }}
     />
   );

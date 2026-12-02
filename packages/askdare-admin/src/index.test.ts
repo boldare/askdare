@@ -11,7 +11,23 @@ describe('adminDashboard', () => {
       'days',
       'ratings',
       'transcript',
+      'versions',
     ]);
+  });
+
+  it('declares the least role of every handler (ADR-0034)', () => {
+    const dashboard = adminDashboard();
+    expect(dashboard.roles).toEqual({
+      days: 'viewer',
+      versions: 'viewer',
+      conversations: 'reviewer',
+      ratings: 'reviewer',
+      transcript: 'reviewer',
+    });
+    // A handler without a role would need owner: none is left out.
+    expect(Object.keys(dashboard.roles ?? {}).sort()).toEqual(
+      Object.keys(dashboard.handlers).sort(),
+    );
   });
 
   it('refuses prices that are not numbers of 0 or more', () => {

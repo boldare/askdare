@@ -27,6 +27,7 @@ describe('createBot', () => {
       voiceSecondsPerDay: 3_600,
       voiceSecondsPerIpPerDay: 600,
       compactAt: undefined,
+      remoteCalls: { perTurn: 5, perBotPerDay: 1_000, perVisitorPerDay: 100 },
     });
     expect(bot.voice).toBeUndefined();
     expect(bot.instructions({ locale: 'en' })).toBe('Be helpful.');
@@ -48,7 +49,8 @@ describe('createBot', () => {
       pdf: false,
       maxBytes: 4_000_000,
       maxPerMessage: 3,
-      maxPdfPages: 50,
+      maxPdfPages: 40,
+      maxPerConversation: 8,
     });
     expect(() =>
       createBot({
@@ -154,6 +156,68 @@ describe('createBot', () => {
     );
   });
 
+  it('keeps web search off unless the bot turns it on, as a fallback by default (ADR-0038)', () => {
+    const base = { id: 'a', model: 'm', instructions: 'x' };
+    expect(createBot(base).webSearch).toBeUndefined();
+    const bot = createBot({ ...base, knowledge: { vectorStoreId: 'vs_1' }, webSearch: {} });
+    expect(bot.webSearch).toEqual({
+      when: 'fallback',
+      allowedDomains: [],
+      contextSize: undefined,
+      liveAccess: true,
+      country: undefined,
+      limits: { perTurn: 2, perVisitorPerDay: 10, perBotPerDay: 200 },
+    });
+    expect(
+      createBot({
+        ...base,
+        webSearch: {
+          when: 'always',
+          allowedDomains: ['Gov.PL', 'gov.pl'],
+          country: 'pl',
+          limits: { perTurn: 1 },
+        },
+      }).webSearch,
+    ).toMatchObject({
+      allowedDomains: ['gov.pl'],
+      country: 'PL',
+      limits: { perTurn: 1, perVisitorPerDay: 10, perBotPerDay: 200 },
+    });
+  });
+
+  it('refuses fallback without knowledge, and settings OpenAI would refuse', () => {
+    const base = { id: 'a', model: 'm', instructions: 'x' };
+    expect(() => createBot({ ...base, webSearch: {} })).toThrow(/webSearch\.when must be 'always'/);
+    expect(() => createBot({ ...base, webSearch: { when: 'fallback' } })).toThrow(
+      /webSearch\.when/,
+    );
+    const invalid: unknown[] = [
+      { when: 'always', allowedDomains: ['https://gov.pl'] },
+      { when: 'always', allowedDomains: [] },
+      { when: 'always', allowedDomains: Array.from({ length: 101 }, (_, i) => `d${i}.pl`) },
+      { when: 'always', country: 'Poland' },
+      { when: 'always', limits: { perTurn: 0 } },
+      { when: 'always', limits: { perTurn: 11 } },
+      { when: 'always', preview: true },
+      { when: 'sometimes' },
+    ];
+    for (const webSearch of invalid) {
+      expect(() => createBot({ ...base, webSearch } as BotDefinition)).toThrow(/webSearch/);
+    }
+  });
+
+  it('reserves web_search', () => {
+    const tool = defineTool({
+      name: 'web_search',
+      description: 'Mine.',
+      input: z.object({}),
+      execute: () => null,
+    });
+    expect(() => createBot({ id: 'a', model: 'm', instructions: 'x', tools: [tool] })).toThrow(
+      /reserved name web_search/,
+    );
+  });
+
   it('compacts from 20,000 to 272,000 tokens, and only when asked (ADR-0029)', () => {
     const base = { id: 'a', model: 'm', instructions: 'x' };
     expect(createBot({ ...base, limits: { compactAt: 20_000 } }).limits.compactAt).toBe(20_000);
@@ -161,6 +225,24 @@ describe('createBot', () => {
     for (const compactAt of [19_999, 272_001, 50_000.5]) {
       expect(() => createBot({ ...base, limits: { compactAt } })).toThrow(/compactAt/);
     }
+  });
+
+  it('checks the remote call limits (ADR-0038)', () => {
+    const base = { id: 'a', model: 'm', instructions: 'x' };
+    const bot = createBot({
+      ...base,
+      limits: { remoteCalls: { perTurn: 0, perBotPerDay: 50 } },
+    });
+    expect(bot.limits.remoteCalls).toEqual({ perTurn: 0, perBotPerDay: 50, perVisitorPerDay: 100 });
+    expect(() => createBot({ ...base, limits: { remoteCalls: { perTurn: 51 } } })).toThrow(
+      /remoteCalls\.perTurn/,
+    );
+    expect(() =>
+      createBot({
+        ...base,
+        limits: { remoteCalls: { perDay: 5 } as unknown as { perBotPerDay: number } },
+      }),
+    ).toThrow(/remoteCalls/);
   });
 
   it('warns at startup when compactAt meets a store that keeps no items', () => {
@@ -321,6 +403,51 @@ describe('createBot', () => {
         define({ texts: { pl: { 'launcher.label': 'a' }, PL: { 'launcher.label': 'b' } } }),
       ).toThrow(/same language twice/);
       expect(() => define({ texts: { en: { 'launcher.label': '' } } })).toThrow(/widget\.texts/);
+    });
+  });
+
+  describe('model settings (ADR-0036)', () => {
+    const base = { id: 'a', instructions: 'x' };
+
+    it('takes a string with no settings, as before', () => {
+      const bot = createBot({ ...base, model: ' gpt-test ' });
+      expect(bot.model).toBe('gpt-test');
+      expect(bot.modelSettings).toEqual({});
+    });
+
+    it('takes the ID with a reasoning effort and a verbosity, and keeps model a string', () => {
+      const bot = createBot({
+        ...base,
+        model: { id: ' gpt-test ', reasoning: { effort: 'low' }, verbosity: 'high' },
+      });
+      expect(bot.model).toBe('gpt-test');
+      expect(bot.modelSettings).toEqual({ reasoningEffort: 'low', verbosity: 'high' });
+      expect(createBot({ ...base, model: { id: 'm' } }).modelSettings).toEqual({});
+    });
+
+    it('rejects a typo at startup with the path of the field', () => {
+      const definition = (model: unknown) => ({ ...base, model }) as BotDefinition;
+      expect(() => createBot(definition({ id: 'm', reasoning: { effort: 'hihg' } }))).toThrow(
+        /model\.reasoning\.effort Invalid option/,
+      );
+      expect(() => createBot(definition({ id: 'm', verbosity: 'short' }))).toThrow(
+        /model\.verbosity Invalid option/,
+      );
+      expect(() => createBot(definition({ id: 'm', reasoningEffort: 'low' }))).toThrow(
+        /model Unrecognized key: "reasoningEffort"\.$/,
+      );
+      expect(() =>
+        createBot(definition({ id: 'm', reasoning: { effort: 'low', mode: 'pro' } })),
+      ).toThrow(/model\.reasoning Unrecognized key: "mode"/);
+    });
+
+    it('names the environment variable when the ID is missing, in either form', () => {
+      const definition = (model: unknown) => ({ ...base, model }) as BotDefinition;
+      expect(() => createBot(definition(undefined))).toThrow(/ASKDARE_MODEL/);
+      expect(() => createBot(definition(''))).toThrow(/model is required.*ASKDARE_MODEL/);
+      expect(() => createBot(definition({ id: '', verbosity: 'low' }))).toThrow(
+        /model\.id is required.*ASKDARE_MODEL/,
+      );
     });
   });
 });

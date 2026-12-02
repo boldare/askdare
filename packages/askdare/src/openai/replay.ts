@@ -8,7 +8,7 @@ import type { Bot } from '../bot/define-bot';
 import { newItemId } from '../conversations/items';
 import type { CompactionModel, StoredItem, StoredPart } from '../conversations/port';
 import { type CitationContext, textCitations } from './citations';
-import { toResponseInput } from './items';
+import { type InlineFiles, type MissingFiles, toResponseInput } from './items';
 
 /** The `provider` of native items written by OpenAI models. */
 const PROVIDER = 'openai';
@@ -43,9 +43,15 @@ export function promptCacheKey(bot: Bot): string {
  * prompt cache keeps matching (ADR-0024, decision 3):
  * - assistant messages go back in their output form, with their phase;
  * - native OpenAI items go back as they came, reasoning only to the model family that wrote it;
- * - everything else as `toResponseInput` writes it for an OpenAI conversation.
+ * - everything else as `toResponseInput` writes it for an OpenAI conversation, with a placeholder
+ *   for each file in `missing`, and the file store's files inline from `inline`.
  */
-export function toReplayInput(item: StoredItem, family: string): ResponseInputItem | undefined {
+export function toReplayInput(
+  item: StoredItem,
+  family: string,
+  missing?: MissingFiles,
+  inline?: InlineFiles,
+): ResponseInputItem | undefined {
   if (item.type === 'native') {
     if (item.provider !== PROVIDER) return undefined;
     if (item.family !== undefined && item.family !== family) return undefined;
@@ -67,12 +73,17 @@ export function toReplayInput(item: StoredItem, family: string): ResponseInputIt
       // The SDK types want the output message's ID, which a stateless request doesn't need.
     } as unknown as ResponseInputItem;
   }
-  return toResponseInput(item);
+  return toResponseInput(item, missing, inline);
 }
 
 /** Stored items as the input of a stateless request, oldest first. */
-export function replayInput(items: readonly StoredItem[], family: string): ResponseInputItem[] {
-  return items.flatMap((item) => toReplayInput(item, family) ?? []);
+export function replayInput(
+  items: readonly StoredItem[],
+  family: string,
+  missing?: MissingFiles,
+  inline?: InlineFiles,
+): ResponseInputItem[] {
+  return items.flatMap((item) => toReplayInput(item, family, missing, inline) ?? []);
 }
 
 function messageParts(message: ResponseOutputMessage, context: CitationContext): StoredPart[] {
@@ -91,11 +102,12 @@ function messageParts(message: ResponseOutputMessage, context: CitationContext):
 }
 
 /**
- * Output items kept as native state: the model's encrypted reasoning, and the searches it ran with
- * their results, as an OpenAI conversation keeps them. Nothing else is replayed: a type askdare
- * doesn't request can't become input that the model reads with more authority.
+ * Output items kept as native state: the model's encrypted reasoning, and the searches it ran
+ * (file search with its results, web search with its action), as an OpenAI conversation keeps
+ * them. Nothing else is replayed: a type askdare doesn't request can't become input that the model
+ * reads with more authority.
  */
-const NATIVE: ReadonlySet<string> = new Set(['reasoning', 'file_search_call']);
+const NATIVE: ReadonlySet<string> = new Set(['reasoning', 'file_search_call', 'web_search_call']);
 
 /**
  * One output item of a stateless response as stored, with a new ID. Messages become assistant

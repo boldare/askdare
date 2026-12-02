@@ -1,12 +1,15 @@
 // The .js suffix: Next.js has no exports map, so plain Node ESM can't resolve `next/server`.
 import { after } from 'next/server.js';
-import type { AdminDashboard } from '../admin/dashboard';
+import type { AdminDashboard, AdminRole } from '../admin/dashboard';
 import type { AdminStore } from '../admin/port';
 import { isBasePath } from '../base-path';
 import { type BotHandle, botOf, compactionWarnings } from '../bot/define-bot';
+import { checkHostedTools } from '../bot/web-search';
 import type { ConversationStore } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
 import { AskdareError, forLog } from '../errors';
+import { FILE_RETENTION_DAYS } from '../files/attachments';
+import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
 import type { ModelGateway } from '../gateway';
 import {
@@ -33,6 +36,7 @@ import type { TurnEventLog } from '../resume/turn-log';
 import { createIdentityVerifier, type IdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { type AdminWriter, adminWriter } from '../server/admin-records';
+import type { EvalOptions } from '../server/eval';
 import { explain, TROUBLESHOOTING } from '../server/explain';
 import type { ChatFeedbackReport } from '../server/feedback-report';
 import { createRequestHandler } from '../server/handler';
@@ -40,6 +44,9 @@ import { hookError } from '../server/stream-turn';
 import { type ChatSweepOptions, type ChatSweepResult, createSweep } from '../server/sweep';
 import type { ChatTranscriptReport } from '../server/transcript-report';
 import type { ChatUsageReport } from '../server/usage-report';
+
+/** OpenAI's limit on the files of one request, together (ADR-0037). */
+const MAX_REQUEST_FILE_BYTES = 50_000_000;
 
 export interface ChatHandlerOptions {
   readonly bots: readonly BotHandle[];
@@ -63,6 +70,13 @@ export interface ChatHandlerOptions {
    * with no database of yours. Chosen on the server only; the widget never picks it.
    */
   readonly conversations?: ConversationStore;
+  /**
+   * Visitors' attachments in your own storage (ADR-0037), such as `s3Files()` from
+   * `@boldare/askdare-s3`: each turn reads them back and sends them inline, so nothing is kept at
+   * OpenAI Files. Needs a `conversations` store that keeps items, such as `postgresConversations()`;
+   * refused with `openaiConversations()`. Without it, attachments go to OpenAI Files.
+   */
+  readonly files?: ChatHandlerFilesOptions;
   /**
    * Resuming an answer after a dropped connection (ADR-0027): each turn writes its events to a
    * log for a few minutes, and a client that lost its stream continues it from there.
@@ -123,6 +137,25 @@ export interface ChatHandlerOptions {
    * `<basePath>/admin`.
    */
   readonly admin?: ChatHandlerAdminOptions;
+  /**
+   * Turns on `POST <basePath>/eval` for `npx @boldare/askdare eval` (ADR-0035), even as `eval: {}`:
+   * regression tests of the bots' answers, run against this app by a caller that knows
+   * `CHAT_SECRET`. Eval turns count toward each bot's `dailyTokens` and reach `onUsage` with
+   * `source: 'eval'`; they never reach `onTranscript`, `onFeedback`, `onHandoff`, `onLead` or the
+   * admin store. Off unless set. With `cases`, the console's Tests view runs those case files too,
+   * for a `developer`. See docs/eval.md.
+   */
+  readonly eval?: EvalOptions;
+}
+
+export interface ChatHandlerFilesOptions {
+  /** Where the files live, such as `s3Files()` from `@boldare/askdare-s3`, or `memoryFiles()`. */
+  readonly store: FileStore;
+  /**
+   * Days a file is kept, once the app calls `sweep()` on a schedule: older files are deleted even
+   * while their conversation lives on, and the model then gets a placeholder. Default 30, at most 400.
+   */
+  readonly retentionDays?: number;
 }
 
 export interface ChatHandlerAdminOptions {
@@ -139,14 +172,26 @@ export interface ChatHandlerAdminOptions {
   readonly console?: ChatHandlerAdminConsoleOptions;
 }
 
+/** A console user's role and, optionally, the bots they may see (ADR-0034). */
+export interface ChatHandlerAdminUser {
+  readonly role: AdminRole;
+  /** The bot IDs the user sees records and configuration of: at least one. Without it, every bot. */
+  readonly bots?: readonly [string, ...string[]];
+}
+
 export interface ChatHandlerAdminConsoleOptions {
   /**
    * Users who may sign in with an identity token: the `sub` of a JWT signed with
    * `IDENTITY_SECRET`, audience `askdare:admin`, at most 10 minutes long, passed to the console
-   * as `<basePath>/admin#identity=<jwt>`. Without it, only `ADMIN_SECRET` signs in; one of the
-   * two is required.
+   * as `<basePath>/admin#identity=<jwt>`. Without it, only `ADMIN_SECRET` signs in, as an `owner`;
+   * one of the two is required.
+   *
+   * A map gives each user a role (`viewer`, `reviewer`, `developer` or `owner`) and, with
+   * `{ role, bots }`, limits them to some bots. A list gives each user `developer` on every bot.
+   * Checked on the console's first request: an unknown role or `bots: []` is a setup error. A
+   * change of a user's role or bots ends their sessions at their next request.
    */
-  readonly allow?: readonly string[];
+  readonly allow?: readonly string[] | Readonly<Record<string, AdminRole | ChatHandlerAdminUser>>;
   /** The stage 2 dashboard, such as `adminDashboard()` from `@boldare/askdare-admin`. Needs `store`. */
   readonly dashboard?: AdminDashboard;
 }
@@ -281,8 +326,49 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     options.conversations ??
     openaiConversations(options.openaiApiKey === undefined ? {} : { apiKey: options.openaiApiKey });
   const bots = options.bots.map(botOf);
+  // Every bot runs on OpenAI, whose Responses API hosts web search; ADR-0026's provider profiles
+  // will pass their own capabilities here (ADR-0038, decision 3).
+  checkHostedTools(bots, { webSearch: true });
   for (const warning of compactionWarnings(bots, historyReader(conversations) !== undefined)) {
     console.warn(`[askdare] ${warning}`);
+  }
+  const fileOptions = options.files;
+  const fileRetentionDays = fileOptions?.retentionDays ?? FILE_RETENTION_DAYS;
+  if (fileOptions) {
+    if (!Number.isInteger(fileRetentionDays) || fileRetentionDays < 1 || fileRetentionDays > 400) {
+      throw new TypeError(
+        '[askdare] files.retentionDays must be a whole number of days, 1 to 400.',
+      );
+    }
+    // An OpenAI conversation would store the inline bytes at OpenAI, which isn't eligible for Zero
+    // Data Retention either, while the app believes they are in its bucket (ADR-0037, decision 3).
+    if (historyReader(conversations) !== undefined) {
+      throw new TypeError(
+        '[askdare] files needs a conversation store that keeps items, such as postgresConversations() from @boldare/askdare-postgres. With openaiConversations(), each turn would store the files inline in the OpenAI conversation, which is kept at OpenAI and not eligible for Zero Data Retention.',
+      );
+    }
+    if (!fileOptions.store.sweep) {
+      console.warn(
+        '[askdare] The file store has no sweep(), so files.retentionDays deletes nothing: add a lifecycle rule to its bucket that deletes files after that many days.',
+      );
+    }
+    for (const bot of bots) {
+      const allowed = bot.attachments;
+      if (allowed && allowed.maxPerConversation < allowed.maxPerMessage) {
+        throw new TypeError(
+          `[askdare] Bot "${bot.id}": attachments.maxPerConversation (${allowed.maxPerConversation}) must be at least maxPerMessage (${allowed.maxPerMessage}).`,
+        );
+      }
+      // Every turn replays every file, and OpenAI takes at most 50 MB of files per request.
+      if (
+        allowed &&
+        allowed.maxPerConversation * Math.ceil(allowed.maxBytes / 3) * 4 > MAX_REQUEST_FILE_BYTES
+      ) {
+        throw new TypeError(
+          `[askdare] Bot "${bot.id}": attachments.maxPerConversation × maxBytes, Base64-encoded, must stay under OpenAI's 50 MB of files per request. Lower one of them.`,
+        );
+      }
+    }
   }
   const adminOptions = options.admin;
   const retentionDays = adminOptions?.retentionDays ?? 30;
@@ -296,9 +382,8 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   if (consoleOptions?.dashboard && !adminOptions?.store) {
     throw new TypeError('[askdare] admin.console.dashboard needs admin.store.');
   }
-  // Whether ADMIN_SECRET or `allow` is set is checked by the console on its first request, like
-  // the other secrets, so `next build` never needs it.
-  const allow = consoleOptions?.allow ?? [];
+  // Whether ADMIN_SECRET or `allow` is set, and `allow` itself, are checked by the console on its
+  // first request, like the other secrets, so `next build` never needs them.
   const trustProxy = options.limits?.trustProxy ?? 'auto';
   const development = process.env['NODE_ENV'] === 'development';
   const onError = guard('onError', options.onError);
@@ -387,15 +472,17 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     explain: development ? explain : undefined,
     sharedLimits: store.shared,
     conversations,
+    files: fileOptions?.store,
     resume: turnLog,
     gateway: gatewayOf,
+    eval: options.eval,
     admin: adminOptions
       ? {
           writer,
           retentionDays,
           console: consoleOptions
             ? {
-                allow,
+                allow: consoleOptions.allow,
                 dashboard: consoleOptions.dashboard,
                 secret: adminSecret,
                 // Only when the console is on, so other apps never evaluate its assets.
@@ -448,6 +535,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   const sweep = createSweep({
     conversations,
     gateway: gatewayOf,
+    files: fileOptions ? { store: fileOptions.store, retentionDays: fileRetentionDays } : undefined,
     admin: writer ? { writer, retentionDays } : undefined,
     onError: report,
   });

@@ -2,6 +2,7 @@ export type {
   AdminDashboard,
   AdminDashboardHandler,
   AdminDashboardRequest,
+  AdminRole,
 } from './admin/dashboard';
 export { memoryAdminStore } from './admin/memory';
 export type {
@@ -32,13 +33,16 @@ export type {
   AttachmentConfig,
   BotContext,
   BotDefinition,
+  BotExperiment,
   BotHandle,
   BotLimits,
   BotSecurity,
+  BotVersion,
   HandoffAvailabilityContext,
   HandoffConfig,
   HandoffLimits,
   KnowledgeConfig,
+  RemoteCallLimits,
   VoiceConfig,
   WidgetConfig,
 } from './bot/define-bot';
@@ -50,6 +54,8 @@ export type {
   GuardVerdict,
   ModerationConfig,
 } from './bot/guardrails';
+export type { BotModel, ReasoningEffort, Verbosity } from './bot/model-settings';
+export type { WebSearchConfig, WebSearchLimits } from './bot/web-search';
 export { memoryConversations } from './conversations/memory';
 export type {
   CompactionModel,
@@ -65,6 +71,8 @@ export type {
   StoredPart,
 } from './conversations/port';
 export { VersionConflictError } from './conversations/port';
+export { memoryFiles } from './files/memory';
+export type { FileStore, FileStoreCheck, StoredFile, StoredFileInput } from './files/port';
 export type {
   Form,
   FormDefinition,
@@ -106,5 +114,20 @@ export { turnstile } from './security/turnstile';
 export type { PresetName, ThemeTokens, ThemeVariants } from './theme/presets';
 export type { ColorScheme, ThemeDefinition } from './theme/theme';
 export { defineTheme } from './theme/theme';
-export type { Tool, ToolContext, ToolDefinition } from './tools/define-tool';
+export type {
+  LoadedTool,
+  Tool,
+  ToolApproval,
+  ToolCheck,
+  ToolContext,
+  ToolDefinition,
+  ToolKind,
+  ToolLoadContext,
+} from './tools/define-tool';
 export { defineTool } from './tools/define-tool';
+export type {
+  HttpToolDefinition,
+  HttpToolMethod,
+  HttpToolQueryValue,
+} from './tools/http-tool';
+export { httpTool } from './tools/http-tool';

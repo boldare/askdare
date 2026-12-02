@@ -1,6 +1,9 @@
 import { EncryptJWT, errors, jwtDecrypt } from 'jose';
+import { ADMIN_ROLES, type AdminRole } from '../admin/dashboard';
 import type { AttachmentKind } from '../attachments/files';
+import { VERSION_NAME } from '../bot/versions';
 import { AskdareError } from '../errors';
+import { isStoreFileId, OPENAI_FILE_ID } from '../files/attachments';
 import type { VerifiedIdentity, VisitorIdentity } from './identity';
 
 const ISSUER = 'askdare';
@@ -9,8 +12,16 @@ const RESUME_TYP = 'askdare-resume+jwt';
 const ATTACHMENT_TYP = 'askdare-attachment+jwt';
 const FEEDBACK_TYP = 'askdare-feedback+jwt';
 const DOCTOR_TYP = 'askdare-doctor+jwt';
+const EVAL_TYP = 'askdare-eval+jwt';
 const HISTORY_TYP = 'askdare-history+jwt';
 const FORM_TYP = 'askdare-form+jwt';
+const APPROVAL_TYP = 'askdare-approval+jwt';
+/** An approval handle is valid for 10 minutes (ADR-0038, settled question 12). */
+export const APPROVAL_TTL_SECONDS: number = 10 * 60;
+/** A SHA-256, hex. */
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+/** A tool's name, as `defineTool` checks it. */
+const TOOL_NAME_CLAIM = /^[A-Za-z0-9_-]{1,64}$/;
 /** A form handle is valid for 24 hours (ADR-0031, decision 4). */
 const FORM_TTL_SECONDS = 24 * 60 * 60;
 /** A call's ID from the model, or one the server minted for a visitor's handoff. */
@@ -18,6 +29,8 @@ const CALL_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const FORM_NAME_CLAIM = /^[a-z0-9_]{1,32}$/;
 const HANDOFF_ID = /^ho_[0-9a-f]{32}$/;
 const LOCALE_CLAIM = /^[A-Za-z0-9-]{1,35}$/;
+/** A prompt version's name (ADR-0039), as `defineBot` checks it. */
+const VERSION_CLAIM = VERSION_NAME;
 const HANDOFF_REASON_CLAIM = /^(visitor_asked|cannot_help|complaint|sensitive|sales)$/;
 const ADMIN_TYP = 'askdare-admin+jwt';
 const ADMIN_REF_TYP = 'askdare-admin-ref+jwt';
@@ -30,12 +43,14 @@ const ADMIN_SESSION = /^s_[0-9a-f]{32}$/;
 const STORE_CURSOR_MAX = 1024;
 const DOCTOR_AUDIENCE = 'askdare-doctor';
 const DOCTOR_TTL_SECONDS = 120;
+const EVAL_AUDIENCE = 'askdare-eval';
+/** Checked when a run starts; `askdare eval` mints one per request (ADR-0035, decision 4). */
+const EVAL_TTL_SECONDS = 300;
 const MIN_SECRET_LENGTH = 32;
 const MIN_DISTINCT_CHARACTERS = 12;
 const VISITOR_ID = /^v_[0-9a-f]{32}$/;
 /** OpenAI's `conv_…`, or another conversation store's own ID, such as a UUID (ADR-0024). */
 const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const FILE_ID = /^file-[A-Za-z0-9_-]{1,128}$/;
 /**
  * The ID of an answer a feedback handle names: OpenAI's `msg_…` in its conversations, an item
  * store's `itm_…` (`newItemId`), which stateless turns write (ADR-0024).
@@ -43,6 +58,13 @@ const FILE_ID = /^file-[A-Za-z0-9_-]{1,128}$/;
 export const ANSWER_ITEM_ID: RegExp = /^(?:msg|itm)_[A-Za-z0-9_-]{1,128}$/;
 /** How long after expiry an access token still identifies its visitor for a renewal. */
 const RENEWAL_GRACE_SECONDS = 60 * 60;
+
+/** The `ver` claim of a grant that has a prompt version. */
+const versionClaim = (version: string | undefined): { ver?: string } =>
+  version === undefined ? {} : { ver: version };
+/** A `ver` claim is absent (a handle sealed before 0.8) or a version's name. */
+const validVersion = (ver: unknown): ver is string | undefined =>
+  ver === undefined || (typeof ver === 'string' && VERSION_CLAIM.test(ver));
 const encoder = new TextEncoder();
 
 export interface TokenServiceOptions {
@@ -83,6 +105,11 @@ export interface ResumeGrant {
   readonly conversationId: string;
   /** Set when the conversation started while signed in: only that user may resume it. */
   readonly identityKey?: string | undefined;
+  /**
+   * The conversation's prompt version (ADR-0039), sealed when it was created; absent in handles
+   * issued before 0.8, which read as the bot's own version.
+   */
+  readonly version?: string | undefined;
 }
 
 /** An answer a visitor may rate: its conversation and the provider's ID of the message. */
@@ -92,6 +119,8 @@ export interface FeedbackGrant {
   readonly itemId: string;
   /** Set when the conversation is bound to a signed-in user, as in `ResumeGrant`. */
   readonly identityKey?: string | undefined;
+  /** The prompt version that wrote the answer, as in `ResumeGrant`. */
+  readonly version?: string | undefined;
 }
 
 /**
@@ -108,6 +137,8 @@ export interface FormGrant {
   readonly purpose: 'lead' | 'handoff' | 'message';
   /** The visitor's language when it was shown, for the reports and the `toModel` labels. */
   readonly locale: string;
+  /** The conversation's prompt version, for the reports, as in `ResumeGrant`. */
+  readonly version?: string | undefined;
   /** For a handoff's form: the handoff it continues. */
   readonly handoff?:
     | {
@@ -118,6 +149,22 @@ export interface FormGrant {
         readonly summary?: string | undefined;
       }
     | undefined;
+}
+
+/**
+ * A call that waits for the visitor's approval (ADR-0038, decision 4): bound to the bot, the
+ * visitor or signed-in user, the conversation, the call and the hash of its arguments as stored,
+ * so the answer can only act on that call with those arguments.
+ */
+export interface ApprovalGrant {
+  readonly visitorId: string;
+  readonly identityKey?: string | undefined;
+  readonly conversationId: string;
+  readonly callId: string;
+  /** The tool's name. */
+  readonly name: string;
+  /** SHA-256 of the call's arguments as stored, hex. */
+  readonly hash: string;
 }
 
 /**
@@ -134,6 +181,8 @@ export interface AttachmentGrant {
   readonly visitorId: string;
   readonly fileId: string;
   readonly kind: AttachmentKind;
+  /** Absent for an OpenAI file; `file-store` for one in the app's file store (ADR-0037). */
+  readonly location?: 'file-store' | undefined;
   /** Server estimate of the input tokens the file adds to a turn. */
   readonly tokens: number;
 }
@@ -178,6 +227,13 @@ export interface TokenService {
   /** Throws `not_found`, so a forged, expired or foreign handle reveals nothing. */
   verifyForm(token: string, botId: string): Promise<FormGrant>;
   /**
+   * The handle of a call that waits for the visitor's approval (ADR-0038), valid for 10 minutes,
+   * or for `ttlSeconds` when a reload issues it again for the rest of them.
+   */
+  issueApproval(botId: string, grant: ApprovalGrant, ttlSeconds?: number): Promise<IssuedToken>;
+  /** Throws `not_found`, so a forged, expired or foreign handle reveals nothing. */
+  verifyApproval(token: string, botId: string): Promise<ApprovalGrant>;
+  /**
    * The `before` cursor of `POST /history`: opaque to clients, and bound to the bot and the
    * conversation, so it can't name another conversation or a store cursor the server didn't
    * return. Lives as long as a resume handle.
@@ -189,16 +245,34 @@ export interface TokenService {
   issueDoctor(): Promise<IssuedToken>;
   /** Throws `unauthorized`. */
   verifyDoctor(token: string): Promise<void>;
+  /**
+   * A 5-minute token with which `askdare eval` proves it knows `CHAT_SECRET` (ADR-0035): a type
+   * and audience of its own, so it reaches `/eval` only and nothing else reaches `/eval`.
+   */
+  issueEval(): Promise<IssuedToken>;
+  /** Throws `unauthorized`. */
+  verifyEval(token: string): Promise<void>;
   /** A 15-minute console session token (ADR-0032). */
   issueAdmin(
     grant: Omit<AdminGrant, 'session'>,
   ): Promise<IssuedToken & { readonly grant: AdminGrant }>;
   /** Throws `unauthorized`, or `session_expired` once it ran out. */
   verifyAdmin(token: string): Promise<AdminGrant & { readonly expiresAt: number }>;
-  /** A conversation reference for the console's browser, valid until the session ends. */
-  sealAdminReference(conversationId: string, session: string, expiresAt: number): Promise<string>;
+  /**
+   * A conversation reference for the console's browser, valid until the session ends. A
+   * playground conversation's carries the prompt version the owner picked (ADR-0039).
+   */
+  sealAdminReference(
+    conversationId: string,
+    session: string,
+    expiresAt: number,
+    version?: string | undefined,
+  ): Promise<string>;
   /** The conversation behind a reference sealed for this session; undefined otherwise. */
-  openAdminReference(reference: string, session: string): Promise<string | undefined>;
+  openAdminReference(
+    reference: string,
+    session: string,
+  ): Promise<{ readonly conversationId: string; readonly version?: string } | undefined>;
 }
 
 /** A console session (ADR-0032, decision 8). */
@@ -207,8 +281,15 @@ export interface AdminGrant {
   readonly session: string;
   /** Who signed in: `secret`, or `user:<sub>` for an allowlisted identity. */
   readonly subject: string;
-  /** A pseudonym of `ADMIN_SECRET` or of the subject; a rotated secret no longer matches. */
+  /**
+   * A pseudonym of `ADMIN_SECRET`, or of the subject with its role and bots: a rotated secret, or
+   * a changed role or scope, no longer matches (ADR-0034, decision 5).
+   */
   readonly fingerprint: string;
+  /** What the session may do (ADR-0034). */
+  readonly role: AdminRole;
+  /** The bots in the session's scope, sorted; `undefined` for every bot. */
+  readonly bots?: readonly string[] | undefined;
 }
 
 interface DerivedKey {
@@ -373,18 +454,20 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       issue(RESUME_TYP, botId, grant.visitorId, resumeTtl, {
         cid: grant.conversationId,
         ...(grant.identityKey ? { ids: grant.identityKey } : {}),
+        ...versionClaim(grant.version),
       }),
 
     async verifyResume(token, botId) {
       try {
         const { payload } = await verify(token, RESUME_TYP, botId);
-        const { cid, ids } = payload;
+        const { cid, ids, ver } = payload;
         if (
           typeof payload.sub !== 'string' ||
           !VISITOR_ID.test(payload.sub) ||
           typeof cid !== 'string' ||
           !CONVERSATION_ID.test(cid) ||
-          (ids !== undefined && typeof ids !== 'string')
+          (ids !== undefined && typeof ids !== 'string') ||
+          !validVersion(ver)
         ) {
           throw new AskdareError('not_found');
         }
@@ -392,6 +475,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           visitorId: payload.sub,
           conversationId: cid,
           ...(ids === undefined ? {} : { identityKey: ids }),
+          ...(ver === undefined ? {} : { version: ver }),
         };
       } catch (error) {
         throw new AskdareError('not_found', { cause: error });
@@ -403,6 +487,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         fid: grant.fileId,
         knd: grant.kind,
         est: grant.tokens,
+        ...(grant.location ? { loc: grant.location } : {}),
       }),
 
     async verifyAttachment(token, botId) {
@@ -418,12 +503,14 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       } catch (error) {
         throw invalid(error);
       }
-      const { fid, knd, est } = payload;
+      const { fid, knd, est, loc } = payload;
       if (
         typeof payload.sub !== 'string' ||
         !VISITOR_ID.test(payload.sub) ||
         typeof fid !== 'string' ||
-        !FILE_ID.test(fid) ||
+        (loc !== undefined && loc !== 'file-store') ||
+        // Each kind of ID only for its own place (ADR-0037, decision 5).
+        !(loc === 'file-store' ? isStoreFileId(fid) : OPENAI_FILE_ID.test(fid)) ||
         (knd !== 'image' && knd !== 'pdf') ||
         typeof est !== 'number' ||
         !Number.isSafeInteger(est) ||
@@ -431,7 +518,13 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       ) {
         throw invalid();
       }
-      return { visitorId: payload.sub, fileId: fid, kind: knd, tokens: est };
+      return {
+        visitorId: payload.sub,
+        fileId: fid,
+        kind: knd,
+        tokens: est,
+        ...(loc === 'file-store' ? { location: loc } : {}),
+      };
     },
 
     issueFeedback: (botId, grant) =>
@@ -439,12 +532,13 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         cid: grant.conversationId,
         iid: grant.itemId,
         ...(grant.identityKey ? { ids: grant.identityKey } : {}),
+        ...versionClaim(grant.version),
       }),
 
     async verifyFeedback(token, botId) {
       try {
         const { payload } = await verify(token, FEEDBACK_TYP, botId);
-        const { cid, iid, ids } = payload;
+        const { cid, iid, ids, ver } = payload;
         if (
           typeof payload.sub !== 'string' ||
           !VISITOR_ID.test(payload.sub) ||
@@ -452,7 +546,8 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           !CONVERSATION_ID.test(cid) ||
           typeof iid !== 'string' ||
           !ANSWER_ITEM_ID.test(iid) ||
-          (ids !== undefined && typeof ids !== 'string')
+          (ids !== undefined && typeof ids !== 'string') ||
+          !validVersion(ver)
         ) {
           throw new AskdareError('not_found');
         }
@@ -461,6 +556,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           conversationId: cid,
           itemId: iid,
           ...(ids === undefined ? {} : { identityKey: ids }),
+          ...(ver === undefined ? {} : { version: ver }),
         };
       } catch (error) {
         throw new AskdareError('not_found', { cause: error });
@@ -475,6 +571,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         pur: grant.purpose,
         loc: grant.locale,
         ...(grant.identityKey ? { ids: grant.identityKey } : {}),
+        ...versionClaim(grant.version),
         ...(grant.handoff
           ? {
               hid: grant.handoff.id,
@@ -488,7 +585,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     async verifyForm(token, botId) {
       try {
         const { payload } = await verify(token, FORM_TYP, botId);
-        const { cid, cal, frm, pur, loc, ids, hid, hrs, htr, hsm } = payload;
+        const { cid, cal, frm, pur, loc, ids, ver, hid, hrs, htr, hsm } = payload;
         const handoff = pur === 'handoff' || pur === 'message';
         if (
           typeof payload.sub !== 'string' ||
@@ -503,6 +600,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           typeof loc !== 'string' ||
           !LOCALE_CLAIM.test(loc) ||
           (ids !== undefined && typeof ids !== 'string') ||
+          !validVersion(ver) ||
           (handoff &&
             (typeof hid !== 'string' ||
               !HANDOFF_ID.test(hid) ||
@@ -521,6 +619,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           purpose: pur,
           locale: loc,
           ...(ids === undefined ? {} : { identityKey: ids as string }),
+          ...(ver === undefined ? {} : { version: ver as string }),
           ...(handoff
             ? {
                 handoff: {
@@ -531,6 +630,53 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
                 },
               }
             : {}),
+        };
+      } catch (error) {
+        throw new AskdareError('not_found', { cause: error });
+      }
+    },
+
+    issueApproval: (botId, grant, ttlSeconds = APPROVAL_TTL_SECONDS) =>
+      issue(
+        APPROVAL_TYP,
+        botId,
+        grant.visitorId,
+        Math.max(1, Math.min(APPROVAL_TTL_SECONDS, Math.ceil(ttlSeconds))),
+        {
+          cid: grant.conversationId,
+          cal: grant.callId,
+          tnm: grant.name,
+          sha: grant.hash,
+          ...(grant.identityKey ? { ids: grant.identityKey } : {}),
+        },
+      ),
+
+    async verifyApproval(token, botId) {
+      try {
+        const { payload } = await verify(token, APPROVAL_TYP, botId);
+        const { cid, cal, tnm, sha, ids } = payload;
+        if (
+          typeof payload.sub !== 'string' ||
+          !VISITOR_ID.test(payload.sub) ||
+          typeof cid !== 'string' ||
+          !CONVERSATION_ID.test(cid) ||
+          typeof cal !== 'string' ||
+          !CALL_ID.test(cal) ||
+          typeof tnm !== 'string' ||
+          !TOOL_NAME_CLAIM.test(tnm) ||
+          typeof sha !== 'string' ||
+          !SHA256_HEX.test(sha) ||
+          (ids !== undefined && typeof ids !== 'string')
+        ) {
+          throw new AskdareError('not_found');
+        }
+        return {
+          visitorId: payload.sub,
+          conversationId: cid,
+          callId: cal,
+          name: tnm,
+          hash: sha,
+          ...(ids === undefined ? {} : { identityKey: ids as string }),
         };
       } catch (error) {
         throw new AskdareError('not_found', { cause: error });
@@ -583,11 +729,24 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       }
     },
 
+    issueEval: () => issue(EVAL_TYP, EVAL_AUDIENCE, 'eval', EVAL_TTL_SECONDS),
+
+    async verifyEval(token) {
+      try {
+        const { payload } = await verify(token, EVAL_TYP, EVAL_AUDIENCE);
+        if (payload.sub !== 'eval') throw new AskdareError('unauthorized');
+      } catch {
+        throw new AskdareError('unauthorized');
+      }
+    },
+
     async issueAdmin(grant) {
       const session = `s_${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
       const issued = await issue(ADMIN_TYP, ADMIN_AUDIENCE, session, ADMIN_TTL_SECONDS, {
         adm: grant.subject,
         afp: grant.fingerprint,
+        rol: grant.role,
+        ...(grant.bots === undefined ? {} : { bts: [...grant.bots] }),
       });
       return { ...issued, grant: { ...grant, session } };
     },
@@ -595,17 +754,27 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     async verifyAdmin(token) {
       try {
         const { payload } = await verify(token, ADMIN_TYP, ADMIN_AUDIENCE);
-        const { adm, afp, exp } = payload;
+        const { adm, afp, rol, bts, exp } = payload;
         if (
           typeof payload.sub !== 'string' ||
           !ADMIN_SESSION.test(payload.sub) ||
           typeof adm !== 'string' ||
           typeof afp !== 'string' ||
+          !ADMIN_ROLES.includes(rol as AdminRole) ||
+          (bts !== undefined &&
+            !(Array.isArray(bts) && bts.every((bot) => typeof bot === 'string'))) ||
           typeof exp !== 'number'
         ) {
           throw new AskdareError('unauthorized');
         }
-        return { session: payload.sub, subject: adm, fingerprint: afp, expiresAt: exp };
+        return {
+          session: payload.sub,
+          subject: adm,
+          fingerprint: afp,
+          role: rol as AdminRole,
+          ...(bts === undefined ? {} : { bots: bts as string[] }),
+          expiresAt: exp,
+        };
       } catch (error) {
         if (error instanceof errors.JWTExpired) {
           throw new AskdareError('session_expired', { cause: error });
@@ -614,10 +783,14 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
       }
     },
 
-    async sealAdminReference(conversationId, session, expiresAt) {
+    async sealAdminReference(conversationId, session, expiresAt, version) {
       const ttl = Math.max(1, expiresAt - now());
-      return (await issue(ADMIN_REF_TYP, ADMIN_REF_AUDIENCE, conversationId, ttl, { ses: session }))
-        .token;
+      return (
+        await issue(ADMIN_REF_TYP, ADMIN_REF_AUDIENCE, conversationId, ttl, {
+          ses: session,
+          ...versionClaim(version),
+        })
+      ).token;
     },
 
     async openAdminReference(reference, session) {
@@ -626,11 +799,16 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         if (
           typeof payload.sub !== 'string' ||
           !CONVERSATION_ID.test(payload.sub) ||
-          payload['ses'] !== session
+          payload['ses'] !== session ||
+          !validVersion(payload['ver'])
         ) {
           return undefined;
         }
-        return payload.sub;
+        const version = payload['ver'];
+        return {
+          conversationId: payload.sub,
+          ...(version === undefined ? {} : { version }),
+        };
       } catch {
         return undefined;
       }

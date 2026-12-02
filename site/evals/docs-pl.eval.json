@@ -1,0 +1,38 @@
+{
+  "$schema": "../node_modules/@boldare/askdare/eval.schema.json",
+  "version": 1,
+  "bot": "docs",
+  "language": "pl",
+  "cases": [
+    {
+      "id": "pl/kb-sync",
+      "tags": ["cross-language"],
+      "turns": ["Jak zsynchronizować folder z dokumentami z bazą wiedzy?"],
+      "expect": {
+        "facts": [["kb sync"]],
+        "cite": ["knowledge-base.md", "cli.md"],
+        "answerLanguage": true
+      }
+    },
+    {
+      "id": "pl/cookies",
+      "tags": ["cross-language"],
+      "turns": ["Czy czat zapisuje ciasteczka?"],
+      "expect": {
+        "cite": ["privacy.md", "embedding.md", "compliance.md"],
+        "reference": "Nie, czat nie ustawia ciasteczek.",
+        "answerLanguage": true
+      }
+    },
+    {
+      "id": "pl/node",
+      "tags": ["cross-language"],
+      "turns": ["Jakiej wersji Node.js wymaga askdare?"],
+      "expect": {
+        "facts": [["22"]],
+        "cite": ["getting-started.md", "cli.md", "support.md", "compliance.md"],
+        "answerLanguage": true
+      }
+    }
+  ]
+}

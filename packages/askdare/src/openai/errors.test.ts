@@ -7,7 +7,7 @@ import {
 } from 'openai';
 import { describe, expect, it } from 'vitest';
 import { AskdareError, loggableMessage, TurnAbortedError } from '../errors';
-import { fromOpenAIError } from './errors';
+import { fromOpenAIError, missingFileError } from './errors';
 
 const apiError = (status: number, body: object, headers: Record<string, string> = {}): APIError =>
   APIError.generate(status, { error: body }, undefined, new Headers(headers));
@@ -89,6 +89,75 @@ describe('fromOpenAIError', () => {
     expect(asAskdare(none).retryAfterMs).toBeUndefined();
   });
 
+  it('tells a Flex request without capacity to wait, and never a request without Flex', () => {
+    // flex-processing guide: "429 Resource Unavailable", with no code given; not billed.
+    const unavailable = apiError(
+      429,
+      { message: 'Resource unavailable for org-secret.', type: 'rate_limit_error' },
+      { 'retry-after': '20' },
+    );
+    const flex = asAskdare(fromOpenAIError(unavailable, false, 'flex'));
+    expect(flex).toMatchObject({
+      code: 'upstream_error',
+      params: { reason: 'flex_unavailable' },
+      retryAfterMs: 20_000,
+    });
+    expect(flex.message).not.toContain('org-secret');
+    // The same answer to a request at the default tier is a plain upstream_error.
+    expect(asAskdare(fromOpenAIError(unavailable, false)).params).toBeUndefined();
+  });
+
+  it('tells a streamed Flex request without capacity to wait', () => {
+    // Verified live on 2026-12-01: a stream's error event, so no HTTP status.
+    const streamed = new APIError(
+      undefined,
+      {
+        code: 'flex_unavailable',
+        message:
+          'Flex processing is temporarily unavailable. Please try again later or use standard processing.',
+      },
+      undefined,
+      new Headers(),
+    );
+    expect(asAskdare(fromOpenAIError(streamed, false, 'flex'))).toMatchObject({
+      code: 'upstream_error',
+      params: { reason: 'flex_unavailable' },
+    });
+    expect(asAskdare(fromOpenAIError(streamed, false)).params).toBeUndefined();
+  });
+
+  it('stops on billing errors of a Flex request as on any other', () => {
+    for (const code of [
+      'credit_balance_exhausted',
+      'insufficient_quota',
+      'project_spend_limit_exceeded',
+      'organization_spend_limit_exceeded',
+      'organization_usage_limit_exceeded',
+    ]) {
+      const error = asAskdare(fromOpenAIError(apiError(429, { code }), false, 'flex'));
+      expect(error.code).toBe('upstream_error');
+      expect(error.params).toBeUndefined();
+    }
+    const quota = apiError(429, { type: 'insufficient_quota', code: null });
+    expect(asAskdare(fromOpenAIError(quota, false, 'flex')).params).toBeUndefined();
+  });
+
+  it('makes a Flex tier the project or model rejects a configuration error', () => {
+    // error-codes guide: "400 - Invalid service_tier argument", param service_tier.
+    const rejected = apiError(400, {
+      message: 'Invalid service_tier argument: The requested service tier is not allowed.',
+      type: 'invalid_request_error',
+      param: 'service_tier',
+      code: null,
+    });
+    const error = asAskdare(fromOpenAIError(rejected, false, 'flex'));
+    expect(error.code).toBe('bot_unavailable');
+    expect(causeOf(error)).toMatchObject({
+      code: 'model_setting_rejected',
+      setting: 'eval.serviceTier',
+    });
+  });
+
   it('keeps status, code and request ID in the cause, never the SDK error itself', () => {
     const error = apiError(
       500,
@@ -144,5 +213,36 @@ describe('loggableMessage', () => {
     );
     expect(loggableMessage(`Bad "${'a'.repeat(40)}"`)).toBe('Bad "[…]"');
     expect(loggableMessage('x'.repeat(400))).toHaveLength(301);
+  });
+});
+
+describe('missingFileError', () => {
+  const notFound = (message: string, code: string | null = null): APIError =>
+    apiError(404, { message, type: 'invalid_request_error', param: null, code });
+
+  it('reads every file ID from the recorded 404', () => {
+    expect(missingFileError(notFound('Files [file-a1, file-b2] were not found'))).toEqual([
+      'file-a1',
+      'file-b2',
+    ]);
+    expect(missingFileError(notFound('Files [file-a1] were not found'))).toEqual(['file-a1']);
+  });
+
+  it('knows a 404 about files whose IDs it cannot read', () => {
+    expect(missingFileError(notFound('No such File object: file-a1'))).toEqual([]);
+    expect(missingFileError(notFound('Files [] were not found'))).toEqual([]);
+  });
+
+  it('leaves every other failure alone', () => {
+    expect(
+      missingFileError(notFound('The model does not exist', 'model_not_found')),
+    ).toBeUndefined();
+    expect(missingFileError(notFound("Conversation with id 'conv_1' not found"))).toBeUndefined();
+    expect(missingFileError(notFound('Not found'))).toBeUndefined();
+    expect(missingFileError(notFound('Vector store file not found'))).toBeUndefined();
+    expect(
+      missingFileError(apiError(400, { message: 'Files [file-a1] were not found' })),
+    ).toBeUndefined();
+    expect(missingFileError(new Error('Files [file-a1] were not found'))).toBeUndefined();
   });
 });

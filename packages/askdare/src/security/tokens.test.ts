@@ -194,6 +194,20 @@ describe('attachment handles', () => {
     clock += 60 * 60 + 1;
     await expect(tokens.verifyAttachment(token, 'support')).rejects.toMatchObject(invalid);
   });
+
+  it("round-trips a file store's file, and checks each kind of ID only for its own place", async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const stored = { ...grant, fileId: 'A1b2C3d4E5f6G7h8I9j0K_', location: 'file-store' } as const;
+    const { token } = await tokens.issueAttachment('support', stored);
+    await expect(tokens.verifyAttachment(token, 'support')).resolves.toEqual(stored);
+    const invalid = { code: 'invalid_input' };
+    // An OpenAI file ID in a file store's handle, and a file store's ID in an OpenAI one.
+    const mixed = await tokens.issueAttachment('support', { ...grant, location: 'file-store' });
+    await expect(tokens.verifyAttachment(mixed.token, 'support')).rejects.toMatchObject(invalid);
+    const { location: _, ...openai } = stored;
+    const swapped = await tokens.issueAttachment('support', openai);
+    await expect(tokens.verifyAttachment(swapped.token, 'support')).rejects.toMatchObject(invalid);
+  });
 });
 
 describe('feedback handles', () => {
@@ -295,10 +309,246 @@ describe('history cursors (ADR-0024, decision 7)', () => {
   });
 });
 
+describe('admin session tokens (ADR-0034, decision 5)', () => {
+  it('carry the role and the bots, which the browser cannot read', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const scoped = await tokens.issueAdmin({
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'reviewer',
+      bots: ['docs', 'support'],
+    });
+    expect(scoped.token).not.toContain('reviewer');
+    expect(await tokens.verifyAdmin(scoped.token)).toMatchObject({
+      session: scoped.grant.session,
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'reviewer',
+      bots: ['docs', 'support'],
+    });
+    const unscoped = await tokens.issueAdmin({
+      subject: 'secret',
+      fingerprint: 'f',
+      role: 'owner',
+    });
+    const verified = await tokens.verifyAdmin(unscoped.token);
+    expect(verified.role).toBe('owner');
+    expect(verified.bots).toBeUndefined();
+  });
+
+  it('refuses a token without a known role', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const issued = await tokens.issueAdmin({
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'superuser' as never,
+    });
+    await expect(tokens.verifyAdmin(issued.token)).rejects.toMatchObject({ code: 'unauthorized' });
+  });
+});
+
 describe('newVisitorId', () => {
   it('produces unique, unguessable identifiers in the accepted format', () => {
     const ids = new Set(Array.from({ length: 100 }, newVisitorId));
     expect(ids.size).toBe(100);
     expect([...ids][0]).toMatch(/^v_[0-9a-f]{32}$/);
   });
+
+  it('round-trips an eval token, which no other check accepts and which accepts no other token', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const other = await createTokenService({ secret: `${SECRET}-other` });
+    const { token, expiresAt } = await tokens.issueEval();
+    await expect(tokens.verifyEval(token)).resolves.toBeUndefined();
+    expect(expiresAt - Date.now() / 1000).toBeLessThanOrEqual(300);
+    await expect(tokens.verifyDoctor(token)).rejects.toMatchObject({ code: 'unauthorized' });
+    await expect(tokens.verifyAdmin(token)).rejects.toMatchObject({ code: 'unauthorized' });
+    await expect(tokens.verifyAccess(token, 'support')).rejects.toMatchObject({
+      code: 'unauthorized',
+    });
+    await expect(other.verifyEval(token)).rejects.toMatchObject({ code: 'unauthorized' });
+    const doctor = await tokens.issueDoctor();
+    const access = await tokens.issueAccess('support', VISITOR);
+    const admin = await tokens.issueAdmin({ subject: 'secret', fingerprint: 'f', role: 'owner' });
+    for (const foreign of [
+      doctor.token,
+      access.token,
+      admin.token,
+      await forge('askdare-eval+jwt', undefined),
+    ]) {
+      await expect(tokens.verifyEval(foreign)).rejects.toMatchObject({ code: 'unauthorized' });
+    }
+  });
+
+  it('refuses an expired eval token', async () => {
+    let now = 1_000_000;
+    const tokens = await createTokenService({ secret: SECRET, now: () => now });
+    const { token } = await tokens.issueEval();
+    now += 301;
+    await expect(tokens.verifyEval(token)).rejects.toMatchObject({ code: 'unauthorized' });
+  });
 });
+
+describe('prompt versions in grants (ADR-0039, decision 2)', () => {
+  const CONVERSATION = 'conv_123';
+  /** Every part of a compact JWE, decoded: none of them may show the version. */
+  const readable = (token: string): string =>
+    token
+      .split('.')
+      .map((part) => Buffer.from(part, 'base64url').toString('latin1'))
+      .join('\n');
+
+  it('seals the version in the resume, feedback and form handles, which the client cannot read', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const resume = await tokens.issueResume('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      version: 'shorter-answers',
+    });
+    const feedback = await tokens.issueFeedback('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      itemId: 'msg_1',
+      version: 'shorter-answers',
+    });
+    const form = await tokens.issueForm('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      callId: 'call_1',
+      form: 'contact',
+      purpose: 'lead',
+      locale: 'en',
+      version: 'shorter-answers',
+    });
+    await expect(tokens.verifyResume(resume.token, 'support')).resolves.toMatchObject({
+      version: 'shorter-answers',
+    });
+    await expect(tokens.verifyFeedback(feedback.token, 'support')).resolves.toMatchObject({
+      version: 'shorter-answers',
+    });
+    await expect(tokens.verifyForm(form.token, 'support')).resolves.toMatchObject({
+      version: 'shorter-answers',
+    });
+    for (const { token } of [resume, feedback, form]) {
+      expect(readable(token)).not.toContain('shorter');
+    }
+  });
+
+  it('reads a handle sealed before 0.8 as having no version', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const { token } = await tokens.issueResume('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+    });
+    const grant = await tokens.verifyResume(token, 'support');
+    expect(grant).toEqual({ visitorId: VISITOR, conversationId: CONVERSATION });
+    expect('version' in grant).toBe(false);
+  });
+
+  it('refuses an altered or forged handle, whatever version it claims', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const { token } = await tokens.issueResume('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      version: 'v1',
+    });
+    // A change anywhere in the ciphertext fails the authentication tag.
+    const parts = token.split('.');
+    const ciphertext = parts[3] ?? '';
+    const flipped = `${ciphertext.slice(0, 4)}${ciphertext[4] === 'A' ? 'B' : 'A'}${ciphertext.slice(5)}`;
+    const altered = [...parts.slice(0, 3), flipped, ...parts.slice(4)].join('.');
+    expect(altered).not.toBe(token);
+    await expect(tokens.verifyResume(altered, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const forged = await forge('askdare-resume+jwt', undefined, {
+      cid: CONVERSATION,
+      ver: 'shorter',
+    });
+    await expect(tokens.verifyResume(forged, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
+  it('refuses a sealed version that is not a version name', async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const { token } = await tokens.issueResume('support', {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      version: 'Not A Name',
+    });
+    await expect(tokens.verifyResume(token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
+  it("keeps the playground's version in the console's conversation reference", async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const expiresAt = Math.floor(Date.now() / 1000) + 600;
+    const session = `s_${'c'.repeat(32)}`;
+    const sealed = await tokens.sealAdminReference(CONVERSATION, session, expiresAt, 'shorter');
+    const plain = await tokens.sealAdminReference(CONVERSATION, session, expiresAt);
+    await expect(tokens.openAdminReference(sealed, session)).resolves.toEqual({
+      conversationId: CONVERSATION,
+      version: 'shorter',
+    });
+    await expect(tokens.openAdminReference(plain, session)).resolves.toEqual({
+      conversationId: CONVERSATION,
+    });
+    expect(readable(sealed)).not.toContain('shorter');
+  });
+});
+
+describe('approval handles (ADR-0038)', () => {
+  const grant = {
+    visitorId: `v_${'a'.repeat(32)}`,
+    conversationId: 'conv_1',
+    callId: 'call_1',
+    name: 'book_call',
+    hash: 'f'.repeat(64),
+  };
+
+  it('round-trips, bound to the bot, and lives ten minutes or what is left of them', async () => {
+    let now = 1_000_000;
+    const service = await createTokenService({ secret: SECRET_FOR_APPROVALS, now: () => now });
+    const issued = await service.issueApproval('support', { ...grant, identityKey: 'k' });
+    expect(issued.expiresAt).toBe(now + 600);
+    expect(await service.verifyApproval(issued.token, 'support')).toEqual({
+      ...grant,
+      identityKey: 'k',
+    });
+    await expect(service.verifyApproval(issued.token, 'other')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    // Never longer than ten minutes, whatever is asked.
+    expect((await service.issueApproval('support', grant, 3600)).expiresAt).toBe(now + 600);
+    expect((await service.issueApproval('support', grant, 42)).expiresAt).toBe(now + 42);
+    now += 601;
+    await expect(service.verifyApproval(issued.token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
+  it('is its own kind of token', async () => {
+    const service = await createTokenService({ secret: SECRET_FOR_APPROVALS });
+    const form = await service.issueForm('support', {
+      visitorId: grant.visitorId,
+      conversationId: 'conv_1',
+      callId: 'call_1',
+      form: 'contact',
+      purpose: 'lead',
+      locale: 'en',
+    });
+    await expect(service.verifyApproval(form.token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const approval = await service.issueApproval('support', grant);
+    await expect(service.verifyForm(approval.token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    await expect(service.verifyApproval('forged', 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+});
+
+const SECRET_FOR_APPROVALS = 'YXBwcm92YWwtaGFuZGxlLXNlY3JldC0xMjM0NTY3ODkw';

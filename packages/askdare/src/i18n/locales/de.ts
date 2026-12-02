@@ -49,6 +49,12 @@ export const DE: Dictionary = {
   'form.optional': '(freiwillig)',
   'form.choose': 'Bitte wählen…',
   'form.expired': 'Dieses Formular ist nicht mehr verfügbar.',
+  'approval.approve': 'Bestätigen',
+  'approval.decline': 'Ablehnen',
+  'approval.approved': 'Bestätigt.',
+  'approval.declined': 'Abgelehnt.',
+  'approval.expired':
+    'Diese Anfrage ist abgelaufen. Frag noch einmal, wenn du es weiterhin möchtest.',
   'message.attachments.one': '{count} Anhang',
   'message.attachments.other': '{count} Anhänge',
   'attachment.list': 'Anhänge',
@@ -103,6 +109,8 @@ export const DE: Dictionary = {
   'error.attachmentExpired': 'Ein Anhang ist abgelaufen oder ungültig. Bitte hänge ihn erneut an.',
   'error.filesNotAccepted': 'Dieser Assistent nimmt keine Dateien an.',
   'error.tooManyFiles': 'Hänge bis zu {count} Dateien pro Nachricht an.',
+  'error.conversationFiles':
+    'Dieses Gespräch kann bis zu {max} Dateien enthalten. Beginne ein neues, um weitere anzuhängen.',
   'error.fileType.images': 'Nur Bilder (PNG, JPEG, WebP, GIF) werden unterstützt.',
   'error.fileType.pdf': 'Nur PDF-Dateien werden unterstützt.',
   'error.fileType.both': 'Nur Bilder (PNG, JPEG, WebP, GIF) und PDF-Dateien werden unterstützt.',
@@ -122,4 +130,5 @@ export const DE: Dictionary = {
   'error.form.tooLong': 'Höchstens {max} Zeichen.',
   'error.form.option': 'Wähle eine der Optionen.',
   'error.form.invalid': 'Das enthält Zeichen, die nicht erlaubt sind.',
+  'error.approvalAnswered': 'Diese Anfrage wurde bereits beantwortet.',
 };

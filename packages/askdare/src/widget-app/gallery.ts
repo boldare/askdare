@@ -93,6 +93,19 @@ const withForm = (form: Partial<MessageForm>): readonly ChatMessage[] => [
   }),
 ];
 
+/** A call to approve under an answer (ADR-0038), in one of its states. */
+const card = (
+  callId: string,
+  summary: string,
+  state: NonNullable<ChatMessage['approval']>['state'],
+): ChatMessage['approval'] => ({
+  callId,
+  name: 'book_call',
+  summary,
+  state,
+  ...(state === 'pending' ? { handle: 'h' } : {}),
+});
+
 /** Every state a theme has to look right in. */
 export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
   welcome: { messages: [] },
@@ -170,5 +183,38 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
       errors: { email: 'error.form.email', consent: 'error.form.required' },
     }),
     config: { forms: [CONTACT] },
+  },
+  // A call that waits for the visitor's approval under the latest answer (ADR-0038).
+  approval: {
+    messages: [
+      ...conversation.slice(0, 2),
+      message('u2', 'user', 'Book us a call on Tuesday at 10:00, ana@example.com.'),
+      message('a2', 'assistant', 'I can book that call for you. Please approve it below.', {
+        approval: card(
+          'c1',
+          'Book a 30-minute call on Tuesday at 10:00 for ana@example.com',
+          'pending',
+        ),
+      }),
+    ],
+  },
+  // Each outcome: left to expire, declined, approved, with the answer after the approval.
+  'approval-answered': {
+    messages: [
+      message('a1', 'assistant', '', {
+        approval: card('c1', 'Book a call on Monday at 14:00', 'expired'),
+      }),
+      message('a2', 'assistant', '', {
+        approval: card('c2', 'Book a call on Friday at 9:00', 'declined'),
+      }),
+      message('a3', 'assistant', '', {
+        approval: card('c3', 'Book a call on Tuesday at 10:00', 'approved'),
+      }),
+      message(
+        'a4',
+        'assistant',
+        'Booked: see you on Tuesday. [Add it to your calendar](https://example.com/calendar).',
+      ),
+    ],
   },
 };

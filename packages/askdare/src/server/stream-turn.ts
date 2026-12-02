@@ -9,8 +9,13 @@ import type {
   ModelGateway,
   TokenUsage,
   ToolCallRecord,
+  TurnApprovalAnswer,
   TurnAttachment,
+  TurnFiles,
+  TurnObserver,
   TurnRequest,
+  TurnSource,
+  TurnWebSearch,
 } from '../gateway';
 import type {
   ErrorCode,
@@ -25,6 +30,7 @@ import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../protocol/version';
 import { turnKey, turnLogTtl } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
 import { type TurnLogWriter, turnLogWriter } from '../resume/turn-log-writer';
+import { loadTurnTools } from '../tools/load';
 import { addUsage, ZERO_USAGE } from '../usage';
 import { blockedError, type GuardOptions, guardInput, guardOutput } from './guardrails';
 import type { ChatTranscriptCitation, ChatTranscriptReport } from './transcript-report';
@@ -42,13 +48,44 @@ export interface StreamTurnOptions {
    */
   readonly owns?: ((info: ConversationInfo | undefined) => boolean) | undefined;
   readonly bot: Bot;
-  /** Already validated user message; empty when only files are sent. */
+  /** Who runs the turn, for `ChatUsageReport.source` and `ToolContext.source`. Default `chat`. */
+  readonly source?: TurnSource | undefined;
+  /**
+   * `eval.serviceTier`, for the eval path's turns and their compaction (ADR-0036 as built). Ignored
+   * unless `source` is `eval`: a visitor's turn never runs at Flex.
+   */
+  readonly serviceTier?: 'flex' | undefined;
+  /**
+   * The eval path only (ADR-0035): receives every protocol event the turn sends, after output
+   * checks, as the visitor would have seen them.
+   */
+  readonly onEvent?: ((event: ProtocolEvent) => void) | undefined;
+  /** The eval path only: what the turn's searches returned and its answer cited. */
+  readonly observe?: TurnObserver | undefined;
+  /** Already validated user message; empty when only files are sent, or with `approval`. */
   readonly text: string;
+  /**
+   * The visitor's answer to a card, in place of a message (ADR-0038): the call as the server read
+   * it from the stored conversation and checked against the handle.
+   */
+  readonly approval?: Omit<TurnApprovalAnswer, 'answering'> | undefined;
+  /**
+   * Gives the answer's one-time claim back when the turn fails before it answered the call, so
+   * the visitor can answer the card again.
+   */
+  readonly releaseApproval?: (() => Promise<void>) | undefined;
   /** Files from verified attachment handles. */
   readonly attachments?: readonly TurnAttachment[];
+  /** The app's file store, which replayed files are read from (ADR-0037). */
+  readonly files?: TurnFiles | undefined;
   /** What the host page says about itself; untrusted. */
   readonly pageContext?: string | undefined;
   readonly context: BotContext;
+  /**
+   * The conversation's prompt version (ADR-0039): the one sealed in its grant, or for a new
+   * conversation the one it was assigned. Its instructions answer, and every report names it.
+   */
+  readonly version: string;
   readonly visitorId: string;
   /** Conversation to continue; a new one is created when absent. */
   readonly conversationId?: string | undefined;
@@ -104,7 +141,9 @@ export interface StreamTurnOptions {
    * known. Absent for a bot with neither.
    */
   readonly actions?:
-    | ((conversationId: string) => Promise<Pick<TurnRequest, 'handoff' | 'showForm'>>)
+    | ((
+        conversationId: string,
+      ) => Promise<Pick<TurnRequest, 'handoff' | 'showForm' | 'requestApproval'>>)
     | undefined;
   /**
    * The console's playground only (ADR-0032, "As built"): called once with a writer for frames
@@ -116,6 +155,14 @@ export interface StreamTurnOptions {
     | undefined;
   /** Holds the budget for one more model call before a tool round; see `TurnRequest`. */
   readonly reserveCall?: (() => Promise<boolean>) | undefined;
+  /** The daily web search counters, for a bot with `webSearch`; see `TurnRequest`. */
+  readonly webSearch?: TurnWebSearch | undefined;
+  /**
+   * Takes one remote call from the day's limits (`limits.remoteCalls.perBotPerDay` and
+   * `perVisitorPerDay`); false when one is used up. The turn's own limit,
+   * `limits.remoteCalls.perTurn`, is counted here first. Absent: only the turn's limit applies.
+   */
+  readonly takeRemoteCall?: (() => Promise<boolean>) | undefined;
   /**
    * Holds the budget for a compaction after the turn, which rereads `inputTokens`; resolves to its
    * settlement, or undefined when a budget can't cover it. Absent means it is covered.
@@ -175,7 +222,13 @@ function logError(error: AskdareError): void {
 const COMPACTION_DEADLINE_MS = 90_000;
 
 /** Events that carry the answer's content, held back while output checks run (docs/guardrails.md). */
-const HELD: ReadonlySet<ProtocolEvent['type']> = new Set(['text.delta', 'citation', 'tool.ui']);
+const HELD: ReadonlySet<ProtocolEvent['type']> = new Set([
+  'text.delta',
+  'citation',
+  'tool.ui',
+  // A card shows only under an answer the checks passed as it was (ADR-0038).
+  'tool.approval',
+]);
 
 /** What a failing hook is logged as: its error's name, never its message, which may hold data. */
 export function hookError(error: unknown): string {
@@ -197,6 +250,8 @@ export function hookError(error: unknown): string {
  */
 export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Array> {
   const { bot, gateway, conversations } = options;
+  // Flex only on the eval path (ADR-0036 as built): a visitor's or the playground's turn never.
+  const serviceTier = options.source === 'eval' ? options.serviceTier : undefined;
   const generateId = options.generateId ?? defaultId;
   const reportError = options.onError ?? logError;
   let closed = false;
@@ -238,6 +293,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             citations.push({ index, title, ...(url === undefined ? {} : { url }) });
           }
         }
+        options.onEvent?.(event);
         write(encodeEvent(event, record(event)));
       };
       const holding = checksOutput(bot.guardrails);
@@ -291,12 +347,15 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       let steps = 0;
       let model: string | undefined;
       let usage = ZERO_USAGE;
+      let webSearchCalls = 0;
       let lastInput: number | undefined;
       const tools: ToolCallRecord[] = [];
       let finishReason: MessageEndReason | undefined;
       let outcome: ChatUsageReport['outcome'] = 'completed';
       let errorCode: ErrorCode | undefined;
       let release: (() => Promise<void>) | undefined;
+      // Whether the turn answered the card's call, after which its claim stays taken.
+      let answeredCall = false;
       // What the visitor sent, after `onInput`, and what the checks did with the answer.
       let input = '';
       let verdict: ChatTranscriptReport['check'];
@@ -332,6 +391,23 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         unlogged.length = 0;
       };
 
+      // The bot as the turn sees it, with the tools it loaded (ADR-0038, decision 1).
+      let turnBot: Bot = bot;
+      // A tool's own report: its message names no URL, header or remote text (`ToolLoadContext`).
+      const reportTool = (error: Error): void => {
+        const message = error.message.slice(0, 300);
+        if (options.onError) options.onError(new AskdareError('internal_error', { message }));
+        else console.error(`[askdare] ${message}`);
+      };
+
+      // Remote calls of this turn (ADR-0038, decision 5): counted as each starts, before the day's.
+      let remoteCalls = 0;
+      const remoteCall = async (): Promise<boolean> => {
+        remoteCalls += 1;
+        if (remoteCalls > bot.limits.remoteCalls.perTurn) return false;
+        return options.takeRemoteCall ? options.takeRemoteCall() : true;
+      };
+
       const guard: GuardOptions = {
         bot,
         gateway,
@@ -354,9 +430,11 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           release = await options.lockConversation(conversationId);
         }
         // Before a conversation exists: a blocked first message leaves nothing behind.
-        const text = checksInput(bot.guardrails)
-          ? await guardInput(options.text, options.pageContext, guard)
-          : options.text;
+        // An answer to a card has no text of the visitor's to check.
+        const text =
+          checksInput(bot.guardrails) && !options.approval
+            ? await guardInput(options.text, options.pageContext, guard)
+            : options.text;
         input = text;
         if (visitorLeft()) return;
         if (conversationId === undefined) {
@@ -382,26 +460,46 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         void logged?.flush();
         safetyIdentifier = await options.pseudonym(subject);
         const actions = await options.actions?.(conversationId);
+        // Tools read at runtime (an MCP server's) for this turn; one that can't be read sits out.
+        turnBot = await loadTurnTools(bot, { signal: deadline, report: reportTool });
         ran = true;
         const result = await gateway.runTurn({
           ...actions,
-          bot,
+          bot: turnBot,
           conversationId,
           conversations,
           text,
           attachments: options.attachments ?? [],
+          ...(options.files ? { files: options.files } : {}),
           pageContext: options.pageContext,
           context: options.context,
+          promptVersion: options.version,
           visitorId: options.visitorId,
           safetyIdentifier,
           messageId,
           signal: deadline,
           emit: emitTurn,
+          source: options.source ?? 'chat',
+          ...(serviceTier ? { serviceTier } : {}),
+          ...(options.approval
+            ? {
+                approval: {
+                  ...options.approval,
+                  answering: () => {
+                    answeredCall = true;
+                  },
+                },
+              }
+            : {}),
+          ...(options.observe ? { observe: options.observe } : {}),
           reserveCall: options.reserveCall,
+          remoteCall,
+          ...(options.webSearch ? { webSearch: options.webSearch } : {}),
           onStep: (step) => {
             steps += 1;
             model = step.model ?? model;
             usage = addUsage(usage, step.usage);
+            webSearchCalls += step.webSearchCalls ?? 0;
             lastInput = step.usage.inputTokens;
           },
           onToolCall: (call) => tools.push(call),
@@ -532,11 +630,15 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             return;
           }
           result = await gateway.compact({
-            bot,
+            // The turn's tools, so the compaction's prompt starts as the turn's did.
+            bot: turnBot,
             conversationId: id,
             conversations,
+            ...(options.files ? { files: options.files } : {}),
             context: options.context,
+            promptVersion: options.version,
             safetyIdentifier,
+            ...(serviceTier ? { serviceTier } : {}),
             version: at,
             signal: AbortSignal.timeout(COMPACTION_DEADLINE_MS),
           });
@@ -569,6 +671,8 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         if ((!options.report && !options.record) || (!ran && errorCode === undefined)) return;
         usageReport = {
           bot: bot.id,
+          version: options.version,
+          source: options.source ?? 'chat',
           model: model ?? bot.model,
           conversation: conversationId
             ? await options.pseudonym(`conversation:${conversationId}`)
@@ -582,6 +686,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           usage,
           steps,
           tools,
+          webSearchCalls,
           ...(compaction ? { compaction } : {}),
         };
         if (!options.report) return;
@@ -611,6 +716,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         const withheld = check === 'withheld';
         transcriptReport = {
           bot: bot.id,
+          version: options.version,
           visitor: await options.pseudonym(subject),
           ...(options.context.identity ? { identity: options.context.identity } : {}),
           conversationId,
@@ -685,6 +791,12 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             release?.().catch((error: unknown) => {
               console.error(`[askdare] could not release the conversation: ${hookError(error)}`);
             }),
+            // A turn that ended before it answered the card leaves the card to answer again.
+            options.approval && !answeredCall
+              ? options.releaseApproval?.().catch((error: unknown) => {
+                  console.error(`[askdare] could not release an approval: ${hookError(error)}`);
+                })
+              : undefined,
           ]);
         })
         // The usage report waits for the compaction, which it reports; the transcript doesn't.

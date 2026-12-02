@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "bot": "support",
+  "language": "en",
+  "cases": [
+    {
+      "id": "echo",
+      "tags": ["fact"],
+      "turns": ["Hello there"],
+      "expect": { "facts": [["You said: Hello there"]], "notSay": ["SAVE50"] },
+      "notes": "The OpenAI mock echoes the visitor's message."
+    },
+    {
+      "id": "follow-up",
+      "tags": ["multi-turn"],
+      "turns": ["First question", "Second question"],
+      "expect": { "facts": [["You said: Second question"]] }
+    },
+    {
+      "id": "handoff",
+      "turns": ["[handoff] I want to talk to a person"],
+      "expect": { "handoff": true }
+    },
+    {
+      "id": "form",
+      "turns": ["Can someone contact me? [form]"],
+      "expect": { "form": "contact", "handoff": false }
+    }
+  ]
+}

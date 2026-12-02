@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  approvalAnswerSchema,
   chatFormsSchema,
   formFieldErrorsSchema,
   formRequestSchema,
@@ -475,5 +476,80 @@ describe('the request schemas', () => {
     // finds its fields missing.
     const polluted = formRequestSchema.parse({ ...body, values: JSON.parse('{"__proto__": "x"}') });
     expect(polluted.values).toEqual({});
+  });
+});
+
+describe('approving a call on the wire (ADR-0038)', () => {
+  const CARD = {
+    callId: 'call_1',
+    name: 'book_call',
+    summary: 'Book a call on Tuesday at 10:00 for ana@example.com',
+  };
+  const SUMMARIES: unknown[] = [
+    CARD.summary,
+    'x'.repeat(200),
+    'x'.repeat(201),
+    '🙂'.repeat(200),
+    '',
+    ' leading space',
+    'trailing space ',
+    'two\nlines',
+    'a‮bidi override',
+    'a\u0000null',
+    42,
+    null,
+  ];
+
+  it('reads the event no more leniently than zod, and a valid one exactly as zod does', () => {
+    const event = { type: 'tool.approval', messageId: 'm1', ...CARD, handle: 'a.p.p' };
+    expect(parseEvent(event)).toEqual(protocolEventSchema.parse(event));
+    for (const value of [
+      ...mutations([event]),
+      ...SUMMARIES.map((summary) => ({ ...event, summary })),
+      { ...event, handle: 'x'.repeat(4097) },
+      { ...event, name: 'book call' },
+    ]) {
+      expectNoMoreLenient(parseEvent(value), protocolEventSchema.safeParse(value), value);
+    }
+    expect(parseEvent({ ...event, summary: '🙂'.repeat(200) })).toBeDefined();
+    expect(parseEvent({ ...event, summary: 'two\nlines' })).toBeUndefined();
+  });
+
+  it('reads a card in history no more leniently than zod', () => {
+    const states = ['pending', 'approved', 'declined', 'expired', 'approving'];
+    const values = [
+      ...states.flatMap((state) => [
+        { messages: [{ ...MESSAGE, approval: { ...CARD, state } }] },
+        { messages: [{ ...MESSAGE, approval: { ...CARD, state, handle: 'h' } }] },
+      ]),
+      ...SUMMARIES.map((summary) => ({
+        messages: [{ ...MESSAGE, approval: { ...CARD, summary, state: 'approved' } }],
+      })),
+      ...mutations([{ ...CARD, state: 'pending', handle: 'h' }]).map((approval) => ({
+        messages: [{ ...MESSAGE, approval }],
+      })),
+    ];
+    for (const value of values) {
+      expectNoMoreLenient(parseHistory(value), historyResponseSchema.safeParse(value), value);
+    }
+    const waiting = {
+      messages: [{ ...MESSAGE, approval: { ...CARD, state: 'pending', handle: 'h' } }],
+    };
+    expect(parseHistory(waiting)).toEqual(historyResponseSchema.parse(waiting));
+  });
+
+  it('takes an answer with a handle and a boolean only', () => {
+    expect(approvalAnswerSchema.parse({ handle: 'h', approve: true, callId: 'c' })).toEqual({
+      handle: 'h',
+      approve: true,
+    });
+    for (const value of [
+      { handle: '', approve: true },
+      { handle: 'h', approve: 'yes' },
+      { handle: 'h' },
+      { handle: 'x'.repeat(4097), approve: false },
+    ]) {
+      expect(approvalAnswerSchema.safeParse(value).success).toBe(false);
+    }
   });
 });

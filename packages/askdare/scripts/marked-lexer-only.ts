@@ -9,6 +9,12 @@
 // removed only builds `marked()` and its shortcuts; none of it runs code or changes the state that
 // `Lexer` reads. The export list keeps every name declared before the cut. If marked changes this
 // shape, the build fails here instead of silently shipping all of marked again.
+//
+// Then the rule sets askdare never turns on go too (`dropUnusedRules`): it lexes with `gfm` and
+// neither `pedantic` nor `breaks`, so those tables point at the GFM rules, and the regular
+// expressions only they used are cut from the module.
+import { parseAst } from 'vite';
+
 const MARKED = /[\\/]node_modules[\\/]marked[\\/]lib[\\/]marked\.esm\.js$/;
 
 /** Escapes every regular-expression metacharacter, so a minified name is matched literally. */
@@ -42,7 +48,145 @@ export function lexerOnlyMarked(code: string): string {
   if (!list.some(([exported]) => exported === 'Lexer')) {
     throw new Error('marked-lexer-only: Lexer is not declared before the cut');
   }
-  return `${kept}export{${list.map(([exported, local]) => `${local} as ${exported}`).join(',')}};`;
+  return dropUnusedRules(
+    `${kept}export{${list.map(([exported, local]) => `${local} as ${exported}`).join(',')}};`,
+  );
+}
+
+interface Node {
+  readonly type: string;
+  readonly start: number;
+  readonly end: number;
+  readonly [key: string]: unknown;
+}
+
+/** How often each identifier appears, the binding included: 1 means declared and never used. */
+function identifiers(node: unknown, counts = new Map<string, number>()): Map<string, number> {
+  if (Array.isArray(node)) {
+    for (const child of node) identifiers(child, counts);
+  } else if (typeof node === 'object' && node !== null) {
+    const { type, name } = node as { type?: unknown; name?: unknown };
+    if (type === 'Identifier' && typeof name === 'string') {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    for (const child of Object.values(node)) identifiers(child, counts);
+  }
+  return counts;
+}
+
+/** The module's top-level `var` declarations. */
+function declarations(code: string): Node[] {
+  return (parseAst(code).body as unknown as Node[]).filter(
+    (statement) => statement.type === 'VariableDeclaration',
+  );
+}
+
+/** Top-level variables nothing uses, by name. */
+function unused(code: string): Set<string> {
+  const counts = identifiers(parseAst(code));
+  return new Set(
+    declarations(code).flatMap((statement) =>
+      (statement['declarations'] as Node[]).flatMap((declarator) => {
+        const id = declarator['id'] as Node;
+        const name = id['name'];
+        return typeof name === 'string' && counts.get(name) === 1 ? [name] : [];
+      }),
+    ),
+  );
+}
+
+/** Every object literal in the tree. */
+function objects(node: unknown, found: Node[] = []): Node[] {
+  if (Array.isArray(node)) {
+    for (const child of node) objects(child, found);
+  } else if (typeof node === 'object' && node !== null) {
+    if ((node as Node).type === 'ObjectExpression') found.push(node as Node);
+    for (const child of Object.values(node)) objects(child, found);
+  }
+  return found;
+}
+
+/**
+ * Points every entry of marked's two rule tables (`{normal, gfm, pedantic}` for blocks, `{normal,
+ * gfm, breaks, pedantic}` for inline text) at the GFM rules. The GFM rules spread the normal ones
+ * (`{...normal, table: …}`), so the normal rules that GFM replaces are dropped from that base.
+ * Then it cuts the variables that only the dropped rules used. Variables unused before stay, so
+ * nothing else goes.
+ */
+export function dropUnusedRules(code: string): string {
+  // A spread (`...rules`) has no key.
+  const keyOf = (property: Node): unknown => {
+    const key = property['key'] as Node | undefined;
+    return key?.['name'] ?? key?.['value'];
+  };
+  const tables = objects(parseAst(code)).filter((object) => {
+    const keys = (object['properties'] as Node[]).map(keyOf).join();
+    return keys === 'normal,gfm,pedantic' || keys === 'normal,gfm,breaks,pedantic';
+  });
+  if (tables.length !== 2) throw new Error('marked-lexer-only: no rule tables found');
+  const declarators = new Map(
+    declarations(code).flatMap((statement) =>
+      (statement['declarations'] as Node[]).map(
+        (declarator) => [(declarator['id'] as Node)['name'], declarator['init'] as Node] as const,
+      ),
+    ),
+  );
+  const edits = tables.flatMap((table) => {
+    const properties = table['properties'] as Node[];
+    const gfm = properties.find((property) => keyOf(property) === 'gfm')?.['value'] as Node;
+    // `gfm = {...normal, key: …}`: the keys it replaces in `normal`.
+    const rules = declarators.get(gfm['name']);
+    const [spread, ...own] = (rules?.['properties'] ?? []) as Node[];
+    const base = declarators.get((spread?.['argument'] as Node | undefined)?.['name']);
+    if (spread?.type !== 'SpreadElement' || base?.type !== 'ObjectExpression') {
+      throw new Error('marked-lexer-only: the GFM rules no longer extend the normal ones');
+    }
+    const replaced = new Set(own.map(keyOf));
+    const list = base['properties'] as Node[];
+    return [
+      ...properties
+        .filter((property) => keyOf(property) !== 'gfm')
+        .map((property) => ({
+          node: property['value'] as Node,
+          text: code.slice(gfm.start, gfm.end),
+        })),
+      ...list.flatMap((property, index) => {
+        if (!replaced.has(keyOf(property))) return [];
+        // Up to the next property, comma included; a trailing comma left behind is valid.
+        const node = { start: property.start, end: list[index + 1]?.start ?? property.end };
+        return [{ node, text: '' }];
+      }),
+    ];
+  });
+  const before = unused(code);
+  let result = code;
+  for (const { node, text } of edits.sort((a, b) => b.node.start - a.node.start)) {
+    result = result.slice(0, node.start) + text + result.slice(node.end);
+  }
+  // A cut can leave more variables unused; one declarator per declaration each round.
+  for (;;) {
+    const now = unused(result);
+    const cuts = declarations(result).flatMap((statement) => {
+      const list = statement['declarations'] as Node[];
+      const index = list.findIndex((declarator) => {
+        const name = (declarator['id'] as Node)['name'];
+        return typeof name === 'string' && now.has(name) && !before.has(name);
+      });
+      const declarator = list[index];
+      if (!declarator) return [];
+      if (list.length === 1) return [{ start: statement.start, end: statement.end }];
+      const next = list[index + 1];
+      return [
+        next
+          ? { start: declarator.start, end: next.start }
+          : { start: (list[index - 1] as Node).end, end: declarator.end },
+      ];
+    });
+    if (cuts.length === 0) return result;
+    for (const { start, end } of cuts.sort((a, b) => b.start - a.start)) {
+      result = result.slice(0, start) + result.slice(end);
+    }
+  }
 }
 
 /** A Rolldown plugin with a filtered transform hook, as tsdown takes it. */

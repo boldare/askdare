@@ -25,12 +25,19 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'es2022',
     minify: true,
-    // The Markdown renderer is a chunk of its own, loaded on first use; scripts/inline-assets.mjs
-    // names both files by their content and points each at the other.
+    // Chunks loaded on first use: the Markdown renderer, the Tests view and the draft of a test
+    // case. What they share with the page is split out: Preact (`shared`) and the console's own
+    // API client and small parts (`common`). scripts/inline-assets.mjs names each file by its
+    // content, points each at the others, and refuses any other set of files.
     rolldownOptions: {
       output: {
         minify: true,
-        chunkFileNames: (chunk) => (chunk.isDynamicEntry ? 'markdown.js' : 'shared.js'),
+        chunkFileNames: (chunk) =>
+          chunk.isDynamicEntry
+            ? `${chunk.name.replace(/[^a-z]/g, '')}.js`
+            : chunk.moduleIds.some((id) => /[\\/]node_modules[\\/]preact[\\/]/.test(id))
+              ? 'shared.js'
+              : 'common.js',
       },
     },
     sourcemap: false,

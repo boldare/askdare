@@ -20,6 +20,8 @@ const PACKAGES = [
   'packages/askdare-otel',
   'packages/askdare-postgres',
   'packages/askdare-admin',
+  'packages/askdare-s3',
+  'packages/askdare-mcp',
 ];
 
 const run = (command, args, cwd) =>

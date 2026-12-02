@@ -1,6 +1,7 @@
 import { SignJWT } from 'jose';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import type { AdminDashboard, AdminRole } from '../admin/dashboard';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminStore } from '../admin/port';
 import { type Bot, createBot } from '../bot/define-bot';
@@ -51,8 +52,13 @@ const consoleAssets: ConsoleAssets = {
   ADMIN_CSS: 'body{}',
   ADMIN_JS_FILE: 'console.0123456789ab.js',
   ADMIN_CSS_FILE: 'console.ba9876543210.css',
-  ADMIN_CHUNKS: { 'shared.00112233aabb.js': 'export{}', 'markdown.44556677ccdd.js': 'export{}' },
-  ADMIN_PRELOAD_FILE: 'shared.00112233aabb.js',
+  ADMIN_CHUNKS: {
+    'shared.00112233aabb.js': 'export{}',
+    'common.8899aabbccdd.js': 'export{}',
+    'markdown.44556677ccdd.js': 'export{}',
+    'tests.0a1b2c3d4e5f.js': 'export{}',
+  },
+  ADMIN_PRELOAD_FILES: ['shared.00112233aabb.js', 'common.8899aabbccdd.js'],
 };
 
 const bot = createBot({
@@ -136,6 +142,7 @@ function setup(
     identity?: false;
     /** Bots besides `support` and `docs`. */
     bots?: readonly Bot[];
+    eval?: HandlerConfig['eval'];
   } = {},
 ): Setup {
   script = async () => {};
@@ -198,6 +205,7 @@ function setup(
         : createIdentityVerifier({ secret: IDENTITY_SECRET, chatSecret: CHAT_SECRET }),
     waitUntil: (work) => settled.push(work),
     admin,
+    ...(options.eval ? { eval: options.eval } : {}),
   });
   return { handler, store, conversations, usage, errors, settled, handoffs, leads };
 }
@@ -270,12 +278,13 @@ describe('the admin console route', () => {
     expect((await handler(new Request(`${BASE}/admin/api/config`))).status).toBe(404);
   });
 
-  it('serves the script chunks and preloads the shared one', async () => {
+  it('serves the script chunks and preloads those it imports at once', async () => {
     const { handler } = setup();
     const html = await (await handler(new Request(`${BASE}/admin`))).text();
-    expect(html).toContain(
-      `<link rel="modulepreload" href="/api/chat/admin/${consoleAssets.ADMIN_PRELOAD_FILE}">`,
-    );
+    for (const file of consoleAssets.ADMIN_PRELOAD_FILES) {
+      expect(html).toContain(`<link rel="modulepreload" href="/api/chat/admin/${file}">`);
+    }
+    expect(html).not.toContain('tests.0a1b2c3d4e5f.js');
     for (const file of Object.keys(consoleAssets.ADMIN_CHUNKS)) {
       const chunk = await handler(new Request(`${BASE}/admin/${file}`));
       expect(chunk.status).toBe(200);
@@ -411,16 +420,31 @@ describe('the admin console route', () => {
         'knowledge',
         'limits',
         'model',
+        'modelSettings',
         'pageContext',
         'replies',
         'security',
         'tools',
+        'version',
+        'versions',
+        'experiment',
         'voice',
         'widget',
       ].sort(),
     );
     expect(support['instructions']).toBe('Be brief.');
+    // ADR-0039: one unnamed version, no experiment.
+    expect(support['version']).toBe('default');
+    expect(support['versions']).toEqual([
+      { name: 'default', share: null, instructions: 'Be brief.' },
+    ]);
+    expect(support['experiment']).toBe(null);
     expect(support['tools']).toEqual(['lookup']);
+    // Unset settings are not sent, so the model's own default applies (ADR-0036).
+    expect(support['modelSettings']).toEqual({
+      reasoningEffort: 'model default',
+      verbosity: 'model default',
+    });
     // Hooks are shown as whether they are set, never as code.
     expect(support['guardrails']).toMatchObject({ onInput: true, onOutput: false });
     expect(JSON.stringify(view)).not.toContain('owner-1');
@@ -446,13 +470,15 @@ describe('the admin console route', () => {
     const view = consoleBotView(
       createBot({
         id: 'support',
-        model: 'm',
+        model: { id: 'm', reasoning: { effort: 'low' }, verbosity: 'low' },
         instructions: 'Be brief.',
         forms: [contact],
         handoff: { form: 'contact', available, content: 'summary' },
         widget: { launcherGreeting: { delaySeconds: 3 } },
       }),
     );
+    expect(view['model']).toBe('m');
+    expect(view['modelSettings']).toEqual({ reasoningEffort: 'low', verbosity: 'low' });
     expect(view['handoff']).toEqual({
       model: true,
       button: true,
@@ -608,6 +634,94 @@ describe('the playground', () => {
     expect(review.source).toBe('console');
     expect(review.transcript).toMatchObject([{ input: 'Hi', answer: 'Hello!' }]);
     expect(review.transcript[0]?.conversationId).toBeUndefined();
+  });
+});
+
+describe("the playground's prompt versions (ADR-0039, decision 5)", () => {
+  const versioned = createBot({
+    id: 'versioned',
+    model: 'test-model',
+    instructions: 'Own.',
+    version: 'v1',
+    versions: { shorter: { instructions: 'Shorter.' }, draft: { instructions: () => 'Draft.' } },
+    experiment: { name: 'shorter-answers', split: { v1: 80, shorter: 20 } },
+  });
+
+  it('lists every version, its instructions and its share in the configuration view', async () => {
+    const { handler } = setup({ bots: [versioned] });
+    const { token } = await signIn(handler);
+    const view = (await (await handler(post('/admin/api/config', {}, bearer(token)))).json()) as {
+      bots: Record<string, unknown>[];
+    };
+    const shown = view.bots.find((each) => each['id'] === 'versioned');
+    expect(shown?.['version']).toBe('v1');
+    expect(shown?.['experiment']).toBe('shorter-answers');
+    expect(shown?.['versions']).toEqual([
+      { name: 'v1', share: 80, instructions: 'Own.' },
+      { name: 'shorter', share: 20, instructions: 'Shorter.' },
+      { name: 'draft', share: 0, instructions: 'Draft.' },
+    ]);
+  });
+
+  it('runs the version the owner picks, keeps it for the conversation, and records it', async () => {
+    const { handler, store, usage, settled } = setup({ bots: [versioned] });
+    const { token } = await signIn(handler);
+    const first = await events(
+      await handler(
+        post(
+          '/admin/api/message',
+          { botId: 'versioned', text: 'Hi', version: 'draft' },
+          bearer(token),
+        ),
+      ),
+    );
+    await Promise.all(settled);
+    expect(turns.at(-1)?.promptVersion).toBe('draft');
+    const created = first.find((event) => event.type === 'conversation.created');
+    const reference = created?.type === 'conversation.created' ? created.resumeToken : '';
+    // The conversation keeps its version, whatever a later message names.
+    await events(
+      await handler(
+        post(
+          '/admin/api/message',
+          { botId: 'versioned', text: 'Again', conversation: reference, version: 'shorter' },
+          bearer(token),
+        ),
+      ),
+    );
+    await Promise.all(settled);
+    expect(turns.at(-1)?.promptVersion).toBe('draft');
+    expect(usage.map((report) => [report.source, report.version])).toEqual([
+      ['console', 'draft'],
+      ['console', 'draft'],
+    ]);
+    const day = today();
+    const { turns: rows } = await store.days({
+      from: day,
+      to: day,
+      bot: 'versioned',
+      version: 'draft',
+      source: 'console',
+    });
+    expect(rows.map((row) => row.turns)).toEqual([2]);
+
+    // Without a pick, the bot's own version, with no assignment.
+    await events(
+      await handler(post('/admin/api/message', { botId: 'versioned', text: 'Hi' }, bearer(token))),
+    );
+    expect(turns.at(-1)?.promptVersion).toBe('v1');
+  });
+
+  it('refuses a version the bot does not have', async () => {
+    const { handler } = setup({ bots: [versioned] });
+    const { token } = await signIn(handler);
+    const response = await handler(
+      post('/admin/api/message', { botId: 'versioned', text: 'Hi', version: 'v9' }, bearer(token)),
+    );
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: { message: string } }).error.message).toBe(
+      'Unknown version. This bot has: v1, shorter, draft.',
+    );
   });
 });
 
@@ -968,5 +1082,970 @@ describe('writes to the admin store', () => {
     );
     expect(response.status).toBe(500);
     expect(await conversations.info(verified.conversationId)).toBeDefined();
+  });
+});
+
+describe('roles and a bot scope (ADR-0034)', () => {
+  const ALLOW = {
+    viewer: 'viewer',
+    reviewer: 'reviewer',
+    developer: 'developer',
+    owner: 'owner',
+    'support-reviewer': { role: 'reviewer', bots: ['support'] },
+    'two-bots': { role: 'reviewer', bots: ['support', 'docs'] },
+    'docs-developer': { role: 'developer', bots: ['docs'] },
+    'support-owner': { role: 'owner', bots: ['support'] },
+    'docs-owner': { role: 'owner', bots: ['docs'] },
+  } as const;
+
+  /** A dashboard whose handlers show what the scoped store view gives them. */
+  const dashboard = {
+    script: 'export function mount(){}',
+    style: '.d{}',
+    roles: {
+      days: 'viewer',
+      conversations: 'reviewer',
+      ratings: 'reviewer',
+      transcript: 'reviewer',
+    },
+    handlers: {
+      days: async ({ store, input }) => store.days(input as never),
+      conversations: async ({ store, input }) =>
+        (await store.conversations(input as never)).items.map((item) => item.bot),
+      ratings: async ({ store, input }) =>
+        (await store.ratings(input as never)).items.map((item) => item.bot),
+      transcript: async ({ store, input, open }) =>
+        store.transcript((await open((input as { ref: string }).ref)) ?? ''),
+      // No role declared: owners only.
+      purge: async ({ store }) => Object.keys(store).sort(),
+    },
+  } satisfies AdminDashboard;
+
+  let ip = 0;
+  /** Signs in as an allowlisted user, from an address of its own (sign-ins are limited per IP). */
+  async function signInAs(handler: RequestHandler, sub: string) {
+    ip += 1;
+    const response = await handler(
+      post(
+        '/admin/api/session',
+        { identity: await identityToken(sub) },
+        { 'x-test-ip': `10.0.0.${ip}` },
+      ),
+    );
+    expect(response.status, sub).toBe(200);
+    return (await response.json()) as {
+      token: string;
+      role: string;
+      bots: string[];
+      scoped: boolean;
+      store: { name: string; transcripts: boolean } | null;
+      retentionDays: number;
+      dashboard: boolean;
+    };
+  }
+
+  /** A POST whose body isn't JSON: an action that reads its body answers 400, a refused one 404. */
+  const unreadable = (path: string, token: string): Request =>
+    new Request(`${BASE}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: APP, ...bearer(token) },
+      body: 'not json',
+    });
+
+  const DAY = '2026-11-26';
+  const AT = Date.UTC(2026, 10, 26, 12);
+  /** Records of a conversation of each bot, as chat turns would have left them. */
+  async function seed(store: AdminStore): Promise<void> {
+    for (const botId of ['support', 'docs']) {
+      const key = {
+        bot: botId,
+        conversationId: `c_${botId}`,
+        visitor: `v_${botId}`,
+        at: AT,
+        source: 'chat' as const,
+      };
+      await store.recordTurn({
+        ...key,
+        version: 'default',
+        model: 'test-model',
+        durationMs: 1,
+        outcome: 'completed',
+        usage: {
+          inputTokens: 1,
+          cachedInputTokens: 0,
+          cacheWriteTokens: 0,
+          outputTokens: 1,
+          reasoningTokens: 0,
+        },
+        steps: 1,
+        tools: [],
+        citations: 0,
+        newConversation: true,
+        unanswered: false,
+      });
+      await store.recordRating({ ...key, itemId: 'msg_1', rating: 'down', comment: 'no' });
+      await store.recordTranscript({
+        ...key,
+        input: `asked ${botId}`,
+        attachments: 0,
+        answer: 'answered',
+        citations: [],
+        reason: 'completed',
+      });
+    }
+  }
+
+  /** A reference to the conversation, sealed for the session as a list would have. */
+  async function referenceFor(token: string, conversationId: string): Promise<string> {
+    const session = await tokens.verifyAdmin(token);
+    return tokens.sealAdminReference(conversationId, session.session, session.expiresAt);
+  }
+
+  it('answers a refused action 404 before reading its body, per role', async () => {
+    const { handler } = setup({ console: { allow: ALLOW, dashboard } });
+    const least: Readonly<Record<string, AdminRole>> = {
+      config: 'reviewer',
+      doctor: 'developer',
+      message: 'developer',
+      delete: 'developer',
+      conversations: 'reviewer',
+      conversation: 'reviewer',
+      'delete-conversation': 'owner',
+      cases: 'developer',
+      'run-case': 'developer',
+      'dashboard/days': 'viewer',
+      'dashboard/conversations': 'reviewer',
+      'dashboard/ratings': 'reviewer',
+      'dashboard/transcript': 'reviewer',
+      'dashboard/purge': 'owner',
+    };
+    const ranks = ['viewer', 'reviewer', 'developer', 'owner'];
+    for (const role of ranks) {
+      const { token } = await signInAs(handler, role);
+      for (const [action, needs] of Object.entries(least)) {
+        const response = await handler(unreadable(`/admin/api/${action}`, token));
+        const allowed = ranks.indexOf(role) >= ranks.indexOf(needs);
+        expect(response.status === 404, `${role} ${action}: ${response.status}`).toBe(!allowed);
+        if (!allowed) {
+          expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+            'not_found',
+          );
+        }
+      }
+    }
+  });
+
+  it('answers the sign-in with the role, the bots in scope and what the page needs', async () => {
+    const { handler } = setup({ console: { allow: ALLOW, dashboard }, transcripts: true });
+    const viewer = await signInAs(handler, 'viewer');
+    expect(viewer).toMatchObject({
+      role: 'viewer',
+      bots: ['support', 'docs'],
+      scoped: false,
+      store: { name: 'memory', transcripts: true },
+      retentionDays: 30,
+      dashboard: true,
+    });
+    const scoped = await signInAs(handler, 'two-bots');
+    // Configured bots first, in their order.
+    expect(scoped).toMatchObject({ role: 'reviewer', bots: ['support', 'docs'], scoped: true });
+    const secret = (await (
+      await handler(post('/admin/api/session', { secret: ADMIN_SECRET }))
+    ).json()) as {
+      role: string;
+      scoped: boolean;
+    };
+    expect(secret).toMatchObject({ role: 'owner', scoped: false });
+  });
+
+  it('keeps the 0.7 allow list working, as developers', async () => {
+    const { handler } = setup({ console: { allow: ['owner-1'], dashboard } });
+    const user = await signInAs(handler, 'owner-1');
+    expect(user).toMatchObject({ role: 'developer', scoped: false });
+    expect((await handler(post('/admin/api/doctor', {}, bearer(user.token)))).status).toBe(200);
+    expect(
+      (await handler(post('/admin/api/dashboard/days', {}, bearer(user.token)))).status,
+    ).not.toBe(404);
+    // Nothing above what 0.7 allowed: an owner's action stays closed.
+    expect((await handler(post('/admin/api/dashboard/purge', {}, bearer(user.token)))).status).toBe(
+      404,
+    );
+  });
+
+  it('signs ADMIN_SECRET in as an owner on every bot', async () => {
+    const { handler } = setup({ console: { allow: ALLOW, dashboard } });
+    const { token } = await signIn(handler);
+    const purge = await handler(post('/admin/api/dashboard/purge', {}, bearer(token)));
+    expect(purge.status).toBe(200);
+    // A read-only view for owners too: nothing a handler could write or delete with.
+    expect(await purge.json()).toEqual(['conversations', 'days', 'ratings', 'transcript']);
+    const config = (await (await handler(post('/admin/api/config', {}, bearer(token)))).json()) as {
+      bots: { id: string }[];
+    };
+    expect(config.bots.map((bot) => bot.id)).toEqual(['support', 'docs']);
+  });
+
+  it("ends a user's sessions when their role or bots change", async () => {
+    const before = setup({
+      console: { allow: { a: 'reviewer', b: { role: 'reviewer', bots: ['docs'] } } },
+    });
+    const a = await signInAs(before.handler, 'a');
+    const b = await signInAs(before.handler, 'b');
+    const config = (handler: RequestHandler, token: string) =>
+      handler(post('/admin/api/config', {}, bearer(token))).then((response) => response.status);
+    // The same configuration on another instance, or after a redeploy, keeps them.
+    const same = setup({
+      console: { allow: { a: 'reviewer', b: { role: 'reviewer', bots: ['docs'] } } },
+    });
+    expect(await config(same.handler, a.token)).toBe(200);
+    expect(await config(same.handler, b.token)).toBe(200);
+    const changed = setup({
+      console: { allow: { a: 'owner', b: { role: 'reviewer', bots: ['docs', 'support'] } } },
+    });
+    expect(await config(changed.handler, a.token)).toBe(401);
+    expect(await config(changed.handler, b.token)).toBe(401);
+    const lowered = setup({ console: { allow: { a: 'viewer', b: 'reviewer' } } });
+    expect(await config(lowered.handler, a.token)).toBe(401);
+    expect(await config(lowered.handler, b.token)).toBe(401);
+  });
+
+  it('answers a setup error for an unknown role or empty bots, and warns of unknown bots once', async () => {
+    for (const allow of [{ a: 'admin' }, { a: { role: 'reviewer', bots: [] } }]) {
+      const { handler } = setup({ console: { allow: allow as never } });
+      expect((await handler(new Request(`${BASE}/admin`))).status).toBe(503);
+      expect((await signIn(handler)).response.status).toBe(503);
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { handler } = setup({
+        console: { allow: { a: { role: 'reviewer', bots: ['support', 'retired'] } } },
+      });
+      await handler(new Request(`${BASE}/admin`));
+      await handler(new Request(`${BASE}/admin`));
+      const user = await signInAs(handler, 'a');
+      // The configured bot first, so the page starts on one that exists.
+      expect(user.bots).toEqual(['support', 'retired']);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain('retired');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('matches users by own keys only', async () => {
+    const { handler } = setup({
+      console: { allow: JSON.parse('{"__proto__":"owner","a":"viewer"}') },
+    });
+    expect((await signInAs(handler, '__proto__')).role).toBe('owner');
+    for (const sub of ['constructor', 'toString', 'hasOwnProperty']) {
+      const response = await handler(
+        post('/admin/api/session', { identity: await identityToken(sub) }, { 'x-test-ip': sub }),
+      );
+      expect(response.status, sub).toBe(401);
+    }
+  });
+
+  it('limits lists, reviews and the dashboard to the bots in scope', async () => {
+    const { handler, store } = setup({
+      console: { allow: ALLOW, dashboard },
+      transcripts: true,
+    });
+    await seed(store);
+    const range = { from: DAY, to: DAY };
+    const { token } = await signInAs(handler, 'support-reviewer');
+    const ask = async (action: string, body: unknown) => {
+      const response = await handler(post(`/admin/api/${action}`, body, bearer(token)));
+      return { status: response.status, body: (await response.json()) as unknown };
+    };
+
+    const config = (await ask('config', {})).body as { bots: { id: string }[] };
+    expect(config.bots.map((bot) => bot.id)).toEqual(['support']);
+
+    const days = (await ask('dashboard/days', range)).body as {
+      turns: { bot: string }[];
+      bots: { bot: string }[];
+    };
+    expect(days.bots.map((row) => row.bot)).toEqual(['support']);
+    expect(days.turns.map((row) => row.bot)).toEqual(['support']);
+    expect((await ask('dashboard/days', { ...range, bot: 'docs' })).body).toEqual({
+      turns: [],
+      bots: [],
+    });
+    expect(
+      (await ask('dashboard/conversations', { ...range, order: 'latest', limit: 10 })).body,
+    ).toEqual(['support']);
+    expect(
+      (await ask('dashboard/conversations', { ...range, order: 'latest', limit: 10, bot: 'docs' }))
+        .body,
+    ).toEqual([]);
+    expect((await ask('dashboard/ratings', { ...range, limit: 10 })).body).toEqual(['support']);
+
+    // A reference of the session to another bot's conversation opens nothing: the bot is checked
+    // again, not trusted from the list.
+    const docs = await referenceFor(token, 'c_docs');
+    expect((await ask('dashboard/transcript', { ref: docs })).body).toEqual([]);
+    expect((await ask('conversation', { conversation: docs })).status).toBe(404);
+    const support = await referenceFor(token, 'c_support');
+    expect(((await ask('dashboard/transcript', { ref: support })).body as unknown[]).length).toBe(
+      1,
+    );
+    expect((await ask('conversation', { conversation: support })).status).toBe(200);
+  });
+
+  it("lists one bot at a time for a scope of several, the console's own list included", async () => {
+    const { handler, store, settled } = setup({
+      console: { allow: ALLOW, dashboard },
+      transcripts: true,
+    });
+    await seed(store);
+    // The console's own list reads the last 30 days, whatever day the seed is: a playground turn
+    // of each bot, by an owner, is in it.
+    const owner = await signIn(handler);
+    for (const botId of ['support', 'docs']) {
+      await events(
+        await handler(post('/admin/api/message', { botId, text: 'Hi' }, bearer(owner.token))),
+      );
+    }
+    await Promise.all(settled);
+    const { token } = await signInAs(handler, 'two-bots');
+    const list = async (body: Record<string, unknown>) =>
+      (
+        (await (
+          await handler(
+            post('/admin/api/conversations', { source: 'console', ...body }, bearer(token)),
+          )
+        ).json()) as { items: { bot: string }[] }
+      ).items.map((item) => item.bot);
+    expect(await list({})).toEqual([]);
+    expect(await list({ bot: 'docs' })).toEqual(['docs']);
+    expect(await list({ bot: 'support' })).toEqual(['support']);
+    const one = await signInAs(handler, 'support-reviewer');
+    const own = (await (
+      await handler(post('/admin/api/conversations', { source: 'console' }, bearer(one.token)))
+    ).json()) as { items: { bot: string }[] };
+    expect(own.items.map((item) => item.bot)).toEqual(['support']);
+
+    const dashboardList = async (body: Record<string, unknown>) =>
+      (
+        await handler(
+          post(
+            '/admin/api/dashboard/conversations',
+            { from: DAY, to: DAY, order: 'latest', limit: 10, ...body },
+            bearer(token),
+          ),
+        )
+      ).json();
+    expect(await dashboardList({})).toEqual([]);
+    expect(await dashboardList({ bot: 'docs' })).toEqual(['docs']);
+    const days = (await (
+      await handler(post('/admin/api/dashboard/days', { from: DAY, to: DAY }, bearer(token)))
+    ).json()) as { bots: { bot: string }[] };
+    expect(days.bots.map((row) => row.bot)).toEqual(['docs', 'support']);
+  });
+
+  it('checks the bot of a review without transcripts against the conversation store', async () => {
+    const { handler, store, settled } = setup({ console: { allow: ALLOW } });
+    const owner = await signIn(handler);
+    await events(
+      await handler(post('/admin/api/message', { botId: 'docs', text: 'Hi' }, bearer(owner.token))),
+    );
+    await Promise.all(settled);
+    const page = await store.conversations({
+      from: today(),
+      to: today(),
+      source: 'all',
+      order: 'latest',
+      limit: 1,
+    });
+    const id = page.items[0]?.conversationId ?? '';
+    expect(id).not.toBe('');
+    expect(await store.transcript(id)).toEqual([]);
+    const scoped = await signInAs(handler, 'support-reviewer');
+    const refused = await handler(
+      post(
+        '/admin/api/conversation',
+        { conversation: await referenceFor(scoped.token, id) },
+        bearer(scoped.token),
+      ),
+    );
+    expect(refused.status).toBe(404);
+    const unscoped = await signInAs(handler, 'reviewer');
+    const review = await handler(
+      post(
+        '/admin/api/conversation',
+        { conversation: await referenceFor(unscoped.token, id) },
+        bearer(unscoped.token),
+      ),
+    );
+    expect(review.status, await review.clone().text()).toBe(200);
+  });
+
+  it("runs doctor and the playground on the scope's bots only", async () => {
+    const { handler } = setup({ console: { allow: ALLOW } });
+    const { token } = await signInAs(handler, 'docs-developer');
+    const report = (await (await handler(post('/admin/api/doctor', {}, bearer(token)))).json()) as {
+      bots: { id: string; checks: { title: string }[] }[];
+    };
+    expect(report.bots.map((bot) => bot.id)).toEqual(['docs']);
+    expect(report.bots[0]?.checks.map((check) => check.title)).toContain(
+      'The admin store "memory" keeps its retention.',
+    );
+    const streamed = await (
+      await handler(post('/admin/api/doctor', { stream: true }, bearer(token)))
+    ).text();
+    expect(streamed).toContain('"id":"docs"');
+    expect(streamed).not.toContain('"id":"support"');
+
+    const refused = await handler(
+      post('/admin/api/message', { botId: 'support', text: 'Hi' }, bearer(token)),
+    );
+    expect(refused.status).toBe(404);
+    const turnsBefore = turns.length;
+    const allowed = await handler(
+      post('/admin/api/message', { botId: 'docs', text: 'Hi' }, bearer(token)),
+    );
+    expect(allowed.status).toBe(200);
+    await allowed.text();
+    expect(turns.length).toBe(turnsBefore + 1);
+  });
+});
+
+describe('deleting a conversation from the console (0.8-a2)', () => {
+  const ALLOW = {
+    reviewer: 'reviewer',
+    developer: 'developer',
+    owner: 'owner',
+    'support-owner': { role: 'owner', bots: ['support'] },
+    'docs-owner': { role: 'owner', bots: ['docs'] },
+  } as const;
+
+  let ip = 100;
+  async function signInAs(handler: RequestHandler, sub: string): Promise<string> {
+    ip += 1;
+    const response = await handler(
+      post(
+        '/admin/api/session',
+        { identity: await identityToken(sub) },
+        { 'x-test-ip': `10.0.1.${ip}` },
+      ),
+    );
+    expect(response.status, sub).toBe(200);
+    return ((await response.json()) as { token: string }).token;
+  }
+
+  async function referenceFor(token: string, conversationId: string): Promise<string> {
+    const session = await tokens.verifyAdmin(token);
+    return tokens.sealAdminReference(conversationId, session.session, session.expiresAt);
+  }
+
+  /** A visitor's conversation of `botId`, with its records written; resolves to its ID. */
+  async function visitorConversation(
+    { handler, store, settled }: Setup,
+    botId = 'support',
+  ): Promise<string> {
+    const session = (await (await handler(post('/session', { botId }))).json()) as {
+      accessToken: string;
+    };
+    await events(
+      await handler(post('/messages', { botId, text: 'Hi' }, bearer(session.accessToken))),
+    );
+    await Promise.all(settled);
+    const page = await store.conversations({
+      from: today(),
+      to: today(),
+      order: 'latest',
+      bot: botId,
+      limit: 1,
+    });
+    const id = page.items[0]?.conversationId;
+    expect(id).toBeDefined();
+    return id ?? '';
+  }
+
+  const remove = (handler: RequestHandler, token: string, conversation: string) =>
+    handler(post('/admin/api/delete-conversation', { conversation }, bearer(token)));
+
+  it('deletes the admin records, then the conversation, then its files, for an owner', async () => {
+    const calls: string[] = [];
+    const store = memoryAdminStore();
+    const deleteRecords = store.deleteConversation.bind(store);
+    store.deleteConversation = async (id, signal) => {
+      calls.push('admin');
+      await deleteRecords(id, signal);
+    };
+    const conversations = memoryConversations();
+    const deleteStored = conversations.delete.bind(conversations);
+    conversations.delete = async (id, signal) => {
+      calls.push('conversation');
+      await deleteStored(id, signal);
+      return { fileIds: ['file-erased'] };
+    };
+    const setupResult = setup({
+      console: { allow: ALLOW },
+      store,
+      conversations,
+      transcripts: true,
+    });
+    const { handler } = setupResult;
+    const id = await visitorConversation(setupResult);
+    await store.recordRating({
+      bot: 'support',
+      conversationId: id,
+      visitor: 'v_rated',
+      at: Date.now(),
+      source: 'chat',
+      itemId: 'msg_1',
+      rating: 'down',
+      comment: 'wrong',
+    });
+    const token = await signInAs(handler, 'owner');
+    const list = async () =>
+      (
+        (await (await handler(post('/admin/api/conversations', {}, bearer(token)))).json()) as {
+          items: { reference: string }[];
+        }
+      ).items;
+    const [item] = await list();
+    expect(item).toBeDefined();
+    const reference = item?.reference ?? '';
+    deletedFiles.length = 0;
+    const originalDeleteFiles = gateway.deleteFiles;
+    gateway.deleteFiles = async (ids) => {
+      calls.push('files');
+      await originalDeleteFiles(ids);
+    };
+    try {
+      const response = await remove(handler, token, reference);
+      expect(response.status, await response.clone().text()).toBe(204);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    } finally {
+      gateway.deleteFiles = originalDeleteFiles;
+    }
+    expect(calls).toEqual(['admin', 'conversation', 'files']);
+    expect(deletedFiles).toEqual(['file-erased']);
+    expect(await conversations.info(id)).toBeUndefined();
+    expect(await store.transcript(id)).toEqual([]);
+    expect(
+      (await store.ratings({ from: today(), to: today(), limit: 10 })).items.map(
+        (rating) => rating.conversationId,
+      ),
+    ).not.toContain(id);
+    // Gone from the list, and its review holds nothing; the daily totals still count it.
+    expect(await list()).toEqual([]);
+    const review = await handler(
+      post('/admin/api/conversation', { conversation: reference }, bearer(token)),
+    );
+    expect(await review.json()).toEqual({ transcript: [] });
+    expect((await store.days({ from: today(), to: today() })).turns[0]?.turns).toBe(1);
+    // Twice is fine: the second finds nothing left to delete.
+    expect((await remove(handler, token, reference)).status).toBe(204);
+  });
+
+  it('answers 404 below owner and outside the scope, and deletes nothing', async () => {
+    const setupResult = setup({ console: { allow: ALLOW } });
+    const { handler, conversations, store } = setupResult;
+    // Without transcripts, the conversation store names the bot.
+    const id = await visitorConversation(setupResult);
+    expect(await store.transcript(id)).toEqual([]);
+    for (const sub of ['reviewer', 'developer', 'docs-owner']) {
+      const token = await signInAs(handler, sub);
+      const response = await remove(handler, token, await referenceFor(token, id));
+      expect(response.status, sub).toBe(404);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe('not_found');
+      expect(await conversations.info(id), sub).toBeDefined();
+    }
+    const token = await signInAs(handler, 'support-owner');
+    expect((await remove(handler, token, await referenceFor(token, id))).status).toBe(204);
+    expect(await conversations.info(id)).toBeUndefined();
+  });
+
+  it('checks every record of the conversation against the scope, not only the first', async () => {
+    const store = memoryAdminStore();
+    const { handler } = setup({ console: { allow: ALLOW }, store, transcripts: true });
+    const key = { conversationId: 'c_mixed', visitor: 'v_mixed' } as const;
+    const record = {
+      input: 'asked',
+      attachments: 0,
+      answer: 'answered',
+      citations: [],
+      reason: 'completed',
+    } as const;
+    const at = Date.now();
+    await store.recordTranscript({ ...key, ...record, at, bot: 'support', source: 'chat' });
+    await store.recordTranscript({ ...key, ...record, at: at + 1, bot: 'docs', source: 'chat' });
+    const token = await signInAs(handler, 'support-owner');
+    expect((await remove(handler, token, await referenceFor(token, 'c_mixed'))).status).toBe(404);
+    expect(await store.transcript('c_mixed')).toHaveLength(2);
+  });
+
+  it("refuses a scoped owner a conversation whose bot nothing names, and lets an unscoped one erase what's left", async () => {
+    const store = memoryAdminStore();
+    const { handler } = setup({ console: { allow: ALLOW }, store });
+    // Only a rating is left: the conversation store has no such conversation, and no transcripts.
+    await store.recordRating({
+      bot: 'support',
+      conversationId: 'c_left',
+      visitor: 'v_left',
+      at: Date.now(),
+      source: 'chat',
+      itemId: 'msg_1',
+      rating: 'up',
+    });
+    const scoped = await signInAs(handler, 'support-owner');
+    expect((await remove(handler, scoped, await referenceFor(scoped, 'c_left'))).status).toBe(404);
+    const ratings = () => store.ratings({ from: today(), to: today(), limit: 10 });
+    expect((await ratings()).items).toHaveLength(1);
+    const owner = await signInAs(handler, 'owner');
+    expect((await remove(handler, owner, await referenceFor(owner, 'c_left'))).status).toBe(204);
+    expect((await ratings()).items).toEqual([]);
+  });
+
+  it("answers not_found for a malformed reference or another session's", async () => {
+    const setupResult = setup({ console: { allow: ALLOW } });
+    const { handler, conversations } = setupResult;
+    const id = await visitorConversation(setupResult);
+    const earlier = await signInAs(handler, 'owner');
+    const stale = await referenceFor(earlier, id);
+    const token = await signInAs(handler, 'owner');
+    for (const reference of ['not-a-reference', stale]) {
+      const response = await remove(handler, token, reference);
+      expect(response.status).toBe(404);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe('not_found');
+    }
+    expect(await conversations.info(id)).toBeDefined();
+  });
+
+  it('answers 404 without an admin store', async () => {
+    const { handler } = setup({ console: { allow: ALLOW }, admin: { writer: undefined } });
+    const token = await signInAs(handler, 'owner');
+    const response = await remove(handler, token, await referenceFor(token, 'c_any'));
+    expect(response.status).toBe(404);
+  });
+});
+
+describe('the Tests view and drafts from 👎 (0.8-q4)', () => {
+  const ALLOW = {
+    reviewer: 'reviewer',
+    developer: 'developer',
+    'docs-developer': { role: 'developer', bots: ['docs'] },
+  } as const;
+  const supportCases = {
+    version: 1,
+    bot: 'support',
+    language: 'en',
+    cases: [
+      { id: 'greets', tags: ['smoke'], turns: ['Hi'], expect: { facts: [['hello']] } },
+      { id: 'polish', language: 'pl', turns: ['Cześć'], expect: { notSay: ['Hello'] } },
+      { id: 'unreviewed', turns: ['Price?'], expect: {}, draft: true },
+    ],
+  };
+  const docsCases = {
+    version: 1,
+    bot: 'docs',
+    language: 'en',
+    cases: [
+      { id: 'docs/one', turns: ['Read?'], expect: {} },
+      { id: 'also-support', bot: 'support', turns: ['Also?'], expect: {} },
+    ],
+  };
+  const evalOptions = { cases: [supportCases, docsCases] };
+
+  let ip = 200;
+  async function signInAs(handler: RequestHandler, sub: string): Promise<string> {
+    ip += 1;
+    const response = await handler(
+      post(
+        '/admin/api/session',
+        { identity: await identityToken(sub) },
+        { 'x-test-ip': `10.0.2.${ip}` },
+      ),
+    );
+    expect(response.status, sub).toBe(200);
+    return ((await response.json()) as { token: string }).token;
+  }
+  const listCases = async (handler: RequestHandler, token: string, botId: string) =>
+    handler(post('/admin/api/cases', { bot: botId }, bearer(token)));
+  const runCase = (
+    handler: RequestHandler,
+    token: string,
+    body: { bot: string; index: number; id: string; version?: string },
+  ) => handler(post('/admin/api/run-case', body, bearer(token)));
+  const code = async (response: Response) =>
+    ((await response.json()) as { error: { code: string } }).error.code;
+
+  it("lists a bot's cases in the order of the files, each with its language", async () => {
+    const { handler } = setup({ console: { allow: ALLOW }, eval: evalOptions });
+    const token = await signInAs(handler, 'developer');
+    const response = await listCases(handler, token, 'support');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const { cases } = (await response.json()) as { cases: { id: string; language: string }[] };
+    expect(cases.map(({ id, language }) => [id, language])).toEqual([
+      ['greets', 'en'],
+      ['polish', 'pl'],
+      ['unreviewed', 'en'],
+      ['also-support', 'en'],
+    ]);
+    expect(cases[0]).toMatchObject({ tags: ['smoke'], expect: { facts: [['hello']] } });
+  });
+
+  it('lists no cases without eval.cases', async () => {
+    const { handler } = setup({ console: { allow: ALLOW } });
+    const token = await signInAs(handler, 'developer');
+    expect(await (await listCases(handler, token, 'support')).json()).toEqual({ cases: [] });
+    expect((await runCase(handler, token, { bot: 'support', index: 0, id: 'greets' })).status).toBe(
+      404,
+    );
+  });
+
+  it('runs a case through the eval path, with its answer, and records nothing', async () => {
+    const setupResult = setup({ console: { allow: ALLOW }, eval: evalOptions });
+    const { handler, store, usage, conversations } = setupResult;
+    const created: string[] = [];
+    const create = conversations.create.bind(conversations);
+    conversations.create = async (owner, signal) => {
+      const id = await create(owner, signal);
+      created.push(id);
+      return id;
+    };
+    const token = await signInAs(handler, 'developer');
+    const response = await runCase(handler, token, { bot: 'support', index: 0, id: 'greets' });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-security-policy')).toBe(
+      CONSOLE_HEADERS['Content-Security-Policy'],
+    );
+    const result = (await response.json()) as {
+      id: string;
+      passed: boolean;
+      answer: string;
+      checks: { check: string; verdict: string }[];
+    };
+    expect(result).toMatchObject({ id: 'greets', passed: true, answer: 'Hello!' });
+    expect(result.checks).toContainEqual({ check: 'facts', verdict: 'pass' });
+    expect(usage.at(-1)).toMatchObject({ bot: 'support', source: 'eval' });
+    // Eval turns are not visitors': no admin records, and the run's conversation is gone.
+    const page = await store.conversations({
+      from: today(),
+      to: today(),
+      source: 'all',
+      order: 'latest',
+      limit: 10,
+    });
+    expect(page.items).toEqual([]);
+    expect(created).toHaveLength(1);
+    expect(await conversations.info(created[0] ?? '')).toBeUndefined();
+    // Another file's case for the same bot, in the case's own language.
+    const polish = await runCase(handler, token, { bot: 'support', index: 1, id: 'polish' });
+    expect(((await polish.json()) as { passed: boolean }).passed).toBe(false);
+    expect(turns.at(-1)?.context.locale).toBe('pl');
+  });
+
+  it('runs a case against the prompt version the page picks (ADR-0039, 0.8-v4)', async () => {
+    const versioned = createBot({
+      id: 'versioned',
+      model: 'test-model',
+      instructions: 'Own.',
+      version: 'v1',
+      versions: { draft: { instructions: 'Draft.' } },
+      experiment: { name: 'all-draft', split: { v1: 0, draft: 100 } },
+    });
+    const { handler, usage } = setup({
+      console: { allow: ALLOW },
+      bots: [versioned],
+      eval: {
+        cases: [
+          {
+            version: 1,
+            bot: 'versioned',
+            language: 'en',
+            cases: [{ id: 'hi', turns: ['Hi'], expect: {} }],
+          },
+        ],
+      },
+    });
+    const token = await signInAs(handler, 'developer');
+    const picked = await runCase(handler, token, {
+      bot: 'versioned',
+      index: 0,
+      id: 'hi',
+      version: 'draft',
+    });
+    expect(((await picked.json()) as { version: string }).version).toBe('draft');
+    expect(turns.at(-1)?.promptVersion).toBe('draft');
+    expect(usage.at(-1)).toMatchObject({ source: 'eval', version: 'draft' });
+    // Without one, the bot's own, never the experiment's split.
+    const own = await runCase(handler, token, { bot: 'versioned', index: 0, id: 'hi' });
+    expect(((await own.json()) as { version: string }).version).toBe('v1');
+    expect(turns.at(-1)?.promptVersion).toBe('v1');
+    const unknown = await runCase(handler, token, {
+      bot: 'versioned',
+      index: 0,
+      id: 'hi',
+      version: 'v9',
+    });
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toMatchObject({
+      error: { code: 'invalid_input', message: 'Unknown version "v9". This bot has: v1, draft.' },
+    });
+  });
+
+  it('refuses a bot outside the scope, a stale case and a draft', async () => {
+    const { handler } = setup({ console: { allow: ALLOW }, eval: evalOptions });
+    const scoped = await signInAs(handler, 'docs-developer');
+    expect((await listCases(handler, scoped, 'support')).status).toBe(404);
+    const outside = await runCase(handler, scoped, { bot: 'support', index: 0, id: 'greets' });
+    expect(outside.status).toBe(404);
+    expect(await code(outside)).toBe('not_found');
+    expect((await runCase(handler, scoped, { bot: 'docs', index: 0, id: 'docs/one' })).status).toBe(
+      200,
+    );
+    const token = await signInAs(handler, 'developer');
+    // The list the page holds is from before a deploy: nothing runs.
+    expect((await runCase(handler, token, { bot: 'support', index: 0, id: 'polish' })).status).toBe(
+      404,
+    );
+    expect((await runCase(handler, token, { bot: 'support', index: 9, id: 'greets' })).status).toBe(
+      404,
+    );
+    expect((await runCase(handler, token, { bot: 'nobody', index: 0, id: 'greets' })).status).toBe(
+      404,
+    );
+    const draft = await runCase(handler, token, { bot: 'support', index: 2, id: 'unreviewed' });
+    expect(draft.status).toBe(400);
+    expect(await code(draft)).toBe('invalid_input');
+  });
+
+  it('refuses a reviewer both actions, whatever the body', async () => {
+    const { handler } = setup({ console: { allow: ALLOW }, eval: evalOptions });
+    const token = await signInAs(handler, 'reviewer');
+    const before = turns.length;
+    expect((await listCases(handler, token, 'support')).status).toBe(404);
+    const run = await runCase(handler, token, { bot: 'support', index: 0, id: 'greets' });
+    expect(run.status).toBe(404);
+    expect(turns.length).toBe(before);
+  });
+
+  it("counts runs against the playground's limits for the admin", async () => {
+    const tight = createBot({
+      id: 'tight',
+      model: 'test-model',
+      instructions: 'Be brief.',
+      limits: { messagesPerVisitorPerMinute: 1 },
+    });
+    const { handler } = setup({
+      console: { allow: ALLOW },
+      bots: [tight],
+      eval: {
+        cases: [
+          {
+            version: 1,
+            bot: 'tight',
+            language: 'en',
+            cases: [{ id: 'a', turns: ['A'], expect: {} }],
+          },
+        ],
+      },
+    });
+    const token = await signInAs(handler, 'developer');
+    expect((await runCase(handler, token, { bot: 'tight', index: 0, id: 'a' })).status).toBe(200);
+    const limited = await runCase(handler, token, { bot: 'tight', index: 0, id: 'a' });
+    expect(limited.status).toBe(429);
+    const body = (await limited.json()) as { error: { code: string; retryAfterMs?: number } };
+    expect(body.error.code).toBe('rate_limited');
+    expect(body.error.retryAfterMs).toBeGreaterThan(0);
+  });
+
+  it('refuses an invalid eval.cases as a setup error', async () => {
+    const { handler } = setup({
+      console: { allow: ALLOW },
+      eval: { cases: [{ version: 2, bot: 'support' }] },
+    });
+    const token = await signInAs(handler, 'developer');
+    const response = await listCases(handler, token, 'support');
+    expect(response.status).toBe(503);
+    expect(await code(response)).toBe('bot_unavailable');
+  });
+
+  async function referenceFor(token: string, conversationId: string): Promise<string> {
+    const session = await tokens.verifyAdmin(token);
+    return tokens.sealAdminReference(conversationId, session.session, session.expiresAt);
+  }
+  const key = (conversationId: string, at: number) =>
+    ({ bot: 'support', conversationId, visitor: 'v_1', at, source: 'chat' }) as const;
+  const transcript = { attachments: 0, citations: [], reason: 'completed' } as const;
+
+  it("marks a review's 👎 answers with the visitor's comment, and only that conversation's", async () => {
+    const store = memoryAdminStore();
+    const { handler } = setup({ console: { allow: ALLOW }, store });
+    const at = Date.now() - 60_000;
+    await store.recordTranscript({
+      ...key('c_rated', at),
+      ...transcript,
+      itemId: 'msg_1',
+      input: 'What does Team cost?',
+      answer: '€7.',
+    });
+    await store.recordTranscript({
+      ...key('c_rated', at + 1),
+      ...transcript,
+      itemId: 'msg_2',
+      input: 'Thanks',
+      answer: 'You are welcome.',
+    });
+    await store.recordRating({
+      ...key('c_rated', at + 2),
+      itemId: 'msg_1',
+      rating: 'down',
+      comment: 'Wrong price',
+    });
+    // Another conversation's 👎 of an answer with the same item ID, and a 👍 here.
+    await store.recordRating({ ...key('c_other', at), itemId: 'msg_2', rating: 'down' });
+    await store.recordRating({ ...key('c_rated', at + 3), itemId: 'msg_2', rating: 'up' });
+    const token = await signInAs(handler, 'reviewer');
+    const review = (await (
+      await handler(
+        post(
+          '/admin/api/conversation',
+          { conversation: await referenceFor(token, 'c_rated') },
+          bearer(token),
+        ),
+      )
+    ).json()) as { bot: string; signedIn?: boolean; transcript: Record<string, unknown>[] };
+    expect(review.bot).toBe('support');
+    expect(review.transcript[0]).toMatchObject({ rated: 'down', comment: 'Wrong price' });
+    expect(review.transcript[1]).not.toHaveProperty('rated');
+    expect(review.signedIn).toBeUndefined();
+  });
+
+  it("marks the conversation store's history, and says when the visitor was signed in", async () => {
+    const store = memoryAdminStore();
+    const setupResult = setup({ console: { allow: ALLOW }, store });
+    const { handler, conversations } = setupResult;
+    const id = await conversations.create({ botId: 'support', owner: 'user:5f1e' });
+    await conversations.append(id, [
+      { id: 'msg_q', type: 'message', role: 'user', parts: [{ type: 'text', text: 'Hi' }] },
+      {
+        id: 'msg_a',
+        type: 'message',
+        role: 'assistant',
+        phase: 'final_answer',
+        parts: [{ type: 'text', text: 'Hello!' }],
+      },
+    ]);
+    await store.recordRating({ ...key(id, Date.now()), itemId: 'msg_a', rating: 'down' });
+    const token = await signInAs(handler, 'reviewer');
+    const review = (await (
+      await handler(
+        post(
+          '/admin/api/conversation',
+          { conversation: await referenceFor(token, id) },
+          bearer(token),
+        ),
+      )
+    ).json()) as { signedIn?: boolean; messages: Record<string, unknown>[] };
+    expect(review.signedIn).toBe(true);
+    expect(review.messages.find((message) => message['role'] === 'assistant')).toMatchObject({
+      rated: 'down',
+    });
   });
 });

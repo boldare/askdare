@@ -1,6 +1,6 @@
 import { type BotContext, type BotDefinition, defineBot, defineTheme } from '@boldare/askdare';
 import { contactForm, handoffForm } from './forms';
-import { currentTime, exchangeRate } from './tools';
+import { bookCall, currentTime, exchangeRate } from './tools';
 
 // Origins allowed to embed the widget, comma-separated (the app's own origin is always allowed).
 const vectorStoreId = process.env.KB_VECTOR_STORE_ID;
@@ -11,8 +11,14 @@ const allowedOrigins = (process.env.ASKDARE_ALLOWED_ORIGINS ?? '')
 
 /** Everything but the look: the same assistant behind every theme of the demo page. */
 const assistant = {
-  // The library never assumes a model; pick a current one for your project.
-  model: process.env.ASKDARE_MODEL ?? 'gpt-6-luna',
+  // The library never assumes a model; pick a current one for your project. Low effort and
+  // verbosity, as OpenAI recommends for chat assistants (ADR-0036, settled 7); run doctor when
+  // ASKDARE_MODEL changes, since models take different values.
+  model: {
+    id: process.env.ASKDARE_MODEL ?? 'gpt-6-luna',
+    reasoning: { effort: 'low' },
+    verbosity: 'low',
+  },
   instructions: ({ locale, identity }: BotContext) =>
     [
       'You are the website assistant of Brightloop, a fictional project management app.',
@@ -22,12 +28,13 @@ const assistant = {
       'Answer questions about Brightloop only from the documents you can search, and cite them.',
       'Use the tools for the current time and for exchange rates; never guess them.',
       'When the visitor wants an offer, a demo or a call, show the contact form instead of asking for their details.',
+      'When they name a day, a time and their email for a call, book it with book_call; they approve it in the chat.',
       'When they ask for a person, or you cannot help, hand the conversation off.',
       `Reply in the language of the user's message; default to ${locale}.`,
     ]
       .filter(Boolean)
       .join(' '),
-  tools: [currentTime, exchangeRate],
+  tools: [currentTime, exchangeRate, bookCall],
   // A lead form the model shows (ADR-0031), and the form "Talk to a person" asks for details with.
   forms: [contactForm, handoffForm],
   // Handoff to a person (ADR-0030): the visitor's button in the header, or the model's own call.
@@ -139,6 +146,16 @@ const BLDR_CSS = `
   }
   [data-ask-part="message"][data-role="user"] [data-ask-part="bubble"] { border-radius: 0; }
 `;
+
+/** The docs bot's instructions, with its prompt versions' one difference: how long an answer is. */
+const docsInstructions = (locale: string, length: string): string =>
+  [
+    'You answer questions about askdare, an open source Next.js library for embeddable AI chatbots on the OpenAI API.',
+    'Answer only from the askdare documentation you can search, and cite the pages you used.',
+    'If the documentation does not cover something, say so and suggest where to look; never invent options, commands or defaults.',
+    `${length}, with code only when it helps.`,
+    `Reply in the language of the user's message; default to ${locale}.`,
+  ].join(' ');
 
 export const bots = [
   defineBot({
@@ -252,14 +269,15 @@ export const bots = [
   defineBot({
     id: 'docs',
     model: process.env.ASKDARE_MODEL ?? 'gpt-6-luna',
-    instructions: ({ locale }: BotContext) =>
-      [
-        'You answer questions about askdare, an open source Next.js library for embeddable AI chatbots on the OpenAI API.',
-        'Answer only from the askdare documentation you can search, and cite the pages you used.',
-        'If the documentation does not cover something, say so and suggest where to look; never invent options, commands or defaults.',
-        'Keep answers short, with code only when it helps.',
-        `Reply in the language of the user's message; default to ${locale}.`,
-      ].join(' '),
+    instructions: ({ locale }: BotContext) => docsInstructions(locale, 'Keep answers short'),
+    // A draft prompt version (docs/prompt-versions.md): no experiment, so no visitor gets it;
+    // `askdare eval --version all` runs site/evals/ against both, side by side.
+    versions: {
+      brief: {
+        instructions: ({ locale }: BotContext) =>
+          docsInstructions(locale, 'Answer in at most three sentences'),
+      },
+    },
     knowledge: process.env.DOCS_VECTOR_STORE_ID
       ? { vectorStoreId: process.env.DOCS_VECTOR_STORE_ID }
       : undefined,

@@ -266,7 +266,7 @@ A transcript is personal data, as the conversation is. askdare calls no hook whe
 
 ## 8. Sweep old conversations
 
-Choose how long you keep a conversation after its last message, and delete older ones on a schedule. The handlers `createChatHandler` returns have a `sweep()` for it: it deletes conversations idle for `idleDays` (default 30) with the files their visitors attached and, with an admin store, their admin records, then admin records older than `admin.retentionDays`. It works in bounded batches (`limit`, default 100 conversations) and answers `{ conversations, files, records, more }`, where `more` says a later call has work left. askdare can't schedule work, so a cron route or a scheduled job calls it.
+Choose how long you keep a conversation after its last message, and delete older ones on a schedule. The handlers `createChatHandler` returns have a `sweep()` for it: it deletes conversations idle for `idleDays` (default 30) with the files their visitors attached and, with an admin store, their admin records, then, with a [file store](attachments.md#in-your-own-storage), files older than `files.retentionDays`, then admin records older than `admin.retentionDays`. It works in bounded batches (`limit`, default 100 conversations) and answers `{ conversations, files, records, more }`, where `more` says a later call has work left. askdare can't schedule work, so a cron route or a scheduled job calls it.
 
 A route file may export only HTTP methods, so create the handlers in a module of their own, which the chat route and the cron route both import:
 
@@ -365,12 +365,13 @@ With both moves, OpenAI still processes every model request, and keeps less:
 | Embeddings, at `kb sync` and for each search query (`/v1/embeddings`) | Abuse-monitoring logs, as above. The index lives in your database | Eligible |
 | Dictations (`/v1/audio/transcriptions`) | Nothing | Eligible |
 | Moderation (`/v1/moderations`), with `moderation` | Nothing | Eligible |
-| Attachments (`/v1/files`), for bots with `attachments` | The files, until they expire after 30 days or the conversation is deleted | Not eligible |
-| `doctor` runs, for bots with `attachments` | One test file per bot, deleted at once | Not eligible |
+| Attachments (`/v1/files`), for bots with `attachments` and no [file store](attachments.md#in-your-own-storage) | The files, until they expire after 30 days or the conversation is deleted | Not eligible |
+| `doctor` runs, for bots with `attachments` and no file store | One test file per bot, deleted at once | Not eligible |
+| Attachments with a file store (`createChatHandler({ files })`) | Nothing: the files stay in your bucket and go inline in the turns above | Eligible |
 
 From OpenAI's [data controls](https://developers.openai.com/api/docs/guides/your-data), checked on 2026-11-25; check them again before you rely on them. The same page names two more retentions, also under ZDR: the prompt cache keeps encrypted state on OpenAI's machines for up to 24 hours, and image and file inputs that its classifier flags as child sexual abuse material are kept for review.
 
-- **Zero Data Retention.** OpenAI grants it per organisation or project after approval. With your own store and index, a ZDR project can run the bot, with one exception: attachments are stored as files. Leave `attachments` off if they must not be; `doctor` then uploads no test file either.
+- **Zero Data Retention.** OpenAI grants it per organisation or project after approval. With your own store and index, a ZDR project can run the bot. Attachments need a [file store](attachments.md#in-your-own-storage), such as `s3Files()` from `@boldare/askdare-s3`, so that they stay in your bucket instead of OpenAI Files; `doctor` then uploads no test file either. Without one, leave `attachments` off.
 - **Data residency.** Conversations, knowledge and transcripts sit in your database, in its region, and the turn log in your Upstash database's region. Model requests go to OpenAI's global endpoint unless you set `OPENAI_BASE_URL` to a regional one, such as `https://eu.api.openai.com/v1`, with a key from a project in that region. OpenAI's EU endpoint stores and processes every request askdare makes with your own store (responses, embeddings, files, transcription, moderation); only the default Conversations API isn't on its list, which this guide replaces. Not yet run against a live EU project (2026-11-26). See [Regional OpenAI endpoints](deployment.md#regional-openai-endpoints) and [Compliance](compliance.md#3-data-residency).
 - **Your privacy notice** now names your database host as a processor, the retention you chose, and transcripts if you keep them. [Privacy](privacy.md#with-your-own-conversation-store) has the details and a checklist.
 

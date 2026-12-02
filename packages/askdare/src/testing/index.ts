@@ -1,6 +1,6 @@
 // @boldare/askdare/testing: the contract suites a store, an index or a log must pass (ADR-0024,
-// ADR-0025, ADR-0027, ADR-0032), and the fixtures an index's own tests need. The suites take the
-// test runner's describe, it and expect, so this entry depends on no runner.
+// ADR-0025, ADR-0027, ADR-0032, ADR-0037), and the fixtures an index's own tests need. The suites
+// take the test runner's describe, it and expect, so this entry depends on no runner.
 
 export type { KnowledgeIndexContractOptions, OpenKnowledgeIndex } from '../knowledge/contract';
 export { knowledgeIndexContract } from '../knowledge/contract';
@@ -14,5 +14,7 @@ export type { AdminStoreContractOptions } from './admin-store-contract';
 export { adminStoreContract } from './admin-store-contract';
 export type { ConversationStoreContractOptions } from './conversation-store-contract';
 export { conversationStoreContract } from './conversation-store-contract';
+export type { FileStoreContractOptions } from './file-store-contract';
+export { fileStoreContract } from './file-store-contract';
 export { rateLimitStoreContract } from './rate-limit-store-contract';
 export type { ContractExpect, ContractRunner } from './runner';

@@ -6,6 +6,7 @@ export type {
   ChatWidget,
   EmbedChatConfig,
 } from '../chat/config';
+export type { EvalCase, EvalExpect, EvalFile } from '../eval/format';
 export type { ChatLeadReport } from '../forms/lead-report';
 export type { EmailHandoffOptions, HandoffEmail } from '../handoff/email';
 export { emailHandoff } from '../handoff/email';
@@ -15,6 +16,7 @@ export { webhookHandoff } from '../handoff/webhook';
 export type { TrustProxy } from '../limits/client-ip';
 export type { OpenAIConversationsOptions } from '../openai/conversations';
 export { openaiConversations } from '../openai/conversations';
+export type { EvalOptions } from '../server/eval';
 export type { ChatFeedbackReport } from '../server/feedback-report';
 export type {
   ChatTranscriptCitation,
@@ -30,6 +32,8 @@ export type {
   ChatErrorReport,
   ChatHandlerAdminConsoleOptions,
   ChatHandlerAdminOptions,
+  ChatHandlerAdminUser,
+  ChatHandlerFilesOptions,
   ChatHandlerLimitsOptions,
   ChatHandlerOptions,
   ChatHandlerResumeOptions,

@@ -37,6 +37,8 @@ export type AdminCheckOutcome = 'allowed' | 'replaced' | 'withheld';
 
 /** One turn: counters only, never content. Written for every turn when a store is set. */
 export interface AdminTurnRecord extends AdminRecordKey {
+  /** The prompt version that answered (ADR-0039); `default` unless the bot names its own. */
+  readonly version: string;
   readonly model: string;
   readonly durationMs: number;
   readonly outcome: 'completed' | 'stopped' | 'failed';
@@ -65,6 +67,11 @@ export interface AdminTurnRecord extends AdminRecordKey {
 
 /** One rating. A later rating of the same answer replaces it; `rating: null` removes it. */
 export interface AdminRatingRecord extends AdminRecordKey {
+  /**
+   * The prompt version that wrote the rated answer (ADR-0039). Core always sets it; a record a
+   * store returns without one, written before 0.8, reads as `default`.
+   */
+  readonly version?: string | undefined;
   /** The rated answer. A rating is keyed by its conversation and this ID. */
   readonly itemId: string;
   readonly rating: 'up' | 'down' | null;
@@ -84,6 +91,11 @@ export interface AdminTranscriptCitation {
 
 /** One turn's text: written only with `admin.transcripts: true`. */
 export interface AdminTranscriptRecord extends AdminRecordKey {
+  /**
+   * The prompt version that answered (ADR-0039). Core always sets it; a record a store returns
+   * without one, written before 0.8, reads as `default`.
+   */
+  readonly version?: string | undefined;
   readonly itemId?: string | undefined;
   readonly input: string;
   readonly attachments: number;
@@ -104,6 +116,8 @@ export type AdminCountEvent =
   | {
       readonly kind: 'handoff';
       readonly bot: string;
+      /** The conversation's prompt version (ADR-0039). */
+      readonly version: string;
       readonly at: number;
       readonly source: AdminSource;
       readonly state: AdminHandoffState;
@@ -111,6 +125,8 @@ export type AdminCountEvent =
   | {
       readonly kind: 'lead';
       readonly bot: string;
+      /** The conversation's prompt version (ADR-0039). */
+      readonly version: string;
       readonly at: number;
       readonly source: AdminSource;
     };
@@ -120,14 +136,21 @@ export interface AdminRange {
   readonly from: string;
   readonly to: string;
   readonly bot?: string | undefined;
+  /**
+   * Only this prompt version's records (ADR-0039); a record without one counts as `default`. Names
+   * are per bot, so it needs `bot`: a query with a version and no bot is refused.
+   */
+  readonly version?: string | undefined;
   /** Default `chat`: playground records are left out. */
   readonly source?: AdminSource | 'all' | undefined;
 }
 
-/** Daily totals per bot and model, kept as counters at write time. */
+/** Daily totals per bot, prompt version and model, kept as counters at write time. */
 export interface AdminDayRow {
   readonly day: string;
   readonly bot: string;
+  /** The prompt version (ADR-0039); a row without one, kept before 0.8, reads as `default`. */
+  readonly version?: string | undefined;
   readonly model: string;
   readonly turns: number;
   readonly failed: number;
@@ -138,10 +161,15 @@ export interface AdminDayRow {
 /** Handoffs per final state. */
 export type AdminHandoffCounts = { readonly [State in AdminHandoffState]: number };
 
-/** Daily totals per bot, for what has no model: conversations, ratings, leads and handoffs. */
+/**
+ * Daily totals per bot and prompt version, for what has no model: conversations, ratings, leads and
+ * handoffs.
+ */
 export interface AdminBotDayRow {
   readonly day: string;
   readonly bot: string;
+  /** The prompt version (ADR-0039); a row without one, kept before 0.8, reads as `default`. */
+  readonly version?: string | undefined;
   readonly conversations: number;
   readonly up: number;
   readonly down: number;
@@ -149,7 +177,7 @@ export interface AdminBotDayRow {
   readonly handoffs: AdminHandoffCounts;
 }
 
-/** What `days()` returns: rows ordered by day, then bot, then model. */
+/** What `days()` returns: rows ordered by day, then bot, then version, then model. */
 export interface AdminDays {
   readonly turns: readonly AdminDayRow[];
   readonly bots: readonly AdminBotDayRow[];
@@ -159,6 +187,11 @@ export interface AdminDays {
 export interface AdminConversationSummary {
   readonly conversationId: string;
   readonly bot: string;
+  /**
+   * The prompt version of the conversation's first turn (ADR-0039); one without, recorded before
+   * 0.8, reads as `default`.
+   */
+  readonly version?: string | undefined;
   readonly visitor: string;
   readonly firstAt: number;
   readonly lastAt: number;

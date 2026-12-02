@@ -121,6 +121,31 @@ const formCall = (body, text, id, scripted = false) =>
     : undefined;
 
 /**
+ * A call that waits for the visitor's approval (ADR-0038) under the answer to a message with
+ * "[book]": the site's `book_call`, after a sentence. The next request answers it.
+ */
+const BOOK_TEXT = 'I can book that call for you. Please approve it below.';
+const bookCall = (body, text, id) =>
+  text.includes('[book]') && offers(body, 'book_call')
+    ? {
+        id: `fc_${id}`,
+        type: 'function_call',
+        call_id: `call_${id}`,
+        name: 'book_call',
+        arguments: JSON.stringify({ day: 'Tuesday', time: '10:00', email: 'ana@example.com' }),
+        status: 'completed',
+      }
+    : undefined;
+
+/** What the model writes once a `book_call` has its output: as the visitor answered the card. */
+const afterBooking = (output) =>
+  output === '{"status":"declined"}'
+    ? 'All right, I didn’t book the call.'
+    : output === '{"status":"not_approved"}'
+      ? undefined
+      : 'Booked: see you on Tuesday at 10:00.';
+
+/**
  * Earlier turns for a conversation whose first message has "[long]": enough stored items for
  * POST /history to answer in pages (about 100 items each), oldest first.
  */
@@ -265,8 +290,17 @@ function statelessResponse(response, body) {
     return streamResponse(response, '', undefined, clock, [clock]);
   }
   const scripted = ANSWERS.get(userText);
+  // Files a file store sends inline (ADR-0037): every visitor message's, on every request.
+  const inline = visitor
+    .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
+    .filter(
+      (part) =>
+        (part.type === 'input_image' && String(part.image_url ?? '').startsWith('data:')) ||
+        (part.type === 'input_file' && String(part.file_data ?? '').startsWith('data:')),
+    ).length;
   const reply =
-    scripted?.text ?? `You said: ${userText} (stateless, visitor message ${visitor.length})`;
+    scripted?.text ??
+    `You said: ${userText} (stateless, visitor message ${visitor.length})${inline ? ` [${inline} inline files]` : ''}`;
   const message = {
     id: `msg_stateless_${n}`,
     type: 'message',
@@ -340,7 +374,12 @@ createServer(async (request, response) => {
       items.push(...input.map((item, index) => ({ id: `out_${items.length + index}`, ...item })));
       const asked = items.findLast((item) => item.type === 'message' && item.role === 'user');
       const text = asked?.content.find((part) => part.type === 'input_text')?.text ?? '';
-      const reply = `You said: ${text} (in ${body.conversation})`;
+      const booking = items.find(
+        (item) => item.type === 'function_call' && item.call_id === input[0].call_id,
+      );
+      const reply =
+        (booking?.name === 'book_call' ? afterBooking(input[0].output) : undefined) ??
+        `You said: ${text} (in ${body.conversation})`;
       items.push({
         id: `msg_${items.length}`,
         type: 'message',
@@ -396,22 +435,24 @@ createServer(async (request, response) => {
           arguments: JSON.stringify({ items: OPTIONS }),
           status: 'completed',
         }
-      : formCall(body, userText, items.length, Boolean(scripted?.form));
+      : (formCall(body, userText, items.length, Boolean(scripted?.form)) ??
+        bookCall(body, userText, items.length));
     if (call && userText.includes('[options-first]')) {
       items.push(call);
       return streamResponse(response, '', undefined, call);
     }
+    const answer = call?.name === 'book_call' ? BOOK_TEXT : reply;
     items.push({
       id: `msg_${items.length}`,
       type: 'message',
       role: 'assistant',
       status: 'completed',
-      content: [{ type: 'output_text', text: reply, annotations: [], logprobs: [] }],
+      content: [{ type: 'output_text', text: answer, annotations: [], logprobs: [] }],
     });
     if (call) items.push(call);
     return streamResponse(
       response,
-      reply,
+      answer,
       items.findLast((item) => item.type === 'message').id,
       call,
       [],

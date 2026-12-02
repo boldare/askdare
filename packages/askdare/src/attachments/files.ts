@@ -145,10 +145,19 @@ export async function countPdfPages(bytes: Uint8Array): Promise<number | undefin
   return pages > 0 ? pages : undefined;
 }
 
-/** Input tokens one image adds to a turn (detail `auto`). */
-export const IMAGE_TOKENS = 1_500;
-/** Input tokens one PDF page adds: its extracted text plus a high-detail page image. */
-export const PDF_PAGE_TOKENS = 2_000;
+/**
+ * Input tokens one image adds to a turn. Images are sent with detail `high` (`openai/items.ts`),
+ * at most 2,500 patches of 32 px at 1.2 tokens each on current models: 3,001 tokens measured
+ * with the input token count endpoint on 2026-11-30 (`openai/attachment-tokens.smoke.ts`).
+ */
+export const IMAGE_TOKENS = 3_100;
+/**
+ * Input tokens one PDF page adds: its extracted text, plus a page image when the page holds a
+ * picture. PDFs are sent without a detail, which is `high` on current models: a Letter or A4
+ * page of dense text with a picture measured 3,841 tokens on 2026-11-30, a page of text alone
+ * about 1,200. Larger pages cost more (A3, 7,140).
+ */
+export const PDF_PAGE_TOKENS = 4_000;
 
 /**
  * A safe file name for OpenAI: the visitor's base name without paths or control characters, and

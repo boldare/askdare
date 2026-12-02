@@ -15,6 +15,10 @@ interface DashboardModule {
 interface DashboardHost {
   call(action: string, input: unknown): Promise<unknown>;
   review(reference: string): void;
+  /** So the dashboard hides what the role can't use (ADR-0034); the server refuses it anyway. */
+  readonly role: string;
+  /** The bots in scope; absent for every bot. */
+  readonly bots?: readonly string[] | undefined;
 }
 const DASHBOARD_EVENT = 'askdare-admin-dashboard';
 const ADMIN = API.replace(/\/api$/, '');
@@ -25,6 +29,8 @@ export function Dashboard(props: {
   readonly script: string;
   readonly style: string;
   readonly onReview: (reference: string) => void;
+  readonly role: string;
+  readonly bots?: readonly string[] | undefined;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string>();
@@ -44,6 +50,8 @@ export function Dashboard(props: {
               throw new Error(failure instanceof ConsoleError ? failure.code : 'internal_error');
             }),
           review: props.onReview,
+          role: props.role,
+          ...(props.bots ? { bots: props.bots } : {}),
         });
         setMounted(true);
       } catch {

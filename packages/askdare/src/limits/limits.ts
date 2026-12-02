@@ -1,6 +1,7 @@
 import type { Bot } from '../bot/define-bot';
+import { WEB_SEARCH_TOKENS } from '../bot/web-search';
 import { AskdareError, type AskdareErrorOptions } from '../errors';
-import type { TokenUsage } from '../gateway';
+import type { TokenUsage, TurnWebSearch } from '../gateway';
 import type { RateLimitStore } from './store';
 
 const MINUTE = 60_000;
@@ -9,6 +10,9 @@ const DAY = 24 * HOUR;
 const CONVERSATION_TTL = 30 * DAY;
 /** A form's handle lives a day; its claim a little longer. */
 const FORM_CLAIM_WINDOW = DAY + HOUR;
+/** An approval handle lives 10 minutes (ADR-0038); its claim a little longer. */
+const APPROVAL_WINDOW = 10 * MINUTE;
+const APPROVAL_CLAIM_WINDOW = APPROVAL_WINDOW + MINUTE;
 /** Dictations transcribing at once, per IP and per bot, which bounds how far parallel requests can overshoot. */
 const TRANSCRIPTIONS_IN_FLIGHT_PER_IP = 2;
 const TRANSCRIPTIONS_IN_FLIGHT_PER_BOT = 10;
@@ -54,11 +58,30 @@ export interface TurnLimitKeys {
   readonly attachmentTokens?: number;
 }
 
+export type EvalTurnLimitKeys = Pick<TurnLimitKeys, 'conversationId' | 'inputChars'>;
+
+/** What an eval run's grader call may cost, for its reservation. */
+export interface EvalGradeLimitKeys {
+  /** Characters of the grader's instructions and input. */
+  readonly inputChars: number;
+  readonly maxOutputTokens: number;
+}
+
 export interface HandoffLimitKeys {
   readonly conversationId: string;
   /** The signed-in user's key, else the visitor's ID. */
   readonly subject: string;
   readonly clientIp: string;
+}
+
+/**
+ * Who a remote call or a web search is counted for. An eval turn has neither: only the bot's count
+ * applies.
+ */
+export interface RemoteCallKeys {
+  /** The signed-in user's key, else the visitor's ID. */
+  readonly subject?: string | undefined;
+  readonly clientIp?: string | undefined;
 }
 
 export interface UploadLimitKeys {
@@ -71,9 +94,12 @@ export interface TranscriptionReservation {
   settle(seconds: number): Promise<void>;
 }
 
-/** Budget held for a compaction after a turn. Without `settle`, the estimate stays charged. */
+/**
+ * Budget held for one model call besides a turn's: a compaction after a turn, or an eval run's
+ * grader. Without `settle`, the estimate stays charged.
+ */
 export interface CompactionReservation {
-  /** Replaces the estimate with the compaction's real usage. */
+  /** Replaces the estimate with the call's real usage. */
   settle(usage: TokenUsage): Promise<void>;
 }
 
@@ -103,6 +129,16 @@ export interface Limits {
   /** Enforces rates, then atomically reserves tokens against every budget. */
   beginTurn(bot: Bot, keys: TurnLimitKeys): Promise<TurnReservation>;
   /**
+   * An eval turn (ADR-0035, decision 4): no per-visitor or per-IP rates or budgets, but its tokens
+   * count toward the bot's and the global daily budgets, and the kill switch stops it.
+   */
+  beginEvalTurn(bot: Bot, keys: EvalTurnLimitKeys): Promise<TurnReservation>;
+  /**
+   * The grader call of an eval run (ADR-0035, decision 3): reserved like an eval turn, against the
+   * bot's and the global daily budgets, since it is real spend.
+   */
+  beginEvalGrade(bot: Bot, keys: EvalGradeLimitKeys): Promise<CompactionReservation>;
+  /**
    * Takes a conversation for one turn and resolves to its release; `rate_limited` while another
    * turn holds it. The hold expires on its own shortly after the turn's deadline.
    */
@@ -122,8 +158,19 @@ export interface Limits {
    * one stays counted whatever its delivery does.
    */
   takeHandoff(bot: Bot, keys: HandoffLimitKeys): Promise<boolean>;
+  /**
+   * Takes one remote call (ADR-0038, decision 5): per visitor or user and per IP a day, and per
+   * bot a day (`limits.remoteCalls`). False when a limit refuses it, or the kill switch is on;
+   * nothing is counted then. A taken call stays counted whatever it does.
+   */
+  takeRemoteCall(bot: Bot, keys: RemoteCallKeys): Promise<boolean>;
   /** Whether the conversation has a handoff left, read without counting. */
   handoffsLeft(bot: Bot, conversationId: string): Promise<boolean>;
+  /**
+   * A turn's web search counters (ADR-0038, decision 3): per bot, and per visitor or user and per
+   * IP, a UTC day each. A search is counted when it starts and stays counted.
+   */
+  webSearches(bot: Bot, keys: RemoteCallKeys): TurnWebSearch;
   /** `POST /handoff` itself: a few requests a minute per visitor, then `rate_limited`. */
   checkHandoffRequest(bot: Bot, visitorId: string): Promise<void>;
   /** Form submissions (ADR-0031): 5 a minute and 20 a day per visitor, and the same per IP. */
@@ -133,6 +180,18 @@ export interface Limits {
    * when the submission fails, so the visitor can send it again.
    */
   claimForm(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /**
+   * Opens the 10 minutes in which the call under `key` may be approved (ADR-0038, decision 4), so
+   * the history can give a reloaded card a handle for the rest of them.
+   */
+  openApproval(key: string): Promise<void>;
+  /** The milliseconds left to approve the call under `key`; 0 once they are over, or unknown. */
+  approvalLeft(key: string): Promise<number>;
+  /**
+   * Claims the one answer to the call under `key`; undefined when it was claimed already. Release
+   * it when the answer fails before the call is answered, so the visitor can try again.
+   */
+  claimApproval(key: string): Promise<{ release(): Promise<void> } | undefined>;
   /** File uploads: no tokens until sent (then reserved with the turn), but they use storage. */
   checkUpload(bot: Bot, keys: UploadLimitKeys): Promise<void>;
   /** Dictations: rate per visitor, then the longest allowed duration reserved against daily speech budgets. */
@@ -163,6 +222,15 @@ export interface LimitsOptions {
   readonly now?: () => number;
 }
 
+/** A daily or per-conversation count, such as handoffs or remote calls. */
+interface Counter {
+  readonly key: string;
+  readonly windowMs: number;
+  readonly limit: number;
+  /** For the operator when this count runs out; absent for per-visitor and per-IP counts. */
+  readonly exhausted?: string;
+}
+
 interface Budget {
   readonly key: string;
   readonly limit: number;
@@ -184,6 +252,22 @@ export function createLimits(options: LimitsOptions): Limits {
     if (options.disabled?.()) throw new AskdareError('bot_unavailable');
   };
 
+  /** The one use of a key: the first `hit` takes it; a later one refunds itself and gets none. */
+  const claimOnce = async (
+    claim: string,
+    windowMs: number,
+  ): Promise<{ release(): Promise<void> } | undefined> => {
+    const { count } = await store.hit(claim, windowMs, 1);
+    const release = async (): Promise<void> => {
+      await store.hit(claim, windowMs, -1);
+    };
+    if (count > 1) {
+      await release();
+      return undefined;
+    }
+    return { release };
+  };
+
   const enforce = async (
     key: string,
     windowMs: number,
@@ -202,13 +286,16 @@ export function createLimits(options: LimitsOptions): Limits {
   const day = (): string => new Date(now()).toISOString().slice(0, 10);
   const untilMidnight = (): number => Date.parse(`${day()}T00:00:00Z`) + DAY - now();
 
-  const budgets = (bot: Bot, clientIp: string): Budget[] => [
+  /** The budgets a turn reserves against; an eval turn has no client IP, so no per-IP budget. */
+  const budgets = (bot: Bot, clientIp: string | undefined): Budget[] => [
     {
       key: `ask:t:${bot.id}:${day()}`,
       limit: bot.limits.dailyTokens,
       exhausted: `The daily token budget of bot "${bot.id}" (limits.dailyTokens) is used up until 00:00 UTC.`,
     },
-    { key: `ask:ti:${bot.id}:${clientIp}:${day()}`, limit: bot.limits.dailyTokensPerIp },
+    ...(clientIp === undefined
+      ? []
+      : [{ key: `ask:ti:${bot.id}:${clientIp}:${day()}`, limit: bot.limits.dailyTokensPerIp }]),
     ...(options.globalDailyTokens === undefined
       ? []
       : [
@@ -221,8 +308,103 @@ export function createLimits(options: LimitsOptions): Limits {
         ]),
   ];
 
+  /**
+   * Reserves one model call of a turn against `list` and returns the turn's reservation. Every
+   * call re-reads the history, the message and its files, so a tool round reserves another call
+   * (`extend`) only when it happens.
+   */
+  const startTurn = async (
+    bot: Bot,
+    list: readonly Budget[],
+    keys: Pick<TurnLimitKeys, 'conversationId' | 'inputChars' | 'attachmentTokens'>,
+    historyTokens: number,
+  ): Promise<TurnReservation> => {
+    const { limits } = bot;
+    const perCall =
+      historyTokens +
+      Math.ceil(keys.inputChars / 2) +
+      limits.maxOutputTokens +
+      (keys.attachmentTokens ?? 0) +
+      (bot.knowledge ? bot.knowledge.maxResults * SEARCH_RESULT_TOKENS : 0);
+    // The content of every search the turn may run, once: `perTurn` bounds them across its calls
+    // (ADR-0038, decision 3). Settled with the rest on real usage.
+    const searches = bot.webSearch ? bot.webSearch.limits.perTurn * WEB_SEARCH_TOKENS : 0;
+    await reserve(list, perCall + searches);
+    let reserved = perCall + searches;
+
+    return {
+      async extend() {
+        try {
+          await reserve(list, perCall);
+        } catch (error) {
+          if (error instanceof AskdareError && error.code === 'budget_exceeded') return false;
+          throw error;
+        }
+        reserved += perCall;
+        return true;
+      },
+      async settle(usage, conversationId, historyTokens = usage.inputTokens) {
+        const actual = budgetTokens(usage);
+        await Promise.all(list.map((budget) => store.hit(budget.key, 2 * DAY, actual - reserved)));
+        // Remember the conversation's size so the next turn's estimate includes its history. The
+        // estimate charges it at full weight, so it holds enough when the cache has gone cold.
+        const inputKey = `ask:ci:${conversationId}`;
+        const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
+        await store.hit(inputKey, CONVERSATION_TTL, historyTokens - previous);
+        if (!keys.conversationId) await store.hit(`ask:c:${conversationId}`, CONVERSATION_TTL, 1);
+      },
+      async compaction(inputTokens) {
+        const estimate = budgetTokens({
+          inputTokens,
+          cachedInputTokens: inputTokens,
+          cacheWriteTokens: 0,
+          outputTokens: COMPACTION_OUTPUT_TOKENS,
+          reasoningTokens: 0,
+        });
+        try {
+          await reserve(list, estimate);
+        } catch (error) {
+          if (error instanceof AskdareError && error.code === 'budget_exceeded') return undefined;
+          throw error;
+        }
+        return {
+          async settle(usage) {
+            const actual = budgetTokens(usage);
+            await Promise.all(
+              list.map((budget) => store.hit(budget.key, 2 * DAY, actual - estimate)),
+            );
+          },
+        };
+      },
+    };
+  };
+
+  /**
+   * Counts one against each counter, in order. When one is over its limit, refunds all and
+   * returns false; a bot-wide one reports once a day.
+   */
+  const take = async (counters: readonly Counter[]): Promise<boolean> => {
+    const taken: Counter[] = [];
+    for (const counter of counters) {
+      const { count } = await store.hit(counter.key, counter.windowMs, 1);
+      taken.push(counter);
+      if (count > counter.limit) {
+        await Promise.all(taken.map((item) => store.hit(item.key, item.windowMs, -1)));
+        if (counter.exhausted) report(counter.key, counter.exhausted);
+        return false;
+      }
+    }
+    return true;
+  };
+
   // Budgets already reported as exhausted. Their keys carry the day, so each day reports anew.
   const reported = new Set<string>();
+  const report = (key: string, message: string): void => {
+    if (reported.has(key)) return;
+    if (reported.size > 1_000) reported.clear(); // a few keys a day; never grows unbounded
+    reported.add(key);
+    options.onExhausted?.(message);
+  };
   const reserve = async (list: readonly Budget[], amount: number): Promise<void> => {
     const charged: Budget[] = [];
     for (const budget of list) {
@@ -230,11 +412,7 @@ export function createLimits(options: LimitsOptions): Limits {
       charged.push(budget);
       if (count > budget.limit) {
         await Promise.all(charged.map((item) => store.hit(item.key, 2 * DAY, -amount)));
-        if (budget.exhausted && !reported.has(budget.key)) {
-          if (reported.size > 1_000) reported.clear(); // a few keys a day; never grows unbounded
-          reported.add(budget.key);
-          options.onExhausted?.(budget.exhausted);
-        }
+        if (budget.exhausted) report(budget.key, budget.exhausted);
         throw new AskdareError('budget_exceeded', {
           retryAfterMs: Math.max(untilMidnight(), 1000),
         });
@@ -286,7 +464,7 @@ export function createLimits(options: LimitsOptions): Limits {
       assertEnabled();
       const limits = bot.handoff?.limits;
       if (!limits) return false;
-      const counters = [
+      const counters: Counter[] = [
         {
           key: `ask:hc:${keys.conversationId}`,
           windowMs: CONVERSATION_TTL,
@@ -309,26 +487,96 @@ export function createLimits(options: LimitsOptions): Limits {
           exhausted: `The daily handoff limit of bot "${bot.id}" (handoff.limits.perBotPerDay) is used up until 00:00 UTC.`,
         },
       ];
-      const taken: (typeof counters)[number][] = [];
-      for (const counter of counters) {
-        const { count } = await store.hit(counter.key, counter.windowMs, 1);
-        taken.push(counter);
-        if (count > counter.limit) {
-          await Promise.all(taken.map((item) => store.hit(item.key, item.windowMs, -1)));
-          if (counter.exhausted && !reported.has(counter.key)) {
-            if (reported.size > 1_000) reported.clear();
-            reported.add(counter.key);
-            options.onExhausted?.(counter.exhausted);
-          }
-          return false;
-        }
-      }
-      return true;
+      return take(counters);
+    },
+    async takeRemoteCall(bot, keys) {
+      if (options.disabled?.()) return false;
+      const limits = bot.limits.remoteCalls;
+      return take([
+        ...(keys.subject === undefined
+          ? []
+          : [
+              {
+                key: `ask:xv:${bot.id}:${keys.subject}:${day()}`,
+                windowMs: 2 * DAY,
+                limit: limits.perVisitorPerDay,
+              },
+            ]),
+        ...(keys.clientIp === undefined
+          ? []
+          : [
+              {
+                key: `ask:xi:${bot.id}:${keys.clientIp}:${day()}`,
+                windowMs: 2 * DAY,
+                limit: limits.perVisitorPerDay,
+              },
+            ]),
+        {
+          key: `ask:xb:${bot.id}:${day()}`,
+          windowMs: 2 * DAY,
+          limit: limits.perBotPerDay,
+          exhausted: `The daily remote call limit of bot "${bot.id}" (limits.remoteCalls.perBotPerDay) is used up until 00:00 UTC; its httpTool and MCP calls fail until then.`,
+        },
+      ]);
     },
     async handoffsLeft(bot, conversationId) {
       const limit = bot.handoff?.limits.perConversation ?? 0;
       const { count } = await store.hit(`ask:hc:${conversationId}`, CONVERSATION_TTL, 0);
       return count < limit;
+    },
+    webSearches(bot, keys) {
+      const limits = bot.webSearch?.limits;
+      // Read per call: a turn may run past midnight.
+      const counters = () => [
+        {
+          key: `ask:wb:${bot.id}:${day()}`,
+          limit: limits?.perBotPerDay ?? 0,
+          exhausted: `The daily web search limit of bot "${bot.id}" (webSearch.limits.perBotPerDay) is used up until 00:00 UTC.`,
+        },
+        ...(keys.subject === undefined
+          ? []
+          : [
+              {
+                key: `ask:wv:${bot.id}:${keys.subject}:${day()}`,
+                limit: limits?.perVisitorPerDay ?? 0,
+              },
+            ]),
+        ...(keys.clientIp === undefined
+          ? []
+          : [
+              {
+                key: `ask:wi:${bot.id}:${keys.clientIp}:${day()}`,
+                limit: limits?.perVisitorPerDay ?? 0,
+              },
+            ]),
+      ];
+      return {
+        async left() {
+          if (options.disabled?.()) return 0;
+          const counts = await Promise.all(
+            counters().map(async (counter) => {
+              const { count } = await store.hit(counter.key, 2 * DAY, 0);
+              return counter.limit - count;
+            }),
+          );
+          return Math.max(0, Math.min(...counts));
+        },
+        async count(searches) {
+          // Each counter is tried, so a store error on one still counts the search on the others.
+          const results = await Promise.allSettled(
+            counters().map(async (counter) => {
+              const { count } = await store.hit(counter.key, 2 * DAY, searches);
+              if (count >= counter.limit && counter.exhausted && !reported.has(counter.key)) {
+                if (reported.size > 1_000) reported.clear();
+                reported.add(counter.key);
+                options.onExhausted?.(counter.exhausted);
+              }
+            }),
+          );
+          const failed = results.find((result) => result.status === 'rejected');
+          if (failed) throw failed.reason;
+        },
+      };
     },
     async checkHandoffRequest(bot, visitorId) {
       assertEnabled();
@@ -341,18 +589,15 @@ export function createLimits(options: LimitsOptions): Limits {
       await enforce(`ask:fvd:${bot.id}:${keys.visitorId}:${day()}`, 2 * DAY, 20);
       await enforce(`ask:fid:${bot.id}:${keys.clientIp}:${day()}`, 2 * DAY, 20);
     },
-    async claimForm(key) {
-      const claim = `ask:fs:${key}`;
-      const { count } = await store.hit(claim, FORM_CLAIM_WINDOW, 1);
-      const release = async (): Promise<void> => {
-        await store.hit(claim, FORM_CLAIM_WINDOW, -1);
-      };
-      if (count > 1) {
-        await release();
-        return undefined;
-      }
-      return { release };
+    claimForm: (key) => claimOnce(`ask:fs:${key}`, FORM_CLAIM_WINDOW),
+    async openApproval(key) {
+      await store.hit(`ask:ao:${key}`, APPROVAL_WINDOW, 1);
     },
+    async approvalLeft(key) {
+      const { count, resetMs } = await store.hit(`ask:ao:${key}`, APPROVAL_WINDOW, 0);
+      return count > 0 ? Math.max(0, resetMs) : 0;
+    },
+    claimApproval: (key) => claimOnce(`ask:ac:${key}`, APPROVAL_CLAIM_WINDOW),
     async checkUpload(bot, keys) {
       assertEnabled();
       await enforce(
@@ -470,63 +715,28 @@ export function createLimits(options: LimitsOptions): Limits {
         await enforce(`ask:cc:${bot.id}:${keys.clientIp}`, HOUR, limits.conversationsPerIpPerHour);
       }
 
-      // One model call. Every call re-reads the history, the message and its files, so a tool
-      // round reserves another call (`extend`) only when it happens.
-      const perCall =
-        historyTokens +
-        Math.ceil(keys.inputChars / 2) +
-        limits.maxOutputTokens +
-        (keys.attachmentTokens ?? 0) +
-        (bot.knowledge ? bot.knowledge.maxResults * SEARCH_RESULT_TOKENS : 0);
-      const list = budgets(bot, keys.clientIp);
-      await reserve(list, perCall);
-      let reserved = perCall;
+      return startTurn(bot, budgets(bot, keys.clientIp), keys, historyTokens);
+    },
 
+    async beginEvalTurn(bot, keys) {
+      assertEnabled();
+      const historyTokens = keys.conversationId
+        ? (await store.hit(`ask:ci:${keys.conversationId}`, CONVERSATION_TTL, 0)).count
+        : 0;
+      return startTurn(bot, budgets(bot, undefined), keys, historyTokens);
+    },
+
+    async beginEvalGrade(bot, keys) {
+      assertEnabled();
+      const list = budgets(bot, undefined);
+      const estimate = Math.ceil(keys.inputChars / 2) + keys.maxOutputTokens;
+      await reserve(list, estimate);
       return {
-        async extend() {
-          try {
-            await reserve(list, perCall);
-          } catch (error) {
-            if (error instanceof AskdareError && error.code === 'budget_exceeded') return false;
-            throw error;
-          }
-          reserved += perCall;
-          return true;
-        },
-        async settle(usage, conversationId, historyTokens = usage.inputTokens) {
+        async settle(usage) {
           const actual = budgetTokens(usage);
           await Promise.all(
-            list.map((budget) => store.hit(budget.key, 2 * DAY, actual - reserved)),
+            list.map((budget) => store.hit(budget.key, 2 * DAY, actual - estimate)),
           );
-          // Remember the conversation's size so the next turn's estimate includes its history. The
-          // estimate charges it at full weight, so it holds enough when the cache has gone cold.
-          const inputKey = `ask:ci:${conversationId}`;
-          const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
-          await store.hit(inputKey, CONVERSATION_TTL, historyTokens - previous);
-          if (!keys.conversationId) await store.hit(`ask:c:${conversationId}`, CONVERSATION_TTL, 1);
-        },
-        async compaction(inputTokens) {
-          const estimate = budgetTokens({
-            inputTokens,
-            cachedInputTokens: inputTokens,
-            cacheWriteTokens: 0,
-            outputTokens: COMPACTION_OUTPUT_TOKENS,
-            reasoningTokens: 0,
-          });
-          try {
-            await reserve(list, estimate);
-          } catch (error) {
-            if (error instanceof AskdareError && error.code === 'budget_exceeded') return undefined;
-            throw error;
-          }
-          return {
-            async settle(usage) {
-              const actual = budgetTokens(usage);
-              await Promise.all(
-                list.map((budget) => store.hit(budget.key, 2 * DAY, actual - estimate)),
-              );
-            },
-          };
         },
       };
     },

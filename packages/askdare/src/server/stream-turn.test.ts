@@ -91,6 +91,7 @@ function options(overrides: Partial<StreamTurnOptions> = {}): StreamTurnOptions 
     bot,
     text: 'Hello',
     context: { locale: 'en' },
+    version: 'default',
     visitorId: 'visitor-1',
     signal: new AbortController().signal,
     issueResumeToken: async (conversationId) => `resume:${conversationId}`,
@@ -308,12 +309,19 @@ describe('streamTurn', () => {
     expect(settle).toHaveBeenCalledWith(step(360), 'conv_new', 140);
   });
 
-  it('reports the turn once its stream has ended: tokens, steps, tools and pseudonyms', async () => {
+  it('reports the turn once its stream has ended: tokens, steps, tools, searches and pseudonyms', async () => {
     const step = { ...COMPLETED.usage, cacheWriteTokens: 3, reasoningTokens: 2 };
     const gateway = fakeGateway(async (request) => {
-      request.onStep?.({ model: 'test-model-2026', usage: step });
-      request.onToolCall?.({ name: 'lookup', startedAt: 1, durationMs: 4, outcome: 'ok' });
-      request.onStep?.({ model: 'test-model-2026', usage: step });
+      request.onStep?.({ model: 'test-model-2026', usage: step, webSearchCalls: 1 });
+      request.onToolCall?.({
+        name: 'lookup',
+        startedAt: 1,
+        durationMs: 4,
+        outcome: 'ok',
+        kind: 'http',
+        status: 200,
+      });
+      request.onStep?.({ model: 'test-model-2026', usage: step, webSearchCalls: 2 });
       return COMPLETED;
     });
     const reports: ChatUsageReport[] = [];
@@ -335,6 +343,8 @@ describe('streamTurn', () => {
     expect(reports).toEqual([
       {
         bot: 'support',
+        version: 'default',
+        source: 'chat',
         model: 'test-model-2026',
         conversation: 'hmac(conversation:conv_new)',
         visitor: 'hmac(visitor-1)',
@@ -350,9 +360,38 @@ describe('streamTurn', () => {
           reasoningTokens: 4,
         },
         steps: 2,
-        tools: [{ name: 'lookup', startedAt: 1, durationMs: 4, outcome: 'ok' }],
+        tools: [
+          { name: 'lookup', startedAt: 1, durationMs: 4, outcome: 'ok', kind: 'http', status: 200 },
+        ],
+        webSearchCalls: 3,
       },
     ]);
+  });
+
+  it('limits remote calls per turn before taking them from the day (ADR-0038)', async () => {
+    let answers: boolean[] = [];
+    const gateway = fakeGateway(async (request) => {
+      const remoteCall = request.remoteCall;
+      if (!remoteCall) throw new Error('no remote call limit');
+      answers = await Promise.all(Array.from({ length: 7 }, () => remoteCall()));
+      return COMPLETED;
+    });
+    let day = 4;
+    const takeRemoteCall = vi.fn(async () => {
+      day -= 1;
+      return day >= 0;
+    });
+    const limited: Bot = {
+      ...bot,
+      limits: { ...bot.limits, remoteCalls: { ...bot.limits.remoteCalls, perTurn: 5 } },
+    };
+    await collect(streamTurn(options({ gateway, bot: limited, takeRemoteCall })));
+    // Five for the turn, of which the day had four; the turn's limit refused the rest uncounted.
+    expect(answers).toEqual([true, true, true, true, false, false, false]);
+    expect(takeRemoteCall).toHaveBeenCalledTimes(5);
+    // Without daily limits (the eval path's are its own), the turn's limit still holds.
+    await collect(streamTurn(options({ gateway, bot: limited })));
+    expect(answers).toEqual([true, true, true, true, true, false, false]);
   });
 
   it('reports a failed turn with what it spent before failing', async () => {
@@ -542,6 +581,7 @@ describe('streamTurn', () => {
       expect(reports).toEqual([
         {
           bot: 'support',
+          version: 'default',
           visitor: 'hmac(user:user-7)',
           identity,
           conversationId: 'conv_old',
@@ -811,5 +851,49 @@ describe('streamTurn', () => {
       'X-Accel-Buffering': 'no',
       'x-askdare-protocol': '1',
     });
+  });
+});
+
+describe('streamTurn: tools read at runtime', () => {
+  it('gives the gateway the tools loaded for the turn, and passes their reports to onError', async () => {
+    const { defineTool } = await import('../tools/define-tool');
+    const { z } = await import('zod');
+    const listed = defineTool({
+      name: 'crm__find',
+      description: 'Placeholder.',
+      input: z.looseObject({}),
+      execute: () => 'ok',
+      kind: 'mcp',
+      load: async () => ({
+        description: 'Listed.',
+        parameters: { type: 'object' },
+        strict: false,
+        input: z.looseObject({}),
+      }),
+    });
+    const down = defineTool({
+      name: 'crm__down',
+      description: 'Placeholder.',
+      input: z.looseObject({}),
+      execute: () => 'ok',
+      kind: 'mcp',
+      load: async (context) => {
+        context.report(new Error('MCP server "crm" could not be listed.'));
+        return undefined;
+      },
+    });
+    const gateway = fakeGateway(async () => COMPLETED);
+    const onError = vi.fn();
+    await collect(
+      streamTurn(options({ gateway, onError, bot: { ...bot, tools: [listed, down] } })),
+    );
+    const sent = gateway.requests[0]?.bot.tools ?? [];
+    expect(sent.map((tool) => [tool.name, tool.description])).toEqual([['crm__find', 'Listed.']]);
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'internal_error',
+        message: 'MCP server "crm" could not be listed.',
+      }),
+    );
   });
 });

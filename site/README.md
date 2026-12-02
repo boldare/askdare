@@ -32,6 +32,7 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
    | `KB_VECTOR_STORE_ID` | The demo bots' documents (Brightloop), synced with `pnpm --dir site kb:sync` |
    | `DOCS_VECTOR_STORE_ID` | The docs chat's store, synced with `node site/scripts/docs-kb.mjs` |
    | `ASKDARE_GALLERY` | Optional: `1` to serve `/gallery` |
+   | `ASKDARE_EVAL_GRADER_MODEL`, `ASKDARE_EVAL_FLEX` | Optional: the grader model for `askdare eval`'s graded checks on the docs cases, and `1` to run eval on OpenAI's Flex tier. Without a grader, a run that reaches a case with graded checks stops |
    | `HANDOFF_WEBHOOK_URL`, `HANDOFF_WEBHOOK_SECRET` | Optional: a test webhook (https, Standard Webhooks `whsec_…`) that "Talk to a person" posts to; without them the log gets a line per request. Never a real support inbox: the demo promises nobody an answer |
    | `ADMIN_SECRET` | Optional: turns on the admin console at `/api/chat/admin` with the dashboard. 32+ random characters, different from `CHAT_SECRET`; store it as **Secret**. With the console on, the admin store keeps visitors' messages and answers (transcripts) for the conversation review, for 30 days |
    | `ADMIN_ALLOW`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_SESSION_SECRET`, `IDENTITY_SECRET` | Optional: the askdare team opens the console from `/admin` with Google, without `ADMIN_SECRET`. See [Console sign-in](#console-sign-in) |
@@ -59,7 +60,7 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
 
 ## Console sign-in
 
-The askdare team opens the console of the live site from **`/admin`** with their Google account. The site signs them in (OpenID Connect's code flow with PKCE, through `openid-client`), keeps their verified email in one cookie on `/admin` until the console opens (8 hours at most), and goes straight on to `/api/chat/admin` with a 5-minute identity token (`sub` the email, audience `askdare:admin`, signed with `IDENTITY_SECRET`), as `docs/admin.md` shows for any app. askdare checks the token against `ADMIN_ALLOW`, as `chat.ts` passes it to `console.allow`. No passwords, no sign-up: only the listed accounts get in, and removing one from `ADMIN_ALLOW` (and redeploying) shuts it out at its next request, on `/admin` and in the console. `ADMIN_SECRET` stays as the way in on preview deployments, whose addresses Google doesn't know, and when Google sign-in is broken: keep it set, but don't share it.
+The askdare team opens the console of the live site from **`/admin`** with their Google account. The site signs them in (OpenID Connect's code flow with PKCE, through `openid-client`), keeps their verified email in one cookie on `/admin` until the console opens (8 hours at most), and goes straight on to `/api/chat/admin` with a 5-minute identity token (`sub` the email, audience `askdare:admin`, signed with `IDENTITY_SECRET`), as `docs/admin.md` shows for any app. askdare checks the token against `ADMIN_ALLOW`, as `chat.ts` passes it to `console.allow`, and gives the account the role and bots its entry names (ADR-0034); `/admin` reads the list with the same code (`admin-allow.ts`) and matches the email part of each entry. No passwords, no sign-up: only the listed accounts get in, and removing one from `ADMIN_ALLOW` (and redeploying) shuts it out at its next request, on `/admin` and in the console. `ADMIN_SECRET` stays as the way in on preview deployments, whose addresses Google doesn't know, and when Google sign-in is broken: keep it set, but don't share it.
 
 A listed account goes straight on to the console right after Google. Opening the console uses the session up, so the console's own **Sign out** really signs out: `/admin` then asks for Google again. `/admin` signs the token from the browser once the page has loaded (a server action that checks the session and `ADMIN_ALLOW` again), puts it only in the URL's fragment, and replaces itself in the history with the console, so Back doesn't open it again. An account that isn't listed sees "This account has no access" and **Sign out**; one that is but whose session or listing ended in between lands on `/admin?signout`, which shows where it stands (no access, or Sign in again).
 
@@ -68,7 +69,7 @@ A listed account goes straight on to the console right after Google. Opening the
 
 | Variable | Value |
 | --- | --- |
-| `ADMIN_ALLOW` | The team's Google emails, comma-separated, lowercase: `ana@boldare.com,bob@boldare.com` |
+| `ADMIN_ALLOW` | The team's Google emails, comma-separated, lowercase, each optionally with a role (`viewer`, `reviewer`, `developer` or `owner`) and the bots it may see, joined by `+`: `ana@boldare.com:owner,bob@boldare.com:reviewer:support+sage,cy@boldare.com`. An email without a role is a `developer` on every bot. A role askdare doesn't know is a setup error, reported at the console's first request; a bot no bot ID matches is only a warning in the log |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The OAuth client from step 1 below |
 | `ADMIN_SESSION_SECRET` | Encrypts the `/admin` cookie. A new secret, 32+ characters, different from every other |
 | `IDENTITY_SECRET` | Signs the console's identity token. A new secret, 32+ characters, different from every other. It also lets the chat verify visitors' identity tokens, but the site sends none, so nothing changes for visitors |
@@ -97,9 +98,9 @@ Setting it up, once, by a maintainer:
    npx -y vercel@65.4.0 env add IDENTITY_SECRET production
    ```
 
-   `ADMIN_ALLOW` may exist already: change it in the project's settings, or `npx -y vercel@65.4.0 env rm ADMIN_ALLOW production` and add it again with the emails.
+   `ADMIN_ALLOW` may exist already: change it in the project's settings, or `npx -y vercel@65.4.0 env rm ADMIN_ALLOW production` and add it again with the emails and their roles.
 4. **Deploy** (Actions → Deploy site → Run workflow, or the next push to `main`), then check by hand: a listed account at `https://askdare.vercel.app/admin` lands in the console straight after Google, and after **Sign out** in the console `/admin` offers Google again; an account that isn't listed sees "This account has no access" and no link; after an email is taken off `ADMIN_ALLOW` and the site redeployed, that account's open console signs out at its next request and `/admin` says it has no access.
-5. **Locally:** the same variables in `site/.env.local`, with `ADMIN_ALLOW` holding your own email, and `pnpm --dir site dev` on port 3000.
+5. **Locally:** the same variables in `site/.env.local`, with `ADMIN_ALLOW` holding your own email (`you@boldare.com:owner`), and `pnpm --dir site dev` on port 3000.
 
 To take someone's access away, remove their email from `ADMIN_ALLOW` and redeploy. To sign everyone out of `/admin`, change `ADMIN_SESSION_SECRET`; to end every console session too, change `IDENTITY_SECRET` and `ADMIN_SECRET`.
 

@@ -51,6 +51,11 @@ export interface HandoffVisitor {
   readonly identity: VisitorIdentity | undefined;
   readonly locale: string;
   readonly clientIp: string;
+  /**
+   * The conversation's prompt version (ADR-0039), from its grant: sealed into the forms shown in
+   * it, and named by the handoff and lead reports and counts.
+   */
+  readonly version: string;
 }
 
 export interface HandoffsConfig {
@@ -204,12 +209,13 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
   const handoffId = async (tokens: TokenService, conversationId: string, callId: string) =>
     `ho_${(await tokens.pseudonym(`handoff:${conversationId}:${callId}`)).slice(0, 32)}`;
 
-  const count = (bot: Bot, state: FinalState): void => {
+  const count = (bot: Bot, visitor: HandoffVisitor, state: FinalState): void => {
     const writer = config.admin;
     if (!writer) return;
     const work = writer.count({
       kind: 'handoff',
       bot: bot.id,
+      version: visitor.version,
       at: Date.now(),
       source: countSource,
       state,
@@ -295,6 +301,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     return {
       id: handoff.id,
       bot: bot.id,
+      version: visitor.version,
       locale: visitor.locale,
       createdAt: Date.now(),
       trigger: handoff.trigger,
@@ -323,6 +330,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
         ...(visitor.key ? { identityKey: visitor.key } : {}),
         conversationId,
         locale: visitor.locale,
+        version: visitor.version,
         ...grant,
       })
     ).token;
@@ -341,7 +349,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
   ): Promise<HandoffResult> => {
     const handoff = bot.handoff;
     const finish = (state: FinalState) => {
-      count(bot, state);
+      count(bot, visitor, state);
       return { state };
     };
     if (!handoff) return { state: 'unavailable' };
@@ -472,6 +480,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
         const leadReport = async (source: ChatLeadReport['source']): Promise<ChatLeadReport> => ({
           id: `ld_${crypto.randomUUID().replaceAll('-', '')}`,
           bot: bot.id,
+          version: visitor.version,
           form: form.name,
           locale,
           createdAt: Date.now(),
@@ -492,6 +501,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
               await config.admin?.count({
                 kind: 'lead',
                 bot: bot.id,
+                version: visitor.version,
                 at: Date.now(),
                 source: countSource,
               });
@@ -528,7 +538,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
         } else {
           state = (await deliver(await report(false))) ? 'saved' : 'failed';
         }
-        count(bot, state);
+        count(bot, visitor, state);
         // The values right after the sent note, which is where the history looks for them.
         await note(conversationId, [...sent, ...values, handoffNote(state, callId)]);
         return { kind: 'sent', handoff: state };

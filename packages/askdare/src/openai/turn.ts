@@ -1,5 +1,6 @@
 import type OpenAI from 'openai';
 import type { ResponseInputItem } from 'openai/resources/responses/responses';
+import { instructionsFor } from '../bot/versions';
 import {
   compactionStopNote,
   compactionStopped,
@@ -7,7 +8,7 @@ import {
   floorTooHigh,
 } from '../conversations/compaction';
 import { contextWindow, newItemId, visitorItem } from '../conversations/items';
-import { conversationBusy, storeFailure } from '../conversations/owner';
+import { conversationBusy, conversationGone, storeFailure } from '../conversations/owner';
 import {
   type ConversationContext,
   type StoredItem,
@@ -15,9 +16,13 @@ import {
 } from '../conversations/port';
 import { AskdareError } from '../errors';
 import type { TokenUsage, TurnRequest, TurnResult } from '../gateway';
+import type { Passage } from '../knowledge/port';
 import type { MessageEndReason, ProtocolEvent } from '../protocol/events';
 import type { ToolUi } from '../protocol/tool-ui';
+import { needsApproval } from '../tools/define-tool';
 import { HANDOFF, handoffOutput } from '../tools/handoff';
+import { configuredBot } from '../tools/load';
+import { APPROVAL_OUTPUTS } from '../tools/outputs';
 import {
   modelForms,
   SHOW_FORM,
@@ -27,9 +32,11 @@ import {
 } from '../tools/show-form';
 import { SUGGEST_REPLIES, suggestedReplies } from '../tools/suggest-replies';
 import { addUsage, ZERO_USAGE } from '../usage';
-import { fromOpenAIError } from './errors';
+import { missingFiles, readInlineFiles, replayedFileIds, storedFileIds } from './attachments';
+import { fromOpenAIError, missingFileError } from './errors';
 import { guardedInstructions } from './guardrails';
-import { toResponseInput } from './items';
+import { type InlineFiles, toResponseInput } from './items';
+import { modelSettingsParams, serviceTierParams } from './model-settings';
 import {
   compactionModel,
   fromResponseOutput,
@@ -48,9 +55,11 @@ import {
   callsFunctions,
   danglingCallId,
   executeCalls,
+  maxToolCalls,
   responseTools,
   type StepOffer,
   toolChoice,
+  triageApprovals,
 } from './tools';
 
 /** Calls left without output by an earlier, aborted turn that one turn will repair. */
@@ -81,6 +90,79 @@ function storedOutputs(items: readonly ResponseInputItem[]): StoredItem[] {
 }
 
 /**
+ * The outputs for the calls of tools that need approval still waiting in an item store's window
+ * when the visitor writes instead of answering the card: `not_approved` (ADR-0038, decision 4).
+ * Only such calls can wait there: every other call is stored with its output.
+ */
+function unapproved(request: TurnRequest, items: readonly StoredItem[]): StoredItem[] {
+  const answered = new Set(
+    items.flatMap((item) => (item.type === 'call_output' ? [item.callId] : [])),
+  );
+  return items.flatMap((item): StoredItem[] =>
+    item.type === 'call' &&
+    !answered.has(item.callId) &&
+    // The configured tools: one that couldn't be loaded for this turn still waited for approval.
+    needsApproval(configuredBot(request.bot).tools.find((tool) => tool.name === item.name))
+      ? [
+          {
+            id: newItemId(),
+            type: 'call_output',
+            callId: item.callId,
+            output: APPROVAL_OUTPUTS.notApproved,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * A turn in an OpenAI conversation that failed because files are gone at OpenAI. The conversation
+ * keeps its items there, so askdare can't put a placeholder in an expired file's place, as it does
+ * for its own stores (0.8-h1): OpenAI answers 404 on every later turn (verified live on
+ * 2026-12-01). One of this turn's own files: the visitor attaches it again. An earlier file: the
+ * conversation can't go on, so it answers as a gone one and the chat starts a new conversation.
+ */
+function throwIfFilesGone(request: TurnRequest, error: unknown): void {
+  const named = missingFileError(error);
+  if (named === undefined) return;
+  const attached = new Set((request.attachments ?? []).map((attachment) => attachment.fileId));
+  if (named.length === 0 ? attached.size > 0 : named.some((id) => attached.has(id))) {
+    throw new AskdareError('invalid_input', {
+      message: 'An attachment expired or is invalid. Please attach it again.',
+      key: 'error.attachmentExpired',
+    });
+  }
+  console.warn(
+    '[askdare] An attachment of this OpenAI conversation expired at OpenAI (30 days), so the conversation can no longer continue; the visitor starts a new one.',
+  );
+  throw conversationGone(fromOpenAIError(error, false));
+}
+
+/**
+ * What a call left without output in an OpenAI conversation gets before the turn goes on: a call
+ * that waited for the visitor's approval was not approved (ADR-0038); any other one was cut off
+ * with an earlier turn. The call's name is read back from the conversation's latest items.
+ */
+async function danglingOutput(request: TurnRequest, callId: string): Promise<string> {
+  const interrupted = JSON.stringify({ error: 'The previous request was interrupted.' });
+  const tools = configuredBot(request.bot).tools;
+  if (!tools.some((tool) => tool.approval)) return interrupted;
+  try {
+    const { items } = await request.conversations.page(request.conversationId, {
+      limit: 50,
+      signal: request.signal,
+    });
+    const call = items.find((item) => item.type === 'call' && item.callId === callId);
+    return call?.type === 'call' && needsApproval(tools.find((tool) => tool.name === call.name))
+      ? APPROVAL_OUTPUTS.notApproved
+      : interrupted;
+  } catch {
+    // Not approved either way: the tool never ran.
+    return interrupted;
+  }
+}
+
+/**
  * Stores the answer to a `suggest_replies` call that came after the answer, without another model
  * call (ADR-0015). Best effort: if it fails, the next turn answers the call before it starts.
  * Provider stores only; an item store writes them with the step.
@@ -93,7 +175,7 @@ async function storeOutputs(request: TurnRequest, items: ResponseInputItem[]): P
   } catch (error) {
     // The answer is complete: only a visitor who left ends the turn here, not the deadline.
     if (request.signal.aborted && !isDeadline(request.signal)) throw error;
-    console.error('[askdare] could not store the answer to suggest_replies; the next turn will.');
+    console.error("[askdare] could not store the outputs of the step's calls; the next turn will.");
   }
 }
 
@@ -105,7 +187,17 @@ async function storeOutputs(request: TurnRequest, items: ResponseInputItem[]): P
 class Replay {
   readonly #request: TurnRequest;
   readonly #family: string;
-  readonly #history: ResponseInputItem[];
+  /** The replayed window: the stored items from the latest compaction on, and the turn's own. */
+  readonly #items: StoredItem[];
+  /**
+   * Files OpenAI no longer has, sent as a placeholder for the rest of the turn. Nothing is
+   * rewritten in the store (ADR-0024, decision 3): a later turn finds them again.
+   */
+  readonly #missing = new Set<string>();
+  /** Files the visitor attached in this turn: just checked, so one missing is not an expiry. */
+  #attached: ReadonlySet<string> = new Set();
+  /** The file store's files the window sends, read and encoded once per turn (ADR-0037). */
+  #inline: InlineFiles = new Map();
   #version: number;
   /**
    * Set while the first step after a compaction is still to be stored, when the bot compacts: its
@@ -115,10 +207,10 @@ class Replay {
   /** Whether the conversation stopped compacting (ADR-0029, decision 7). */
   #stopped = false;
 
-  private constructor(request: TurnRequest, history: ResponseInputItem[], version: number) {
+  private constructor(request: TurnRequest, version: number) {
     this.#request = request;
     this.#family = modelFamily(request.bot.model);
-    this.#history = history;
+    this.#items = [];
     this.#version = version;
   }
 
@@ -129,17 +221,38 @@ class Replay {
   static async start(
     request: TurnRequest,
     context: Extract<ConversationContext, { kind: 'items' }>,
+    answer: () => Promise<readonly ResponseInputItem[]>,
   ): Promise<Replay> {
-    const replay = new Replay(request, [], context.version);
+    const replay = new Replay(request, context.version);
     const model = compactionModel(request.bot.model);
     // The store starts at the latest compaction item; this cut is for one that ignores `model`.
     const items = contextWindow(context.items, { model });
     const { compactAt } = request.bot.limits;
     if (compactAt !== undefined && firstAfterCompaction(items, model)) replay.#floorAt = compactAt;
     replay.#stopped = compactionStopped(items);
-    const visitor = visitorItem(request);
-    await replay.#append([visitor]);
-    replay.#history.push(...replayInput([...items, visitor], replay.#family));
+    const visitor = request.approval ? undefined : visitorItem(request);
+    const sent = visitor ? [...items, visitor] : items;
+    // Before anything runs or is stored: the cap on the conversation's files, and the files
+    // themselves, so a store that fails neither leaves a message behind nor runs an approved tool
+    // whose output it then couldn't store (ADR-0037).
+    request.files?.admit(sent, request.attachments?.length ?? 0);
+    const inline = await readInlineFiles(request.files, sent, request.signal);
+    if (visitor && storedFileIds([visitor]).some((id) => inline.get(id) === undefined)) {
+      // Just attached and already gone: the visitor attaches it again, as with an expired handle.
+      throw new AskdareError('invalid_input', {
+        message: 'An attachment expired or is invalid. Please attach it again.',
+        key: 'error.attachmentExpired',
+      });
+    }
+    replay.#inline = inline;
+    // A visitor's answer to a card opens the turn with the call's output; a message, with the
+    // outputs of calls still waiting for approval, which it leaves unapproved (ADR-0038).
+    const opening = visitor
+      ? [...unapproved(request, items), visitor]
+      : storedOutputs(await answer());
+    await replay.#append(opening);
+    replay.#items.push(...items, ...opening);
+    replay.#attached = new Set(replayedFileIds(opening));
     return replay;
   }
 
@@ -150,7 +263,19 @@ class Replay {
 
   /** The input of the next model call: the whole conversation so far. */
   get input(): ResponseInputItem[] {
-    return [...this.#history];
+    return replayInput(this.#items, this.#family, this.#missing, this.#inline);
+  }
+
+  /** The earlier turns' OpenAI files that the input still sends, which may have expired. */
+  get fileIds(): string[] {
+    return replayedFileIds(this.#items).filter(
+      (id) => !this.#missing.has(id) && !this.#attached.has(id),
+    );
+  }
+
+  /** Sends these files as a placeholder from now on. */
+  forget(fileIds: readonly string[]): void {
+    for (const id of fileIds) this.#missing.add(id);
   }
 
   /**
@@ -181,7 +306,7 @@ class Replay {
       this.#stopped = true;
     }
     await this.#append(items);
-    this.#history.push(...replayInput(items, this.#family));
+    this.#items.push(...items);
     // A server whose streamed IDs differ from its final ones: the answer is the last message.
     return (providerId) => ids.get(providerId) ?? lastMessage;
   }
@@ -202,6 +327,14 @@ class Replay {
   }
 }
 
+/** The turn's `serviceTier`, honoured only on the eval path: a visitor's turn never sends one. */
+export function evalServiceTier(request: {
+  readonly source?: TurnRequest['source'];
+  readonly serviceTier?: TurnRequest['serviceTier'];
+}): 'flex' | undefined {
+  return request.source === 'eval' ? request.serviceTier : undefined;
+}
+
 async function runStep(
   client: OpenAI,
   request: TurnRequest,
@@ -209,13 +342,18 @@ async function runStep(
   input: ResponseInputItem[],
   citations: CitationRegistry,
   choice: ReturnType<typeof toolChoice>,
+  web: WebSearchSteps,
 ): Promise<StepOutcome> {
   const { bot } = request;
   const tools = responseTools(bot);
+  const maxCalls = maxToolCalls(bot, web.allowed);
   const stream = await client.responses.create(
     {
       model: bot.model,
-      instructions: guardedInstructions(bot, bot.instructions(request.context)),
+      instructions: guardedInstructions(
+        bot,
+        instructionsFor(bot, request.promptVersion)(request.context),
+      ),
       input,
       ...(context.kind === 'provider'
         ? {
@@ -238,9 +376,15 @@ async function runStep(
           }),
       stream: true,
       max_output_tokens: bot.limits.maxOutputTokens,
+      // The same on every step, the forced last one included, so the cache holds (ADR-0036).
+      ...modelSettingsParams(bot.modelSettings),
       safety_identifier: request.safetyIdentifier,
       prompt_cache_key: promptCacheKey(bot),
+      // Flex only for an eval turn that opted in, never for a visitor's (ADR-0036 as built).
+      ...serviceTierParams(evalServiceTier(request)),
       ...(tools.length > 0 ? { tools, tool_choice: choice, parallel_tool_calls: true } : {}),
+      // Bounds the step's web searches, which `allowed_tools` can't count (ADR-0038).
+      ...(maxCalls === undefined ? {} : { max_tool_calls: maxCalls }),
       // Search results carry the titles and URLs that file citations link to.
       ...(bot.knowledge?.vectorStoreId ? { include: ['file_search_call.results' as const] } : {}),
     },
@@ -251,12 +395,76 @@ async function runStep(
     request.emit,
     citations,
     request.signal,
+    {
+      started: () => web.started(),
+      ended: (call) => request.onToolCall?.(call),
+    },
   );
   // One event at a time: a cited passage may be looked up before the text after it goes out.
   for await (const event of stream) await mapper.handle(event);
   // The SDK ends iteration quietly when the signal aborts, so check it explicitly.
   if (request.signal.aborted) throw request.signal.reason;
   return mapper.outcome();
+}
+
+/** Counts a failure of the counters by its kind only: a store error may quote its key. */
+function counterFailed(error: unknown): void {
+  const kind = error instanceof Error ? error.name : typeof error;
+  console.error(`[askdare] could not count a web search: ${kind}.`);
+}
+
+/**
+ * A turn's web searches (ADR-0038, decision 3): whether a step may search, and how often. `perTurn`
+ * and the day's counters bound them; with `when: 'fallback'` and the bot's own index, a step may
+ * search only once a `search_knowledge` call of this turn returned no passages.
+ */
+class WebSearchSteps {
+  readonly #request: TurnRequest;
+  /** Searches started in this turn. */
+  #started = 0;
+  /** Whether a `search_knowledge` call of this turn found nothing. */
+  #knowledgeEmpty = false;
+  /** Searches the next step may run; set by `prepare`. */
+  allowed = 0;
+  readonly #counting: Promise<void>[] = [];
+
+  constructor(request: TurnRequest) {
+    this.#request = request;
+  }
+
+  /** Remembers what a `search_knowledge` call returned. */
+  searchedKnowledge(passages: number): void {
+    if (passages === 0) this.#knowledgeEmpty = true;
+  }
+
+  /** Decides how many searches the next step may run; 0 takes the tool out of `allowed_tools`. */
+  async prepare(): Promise<number> {
+    const { bot, webSearch } = this.#request;
+    const config = bot.webSearch;
+    this.allowed = 0;
+    if (!config) return 0;
+    // Enforced only with the bot's own index; with a vector store the instructions ask for it.
+    if (config.when === 'fallback' && bot.knowledge?.index && !this.#knowledgeEmpty) return 0;
+    const left = config.limits.perTurn - this.#started;
+    if (left <= 0) return 0;
+    // An exhausted counter takes the tool out until the next day. A store that fails is the
+    // same as one that is exhausted: searches cost money, so this fails closed.
+    const today = webSearch ? await webSearch.left().catch(() => 0) : left;
+    this.allowed = Math.max(0, Math.min(left, today));
+    return this.allowed;
+  }
+
+  /** Counts a search as it starts: it stays counted whatever it returns. */
+  started(): void {
+    this.#started += 1;
+    const counting = this.#request.webSearch?.count(1).catch(counterFailed);
+    if (counting) this.#counting.push(counting);
+  }
+
+  /** Waits for the counters of the searches started so far. */
+  async settled(): Promise<void> {
+    await Promise.all(this.#counting.splice(0));
+  }
 }
 
 /**
@@ -267,11 +475,12 @@ async function runStep(
  */
 export async function runTurn(client: OpenAI, request: TurnRequest): Promise<TurnResult> {
   const { bot } = request;
-  const citations = new CitationRegistry(bot.knowledge?.index);
+  const citations = new CitationRegistry(bot.knowledge?.index, request.observe);
   try {
     return await turn(client, request, citations);
   } finally {
     const unknown = citations.passages?.unknown ?? 0;
+    if (unknown > 0) request.observe?.dropped(unknown);
     // Counted, never logged with the text around them (ADR-0025, decision 5).
     if (unknown > 0) {
       console.warn(`[askdare] dropped ${unknown} citation(s) of passages the index doesn't have.`);
@@ -287,6 +496,8 @@ async function turn(
   const { bot } = request;
   let usage: TokenUsage = ZERO_USAGE;
   let repairs = 0;
+  // An item store retries a request once without the files OpenAI no longer has.
+  let forgotFiles = false;
   // Options the bot's tools defined in this turn; a later call's replace an earlier one's.
   let toolReplies: readonly string[] | undefined;
   // Options the model suggested in this turn; it may do so once (ADR-0015).
@@ -295,9 +506,42 @@ async function turn(
   let handedOff = request.handoff?.offered !== true;
   // A turn shows one form at most (ADR-0031).
   let formShown = request.showForm === undefined;
+  const web = new WebSearchSteps(request);
   // The server keeps at most four per answer (server/stream-turn.ts).
   const onUi = (ui: ToolUi): void =>
     request.emit({ type: 'tool.ui', messageId: request.messageId, ...ui });
+  // A turn shows one approval card at most (ADR-0038, decision 4).
+  let carded = false;
+  const callHandlers = {
+    onReplies: (items: readonly string[]) => {
+      toolReplies = items;
+    },
+    onUi,
+    onPassages: (passages: readonly Passage[]) => {
+      citations.addPassages(passages);
+      web.searchedKnowledge(passages.length);
+    },
+  };
+  /**
+   * The output of the call the visitor answered (ADR-0038): the tool's, run with the stored
+   * arguments, when they approved; askdare's `declined` otherwise.
+   */
+  const answer = async (): Promise<ResponseInputItem[]> => {
+    const { approval } = request;
+    if (!approval) return [];
+    approval.answering?.();
+    if (!approval.approve) {
+      return [
+        {
+          type: 'function_call_output',
+          call_id: approval.callId,
+          output: APPROVAL_OUTPUTS.declined,
+        },
+      ];
+    }
+    const { callId, name, arguments: args } = approval;
+    return executeCalls([{ callId, name, arguments: args }], request, callHandlers);
+  };
   // Model calls the budget holds. A step may call tools only when the call after it is held too.
   let covered = 1;
   const covers = async (call: number): Promise<boolean> => {
@@ -320,23 +564,36 @@ async function turn(
           request.signal,
         );
       });
+    if (
+      context.kind === 'provider' &&
+      request.attachments?.some((file) => file.location === 'file-store')
+    ) {
+      // createChatHandler refuses a file store with a provider store (ADR-0037, decision 3).
+      throw new AskdareError('bot_unavailable', {
+        cause: "A file store's attachments need a conversation store that keeps items.",
+      });
+    }
     if (context.kind === 'provider' && context.provider !== 'openai') {
       // Another provider's conversation can't continue in an OpenAI response.
       throw new AskdareError('bot_unavailable', {
         cause: `The conversation store keeps its conversations at "${context.provider}", which the OpenAI gateway can't continue.`,
       });
     }
-    const replay = context.kind === 'items' ? await Replay.start(request, context) : undefined;
+    const replay =
+      context.kind === 'items' ? await Replay.start(request, context, answer) : undefined;
     // With a provider store, each request sends only what is new since the last one.
     let input: ResponseInputItem[] = replay
       ? replay.input
-      : [toResponseInput(visitorItem(request)) as ResponseInputItem];
+      : request.approval
+        ? await answer()
+        : [toResponseInput(visitorItem(request)) as ResponseInputItem];
     for (let step = 1; step <= bot.limits.maxSteps; step += 1) {
       // The model suggests once, and not after a tool defined options, which win anyway.
       const offer: StepOffer = {
         suggest: replies === undefined && toolReplies === undefined,
         handoff: !handedOff,
         form: !formShown,
+        webSearch: (await web.prepare()) > 0,
       };
       const last =
         step === bot.limits.maxSteps || (callsFunctions(bot, offer) && !(await covers(step + 1)));
@@ -349,8 +606,24 @@ async function turn(
           input,
           citations,
           toolChoice(bot, last, offer),
+          web,
         );
       } catch (error) {
+        if (replay && !forgotFiles) {
+          // A replayed attachment expired at OpenAI (30 days) while the conversation lives on.
+          const missing = await missingFiles(client, error, replay.fileIds, request.signal);
+          if (missing.length > 0) {
+            forgotFiles = true;
+            replay.forget(missing);
+            console.warn(
+              `[askdare] ${missing.length} attachment(s) of this conversation expired at OpenAI; the model gets a placeholder instead, on each turn of it.`,
+            );
+            input = replay.input;
+            step -= 1;
+            continue;
+          }
+        }
+        if (!replay) throwIfFilesGone(request, error);
         // An item store never holds a call without its output, so only OpenAI's can dangle.
         const callId = replay ? undefined : danglingCallId(error);
         if (!callId || repairs >= MAX_REPAIRS) throw error;
@@ -360,7 +633,7 @@ async function turn(
           {
             type: 'function_call_output',
             call_id: callId,
-            output: JSON.stringify({ error: 'The previous request was interrupted.' }),
+            output: await danglingOutput(request, callId),
           },
           ...input,
         ];
@@ -368,16 +641,23 @@ async function turn(
         continue;
       }
       usage = addUsage(usage, outcome.usage);
-      request.onStep?.({ model: outcome.model, usage: outcome.usage });
+      request.onStep?.({
+        model: outcome.model,
+        usage: outcome.usage,
+        ...(outcome.webSearchCalls > 0 ? { webSearchCalls: outcome.webSearchCalls } : {}),
+      });
       const suggestions: FunctionCall[] = [];
       const shows: FunctionCall[] = [];
       const handoffs: FunctionCall[] = [];
+      const approvals: FunctionCall[] = [];
       const calls: FunctionCall[] = [];
       for (const call of outcome.functionCalls) {
         if (call.name === SUGGEST_REPLIES) suggestions.push(call);
         else if (call.name === SHOW_FORM && request.showForm) shows.push(call);
         else if (call.name === HANDOFF && request.handoff) handoffs.push(call);
-        else calls.push(call);
+        else if (needsApproval(bot.tools.find((tool) => tool.name === call.name))) {
+          approvals.push(call);
+        } else calls.push(call);
       }
       const latest = suggestions.at(-1);
       if (latest) replies = suggestedReplies(latest.arguments) ?? [];
@@ -435,16 +715,46 @@ async function turn(
           output: shown ? showFormOutput(request.context.locale) : SHOW_FORM_REFUSED,
         });
       }
+      // Calls that wait for the visitor's approval don't run (ADR-0038, decision 4). A card ends the
+      // turn once the step's other calls are done and stored; its call stays open until the
+      // visitor answers it.
+      const triaged =
+        approvals.length > 0 ? await triageApprovals(approvals, request, carded) : undefined;
+      if (triaged?.card) {
+        carded = true;
+        const outputs = [
+          ...answered,
+          ...handedBack,
+          ...triaged.outputs,
+          ...(calls.length > 0 ? await executeCalls(calls, request, callHandlers) : []),
+        ];
+        for (const form of forms) request.emit(form);
+        if (replay) await replay.record(outcome, outputs, citations);
+        else if (outputs.length > 0) await storeOutputs(request, outputs);
+        // Once the conversation holds the call, so the visitor can't answer it before.
+        request.emit({ type: 'tool.approval', messageId: request.messageId, ...triaged.card });
+        // No options and no rating: the card is what the visitor answers.
+        return { reason: endReason(outcome), usage, ...replay?.state };
+      }
+      if (triaged) answered.push(...triaged.outputs);
       // Options after the answer end the turn: their call is answered without the model. Models
       // mark text written before any call as commentary, options included, so text followed only
       // by options is the answer; taking another step made the model write it a second time.
       // A call before any text takes one more step.
       const answerItemId =
         outcome.answerItemId ??
-        (calls.length === 0 && handoffs.length === 0 && answered.length > 0
+        (calls.length === 0 &&
+        handoffs.length === 0 &&
+        approvals.length === 0 &&
+        answered.length > 0
           ? outcome.textItemId
           : undefined);
-      if (calls.length === 0 && handoffs.length === 0 && (answered.length === 0 || answerItemId)) {
+      if (
+        calls.length === 0 &&
+        handoffs.length === 0 &&
+        approvals.length === 0 &&
+        (answered.length === 0 || answerItemId)
+      ) {
         for (const form of forms) request.emit(form);
         // The last step's items go in with the answers to its `suggest_replies` calls.
         const storedId = replay ? await replay.record(outcome, answered, citations) : undefined;
@@ -464,15 +774,7 @@ async function turn(
       const outputs = [
         ...answered,
         ...handedBack,
-        ...(calls.length > 0
-          ? await executeCalls(calls, request, {
-              onReplies: (items) => {
-                toolReplies = items;
-              },
-              onUi,
-              onPassages: (passages) => citations.passages?.add(passages),
-            })
-          : []),
+        ...(calls.length > 0 ? await executeCalls(calls, request, callHandlers) : []),
       ];
       for (const form of forms) request.emit(form);
       if (replay) {
@@ -485,6 +787,8 @@ async function turn(
     }
     return { reason: 'max_steps', usage, ...replay?.state };
   } catch (error) {
-    throw fromOpenAIError(error, isDeadline(request.signal));
+    throw fromOpenAIError(error, isDeadline(request.signal), evalServiceTier(request));
+  } finally {
+    await web.settled();
   }
 }

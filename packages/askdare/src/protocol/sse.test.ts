@@ -35,6 +35,14 @@ const SAMPLE_EVENTS: readonly ProtocolEvent[] = [
     purpose: 'handoff',
   },
   { type: 'handoff', messageId: 'msg_1', state: 'sent' },
+  {
+    type: 'tool.approval',
+    messageId: 'msg_1',
+    callId: 'call_3',
+    name: 'book_call',
+    summary: 'Book a call on Tuesday at 10:00',
+    handle: 'approval.handle',
+  },
   { type: 'message.end', messageId: 'msg_1', reason: 'completed' },
   { type: 'error', code: 'rate_limited', message: 'Too many messages.', retryAfterMs: 1500 },
 ];
@@ -95,6 +103,15 @@ describe('SSE encoding and decoding', () => {
 
   it('joins multi-line data with newlines', () => {
     expect(parseAll(['event: x\ndata: a\ndata: b\n\n'])).toEqual([{ event: 'x', data: 'a\nb' }]);
+  });
+
+  it('splits a field at its first colon and drops one leading space of the value', () => {
+    expect(parseAll(['event:x\ndata:  a: b c\ndata\nevent with space: y\n\n', 'data\n\n'])).toEqual(
+      [
+        { event: 'x', data: ' a: b c\n' },
+        { event: 'message', data: '' },
+      ],
+    );
   });
 
   it('frames an event with its sequence number as the SSE id', () => {

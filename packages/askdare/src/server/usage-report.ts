@@ -12,13 +12,27 @@ export interface ChatTokenUsage {
   readonly reasoningTokens: number;
 }
 
-/** One function call of a turn. Its arguments and result are never reported. */
+/**
+ * One tool call of a turn. Its arguments, result, URL and headers are never reported (ADR-0038,
+ * decision 5).
+ */
 export interface ChatToolCallReport {
   readonly name: string;
   /** Epoch milliseconds. */
   readonly startedAt: number;
   readonly durationMs: number;
   readonly outcome: 'ok' | 'error' | 'timeout';
+  /**
+   * What the call reached: `function` (a `defineTool` or a reserved tool such as
+   * `search_knowledge`), `http` (an `httpTool`), `mcp` (an MCP server's tool) or `web_search`.
+   * Since 0.8.
+   */
+  readonly kind: 'function' | 'http' | 'mcp' | 'web_search';
+  /**
+   * For `http`: the remote server's status code, when it answered, also for a failed call (a
+   * `404`, a `302` that wasn't followed). Absent when the request never got an answer.
+   */
+  readonly status?: number | undefined;
 }
 
 /**
@@ -47,6 +61,16 @@ export interface ChatCompactionReport {
  */
 export interface ChatUsageReport {
   readonly bot: string;
+  /**
+   * The prompt version that answered (ADR-0039): the bot's `version`, `default` unless named, or
+   * the one its experiment gave the conversation.
+   */
+  readonly version: string;
+  /**
+   * Who ran the turn: a visitor's `chat`, the console's playground (`console`) or `askdare eval`
+   * (`eval`), so cost tracking can tell them apart. Always set by askdare since 0.8.
+   */
+  readonly source?: 'chat' | 'console' | 'eval' | undefined;
   /** The model that answered, as OpenAI reports it; the configured model if none answered. */
   readonly model: string;
   /** A pseudonym (HMAC) of the conversation; undefined when none was created. */
@@ -70,6 +94,12 @@ export interface ChatUsageReport {
   /** Model calls in the turn: one, plus one after each round of tool calls. */
   readonly steps: number;
   readonly tools: readonly ChatToolCallReport[];
+  /**
+   * Web searches the turn ran, as OpenAI bills them (ADR-0038): multiply by the fee per call to
+   * price them; their content tokens are already in `usage`. Always set by askdare since 0.8, 0
+   * for a bot without `webSearch`.
+   */
+  readonly webSearchCalls?: number | undefined;
   /**
    * The compaction after the turn, when one was due (`limits.compactAt`). The report then comes
    * once it has ended, up to a minute and a half after the turn.

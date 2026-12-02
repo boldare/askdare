@@ -11,12 +11,14 @@ export type {
   Citation,
   Dictation,
   Earlier,
+  MessageApproval,
   MessageForm,
   PendingFile,
   Rating,
   SentFile,
 } from '../chat/state';
 export type { ChatActions } from '../chat/store';
+export type { ApprovalState } from '../protocol/approval';
 export type {
   ChatForm,
   ChatFormField,
@@ -25,6 +27,8 @@ export type {
   FormPurpose,
 } from '../protocol/forms';
 export type { HandoffState } from '../protocol/handoff';
+export type { ToolApprovalProps } from './approval';
+export { ToolApproval } from './approval';
 export type {
   AttachButtonProps,
   ComposerProps,

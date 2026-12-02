@@ -27,8 +27,8 @@ Every path sits under the route's base path: `/api/chat` by default, or `basePat
 | `POST /transcriptions` | Access token | Transcribes one dictation ([Dictation](#dictation)) |
 | `POST /doctor` | Doctor token | Checks the setup for `askdare doctor` ([Diagnostics](#diagnostics)) |
 
-- **`POST /messages`** takes `{ "botId", "text", "resumeToken"?, "attachments"?, "context"?, "locale"? }`. Without `resumeToken`, the server starts a new conversation and sends `conversation.created`. `locale` is the visitor's language tag, passed to the bot's instructions.
-- **`POST /history`** takes `{ "botId", "resumeToken", "before"? }` and answers `{ "messages": [{ "id", "role", "text", "citations", "attachments", "feedback"?, "replies"?, "ui"?, "handoff"?, "forms"? }], "before"? }`, where `attachments` is a count, `feedback` is the answer's rating handle (see [Feedback](#feedback)), `replies` are the options of the latest answer (see [Reply options](#reply-options)), `ui` are the tool payloads of an answer (see [Tool UI](#tool-ui)), `handoff` is the state of a handoff recorded after an answer (see [Handoff](#handoff)) and `forms` are the forms shown under an answer (see [Forms](#forms)). It answers one page of the conversation, oldest message first (see [History pages](#history-pages)).
+- **`POST /messages`** takes `{ "botId", "text", "resumeToken"?, "attachments"?, "context"?, "locale"?, "approval"? }`. Without `resumeToken`, the server starts a new conversation and sends `conversation.created`. `locale` is the visitor's language tag, passed to the bot's instructions. `approval` answers a card in place of a message (see [Approving a call](#approving-a-call)).
+- **`POST /history`** takes `{ "botId", "resumeToken", "before"? }` and answers `{ "messages": [{ "id", "role", "text", "citations", "attachments", "feedback"?, "replies"?, "ui"?, "handoff"?, "forms"?, "approval"? }], "before"? }`, where `attachments` is a count, `feedback` is the answer's rating handle (see [Feedback](#feedback)), `replies` are the options of the latest answer (see [Reply options](#reply-options)), `ui` are the tool payloads of an answer (see [Tool UI](#tool-ui)), `handoff` is the state of a handoff recorded after an answer (see [Handoff](#handoff)) `forms` are the forms shown under an answer (see [Forms](#forms)) and `approval` is the call an answer asked the visitor to approve (see [Approving a call](#approving-a-call)). It answers one page of the conversation, oldest message first (see [History pages](#history-pages)).
 - **`POST /resume`** takes `{ "botId", "resumeToken", "messageId", "after" }` and answers an event stream: the answer's events after `after`, then the live ones (see [Resuming an answer](#resuming-an-answer)).
 - **`DELETE /conversation`** takes `{ "botId", "resumeToken" }` and answers `204` with no body.
 - **`GET /config/<bot>`** answers the same public configuration the chat document carries: texts, greeting, starters, theme variants, the bot's forms (see [Forms](#forms)), `handoff: true` when the chat shows the "Talk to a person" button (see [Handoff](#handoff)) and the other widget settings, never the model, instructions, tools or vector stores. For a bot with `locale: 'auto'`, `?lang=` picks the language; without it, the browser's `Accept-Language` does, then English. A bot with a fixed locale ignores `lang`. An invalid tag answers `400` with `invalid_input`, an unknown bot `404`. Responses are cached for five minutes (`no-cache` in development) and vary by `Accept-Language`. `Content-Language` names the language the texts are written in, for the chat document's `lang`: the visitor's when the bot has texts for it, else English for a language without a built-in dictionary.
@@ -98,6 +98,7 @@ Older clients ignore the `id:` field, and the endpoint is new, so resuming is ad
 | `replies` | `messageId`, `items` | Options the visitor can click instead of typing ([Reply options](#reply-options)); at most once, before `message.end` |
 | `handoff` | `messageId`, `state` | Where a handoff the model asked for stands ([Handoff](#handoff)); `requested`, then the final state |
 | `form` | `messageId`, `callId`, `name`, `handle`, `purpose` | A form to show under the answer ([Forms](#forms)); after the step's `tool.status` events |
+| `tool.approval` | `messageId`, `callId`, `name`, `summary`, `handle` | A tool call that waits for the visitor's approval ([Approving a call](#approving-a-call)); at most one per answer, after the step's other events, and the answer ends after it |
 | `message.end` | `messageId`, `reason`, `resumeToken?`, `feedback?` | The reply finished. A resumed conversation gets a fresh `resumeToken`, so it stays reachable 30 days after its last message. `feedback` is the answer's rating handle, when answers can be rated. Reasons: `completed`, `max_steps`, `max_output_tokens`, `timeout`, `content_filter`, `aborted` |
 | `error` | `code`, `message`, `retryAfterMs?`, `key?`, `params?` | The turn failed; `message` is safe to show ([keys and parameters](#error-keys-and-parameters)) |
 
@@ -262,6 +263,42 @@ After a reload, `POST /history` returns them as `forms: [{ "callId", "name", "pu
 
 Older clients ignore the event and the history field and never call the endpoint, so forms are additive in protocol version 1.
 
+## Approving a call
+
+A tool can wait for the visitor's approval before it runs ([ADR-0038](adr/0038-tools.md), decision 4; how to define one: [Tools](tools.md#approving-a-call)). The model's call is stored without running, and the answer ends with a card.
+
+### The `tool.approval` event
+
+`{ "messageId", "callId", "name", "summary", "handle" }`: show `summary` under the answer with Approve and Decline. `callId` is opaque, `name` is the tool's name, `summary` is plain text of 1 to 200 characters on one line (no control or format characters), written by the tool's code from the call's arguments; show it as text, never as Markdown. `handle` is encrypted, bound to the bot, the visitor or signed-in user, the conversation, the call and a SHA-256 of the call's stored arguments, and valid for 10 minutes. At most one per answer, after the step's other `tool.status`, `tool.ui` and `form` events; `message.end` follows. The arguments themselves never reach the client.
+
+```
+event: tool.approval
+data: {"type":"tool.approval","messageId":"msg_1","callId":"call_3","name":"book_demo","summary":"Book a demo on Tuesday at 10:00 for ana@example.com","handle":"eyJhbGciOiJkaXIi…"}
+```
+
+### Answering it
+
+`POST /messages` with `approval: { "handle", "approve" }`, an empty `text`, no `attachments` and the conversation's `resumeToken`:
+
+```json
+{ "botId": "support", "text": "", "resumeToken": "eyJhbGciOiJkaXIi…", "approval": { "handle": "eyJhbGciOiJkaXIi…", "approve": true } }
+```
+
+It is a turn like a message: the same limits, budgets and event stream, with no `conversation.created` and no visitor message of its own. The server reads the call's arguments from the stored conversation, checks them against the handle's hash, and answers the call: the tool's output when approved, `{"status":"declined"}` when not. Then the model writes a new answer, with its own `message.start`; any `tool.ui` or `replies` of the approved call come with it.
+
+- **Too many:** answers count against the history's rate limit before the conversation is read, then against the message limits like any turn.
+- **Not this card:** `404` with `not_found` for a forged, expired or foreign handle, one for another conversation, or one whose stored call no longer matches. Show the card as expired.
+- **Already answered:** `409` with `invalid_input` and the key `error.approvalAnswered`, for a handle used before, one whose call has an output, or a second answer while the first runs.
+- **Refused body:** `400` with `invalid_input` for an answer with text, attachments or no `resumeToken`.
+
+A card the visitor doesn't answer, because they write a message instead or its 10 minutes pass, is answered `{"status":"not_approved"}` before the next message; a client marks it expired once that message's answer starts. A second approval call in the same answer gets `{"status":"one_at_a_time"}` and no card, and a call whose card couldn't be issued gets `{"status":"approval_unavailable"}`. A bot with an approval tool takes one turn at a time per conversation: a second one while a turn runs answers `rate_limited`.
+
+### In the history
+
+`POST /history` returns the card on the answer that asked, as `approval: { "callId", "name", "summary", "state", "handle"? }`, rebuilt from the stored call: the summary is written again from the stored arguments, and `state` is `pending`, `approved` (the tool ran, whatever it returned), `declined` or `expired`. A `pending` card has a fresh `handle` for the rest of its 10 minutes; once they are over, it comes back `expired` without one. An answer without text before the call gets an answer with empty `text` to carry the card. The answer to the card follows as a message of its own.
+
+Older clients ignore the event and the history field, and never send `approval`, so approving a call is additive in protocol version 1.
+
 ## Identity
 
 `POST /session` takes an optional `identityToken`: the JWT from `askdare('identify')`, or `null` to sign out. Without it, a renewal keeps the identity the previous access token had. Widgets send the page's latest token with every session request. The answer adds `identified` (boolean), `identityKey` (an HMAC that tells users apart without revealing them; widgets keep one conversation handle per key), `resumeToken` when signing in adopted an anonymous conversation, and `identityProblem` when a token was refused. A signed-in access token expires with the identity token. Identities travel inside the encrypted access token; clients never see the claims ([ADR-0009](adr/0009-visitor-identity.md)).
@@ -327,8 +364,8 @@ Error responses outside the stream have the same fields, inside `error`, and a r
 | `400` | `invalid_input` | The body is not what the endpoint expects (wrong `Content-Type`, malformed JSON, a JSON body over 256 KB), or the message, file or recording is refused, including when it is too large |
 | `401` | `unauthorized` | The `Bearer` token is missing or invalid, or the request is cross-site |
 | `401` | `session_expired` | The access token expired; renew it with `POST /session` and retry |
-| `404` | `not_found` | An unknown path, bot or asset; a resume token that is invalid or belongs to someone else; a conversation that no longer exists; an answer that can't be resumed; a bot without handoff; a form handle that isn't the visitor's |
-| `409` | `invalid_input` | The form was already sent (`POST /forms`, key `error.form.sent`) |
+| `404` | `not_found` | An unknown path, bot or asset; a resume token that is invalid or belongs to someone else; a conversation that no longer exists; an answer that can't be resumed; a bot without handoff; a form handle that isn't the visitor's; an approval handle that isn't the visitor's, has expired or no longer matches its call |
+| `409` | `invalid_input` | The form was already sent (`POST /forms`, key `error.form.sent`), or the approval card was already answered (`POST /messages`, key `error.approvalAnswered`) |
 | `429` | `rate_limited` | A rate limit was reached, the conversation reached `maxTurns`, or another dictation is still being transcribed |
 | `429` | `budget_exceeded` | A daily token or speech budget is spent |
 | `500` | `internal_error` | Unexpected server error |
@@ -343,7 +380,7 @@ An error response with `retryAfterMs` also has a `Retry-After` header, in whole 
 | `GET /widget.js` | `200` |
 | `GET /embed/<bot>`, `GET /theme/<bot>.css`, `GET /assets/<file>` | `200`, `404` |
 | `POST /session` | `200`, `400`, `401`, `404`, `429`, `503` |
-| `POST /messages` | `200`, `400`, `401`, `404`, `429`, `503` |
+| `POST /messages` | `200`, `400`, `401`, `404`, `409`, `429`, `503` |
 | `POST /history` | `200`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /resume` | `200`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /handoff` | `200`, `400`, `401`, `404`, `429`, `503` |

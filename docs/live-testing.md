@@ -52,7 +52,34 @@ ASKDARE_CONTRACT_OPENAI=1 pnpm smoke
 
 A run makes a handful of short model calls and a few file and conversation requests, well under 1 USD. Record the date and the result in [Deployment](deployment.md#regional-openai-endpoints). Remove the line again before the next run against the global project.
 
+### The S3 file store against AWS S3 and R2
+
+Before a release that changes `@boldare/askdare-s3`, run its `fileStoreContract` against a real AWS S3 bucket and a real R2 bucket (CI runs it against MinIO only, with path-style URLs; this checks virtual-hosted ones and both providers' answers). It needs no OpenAI key.
+
+1. A bucket on each, only for this, set up as in the [add-on's README](../packages/askdare-s3/README.md#set-up-the-bucket). Give the AWS key **exactly** the README's policy, for the prefix `askdare-smoke/`: the run then also checks that the policy is enough, such as a deleted file reading as "not found" rather than `AccessDenied`. An R2 token with Object Read & Write on that bucket only.
+2. Add their values to `.env.smoke.local`, the same way as the OpenAI key (from the clipboard, not typed into the shell):
+
+   ```bash
+   SMOKE_S3_BUCKET=…
+   SMOKE_S3_REGION=…
+   SMOKE_S3_ACCESS_KEY_ID=…
+   SMOKE_S3_SECRET_ACCESS_KEY=…
+   SMOKE_R2_ENDPOINT=https://<account ID>.r2.cloudflarestorage.com
+   SMOKE_R2_BUCKET=…
+   SMOKE_R2_ACCESS_KEY_ID=…
+   SMOKE_R2_SECRET_ACCESS_KEY=…
+   ```
+
+   A target whose variables are missing is skipped.
+3. Run it after a build:
+
+   ```bash
+   pnpm build && pnpm smoke packages/askdare-s3
+   ```
+
+Each run writes and deletes a few files, the largest 4 MB, under `askdare-smoke/<random>/`; it costs fractions of a cent. Record the date and the result in the release pull request.
+
 ## 4. Afterwards
 
-- Revoke or rotate the key when you no longer need it.
+- Revoke or rotate the key when you no longer need it, and the S3 and R2 keys too.
 - Check the project's usage page. A full S1 run uses a few tens of thousands of tokens.

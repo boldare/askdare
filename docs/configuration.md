@@ -73,16 +73,20 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 ## `defineBot`
 
-`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotContext`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits` and `HandoffAvailabilityContext`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
+`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotVersion`, `BotExperiment`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits` and `HandoffAvailabilityContext`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
 
 | Field | Type | Default | Rules |
 | --- | --- | --- | --- |
 | `id` | `string` | required | 1–48 lowercase letters, digits or dashes, starting with a letter or digit. Used in the script tag (`widget.js?bot=<id>`) and in routes. Unique within a handler. |
-| `model` | `string` | required | An OpenAI model ID, not empty. askdare never picks a model for you. |
+| `model` | `string \| BotModel` | required | An OpenAI model ID, not empty, or `{ id, reasoning: { effort }, verbosity }`. askdare never picks a model for you. See [Model settings](#model-settings). |
 | `instructions` | `string \| (context: BotContext) => string` | required | A non-empty string, or a function. See [Instructions](#instructions). |
+| `version` | `string` | `'default'` | The name of `instructions`, in every report and admin record. 1–32 lowercase letters, digits or dashes, starting with a letter. See [Prompt versions](#prompt-versions). |
+| `versions` | `Record<string, BotVersion>` | none | Other versions of the instructions by name: `{ instructions }`, a string or a function as above. Names as `version`, all different; at most 10 versions with the bot's own. |
+| `experiment` | `BotExperiment` | off | `{ name, split }`: each version's share of new conversations, whole numbers from 0 to 100 that add up to 100. `name` follows the rule of `version`. |
 | `tools` | `Tool[]` | `[]` | Created with `defineTool`. At most 64, with unique names. The name `file_search` is reserved. Keep it under about 20. See [Tools](tools.md). |
 | `pageContext` | `boolean` | `false` | Accepts a page description from `askdare('configure', { context })` and passes it to the model with the visitor's message. Anyone can set it, so it gets no more trust than what visitors type. See [Styling](styling.md#3-page-javascript). |
 | `knowledge` | `KnowledgeConfig` | off | Documents the model searches and cites. See [Knowledge](#knowledge). |
+| `webSearch` | `WebSearchConfig` | off | Lets the model search the web with OpenAI's hosted tool, by default only after `knowledge` found nothing. The tool name `web_search` is reserved. See [Web search](#web-search). |
 | `attachments` | `AttachmentConfig` | off | Images and PDFs from visitors. See [Attachments](#attachments). |
 | `voice` | `VoiceConfig` | off | Dictation. See [Voice](#voice). |
 | `forms` | `Form[]` | `[]` | Forms the chat can show under an answer, from `defineForm`. At most 10, with unique names. The tool name `show_form` is reserved. Forms the model may show need `onLead` in `createChatHandler`. See [Forms and leads](forms.md). |
@@ -96,6 +100,36 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `limits` | `BotLimits` | see [Limits](#limits) | Rates and budgets. |
 | `widget` | `WidgetConfig` | see [Widget](#widget) | Texts, language and look. |
 
+### Model settings
+
+`model` takes the model ID alone, or the ID with its reasoning effort and verbosity ([ADR-0036](adr/0036-model-settings.md)):
+
+```ts
+defineBot({
+  id: 'support',
+  model: {
+    id: process.env.ASKDARE_MODEL!,
+    reasoning: { effort: 'low' },
+    verbosity: 'low',
+  },
+  instructions: '…',
+});
+```
+
+| Field | Values | What it does |
+| --- | --- | --- |
+| `id` | string, required | The OpenAI model ID, as in the string form. |
+| `reasoning.effort` | `'none'`, `'minimal'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` | How long the model thinks before it answers. Lower is faster and spends fewer output tokens; higher answers harder questions better. OpenAI recommends `low` for chat assistants and customer support. |
+| `verbosity` | `'low'`, `'medium'`, `'high'` | How long and detailed the answers are. OpenAI recommends it over asking for brevity in the instructions. |
+
+- **Unset means not sent.** askdare has no default for either: the model's own applies, as with a plain string. A string `model` behaves exactly as before.
+- **Every model call of the bot sends the same settings:** each step of a turn, the last one included, and [compaction](#compaction). A different setting between calls would miss the prompt cache.
+- **Which values a model takes depends on the model**, and the API can't say in advance: for example, some models reject `none` or `minimal`, and older models take only `verbosity: 'medium'`. The model's page in [OpenAI's docs](https://developers.openai.com/api/docs/models) lists them. `defineBot` checks only that the value is on the lists above, so a typo fails at startup. Run `npx @boldare/askdare doctor` before you deploy a change to the model or its settings: it sends them and names a value the model rejects. In production, a rejected setting fails every turn with `bot_unavailable` ([troubleshooting](troubleshooting.md#the-assistant-is-unavailable)).
+- **Raise `limits.maxOutputTokens` with the effort.** Reasoning tokens are output tokens, so at a high effort the model can spend the whole limit thinking and answer nothing. `doctor` warns when the effort is `high` or above and `maxOutputTokens` is under 4,096.
+- **Costs:** the effort changes the output tokens of each turn more than any other setting ([Costs](costs.md#choosing-a-model)).
+
+`temperature`, `top_p`, `reasoning.summary`, `reasoning.mode` and `service_tier` are not settings: current reasoning models reject sampling parameters, and the others are left out on purpose ([ADR-0036](adr/0036-model-settings.md), decision 1). Eval runs alone can use OpenAI's Flex tier, with `createChatHandler({ eval: { serviceTier: 'flex' } })` ([Testing answers](eval.md#paying-less-flex)).
+
 ### Instructions
 
 `instructions` is a string or a function. The function runs for each request and receives a `BotContext`:
@@ -107,6 +141,29 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 Put no secrets in instructions. Assume visitors can make the model reveal them.
 
+### Prompt versions
+
+A bot can keep several versions of its instructions and split new conversations between them ([ADR-0039](adr/0039-prompt-versions.md)):
+
+```ts
+defineBot({
+  id: 'support',
+  model: process.env.ASKDARE_MODEL!,
+  instructions: supportV1,
+  version: 'v1',
+  versions: { shorter: { instructions: supportShorter } },
+  experiment: { name: 'shorter-answers', split: { v1: 90, shorter: 10 } },
+});
+```
+
+- **A version replaces the instructions only.** The model, tools, knowledge, limits, forms, handoff and widget are the bot's, for every version.
+- **Assignment is by visitor and once per conversation.** A new conversation gets a version from a bucket of the visitor's pseudonym (the `visitor` of `onUsage`), the bot and the experiment's name, and keeps it for life, also after the split changes or the visitor signs in. The same visitor lands in the same version in each new conversation.
+- **The visitor can neither choose nor see it.** It is sealed in the conversation's encrypted handles.
+- **Every report and admin record names the version** that answered, `default` included.
+- **Change the text, change the name.** askdare can't tell when a version's text changed under the same name.
+
+The guide is [Prompt versions](prompt-versions.md): drafting a version, testing it, a 10 % split and promoting it.
+
 ### Knowledge
 
 | Field | Type | Default | Rules |
@@ -116,6 +173,23 @@ Put no secrets in instructions. Assume visitors can make the model reveal them.
 | `maxResults` | `number` | `5` | Whole number, 1–50. Chunks the model reads per search. More costs more input tokens. |
 
 A bot has `vectorStoreId` or `index`, not both. Fill either with `npx @boldare/askdare kb sync` (`--index <id>` for your own). See [Knowledge base](knowledge-base.md) and [Own your data](own-your-data.md).
+
+### Web search
+
+Absent, the bot never searches the web. `webSearch: {}` turns it on with the defaults, which need `knowledge`.
+
+| Field | Type | Default | Rules |
+| --- | --- | --- | --- |
+| `when` | `'fallback' \| 'always'` | `'fallback'` | `fallback` searches the web only after the documents found nothing, and needs `knowledge`; `always` lets the model search whenever it decides to. |
+| `allowedDomains` | `string[]` | any site | 1–100 domains such as `gov.pl`, without `https://`. Subdomains are included. |
+| `contextSize` | `'low' \| 'medium' \| 'high'` | OpenAI's | How much of the results the model reads. |
+| `liveAccess` | `boolean` | `true` | `false` reads only OpenAI's cached and indexed pages. |
+| `country` | `string` | none | A two-letter country code such as `PL` that results are localised for. Never taken from the visitor. |
+| `limits.perTurn` | `number` | `2` | Whole number, 1–10. Searches in one message. |
+| `limits.perVisitorPerDay` | `number` | `10` | Whole number, 1–1,000. Per visitor or signed-in user per UTC day, and the same per client IP. |
+| `limits.perBotPerDay` | `number` | `200` | Whole number, 1–1,000,000. For the bot per UTC day; `onError` hears once when it runs out. |
+
+See [Knowledge base](knowledge-base.md#web-search-as-a-fallback), [Costs](costs.md#web-search) and [Privacy](privacy.md#web-search).
 
 ### Attachments
 
@@ -127,7 +201,8 @@ Absent, attachments are off. `attachments: {}` turns them on with the defaults.
 | `pdf` | `boolean` | `true` | PDF documents. |
 | `maxBytes` | `number` | `4_000_000` | Largest file in bytes, 1,000–20,000,000. The default fits Vercel's 4.5 MB request limit. |
 | `maxPerMessage` | `number` | `3` | Files per message, 1–10. |
-| `maxPdfPages` | `number` | `50` | Longest PDF in pages, 1–500. |
+| `maxPdfPages` | `number` | `40` | Longest PDF in pages, 1–500. Each page reserves 4,000 tokens. |
+| `maxPerConversation` | `number` | `8` | Files per conversation, 1–50, only with a file store (`createChatHandler({ files })`), and then at least `maxPerMessage`. Files before a compaction don't count. With a file store, `maxPerConversation` × `maxBytes`, Base64-encoded, must stay under 50 MB. |
 
 `images` and `pdf` can't both be `false`. See [Attachments](attachments.md).
 
@@ -231,6 +306,9 @@ Limits bound what visitors can cost ([ADR-0004](adr/0004-threat-model.md)). Ever
 | `voiceSecondsPerDay` | `3600` | Seconds of speech transcribed per UTC day, across all visitors | 60 or more |
 | `voiceSecondsPerIpPerDay` | `600` | Seconds of speech transcribed per client IP per UTC day | 60 or more |
 | `compactAt` | unset | Input tokens of a turn's last model call at which askdare compacts the conversation after the turn. Only with a store that keeps the items; see [Compaction](#compaction). | 20,000–272,000 |
+| `remoteCalls.perTurn` | `5` | Remote calls ([`httpTool`](tools.md#calling-your-own-api-with-httptool), MCP) per turn | 0–50 |
+| `remoteCalls.perBotPerDay` | `1_000` | Remote calls per UTC day, across all visitors | 0–1,000,000 |
+| `remoteCalls.perVisitorPerDay` | `100` | Remote calls per UTC day per visitor (or signed-in user), and the same per client IP | 0–100,000 |
 
 What happens at a limit:
 
@@ -239,6 +317,7 @@ What happens at a limit:
 - **Speech budgets** reserve `voice.maxSeconds` per dictation, then charge the duration OpenAI reports. When one is spent, dictation answers `budget_exceeded` until midnight UTC.
 - **`maxInputChars`** rejects a longer message with `invalid_input`.
 - **`compactAt`** reserves the compaction's estimate against the same token budgets after the turn, and skips the compaction when they can't hold it.
+- **Remote calls** count as each call starts, and a call that then fails stays counted. Past `remoteCalls.perTurn` or a daily count, the call fails without being sent, and the model is told to answer without it; the visitor still gets an answer. When `remoteCalls.perBotPerDay` runs out, `onError` hears it once a day (`budget_exceeded`, without IPs). The console's playground counts like a visitor; `askdare eval` counts against the bot's daily count only. `remoteCalls` is set as an object, and a field you leave out keeps its default: `remoteCalls: { perVisitorPerDay: 20 }`.
 
 A few limits are fixed:
 
@@ -301,7 +380,7 @@ The text defaults come from the built-in dictionary of the configured language. 
 
 ## `createChatHandler`
 
-`createChatHandler(options: ChatHandlerOptions): ChatHandlers` returns `GET`, `POST` and `DELETE` for the catch-all route, and `sweep()` for your scheduled job ([Own your data](own-your-data.md#8-sweep-old-conversations)). Its types are exported from `@boldare/askdare/next`: `ChatHandlerOptions`, `ChatHandlerLimitsOptions`, `ChatHandlerResumeOptions`, `ChatHandlerAdminOptions`, `ChatHandlerAdminConsoleOptions`, `ChatErrorReport`, `ChatUsageReport`, `ChatTokenUsage`, `ChatToolCallReport`, `ChatFeedbackReport`, `ChatTranscriptReport`, `ChatTranscriptCitation`, `ChatHandoffReport`, `ChatHandoffMessage`, `ChatLeadReport`, `ChatSweepOptions`, `ChatSweepResult`, `TrustProxy`, `ChatHandlers` and `RouteHandler`. `openaiConversations`, `webhookHandoff` and `emailHandoff` come from there too, with their option types.
+`createChatHandler(options: ChatHandlerOptions): ChatHandlers` returns `GET`, `POST` and `DELETE` for the catch-all route, and `sweep()` for your scheduled job ([Own your data](own-your-data.md#8-sweep-old-conversations)). Its types are exported from `@boldare/askdare/next`: `ChatHandlerOptions`, `ChatHandlerLimitsOptions`, `ChatHandlerResumeOptions`, `ChatHandlerFilesOptions`, `ChatHandlerAdminOptions`, `ChatHandlerAdminConsoleOptions`, `ChatErrorReport`, `ChatUsageReport`, `ChatTokenUsage`, `ChatToolCallReport`, `ChatFeedbackReport`, `ChatTranscriptReport`, `ChatTranscriptCitation`, `ChatHandoffReport`, `ChatHandoffMessage`, `ChatLeadReport`, `ChatSweepOptions`, `ChatSweepResult`, `TrustProxy`, `ChatHandlers` and `RouteHandler`. `openaiConversations`, `webhookHandoff` and `emailHandoff` come from there too, with their option types.
 
 | Option | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -313,6 +392,7 @@ The text defaults come from the built-in dictionary of the configured language. 
 | `identitySecret` | `string` | `process.env.IDENTITY_SECRET` | Checks identity tokens from your site's backend. Same rule as `secret`, and it must differ from it. Without one, identity is off. See [Signed-in visitors](identity.md). |
 | `limits` | `ChatHandlerLimitsOptions` | see [Handler limits](#handler-limits) | The counter store, the client IP and a budget across bots. |
 | `conversations` | `ConversationStore` | `openaiConversations()` | Where conversations are stored. The default keeps them at OpenAI, with the handler's `openaiApiKey`; `openaiConversations({ apiKey })` takes its own key. A store that keeps the items itself, such as `memoryConversations()` or `@boldare/askdare-postgres`, runs each turn statelessly (`store: false`). See [Custom stores](custom-store.md#conversation-store). |
+| `files` | `ChatHandlerFilesOptions` | off | Visitors' attachments in your own storage instead of OpenAI Files: `{ store, retentionDays? }`, such as `{ store: s3Files({ … }) }` from `@boldare/askdare-s3`, or `memoryFiles()` for tests. Each turn sends the files inline. Needs a `conversations` store that keeps items; refused with `openaiConversations()`. `retentionDays` (default 30, 1–400) is how long `sweep()` keeps a file. See [Attachments](attachments.md#in-your-own-storage). |
 | `resume` | `ChatHandlerResumeOptions` | in memory, per process | Where answers being written are kept for a few minutes, so a visitor whose connection drops can resume one. See [`resume`](#resume). |
 | `onError` | `(report: ChatErrorReport) => void \| Promise<void>` | one `console.error` line | Your error reporting. See [`onError`](#onerror). |
 | `onUsage` | `(report: ChatUsageReport) => void \| Promise<void>` | none | Each turn's tokens, timings and tool calls, for cost tracking and tracing. See [`onUsage`](#onusage). |
@@ -321,9 +401,10 @@ The text defaults come from the built-in dictionary of the configured language. 
 | `onHandoff` | `(report: ChatHandoffReport) => void \| Promise<void>` | none | Receives each request for a person, such as `webhookHandoff()` or `emailHandoff()`. Awaited, with 10 seconds: a throw means the request failed. Required when a bot has `handoff`. See [Handoff to a person](handoff.md#where-requests-go). |
 | `onLead` | `(report: ChatLeadReport) => void \| Promise<void>` | none | Receives the values of each sent form, after the response. Required when a bot offers forms to the model. See [Forms and leads](forms.md#what-onlead-receives). |
 | `admin` | `ChatHandlerAdminOptions` | off | The admin store and the console. See [`admin`](#admin). |
+| `eval` | `EvalOptions` | off | Turns on `POST <basePath>/eval` for regression tests of the answers, run by holders of `CHAT_SECRET`. See [Testing answers](eval.md). |
 | `gallery` | `boolean` | `false` | Serves the state gallery. See [`gallery`](#gallery). |
 
-A wrong `basePath`, a duplicate bot ID, an empty `bots` list, an unsupported conversation store, a bot with `handoff` but no `onHandoff`, or a bot whose forms the model may show but no `onLead` throws a `TypeError` when the route loads. A missing key or a missing or weak secret doesn't stop the route from loading. Instead, requests that need it answer `bot_unavailable`, and `onError` receives the reason. In development (`next dev`), the chat itself says what to fix.
+A wrong `basePath`, a duplicate bot ID, an empty `bots` list, an unsupported conversation store, `files` with `openaiConversations()` or with a bot whose `attachments.maxPerConversation` × `maxBytes` passes 50 MB once Base64-encoded, a bot with `handoff` but no `onHandoff`, or a bot whose forms the model may show but no `onLead` throws a `TypeError` when the route loads. A missing key or a missing or weak secret doesn't stop the route from loading. Instead, requests that need it answer `bot_unavailable`, and `onError` receives the reason. In development (`next dev`), the chat itself says what to fix.
 
 ### Handler limits
 
@@ -420,6 +501,8 @@ It may be async. askdare calls it after the stream has closed, so it never delay
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `bot` | `string` | The bot's ID. |
+| `version` | `string` | The [prompt version](#prompt-versions) that answered: the bot's `version` (`default` unless named), or the one its experiment gave the conversation. |
+| `source` | `'chat' \| 'console' \| 'eval'` | Who ran the turn: a visitor's chat, the console's [playground](admin.md), or [`askdare eval`](eval.md). |
 | `model` | `string` | The model that answered, as OpenAI reports it. The configured model if none answered. |
 | `conversation` | `string \| undefined` | A pseudonym (HMAC) of the conversation, the same for every turn of it. Undefined when none was created. |
 | `visitor` | `string` | A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's when nobody is signed in: the same value OpenAI gets as `safety_identifier`. |
@@ -430,7 +513,7 @@ It may be async. askdare calls it after the stream has closed, so it never delay
 | `errorCode` | `string` | The stable error code (see [`onError`](#onerror)), when it failed. |
 | `usage` | `ChatTokenUsage` | `inputTokens`, `cachedInputTokens`, `cacheWriteTokens`, `outputTokens` and `reasoningTokens`, summed over the turn's model calls. Cached and cache-write tokens are part of the input; reasoning tokens are part of the output. |
 | `steps` | `number` | Model calls in the turn: one, plus one after each round of tool calls. |
-| `tools` | `ChatToolCallReport[]` | One per function call: `name`, `startedAt`, `durationMs` and `outcome` (`ok`, `error` or `timeout`). |
+| `tools` | `ChatToolCallReport[]` | One per tool call: `name`, `startedAt`, `durationMs`, `outcome` (`ok`, `error` or `timeout`), `kind` (`function`, `http`, `mcp` or `web_search`) and, for `http`, the server's `status` code when it answered. Never the arguments, the result, a URL or headers. |
 | `compaction` | `ChatCompactionReport \| undefined` | Only when the turn made a [compaction](#compaction) due: its `usage` (as above, apart from the turn's), `durationMs`, and `outcome`: `compacted`; `conflict` (the visitor wrote again first, so it was dropped); `skipped` (a budget couldn't hold it, or the conversation stopped compacting); or `failed`. The report then comes once the compaction has ended. |
 
 The pseudonyms change when `CHAT_SECRET` rotates. A turn that fails mid-stream reports the usage askdare saw, which can be less than what OpenAI bills; [Costs](costs.md) explains the difference.
@@ -524,7 +607,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `store` | `AdminStore` | none | Where askdare writes each turn's counters and ratings, and deletes them with their conversation: `postgresAdminStore()`, `upstashAdminStore()` or `memoryAdminStore()`. With it, answers can be rated without `onFeedback`. |
 | `transcripts` | `boolean` | `false` | Also keep each turn's message and answer in the store. Personal data. Needs `store`. |
 | `retentionDays` | `number` | `30` | Days records are kept, 1 to 400, applied by `sweep()`. |
-| `console.allow` | `readonly string[]` | none | Users who may sign in to the console with an identity token (audience `askdare:admin`, signed with `IDENTITY_SECRET`). |
+| `console.allow` | `readonly string[]` or a map of users to a role or `{ role, bots }` | none | Users who may sign in to the console with an identity token (audience `askdare:admin`, signed with `IDENTITY_SECRET`), with their [role](admin.md#roles) (`viewer`, `reviewer`, `developer` or `owner`) and, optionally, the bots they see. A list makes each a `developer` on every bot. |
 | `console.dashboard` | `AdminDashboard` | none | `adminDashboard()` from `@boldare/askdare-admin`. Needs `store`. |
 
 `console: {}` turns the console on at `<basePath>/admin`; it then needs `ADMIN_SECRET` or `allow`. `transcripts` or `dashboard` without `store` throws when the route loads.
@@ -562,7 +645,7 @@ It must be a literal in the route file. It is the longest a streamed answer may 
 | `CHAT_SECRET_PREVIOUS` | `createChatHandler`, `npx @boldare/askdare doctor` | Former secrets, comma-separated. Default for `previousSecrets`. |
 | `IDENTITY_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `identitySecret`. Optional: without it, identity is off. |
 | `TURNSTILE_SECRET_KEY` | `turnstile()` | Default for `secretKey`, read at the first human check. Needed only for a bot with `security.humanVerifier: turnstile(…)`. |
-| `ADMIN_SECRET` | `createChatHandler` | Signs in to the [admin console](admin.md#3-sign-in). At least 32 random characters, different from `CHAT_SECRET` and `IDENTITY_SECRET`. Needed only for `admin.console` without `allow`. Read on the first console request. |
+| `ADMIN_SECRET` | `createChatHandler` | Signs in to the [admin console](admin.md#3-sign-in) as an `owner` on every bot. At least 32 random characters, different from `CHAT_SECRET` and `IDENTITY_SECRET`. Needed only for `admin.console` without `allow`. Read on the first console request. |
 | `ASKDARE_DISABLED` | `createChatHandler` | The kill switch. When it is exactly `true`, every bot answers `bot_unavailable`. askdare reads it on every request. |
 | `KB_VECTOR_STORE_ID` | `npx @boldare/askdare kb sync` | The vector store to sync, unless you pass `--store`. |
 | `ASKDARE_MODEL` | `npx @boldare/askdare doctor` | `doctor` reports it when it is missing or empty and your `askdare.config` uses it. The server doesn't read it; your config does. |

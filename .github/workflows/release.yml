@@ -39,8 +39,25 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30
+      # @boldare/askdare-s3's fileStoreContract in `pnpm check` (as in ci.yml).
+      minio:
+        image: bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20
+        env:
+          MINIO_ROOT_USER: askdare
+          MINIO_ROOT_PASSWORD: askdare-ci-secret
+          MINIO_DEFAULT_BUCKETS: askdare-test
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "curl -fs http://localhost:9000/minio/health/live && test -d /bitnami/minio/data/askdare-test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
     env:
       ASKDARE_POSTGRES_TEST_URL: postgres://askdare@localhost:5432/askdare
+      ASKDARE_S3_TEST_ENDPOINT: http://localhost:9000
+      ASKDARE_S3_TEST_ACCESS_KEY_ID: askdare
+      ASKDARE_S3_TEST_SECRET_ACCESS_KEY: askdare-ci-secret
     steps:
       # A token of the repository's GitHub App, so the "Version packages" pull request runs CI:
       # one pushed and opened with GITHUB_TOKEN triggers no workflows. The app's client ID is the

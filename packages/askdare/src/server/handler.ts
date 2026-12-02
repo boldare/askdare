@@ -9,13 +9,23 @@ import {
 import { isInside } from '../base-path';
 import { type Bot, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
+import { assignVersion, instructionsFor } from '../bot/versions';
 import { type FormOrigin, itemHistory } from '../conversations/history';
 import { conversationGone, ownerOf, ownsConversation } from '../conversations/owner';
 import type { ConversationStore } from '../conversations/port';
 import { type HistoryPosition, historyReader } from '../conversations/provider-history';
 import { AskdareError, forLog, toAskdareError } from '../errors';
+import { deleteAttachmentFiles, putAttachment, turnFiles } from '../files/attachments';
+import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
-import type { ModelGateway, RepliesReader, TurnAttachment, UiReader } from '../gateway';
+import type {
+  ApprovalCall,
+  ModelGateway,
+  RepliesReader,
+  TurnAttachment,
+  TurnFiles,
+  UiReader,
+} from '../gateway';
 import type { ChatHandoffReport } from '../handoff/report';
 import { canonicalLocale } from '../i18n/texts';
 import type { Limits } from '../limits/limits';
@@ -24,7 +34,7 @@ import type { FeedbackHandle } from '../protocol/events';
 import type { HistoryForm } from '../protocol/forms';
 import type { HistoryMessage } from '../protocol/history';
 import { HISTORY_CURSOR_MAX } from '../protocol/history';
-import { formRequestSchema, handoffRequestSchema } from '../protocol/schemas';
+import { approvalAnswerSchema, formRequestSchema, handoffRequestSchema } from '../protocol/schemas';
 import { turnKey } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
 import { HUMAN_TOKEN_MAX_LENGTH } from '../security/human-verifier';
@@ -37,7 +47,8 @@ import {
 } from '../security/tokens';
 import { PRESET_NAMES, type PresetName } from '../theme/presets';
 import { type ColorScheme, type ResolvedTheme, resolveTheme } from '../theme/theme';
-import { readToolReplies, readToolUi } from '../tools/define-tool';
+import { needsApproval, readToolReplies, readToolUi } from '../tools/define-tool';
+import { DOCTOR_BOT_CHECKS, toolChecks } from '../tools/load';
 import { readSuggestedReplies } from '../tools/suggest-replies';
 import { detectAudio, languageHints, maxAudioBytes, worstCaseSeconds } from '../voice/audio';
 import {
@@ -46,6 +57,14 @@ import {
   createAdminConsole,
   type DoctorProgress,
 } from './admin-console';
+import {
+  approvalKey,
+  approvalReader,
+  argumentsHash,
+  issueApproval,
+  storedCall,
+  withApprovalHandles,
+} from './approvals';
 import {
   documentLanguage,
   type EmbedAssets,
@@ -57,6 +76,7 @@ import {
   renderEmbedPage,
   themeAsset,
 } from './embed-page';
+import { createEvalRoute, type EvalOptions } from './eval';
 import type { ChatFeedbackReport } from './feedback-report';
 import { createHandoffs, type HandoffsConfig, type HandoffVisitor } from './handoff';
 import {
@@ -74,6 +94,7 @@ import { resumeStream } from './resume-stream';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
 import type { ChatTranscriptReport } from './transcript-report';
 import type { ChatUsageReport } from './usage-report';
+import { versionChecks } from './version-checks';
 
 export interface HandlerConfig {
   readonly bots: readonly Bot[];
@@ -84,6 +105,11 @@ export interface HandlerConfig {
   readonly gateway: () => ModelGateway;
   /** Where conversations live (ADR-0024). */
   readonly conversations: ConversationStore;
+  /**
+   * The app's file store for attachments (ADR-0037); without it, they go to OpenAI Files. Only
+   * with a conversation store that keeps items, which `createChatHandler` checks.
+   */
+  readonly files?: FileStore | undefined;
   readonly tokens: () => Promise<TokenService>;
   readonly limits: Limits;
   /** Best-effort client IP for rate-limit keys. */
@@ -137,6 +163,8 @@ export interface HandlerConfig {
   readonly resume?: TurnEventLog | undefined;
   /** The admin store and console (ADR-0032); without it, `<basePath>/admin…` answers 404. */
   readonly admin?: AdminHandlerConfig | undefined;
+  /** `POST <basePath>/eval` for `askdare eval` (ADR-0035); without it, `/eval` answers 404. */
+  readonly eval?: EvalOptions | undefined;
 }
 
 export type RequestHandler = (request: Request) => Promise<Response>;
@@ -200,7 +228,10 @@ const resumeBody = conversationBody.extend({
 
 const messageBody = z.object({
   botId: z.string().max(64),
+  /** Empty with `approval`. */
   text: z.string(),
+  /** The visitor's answer to an approval card, in place of a message (ADR-0038). */
+  approval: approvalAnswerSchema.optional(),
   /** Handles from POST /attachments; raw OpenAI file IDs fail verification. */
   attachments: z.array(z.string().min(1).max(4096)).max(10).optional(),
   /** askdare('configure', { context }) from the host page: untrusted, like the message itself. */
@@ -213,6 +244,19 @@ const messageBody = z.object({
     .refine((value) => canonicalLocale(value) !== undefined)
     .optional(),
 });
+
+/** A card answered before, or one whose call has an output: like a form sent twice (ADR-0038). */
+const approvalAnswered = (): Response =>
+  jsonResponse(
+    {
+      error: {
+        code: 'invalid_input',
+        message: 'This request was already answered.',
+        key: 'error.approvalAnswered',
+      },
+    },
+    409,
+  );
 
 /**
  * Whether the current session may use a conversation: anonymous conversations stay open to their
@@ -236,6 +280,7 @@ async function verifyAttachments(
   tokens: TokenService,
   visitorId: string,
   handles: readonly string[],
+  fileStore: boolean,
 ): Promise<{ attachments: TurnAttachment[]; attachmentTokens: number }> {
   const unique = [...new Set(handles)];
   if (unique.length === 0) return { attachments: [], attachmentTokens: 0 };
@@ -256,17 +301,41 @@ async function verifyAttachments(
   let attachmentTokens = 0;
   for (const handle of unique) {
     const grant = await tokens.verifyAttachment(handle, bot.id);
-    if (grant.visitorId !== visitorId) {
+    // A file store's handle after the store was taken out of the config names nothing to send.
+    if (grant.visitorId !== visitorId || (grant.location === 'file-store' && !fileStore)) {
       throw new AskdareError('invalid_input', {
         message: 'An attachment expired or is invalid. Please attach it again.',
         key: 'error.attachmentExpired',
       });
     }
     if (files.has(grant.fileId)) continue;
-    files.set(grant.fileId, { fileId: grant.fileId, kind: grant.kind });
+    files.set(
+      grant.fileId,
+      grant.location
+        ? { fileId: grant.fileId, kind: grant.kind, location: grant.location }
+        : { fileId: grant.fileId, kind: grant.kind },
+    );
     attachmentTokens += grant.tokens;
   }
   return { attachments: [...files.values()], attachmentTokens };
+}
+
+/** The file store's own checks for `askdare doctor` (ADR-0037, decision 9), never its errors. */
+async function fileStoreChecks(files: FileStore): Promise<DoctorCheck[]> {
+  if (!files.diagnose) {
+    return [{ status: 'ok', title: "Attachments go to the app's file store." }];
+  }
+  return [
+    ...(await files
+      .diagnose({ signal: AbortSignal.timeout(DOCTOR_STORE_TIMEOUT_MS) })
+      .catch((): DoctorCheck[] => [
+        {
+          status: 'fail',
+          title: 'The file store could not be checked.',
+          fix: 'Check its bucket, endpoint and credentials.',
+        },
+      ])),
+  ];
 }
 
 /**
@@ -321,6 +390,18 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   const report =
     config.onError ??
     ((error: AskdareError) => console.error(`[askdare] ${error.code}`, forLog(error.cause)));
+
+  /** Each bot's view of the file store, with its own cap (ADR-0037). */
+  const filesOf = new Map<string, TurnFiles>();
+  const turnFilesOf = (bot: Bot): TurnFiles | undefined => {
+    if (!config.files) return undefined;
+    let files = filesOf.get(bot.id);
+    if (!files) {
+      files = turnFiles(config.files, bot);
+      filesOf.set(bot.id, files);
+    }
+    return files;
+  };
 
   const findBot = (botId: string): Bot => {
     const bot = bots.get(botId);
@@ -555,6 +636,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     owner: { readonly visitorId: string; readonly key: string | undefined },
     conversationId: string,
     itemId: string,
+    version: string,
   ): Promise<FeedbackHandle> => ({
     handle: (
       await tokens.issueFeedback(bot.id, {
@@ -562,6 +644,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         conversationId,
         itemId,
         identityKey: owner.key,
+        version,
       })
     ).token,
     // Stable across reloads, so the widget can show the visitor's own rating again.
@@ -705,14 +788,52 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       }
     }
     const conversationId = grant?.conversationId;
+    // An answer to a card (ADR-0038, decision 4) acts on the call the conversation stored, which
+    // the sealed handle names with the hash of its arguments; nothing else comes from the request.
+    let approval: { readonly call: ApprovalCall; readonly approve: boolean } | undefined;
+    if (body.approval) {
+      if (!grant || body.text.trim() !== '' || (body.attachments?.length ?? 0) > 0) {
+        throw new AskdareError('invalid_input', {
+          message: 'An answer to a request for approval goes without a message or files.',
+        });
+      }
+      const card = await tokens.verifyApproval(body.approval.handle, bot.id);
+      if (card.conversationId !== grant.conversationId || !sameOwner(card, visitorId, key)) {
+        throw new AskdareError('not_found');
+      }
+      if (!needsApproval(bot.tools.find((tool) => tool.name === card.name))) {
+        throw new AskdareError('not_found');
+      }
+      // Reading the conversation costs upstream calls: limited like a history read, before it,
+      // since a refused answer never reaches the turn's own limits.
+      await config.limits.checkConversationAccess(bot, visitorId);
+      const [info, stored] = await Promise.all([
+        config.conversations.info(grant.conversationId, request.signal),
+        storedCall(config.conversations, grant.conversationId, card.callId, request.signal),
+      ]);
+      if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
+      if (stored.kind === 'answered') return approvalAnswered();
+      if (
+        stored.kind !== 'waiting' ||
+        stored.call.name !== card.name ||
+        (await argumentsHash(stored.call.arguments)) !== card.hash
+      ) {
+        throw new AskdareError('not_found');
+      }
+      approval = { call: stored.call, approve: body.approval.approve };
+    }
     const { attachments, attachmentTokens } = await verifyAttachments(
       bot,
       tokens,
       visitorId,
       body.attachments ?? [],
+      config.files !== undefined,
     );
     const text = body.text.trim();
-    if ((text.length === 0 && attachments.length === 0) || text.length > bot.limits.maxInputChars) {
+    if (
+      !approval &&
+      ((text.length === 0 && attachments.length === 0) || text.length > bot.limits.maxInputChars)
+    ) {
       throw new AskdareError('invalid_input', {
         message: `Messages must be between 1 and ${bot.limits.maxInputChars} characters.`,
         key: 'error.messageLength',
@@ -723,17 +844,43 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       locale: body.locale ?? (bot.widget.locale === 'auto' ? 'en' : bot.widget.locale),
       identity: identity?.identity,
     };
+    // ADR-0039: a conversation keeps the version sealed in its grant; a new one gets it here, by
+    // the pseudonym `onUsage` reports, so the visitor can neither choose nor see it.
+    const version = grant
+      ? (grant.version ?? bot.version)
+      : bot.experiment
+        ? await assignVersion(
+            bot,
+            await tokens.pseudonym(identity ? `user:${identity.identity.id}` : visitorId),
+          )
+        : bot.version;
     // Only for bots that opted in; others never pass it on.
     const pageContext = bot.pageContext ? body.context?.trim() || undefined : undefined;
     // Before reserving: a missing key must not leave a reservation behind on every attempt.
     const gateway = config.gateway();
-    const reservation = await config.limits.beginTurn(bot, {
-      clientIp: config.clientIp(request),
-      visitorId,
-      conversationId,
-      inputChars: text.length + bot.instructions(context).length + (pageContext?.length ?? 0),
-      attachmentTokens,
-    });
+    // A card is answered once: a second answer, while the first runs, is refused like a reused one.
+    const claim =
+      approval && conversationId
+        ? await config.limits.claimApproval(
+            await approvalKey(tokens, conversationId, approval.call.callId),
+          )
+        : undefined;
+    if (approval && !claim) return approvalAnswered();
+    let reservation: Awaited<ReturnType<Limits['beginTurn']>>;
+    try {
+      // An answer is a turn like a message: the same limits and budgets.
+      reservation = await config.limits.beginTurn(bot, {
+        clientIp: config.clientIp(request),
+        visitorId,
+        conversationId,
+        inputChars:
+          text.length + instructionsFor(bot, version)(context).length + (pageContext?.length ?? 0),
+        attachmentTokens,
+      });
+    } catch (error) {
+      await claim?.release().catch(() => undefined);
+      throw error;
+    }
     const resumed = grant;
     const stream = streamTurn({
       gateway,
@@ -743,16 +890,31 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       owns: resumed ? (info) => ownsConversation(info, bot.id, resumed) : undefined,
       pseudonym: (value) => tokens.pseudonym(value),
       bot,
+      source: 'chat',
       text,
+      ...(approval
+        ? {
+            approval: { ...approval.call, approve: approval.approve },
+            releaseApproval: claim?.release,
+          }
+        : {}),
       attachments,
+      files: turnFilesOf(bot),
       pageContext,
       context,
+      version,
       visitorId,
       conversationId,
       signal: request.signal,
       issueResumeToken: async (id) =>
-        (await tokens.issueResume(bot.id, { visitorId, conversationId: id, identityKey: key }))
-          .token,
+        (
+          await tokens.issueResume(bot.id, {
+            visitorId,
+            conversationId: id,
+            identityKey: key,
+            version,
+          })
+        ).token,
       settle: (usage, id, history) => {
         reservation
           .settle(usage, id, history)
@@ -763,10 +925,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       record: adminWriter ? (turn) => adminWriter.turn(bot, 'chat', turn) : undefined,
       recordText: adminWriter?.transcripts,
       issueFeedback: feedbackOn(bot)
-        ? (id, itemId) => feedbackHandle(tokens, bot, { visitorId, key }, id, itemId)
+        ? (id, itemId) => feedbackHandle(tokens, bot, { visitorId, key }, id, itemId, version)
         : undefined,
       actions:
-        bot.handoff?.model || offersForms(bot)
+        bot.handoff?.model || offersForms(bot) || approvalReader(bot)
           ? async (id) => {
               const visitor: HandoffVisitor = {
                 visitorId,
@@ -774,20 +936,39 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 identity: identity?.identity,
                 locale: context.locale,
                 clientIp: config.clientIp(request),
+                version,
               };
               return {
                 handoff: await handoffs.forTurn(tokens, bot, visitor, id),
                 showForm: offersForms(bot)
                   ? (name, callId) => handoffs.showForm(tokens, bot, visitor, id, name, callId)
                   : undefined,
+                requestApproval: (call) =>
+                  issueApproval(tokens, config.limits, bot, { visitorId, key }, id, call),
               };
             }
           : undefined,
       reserveCall: () => reservation.extend(),
-      reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
-      lockConversation: checksOutput(bot.guardrails)
-        ? (id) => config.limits.lockConversation(bot, id)
+      // Counted like handoffs: per bot, per visitor or user and per IP (ADR-0038).
+      webSearch: bot.webSearch
+        ? config.limits.webSearches(bot, {
+            subject: key ?? visitorId,
+            clientIp: config.clientIp(request),
+          })
         : undefined,
+      reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
+      takeRemoteCall: () =>
+        config.limits.takeRemoteCall(bot, {
+          subject: key ?? visitorId,
+          clientIp: config.clientIp(request),
+        }),
+      // One turn at a time: with output checks, so turns can't settle each other's answers
+      // (ADR-0022); with approval tools, so a message can't close a call that an answer is running
+      // (ADR-0038).
+      lockConversation:
+        checksOutput(bot.guardrails) || approvalReader(bot)
+          ? (id) => config.limits.lockConversation(bot, id)
+          : undefined,
       onError: report,
       explain: config.explain,
       heartbeatIntervalMs: config.heartbeatIntervalMs,
@@ -798,8 +979,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   };
 
   /**
-   * Stores one file for the visitor's next message. The body is the raw file; its type is detected
-   * from its bytes. Returns an encrypted handle, so the client never learns the OpenAI file ID.
+   * Stores one file for the visitor's next message, in the app's file store when there is one
+   * (ADR-0037), in OpenAI Files otherwise. The body is the raw file; its type is detected from its
+   * bytes. Returns an encrypted handle, so the client never learns the file's ID.
    */
   const uploadAttachment = async (request: Request): Promise<Response> => {
     assertSameOrigin(request);
@@ -862,17 +1044,20 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       cost = (pages ?? allowed.maxPdfPages) * PDF_PAGE_TOKENS;
     }
     const name = attachmentName(request.headers.get(FILENAME_HEADER), file);
-    const fileId = await config.gateway().uploadFile({
-      bytes,
-      filename: name,
-      mime: file.mime,
-      signal: request.signal,
-    });
+    const fileId = config.files
+      ? await putAttachment(config.files, { bytes, mime: file.mime, name }, request.signal)
+      : await config.gateway().uploadFile({
+          bytes,
+          filename: name,
+          mime: file.mime,
+          signal: request.signal,
+        });
     const handle = await tokens.issueAttachment(bot.id, {
       visitorId,
       fileId,
       kind: file.kind,
       tokens: cost,
+      ...(config.files ? { location: 'file-store' as const } : {}),
     });
     return jsonResponse({
       attachment: { id: handle.token, kind: file.kind, name, size: bytes.byteLength },
@@ -1019,16 +1204,27 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         ui: uiReader(bot),
         checked: checksOutput(bot.guardrails),
         knowledge: bot.knowledge?.index,
+        approval: approvalReader(bot),
       }),
     ]);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
+    const version = grant.version ?? bot.version;
     let messages = await withFormHandles(
       tokens,
       bot,
-      visitorOf(owner, request, botLocale(bot)),
+      visitorOf(owner, request, botLocale(bot), version),
       conversationId,
       history.messages,
       history.origins,
+    );
+    messages = await withApprovalHandles(
+      tokens,
+      config.limits,
+      bot,
+      owner,
+      conversationId,
+      messages,
+      history.waiting,
     );
     if (feedbackOn(bot)) {
       // The same answers as the stream rated: never one a guardrail replaced (ADR-0022).
@@ -1038,7 +1234,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           message.role === 'assistant' && rated.has(message.id) && ANSWER_ITEM_ID.test(message.id)
             ? {
                 ...message,
-                feedback: await feedbackHandle(tokens, bot, owner, conversationId, message.id),
+                feedback: await feedbackHandle(
+                  tokens,
+                  bot,
+                  owner,
+                  conversationId,
+                  message.id,
+                  version,
+                ),
               }
             : message,
         ),
@@ -1091,6 +1294,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       visitorId: owner.visitorId,
       conversationId,
       identityKey: owner.key,
+      version: grant.version,
     });
     const stream = resumeStream({
       log,
@@ -1126,9 +1330,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const work = (async () => {
       const visitor = await tokens.pseudonym(identity ? `user:${identity.identity.id}` : visitorId);
       const withComment = comment && body.rating !== null ? { comment } : {};
+      // The version that wrote the answer, sealed in its handle (ADR-0039).
+      const version = grant.version ?? bot.version;
       await Promise.all([
         onFeedback?.({
           bot: bot.id,
+          version,
           rating: body.rating,
           ...withComment,
           visitor,
@@ -1138,6 +1345,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         }),
         adminWriter?.rating({
           bot: bot.id,
+          version,
           conversationId: grant.conversationId,
           visitor,
           at,
@@ -1159,6 +1367,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     owner: { readonly visitorId: string; readonly key: string | undefined },
     request: Request,
     locale: string,
+    version: string,
     identity?: VerifiedIdentity,
   ): HandoffVisitor => ({
     visitorId: owner.visitorId,
@@ -1166,6 +1375,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     identity: identity?.identity,
     locale,
     clientIp: config.clientIp(request),
+    version,
   });
 
   /**
@@ -1222,7 +1432,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const result = await handoffs.fromVisitor(
       tokens,
       bot,
-      visitorOf(owner, request, botLocale(bot), identity),
+      visitorOf(owner, request, botLocale(bot), grant.version ?? bot.version, identity),
       conversationId,
     );
     return jsonResponse(
@@ -1252,7 +1462,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const result = await handoffs.submit(
       tokens,
       bot,
-      visitorOf(owner, request, form.locale, identity),
+      // The version sealed when the form was shown, which is the conversation's.
+      visitorOf(
+        owner,
+        request,
+        form.locale,
+        form.version ?? grant.version ?? bot.version,
+        identity,
+      ),
       form,
       body.values,
     );
@@ -1291,12 +1508,16 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   /**
    * Deletes a conversation whose ownership was checked: its admin records first, so a failure
    * leaves the conversation for a retry to find (ADR-0032, decision 4), then the conversation, then
-   * its files.
+   * its files, each where it lives (ADR-0037, decision 6).
    */
   const deleteOwned = async (conversationId: string, signal: AbortSignal): Promise<void> => {
     await adminWriter?.store.deleteConversation(conversationId, signal);
     const { fileIds } = await config.conversations.delete(conversationId, signal);
-    if (fileIds.length > 0) await config.gateway().deleteFiles(fileIds);
+    await deleteAttachmentFiles(
+      fileIds,
+      { gateway: config.gateway, files: config.files, onError: report },
+      signal,
+    );
   };
 
   const deleteConversation = async (request: Request): Promise<Response> => {
@@ -1323,9 +1544,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   /**
    * The checks behind `askdare doctor` and the console's doctor. `onProgress` hears the store
    * checks, then each bot's own checks as they finish, so the console can show them while it runs.
+   * `only` keeps the bots of a console user's scope (ADR-0034, decision 3).
    */
   const doctorReport = async (
     onProgress?: (event: DoctorProgress) => void,
+    only?: (botId: string) => boolean,
   ): Promise<DoctorReport> => {
     // The kill switch stops it too, and the shared store bounds runs across instances.
     await config.limits.checkDoctor();
@@ -1361,16 +1584,22 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           )),
         );
       }
+      // And the file store: its checks, and no test upload to OpenAI (ADR-0037, decision 9).
+      if (config.files) storeChecks.push(...(await fileStoreChecks(config.files)));
       onProgress?.({ type: 'stores', checks: storeChecks });
       const bots: DoctorReport['bots'][number][] = [];
       for (const bot of config.bots) {
+        if (only && !only(bot.id)) continue;
         const checks = gateway
           ? await gateway.diagnose({
               model: bot.model,
+              modelSettings: bot.modelSettings,
+              maxOutputTokens: bot.limits.maxOutputTokens,
               vectorStoreId: bot.knowledge?.vectorStoreId,
               knowledgeIndex: bot.knowledge?.index,
               transcriptionModel: bot.voice?.model,
-              attachments: bot.attachments !== undefined,
+              attachments: bot.attachments !== undefined && !config.files,
+              webSearch: bot.webSearch !== undefined,
             })
           : [
               {
@@ -1380,7 +1609,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               },
             ];
         // The handler refuses to start without them, so these only confirm the setup.
-        const handoffChecks: DoctorCheck[] = [
+        const setupChecks: DoctorCheck[] = [
+          ...(bot.attachments && config.files
+            ? [
+                {
+                  status: 'ok' as const,
+                  title: `Attachments go to your file store, up to ${bot.attachments.maxPerConversation} per conversation; nothing is kept at OpenAI Files.`,
+                },
+              ]
+            : []),
           ...(bot.handoff
             ? [
                 {
@@ -1398,10 +1635,24 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               ]
             : []),
         ];
-        onProgress?.({ type: 'bot', id: bot.id, checks: [...checks, ...handoffChecks] });
+        // Every version's instructions, resolved here, where the functions are (ADR-0039).
+        const versions = versionChecks(bot);
+        // The tools' own checks, such as an MCP server's (ADR-0038, decision 1).
+        const room =
+          DOCTOR_BOT_CHECKS -
+          checks.length -
+          versions.length -
+          setupChecks.length -
+          storeChecks.length;
+        const tools = await toolChecks(bot, AbortSignal.timeout(DOCTOR_STORE_TIMEOUT_MS), room);
+        onProgress?.({
+          type: 'bot',
+          id: bot.id,
+          checks: [...checks, ...versions, ...setupChecks, ...tools],
+        });
         bots.push({
           id: bot.id,
-          checks: [...checks, ...handoffChecks, ...storeChecks],
+          checks: [...checks, ...versions, ...setupChecks, ...tools, ...storeChecks],
           turnTimeoutMs: bot.limits.turnTimeoutMs,
           disclosure: bot.widget.disclosure !== false,
           ...(bot.embedPath === undefined
@@ -1450,6 +1701,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         })
       : undefined;
 
+  // Off by default, like the console: without `eval`, `/eval` answers 404 (ADR-0035).
+  const evalRoute = config.eval
+    ? createEvalRoute({ config, options: config.eval, report, deleteConversation: deleteOwned })
+    : undefined;
+
   const route = async (request: Request): Promise<Response> => {
     const { pathname } = new URL(request.url);
     if (!pathname.startsWith(`${config.basePath}/`)) throw new AskdareError('not_found');
@@ -1481,6 +1737,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       if (path === '/attachments') return uploadAttachment(request);
       if (path === '/transcriptions') return transcribe(request);
       if (path === '/doctor') return runDoctor(request);
+      if (path === '/eval' && evalRoute) return evalRoute(request, (id) => bots.get(id));
     } else if (method === 'DELETE') {
       if (path === '/conversation') return deleteConversation(request);
     }

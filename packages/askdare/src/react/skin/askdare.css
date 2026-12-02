@@ -884,6 +884,77 @@
     cursor: default;
   }
 
+  /* ---------- A call to approve under an answer (ADR-0038) ---------- */
+
+  [data-ask-part="tool-approval"]:where([data-ask-skin] *) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ask-space);
+    width: min(360px, 100%);
+    padding: calc(var(--ask-space) * 1.5);
+    border: 1px solid var(--ask-color-border);
+    border-radius: var(--ask-radius-small);
+    background: var(--ask-color-background);
+    box-shadow: var(--ask-shadow);
+    font-size: 0.88rem;
+    line-height: 1.4;
+  }
+
+  [data-ask-part="tool-approval"] > p:where([data-ask-skin] *) {
+    flex-basis: 100%;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [data-ask-part="tool-approval"] > p:first-child:where([data-ask-skin] *) {
+    font-weight: 600;
+  }
+
+  :is([data-ask-part="approve"], [data-ask-part="decline"]):where([data-ask-skin] *) {
+    min-height: 36px;
+    padding: 6px 16px;
+    border: 1px solid var(--ask-color-accent);
+    border-radius: 999px;
+    background: var(--ask-color-background);
+    color: var(--ask-color-accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  [data-ask-part="approve"]:where([data-ask-skin] *) {
+    background: var(--ask-color-accent);
+    color: var(--ask-color-on-accent);
+  }
+
+  :is([data-ask-part="approve"], [data-ask-part="decline"]):disabled:where([data-ask-skin] *) {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* Once answered: a dot in the outcome's color before it, as under a handoff. */
+  [data-ask-part="tool-approval"] > [role="status"]:where([data-ask-skin] *) {
+    display: flex;
+    align-items: center;
+    gap: var(--ask-space);
+    color: var(--ask-color-muted);
+  }
+
+  [data-ask-part="tool-approval"] > [role="status"]:where([data-ask-skin] *)::before {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ask-color-muted);
+    content: "";
+  }
+
+  [data-ask-part="tool-approval"][data-state="approved"]
+    > [role="status"]:where([data-ask-skin] *)::before {
+    background: var(--ask-color-success);
+  }
+
   /* ---------- Reply options under the latest answer ---------- */
 
   [data-ask-part="replies"]:where([data-ask-skin] *) {

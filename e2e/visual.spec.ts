@@ -18,6 +18,8 @@ const STATES = [
   'handoff',
   'form',
   'form-errors',
+  'approval',
+  'approval-answered',
 ];
 
 async function render(page: Page, query: Record<string, string>): Promise<void> {
@@ -84,6 +86,44 @@ test('a tool card inside a page', async ({ page }) => {
   });
 });
 
+// A tool call to approve (ADR-0038) inside a page, in each of its states: the React entry's look
+// of the card the gallery shows in the iframe.
+test('approval cards inside a page', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await page.goto('http://localhost:3100/inline');
+  const chat = page.locator('.inline-chat');
+  const answers = chat.locator('[data-ask-part="message"][data-role="assistant"]');
+  /** Sends a message and waits for its answer. */
+  const send = async (text: string): Promise<void> => {
+    const before = await answers.count();
+    await chat.getByRole('textbox').fill(text);
+    await chat.getByRole('textbox').press('Enter');
+    await expect(answers).toHaveCount(before + 1);
+    await expect(answers.last()).toHaveAttribute('data-status', 'done');
+  };
+  const latest = () => chat.locator('[data-ask-part="tool-approval"]').last();
+  await page.evaluate(() => document.fonts.ready);
+  await send('Book us a call on Tuesday at 10:00 [book]');
+  await expect(latest()).toHaveScreenshot('inline-approval-pending.png');
+  let before = await answers.count();
+  await latest().getByRole('button', { name: 'Approve' }).click();
+  await expect(latest()).toHaveAttribute('data-state', 'approved');
+  await expect(answers).toHaveCount(before + 1);
+  await expect(answers.last()).toHaveAttribute('data-status', 'done');
+  await expect(latest()).toHaveScreenshot('inline-approval-approved.png');
+  await send('And another one [book]');
+  before = await answers.count();
+  await latest().getByRole('button', { name: 'Decline' }).click();
+  await expect(latest()).toHaveAttribute('data-state', 'declined');
+  await expect(answers).toHaveCount(before + 1);
+  await expect(answers.last()).toHaveAttribute('data-status', 'done');
+  await expect(latest()).toHaveScreenshot('inline-approval-declined.png');
+  await send('One more [book]');
+  await send('Never mind.');
+  await expect(latest()).toHaveAttribute('data-state', 'expired');
+  await expect(latest()).toHaveScreenshot('inline-approval-expired.png');
+});
+
 // The owners' console (ADR-0032) as it opens, before sign-in: the page the site's ADMIN_SECRET
 // turns on, in light and dark.
 test('the admin console sign-in', async ({ page }) => {
@@ -131,4 +171,26 @@ test('the admin console views', async ({ page }) => {
   await page.getByRole('button', { name: 'Run doctor' }).click();
   await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible({ timeout: 60_000 });
   await expect(page).toHaveScreenshot('admin-console-doctor.png');
+});
+
+// The public demo console (0.8-e1): signed in from the site as its reviewer, the Bots view and
+// the dashboard on the made-up records (site/demo-console/seed.ts), which are the same every day.
+// Only the dates in the table by day move with the date, so they are masked.
+test('the demo console', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('http://localhost:3100/demo-console');
+  await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page).toHaveScreenshot('demo-console-bots.png');
+
+  await page
+    .getByRole('navigation', { name: 'Console', exact: true })
+    .getByRole('button', { name: 'Dashboard', exact: true })
+    .click();
+  const dashboard = page.locator('.askdare-dashboard');
+  await expect(dashboard.locator('.ad-tile').first()).toBeVisible();
+  await expect(dashboard.locator('tbody th[scope="row"]').first()).toBeVisible();
+  await expect(page).toHaveScreenshot('demo-console-dashboard.png', {
+    mask: [dashboard.locator('tbody th[scope="row"]')],
+  });
 });

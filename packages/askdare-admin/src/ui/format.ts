@@ -5,6 +5,8 @@ const LOCALE = 'en';
 const integer = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
 const money = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const percent = new Intl.NumberFormat(LOCALE, { style: 'percent', maximumFractionDigits: 0 });
+const share = new Intl.NumberFormat(LOCALE, { style: 'percent', maximumFractionDigits: 1 });
+const decimal = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
 const time = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'short' });
 
 export const formatInteger = (value: number): string => integer.format(value);
@@ -13,6 +15,11 @@ export const formatCost = (value: number | null): string =>
   value === null ? 'no price' : money.format(value);
 export const formatRate = (value: number | null): string =>
   value === null ? '–' : percent.format(value);
+/** A rate of the Versions table, to a tenth of a point: differences there are often small. */
+export const formatShare = (value: number | null): string =>
+  value === null ? '–' : share.format(value);
+export const formatDecimal = (value: number | null): string =>
+  value === null ? '–' : decimal.format(value);
 export const formatTime = (at: number): string => time.format(at);
 
 const DAY_MS = 86_400_000;

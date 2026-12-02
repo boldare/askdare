@@ -1,0 +1,22 @@
+{
+  "$schema": "../node_modules/@boldare/askdare/eval.schema.json",
+  "version": 1,
+  "bot": "support",
+  "language": "en",
+  "cases": [
+    {
+      "id": "console/free-plan",
+      "tags": ["console"],
+      "turns": ["Is there a free plan?"],
+      "expect": { "facts": [["free plan"]], "handoff": false },
+      "notes": "For the console's Tests view in e2e/admin.spec.ts, kept out of site/evals/ so a live askdare eval run doesn't read it. The e2e mock echoes the question, so this passes there."
+    },
+    {
+      "id": "console/team-price",
+      "tags": ["console"],
+      "turns": ["How much does the Team plan cost?"],
+      "expect": { "facts": [["€8", "8 €", "8 euro"]] },
+      "notes": "Fails against the e2e mock, which only echoes: the Tests view shows a failing check."
+    }
+  ]
+}

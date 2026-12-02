@@ -50,6 +50,17 @@ export const { GET, POST, DELETE } = createChatHandler({ bots, onUsage: otelUsag
 
 Each turn becomes a `chat <model>` span with the token counts, the finish reason and the conversation's pseudonym. Each tool call becomes an `execute_tool <name>` span inside it, marked as an error when it failed or timed out. A turn with several model calls (rounds of tool calls) is one `chat` span with their usage summed.
 
+A tool span's `gen_ai.tool.type` follows the call's `kind`, and `askdare.tool.kind` keeps the kind itself, so you can still tell an `httpTool` from an MCP tool:
+
+| `kind` | `gen_ai.tool.type` |
+| --- | --- |
+| `function` (`defineTool`, `search_knowledge`) | `function` |
+| `http` (`httpTool`) | `extension` |
+| `mcp` | `extension` |
+| `web_search` | `datastore` |
+
+An `httpTool` call that got an answer also has `http.response.status_code`, the remote server's status code. A tool span never carries the URL, the headers, the arguments or the result.
+
 The spans go to whatever tracer provider your app registers. In Next.js that is `instrumentation.ts`, for example with `@vercel/otel`:
 
 ```ts
@@ -67,13 +78,36 @@ The spans are recorded after the turn ends, with its real start and end times, i
 
 The GenAI conventions are still in development. When they rename an attribute, `@boldare/askdare-otel` follows in a minor release and says so in its changelog.
 
+## Costs and ratings per prompt version
+
+Every report names the [prompt version](prompt-versions.md) that answered, in `version`: `onUsage`, `onTranscript`, `onFeedback` (the version that wrote the rated answer), `onHandoff` and `onLead`. It is the bot's `version`, `default` unless you name it, or the one an experiment gave the conversation. Group by it next to `bot` to compare versions:
+
+```ts
+onUsage: async ({ bot, version, usage }) => {
+  await metrics.increment('chat.output_tokens', usage.outputTokens, { bot, version });
+},
+```
+
+`@boldare/askdare-otel` doesn't put the version on its spans in 0.8: the GenAI conventions have no attribute for it.
+
 ## What the reports contain
 
 The full list is in [Configuration](configuration.md#onusage). In short:
 
 - **Counted:** input, cached input, cache-write input, output and reasoning tokens; model calls; tool calls with their durations and outcomes.
+- **Named:** the bot, the model and the prompt version.
 - **Identified by pseudonyms:** the conversation and the visitor (or the signed-in user), as HMACs that change when `CHAT_SECRET` rotates.
-- **Never included:** message text, tool arguments or results, file names, IP addresses, raw conversation or visitor IDs.
+- **Never included:** message text, tool arguments or results, file names, IP addresses, raw conversation or visitor IDs, and for remote calls the URL, the headers and the server's answer.
+
+Each tool call in `tools` says what it reached in `kind` (since 0.8): `function` for a `defineTool` or a built-in tool such as `search_knowledge`, `http` for an [`httpTool`](tools.md#calling-your-own-api-with-httptool), `mcp` for an MCP server's tool and `web_search` for a web search. An `http` call also has `status`, the code your server answered with, also when the call failed (a `404`, or a `302` that wasn't followed); it is absent when the request got no answer (a timeout, a network error, a value that couldn't go in the URL, or a call a limit refused). So you can watch your own API from the chat's side:
+
+```ts
+onUsage: async ({ bot, tools }) => {
+  for (const call of tools.filter((tool) => tool.kind === 'http')) {
+    await metrics.increment('chat.api_calls', { bot, tool: call.name, status: String(call.status ?? 'none') });
+  }
+},
+```
 
 A turn that breaks off mid-answer reports the usage askdare received, which can be a little less than OpenAI bills.
 

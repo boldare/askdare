@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminStore } from '../admin/port';
 import type { ConversationStore } from '../conversations/port';
+import type { FileStore } from '../files/port';
 import type { ModelGateway } from '../gateway';
 import { adminWriter } from './admin-records';
 import { createSweep } from './sweep';
@@ -18,6 +19,7 @@ const usage = {
 
 const turn = (conversationId: string, at: number) => ({
   bot: 'support',
+  version: 'default',
   conversationId,
   visitor: 'v',
   at,
@@ -126,6 +128,93 @@ describe('sweep()', () => {
     await store.recordTurn(turn('conv_old', NOW - 40 * DAY));
     const { sweep } = setup(store, { name: 'openai' } as ConversationStore, []);
     expect(await sweep()).toEqual({ conversations: 0, files: 0, records: 1, more: false });
+  });
+
+  describe('with a file store (ADR-0037)', () => {
+    const STORED = 'S'.repeat(22);
+
+    it("deletes swept conversations' files where each lives, then files past their retention", async () => {
+      const calls: string[] = [];
+      const store: FileStore = {
+        put: async () => '',
+        get: async () => undefined,
+        delete: async (ids) => {
+          calls.push(`store:${ids.join(',')}`);
+        },
+        sweep: async (before, limit) => {
+          calls.push(`old:${before.toISOString()}:${limit}`);
+          return 7;
+        },
+      };
+      const conversations = {
+        name: 'test',
+        sweep: async () => [{ id: 'conv_0', fileIds: ['file-a', STORED] }],
+      } as unknown as ConversationStore;
+      const gateway = {
+        deleteFiles: async (ids: readonly string[]) => {
+          calls.push(`openai:${ids.join(',')}`);
+        },
+      } as unknown as ModelGateway;
+      const sweep = createSweep({
+        conversations,
+        gateway: () => gateway,
+        files: { store, retentionDays: 10 },
+        onError: () => {},
+        now: () => NOW,
+      });
+      expect(await sweep()).toEqual({ conversations: 1, files: 9, records: 0, more: false });
+      expect(calls).toEqual([
+        `store:${STORED}`,
+        'openai:file-a',
+        `old:${new Date(NOW - 10 * DAY).toISOString()}:500`,
+      ]);
+    });
+
+    it('still sweeps admin records when the file store fails, and reports it by class name', async () => {
+      const store = memoryAdminStore();
+      await store.recordTurn(turn('conv_old', NOW - 40 * DAY));
+      const errors: string[] = [];
+      const sweep = createSweep({
+        conversations: { name: 'openai' } as ConversationStore,
+        gateway: () => ({}) as ModelGateway,
+        files: {
+          store: {
+            sweep: async () => {
+              throw new TypeError('s3://private-bucket denied');
+            },
+          } as unknown as FileStore,
+          retentionDays: 30,
+        },
+        admin: {
+          writer: adminWriter(store, { transcripts: false, retentionDays: 30, onError: () => {} }),
+          retentionDays: 30,
+        },
+        onError: (error) => errors.push(error.message),
+        now: () => NOW,
+      });
+      expect(await sweep()).toEqual({ conversations: 0, files: 0, records: 1, more: true });
+      expect(errors[0]).toContain('TypeError');
+      expect(errors[0]).not.toContain('private-bucket');
+    });
+
+    it('says more is left when the store deleted as many as asked', async () => {
+      const store = {
+        sweep: async (_: Date, limit: number) => limit,
+      } as unknown as FileStore;
+      const sweep = createSweep({
+        conversations: { name: 'openai' } as ConversationStore,
+        gateway: () => ({}) as ModelGateway,
+        files: { store, retentionDays: 30 },
+        onError: () => {},
+        now: () => NOW,
+      });
+      expect(await sweep({ limit: 1 })).toEqual({
+        conversations: 0,
+        files: 10,
+        records: 0,
+        more: true,
+      });
+    });
   });
 
   it('refuses a malformed limit', async () => {

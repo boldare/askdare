@@ -1,0 +1,60 @@
+{
+  "name": "@boldare/askdare-s3",
+  "version": "0.0.0",
+  "description": "A file store for @boldare/askdare: visitors' attachments in your own bucket on AWS S3, Cloudflare R2 or MinIO.",
+  "license": "MIT",
+  "author": {
+    "name": "Boldare",
+    "url": "https://www.boldare.com"
+  },
+  "homepage": "https://github.com/boldare/askdare/tree/main/packages/askdare-s3#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boldare/askdare.git",
+    "directory": "packages/askdare-s3"
+  },
+  "bugs": "https://github.com/boldare/askdare/issues",
+  "keywords": [
+    "askdare",
+    "s3",
+    "r2",
+    "minio",
+    "attachments"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsdown && node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\"",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:package": "publint --strict && attw --pack . --profile esm-only && node ../../scripts/check-dts-no-leak.mjs dist"
+  },
+  "peerDependencies": {
+    "@boldare/askdare": "workspace:^"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@boldare/askdare": "workspace:^",
+    "publint": "^0.3.25",
+    "tsdown": "^0.23.7"
+  }
+}

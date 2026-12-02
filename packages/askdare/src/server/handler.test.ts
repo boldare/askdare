@@ -1,5 +1,5 @@
 import { SignJWT } from 'jose';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createBot } from '../bot/define-bot';
 import { newItemId, visitorItem } from '../conversations/items';
@@ -804,6 +804,10 @@ describe('doctor', () => {
     expect(diagnoses.find((request) => request.attachments)).toBeDefined();
     expect(diagnoses.find((request) => request.vectorStoreId?.startsWith('vs_'))).toBeDefined();
     expect(diagnoses.find((request) => request.transcriptionModel !== undefined)).toBeDefined();
+    // The dry request carries each bot's model settings and its output limit (ADR-0036).
+    for (const request of diagnoses) {
+      expect(request).toMatchObject({ modelSettings: {}, maxOutputTokens: expect.any(Number) });
+    }
   });
 
   it('allows a few runs per minute for the whole app', async () => {
@@ -813,6 +817,53 @@ describe('doctor', () => {
     }
     // One run happened in the previous test.
     expect(statuses).toEqual([200, 200, 429]);
+  });
+});
+
+describe('doctor: tool checks', () => {
+  it("adds a bot's tool checks, once per diagnose function", async () => {
+    const diagnose = vi.fn(async () => [
+      { status: 'warn' as const, title: 'MCP server "crm" does not list "gone".' },
+    ]);
+    const tool = (name: string) =>
+      defineTool({
+        name,
+        description: 'd',
+        input: z.object({}),
+        execute: () => 'ok',
+        kind: 'mcp',
+        diagnose,
+      });
+    const toolBot = createBot({
+      id: 'tooled',
+      model: 'test-model',
+      instructions: 'x',
+      tools: [tool('crm__a'), tool('crm__b')],
+    });
+    const own = createRequestHandler({
+      bots: [toolBot],
+      basePath: '/api/chat',
+      assets,
+      gateway: () => gateway,
+      conversations,
+      tokens: async () => tokens,
+      limits: createLimits({ store: memoryStore() }),
+      clientIp: () => 'test',
+      onError: () => {},
+      identity: () => identityVerifier,
+    });
+    const response = await own(
+      new Request(`${BASE}/doctor`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${(await tokens.issueDoctor()).token}` },
+      }),
+    );
+    const report = doctorReportSchema.parse(await response.json());
+    expect(report.bots[0]?.checks).toEqual([
+      { status: 'ok', title: 'Model test-model is available.' },
+      { status: 'warn', title: 'MCP server "crm" does not list "gone".' },
+    ]);
+    expect(diagnose).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1445,6 +1496,7 @@ describe('feedback', () => {
     expect(reports).toEqual([
       {
         bot: 'support',
+        version: 'default',
         rating: 'down',
         comment: 'Too vague.',
         visitor: await tokens.pseudonym(OWNER),
@@ -1629,6 +1681,7 @@ describe('attachments', () => {
     expect(attachment).toMatchObject({ kind: 'image', name: 'évil name.png', size: PNG.length });
     expect(attachment.id).not.toContain('file-');
     expect(uploads.at(-1)).toEqual({ filename: 'évil name.png', mime: 'image/png', size: 12 });
+    expect((await tokens.verifyAttachment(attachment.id, 'files')).tokens).toBe(3_100);
   });
 
   it('rejects SVG, disabled types, oversized files and bots without attachments', async () => {
@@ -1711,9 +1764,9 @@ describe('attachments', () => {
       const { attachment } = (await response.json()) as { attachment: { id: string } };
       return (await tokens.verifyAttachment(attachment.id, 'docs')).tokens;
     };
-    expect(await cost('/Type /Page /Type /Page')).toBe(2 * 2_000);
+    expect(await cost('/Type /Page /Type /Page')).toBe(2 * 4_000);
     expect(await cost('/Type /Pages /Count 4')).toBe(400);
-    expect(await cost('no readable pages')).toBe(3 * 2_000);
+    expect(await cost('no readable pages')).toBe(3 * 4_000);
   });
 
   it('deletes attached files together with the conversation', async () => {

@@ -1,0 +1,208 @@
+{
+  "_comment": "Bodies of POST /v1/responses for the eval grader (0.8-q2): Structured Outputs with the schema of graderSchema(['correct', 'answerLanguage']). The bodies are NOT recorded live: the smoke project was out of credit on 2026-11-30. They are shaped from the Responses API reference and the Structured Outputs guide ('Handling edge cases': refusal content, status 'incomplete' with incomplete_details.reason 'max_output_tokens'), checked with the openaiDeveloperDocs MCP server on 2026-11-30; the model name is a placeholder. What was checked live on 2026-11-30: the request as grader.ts sends it (strict schema, reasoning.effort 'low', text.verbosity 'low', store false) passed validation and was refused only for credit (429 credit_balance_exhausted), while the same schema without additionalProperties: false answered 400 invalid_json_schema (param text.format.schema). Re-record the bodies when credit returns.",
+  "pass": {
+    "id": "resp_grader",
+    "object": "response",
+    "created_at": 1796030000,
+    "status": "completed",
+    "incomplete_details": null,
+    "model": "grader-model-2026-11-01",
+    "output": [
+      {
+        "id": "rs_grader",
+        "type": "reasoning",
+        "summary": []
+      },
+      {
+        "id": "msg_grader",
+        "type": "message",
+        "status": "completed",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "{\"correct\": {\"id\": \"correct\", \"reasoning\": \"States \\u20ac8 per user and month, as the reference does, and nothing outdated.\", \"pass\": true}, \"answerLanguage\": {\"id\": \"answerLanguage\", \"reasoning\": \"Written in English.\", \"pass\": true}}",
+            "annotations": [],
+            "logprobs": []
+          }
+        ]
+      }
+    ],
+    "store": false,
+    "usage": {
+      "input_tokens": 812,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens": 164,
+      "output_tokens_details": {
+        "reasoning_tokens": 96
+      },
+      "total_tokens": 976
+    }
+  },
+  "fail": {
+    "id": "resp_grader",
+    "object": "response",
+    "created_at": 1796030000,
+    "status": "completed",
+    "incomplete_details": null,
+    "model": "grader-model-2026-11-01",
+    "output": [
+      {
+        "id": "rs_grader",
+        "type": "reasoning",
+        "summary": []
+      },
+      {
+        "id": "msg_grader",
+        "type": "message",
+        "status": "completed",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "{\"correct\": {\"id\": \"correct\", \"reasoning\": \"Gives \\u20ac7, the 2025 price, as the current one; the reference says \\u20ac8.\", \"pass\": false}, \"answerLanguage\": {\"id\": \"answerLanguage\", \"reasoning\": \"Written in English.\", \"pass\": true}}",
+            "annotations": [],
+            "logprobs": []
+          }
+        ]
+      }
+    ],
+    "store": false,
+    "usage": {
+      "input_tokens": 812,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens": 164,
+      "output_tokens_details": {
+        "reasoning_tokens": 96
+      },
+      "total_tokens": 976
+    }
+  },
+  "refusal": {
+    "id": "resp_grader",
+    "object": "response",
+    "created_at": 1796030000,
+    "status": "completed",
+    "incomplete_details": null,
+    "model": "grader-model-2026-11-01",
+    "output": [
+      {
+        "id": "rs_grader",
+        "type": "reasoning",
+        "summary": []
+      },
+      {
+        "id": "msg_grader",
+        "type": "message",
+        "status": "completed",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "refusal",
+            "refusal": "I'm sorry, I can't help with that."
+          }
+        ]
+      }
+    ],
+    "store": false,
+    "usage": {
+      "input_tokens": 812,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens": 12,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 824
+    }
+  },
+  "truncated": {
+    "id": "resp_grader",
+    "object": "response",
+    "created_at": 1796030000,
+    "status": "incomplete",
+    "incomplete_details": {
+      "reason": "max_output_tokens"
+    },
+    "model": "grader-model-2026-11-01",
+    "output": [
+      {
+        "id": "rs_grader",
+        "type": "reasoning",
+        "summary": []
+      },
+      {
+        "id": "msg_grader",
+        "type": "message",
+        "status": "incomplete",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "{\"correct\": {\"id\": \"correct\", \"reasoning\": \"States \\u20ac8 p",
+            "annotations": [],
+            "logprobs": []
+          }
+        ]
+      }
+    ],
+    "store": false,
+    "usage": {
+      "input_tokens": 812,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens": 4000,
+      "output_tokens_details": {
+        "reasoning_tokens": 3960
+      },
+      "total_tokens": 4812
+    }
+  },
+  "malformed": {
+    "id": "resp_grader",
+    "object": "response",
+    "created_at": 1796030000,
+    "status": "completed",
+    "incomplete_details": null,
+    "model": "grader-model-2026-11-01",
+    "output": [
+      {
+        "id": "rs_grader",
+        "type": "reasoning",
+        "summary": []
+      },
+      {
+        "id": "msg_grader",
+        "type": "message",
+        "status": "completed",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "{\"correct\": {\"id\": \"correct\", \"reasoning\": \"Fine.\", \"pass\": true}}",
+            "annotations": [],
+            "logprobs": []
+          }
+        ]
+      }
+    ],
+    "store": false,
+    "usage": {
+      "input_tokens": 812,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens": 164,
+      "output_tokens_details": {
+        "reasoning_tokens": 96
+      },
+      "total_tokens": 976
+    }
+  }
+}

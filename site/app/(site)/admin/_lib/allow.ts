@@ -1,13 +1,13 @@
+import { adminUsers, readAdminAllow } from '../../../../admin-allow';
+
 /**
- * `ADMIN_ALLOW` as `site/chat.ts` reads it: comma-separated, each entry trimmed, empty ones
- * dropped. The same list is the console's `admin.console.allow`, so an entry here is exactly what
- * askdare matches the identity token's `sub` against.
+ * The users on `ADMIN_ALLOW`, read by the same code as the console's `admin.console.allow` in
+ * `site/chat.ts`: an entry with a role and bots (`ana@boldare.com:owner`,
+ * `bob@boldare.com:reviewer:support+sage`) is its email part here, exactly what askdare matches
+ * the identity token's `sub` against. The role and bots stay the console's to check.
  */
 export function parseAllow(raw: string | undefined): readonly string[] {
-  return (raw ?? '')
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+  return adminUsers(readAdminAllow(raw));
 }
 
 /**
@@ -23,9 +23,10 @@ export function sessionEmail(claims: Record<string, unknown>): string | undefine
 }
 
 /**
- * The console subject for a signed-in email: the `ADMIN_ALLOW` entry it matches, ignoring case,
- * or `undefined` when the account isn't listed. The entry is returned as written, because askdare
- * compares `sub` with `allow` exactly; write the entries lowercase and the two are the same.
+ * The console subject for a signed-in email: the `ADMIN_ALLOW` user it matches, ignoring case,
+ * or `undefined` when the account isn't listed. The user is returned as written, without its role
+ * or bots, because askdare compares `sub` with `allow` exactly; write the emails lowercase and
+ * the two are the same.
  */
 export function consoleSubject(allow: readonly string[], email: string): string | undefined {
   const wanted = email.trim().toLowerCase();

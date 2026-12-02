@@ -445,6 +445,7 @@ describe('onTranscript with an own index (ADR-0025)', () => {
       bot: makeBot(index),
       text: 'How much is Team?',
       context: { locale: 'en' },
+      version: 'default',
       visitorId: `v_${'0f'.repeat(16)}`,
       signal: new AbortController().signal,
       issueResumeToken: async (id) => `resume:${id}`,

@@ -53,6 +53,11 @@ export const FR: Dictionary = {
   'form.optional': '(facultatif)',
   'form.choose': 'Choisissez…',
   'form.expired': 'Ce formulaire n’est plus disponible.',
+  'approval.approve': 'Approuver',
+  'approval.decline': 'Refuser',
+  'approval.approved': 'Approuvé.',
+  'approval.declined': 'Refusé.',
+  'approval.expired': 'Cette demande a expiré. Redemandez si vous le souhaitez toujours.',
   'message.attachments.one': '{count} pièce jointe',
   'message.attachments.other': '{count} pièces jointes',
   'attachment.list': 'Pièces jointes',
@@ -107,6 +112,8 @@ export const FR: Dictionary = {
     'Une pièce jointe a expiré ou n’est pas valide. Veuillez la joindre à nouveau.',
   'error.filesNotAccepted': 'Cet assistant n’accepte pas de fichiers.',
   'error.tooManyFiles': 'Joignez jusqu’à {count} fichiers par message.',
+  'error.conversationFiles':
+    'Cette conversation peut contenir jusqu’à {max} fichiers. Commencez-en une nouvelle pour en joindre d’autres.',
   'error.fileType.images': 'Seules les images (PNG, JPEG, WebP, GIF) sont prises en charge.',
   'error.fileType.pdf': 'Seuls les fichiers PDF sont pris en charge.',
   'error.fileType.both':
@@ -127,4 +134,5 @@ export const FR: Dictionary = {
   'error.form.tooLong': '{max} caractères au maximum.',
   'error.form.option': 'Choisissez l’une des options.',
   'error.form.invalid': 'Ce champ contient des caractères non acceptés.',
+  'error.approvalAnswered': 'Cette demande a déjà reçu une réponse.',
 };

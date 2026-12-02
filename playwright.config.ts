@@ -12,6 +12,7 @@ import {
   MOCK_ACCOUNTS,
   MOCK_OIDC_ISSUER,
   MOCK_OIDC_PORT,
+  REVIEWER_USER,
 } from './e2e/support/admin';
 import { E2E_DATABASE_URL } from './e2e/support/database';
 import {
@@ -51,9 +52,9 @@ export default defineConfig({
     },
     {
       // A phone (touch, a narrow viewport, the full-screen panel): the embedding, accessibility, the
-      // chat inside a page, forms and handoff. Part of `pnpm e2e`.
+      // chat inside a page, forms, handoff and approving a call. Part of `pnpm e2e`.
       name: 'mobile',
-      testMatch: /(embed|a11y|inline|replies|forms|handoff)\.spec\.ts/,
+      testMatch: /(embed|a11y|inline|replies|forms|handoff|approval)\.spec\.ts/,
       use: {
         ...devices['Pixel 7'],
         // The fake microphone of the chromium project, for dictation.
@@ -63,12 +64,12 @@ export default defineConfig({
         },
       },
     },
-    // The embedding, the page API, accessibility, the chat inside a page, forms and handoff in the
-    // other engines (`pnpm e2e:browsers`).
+    // The embedding, the page API, accessibility, the chat inside a page, forms, handoff and
+    // approving a call in the other engines (`pnpm e2e:browsers`).
     {
       name: 'firefox',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff)\.spec\.ts/,
+        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff|approval)\.spec\.ts/,
       use: {
         ...devices['Desktop Firefox'],
         // A fake microphone without a prompt, like Chromium's flags above.
@@ -83,7 +84,7 @@ export default defineConfig({
     {
       name: 'webkit',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff)\.spec\.ts/,
+        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff|approval)\.spec\.ts/,
       use: { ...devices['Desktop Safari'] },
     },
     {
@@ -168,13 +169,17 @@ export default defineConfig({
         ASKDARE_DISABLED: '',
         // Turns on the chat kept in Postgres (site/app/api/e2e-postgres) for e2e/postgres.spec.ts.
         ASKDARE_E2E_DATABASE_URL: E2E_DATABASE_URL ?? '',
+        // Turns on the chat with its own file store (site/app/api/e2e-files) for e2e/files.spec.ts.
+        ASKDARE_E2E_FILES: '1',
         // Handoffs go to the test webhook (e2e/servers/webhook.mjs), over HTTPS it trusts.
         HANDOFF_WEBHOOK_URL: WEBHOOK_URL,
         HANDOFF_WEBHOOK_SECRET: WEBHOOK_SECRET,
         NODE_EXTRA_CA_CERTS: join(WEBHOOK_CERT_DIR, 'cert.pem'),
         // The admin console with the memory store and the dashboard (e2e/admin.spec.ts).
         ADMIN_SECRET,
-        ADMIN_ALLOW: `${ADMIN_USER},${LISTED_EMAIL}`,
+        // A developer, a reviewer of one bot (e2e/admin.spec.ts) and the Google account /admin
+        // signs in (e2e/admin-sign-in.spec.ts), listed with a role as ADR-0034's format allows.
+        ADMIN_ALLOW: `${ADMIN_USER},${REVIEWER_USER}:reviewer:sage,${LISTED_EMAIL}:owner`,
         // The console's Google sign-in on /admin, against the mock provider above.
         GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET,

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createBot } from '../bot/define-bot';
 import { memoryConversations } from '../conversations/memory';
@@ -150,6 +150,23 @@ describe.each<Mode>(['conversation', 'stateless'])(
       expect(events.every((event) => event.type === 'text.delta')).toBe(true);
     });
 
+    it('maps a step that searched the web to its status, cited pages and one billed search', async () => {
+      // Recorded live on 2026-12-01 (y1, web-search.smoke.ts with SMOKE_RECORD=1): the step after
+      // search_knowledge found nothing, with max_tool_calls 1.
+      const { events, reason, steps } = await replay('web-search', mode);
+      expect(reason).toBe('completed');
+      expect(events.filter((event) => event.type === 'tool.status')).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: 'web_search' })]),
+      );
+      const citations = events.filter((event) => event.type === 'citation');
+      expect(citations.length).toBeGreaterThan(0);
+      for (const citation of citations)
+        expect(citation).toMatchObject({ url: expect.stringMatching(/^https:\/\//) });
+      expect(steps).toEqual([expect.objectContaining({ model: 'gpt-6-luna', webSearchCalls: 1 })]);
+      // The queries never reach the browser.
+      expect(JSON.stringify(events)).not.toContain('site:');
+    });
+
     it('maps a turn that compacts the conversation to its answer alone', async () => {
       // Compaction items arrive before and after the message; they stay on the server.
       const { events, reason, steps } = await replay('compaction-turn', mode);
@@ -203,6 +220,74 @@ describe.each<Mode>(['conversation', 'stateless'])(
         ]);
         expect(messages[0]?.text).toContain('PAPAYA-42');
         expect(messages.at(-1)?.text).toBe('noted');
+      },
+    );
+
+    it('retries a request whose replayed attachment expired only when it replays', async () => {
+      // Recorded live on 2026-11-30: what /v1/responses answers for files that are gone.
+      const { responses } = JSON.parse(fixture('missing-files', 'json')) as {
+        responses: { status: number; body: { error: { message: string } } };
+      };
+      const fileId = /Files \[([^,\]]+)/.exec(responses.body.error.message)?.[1] ?? '';
+      const where = await target(mode);
+      if (mode === 'stateless') {
+        await where.conversations.append(where.conversationId, [
+          {
+            id: 'itm_old',
+            type: 'message',
+            role: 'user',
+            parts: [{ type: 'file', fileId, kind: 'pdf' }],
+          },
+        ]);
+      }
+      let calls = 0;
+      server.use(
+        http.post(`${OPENAI_TEST_BASE_URL}/responses`, () => {
+          calls += 1;
+          return calls === 1
+            ? HttpResponse.json(responses.body, { status: responses.status })
+            : new HttpResponse(fixture('text-turn'), {
+                headers: { 'Content-Type': 'text/event-stream' },
+              });
+        }),
+      );
+      const events: ProtocolEvent[] = [];
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const turn = gateway.runTurn(request(events, where));
+      if (mode === 'stateless') {
+        await expect(turn).resolves.toMatchObject({ reason: 'completed' });
+        expect(calls).toBe(2);
+      } else {
+        // An OpenAI conversation keeps its own items, so it can't go on (verified live on
+        // 2026-12-01): it answers as a gone conversation, and the chat starts a new one.
+        await expect(turn).rejects.toMatchObject({
+          code: 'not_found',
+          key: 'error.conversationGone',
+        });
+        expect(calls).toBe(1);
+      }
+      warn.mockRestore();
+    });
+
+    it.runIf(mode === 'conversation')(
+      "asks for the file again when one of the turn's own attachments is gone",
+      async () => {
+        const { responses } = JSON.parse(fixture('missing-files', 'json')) as {
+          responses: { status: number; body: { error: { message: string } } };
+        };
+        const fileId = /Files \[([^,\]]+)/.exec(responses.body.error.message)?.[1] ?? '';
+        server.use(
+          http.post(`${OPENAI_TEST_BASE_URL}/responses`, () =>
+            HttpResponse.json(responses.body, { status: responses.status }),
+          ),
+        );
+        const events: ProtocolEvent[] = [];
+        await expect(
+          gateway.runTurn({
+            ...request(events, await target(mode)),
+            attachments: [{ fileId, kind: 'pdf' }],
+          }),
+        ).rejects.toMatchObject({ code: 'invalid_input', key: 'error.attachmentExpired' });
       },
     );
 

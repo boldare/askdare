@@ -78,6 +78,7 @@ export function adminWriter(
           store.recordTurn(
             {
               ...key,
+              version: report.version,
               model: report.model,
               durationMs: report.durationMs,
               outcome: report.outcome,
@@ -104,6 +105,7 @@ export function adminWriter(
             store.recordTranscript(
               {
                 ...key,
+                version: text.version,
                 ...(text.itemId ? { itemId: text.itemId } : {}),
                 input: text.input,
                 attachments: text.attachments,

@@ -15,12 +15,17 @@ export interface Message extends Markers {
   readonly attachments?: number | undefined;
   /** Tools the answer called, by name. */
   readonly tools?: readonly string[] | undefined;
+  /** A call that waits for the visitor's approval (ADR-0038): its tool and summary. */
+  readonly approval?: { readonly name: string; readonly summary: string } | undefined;
   readonly replies?: readonly string[] | undefined;
   /** Something about the answer worth saying, such as why it stopped. */
   readonly note?: string | undefined;
   readonly pending?: boolean | undefined;
   /** The playground's stand-in for a handoff's delivery: what `onHandoff` would have got. */
   readonly preview?: HandoffPreview | undefined;
+  /** A review's answer the visitor rated 👎, with their comment. */
+  readonly rated?: 'down' | undefined;
+  readonly comment?: string | undefined;
 }
 
 /** The playground's bot, for its forms' fields; absent in the review. */
@@ -147,8 +152,8 @@ function Preview(props: { readonly preview: HandoffPreview }) {
 
 /** Tools, handoffs and forms of one answer, as small labels under it. */
 function Events(props: { readonly message: Message; readonly playground: boolean }) {
-  const { tools, handoff, forms } = props.message;
-  if (!tools?.length && !handoff && !forms?.length) return null;
+  const { tools, handoff, forms, approval } = props.message;
+  if (!tools?.length && !handoff && !forms?.length && !approval) return null;
   return (
     <ul class="ac-events">
       {tools?.map((name) => (
@@ -162,6 +167,12 @@ function Events(props: { readonly message: Message; readonly playground: boolean
           {FORM_STATE[form.state] ? ` · ${FORM_STATE[form.state]}` : ''}
         </li>
       ))}
+      {approval && (
+        // Read-only, like forms: a visitor approves in the chat, where the tool then runs.
+        <li class="ac-event ac-event-form">
+          Waits for the visitor's approval: <code>{approval.name}</code> · {approval.summary}
+        </li>
+      )}
       {handoff && (
         <li class="ac-event ac-event-handoff">
           Handoff{' '}
@@ -183,6 +194,8 @@ export function Thread(props: {
   readonly playground?: PlaygroundForms | undefined;
   /** A review of a playground conversation: its handoffs were previews, never delivered. */
   readonly fromConsole?: boolean | undefined;
+  /** Offers a draft test case from a 👎 answer, by its place in `messages` (`reviewer` and up). */
+  readonly onDraft?: ((index: number) => void) | undefined;
 }) {
   const { playground } = props;
   return (
@@ -243,6 +256,22 @@ export function Thread(props: {
             {message.preview && <Preview preview={message.preview} />}
             {message.citations?.length ? <Sources citations={message.citations} /> : null}
             {message.note && <p class="ac-note">{message.note}</p>}
+            {message.rated && (
+              <div class="ac-rated">
+                <p class="ac-meta">Rated 👎 by the visitor</p>
+                {message.comment && <blockquote>{message.comment}</blockquote>}
+                {props.onDraft && (
+                  <button
+                    type="button"
+                    class="ac-btn ac-ghost ac-small"
+                    onClick={() => props.onDraft?.(index)}
+                  >
+                    <Icon name="doc" />
+                    Draft a test case
+                  </button>
+                )}
+              </div>
+            )}
             {message.replies?.length && props.onReply ? (
               <ul class="ac-replies" aria-label="Suggested replies">
                 {message.replies.map((reply) => (

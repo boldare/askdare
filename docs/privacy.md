@@ -138,8 +138,8 @@ With `admin.store` in `createChatHandler` ([Admin console](admin.md)), askdare k
 
 - **What it holds:** for every turn, counters without text (bot, model, tokens, duration, outcome, tool names, number of sources); every rating with the comment the visitor wrote; with `admin.transcripts: true`, each turn's message after `onInput` and the answer the visitor saw; and daily totals per bot, model and day, which hold no conversation, visitor or text. Leads and handoffs are only counted in those totals.
 - **Keyed by:** the conversation's ID in your conversation store and the visitor's pseudonym, the same HMAC `onUsage` reports. Never a raw visitor ID or IP address. Upstash key names hold a hash of the conversation ID, never the ID.
-- **How long:** records for `admin.retentionDays` (30 by default, at most 400), daily totals for 400 days, deleted when your app calls `sweep()` on a schedule. A visitor who starts a new conversation deletes its records with it; so does a sweep of idle conversations. Daily totals stay.
-- **Who reads it:** whoever signs in to the console with `ADMIN_SECRET` or an allowed identity. The browser gets sealed references, never conversation IDs, and every text is shown as text.
+- **How long:** records for `admin.retentionDays` (30 by default, at most 400), daily totals for 400 days, deleted when your app calls `sweep()` on a schedule. A visitor who starts a new conversation deletes its records with it; so does a sweep of idle conversations, and an `owner` who deletes the conversation in the console. Daily totals stay.
+- **Who reads it:** whoever signs in to the console with `ADMIN_SECRET`, or as an allowed identity with the `reviewer` role or above, for the bots in their scope ([Roles](admin.md#roles)); a `viewer` sees daily totals only. The browser gets sealed references, never conversation IDs, and every text is shown as text.
 - **On askdare's demo site** (askdare's own website), the console, when its maintainers turn it on, runs with `admin.transcripts: true`: what you type into the demo chats and the answers you get are kept in its admin store for 30 days, deleted by a daily sweep, and read only by the site's maintainers. Don't type personal data into the demo.
 
 ### Turn log
@@ -171,7 +171,7 @@ Everything below lives in the OpenAI project whose key the app uses. Name OpenAI
 - Your instructions for that request, with whatever you put in them, such as a signed-in user's name.
 - The visitor's message, and the page context from `askdare('configure')` if the bot has `pageContext: true`.
 - Attached files, by reference.
-- Your tools' definitions and, when the model calls them, their results. With `widget.replies: 'suggest'`, also the definition of the built-in `suggest_replies` tool; with [handoff](handoff.md), the `handoff` tool; with [forms](forms.md), the `show_form` tool, with each form's name and `description`. None holds personal data.
+- Your tools' definitions and, when the model calls them, their results. With [web search](#web-search), the `web_search` tool's settings. With `widget.replies: 'suggest'`, also the definition of the built-in `suggest_replies` tool; with [handoff](handoff.md), the `handoff` tool; with [forms](forms.md), the `show_form` tool, with each form's name and `description`. None holds personal data.
 - After a form was sent, a fixed note, and the values of fields you marked `toModel`.
 - The `safety_identifier`, and `prompt_cache_key: "askdare:<bot id>"`, which holds no personal data.
 
@@ -189,7 +189,7 @@ Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the 
 - Conversations are stored with OpenAI's Conversations API, in your project, **until they are deleted** ([ADR-0003](adr/0003-conversation-state.md)). Each one carries the bot ID and the visitor ID as metadata (`askdare_bot`, `askdare_visitor`).
 - A conversation holds the visitor's messages, the page context, the answers, and the tool calls with their results. [Reply options](reply-options.md) the model suggested are stored there as a call of `suggest_replies`; options a tool defines aren't stored on their own, since they are derived again from the stored result. A clicked option is an ordinary visitor message. [Tool cards](react.md#tool-cards) work the same way: what a tool's `ui` picks from its result is sent to the visitor's browser and shown, and is derived again from the stored result after a reload, so pick only what the visitor may see. The instructions are sent with each request rather than stored in the conversation.
 - **The visitor can delete it.** "Start a new conversation" asks "Start a new conversation? The current one will be deleted." and then deletes it at OpenAI. For bots with attachments, the files attached in it are deleted too; a file that fails to delete expires on its own.
-- **Nothing else deletes it.** When the browser's handle expires after 30 days, or the visitor clears the browser, the conversation stays in your project. askdare keeps no list of conversations, and OpenAI's API has no endpoint to list them, so there is no tool to find, export or delete one visitor's conversation. Take this into account in your retention decision ([Going public](going-public.md#6-privacy-and-transparency)).
+- **Nothing else deletes it,** unless you set an [admin store](#admin-store). When the browser's handle expires after 30 days, or the visitor clears the browser, the conversation stays in your project. Without an admin store, askdare keeps no list of conversations, and OpenAI's API has no endpoint to list them, so there is no tool to find, export or delete one visitor's conversation. With one and the console, an `owner` finds the conversations of the last `admin.retentionDays` in the [admin console](admin.md#deletion-requests) and deletes one there, with its files. Take this into account in your retention decision ([Going public](going-public.md#6-privacy-and-transparency)).
 - **Who can read it:** whoever uses the same browser can continue an anonymous conversation and see its history while the handle works. On a shared computer, that includes the next person, unless the visitor started a new conversation. A conversation started while signed in is shown only to that user ([Signed-in visitors](identity.md)).
 
 ### With your own conversation store
@@ -215,13 +215,25 @@ With the default store, askdare stores each model response (`store: true`), beca
 - The file name goes to OpenAI too, cleaned of unusual characters.
 - Files are never served back to browsers. See [Attachments](attachments.md).
 
+With a [file store](attachments.md#in-your-own-storage) (`createChatHandler({ files })`), none of this happens at OpenAI: files go to your own storage, such as an S3 bucket, and every turn sends their bytes inline in the stateless model request, which OpenAI doesn't keep. They are deleted with their conversation, and by `sweep()` once older than `files.retentionDays` (default 30); name the bucket's host as a processor and that retention in your notice. Objects are named by random IDs, with the cleaned file name in their metadata; turn on the bucket's encryption, keep it private, and add a lifecycle rule with the same age as a backstop.
+
 ### Dictations
 
 The recording goes to OpenAI's transcription API and nowhere else, and askdare stores no audio. The transcript lands in the message field; it reaches the conversation only if the visitor sends it. See [Voice input](voice-input.md).
 
+### Web search
+
+Only for a bot with [`webSearch`](knowledge-base.md#web-search-as-a-fallback). Otherwise the bot never searches the web.
+
+- **The visitor's question leaves for a search provider.** The model writes the search queries from the conversation, so they can carry what the visitor typed, including personal data. OpenAI runs the search; name web search in your privacy notice.
+- **`onInput` runs first.** Redaction in your `onInput` hook ([Guardrails](guardrails.md)) happens before the model reads the message, so it covers the queries too.
+- **The queries stay on the server.** The browser sees that a search ran, never what was searched. askdare logs no queries; with your own conversation store they are stored with the conversation, like the model's other items, and deleted with it.
+- **Location.** Results are localised only by the bot's `country`, never by the visitor's location or IP.
+- **Regions.** Web search is processed in the United States or Europe; OpenAI's endpoints for Australia, India, Japan and the United Arab Emirates don't offer it.
+
 ### Zero Data Retention
 
-OpenAI grants Zero Data Retention only after approval, and its data controls page lists the Conversations API as not eligible, so the default store doesn't work for a ZDR organisation. With your [own conversation store](#with-your-own-conversation-store), turns run statelessly (`store: false`), which ZDR organisations can use, and the conversations stay in a database you choose, in the region you choose. Attached files are still uploaded to OpenAI.
+OpenAI grants Zero Data Retention only after approval, and its data controls page lists the Conversations API as not eligible, so the default store doesn't work for a ZDR organisation. With your [own conversation store](#with-your-own-conversation-store), turns run statelessly (`store: false`), which ZDR organisations can use, and the conversations stay in a database you choose, in the region you choose. Attached files are still uploaded to OpenAI Files, which isn't eligible, unless you add a [file store](attachments.md#in-your-own-storage).
 
 ## At Cloudflare
 
@@ -266,6 +278,7 @@ The note exists for the transparency duty in Article 50 of the EU AI Act: people
 | Your handoff receiver or mail provider | With `onHandoff` | Requests for a person: contact details, and message content if you turn it on. See [Handoffs and leads](#handoffs-and-leads) |
 | Your CRM, or wherever `onLead` sends leads | With `onLead` | What visitors type into forms |
 | The host of your admin store (Postgres, Upstash) | With `admin.store` | Usage records, ratings with comments, and transcripts if you turn them on. See [Admin store](#admin-store) |
+| The operator of an MCP server | With `@boldare/askdare-mcp` | The arguments of each call of its allowed tools, which can include what the visitor typed, and the headers you send it. See [Tools from an MCP server](tools.md#where-the-data-goes) |
 
 Your tools may send data to further services of your own.
 
@@ -298,7 +311,9 @@ There is no previous-secret setting for `IDENTITY_SECRET`. When you change it:
 - [ ] If bots hand over to a person, say what the request carries (contact details, and the summary or messages if you turned them on), who receives it, and how long your team keeps it.
 - [ ] If bots show forms, say what each form collects, for what, where it goes, and how long you keep it. Word a `consent` field to match.
 - [ ] If you set an admin store, name its host, say that ratings' comments (and transcripts, if on) are kept there, and for how long.
+- [ ] Say how people ask for their conversations to be deleted, and who handles it. With an admin store, an `owner` deletes them in the console ([Deletion requests](admin.md#deletion-requests)); copies your hooks made are yours to delete as well.
 - [ ] Mention IP addresses in rate limits and their retention.
 - [ ] If the turn log is in Upstash, say that answers are kept there for a few minutes while they are written.
 - [ ] Decide on a retention policy for conversations. With your own store, name its database host as a processor, and sweep conversations older than the policy allows.
+- [ ] With attachments, say where files are kept: at OpenAI for 30 days by default, or with a file store in your bucket for `files.retentionDays`, with its host as a processor.
 - [ ] Keep the AI disclosure, and link this notice from it with `privacyUrl`.

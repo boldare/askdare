@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { defineBot } from '../bot/define-bot';
 import { memoryConversations } from '../conversations/memory';
+import { withHistory } from '../conversations/provider-history';
 import { fakeConversations } from '../conversations/testing/fake-store';
 import { AskdareError } from '../errors';
+import { memoryFiles } from '../files/memory';
 import type { ModelGateway, TurnRequest } from '../gateway';
 import { memoryStore } from '../limits/store';
 import type { ProtocolEvent } from '../protocol/events';
@@ -484,6 +486,7 @@ describe('hook isolation', () => {
     expect(stream.at(-1)).toMatchObject({ type: 'message.end' });
     expect(onTranscript).toHaveBeenCalledExactlyOnceWith({
       bot: 'support',
+      version: 'default',
       visitor: onUsage.mock.calls[0]?.[0].visitor,
       conversationId: 'conv_1',
       startedAt: onUsage.mock.calls[0]?.[0].startedAt,
@@ -639,6 +642,55 @@ describe('the admin option', () => {
     expect(page.status).toBe(503);
     await Promise.all(mocks.pending);
     expect(reports[0]?.message).toContain('ADMIN_SECRET');
+  });
+
+  describe('files (ADR-0037)', () => {
+    it('refuses a file store with OpenAI conversations, saying why', () => {
+      mocks.openaiConversations.mockImplementation(() =>
+        withHistory(fakeConversations({ id: 'conv_1' }), async () => ({ messages: [] })),
+      );
+      expect(() => createChatHandler({ bots: [bot], files: { store: memoryFiles() } })).toThrow(
+        /keeps items[\s\S]*not eligible for Zero Data Retention/,
+      );
+    });
+
+    it('takes a file store with a store that keeps items', () => {
+      expect(() =>
+        createChatHandler({
+          bots: [bot],
+          conversations: memoryConversations(),
+          files: { store: memoryFiles(), retentionDays: 7 },
+        }),
+      ).not.toThrow();
+    });
+
+    it("refuses a retention or a cap that OpenAI's 50 MB per request can't hold", () => {
+      const conversations = memoryConversations();
+      const store = memoryFiles();
+      expect(() =>
+        createChatHandler({ bots: [bot], conversations, files: { store, retentionDays: 0 } }),
+      ).toThrow(/retentionDays/);
+      const big = defineBot({
+        id: 'big',
+        model: 'test-model',
+        instructions: 'x',
+        attachments: { maxBytes: 8_000_000, maxPerConversation: 8 },
+      });
+      expect(() => createChatHandler({ bots: [big], conversations, files: { store } })).toThrow(
+        /50 MB/,
+      );
+      const small = defineBot({
+        id: 'small',
+        model: 'test-model',
+        instructions: 'x',
+        attachments: { maxPerConversation: 2 },
+      });
+      expect(() => createChatHandler({ bots: [small], conversations, files: { store } })).toThrow(
+        /at least maxPerMessage/,
+      );
+      // Without a file store, the cap doesn't apply.
+      expect(() => createChatHandler({ bots: [big], conversations })).not.toThrow();
+    });
   });
 
   it('refuses options that need a store', () => {

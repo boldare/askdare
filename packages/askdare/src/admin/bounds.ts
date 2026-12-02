@@ -21,20 +21,32 @@ export function parseDay(day: string): number {
   return at;
 }
 
-/** Checks a range and returns its bounds, plus a test for the source it asks for. */
+/** A record's or row's prompt version: one written before 0.8 has none and reads as `default`. */
+export const versionOf = (value: { readonly version?: string | undefined }): string =>
+  value.version ?? 'default';
+
+/**
+ * Checks a range and returns its bounds, plus tests for the source and the prompt version it asks
+ * for. A version filter needs a bot, since names are per bot (ADR-0039).
+ */
 export function checkRange(range: AdminRange): {
   readonly from: string;
   readonly to: string;
   readonly source: (source: AdminSource) => boolean;
+  readonly version: (value: { readonly version?: string | undefined }) => boolean;
 } {
   const days = (parseDay(range.to) - parseDay(range.from)) / DAY_MS + 1;
   if (days < 1) throw invalid('A range must end on or after its start.');
   if (days > MAX_RANGE_DAYS) throw invalid(`A range covers at most ${MAX_RANGE_DAYS} days.`);
+  if (range.version !== undefined && range.bot === undefined) {
+    throw invalid('A version filter needs a bot.');
+  }
   const wanted = range.source ?? 'chat';
   return {
     from: range.from,
     to: range.to,
     source: (source) => wanted === 'all' || source === wanted,
+    version: (value) => range.version === undefined || versionOf(value) === range.version,
   };
 }
 

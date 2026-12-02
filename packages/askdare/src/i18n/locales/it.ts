@@ -48,6 +48,11 @@ export const IT: Dictionary = {
   'form.optional': '(facoltativo)',
   'form.choose': 'Scegli…',
   'form.expired': 'Questo modulo non è più disponibile.',
+  'approval.approve': 'Approva',
+  'approval.decline': 'Rifiuta',
+  'approval.approved': 'Approvato.',
+  'approval.declined': 'Rifiutato.',
+  'approval.expired': 'Questa richiesta è scaduta. Chiedi di nuovo se lo vuoi ancora.',
   'message.attachments.one': '{count} allegato',
   'message.attachments.other': '{count} allegati',
   'attachment.list': 'Allegati',
@@ -100,6 +105,8 @@ export const IT: Dictionary = {
   'error.attachmentExpired': 'Un allegato è scaduto o non è valido. Allegalo di nuovo.',
   'error.filesNotAccepted': 'Questo assistente non accetta file.',
   'error.tooManyFiles': 'Allega fino a {count} file per messaggio.',
+  'error.conversationFiles':
+    'Questa conversazione può avere fino a {max} file. Iniziane una nuova per allegarne altri.',
   'error.fileType.images': 'Sono supportate solo immagini (PNG, JPEG, WebP, GIF).',
   'error.fileType.pdf': 'Sono supportati solo file PDF.',
   'error.fileType.both': 'Sono supportati solo immagini (PNG, JPEG, WebP, GIF) e file PDF.',
@@ -118,4 +125,5 @@ export const IT: Dictionary = {
   'error.form.tooLong': 'Massimo {max} caratteri.',
   'error.form.option': 'Scegli una delle opzioni.',
   'error.form.invalid': 'Contiene caratteri non accettati.',
+  'error.approvalAnswered': 'A questa richiesta è già stata data una risposta.',
 };

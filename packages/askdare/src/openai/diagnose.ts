@@ -1,8 +1,15 @@
 import type OpenAI from 'openai';
 import { APIConnectionError, APIError, toFile } from 'openai';
+import {
+  describeModelSettings,
+  effortOutrunsLimit,
+  HIGH_EFFORT_MIN_OUTPUT_TOKENS,
+  type ModelSettings,
+} from '../bot/model-settings';
 import type { DiagnoseRequest } from '../gateway';
 import { knowledgeChecks } from '../knowledge/diagnose';
 import type { DoctorCheck } from '../protocol/doctor';
+import { modelSettingsParams, rejectedSetting } from './model-settings';
 
 /** Doctor requests fail fast instead of retrying: the operator is waiting at a terminal. */
 const OPTIONS = { timeout: 20_000, maxRetries: 0 } as const;
@@ -98,6 +105,18 @@ function shutdownWarning(model: string, use: string, shutdownDate: unknown): Doc
   };
 }
 
+const MODELS = 'https://developers.openai.com/api/docs/models';
+
+/** A model that refused one of the bot's settings: `setting` is its `defineBot` name. */
+function settingRejected(model: string, setting: string, settings: ModelSettings): DoctorCheck {
+  const value = setting === 'model.verbosity' ? settings.verbosity : settings.reasoningEffort;
+  return {
+    status: 'fail',
+    title: `Model ${model} rejected ${setting}: ${String(value)}.`,
+    fix: `Set ${setting} in defineBot to a value this model supports (its page lists them: ${MODELS}), or remove it.`,
+  };
+}
+
 async function checkModel(client: OpenAI, model: string, use: string): Promise<DoctorCheck> {
   try {
     const found = await client.models.retrieve(model, OPTIONS);
@@ -169,6 +188,36 @@ export async function checkConversations(
 }
 
 /**
+ * Regional endpoints that process requests in their region without hosted tools, web search
+ * included (data residency guide, checked 2026-11-30:
+ * https://developers.openai.com/api/docs/guides/data-residency). Regions that only store data
+ * there process requests globally, where web search works.
+ */
+const NO_HOSTED_TOOLS: ReadonlyMap<string, string> = new Map([
+  ['au.api.openai.com', 'Australia'],
+  ['in.api.openai.com', 'India'],
+  ['jp.api.openai.com', 'Japan'],
+  ['ae.api.openai.com', 'the United Arab Emirates'],
+]);
+
+/** A bot with `webSearch` on a regional endpoint that has no hosted web search (ADR-0038). */
+export function webSearchCheck(baseURL: string): DoctorCheck | undefined {
+  let host: string;
+  try {
+    host = new URL(baseURL).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  const region = NO_HOSTED_TOOLS.get(host);
+  if (region === undefined) return undefined;
+  return {
+    status: 'fail',
+    title: `The bot turns webSearch on, but OpenAI's endpoint for ${region} (${host}) has no hosted web search.`,
+    fix: 'Remove webSearch from the bot, or use a project in the United States or Europe.',
+  };
+}
+
+/**
  * Live checks for `askdare doctor`, each the cheapest request that proves a feature works with
  * this key: a 16-token response, a file that is deleted straight away, and one second of silence
  * for dictation. The conversation store checks itself (`checkConversations`).
@@ -177,26 +226,55 @@ export async function diagnoseBot(
   client: OpenAI,
   request: DiagnoseRequest,
 ): Promise<readonly DoctorCheck[]> {
+  // Known without a request, so reported even when the key is rejected.
+  const regional = request.webSearch === true ? webSearchCheck(client.baseURL) : undefined;
   const model = await checkModel(client, request.model, 'model');
-  if (model === KEY_REJECTED) return [model];
+  if (model === KEY_REJECTED) return regional ? [model, regional] : [model];
   const checks: DoctorCheck[] = [model];
+  if (regional) checks.push(regional);
 
+  const settings = request.modelSettings ?? {};
   if (model.status !== 'fail') {
+    const named = describeModelSettings(settings);
     try {
+      // 16 tokens even with reasoning: a response that ends `incomplete` still proves the
+      // settings were accepted, since a model rejects them before it starts (ADR-0036).
       await client.responses.create(
-        { model: request.model, input: 'Reply with OK.', max_output_tokens: 16, store: false },
+        {
+          model: request.model,
+          input: 'Reply with OK.',
+          max_output_tokens: 16,
+          store: false,
+          ...modelSettingsParams(settings),
+        },
         OPTIONS,
       );
-      checks.push({ status: 'ok', title: `The key can create responses with ${request.model}.` });
+      checks.push({
+        status: 'ok',
+        title: `The key can create responses with ${request.model}${named ? ` (${named})` : ''}.`,
+      });
     } catch (error) {
+      const setting = rejectedSetting(error);
       checks.push(
-        failed(
-          `create responses with ${request.model}`,
-          failureOf(error),
-          'Allow "Responses API: Write" for the key.',
-        ),
+        setting === undefined
+          ? failed(
+              `create responses with ${request.model}`,
+              failureOf(error),
+              'Allow "Responses API: Write" for the key.',
+            )
+          : settingRejected(request.model, setting, settings),
       );
     }
+  }
+  if (
+    request.maxOutputTokens !== undefined &&
+    effortOutrunsLimit(settings, request.maxOutputTokens)
+  ) {
+    checks.push({
+      status: 'warn',
+      title: `Reasoning effort ${String(settings.reasoningEffort)} with limits.maxOutputTokens ${request.maxOutputTokens}: the model may spend them all on reasoning and answer nothing.`,
+      fix: `Raise limits.maxOutputTokens to at least ${HIGH_EFFORT_MIN_OUTPUT_TOKENS}, or lower model.reasoning.effort.`,
+    });
   }
 
   if (request.vectorStoreId !== undefined) {
@@ -245,7 +323,11 @@ export async function diagnoseBot(
         OPTIONS,
       );
       await client.files.delete(file.id, OPTIONS);
-      checks.push({ status: 'ok', title: "The key can upload visitors' files." });
+      checks.push({
+        status: 'ok',
+        title:
+          "Attachments go to OpenAI Files (not eligible for Zero Data Retention), and the key can upload visitors' files.",
+      });
     } catch (error) {
       checks.push(failed('upload files', failureOf(error), 'Allow "Files: Write" for the key.'));
     }

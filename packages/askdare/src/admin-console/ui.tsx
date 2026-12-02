@@ -3,7 +3,7 @@
  * Small pieces every view uses: icons, status badges, notices and the words for errors. Everything
  * here renders text nodes; nothing takes HTML.
  */
-import type { ComponentChildren, FunctionComponent } from 'preact';
+import { type ComponentChildren, type FunctionComponent, h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { ConsoleError } from './api';
 
@@ -69,6 +69,52 @@ export function SourceLink(props: { readonly title: string; readonly url?: strin
   );
 }
 
+/** A view from a chunk of its own: how to load it, and the component once loaded. */
+export interface LazyView<P> {
+  readonly load: () => Promise<FunctionComponent<P>>;
+  loaded?: FunctionComponent<P> | undefined;
+  loading?: Promise<FunctionComponent<P>> | undefined;
+}
+
+/** A view that loads its chunk the first time it shows. */
+export const lazyView = <P,>(load: () => Promise<FunctionComponent<P>>): LazyView<P> => ({ load });
+
+/**
+ * Shows a view from a chunk of its own, loaded the first time it shows, so the page stays within
+ * its budget: a spinner until then, and a notice if the chunk can't be loaded (the next showing
+ * tries again).
+ */
+export function Lazy<P extends object>(props: { readonly view: LazyView<P>; readonly props: P }) {
+  const { view } = props;
+  const [component, setComponent] = useState(() => view.loaded);
+  const [failed, setFailed] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per showing
+  useEffect(() => {
+    if (component) return;
+    let live = true;
+    view.loading ??= view.load().then((loaded) => {
+      view.loaded = loaded;
+      return loaded;
+    });
+    view.loading.then(
+      (loaded) => live && setComponent(() => loaded),
+      () => {
+        view.loading = undefined;
+        if (live) setFailed(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (component) return h(component, props.props);
+  return failed ? (
+    <ErrorNotice>This part of the console could not be loaded. Reload the page.</ErrorNotice>
+  ) : (
+    <Spinner label="Loading…" />
+  );
+}
+
 export type CheckStatus = 'ok' | 'warn' | 'fail';
 
 /** One set of line icons: 24 px grid, 2 px round strokes, drawn as single paths. */
@@ -101,6 +147,7 @@ const PATHS = {
   clip: 'M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.6 1.6 0 0 1-2.3-2.3l7.6-7.6',
   mic: 'M9 5.5a3 3 0 0 1 6 0V11a3 3 0 0 1-6 0zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21',
   book: 'M4.5 5.5a2.5 2.5 0 0 1 2.5-2.5h12.5v15H7a2.5 2.5 0 0 0-2.5 2.5zM4.5 20A1 1 0 0 0 7 21h12.5v-3',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
 } as const;
 
 export type IconName = keyof typeof PATHS;

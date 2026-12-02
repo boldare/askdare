@@ -164,6 +164,8 @@ createServer(async (request, response) => {
 
     send(response, 404, { error: 'not_found' });
   } catch (error) {
-    send(response, 500, { error: String(error) });
+    // The error goes to this test server's log, never to the response.
+    console.error(error);
+    send(response, 500, { error: 'server_error' });
   }
 }).listen(PORT, '127.0.0.1');

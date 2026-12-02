@@ -5,7 +5,7 @@
  * Every value is text; nothing is HTML.
  */
 import { useState } from 'preact/hooks';
-import type { BotView, ConfigView, Json } from './types';
+import type { BotView, ConfigView, Json, VersionView } from './types';
 import { formatNumber, humanize, type IconName, TileIcon } from './ui';
 
 /** Icons of the sections the configuration has today; a later one gets the general icon. */
@@ -22,7 +22,15 @@ const SECTION_ICONS: Readonly<Record<string, IconName>> = {
 };
 
 /** Shown in the bot's header or its own card, so left out of the sections. */
-const OWN_PLACE = new Set(['id', 'model', 'instructions', 'instructionsLocale']);
+const OWN_PLACE = new Set([
+  'id',
+  'model',
+  'instructions',
+  'instructionsLocale',
+  'version',
+  'versions',
+  'experiment',
+]);
 
 const isObject = (value: unknown): value is Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -186,9 +194,21 @@ function facts(bot: BotView): readonly [string, string][] {
   ];
 }
 
-function Instructions(props: { readonly bot: BotView }) {
+/** The bot's prompt versions (ADR-0039), its own first; older servers send none. */
+const versionsOf = (bot: BotView): readonly VersionView[] =>
+  Array.isArray(bot['versions']) ? (bot['versions'] as VersionView[]) : [];
+
+/** How a version shares new conversations: its percentage, or none without an experiment. */
+const shareOf = (version: VersionView): string =>
+  version.share === null ? 'No experiment' : `${version.share}% of new conversations`;
+
+function Instructions(props: {
+  readonly bot: BotView;
+  readonly title?: string;
+  readonly version?: VersionView;
+}) {
   const [all, setAll] = useState(false);
-  const { instructions } = props.bot;
+  const instructions = props.version?.instructions ?? props.bot.instructions;
   const long = instructions.split('\n').length > 12 || instructions.length > 900;
   const locale = props.bot['instructionsLocale'];
   return (
@@ -198,10 +218,14 @@ function Instructions(props: { readonly bot: BotView }) {
       <div class="ac-card-head">
         <h3>
           <TileIcon name="doc" />
-          Instructions
+          {props.title ?? 'Instructions'}
         </h3>
-        {typeof locale === 'string' && (
-          <span class="ac-muted">As an anonymous visitor in {locale} sees them</span>
+        {props.version ? (
+          <span class="ac-muted">{shareOf(props.version)}</span>
+        ) : (
+          typeof locale === 'string' && (
+            <span class="ac-muted">As an anonymous visitor in {locale} sees them</span>
+          )
         )}
       </div>
       <pre class={`ac-pre${long && !all ? ' ac-clamped' : ''}`}>{instructions}</pre>
@@ -217,6 +241,75 @@ function Instructions(props: { readonly bot: BotView }) {
       )}
     </section>
   );
+}
+
+/**
+ * The bot's own version and its experiment, then every other version's instructions (ADR-0039).
+ * Nothing for a bot with only its own, unnamed version.
+ */
+function Versions(props: { readonly bot: BotView }) {
+  const versions = versionsOf(props.bot);
+  const experiment = props.bot['experiment'];
+  const [own, ...others] = versions;
+  if (!own || (others.length === 0 && own.name === 'default')) return null;
+  return (
+    <>
+      <section class="ac-card">
+        <div class="ac-card-head">
+          <h3>
+            <TileIcon name="sliders" />
+            Versions
+          </h3>
+          <span class="ac-muted">
+            {typeof experiment === 'string' ? `Experiment ${experiment}` : 'No experiment'}
+          </span>
+        </div>
+        <div class="ac-grid">
+          <table class="ac-table">
+            <thead>
+              <tr>
+                <th scope="col">Version</th>
+                <th scope="col">Share of new conversations</th>
+              </tr>
+            </thead>
+            <tbody>
+              {versions.map((version) => (
+                <tr key={version.name}>
+                  <th scope="row">
+                    {version.name}
+                    {version === own && <span class="ac-muted"> (the bot's own)</span>}
+                  </th>
+                  <td class="ac-num">
+                    {version.share === null
+                      ? version === own
+                        ? '100%'
+                        : '0%'
+                      : `${version.share}%`}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {others.map((version) => (
+        <Instructions
+          key={version.name}
+          bot={props.bot}
+          version={version}
+          title={`Instructions: ${version.name}`}
+        />
+      ))}
+    </>
+  );
+}
+
+/** The own instructions' title, naming the version once the bot has a name or another one. */
+function ownTitle(bot: BotView): string {
+  const [own, ...others] = versionsOf(bot);
+  return own && (others.length > 0 || own.name !== 'default')
+    ? `Instructions: ${own.name}`
+    : 'Instructions';
 }
 
 function Bot(props: { readonly bot: BotView }) {
@@ -242,7 +335,8 @@ function Bot(props: { readonly bot: BotView }) {
           ))}
         </dl>
       </header>
-      <Instructions bot={bot} />
+      <Instructions bot={bot} title={ownTitle(bot)} />
+      <Versions bot={bot} />
       <Section name="general" value={general} open />
       {groups.map(([key, value]) => (
         <Section key={key} name={key} value={value} />

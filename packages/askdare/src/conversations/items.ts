@@ -58,13 +58,18 @@ export function contextWindow<T extends StoredItem>(
 export function visitorItem(message: {
   readonly text: string;
   readonly pageContext?: string | undefined;
-  readonly attachments?: readonly { readonly fileId: string; readonly kind: 'image' | 'pdf' }[];
+  readonly attachments?: readonly {
+    readonly fileId: string;
+    readonly kind: 'image' | 'pdf';
+    readonly location?: 'file-store' | undefined;
+  }[];
 }): StoredItem {
   const parts: StoredPart[] = [
     ...(message.pageContext ? [{ type: 'page_context' as const, text: message.pageContext }] : []),
     ...(message.text ? [{ type: 'text' as const, text: message.text }] : []),
     ...(message.attachments ?? []).map(
-      ({ fileId, kind }): StoredPart => ({ type: 'file', fileId, kind }),
+      ({ fileId, kind, location }): StoredPart =>
+        location ? { type: 'file', fileId, kind, location } : { type: 'file', fileId, kind },
     ),
   ];
   return { id: newItemId(), type: 'message', role: 'user', parts };

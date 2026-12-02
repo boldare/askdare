@@ -57,7 +57,7 @@ const startsTurn = (item: ConversationItem): boolean =>
 export async function listHistory(
   client: OpenAI,
   conversationId: string,
-  { signal, before, replies, ui, checked = false, knowledge }: HistoryRequest = {},
+  { signal, before, replies, ui, checked = false, knowledge, approval }: HistoryRequest = {},
 ): Promise<HistoryPage> {
   const { items, next } = await pageOfTurns(
     async (cursor, limit): Promise<RawPage<ConversationItem>> => {
@@ -93,7 +93,7 @@ export async function listHistory(
   const page = historyPageFromItems(
     items.map((item) => fromConversationItem(item, { sources, passages })),
     // Options belong to the latest answer, which only the latest page has.
-    { replies: before ? undefined : replies, ui, checked, knowledge },
+    { replies: before ? undefined : replies, ui, checked, knowledge, approval },
   );
   return next ? { ...page, next } : page;
 }

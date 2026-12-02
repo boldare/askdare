@@ -1,6 +1,6 @@
 # ADR-0034: Roles and a bot scope in the admin console
 
-- **Status:** Accepted on 2026-11-29: the maintainer settled every question as recommended ("Settled with the maintainer", below). 0.8-a1, a2 and e1 amend it where building shows otherwise.
+- **Status:** Accepted on 2026-11-29: the maintainer settled every question as recommended ("Settled with the maintainer", below). 0.8-a1, a2, e1 and q4 amend it where building shows otherwise; their amendments are under "As built in 0.8-a1", "As built in 0.8-e1", "As built in 0.8-a2" and "As built in 0.8-q4".
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0032](0032-admin-store.md), decisions 7 to 9 (the console's routes, its admin token and sealed references, the dashboard's handlers), and [ADR-0016](0016-admin.md), which stays accepted: no accounts, no hosted dashboard, the app's own sign-in for identity.
 - **Built by:** 0.8-a1 (roles and scope), 0.8-a2 (an owner deletes a conversation), 0.8-e1 (the site's demo). They amend this ADR where building shows otherwise.
@@ -161,6 +161,37 @@ The rule that keeps the demo safe is e1's, not a role's: the demo handler never 
 - **Erasure across all of a signed-in visitor's conversations,** for a deletion request from someone who signs in. It needs an `AdminStore` query by visitor (by pseudonym), so it is a port change with a contract test and an Upstash index.
 - **Lists across several bots in one query,** if a multi-bot scope's per-bot lists (decision 3) prove awkward: `bots` in `AdminRange`, a port change every store implements.
 - **A function form of `allow`** (decision 4), if teams ask.
+
+## As built in 0.8-a1
+
+Amended on 2026-11-30 (task a1), where the code differs from or adds to the decision above:
+- **Decision 4, the names:** the role type is `AdminRole`, exported from `@boldare/askdare`, not `ChatHandlerAdminRole` from `./next`: `AdminDashboard.roles` needs it, and that type lives in the main entry. `ChatHandlerAdminUser` is exported from `./next` as drafted. `AdminDashboardRequest.store` is `Pick<AdminStore, 'days' | 'conversations' | 'ratings' | 'transcript'>`, with no new name; `name` and `diagnose` are not on it either.
+- **Decision 4, checking `allow`:** an unknown key in a user, such as `bot` for `bots`, is a setup error too, since the user would otherwise be unscoped. An empty entry in a 0.7 list is skipped, as 0.7 did in effect, so `allow: (process.env.X ?? '').split(',')` keeps working with the variable unset.
+- **Decision 2, the sign-in answer:** `role`, `bots`, `scoped`, `store` (its name and whether it keeps transcripts, or `null`), `retentionDays` and `dashboard`. For a scoped user `bots` is the scope as configured, IDs no bot has included (after the configured ones, which come in their configured order, so the page starts on a bot that exists), so the records of a removed bot stay reachable by its ID, as decision 3 says; for an unscoped one, every configured bot. `config` answers `{ bots }` only, the configured bots in scope.
+- **Decision 3, the console's own list:** `conversations` takes an optional `bot` and reads through the same scoped store view as the dashboard. The page shows a bot picker when there are several bots, with "All" only for an unscoped user; a scope of several starts on its first bot. The dashboard, for a scope of several, asks for a bot in its list views instead of sending a query without one.
+- **Decision 3, `doctor`:** the doctor report in `server/handler.ts` takes a filter of bot IDs (three lines in a hot file); the shared store checks still run for everyone.
+- **Decision 3, the playground's own delete:** besides its owner, it checks the conversation's bot against the scope, as every other read does.
+- **Decision 5, the fingerprint:** a pseudonym of the subject together with its role and its sorted bots (`[sub, role, bots or null]`); `authorize` also compares the token's role and bots with the current ones. The page learns its role only from the sign-in answer, and a viewer without a dashboard gets a page that says their role has nothing to show.
+- **The site:** `ADMIN_ALLOW` takes roles and bots as `user:role:bot+bot`, comma-separated (the follow-up 0.8-s1 names); a user without a role is a `developer` on every bot, and a list with no roles is passed as the 0.7 list.
+
+## As built in 0.8-e1
+
+Amended on 2026-11-30 (task e1). Decision 7 held: the demo needed nothing new from the library. What building it added, all in the site (`site/demo-console/`, `site/CLAUDE.md`):
+- **`ADMIN_SECRET` reaches every console an app mounts.** The handler reads it from the environment, with no option to leave it out, so the demo's handler would sign the site's owner in as an `owner` too. The demo's route lets only an identity sign-in through, so its one user really is the `reviewer`. An app with several handlers should know the secret opens each of them.
+- **Its own secrets, not the site's.** The demo's handler gets `secret` and `identitySecret` derived from `CHAT_SECRET` with HMAC, and no `previousSecrets`, so its tokens, sessions and sealed references work nowhere else, and the site's tokens don't work in it.
+- **Only the console is served.** Its route answers 404 for every other path of the handler, so nobody can chat with the demo's bots and put a real conversation among the made-up records, and its OpenAI key is a dummy, so nothing in it can spend.
+- **The console's sign-in limits stay per instance.** In a shared store, 20 sign-ins an hour across the app would close a public demo after 20 visitors; its one user's way in is public anyway, and the site's route limits sign-ins per address (5 a minute). Raising or scoping that limit would be a library option, not needed for 0.8.
+
+## As built in 0.8-a2
+
+Amended on 2026-11-30 (task a2), where the code adds to decisions 2 and 3:
+- **`delete-conversation`** takes a sealed reference, needs `owner`, and calls the same delete as the visitor's own and the sweep (ADR-0032, decision 4): admin records, the conversation, then its files. Like the visitor's delete, it runs under its own 60-second timeout rather than the request's, so an owner who leaves after confirming still gets it done. It needs an admin store, as the review does; without one it answers `404`.
+- **Its scope check is stricter than the review's.** It reads the conversation's bot from every place that names it, all its transcript records and the conversation store's `info()`, and every one must be in the scope. When neither names a bot (no transcripts, and the conversation store no longer has it), a scoped owner gets `404`: the admin store has no lookup of a conversation's bot, and the delete fails closed rather than trust the list. Its remaining records go with the retention, or an unscoped owner deletes them, for whom nothing is checked since every bot is in scope.
+- **The page** shows **Delete** in a review for an `owner` only, behind a modal confirmation that says it can't be undone and names what goes. After it, the review closes and the row leaves the list without reloading it.
+
+## As built in 0.8-q4
+
+Amended on 2026-11-30 (task q4, ADR-0035 decision 6): the permission table gains `cases` and `run-case`, the console's Tests view, both `developer` with the bot in scope, since a run spends tokens; their runs take the playground's limits for the admin. Drafting a test case from a 👎 answer is a `reviewer`'s and calls no action: the page builds it from the review, which now marks 👎 answers with the visitor's comment, a reviewer's to read already.
 
 ## Settled with the maintainer (2026-11-29)
 

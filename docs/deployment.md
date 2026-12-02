@@ -73,6 +73,10 @@ A variable marked **Sensitive** on Vercel comes back empty from `vercel env pull
 
 Requests to Vercel functions can be at most 4.5 MB, so keep `attachments.maxBytes` at its default of 4 MB or lower.
 
+### Attachments in your own storage
+
+With a [file store](attachments.md#in-your-own-storage), each turn reads its conversation's files from the bucket and sends them inline to OpenAI. At the defaults (8 files of 4 MB per conversation) a request can carry up to 42.7 MB of Base64, and the function holds the files and that request in memory at once, about 75 MB at worst on top of the app. Keep the function's memory at Vercel's default of 2 GB or more, and keep the bucket in the function's region. The OpenAI SDK's request timeout (10 minutes) covers the upload; `limits.turnTimeoutMs` (120 s by default) bounds the whole turn, and at 100 Mbit/s upstream the 42.7 MB alone takes about 3.5 s of it. Measured on 2026-12-01 with one 4 MB PDF (5.3 MB per request) on `gpt-6-luna`: the first text came 4 to 11 s after each turn started, and from the second turn on, 98 to 99% of the input was read from OpenAI's prompt cache.
+
 ## Heroku
 
 1. Create the app and set the Node.js version in `package.json`:

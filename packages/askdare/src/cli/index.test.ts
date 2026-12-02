@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   addUi: vi.fn(async (_options: unknown) => {}),
   doctor: vi.fn(async (_options: unknown) => 0),
   kbSync: vi.fn(async (_args: readonly string[]) => 0),
+  evalCommand: vi.fn(async (_args: readonly string[], _dependencies?: unknown) => 0),
 }));
 
 // The commands have their own tests; here only the argument parsing and exit codes matter.
@@ -24,6 +25,26 @@ vi.mock('./kb-sync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./kb-sync')>()),
   kbSync: mocks.kbSync,
 }));
+
+vi.mock('./eval', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./eval')>()),
+  evalCommand: mocks.evalCommand,
+}));
+
+// The CLI reads its version from the package.json next to dist/; from the sources, a fixed one.
+vi.mock('node:module', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:module')>();
+  return {
+    ...actual,
+    createRequire: (path: string | URL) => {
+      const real = actual.createRequire(path);
+      return Object.assign(
+        (id: string) => (id === '../package.json' ? { version: '9.9.9-test' } : real(id)),
+        real,
+      );
+    },
+  };
+});
 
 let out: string[];
 let err: string[];
@@ -210,5 +231,44 @@ describe('askdare kb sync', () => {
     expect(await cli('kb', 'sync')).toBe(1);
     expect(err.join('\n')).toContain('Expected exactly one folder.');
     expect(err.join('\n')).toContain('Usage: npx @boldare/askdare kb sync <folder>');
+  });
+});
+
+describe('askdare eval', () => {
+  it('hands the remaining arguments to eval and returns its exit code', async () => {
+    mocks.evalCommand.mockImplementationOnce(async () => 1);
+    expect(await cli('eval', '--tag', 'fact')).toBe(1);
+    expect(mocks.evalCommand).toHaveBeenCalledWith(
+      ['--tag', 'fact'],
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it('exits 2 on an unexpected error: the run could not run', async () => {
+    mocks.evalCommand.mockImplementationOnce(async () => {
+      throw new Error('disk full');
+    });
+    expect(await cli('eval')).toBe(2);
+    expect(err.join('\n')).toBe('askdare eval: disk full');
+  });
+
+  it('passes --version to eval, while askdare --version still prints the CLI’s version', async () => {
+    expect(await cli('eval', '--version', 'shorter', '--version', 'v1')).toBe(0);
+    expect(mocks.evalCommand).toHaveBeenCalledWith(
+      ['--version', 'shorter', '--version', 'v1'],
+      expect.objectContaining({ version: '9.9.9-test' }),
+    );
+    mocks.evalCommand.mockClear();
+    for (const flag of ['--version', '-v']) {
+      out = [];
+      expect(await cli(flag)).toBe(0);
+      expect(out).toEqual(['9.9.9-test']);
+    }
+    expect(mocks.evalCommand).not.toHaveBeenCalled();
+  });
+
+  it('lists eval in the usage', async () => {
+    expect(await cli('--help')).toBe(0);
+    expect(out.join('\n')).toContain('eval --help');
   });
 });

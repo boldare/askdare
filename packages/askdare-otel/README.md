@@ -30,9 +30,9 @@ The spans go to the tracer provider your app registers, for example in `instrume
 | Span | Kind | Attributes |
 | --- | --- | --- |
 | `chat <model>`, one per turn | `CLIENT` | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.conversation.id` (a pseudonym), `gen_ai.usage.*` tokens, `gen_ai.response.finish_reasons`, `error.type`, and `askdare.bot`, `askdare.visitor` (a pseudonym), `askdare.outcome`, `askdare.steps` |
-| `execute_tool <name>`, one per tool call, inside the turn | `INTERNAL` | `gen_ai.operation.name`, `gen_ai.tool.name`, `gen_ai.tool.type`, `gen_ai.conversation.id`, `error.type` |
+| `execute_tool <name>`, one per tool call, inside the turn | `INTERNAL` | `gen_ai.operation.name`, `gen_ai.tool.name`, `gen_ai.tool.type` (`function`, or `extension` for `httpTool` and MCP tools, `datastore` for web search), `gen_ai.conversation.id`, `http.response.status_code` (for `httpTool`), `error.type`, and `askdare.tool.kind` |
 
-Spans are recorded once the turn has ended, with its real times. They never contain message text, tool arguments or results. The GenAI conventions are still in development; when they rename an attribute, this package follows in a minor release.
+Spans are recorded once the turn has ended, with its real times. They never contain message text, tool arguments, results or URLs. The GenAI conventions are still in development; when they rename an attribute, this package follows in a minor release.
 
 ## Requirements
 

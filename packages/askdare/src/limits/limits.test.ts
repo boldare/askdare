@@ -5,7 +5,7 @@ import { rateLimitStoreContract } from '../testing/rate-limit-store-contract';
 import { defineTool } from '../tools/define-tool';
 import { getClientIp, normalizeIp } from './client-ip';
 import { budgetTokens, createLimits } from './limits';
-import { memoryStore } from './store';
+import { memoryStore, type RateLimitStore } from './store';
 
 const bot = createBot({
   id: 'support',
@@ -24,6 +24,7 @@ const bot = createBot({
 });
 
 const DAY_KEY = 'ask:t:support:2026-10-29';
+const DAY_MS = 24 * 60 * 60_000;
 const usage = (input: number, output: number) => ({
   inputTokens: input,
   cachedInputTokens: 0,
@@ -566,5 +567,242 @@ describe('compaction budget (ADR-0029)', () => {
     await reservation.settle(usage(100, 10), 'conv_2');
     expect(await reservation.compaction(100_000)).toBe(undefined);
     expect(await spent()).toBe(110);
+  });
+});
+
+describe('eval turns (ADR-0035)', () => {
+  it('skip the per-visitor and per-IP rates and budgets, but count toward the bot budget', async () => {
+    const { limits, spent } = setup();
+    // Messages per minute (2 per visitor, 3 per IP) and the per-IP budget (600) don't apply.
+    for (let index = 0; index < 8; index += 1) {
+      const reservation = await limits.beginEvalTurn(bot, { inputChars: 20 });
+      await reservation.settle(usage(10, 10), `eval-${index}`);
+    }
+    expect(await spent()).toBe(160);
+    expect(await spent('ask:ti:support:undefined:2026-10-29')).toBe(0);
+    // The bot's daily budget (1,000) stops them.
+    for (let index = 0; index < 7; index += 1) {
+      await limits.beginEvalTurn(bot, { inputChars: 20 });
+    }
+    await expect(limits.beginEvalTurn(bot, { inputChars: 20 })).rejects.toMatchObject({
+      code: 'budget_exceeded',
+    });
+  });
+
+  it('reserve the history of a continued conversation, and stop with the kill switch', async () => {
+    const { limits, spent, disable } = setup();
+    const first = await limits.beginEvalTurn(bot, { inputChars: 20 });
+    await first.settle(usage(300, 10), 'eval-c', 300);
+    const before = await spent();
+    await limits.beginEvalTurn(bot, { conversationId: 'eval-c', inputChars: 20 });
+    expect((await spent()) - before).toBe(410);
+    disable();
+    await expect(limits.beginEvalTurn(bot, { inputChars: 20 })).rejects.toMatchObject({
+      code: 'bot_unavailable',
+    });
+  });
+  it('reserve a grader call against the bot budget, then charge what it used', async () => {
+    const { limits, spent, disable } = setup();
+    const reservation = await limits.beginEvalGrade(bot, { inputChars: 400, maxOutputTokens: 300 });
+    expect(await spent()).toBe(500);
+    await reservation.settle(usage(150, 30));
+    expect(await spent()).toBe(180);
+    // The bot's daily budget (1,000) refuses one that can't fit.
+    await expect(
+      limits.beginEvalGrade(bot, { inputChars: 0, maxOutputTokens: 900 }),
+    ).rejects.toMatchObject({ code: 'budget_exceeded' });
+    disable();
+    await expect(
+      limits.beginEvalGrade(bot, { inputChars: 0, maxOutputTokens: 10 }),
+    ).rejects.toMatchObject({ code: 'bot_unavailable' });
+  });
+});
+
+/**
+ * A shared store with the semantics of `@boldare/askdare-upstash`'s script: INCRBY, then start the
+ * window only when the key has none. Core can't import the add-on, so its fake Redis is mirrored.
+ */
+function upstashLikeStore(now: () => number): RateLimitStore {
+  const values = new Map<string, { count: number; expiresAt: number | undefined }>();
+  return {
+    shared: true,
+    async hit(key, windowMs, amount) {
+      let entry = values.get(key);
+      if (!entry || (entry.expiresAt !== undefined && entry.expiresAt <= now())) {
+        entry = { count: 0, expiresAt: undefined };
+        values.set(key, entry);
+      }
+      entry.count += amount;
+      entry.expiresAt ??= now() + windowMs;
+      return { count: entry.count, resetMs: entry.expiresAt - now() };
+    },
+  };
+}
+
+describe.each([
+  ['memoryStore', (now: () => number) => memoryStore({ now })],
+  ['an Upstash-like store', upstashLikeStore],
+])('remote calls (ADR-0038) with %s', (_, createStore) => {
+  const remoteBot = createBot({
+    id: 'shop',
+    model: 'm',
+    instructions: 'x',
+    limits: { remoteCalls: { perBotPerDay: 5, perVisitorPerDay: 2 } },
+  });
+
+  function remoteSetup() {
+    let clock = Date.parse('2026-11-30T12:00:00Z');
+    const now = () => clock;
+    const store = createStore(now);
+    const exhausted: string[] = [];
+    let disabled = false;
+    const limits = createLimits({
+      store,
+      now,
+      disabled: () => disabled,
+      onExhausted: (message) => exhausted.push(message),
+    });
+    return {
+      limits,
+      store,
+      exhausted,
+      advance: (ms: number) => {
+        clock += ms;
+      },
+      disable: () => {
+        disabled = true;
+      },
+    };
+  }
+
+  it('allows the defaults: 5 per turn, 1,000 per bot and 100 per visitor a day', () => {
+    const plain = createBot({ id: 'p', model: 'm', instructions: 'x' });
+    expect(plain.limits.remoteCalls).toEqual({
+      perTurn: 5,
+      perBotPerDay: 1_000,
+      perVisitorPerDay: 100,
+    });
+    const partial = createBot({
+      id: 'q',
+      model: 'm',
+      instructions: 'x',
+      limits: { remoteCalls: { perVisitorPerDay: 7 } },
+    });
+    expect(partial.limits.remoteCalls).toEqual({
+      perTurn: 5,
+      perBotPerDay: 1_000,
+      perVisitorPerDay: 7,
+    });
+  });
+
+  it('counts per visitor, per IP and per bot, and refunds what a refused call took', async () => {
+    const { limits, store } = remoteSetup();
+    const take = (subject: string, clientIp: string) =>
+      limits.takeRemoteCall(remoteBot, { subject, clientIp });
+    expect(await take('v1', '1.1.1.1')).toBe(true);
+    expect(await take('v1', '1.1.1.1')).toBe(true);
+    // The visitor's two are used up, whatever their IP.
+    expect(await take('v1', '2.2.2.2')).toBe(false);
+    // And the IP's two, whoever the visitor.
+    expect(await take('v2', '1.1.1.1')).toBe(false);
+    expect(await take('v2', '2.2.2.2')).toBe(true);
+    // Refused calls left nothing behind.
+    expect((await store.hit('ask:xb:shop:2026-11-30', 1, 0)).count).toBe(3);
+    expect((await store.hit('ask:xi:shop:2.2.2.2:2026-11-30', 1, 0)).count).toBe(1);
+  });
+
+  it('stops the bot for the day and tells the operator once, without IPs', async () => {
+    const { limits, exhausted, advance } = remoteSetup();
+    const results: boolean[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      results.push(await limits.takeRemoteCall(remoteBot, { subject: `v${i}` }));
+    }
+    expect(results).toEqual([true, true, true, true, true, false, false, false]);
+    expect(exhausted).toEqual([
+      'The daily remote call limit of bot "shop" (limits.remoteCalls.perBotPerDay) is used up until 00:00 UTC; its httpTool and MCP calls fail until then.',
+    ]);
+    // A new UTC day starts over, and reports again when it runs out.
+    advance(DAY_MS);
+    expect(await limits.takeRemoteCall(remoteBot, { subject: 'v1' })).toBe(true);
+  });
+
+  it('counts eval turns against the bot only', async () => {
+    const { limits } = remoteSetup();
+    for (let i = 0; i < 5; i += 1) expect(await limits.takeRemoteCall(remoteBot, {})).toBe(true);
+    expect(await limits.takeRemoteCall(remoteBot, {})).toBe(false);
+  });
+
+  it('refuses every call while the kill switch is on', async () => {
+    const { limits, disable } = remoteSetup();
+    disable();
+    expect(await limits.takeRemoteCall(remoteBot, { subject: 'v1', clientIp: '1.1.1.1' })).toBe(
+      false,
+    );
+  });
+});
+
+describe('web search (ADR-0038)', () => {
+  const searching = createBot({
+    id: 'web',
+    model: 'm',
+    instructions: 'x',
+    limits: { maxOutputTokens: 100, dailyTokens: 100_000, dailyTokensPerIp: 100_000 },
+    webSearch: { when: 'always', limits: { perTurn: 2, perVisitorPerDay: 3, perBotPerDay: 5 } },
+  });
+
+  it('reserves 8,000 input tokens per search the turn may run, settled on real usage', async () => {
+    const { limits, spent } = setup();
+    const key = 'ask:t:web:2026-10-29';
+    const reservation = await limits.beginTurn(searching, turn('1.1.1.1', 'v1'));
+    expect(await spent(key)).toBe(110 + 2 * 8_000);
+    // A tool round re-reserves the call, not the searches.
+    expect(await reservation.extend()).toBe(true);
+    expect(await spent(key)).toBe(220 + 2 * 8_000);
+    await reservation.settle(usage(9_000, 50), 'conv_1');
+    expect(await spent(key)).toBe(9_050);
+  });
+
+  it('counts per visitor, per IP and per bot a day, and reads what is left without counting', async () => {
+    const { limits, advance } = setup();
+    const visitor = limits.webSearches(searching, { subject: 'v1', clientIp: '1.1.1.1' });
+    expect(await visitor.left()).toBe(3);
+    expect(await visitor.left()).toBe(3);
+    await visitor.count(2);
+    expect(await visitor.left()).toBe(1);
+    // The same IP under another visitor shares the IP's count.
+    const sameIp = limits.webSearches(searching, { subject: 'v2', clientIp: '1.1.1.1' });
+    expect(await sameIp.left()).toBe(1);
+    const other = limits.webSearches(searching, { subject: 'v3', clientIp: '2.2.2.2' });
+    await other.count(3);
+    // The bot's five are used up for everyone, an eval run included.
+    expect(await limits.webSearches(searching, {}).left()).toBe(0);
+    expect(await limits.webSearches(searching, { subject: 'v4', clientIp: '3.3.3.3' }).left()).toBe(
+      0,
+    );
+    advance(24 * 60 * 60_000);
+    expect(await visitor.left()).toBe(3);
+  });
+
+  it('tells the operator once a day when the bot runs out, and allows nothing when disabled', async () => {
+    let clock = Date.parse('2026-10-29T12:00:00Z');
+    const store = memoryStore({ now: () => clock });
+    const exhausted: string[] = [];
+    let disabled = false;
+    const limits = createLimits({
+      store,
+      now: () => clock,
+      disabled: () => disabled,
+      onExhausted: (message) => exhausted.push(message),
+    });
+    const counter = limits.webSearches(searching, {});
+    await counter.count(5);
+    await counter.count(1);
+    expect(exhausted).toEqual([
+      'The daily web search limit of bot "web" (webSearch.limits.perBotPerDay) is used up until 00:00 UTC.',
+    ]);
+    clock += 24 * 60 * 60_000;
+    expect(await counter.left()).toBe(5);
+    disabled = true;
+    expect(await counter.left()).toBe(0);
   });
 });

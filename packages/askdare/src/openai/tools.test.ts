@@ -6,6 +6,7 @@ import { type Bot, createBot } from '../bot/define-bot';
 import type { ModelGateway, StepRecord, ToolCallRecord, TurnRequest } from '../gateway';
 import type { ProtocolEvent } from '../protocol/events';
 import { defineTool, type Tool } from '../tools/define-tool';
+import { httpTool } from '../tools/http-tool';
 import { isFailedOutput } from '../tools/outputs';
 import { createOpenAIGateway } from './gateway';
 import { testConversations } from './testing/conversations';
@@ -83,7 +84,11 @@ function makeBot(tools: Tool[], maxSteps = 5): Bot {
   });
 }
 
-async function run(bot: Bot): Promise<{
+async function run(
+  bot: Bot,
+  source?: TurnRequest['source'],
+  extra: Partial<TurnRequest> = {},
+): Promise<{
   events: ProtocolEvent[];
   reason: string;
   replies: readonly string[] | undefined;
@@ -106,6 +111,8 @@ async function run(bot: Bot): Promise<{
     emit: (event) => events.push(event),
     onStep: (step) => modelCalls.push(step),
     onToolCall: (call) => calls.push(call),
+    ...(source ? { source } : {}),
+    ...extra,
   };
   const result = await gateway.runTurn(request);
   return { events, reason: result.reason, replies: result.replies, modelCalls, calls };
@@ -125,6 +132,7 @@ const echo = defineTool({
     said: word.repeat(times ?? 1),
     locale: context.locale,
     visitor: context.visitorId,
+    source: context.source,
   }),
 });
 
@@ -166,6 +174,17 @@ describe('defineTool', () => {
 });
 
 describe('tool loop', () => {
+  it('tells tools who runs the turn, so one with side effects can stub them (ADR-0035)', async () => {
+    for (const source of ['console', 'eval'] as const) {
+      const bodies = steps(
+        callStep([{ id: 'c1', name: 'echo', args: '{"word":"ha","times":1}' }]),
+        textTurnEvents(['Done.']),
+      );
+      await run(makeBot([echo]), source);
+      expect(outputsOf(bodies[1])[0]?.output).toMatchObject({ source });
+    }
+  });
+
   it('sends no tools for bots without tools', async () => {
     const bodies = steps(textTurnEvents(['Hi!']));
     await run(createBot({ id: 'plain', model: 'm', instructions: 'x' }));
@@ -185,7 +204,7 @@ describe('tool loop', () => {
       tools: [{ name: 'echo', strict: true }],
     });
     expect(outputsOf(bodies[1])).toEqual([
-      { call_id: 'c1', output: { said: 'haha', locale: 'pl', visitor: VISITOR } },
+      { call_id: 'c1', output: { said: 'haha', locale: 'pl', visitor: VISITOR, source: 'chat' } },
     ]);
     expect(events.filter((event) => event.type === 'tool.status')).toEqual([
       { type: 'tool.status', messageId: 'msg_t', callId: 'c1', name: 'echo', state: 'running' },
@@ -200,6 +219,7 @@ describe('tool loop', () => {
         startedAt: expect.any(Number),
         durationMs: expect.any(Number),
         outcome: 'ok',
+        kind: 'function',
       },
     ]);
   });
@@ -515,5 +535,169 @@ describe('reply options from tools', () => {
     );
     const bot = makeBot([pick('first', ['One']), pick('second', ['Two']), pick('none', undefined)]);
     expect((await run(bot)).replies).toEqual(['Two']);
+  });
+});
+
+describe('httpTool in a turn', () => {
+  const SHOP = 'https://shop.example.com';
+  const orderStatus = httpTool({
+    name: 'order_status',
+    description: 'Looks up an order.',
+    input: z.object({ orderId: z.string() }),
+    url: `${SHOP}/api/orders/{orderId}`,
+    headers: () => ({ authorization: 'Bearer shop-secret-token' }),
+    response: (body: { status: string }) => ({ status: body.status }),
+  });
+
+  /** Answers the shop's API: order `A1` exists, anything else is a 404 with a body. */
+  function shop(): string[] {
+    const seen: string[] = [];
+    server.use(
+      http.get(`${SHOP}/api/orders/:id`, ({ request, params }) => {
+        seen.push(request.url);
+        return params['id'] === 'A1'
+          ? HttpResponse.json({ status: 'shipped', internal: 'jan@example.com' })
+          : HttpResponse.json({ error: 'No order for jan@example.com' }, { status: 404 });
+      }),
+    );
+    return seen;
+  }
+
+  it('gives the model the shaped body, or the status alone, and reports kind and status', async () => {
+    shop();
+    const bodies = steps(
+      callStep([
+        { id: 'a', name: 'order_status', args: '{"orderId":"A1"}' },
+        { id: 'b', name: 'order_status', args: '{"orderId":"Z9"}' },
+        { id: 'c', name: 'order_status', args: '{"orderId":".."}' },
+        { id: 'd', name: 'echo', args: '{"word":"x","times":null}' },
+      ]),
+      textTurnEvents(['Done.']),
+    );
+    const bot = createBot({
+      id: 'shop',
+      model: 'm',
+      instructions: 'x',
+      tools: [orderStatus, echo],
+      toolResults: 'untrusted',
+    });
+    const { calls } = await run(bot);
+    const sent = (bodies[1]?.['input'] ?? []) as { call_id: string; output: string }[];
+    expect(sent.map((item) => [item.call_id, item.output])).toEqual([
+      ['a', '{"untrusted_tool_result":{"status":"shipped"}}'],
+      // askdare's own text: never wrapped, never the server's body.
+      ['b', '{"error":"http_error","status":404}'],
+      ['c', '{"error":"A value cannot be used in the URL."}'],
+      ['d', expect.stringContaining('untrusted_tool_result')],
+    ]);
+    expect(isFailedOutput(sent[1]?.output ?? '')).toBe(true);
+    expect(isFailedOutput(sent[2]?.output ?? '')).toBe(true);
+    const byId = (name: string, status?: number) =>
+      calls.find((call) => call.name === name && call.status === status);
+    expect(byId('order_status', 200)).toMatchObject({ kind: 'http', outcome: 'ok' });
+    expect(byId('order_status', 404)).toMatchObject({ kind: 'http', outcome: 'error' });
+    expect(byId('order_status')).toMatchObject({ kind: 'http', outcome: 'error' });
+    expect(byId('echo')).toMatchObject({ kind: 'function', outcome: 'ok' });
+    expect(byId('echo')).not.toHaveProperty('status');
+  });
+
+  it('counts remote calls only, as they start, and fails a refused one without sending it', async () => {
+    const seen = shop();
+    const remoteCall = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const bodies = steps(
+      callStep([
+        { id: 'a', name: 'order_status', args: '{"orderId":"A1"}' },
+        { id: 'b', name: 'order_status', args: '{"orderId":"A1"}' },
+        { id: 'c', name: 'order_status', args: '{"orderId":3}' },
+        { id: 'd', name: 'echo', args: '{"word":"x","times":null}' },
+      ]),
+      textTurnEvents(['Done.']),
+    );
+    const { calls } = await run(makeBot([orderStatus, echo]), undefined, { remoteCall });
+    // Invalid arguments never start a call, and `echo` isn't remote.
+    expect(remoteCall).toHaveBeenCalledTimes(2);
+    expect(seen).toHaveLength(1);
+    const outputs = outputsOf(bodies[1]).map((item) => item.output);
+    expect(outputs.filter((output) => JSON.stringify(output).includes('Too many calls'))).toEqual([
+      { error: 'Too many calls to other services for now. Answer without this tool.' },
+    ]);
+    expect(calls.filter((call) => call.kind === 'http' && call.outcome === 'error')).toHaveLength(
+      2,
+    );
+  });
+
+  it('refuses the call when the limits cannot be checked', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const seen = shop();
+    const bodies = steps(
+      callStep([{ id: 'a', name: 'order_status', args: '{"orderId":"A1"}' }]),
+      textTurnEvents(['Done.']),
+    );
+    await run(makeBot([orderStatus]), undefined, {
+      remoteCall: () => Promise.reject(new Error('redis down at 10.0.0.5')),
+    });
+    expect(seen).toHaveLength(0);
+    expect(outputsOf(bodies[1])[0]?.output).toMatchObject({ error: expect.any(String) });
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain('10.0.0.5');
+    consoleError.mockRestore();
+  });
+
+  it('logs nothing of the request, URL, headers or answer', async () => {
+    const logged: unknown[] = [];
+    const capture = (...args: unknown[]) => {
+      logged.push(...args.map((arg) => (arg instanceof Error ? `${arg.stack} ${arg.cause}` : arg)));
+    };
+    const spies = (['error', 'warn', 'log', 'info', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(capture),
+    );
+    server.use(
+      http.get(`${SHOP}/api/orders/:id`, ({ params }) =>
+        params['id'] === 'NET-jan@example.com'
+          ? HttpResponse.error()
+          : HttpResponse.json({ leaked: 'jan@example.com' }, { status: 500 }),
+      ),
+    );
+    const throwing = httpTool({
+      name: 'throwing',
+      description: 'd',
+      input: z.object({ orderId: z.string() }),
+      url: `${SHOP}/api/orders/{orderId}`,
+      headers: () => {
+        throw new Error('token shop-secret-token expired for jan@example.com');
+      },
+    });
+    const shaping = httpTool({
+      name: 'shaping',
+      description: 'd',
+      input: z.object({ orderId: z.string() }),
+      url: `${SHOP}/api/orders/{orderId}`,
+      response: () => {
+        throw new Error('cannot read jan@example.com');
+      },
+    });
+    server.use(
+      http.get(`${SHOP}/api/orders/OK-jan@example.com`, () => HttpResponse.json({ a: 1 })),
+    );
+    steps(
+      callStep([
+        { id: 'a', name: 'order_status', args: '{"orderId":"NET-jan@example.com"}' },
+        { id: 'b', name: 'order_status', args: '{"orderId":"500-jan@example.com"}' },
+        { id: 'c', name: 'throwing', args: '{"orderId":"A1-jan@example.com"}' },
+        { id: 'd', name: 'shaping', args: '{"orderId":"OK-jan@example.com"}' },
+      ]),
+      textTurnEvents(['Done.']),
+    );
+    const { calls } = await run(makeBot([orderStatus, throwing, shaping]));
+    for (const spy of spies) spy.mockRestore();
+    expect(calls.map((call) => call.outcome)).toEqual(['error', 'error', 'error', 'error']);
+    // `shaping`'s server answered before its `response` threw, so the report keeps the status.
+    expect(calls.find((call) => call.name === 'shaping')).toMatchObject({ status: 200 });
+    const text = JSON.stringify(logged);
+    expect(logged.length).toBeGreaterThan(0);
+    for (const secret of ['jan', 'example.com', 'shop-secret-token', '/api/orders', 'leaked']) {
+      expect(text).not.toContain(secret);
+    }
+    // Errors are named by class only.
+    expect(text).toContain('tool \\"throwing\\" failed: Error.');
   });
 });

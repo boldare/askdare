@@ -58,6 +58,11 @@ const EN = {
   'form.optional': '(optional)',
   'form.choose': 'Choose…',
   'form.expired': 'This form is no longer available.',
+  'approval.approve': 'Approve',
+  'approval.decline': 'Decline',
+  'approval.approved': 'Approved.',
+  'approval.declined': 'Declined.',
+  'approval.expired': 'This request expired. Ask again if you still want it.',
   'message.attachments.one': '{count} attachment',
   'message.attachments.other': '{count} attachments',
   'attachment.list': 'Attachments',
@@ -109,6 +114,8 @@ const EN = {
   'error.attachmentExpired': 'An attachment expired or is invalid. Please attach it again.',
   'error.filesNotAccepted': 'This assistant does not accept files.',
   'error.tooManyFiles': 'Attach up to {count} files per message.',
+  'error.conversationFiles':
+    'This conversation can have up to {max} files. Start a new one to attach more.',
   'error.fileType.images': 'Only images (PNG, JPEG, WebP, GIF) are supported.',
   'error.fileType.pdf': 'Only PDF files are supported.',
   'error.fileType.both': 'Only images (PNG, JPEG, WebP, GIF) and PDF files are supported.',
@@ -127,6 +134,7 @@ const EN = {
   'error.form.tooLong': 'Use at most {max} characters.',
   'error.form.option': 'Choose one of the options.',
   'error.form.invalid': 'This contains characters that can’t be accepted.',
+  'error.approvalAnswered': 'This request was already answered.',
 } as const;
 
 /** Plural texts: the base plus a CLDR category, every category overridable. */
@@ -189,6 +197,11 @@ const PL: Dictionary = {
   'form.optional': '(opcjonalnie)',
   'form.choose': 'Wybierz…',
   'form.expired': 'Ten formularz nie jest już dostępny.',
+  'approval.approve': 'Zatwierdź',
+  'approval.decline': 'Odrzuć',
+  'approval.approved': 'Zatwierdzono.',
+  'approval.declined': 'Odrzucono.',
+  'approval.expired': 'Ta prośba wygasła. Poproś ponownie, jeśli nadal tego chcesz.',
   'message.attachments.one': '{count} załącznik',
   'message.attachments.few': '{count} załączniki',
   'message.attachments.many': '{count} załączników',
@@ -242,6 +255,8 @@ const PL: Dictionary = {
   'error.attachmentExpired': 'Załącznik wygasł lub jest nieprawidłowy. Dołącz go ponownie.',
   'error.filesNotAccepted': 'Ten asystent nie przyjmuje plików.',
   'error.tooManyFiles': 'Limit plików w jednej wiadomości: {count}.',
+  'error.conversationFiles':
+    'Ta rozmowa może mieć maksymalnie {max} plików. Zacznij nową, aby dołączyć kolejne.',
   'error.fileType.images': 'Obsługujemy tylko obrazy (PNG, JPEG, WebP, GIF).',
   'error.fileType.pdf': 'Obsługujemy tylko pliki PDF.',
   'error.fileType.both': 'Obsługujemy tylko obrazy (PNG, JPEG, WebP, GIF) i pliki PDF.',
@@ -260,6 +275,7 @@ const PL: Dictionary = {
   'error.form.tooLong': 'Wpisz maksymalnie {max} znaków.',
   'error.form.option': 'Wybierz jedną z opcji.',
   'error.form.invalid': 'To pole zawiera niedozwolone znaki.',
+  'error.approvalAnswered': 'Na tę prośbę już odpowiedziano.',
 };
 
 // Its own module, so the loader can check a language without the dictionaries.

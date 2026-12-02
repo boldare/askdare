@@ -7,6 +7,7 @@ import type {
 } from 'openai/resources/responses/responses';
 import { z } from 'zod';
 import type { Bot } from '../bot/define-bot';
+import { WEB_SEARCH } from '../bot/web-search';
 import type { ToolCallRecord, TurnRequest } from '../gateway';
 import type { Passage } from '../knowledge/port';
 import {
@@ -18,14 +19,20 @@ import {
 } from '../knowledge/tool';
 import type { ToolUi } from '../protocol/tool-ui';
 import {
+  ApprovalSummaryError,
+  approvalSummary,
+  needsApproval,
   readToolReplies,
   readToolUi,
   type StoredToolCall,
   type Tool,
+  type ToolContext,
   ToolUiLimitError,
 } from '../tools/define-tool';
 import { HANDOFF, HANDOFF_DESCRIPTION, handoffParameters } from '../tools/handoff';
-import { FAILURES, wrapToolOutput } from '../tools/outputs';
+import { HTTP_CALL, type HttpCallResult, isHttpTool } from '../tools/http-tool';
+import { loadedParameters } from '../tools/load';
+import { APPROVAL_OUTPUTS, FAILURES, httpFailure, wrapToolOutput } from '../tools/outputs';
 import { modelForms, SHOW_FORM, showFormDescription, showFormParameters } from '../tools/show-form';
 import {
   SUGGEST_REPLIES,
@@ -40,14 +47,32 @@ const MAX_OUTPUT_CHARS = 16_000;
 
 const definitions = new WeakMap<Bot, ResponseTool[]>();
 
+/** Ends the description of a tool that needs approval (ADR-0038, decision 4). */
+export const APPROVAL_SENTENCE =
+  'The visitor approves each call in the chat before it runs; the output says whether they did.';
+
 /** The bot's tools as the Responses API expects them, converted once per bot. */
 export function responseTools(bot: Bot): ResponseTool[] {
   let tools = definitions.get(bot);
   if (!tools) {
     tools = bot.tools.map((tool): ResponseTool => {
+      const description = tool.approval
+        ? `${tool.description} ${APPROVAL_SENTENCE}`
+        : tool.description;
+      // A tool loaded for the turn (an MCP server's) sends the schema it was listed with.
+      const loaded = loadedParameters(tool);
+      if (loaded) {
+        return {
+          type: 'function',
+          name: tool.name,
+          description,
+          parameters: { ...loaded.parameters },
+          strict: loaded.strict,
+        };
+      }
       const converted = zodResponsesFunction({
         name: tool.name,
-        description: tool.description,
+        description,
         parameters: tool.input,
       });
       return {
@@ -100,23 +125,41 @@ export function responseTools(bot: Bot): ResponseTool[] {
         max_num_results: bot.knowledge.maxResults,
       });
     }
+    const web = bot.webSearch;
+    if (web) {
+      // The hosted tool, never `web_search_preview`, which ignores the filters and live access
+      // (https://developers.openai.com/api/docs/guides/tools-web-search). The country is the
+      // bot's, never the visitor's.
+      tools.push({
+        type: WEB_SEARCH,
+        ...(web.allowedDomains.length > 0
+          ? { filters: { allowed_domains: [...web.allowedDomains] } }
+          : {}),
+        ...(web.contextSize ? { search_context_size: web.contextSize } : {}),
+        ...(web.country ? { user_location: { type: 'approximate', country: web.country } } : {}),
+        external_web_access: web.liveAccess,
+      });
+    }
     definitions.set(bot, tools);
   }
   return tools;
 }
 
 /**
- * The reserved functions a step may still call: `suggest_replies` until the model suggested,
- * `handoff` while the conversation has handoffs left and none ran in this turn, and `show_form`
- * until it showed a form (ADR-0015, ADR-0030, ADR-0031).
+ * The reserved tools a step may still call: `suggest_replies` until the model suggested,
+ * `handoff` while the conversation has handoffs left and none ran in this turn, `show_form`
+ * until it showed a form (ADR-0015, ADR-0030, ADR-0031), and `web_search` while the turn may still
+ * search (ADR-0038).
  */
 export interface StepOffer {
   readonly suggest: boolean;
   readonly handoff: boolean;
   readonly form: boolean;
+  /** Absent means not offered. */
+  readonly webSearch?: boolean;
 }
 
-const EVERYTHING: StepOffer = { suggest: true, handoff: true, form: true };
+const EVERYTHING: StepOffer = { suggest: true, handoff: true, form: true, webSearch: true };
 
 /** The functions the model may call on a step but the last. */
 function functionNames(bot: Bot, offer: StepOffer): string[] {
@@ -136,8 +179,9 @@ export function callsFunctions(bot: Bot, offer: StepOffer): boolean {
 
 /**
  * On the last step a function call could no longer be answered, so only hosted tools stay
- * available; a reserved function the turn used up is left out. Restricting through
- * `allowed_tools` keeps the tool list, and the prompt cache, intact.
+ * available; a reserved function the turn used up is left out, and so is `web_search` on a step
+ * that may not search. Restricting through `allowed_tools` keeps the tool list, and the prompt
+ * cache, intact.
  */
 export function toolChoice(
   bot: Bot,
@@ -146,12 +190,26 @@ export function toolChoice(
 ): ToolChoiceOptions | ToolChoiceAllowed {
   const everything = functionNames(bot, EVERYTHING);
   const functions = lastStep ? [] : functionNames(bot, offer);
-  if (functions.length === everything.length) return 'auto';
+  const web = bot.webSearch !== undefined && offer.webSearch === true;
+  if (functions.length === everything.length && (bot.webSearch === undefined || web)) return 'auto';
   const allowed: ToolChoiceAllowed['tools'] = [
     ...functions.map((name) => ({ type: 'function', name })),
     ...(bot.knowledge?.vectorStoreId ? [{ type: 'file_search' }] : []),
+    ...(web ? [{ type: WEB_SEARCH }] : []),
   ];
   return allowed.length > 0 ? { type: 'allowed_tools', mode: 'auto', tools: allowed } : 'none';
+}
+
+/**
+ * The most hosted tool calls one response may make, for a bot with web search (ADR-0038,
+ * decision 3): the searches the step may still run, plus one for `file_search` when the bot has
+ * it, since `max_tool_calls` counts both. Undefined when the bot has no web search.
+ */
+export function maxToolCalls(bot: Bot, searches: number): number | undefined {
+  if (!bot.webSearch) return undefined;
+  const calls = searches + (bot.knowledge?.vectorStoreId ? 1 : 0);
+  // No hosted tool is allowed then, so there is nothing to bound.
+  return calls > 0 ? calls : undefined;
 }
 
 class ToolTimeoutError extends Error {}
@@ -181,11 +239,41 @@ async function withTimeout<T>(
 
 type CallOutcome = ToolCallRecord['outcome'];
 
+interface Invoked {
+  readonly output: unknown;
+  readonly outcome: CallOutcome;
+  /** An `httpTool`'s status code, when its server answered. */
+  readonly status?: number | undefined;
+}
+
+/** Whether a tool calls another server, so its calls count as remote (ADR-0038, decision 5). */
+function isRemote(tool: Tool | undefined): boolean {
+  return tool?.kind === 'http' || tool?.kind === 'mcp';
+}
+
+/** What the model sees of an `httpTool` call: the shaped body, or askdare's own failure. */
+function httpOutcome(tool: Tool, result: HttpCallResult): Invoked {
+  switch (result.kind) {
+    case 'ok':
+      return { output: result.output ?? null, outcome: 'ok', status: result.status };
+    case 'http_error':
+      return { output: httpFailure(result.status), outcome: 'error', status: result.status };
+    case 'too_large':
+      return { output: FAILURES.tooLarge, outcome: 'error', status: result.status };
+    case 'bad_value':
+      return { output: FAILURES.badValue, outcome: 'error' };
+    case 'failed':
+      // The developer's `response` threw: its class only, as for any remote call.
+      console.error(`[askdare] tool "${tool.name}" failed: ${errorKind(result.error)}.`);
+      return { output: FAILURES.failed, outcome: 'error', status: result.status };
+  }
+}
+
 async function invoke(
   tool: Tool | undefined,
   call: FunctionCall,
   request: TurnRequest,
-): Promise<{ readonly output: unknown; readonly outcome: CallOutcome }> {
+): Promise<Invoked> {
   if (!tool) return { output: { error: `Unknown tool "${call.name}".` }, outcome: 'error' };
   let args: unknown;
   try {
@@ -200,16 +288,29 @@ async function invoke(
       outcome: 'error',
     };
   }
+  // Counted as it starts, and a call that then fails stays counted.
+  if (isRemote(tool) && request.remoteCall && !(await takeRemoteCall(request.remoteCall))) {
+    return { output: FAILURES.remoteLimit, outcome: 'error' };
+  }
   try {
+    const context = (signal: AbortSignal): ToolContext => ({
+      botId: request.bot.id,
+      visitorId: request.visitorId,
+      locale: request.context.locale,
+      identity: request.context.identity,
+      source: request.source ?? 'chat',
+      signal,
+    });
+    if (isHttpTool(tool)) {
+      const result = await withTimeout(
+        (signal) => tool[HTTP_CALL](parsed.data, context(signal)),
+        tool.timeoutMs,
+        request.signal,
+      );
+      return httpOutcome(tool, result);
+    }
     const output = await withTimeout(
-      (signal) =>
-        tool.execute(parsed.data, {
-          botId: request.bot.id,
-          visitorId: request.visitorId,
-          locale: request.context.locale,
-          identity: request.context.identity,
-          signal,
-        }),
+      (signal) => tool.execute(parsed.data, context(signal)),
       tool.timeoutMs,
       request.signal,
     );
@@ -219,9 +320,24 @@ async function invoke(
       return { output: FAILURES.timeout, outcome: 'timeout' };
     }
     if (request.signal.aborted) throw request.signal.reason;
-    // The developer needs the details; the model and the visitor only learn that it failed.
-    console.error(`[askdare] tool "${tool.name}" failed:`, error);
+    // The developer needs the details; the model and the visitor only learn that it failed. A
+    // remote call's error may quote its URL, headers or the server's answer: its class only.
+    if (isRemote(tool)) {
+      console.error(`[askdare] tool "${tool.name}" failed: ${errorKind(error)}.`);
+    } else {
+      console.error(`[askdare] tool "${tool.name}" failed:`, error);
+    }
     return { output: FAILURES.failed, outcome: 'error' };
+  }
+}
+
+/** Asks the turn for a remote call; a store that fails refuses it, so limits fail closed. */
+async function takeRemoteCall(remoteCall: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await remoteCall();
+  } catch (error) {
+    console.error(`[askdare] the remote call limits could not be checked: ${errorKind(error)}.`);
+    return false;
   }
 }
 
@@ -304,6 +420,7 @@ export async function executeCalls(
       const startedAt = Date.now();
       let output: string;
       let outcome: CallOutcome;
+      let status: number | undefined;
       // Search results are wrapped, and fit, before they get here; they never define cards.
       let searched = false;
       if (call.name === SEARCH_KNOWLEDGE && request.bot.knowledge?.index) {
@@ -313,16 +430,20 @@ export async function executeCalls(
         const result = await invoke(tools.get(call.name), call, request);
         output = JSON.stringify(result.output);
         outcome = result.outcome;
+        status = result.status;
         if (output.length > MAX_OUTPUT_CHARS) {
           output = JSON.stringify(FAILURES.tooLarge);
           outcome = 'error';
         }
       }
+      const tool = tools.get(call.name);
       request.onToolCall?.({
         name: call.name.slice(0, 64),
         startedAt,
         durationMs: Date.now() - startedAt,
         outcome,
+        kind: tool?.kind ?? 'function',
+        ...(status === undefined ? {} : { status }),
       });
       request.emit({
         type: 'tool.status',
@@ -343,7 +464,7 @@ export async function executeCalls(
         type: 'function_call_output',
         call_id: call.callId,
         // Failures are askdare's own text; only what the tool returned can be untrusted.
-        output: outcome === 'ok' && !searched ? wrapToolOutput(request.bot, output) : output,
+        output: outcome === 'ok' && !searched ? wrapToolOutput(request.bot, output, tool) : output,
       } as const;
     }),
   );
@@ -358,6 +479,87 @@ export async function executeCalls(
   );
   if (replies) handlers.onReplies?.(replies);
   return outputs;
+}
+
+/** A card the turn shows: the call that waits, and what the visitor approves. */
+export interface ApprovalCard {
+  readonly callId: string;
+  readonly name: string;
+  readonly summary: string;
+  readonly handle: string;
+}
+
+/**
+ * Triages a step's calls of tools that need approval (ADR-0038, decision 4): none of them runs.
+ * The first whose arguments fit and whose summary can be written is the turn's card, when the turn
+ * has none yet: it stays without output until the visitor answers, or gets `approval_unavailable`
+ * when its handle can't be issued. Every other one is answered now: an argument error or a failure
+ * before it, `one_at_a_time` after it. The live turn and the history pick the card the same way
+ * (`approvalSummary`).
+ */
+export async function triageApprovals(
+  calls: readonly FunctionCall[],
+  request: TurnRequest,
+  carded: boolean,
+): Promise<{ readonly card?: ApprovalCard | undefined; readonly outputs: ResponseInputItem[] }> {
+  let card: ApprovalCard | undefined;
+  // A card that couldn't be shown still takes the turn's one card, as the history reads it.
+  let tried = carded;
+  const outputs: ResponseInputItem[] = [];
+  const answer = (call: FunctionCall, output: string): void => {
+    outputs.push({ type: 'function_call_output', call_id: call.callId, output });
+  };
+  for (const call of calls) {
+    const tool = request.bot.tools.find((each) => each.name === call.name);
+    if (!tool || !needsApproval(tool)) continue;
+    if (tried) {
+      answer(call, APPROVAL_OUTPUTS.oneAtATime);
+      continue;
+    }
+    let args: unknown;
+    try {
+      args = JSON.parse(call.arguments);
+    } catch {
+      answer(call, JSON.stringify({ error: 'Arguments were not valid JSON.' }));
+      continue;
+    }
+    const parsed = tool.input.safeParse(args);
+    if (!parsed.success) {
+      answer(
+        call,
+        JSON.stringify({ error: `Invalid arguments: ${z.prettifyError(parsed.error)}` }),
+      );
+      continue;
+    }
+    const summary = approvalSummary(tool, call.arguments, (error) => {
+      // The developer's function: its class only, since its message may quote the arguments.
+      console.error(
+        error instanceof ApprovalSummaryError
+          ? `[askdare] approval summary of tool "${tool.name}" was refused: ${error.message}.`
+          : `[askdare] approval summary of tool "${tool.name}" failed: ${errorKind(error)}.`,
+      );
+    });
+    const handle =
+      summary === undefined
+        ? undefined
+        : await request
+            .requestApproval?.({ callId: call.callId, name: call.name, arguments: call.arguments })
+            .catch((error: unknown) => {
+              console.error(`[askdare] could not issue an approval handle: ${errorKind(error)}.`);
+              return undefined;
+            });
+    if (summary === undefined) {
+      answer(call, JSON.stringify(FAILURES.failed));
+      continue;
+    }
+    tried = true;
+    if (handle === undefined) {
+      answer(call, APPROVAL_OUTPUTS.unavailable);
+      continue;
+    }
+    card = { callId: call.callId, name: call.name, summary, handle };
+  }
+  return { card, outputs };
 }
 
 /**

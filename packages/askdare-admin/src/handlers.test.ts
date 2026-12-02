@@ -6,7 +6,14 @@ import {
 } from '@boldare/askdare';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { cost, createHandlers, resolution } from './handlers';
-import type { WireConversation, WireDays, WirePage, WireRating, WireTranscript } from './wire';
+import type {
+  WireConversation,
+  WireDays,
+  WirePage,
+  WireRating,
+  WireTranscript,
+  WireVersions,
+} from './wire';
 
 const DAY1 = Date.UTC(2026, 10, 24, 12);
 const DAY2 = Date.UTC(2026, 10, 25, 12);
@@ -21,6 +28,7 @@ const usage = (inputTokens: number, outputTokens: number, cachedInputTokens = 0)
 
 const turn = (overrides: Partial<AdminTurnRecord>): AdminTurnRecord => ({
   bot: 'support',
+  version: 'default',
   conversationId: 'c1',
   visitor: 'v1',
   at: DAY1,
@@ -109,15 +117,29 @@ describe('dashboard handlers', () => {
       itemId: 'i2',
       rating: 'up',
     });
-    await store.count({ kind: 'handoff', bot: 'support', at: DAY1, source: 'chat', state: 'sent' });
     await store.count({
       kind: 'handoff',
       bot: 'support',
+      version: 'default',
+      at: DAY1,
+      source: 'chat',
+      state: 'sent',
+    });
+    await store.count({
+      kind: 'handoff',
+      bot: 'support',
+      version: 'default',
       at: DAY1,
       source: 'chat',
       state: 'limited',
     });
-    await store.count({ kind: 'lead', bot: 'support', at: DAY2, source: 'chat' });
+    await store.count({
+      kind: 'lead',
+      bot: 'support',
+      version: 'default',
+      at: DAY2,
+      source: 'chat',
+    });
   });
 
   describe('days', () => {
@@ -256,6 +278,190 @@ describe('dashboard handlers', () => {
       });
       expect(second.items[0]?.rating).toBe('down');
       expect(second.cursor).toBeUndefined();
+    });
+  });
+
+  describe('prompt versions', () => {
+    // Two versions of `support` and an old one that only got a rating, hand-summed below. At
+    // 2 per million input and 8 per million output (no cached input here):
+    //   v1:      c1 (two turns, 1M in + 100k out each = 2.8 + 2.8) on day 1, c5 (failed,
+    //            500k in = 1.0) on day 2: 2 conversations, 3 turns, 1 failed, 2 unanswered,
+    //            cost 6.6; 👍 1, 👎 2; a sent and a limited handoff; 1 lead.
+    //   shorter: c6 (1M in = 2.0) and c7 (250k out = 2.0) on day 2: 2 conversations, cost 4;
+    //            👍 1; nothing else.
+    //   old:     a 👎 on day 2 to an answer it wrote before the range.
+    beforeEach(async () => {
+      store = memoryAdminStore();
+      const v1 = { version: 'v1', usage: usage(1_000_000, 100_000) };
+      await store.recordTurn(turn({ ...v1 }));
+      await store.recordTurn(
+        turn({ ...v1, at: DAY1 + 1000, newConversation: false, unanswered: true }),
+      );
+      await store.recordTurn(
+        turn({
+          ...v1,
+          conversationId: 'c5',
+          at: DAY2,
+          outcome: 'failed',
+          unanswered: true,
+          usage: usage(500_000, 0),
+        }),
+      );
+      const shorter = { version: 'shorter', at: DAY2 + 5000 };
+      await store.recordTurn(
+        turn({ ...shorter, conversationId: 'c6', usage: usage(1_000_000, 0) }),
+      );
+      await store.recordTurn(turn({ ...shorter, conversationId: 'c7', usage: usage(0, 250_000) }));
+      // Left out: another bot's v1 and a playground turn.
+      await store.recordTurn(turn({ ...v1, bot: 'sales', conversationId: 'c8' }));
+      await store.recordTurn(turn({ ...v1, conversationId: 'c9', source: 'console' }));
+      const rating = {
+        bot: 'support',
+        visitor: 'v1',
+        source: 'chat' as const,
+        itemId: 'i',
+      };
+      await store.recordRating({
+        ...rating,
+        version: 'v1',
+        conversationId: 'c1',
+        at: DAY1,
+        rating: 'up',
+      });
+      await store.recordRating({
+        ...rating,
+        version: 'v1',
+        conversationId: 'c1',
+        itemId: 'i2',
+        at: DAY1 + 2000,
+        rating: 'down',
+      });
+      await store.recordRating({
+        ...rating,
+        version: 'v1',
+        conversationId: 'c5',
+        at: DAY2,
+        rating: 'down',
+      });
+      await store.recordRating({
+        ...rating,
+        version: 'shorter',
+        conversationId: 'c6',
+        at: DAY2 + 6000,
+        rating: 'up',
+      });
+      await store.recordRating({
+        ...rating,
+        version: 'old',
+        conversationId: 'c0',
+        at: DAY2,
+        rating: 'down',
+      });
+      const count = { bot: 'support', version: 'v1', source: 'chat' as const };
+      await store.count({ ...count, kind: 'handoff', at: DAY1, state: 'sent' });
+      await store.count({ ...count, kind: 'handoff', at: DAY2, state: 'limited' });
+      await store.count({ ...count, kind: 'lead', at: DAY2 });
+    });
+
+    it("compares one bot's versions, each rate with its n", async () => {
+      const answer = await call<WireVersions>('versions', { ...range, bot: 'support' });
+      expect(answer).toMatchObject({ ...range, bot: 'support' });
+      expect(answer.versions.map((row) => row.version)).toEqual(['v1', 'shorter', 'old']);
+      const [v1, shorter, old] = answer.versions;
+      expect(v1).toMatchObject({
+        conversations: 2,
+        turns: 3,
+        failed: 1,
+        up: 1,
+        down: 2,
+        downShare: { n: 3 },
+        unanswered: { n: 3 },
+        handoffs: { rate: 0.5, n: 2 },
+        leads: 1,
+        leadsPer100: 50,
+        firstDay: '2026-11-24',
+      });
+      expect(v1?.cost).toBeCloseTo(6.6);
+      expect(v1?.costPerConversation).toBeCloseTo(3.3);
+      expect(v1?.downShare.rate).toBeCloseTo(2 / 3);
+      expect(v1?.unanswered.rate).toBeCloseTo(2 / 3);
+      expect(shorter).toMatchObject({
+        conversations: 2,
+        turns: 2,
+        failed: 0,
+        up: 1,
+        down: 0,
+        downShare: { rate: 0, n: 1 },
+        unanswered: { rate: 0, n: 2 },
+        handoffs: { rate: 0, n: 2 },
+        leads: 0,
+        leadsPer100: 0,
+        firstDay: '2026-11-25',
+      });
+      expect(shorter?.cost).toBeCloseTo(4);
+      expect(shorter?.costPerConversation).toBeCloseTo(2);
+      // No turn in the range: no first day, and no rate over conversations it didn't start.
+      expect(old).toMatchObject({
+        conversations: 0,
+        turns: 0,
+        down: 1,
+        downShare: { rate: 1, n: 1 },
+        unanswered: { rate: null, n: 0 },
+        handoffs: { rate: null, n: 0 },
+        leadsPer100: null,
+        cost: null,
+        costPerConversation: null,
+        firstDay: null,
+      });
+    });
+
+    it('gives no cost for a version that answered with a model without a price', async () => {
+      await store.recordTurn(
+        turn({ version: 'shorter', conversationId: 'c10', at: DAY2, model: 'model-unpriced' }),
+      );
+      const answer = await call<WireVersions>('versions', { ...range, bot: 'support' });
+      const shorter = answer.versions.find((row) => row.version === 'shorter');
+      expect(shorter).toMatchObject({ cost: null, costPerConversation: null, conversations: 3 });
+    });
+
+    it('needs a bot, and compares every version whatever the filter', async () => {
+      await expect(call('versions', range)).rejects.toMatchObject({ code: 'invalid_input' });
+      const answer = await call<WireVersions>('versions', {
+        ...range,
+        bot: 'support',
+        version: 'v1',
+      });
+      expect(answer.versions).toHaveLength(3);
+    });
+
+    it('filters every view by version', async () => {
+      const filter = { ...range, bot: 'support', version: 'shorter' };
+      const days = await call<WireDays>('days', filter);
+      expect(days.totals).toMatchObject({ turns: 2, conversations: 2, up: 1, down: 0 });
+      expect(days.totals.cost).toBeCloseTo(4);
+      const conversations = await call<WirePage<WireConversation>>('conversations', filter);
+      expect(await Promise.all(conversations.items.map((item) => keys.open(item.ref)))).toEqual([
+        'c6',
+        'c7',
+      ]);
+      const ratings = await call<WirePage<WireRating>>('ratings', { ...filter, version: 'v1' });
+      expect(ratings.items.map((item) => item.rating)).toEqual(['down', 'down', 'up']);
+      const old = await call<WirePage<WireRating>>('ratings', { ...filter, version: 'old' });
+      expect(old.items).toHaveLength(1);
+    });
+
+    it('refuses a version without its bot, and what is not a version name', async () => {
+      for (const input of [
+        { ...range, version: 'v1' },
+        { ...range, bot: 'support', version: 'V1' },
+        { ...range, bot: 'support', version: 'a'.repeat(33) },
+        { ...range, bot: 'support', version: 1 },
+      ]) {
+        await expect(call('days', input)).rejects.toMatchObject({ code: 'invalid_input' });
+        await expect(call('conversations', input)).rejects.toMatchObject({
+          code: 'invalid_input',
+        });
+      }
     });
   });
 
