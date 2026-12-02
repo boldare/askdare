@@ -33,6 +33,7 @@
     "@changesets/cli": "^3.0.3",
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
+    "@modelcontextprotocol/server": "2.4.0",
     "@playwright/test": "^1.65.1",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",

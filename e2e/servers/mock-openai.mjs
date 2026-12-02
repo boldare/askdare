@@ -137,6 +137,38 @@ const bookCall = (body, text, id) =>
       }
     : undefined;
 
+/**
+ * The docs bot's question to DeepWiki's MCP server (site/deepwiki.ts) for a message with
+ * "[deepwiki]": `deepwiki__ask_wiki_question` about askdare's repository. The next request
+ * answers from its output.
+ */
+const DEEPWIKI_TOOL = 'deepwiki__ask_wiki_question';
+const deepwikiCall = (body, text, id) =>
+  text.includes('[deepwiki]') && offers(body, DEEPWIKI_TOOL)
+    ? {
+        id: `fc_${id}`,
+        type: 'function_call',
+        call_id: `call_${id}`,
+        name: DEEPWIKI_TOOL,
+        arguments: JSON.stringify({
+          repoName: 'boldare/askdare',
+          question: text.replace('[deepwiki]', '').trim(),
+        }),
+        status: 'completed',
+      }
+    : undefined;
+
+/** What the model writes from DeepWiki's answer, which askdare always wraps as untrusted data. */
+const afterDeepwiki = (output) => {
+  try {
+    const text = JSON.parse(output).untrusted_tool_result?.text;
+    if (typeof text === 'string') return `From askdare's source, through DeepWiki: ${text}`;
+  } catch {
+    // Not JSON: askdare's failure text.
+  }
+  return 'DeepWiki did not answer.';
+};
+
 /** What the model writes once a `book_call` has its output: as the visitor answered the card. */
 const afterBooking = (output) =>
   output === '{"status":"declined"}'
@@ -379,6 +411,7 @@ createServer(async (request, response) => {
       );
       const reply =
         (booking?.name === 'book_call' ? afterBooking(input[0].output) : undefined) ??
+        (booking?.name === DEEPWIKI_TOOL ? afterDeepwiki(input[0].output) : undefined) ??
         `You said: ${text} (in ${body.conversation})`;
       items.push({
         id: `msg_${items.length}`,
@@ -425,6 +458,11 @@ createServer(async (request, response) => {
     if (handoff) {
       items.push(handoff);
       return streamResponse(response, '', undefined, handoff);
+    }
+    const deepwiki = deepwikiCall(body, userText, items.length);
+    if (deepwiki) {
+      items.push(deepwiki);
+      return streamResponse(response, '', undefined, deepwiki);
     }
     const call = suggests(body, userText)
       ? {
