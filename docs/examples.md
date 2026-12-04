@@ -1,6 +1,6 @@
 # Examples
 
-Each guide explains one feature. These recipes put several together for a real use case: the goal, the askdare features it combines, the code, and what to change for your own system. The code of each recipe is in [`site/recipes/`](../site/recipes), where the site's build typechecks it. It runs on made-up data in memory, so you can read it without a shop or an API key, and replace that data with your own. The MCP recipe is the exception: it is this site's own docs chat, on DeepWiki's public MCP server, with its code in [`site/deepwiki.ts`](../site/deepwiki.ts).
+Each guide explains one feature. These recipes put several together for a real use case: the goal, the askdare features it combines, the code, and what to change for your own system. The code of each recipe is in [`site/recipes/`](../site/recipes), where the site's build typechecks it. It runs on made-up data in memory, so you can read it without a shop or an API key, and replace that data with your own. Two recipes differ: the travel desk calls real APIs, which need no key, and the MCP recipe is this site's own docs chat, on DeepWiki's public MCP server, with its code in [`site/deepwiki.ts`](../site/deepwiki.ts).
 
 | Recipe | For | Combines |
 | --- | --- | --- |
@@ -10,10 +10,10 @@ Each guide explains one feature. These recipes put several together for a real u
 | [Handoff to Slack, leads to a CRM](recipe-slack-crm.md) | Support and sales teams | `webhookHandoff` to a small route that posts to Slack, `onLead` to a CRM's form API |
 | [Chat events in your analytics](recipe-analytics.md) | Marketing | [Chat events](events.md) to GA4 or Plausible, from the script tag or React |
 | [Answers from your code, through MCP](recipe-mcp.md) | Teams with an MCP server (a CRM, a ticket system, docs) | [`mcpTools`](tools.md#tools-from-an-mcp-server) with one allowed tool and a pinned fingerprint, remote call limits, `doctor` in CI |
+| [Travel desk](recipe-travel-desk.md) | Hotels, travel agencies, venues | The weather from MET Norway summarized per day and public holidays from OpenHolidays, both real APIs with a cache and a credit, the time and the exchange rate, and a table booking with the free times as reply options and a form |
 
 Coming in 0.9:
 
-- **Travel desk** (hotels, travel agencies, venues): the weather from MET Norway summarized per day, the time and the exchange rate, and a table booking with slots as reply options and a form.
 - **[Mission Control](https://askdare.vercel.app/examples/space)** (anyone who wants to see tools at work): a live bot on this site with tool cards and reply options on real data from NASA, The Space Devs and wheretheiss.at. Its source is in [`site/examples/space/`](../site/examples/space).
 
 ## Before you copy
