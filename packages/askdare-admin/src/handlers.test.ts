@@ -5,7 +5,7 @@ import {
   memoryAdminStore,
 } from '@boldare/askdare';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cost, createHandlers, resolution } from './handlers';
+import { cost, createHandlers, resolution, webSearchCost } from './handlers';
 import type {
   WireConversation,
   WireDays,
@@ -505,6 +505,123 @@ describe('dashboard handlers', () => {
       });
       await expect(call('transcript', {})).rejects.toMatchObject({ code: 'invalid_input' });
     });
+  });
+});
+
+describe('web search fees', () => {
+  const range = { from: '2026-11-24', to: '2026-11-25', bot: 'support' };
+  // At 2 per million input and 8 per million output: c1 is 1M in = 2.0 with 4 searches, c2 is
+  // 250k out = 2.0 with 6 searches on another version, c3 is a priced turn with none.
+  async function seeded(): Promise<AdminStore> {
+    const store = memoryAdminStore();
+    await store.recordTurn(turn({ usage: usage(1_000_000, 0), webSearchCalls: 4 }));
+    await store.recordTurn(
+      turn({
+        conversationId: 'c2',
+        at: DAY2,
+        version: 'v2',
+        usage: usage(0, 250_000),
+        webSearchCalls: 6,
+      }),
+    );
+    await store.recordTurn(turn({ conversationId: 'c3', at: DAY2, usage: usage(1_000_000, 0) }));
+    return store;
+  }
+  const call = async <T>(
+    handlers: ReturnType<typeof createHandlers>,
+    store: AdminStore,
+    action: string,
+    input: unknown,
+  ): Promise<T> => {
+    const keys = sealer();
+    const handler = handlers[action];
+    if (!handler) throw new Error(`no handler ${action}`);
+    return (await handler({
+      store,
+      input,
+      seal: keys.seal,
+      open: keys.open,
+      signal: new AbortController().signal,
+    })) as T;
+  };
+  const model = { 'model-a': { input: 2, output: 8 } };
+
+  it('adds web search to the costs at the price per 1,000 calls', async () => {
+    const store = await seeded();
+    const handlers = createHandlers(model, { webSearch: { per1000Calls: 10 } });
+    const days = await call<WireDays>(handlers, store, 'days', range);
+    const day1 = days.models.find((row) => row.day === '2026-11-24');
+    expect(day1).toMatchObject({ cost: 2, webSearchCalls: 4 });
+    expect(day1?.webSearchCost).toBeCloseTo(0.04);
+    expect(
+      days.models.find((row) => row.day === '2026-11-25' && row.webSearchCalls === 0),
+    ).toMatchObject({ cost: 2, webSearchCost: 0 });
+    expect(days.totals.webSearch.calls).toBe(10);
+    expect(days.totals.webSearch.cost).toBeCloseTo(0.1);
+    expect(days.totals.cost).toBeCloseTo(6.1);
+    expect(days.totals.unpriced).toEqual([]);
+
+    const answer = await call<WireVersions>(handlers, store, 'versions', range);
+    const byName = Object.fromEntries(answer.versions.map((row) => [row.version, row]));
+    expect(byName['default']?.webSearch.calls).toBe(4);
+    expect(byName['default']?.cost).toBeCloseTo(4.04);
+    expect(byName['default']?.costPerConversation).toBeCloseTo(2.02);
+    expect(byName['v2']?.webSearch.cost).toBeCloseTo(0.06);
+    expect(byName['v2']?.cost).toBeCloseTo(2.06);
+  });
+
+  it('counts the searches without a price, and leaves their fee out of the costs', async () => {
+    const store = await seeded();
+    const handlers = createHandlers(model);
+    const days = await call<WireDays>(handlers, store, 'days', range);
+    expect(days.models.find((row) => row.day === '2026-11-24')).toMatchObject({
+      cost: 2,
+      webSearchCalls: 4,
+      webSearchCost: null,
+    });
+    expect(days.totals.webSearch).toEqual({ calls: 10, cost: null });
+    expect(days.totals.cost).toBeCloseTo(6);
+    // Unpriced models stay a list of models; web search has its own field.
+    expect(days.totals.unpriced).toEqual([]);
+
+    const answer = await call<WireVersions>(handlers, store, 'versions', range);
+    const v2 = answer.versions.find((row) => row.version === 'v2');
+    expect(v2?.webSearch).toEqual({ calls: 6, cost: null });
+    expect(v2?.cost).toBeCloseTo(2);
+  });
+
+  it('reads a daily row without web searches, as stores before 0.9 return it, as none', async () => {
+    const memory = await seeded();
+    const old: AdminStore = {
+      ...memory,
+      days: async (query, signal) => {
+        const days = await memory.days(query, signal);
+        return {
+          ...days,
+          turns: days.turns.map(({ webSearchCalls: _calls, ...row }) => row),
+        };
+      },
+    };
+    const handlers = createHandlers(model);
+    const days = await call<WireDays>(handlers, old, 'days', range);
+    expect(days.totals.webSearch).toEqual({ calls: 0, cost: 0 });
+    expect(days.models.every((row) => row.webSearchCalls === 0 && row.webSearchCost === 0)).toBe(
+      true,
+    );
+    const answer = await call<WireVersions>(handlers, old, 'versions', range);
+    expect(answer.versions.map((row) => row.webSearch)).toEqual([
+      { calls: 0, cost: 0 },
+      { calls: 0, cost: 0 },
+    ]);
+  });
+});
+
+describe('webSearchCost', () => {
+  it('is 0 without searches, null without a price, and the price per 1,000 otherwise', () => {
+    expect(webSearchCost(0, {})).toBe(0);
+    expect(webSearchCost(3, {})).toBeNull();
+    expect(webSearchCost(250, { webSearch: { per1000Calls: 10 } })).toBe(2.5);
+    expect(webSearchCost(0, { webSearch: { per1000Calls: 10 } })).toBe(0);
   });
 });
 

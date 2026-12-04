@@ -11,6 +11,12 @@ export interface WireTokens {
   readonly output: number;
 }
 
+/** Web searches and their fee: `cost` is `null` when there were some and the app passed no price. */
+export interface WireWebSearch {
+  readonly calls: number;
+  readonly cost: number | null;
+}
+
 /** One bot, day and model. `cost` is `null` when the app passed no price for the model. */
 export interface WireModelDay {
   readonly day: string;
@@ -20,7 +26,11 @@ export interface WireModelDay {
   readonly failed: number;
   readonly unanswered: number;
   readonly tokens: WireTokens;
+  /** The tokens' cost, without web search. */
   readonly cost: number | null;
+  readonly webSearchCalls: number;
+  /** `null` when there were searches and the app passed no web search price. */
+  readonly webSearchCost: number | null;
 }
 
 /** One bot and day: what has no model. */
@@ -50,10 +60,11 @@ export interface WireTotals {
   readonly handoffs: number;
   readonly resolution: number | null;
   readonly tokens: WireTokens;
-  /** The cost of the priced models. */
+  /** The cost of the priced models' tokens, plus web search when it has a price. */
   readonly cost: number;
   /** Models in the range the app passed no price for. */
   readonly unpriced: readonly string[];
+  readonly webSearch: WireWebSearch;
 }
 
 /** The `days` action's answer. */
@@ -133,9 +144,13 @@ export interface WireVersion {
   readonly conversations: number;
   readonly turns: number;
   readonly failed: number;
-  /** `null` when a model the version answered with has no price, or it answered no turn. */
+  /**
+   * Tokens plus web search when it has a price. `null` when a model the version answered with has
+   * no price, or it answered no turn.
+   */
   readonly cost: number | null;
   readonly costPerConversation: number | null;
+  readonly webSearch: WireWebSearch;
   readonly up: number;
   readonly down: number;
   /** 👎 over rated answers. */

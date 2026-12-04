@@ -46,6 +46,11 @@ export interface AdminTurnRecord extends AdminRecordKey {
   readonly errorCode?: ErrorCode | undefined;
   /** The turn's usage plus its compaction's, if any. */
   readonly usage: ChatTokenUsage;
+  /**
+   * Web searches the turn ran, as OpenAI bills them (ADR-0038), the count `onUsage` reports.
+   * Absent when there were none, and in records written before 0.9: a store reads it as 0.
+   */
+  readonly webSearchCalls?: number | undefined;
   readonly steps: number;
   /** Names and outcomes only, as `ChatToolCallReport` without timings. */
   readonly tools: readonly {
@@ -156,6 +161,11 @@ export interface AdminDayRow {
   readonly failed: number;
   readonly unanswered: number;
   readonly usage: ChatTokenUsage;
+  /**
+   * The turns' web searches (`AdminTurnRecord.webSearchCalls`). Stores since 0.9 always set it;
+   * absent, as from a store written before, it reads as 0.
+   */
+  readonly webSearchCalls?: number | undefined;
 }
 
 /** Handoffs per final state. */

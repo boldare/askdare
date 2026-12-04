@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { memoryAdminStore } from '../admin/memory';
-import type { AdminStore, AdminWriteOptions } from '../admin/port';
+import type { AdminStore, AdminTurnRecord, AdminWriteOptions } from '../admin/port';
 import { createBot } from '../bot/define-bot';
 import { adminWriter } from './admin-records';
 
@@ -82,5 +82,55 @@ describe('adminWriter', () => {
       ['transcript', { retentionDays: 90 }],
       ['rating', { retentionDays: 90 }],
     ]);
+  });
+
+  it('writes the web searches a turn ran, and none for a turn without', async () => {
+    const written: AdminTurnRecord[] = [];
+    const memory = memoryAdminStore();
+    const store: AdminStore = {
+      ...memory,
+      recordTurn: (record, options) => {
+        written.push(record);
+        return memory.recordTurn(record, options);
+      },
+    };
+    const writer = adminWriter(store, { transcripts: false, retentionDays: 30, onError: () => {} });
+    const bot = createBot({ id: 'support', model: 'test-model', instructions: 'Help.' });
+    const at = Date.UTC(2026, 11, 4, 12);
+    const turn = (conversationId: string, webSearchCalls: number | undefined) =>
+      writer.turn(bot, 'chat', {
+        usage: {
+          bot: 'support',
+          version: 'default',
+          model: 'test-model',
+          conversation: 'pseudonym',
+          visitor: 'visitor',
+          startedAt: at,
+          durationMs: 100,
+          outcome: 'completed',
+          usage,
+          steps: 2,
+          tools: [],
+          ...(webSearchCalls === undefined ? {} : { webSearchCalls }),
+        },
+        conversationId,
+        newConversation: true,
+        citations: 1,
+        check: undefined,
+        transcript: undefined,
+      });
+
+    await turn('conv_searched', 3);
+    await turn('conv_none', 0);
+    await turn('conv_unknown', undefined);
+
+    expect(written.map((record) => [record.conversationId, record.webSearchCalls])).toEqual([
+      ['conv_searched', 3],
+      ['conv_none', undefined],
+      ['conv_unknown', undefined],
+    ]);
+    expect(written.filter((record) => 'webSearchCalls' in record)).toHaveLength(1);
+    const { turns } = await memory.days({ from: '2026-12-04', to: '2026-12-04' });
+    expect(turns.map((row) => [row.turns, row.webSearchCalls])).toEqual([[3, 3]]);
   });
 });

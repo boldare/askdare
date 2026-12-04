@@ -38,6 +38,15 @@ export interface AdminModelPrice {
 /** Prices by model ID, as the model is reported (the configured model if none answered). */
 export type AdminPrices = Readonly<Record<string, AdminModelPrice>>;
 
+/**
+ * What OpenAI's hosted tools cost per call, in the app's own currency, apart from their tokens
+ * (those are in the model's usage). Only web search so far.
+ */
+export interface AdminToolPrices {
+  /** Per 1,000 web search calls, as OpenAI's pricing page gives it. */
+  readonly webSearch?: { readonly per1000Calls: number } | undefined;
+}
+
 type Usage = AdminDays['turns'][number]['usage'];
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -165,6 +174,13 @@ export function cost(usage: WireTokens, price: AdminModelPrice | undefined): num
   );
 }
 
+/** The fee of `calls` web searches: 0 for none, `null` for some without a price. */
+export function webSearchCost(calls: number, prices: AdminToolPrices): number | null {
+  if (calls === 0) return 0;
+  const price = prices.webSearch;
+  return price === undefined ? null : (calls * price.per1000Calls) / 1000;
+}
+
 const handedOff = (counts: AdminHandoffCounts): number =>
   counts.sent + counts.saved + counts.unavailable + counts.failed;
 
@@ -181,9 +197,17 @@ function priceOf(prices: AdminPrices, model: string): AdminModelPrice | undefine
   return Object.hasOwn(prices, model) ? prices[model] : undefined;
 }
 
-function daysAnswer(days: AdminDays, from: string, to: string, prices: AdminPrices): WireDays {
+/** What the handlers price with: tokens by model, and hosted tools' calls. */
+interface Pricing {
+  readonly models: AdminPrices;
+  readonly tools: AdminToolPrices;
+}
+
+function daysAnswer(days: AdminDays, from: string, to: string, pricing: Pricing): WireDays {
+  const prices = pricing.models;
   const models: WireModelDay[] = days.turns.map((row) => {
     const rowTokens = tokens(row.usage);
+    const searches = row.webSearchCalls ?? 0;
     return {
       day: row.day,
       bot: row.bot,
@@ -193,6 +217,8 @@ function daysAnswer(days: AdminDays, from: string, to: string, prices: AdminPric
       unanswered: row.unanswered,
       tokens: rowTokens,
       cost: cost(rowTokens, priceOf(prices, row.model)),
+      webSearchCalls: searches,
+      webSearchCost: webSearchCost(searches, pricing.tools),
     };
   });
   const botDays: WireBotDay[] = days.bots.map((row) => {
@@ -219,6 +245,8 @@ function daysAnswer(days: AdminDays, from: string, to: string, prices: AdminPric
     rows.reduce((total, row) => total + of(row), 0);
   const conversations = sum(botDays, (row) => row.conversations);
   const handoffs = sum(botDays, (row) => row.handoffs);
+  const searches = sum(models, (row) => row.webSearchCalls);
+  const searchCost = webSearchCost(searches, pricing.tools);
   return {
     from,
     to,
@@ -236,8 +264,9 @@ function daysAnswer(days: AdminDays, from: string, to: string, prices: AdminPric
       handoffs,
       resolution: resolution(conversations, handoffs),
       tokens: models.reduce((total, row) => addTokens(total, row.tokens), NO_TOKENS),
-      cost: sum(models, (row) => row.cost ?? 0),
+      cost: sum(models, (row) => row.cost ?? 0) + (searchCost ?? 0),
       unpriced,
+      webSearch: { calls: searches, cost: searchCost },
     },
   };
 }
@@ -255,7 +284,7 @@ const share = (count: number, n: number): { rate: number | null; n: number } => 
 function versionsAnswer(
   days: AdminDays,
   query: { from: string; to: string; bot: string },
-  prices: AdminPrices,
+  pricing: Pricing,
 ): WireVersions {
   interface Sums {
     conversations: number;
@@ -263,6 +292,7 @@ function versionsAnswer(
     failed: number;
     unanswered: number;
     cost: number | null;
+    webSearchCalls: number;
     up: number;
     down: number;
     handoffs: number;
@@ -280,6 +310,7 @@ function versionsAnswer(
         failed: 0,
         unanswered: 0,
         cost: 0,
+        webSearchCalls: 0,
         up: 0,
         down: 0,
         handoffs: 0,
@@ -292,7 +323,8 @@ function versionsAnswer(
   };
   for (const row of days.turns) {
     const sums = of(row);
-    const rowCost = cost(tokens(row.usage), priceOf(prices, row.model));
+    const rowCost = cost(tokens(row.usage), priceOf(pricing.models, row.model));
+    sums.webSearchCalls += row.webSearchCalls ?? 0;
     sums.turns += row.turns;
     sums.failed += row.failed;
     sums.unanswered += row.unanswered;
@@ -309,16 +341,20 @@ function versionsAnswer(
     sums.handoffs += handedOff(row.handoffs);
     sums.leads += row.leads;
   }
-  const versions = [...byVersion].map(
-    ([version, sums]): WireVersion => ({
+  const versions = [...byVersion].map(([version, sums]): WireVersion => {
+    const searchCost = webSearchCost(sums.webSearchCalls, pricing.tools);
+    // Tokens and, when priced, web search; unpriced searches show in their own column.
+    const total = sums.cost === null ? null : sums.cost + (searchCost ?? 0);
+    return {
       version,
       conversations: sums.conversations,
       turns: sums.turns,
       failed: sums.failed,
       // No turn, nothing priced: not a cost of zero.
-      cost: sums.turns === 0 ? null : sums.cost,
+      cost: sums.turns === 0 ? null : total,
       costPerConversation:
-        sums.cost === null || sums.conversations === 0 ? null : sums.cost / sums.conversations,
+        total === null || sums.conversations === 0 ? null : total / sums.conversations,
+      webSearch: { calls: sums.webSearchCalls, cost: searchCost },
       up: sums.up,
       down: sums.down,
       downShare: share(sums.down, sums.up + sums.down),
@@ -327,8 +363,8 @@ function versionsAnswer(
       leads: sums.leads,
       leadsPer100: sums.conversations === 0 ? null : (sums.leads / sums.conversations) * 100,
       firstDay: sums.firstDay,
-    }),
-  );
+    };
+  });
   // Code-unit order, as the stores sort: a locale's collation could differ by host.
   const firstOf = (row: WireVersion): string => row.firstDay ?? '\uffff';
   versions.sort((a, b) =>
@@ -352,18 +388,20 @@ export const HANDLER_ROLES: Readonly<Record<string, AdminRole>> = Object.freeze(
 });
 
 /**
- * The read handlers by action name. `prices` stays on the server; the browser gets costs, never
- * the price table.
+ * The read handlers by action name. `prices` and `toolPrices` stay on the server; the browser gets
+ * costs, never the price table.
  */
 export function createHandlers(
   prices: AdminPrices,
+  toolPrices: AdminToolPrices = {},
 ): Readonly<Record<string, AdminDashboardHandler>> {
+  const pricing: Pricing = { models: prices, tools: toolPrices };
   return {
     /** Daily rows of the range, priced, with resolution rates. */
     days: async (request) => {
       const query = range(object(request.input));
       const days = await request.store.days(query, request.signal);
-      return daysAnswer(days, query.from, query.to, prices);
+      return daysAnswer(days, query.from, query.to, pricing);
     },
 
     /**
@@ -374,7 +412,7 @@ export function createHandlers(
       const { from, to, bot } = range(object(request.input));
       if (bot === undefined) throw invalid('bot is required.');
       const days = await request.store.days({ from, to, bot, source: 'chat' }, request.signal);
-      return versionsAnswer(days, { from, to, bot }, prices);
+      return versionsAnswer(days, { from, to, bot }, pricing);
     },
 
     /**

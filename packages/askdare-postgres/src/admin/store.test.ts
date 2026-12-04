@@ -271,6 +271,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.6 database', () => {
     expect(report.applied).toEqual([
       { part: 'admin', version: 1, name: 'create the admin store' },
       { part: 'admin', version: 2, name: 'add prompt versions' },
+      { part: 'admin', version: 3, name: 'add web search calls' },
     ]);
     expect((await conversations.info(conversationId))?.botId).toBe('support');
     const rows = await schema.pool.query(`select 1 from ${CONVERSATIONS_TABLE}`);
@@ -322,7 +323,10 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.7 database', () => {
 
   it('upgrades without losing rows, and reads them as the default version', async () => {
     const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
-    expect(report.applied).toEqual([{ part: 'admin', version: 2, name: 'add prompt versions' }]);
+    expect(report.applied).toEqual([
+      { part: 'admin', version: 2, name: 'add prompt versions' },
+      { part: 'admin', version: 3, name: 'add web search calls' },
+    ]);
     for (const table of [
       TURNS_TABLE,
       RATINGS_TABLE,
@@ -354,7 +358,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.7 database', () => {
     expect((await admin.transcript('old')).map((record) => record.version)).toEqual(['default']);
     expect((await admin.diagnose())[0]).toEqual({
       status: 'ok',
-      title: 'Postgres admin store: schema version 2.',
+      title: `Postgres admin store: schema version ${ADMIN_PART.migrations.length}.`,
     });
 
     // Later records of the same day add to the old rows when they are the default version, and
@@ -384,5 +388,45 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.7 database', () => {
     ]);
     const v1 = await admin.conversations({ ...range, version: 'v1', order: 'latest', limit: 10 });
     expect(v1.items.map((item) => item.conversationId)).toEqual(['new']);
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.8 database', () => {
+  let schema: TestSchema;
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const AT = NOW - DAY_MS;
+
+  beforeAll(async () => {
+    schema = await createTestSchema();
+    // The admin part as 0.8 shipped it, with a day's row written by 0.8's store.
+    const released = { ...ADMIN_PART, migrations: ADMIN_PART.migrations.slice(0, 2) };
+    await migrateParts(schema.pool, [CONVERSATIONS_PART, released]);
+    await schema.pool.query(`
+      insert into ${TURN_DAYS_TABLE} (day, bot, version, model, source, turns, input_tokens,
+        output_tokens)
+      values ('${day(AT)}', 'support', 'default', 'model-a', 'chat', 2, 200, 20)`);
+  });
+
+  afterAll(async () => {
+    await schema.drop();
+  });
+
+  it('upgrades without a backfill: old rows read as no web searches, and new turns add theirs', async () => {
+    const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
+    expect(report.applied).toEqual([{ part: 'admin', version: 3, name: 'add web search calls' }]);
+
+    const admin = postgresAdminStore({ pool: schema.pool });
+    const range = { from: day(AT), to: day(AT), bot: 'support' };
+    const before = await admin.days(range);
+    expect(before.turns.map((row) => [row.turns, row.webSearchCalls])).toEqual([[2, 0]]);
+
+    await admin.recordTurn(turn({ conversationId: 'a', at: AT + 1, webSearchCalls: 4 }));
+    await admin.recordTurn(turn({ conversationId: 'b', at: AT + 2 }));
+    const after = await admin.days(range);
+    expect(after.turns.map((row) => [row.turns, row.webSearchCalls])).toEqual([[4, 4]]);
+    const stored = await schema.pool.query<{ detail: { webSearchCalls?: number } }>(
+      `select detail from ${TURNS_TABLE} where conversation_id = 'a'`,
+    );
+    expect(stored.rows.map((row) => row.detail.webSearchCalls)).toEqual([4]);
   });
 });

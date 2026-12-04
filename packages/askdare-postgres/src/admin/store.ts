@@ -7,6 +7,7 @@ import type {
   AdminStore,
   AdminStoredRating,
   AdminTranscriptRecord,
+  AdminTurnRecord,
   ConversationStoreCheck,
 } from '@boldare/askdare';
 import {
@@ -171,6 +172,12 @@ const usageOf = (row: UsageRow): AdminDayRow['usage'] => ({
   outputTokens: Number(row.output_tokens),
   reasoningTokens: Number(row.reasoning_tokens),
 });
+
+/** A turn's web searches as a whole count of 0 or more; anything else counts as none. */
+const searchesOf = (record: AdminTurnRecord): number => {
+  const calls = record.webSearchCalls;
+  return typeof calls === 'number' && Number.isFinite(calls) && calls > 0 ? Math.round(calls) : 0;
+};
 
 interface KeyRow {
   readonly conversation_id: string;
@@ -347,7 +354,9 @@ export function postgresAdminStore(
         check: record.check,
         newConversation: record.newConversation,
         unanswered: record.unanswered,
+        webSearchCalls: record.webSearchCalls,
       };
+      const searches = searchesOf(record);
       const tokens = [
         usage.inputTokens,
         usage.cachedInputTokens,
@@ -377,12 +386,13 @@ export function postgresAdminStore(
         if (inserted.rowCount === 0) return false;
         await client.query(
           `insert into ${TURN_DAYS_TABLE} (day, bot, model, source, turns, failed, unanswered,
-             ${USAGE_COLUMNS.join(', ')}, version)
-           values ($1::date, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12)
+             ${USAGE_COLUMNS.join(', ')}, version, web_search_calls)
+           values ($1::date, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            on conflict (day, bot, version, model, source) do update set
              turns = ${TURN_DAYS_TABLE}.turns + 1,
              failed = ${TURN_DAYS_TABLE}.failed + excluded.failed,
              unanswered = ${TURN_DAYS_TABLE}.unanswered + excluded.unanswered,
+             web_search_calls = ${TURN_DAYS_TABLE}.web_search_calls + excluded.web_search_calls,
              ${USAGE_COLUMNS.map((column) => `${column} = ${TURN_DAYS_TABLE}.${column} + excluded.${column}`).join(', ')}`,
           [
             day,
@@ -393,6 +403,7 @@ export function postgresAdminStore(
             record.unanswered ? 1 : 0,
             ...tokens,
             version,
+            searches,
           ],
         );
         if (record.newConversation) {
@@ -526,11 +537,12 @@ export function postgresAdminStore(
           turns: number;
           failed: number;
           unanswered: number;
+          web_search_calls: number;
         }
       >(
         db(),
         `select to_char(day, 'YYYY-MM-DD') as day, bot, version, model,
-           ${['turns', 'failed', 'unanswered', ...USAGE_COLUMNS].map(total).join(', ')}
+           ${['turns', 'failed', 'unanswered', 'web_search_calls', ...USAGE_COLUMNS].map(total).join(', ')}
          from ${TURN_DAYS_TABLE} where ${where}
          group by day, bot, version, model order by day, bot, version, model`,
         values,
@@ -570,6 +582,7 @@ export function postgresAdminStore(
             failed: Number(row.failed),
             unanswered: Number(row.unanswered),
             usage: usageOf(row),
+            webSearchCalls: Number(row.web_search_calls),
           }),
         ),
         bots: botRows.map(

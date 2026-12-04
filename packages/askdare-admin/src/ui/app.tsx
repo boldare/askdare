@@ -12,6 +12,7 @@ import type {
   WireTokens,
   WireTranscript,
   WireVersions,
+  WireWebSearch,
 } from '../wire';
 import {
   daysBetween,
@@ -259,7 +260,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
     return {
       day,
       turns: sum(models, (r) => r.turns),
-      cost: sum(models, (r) => r.cost ?? 0),
+      cost: sum(models, (r) => (r.cost ?? 0) + (r.webSearchCost ?? 0)),
       unanswered: sum(models, (r) => r.unanswered),
       conversations,
       up: sum(bots, (r) => r.up),
@@ -273,7 +274,14 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
   const maxCost = Math.max(...perDay.map((row) => row.cost), 0);
   const byModel = new Map<
     string,
-    { bot: string; model: string; turns: number; tokens: WireTokens; cost: number | null }
+    {
+      bot: string;
+      model: string;
+      turns: number;
+      tokens: WireTokens;
+      cost: number | null;
+      webSearch: WireWebSearch;
+    }
   >();
   for (const row of data.models) {
     const id = `${row.bot}\u0000${row.model}`;
@@ -286,6 +294,13 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         output: into.tokens.output + row.tokens.output,
       };
       into.cost = into.cost === null || row.cost === null ? null : into.cost + row.cost;
+      into.webSearch = {
+        calls: into.webSearch.calls + row.webSearchCalls,
+        cost:
+          into.webSearch.cost === null || row.webSearchCost === null
+            ? null
+            : into.webSearch.cost + row.webSearchCost,
+      };
     } else {
       byModel.set(id, {
         bot: row.bot,
@@ -293,9 +308,11 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         turns: row.turns,
         tokens: row.tokens,
         cost: row.cost,
+        webSearch: { calls: row.webSearchCalls, cost: row.webSearchCost },
       });
     }
   }
+  const unpriced = [...totals.unpriced, ...(totals.webSearch.cost === null ? ['web search'] : [])];
 
   return (
     <section>
@@ -303,10 +320,15 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         <Tile
           label="Cost"
           value={formatCost(totals.cost)}
-          {...(totals.unpriced.length > 0
-            ? { hint: `no price: ${totals.unpriced.join(', ')}` }
-            : {})}
+          {...(unpriced.length > 0 ? { hint: `no price: ${unpriced.join(', ')}` } : {})}
         />
+        {totals.webSearch.calls > 0 ? (
+          <Tile
+            label="Web search"
+            value={formatCost(totals.webSearch.cost)}
+            hint={`${formatInteger(totals.webSearch.calls)} searches`}
+          />
+        ) : null}
         <Tile label="New conversations" value={formatInteger(totals.conversations)} />
         <Tile
           label="Turns"
@@ -390,6 +412,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
               <th scope="col">Cached</th>
               <th scope="col">Output tokens</th>
               <th scope="col">Cost</th>
+              <th scope="col">Web search</th>
             </tr>
           </thead>
           <tbody>
@@ -402,12 +425,25 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
                 <td>{formatInteger(row.tokens.cachedInput)}</td>
                 <td>{formatInteger(row.tokens.output)}</td>
                 <td>{formatCost(row.cost)}</td>
+                <td>
+                  <WebSearch search={row.webSearch} />
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </Scroll>
     </section>
+  );
+}
+
+/** Web searches' fee with their count, or a dash without any. */
+function WebSearch({ search }: { readonly search: WireWebSearch }) {
+  if (search.calls === 0) return <>–</>;
+  return (
+    <>
+      {formatCost(search.cost)} <small class="ad-muted">n={formatInteger(search.calls)}</small>
+    </>
   );
 }
 
@@ -445,6 +481,7 @@ function Versions({ state }: { readonly state: { data?: WireVersions; error?: st
               <th scope="col">Failed</th>
               <th scope="col">Cost</th>
               <th scope="col">Per conversation</th>
+              <th scope="col">Web search</th>
               <th scope="col">👍</th>
               <th scope="col">👎</th>
               <th scope="col">👎 share</th>
@@ -464,6 +501,9 @@ function Versions({ state }: { readonly state: { data?: WireVersions; error?: st
                 <td>{row.turns === 0 ? '–' : formatCost(row.cost)}</td>
                 <td>
                   {row.costPerConversation === null ? '–' : formatCost(row.costPerConversation)}
+                </td>
+                <td>
+                  <WebSearch search={row.webSearch} />
                 </td>
                 <td>{formatInteger(row.up)}</td>
                 <td>{formatInteger(row.down)}</td>

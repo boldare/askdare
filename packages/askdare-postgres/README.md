@@ -51,6 +51,8 @@ await migrate({ parts: ['conversations', 'admin'] });
 
 Version 2 of `admin` adds [prompt versions](https://askdare.vercel.app/docs/prompt-versions): a `version` column on every admin table, which the daily tables' keys include, and an index for one version's conversation list. Rows written before it read as `default`, the version that answered them, and none are lost. Adding the columns rewrites no table. Rebuilding the daily tables' keys and building the index block admin writes for a moment, which askdare makes after the response, so no answer waits.
 
+Version 3 of `admin` (askdare 0.9) adds web search counts for the dashboard's fees: a `web_search_calls` column on the daily turn table, with a default of 0. It rewrites no table and needs no backfill: the days before read as no searches. Instances still on the previous version keep writing while it runs, and their turns count no searches.
+
 Version 2 of `conversations` adds an index for the compaction lookup. Its build blocks appends to conversations for a moment; on a very large table, build it beforehand with `create index concurrently` ([custom stores](https://askdare.vercel.app/docs/custom-store#the-compaction-lookup)).
 
 The database user that migrates needs the right to create tables, and for the `knowledge` part the right to create the `vector` extension (pgvector is a trusted extension, so a database owner may). The app's own user then only needs `select`, `insert`, `update` and `delete` on them.
@@ -157,7 +159,7 @@ try {
 
 ## Admin store
 
-`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage per turn, ratings with their comments, daily counters per bot, [prompt version](https://askdare.vercel.app/docs/prompt-versions) and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
+`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage and web searches per turn, ratings with their comments, daily counters per bot, [prompt version](https://askdare.vercel.app/docs/prompt-versions) and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
 
 ```ts
 import { postgresAdminStore, postgresConversations } from '@boldare/askdare-postgres';

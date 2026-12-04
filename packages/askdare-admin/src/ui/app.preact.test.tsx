@@ -24,6 +24,7 @@ const answers: Record<string, unknown> = {
       tokens: { input: 0, cachedInput: 0, output: 0 },
       cost: 0,
       unpriced: [],
+      webSearch: { calls: 0, cost: 0 },
     },
   },
   versions: {
@@ -38,6 +39,7 @@ const answers: Record<string, unknown> = {
         failed: 3,
         cost: 12.5,
         costPerConversation: 0.03125,
+        webSearch: { calls: 120, cost: 1.2 },
         up: 60,
         down: 15,
         downShare: { rate: 0.2, n: 75 },
@@ -54,6 +56,7 @@ const answers: Record<string, unknown> = {
         failed: 0,
         cost: null,
         costPerConversation: null,
+        webSearch: { calls: 0, cost: 0 },
         up: 0,
         down: 1,
         downShare: { rate: 1, n: 1 },
@@ -107,6 +110,62 @@ describe('dashboard app', () => {
     expect(root.textContent).toContain('<script>x</script>');
     expect(root.textContent).toContain('<b>hi</b>');
     expect(root.querySelector('script, b')).toBeNull();
+    render(null, root);
+  });
+
+  it('shows web search as its own line of the costs, and flags it without a price', async () => {
+    const searched = (cost: number | null) => {
+      const row = {
+        day: '2026-11-25',
+        bot: 'support',
+        model: 'model-a',
+        turns: 3,
+        failed: 0,
+        unanswered: 0,
+        tokens: { input: 1000, cachedInput: 0, output: 100 },
+        cost: 2,
+        webSearchCalls: 40,
+        webSearchCost: cost,
+      };
+      const days = answers['days'] as { totals: object };
+      return {
+        ...days,
+        models: [row],
+        totals: {
+          ...days.totals,
+          turns: 3,
+          cost: 2 + (cost ?? 0),
+          webSearch: { calls: 40, cost },
+        },
+      };
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    const tiles = () =>
+      [...root.querySelectorAll('.ad-tile')].slice(0, 2).map((tile) => tile.textContent);
+    const row = () =>
+      [...(root.querySelectorAll('tbody')[1]?.querySelector('tr')?.children ?? [])].map(
+        (cell) => cell.textContent,
+      );
+
+    const priced: DashboardHost = {
+      call: async (action) => (action === 'days' ? searched(0.4) : answers[action]),
+    };
+    await act(() => render(<App host={priced} />, root));
+    await flush();
+    await act(() => click(root, 'Overview'));
+    await flush();
+    expect(tiles()).toEqual(['Cost2.40', 'Web search0.4040 searches']);
+    expect(row().slice(-2)).toEqual(['2.00', '0.40 n=40']);
+    render(null, root);
+
+    const unpriced: DashboardHost = {
+      call: async (action) => (action === 'days' ? searched(null) : answers[action]),
+    };
+    await act(() => render(<App host={unpriced} />, root));
+    await flush();
+    expect(tiles()).toEqual(['Cost2.00no price: web search', 'Web searchno price40 searches']);
+    expect(row().slice(-2)).toEqual(['2.00', 'no price n=40']);
     render(null, root);
   });
 
@@ -276,6 +335,7 @@ describe('dashboard app', () => {
       '3',
       '12.50',
       '0.0313',
+      '1.20 n=120',
       '60',
       '15',
       '20% n=75',
@@ -289,6 +349,7 @@ describe('dashboard app', () => {
       '0',
       '0',
       '0',
+      '–',
       '–',
       '–',
       '0',
