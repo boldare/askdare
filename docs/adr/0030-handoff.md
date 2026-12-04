@@ -1,6 +1,7 @@
 # ADR-0030: Handoff to a human
 
 - **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p1, c1, c2, c3 and c4. Decisions 2, 5, 6 and 9 are amended below ("As built in 0.7").
+- **Amended by:** [ADR-0044](0044-live-chat.md) (2026-12-04): with a live channel, the bot stops while a person is asked or writing (decision 8), and four states follow `requested`.
 - **Date:** 2026-11-26
 - **Related:** [ADR-0031](0031-forms-and-leads.md) (the form a handoff collects contact details with, and falls back to). Built by tasks 0.7-p1 (transports), c1 (protocol), c2 (chat state), c3 (bot and handler) and c4 (UI).
 
