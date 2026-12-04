@@ -161,6 +161,18 @@ test('an API that fails gives the “unavailable” answer and no card', async (
   await expect(reply.getByRole('group', { name: 'Suggested replies' })).toHaveCount(0);
 });
 
+test('the page’s chat speaks Polish with ?lang=pl', async ({ page }) => {
+  await page.goto(`${APP}/examples/space?lang=pl`);
+  const chat = page.locator('[data-askdare-root]');
+  const reply = await ask(chat, 'Następny start? [space:launches]');
+  const launches = card(reply, 'get_next_launches');
+  await expect(launches.locator('figcaption')).toHaveText('Najbliższe starty');
+  await expect(launches.locator('.space-status')).toHaveText('Potwierdzony');
+  await expect(
+    reply.getByRole('group', { name: 'Proponowane odpowiedzi' }).getByRole('button'),
+  ).toHaveText(['Pokaż kolejny', 'Gdzie jest ta wyrzutnia?', 'Powiadamiaj mnie o startach']);
+});
+
 test('the widget speaks Polish on a Polish page, cards and options included', async ({ page }) => {
   await page.goto(`${HOST}?bot=space&lang=pl`);
   await page.getByRole('button', { name: /Otwórz czat|Open chat/ }).click();

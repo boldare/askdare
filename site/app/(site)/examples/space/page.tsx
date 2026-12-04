@@ -20,6 +20,8 @@ export const metadata: Metadata = {
 
 const SOURCE = `${GITHUB_URL}/tree/main/site/examples/space`;
 
+type Search = Promise<Record<string, string | string[] | undefined>>;
+
 /** What each card shows, and the askdare feature behind it. */
 const CARDS = [
   {
@@ -48,9 +50,13 @@ const CARDS = [
   },
 ] as const;
 
-/** Mission Control (0.9-d2): the chat inside the page, beside what each of its cards shows. */
-export default function SpacePage() {
-  const config = getChatConfig({ bots, bot: 'space', locale: 'en' });
+/**
+ * Mission Control (0.9-d2): the chat inside the page, beside what each of its cards shows. The page
+ * is English; `?lang=pl` shows the chat, its cards and options in Polish.
+ */
+export default async function SpacePage({ searchParams }: { readonly searchParams: Search }) {
+  const locale = (await searchParams).lang === 'pl' ? 'pl' : 'en';
+  const config = getChatConfig({ bots, bot: 'space', locale });
   return (
     <div className="demo space-page" data-theme="aura">
       <SiteHeader
