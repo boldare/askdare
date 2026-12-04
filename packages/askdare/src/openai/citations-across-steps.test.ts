@@ -5,9 +5,10 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { type BotDefinition, createBot } from '../bot/define-bot';
+import { itemHistory } from '../conversations/history';
 import { memoryConversations } from '../conversations/memory';
-import type { ConversationStore } from '../conversations/port';
-import type { ModelGateway } from '../gateway';
+import type { ConversationStore, StoredItem } from '../conversations/port';
+import type { CitedSource, ModelGateway, SearchedSource, TurnRequest } from '../gateway';
 import { knowledgeDocument } from '../knowledge/document';
 import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex, memoryKnowledgeStore } from '../knowledge/memory-index';
@@ -20,12 +21,11 @@ import { type FixtureEvent, OPENAI_TEST_BASE_URL, sseStream, textTurnEvents } fr
 
 /**
  * A turn that searches the knowledge and calls another tool (an MCP tool, say) in one step, then
- * answers in the next. Found live on the site's docs bot with DeepWiki (PR #299): such answers
- * reached the widget without citations. These tests show where they get lost: askdare keeps the
- * sources of every step of a turn, so the answer step's annotations become citations. An answer
- * step without annotations has nothing to cite. That is what the live symptom points to when
- * `file_search` ran in an earlier response, not yet recorded live
- * (tasks/0.8.x-p5-file-citations-across-steps.md).
+ * answers in the next. Found live on the site's docs bot with DeepWiki (PR #299): OpenAI annotates
+ * only an answer written in the response that ran `file_search`, so such answers came without
+ * citations. askdare keeps the sources of every step of a turn: the answer step's annotations
+ * become citations, and an answer step without any shows the files the earlier searches returned
+ * (0.8.x-p5), live and after a reload.
  */
 const server = setupServer();
 let gateway: ModelGateway;
@@ -83,7 +83,7 @@ async function where(mode: Mode): Promise<Where> {
   return { conversationId, conversations: store };
 }
 
-async function turn(bot: ReturnType<typeof createBot>, at: Where) {
+async function turn(bot: ReturnType<typeof createBot>, at: Where, extra?: Partial<TurnRequest>) {
   const events: ProtocolEvent[] = [];
   await gateway.runTurn({
     bot,
@@ -95,6 +95,7 @@ async function turn(bot: ReturnType<typeof createBot>, at: Where) {
     messageId: 'msg_r',
     signal: new AbortController().signal,
     emit: (event) => events.push(event),
+    ...extra,
   });
   return {
     text: events.flatMap((event) => (event.type === 'text.delta' ? [event.delta] : [])).join(''),
@@ -201,16 +202,117 @@ describe('file_search, then another tool, then the answer', () => {
       ]);
     });
 
-    it('has nothing to cite when the answer step comes without annotations', async () => {
+    it("shows the earlier step's files under an answer step without annotations", async () => {
       // What the docs bot got live: the step that searched called a tool, and the answer step's
-      // text came with `annotations: []`. The search results are still at hand (step 1), but no
-      // annotation says which of them the answer used.
+      // text came with `annotations: []`. The files the search returned are what it read.
       serve(searchAndCall, answer(false));
       const { text, citations } = await turn(docsBot, await where(mode));
 
       expect(text).toContain('Pixel');
+      expect(citations).toEqual([
+        { index: 1, title: 'Team handbook', url: 'https://example.test/handbook' },
+      ]);
+    });
+
+    it('never tells the eval observer that the answer cited the files it only read', async () => {
+      const searched: SearchedSource[] = [];
+      const cited: CitedSource[] = [];
+      serve(searchAndCall, answer(false));
+      await turn(docsBot, await where(mode), {
+        observe: {
+          searched: (source) => searched.push(source),
+          cited: (citation) => cited.push(citation),
+          dropped: () => undefined,
+        },
+      });
+
+      expect(searched).toHaveLength(1);
+      expect(cited).toEqual([]);
+    });
+
+    it('adds nothing to an answer whose own step searched', async () => {
+      // There, missing annotations mean the model cited nothing.
+      // The recorded turn: one response that searched and answered, without its annotation.
+      const strip = (item: Record<string, unknown>): Record<string, unknown> =>
+        item['type'] === 'message'
+          ? {
+              ...item,
+              content: (item['content'] as Record<string, unknown>[]).map((part) => ({
+                ...part,
+                annotations: [],
+              })),
+            }
+          : item;
+      serve(
+        recorded
+          .filter((event) => event.type !== 'response.output_text.annotation.added')
+          .map((event) =>
+            event === completed
+              ? { ...completed, response: { ...completed.response, output: output.map(strip) } }
+              : 'item' in event
+                ? { ...event, item: strip(event['item'] as Record<string, unknown>) }
+                : event,
+          ),
+      );
+      const { text, citations } = await turn(docsBot, await where(mode));
+
+      expect(bodies).toHaveLength(1);
+      expect(text).toContain('Pixel');
       expect(citations).toEqual([]);
     });
+  });
+
+  it('item store: stores the files with the answer, and history shows the same sources', async () => {
+    const at = await where('stateless');
+    serve(searchAndCall, answer(false));
+    const live = await turn(docsBot, at);
+
+    const { items } = await at.conversations.page(at.conversationId);
+    const stored = items.at(-1) as Extract<StoredItem, { type: 'message' }>;
+    expect(stored.parts).toEqual([
+      expect.objectContaining({
+        type: 'text',
+        citations: [{ title: 'Team handbook', url: 'https://example.test/handbook' }],
+      }),
+    ]);
+    const { messages } = await itemHistory(at.conversations)(at.conversationId, {});
+    expect(messages.at(-1)?.citations).toEqual(live.citations);
+  });
+
+  it('OpenAI conversations: history rebuilds the sources from the stored search', async () => {
+    serve(searchAndCall, answer(false));
+    const live = await turn(docsBot, await where('conversation'));
+    const message = output[1] as { id: string; content: Record<string, unknown>[] };
+    const oldestFirst = [
+      {
+        id: 'msg_visitor',
+        type: 'message',
+        role: 'user',
+        status: 'completed',
+        content: [{ type: 'input_text', text: 'What is the office dog called?' }],
+      },
+      search,
+      call,
+      { id: 'fco_code', type: 'function_call_output', call_id: 'call_code', output: '{}' },
+      { ...message, content: message.content.map((part) => ({ ...part, annotations: [] })) },
+    ];
+    server.use(
+      http.get(`${OPENAI_TEST_BASE_URL}/conversations/conv_recorded/items`, () =>
+        HttpResponse.json({
+          object: 'list',
+          data: oldestFirst.toReversed(),
+          first_id: message.id,
+          last_id: 'msg_visitor',
+          has_more: false,
+        }),
+      ),
+    );
+    const messages = await conversations.listMessages('conv_recorded');
+
+    expect(messages.at(-1)?.citations).toEqual(live.citations);
+    expect(messages.at(-1)?.citations).toEqual([
+      { index: 1, title: 'Team handbook', url: 'https://example.test/handbook' },
+    ]);
   });
 });
 

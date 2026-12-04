@@ -42,7 +42,7 @@ What the 0.8 release left open and fits in a patch, from "Known gaps" below, pla
 - `p2` (done, 2026-12-04): what rotating `CHAT_SECRET` changes besides sessions (pseudonyms, prompt experiments, console sessions, `doctor` and `eval`) in [Privacy](docs/privacy.md#rotating-secrets), with a checklist in [Going public](docs/going-public.md#rotating-the-chat-secret);
 - `p3` (done, 2026-12-04): `askdare eval`'s estimate raised to what the release's live run spent: 8,000 tokens per turn without a baseline, re-runs counted for a quarter of the cases, and the refusal prints its parts (ADR-0035, "As built in 0.8-q3");
 - `p4`, done: a turn on an item store no longer fails as "busy" when a handoff or form note lands while it streams;
-- [`p5`](tasks/0.8.x-p5-file-citations-across-steps.md): an answer from a vector store keeps its sources when the model called another tool (an MCP tool, say) between the search and the answer. Found on the docs bot with DeepWiki (PR #299). askdare keeps every step's sources, but OpenAI's answer step came without `file_citation` annotations. It needs a live recording first, then the maintainer's choice between rebuilding the sources from the turn's search results and documenting the limit.
+- `p5` (done, 2026-12-04): an answer from a vector store keeps its sources when the model called another tool (an MCP tool, say) between the search and the answer. OpenAI's answer step comes without `file_citation` annotations, so askdare lists the files the turn's earlier searches returned, live and in history.
 
 Two lines of "Known gaps" that looked like patches aren't: a text for web search and web search fees in the admin records both change the public API, so they are 0.9's c1 and w1.
 
