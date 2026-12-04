@@ -87,6 +87,7 @@ export function adminWriter(
               usage: report.compaction
                 ? addUsage(report.usage, report.compaction.usage)
                 : report.usage,
+              ...(report.webSearchCalls ? { webSearchCalls: report.webSearchCalls } : {}),
               steps: report.steps,
               tools: report.tools.map(({ name, outcome }) => ({ name, outcome })),
               citations: turn.citations,

@@ -290,6 +290,8 @@ export const chat = createChatHandler({
       dashboard: adminDashboard({
         // What you pay per million tokens, by model ID, in your currency.
         prices: { 'your-model-id': { input: 1.25, cachedInput: 0.125, output: 10 } },
+        // Only for bots with webSearch: what you pay per 1,000 web search calls.
+        toolPrices: { webSearch: { per1000Calls: 10 } },
       }),
     },
   },
@@ -299,11 +301,12 @@ export const chat = createChatHandler({
 The dashboard has no route, sign-in or storage of its own: the console serves it, checks access and passes it the store. Its **Dashboard** view shows, for the last 7, 30 or 90 days, for all bots or one:
 
 - **Cost** per bot, day and model, from your `prices`. A model without a price shows its tokens and "no price". askdare keeps tokens, not money, and holds no price table: OpenAI changes prices, and you know what you pay.
+- **Web search** for bots with [`webSearch`](knowledge-base.md#web-search-as-a-fallback): the searches OpenAI billed and their fee, from `toolPrices.webSearch.per1000Calls`, as a tile of its own and a column by bot and model and by version. The costs include the fee; without the price, the searches are counted, their fee shows "no price" and the costs leave it out. Copy the price per 1,000 calls from [OpenAI's pricing](https://developers.openai.com/api/docs/pricing) (the "Tools" table); the search content's tokens are already in the model's cost. Turns recorded before 0.9 have no count and read as none. See [Costs](costs.md#web-search).
 - **Conversations, turns, 👍 and 👎** per day.
 - **Unanswered questions:** completed answers without sources from bots with knowledge, plus withheld and failed ones. A heuristic, and the dashboard says so.
 - **Leads and handoffs** per day, handoffs by outcome, and the **resolution rate**: the share of new conversations without a handoff, per day.
 - **The most expensive conversations,** and **the 👎 answers with the visitors' comments.** Open one to review the conversation.
-- **[Prompt versions](prompt-versions.md):** once you pick a bot, a **Version** filter narrows every view to one of its versions, and the **Versions** view compares them side by side: conversations, turns, cost, ratings, the unanswered share, the handoff rate, leads and the first day each version answered, every rate next to its n. See [Reading a comparison](prompt-versions.md#reading-a-comparison).
+- **[Prompt versions](prompt-versions.md):** once you pick a bot, a **Version** filter narrows every view to one of its versions, and the **Versions** view compares them side by side: conversations, turns, cost (web search included), ratings, the unanswered share, the handoff rate, leads and the first day each version answered, every rate next to its n. See [Reading a comparison](prompt-versions.md#reading-a-comparison).
 
 `dashboard` needs `admin.store`; the route doesn't load without it. Playground turns are left out.
 

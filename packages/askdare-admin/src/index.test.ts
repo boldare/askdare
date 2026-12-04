@@ -40,6 +40,19 @@ describe('adminDashboard', () => {
     ).not.toThrow();
   });
 
+  it('refuses a web search price that is not a number of 0 or more', () => {
+    for (const per1000Calls of [-1, Number.NaN, Number.POSITIVE_INFINITY, '10']) {
+      expect(() =>
+        adminDashboard({ toolPrices: { webSearch: { per1000Calls: per1000Calls as number } } }),
+      ).toThrow(TypeError);
+    }
+    expect(() =>
+      adminDashboard({ toolPrices: { webSearch: null as unknown as { per1000Calls: number } } }),
+    ).toThrow(TypeError);
+    expect(() => adminDashboard({ toolPrices: { webSearch: { per1000Calls: 10 } } })).not.toThrow();
+    expect(() => adminDashboard({ toolPrices: {} })).not.toThrow();
+  });
+
   it('keeps no model IDs or prices of its own', () => {
     expect(adminDashboard().script).not.toMatch(/gpt-|o\d-mini/);
   });

@@ -166,5 +166,15 @@ alter table ${BOT_DAYS_TABLE} add primary key (day, bot, version, source);
 create index ${SUMMARIES_VERSION_INDEX}
   on ${SUMMARIES_TABLE} (bot, version, first_at)`,
     },
+    {
+      version: 3,
+      name: 'add web search calls',
+      // 0.9-w1. The daily rows count web searches, which the dashboard prices. Rows written before
+      // ran none that were recorded, so they read as 0: with a constant default, `add column` is a
+      // catalog change, with no table rewrite and no backfill. A turn's own count goes in its
+      // `detail`, which needs no migration.
+      sql: `
+alter table ${TURN_DAYS_TABLE} add column web_search_calls bigint not null default 0`,
+    },
   ],
 };

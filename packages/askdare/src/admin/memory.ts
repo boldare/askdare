@@ -20,6 +20,7 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] extends object ? Mutable<T[K]
 interface TurnRow extends Mutable<AdminDayRow> {
   readonly version: string;
   readonly source: AdminSource;
+  webSearchCalls: number;
 }
 interface BotRow extends Mutable<AdminBotDayRow> {
   readonly version: string;
@@ -92,6 +93,7 @@ export function memoryAdminStore(): AdminStore {
         failed: 0,
         unanswered: 0,
         usage: zeroUsage(),
+        webSearchCalls: 0,
       };
       turnRows.set(id, row);
     }
@@ -140,6 +142,7 @@ export function memoryAdminStore(): AdminStore {
       if (record.outcome === 'failed') row.failed += 1;
       if (record.unanswered) row.unanswered += 1;
       addUsage(row.usage, record.usage);
+      row.webSearchCalls += record.webSearchCalls ?? 0;
       if (record.newConversation) {
         botRow(record.bot, versionOf(record), record.at, record.source).conversations += 1;
       }
@@ -181,7 +184,7 @@ export function memoryAdminStore(): AdminStore {
         version(row) &&
         (range.bot === undefined || row.bot === range.bot);
 
-      const turnTotals = new Map<string, Mutable<AdminDayRow>>();
+      const turnTotals = new Map<string, Mutable<AdminDayRow> & { webSearchCalls: number }>();
       for (const row of turnRows.values()) {
         if (!wanted(row)) continue;
         const id = key(row.day, row.bot, row.version, row.model);
@@ -196,6 +199,7 @@ export function memoryAdminStore(): AdminStore {
             failed: 0,
             unanswered: 0,
             usage: zeroUsage(),
+            webSearchCalls: 0,
           };
           turnTotals.set(id, total);
         }
@@ -203,6 +207,7 @@ export function memoryAdminStore(): AdminStore {
         total.failed += row.failed;
         total.unanswered += row.unanswered;
         addUsage(total.usage, row.usage);
+        total.webSearchCalls += row.webSearchCalls;
       }
       const botTotals = new Map<string, Mutable<AdminBotDayRow>>();
       for (const row of botRows.values()) {

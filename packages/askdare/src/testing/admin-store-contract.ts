@@ -187,8 +187,11 @@ export function adminStoreContract(
     );
   };
 
-  const turnRow = (rows: readonly AdminDayRow[], d: string, bot: string, model: string) =>
-    rows.find((row) => row.day === d && row.bot === bot && row.model === model);
+  /** A day's row of a bot and model, its web searches read as 0 when the store returns none. */
+  const turnRow = (rows: readonly AdminDayRow[], d: string, bot: string, model: string) => {
+    const row = rows.find((row) => row.day === d && row.bot === bot && row.model === model);
+    return row ? { ...row, webSearchCalls: row.webSearchCalls ?? 0 } : undefined;
+  };
   const botRow = (rows: readonly AdminBotDayRow[], d: string, bot: string) =>
     rows.find((row) => row.day === d && row.bot === bot);
   /** A row's or record's prompt version: one without reads as `default` (ADR-0039). */
@@ -238,6 +241,7 @@ export function adminStoreContract(
           outputTokens: 70,
           reasoningTokens: 17,
         },
+        webSearchCalls: 0,
       });
       expect(turnRow(turns, day(1), support, 'contract-other')?.failed).toBe(1);
       expect(turnRow(turns, day(2), support, 'contract-model')?.turns).toBe(1);
@@ -248,6 +252,34 @@ export function adminStoreContract(
         `${day(2)} contract-model`,
       ]);
       expect(botRow(bots, day(1), support)?.conversations).toBe(2);
+    });
+
+    test('sums web searches per day, bot and model, reading none as 0', async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      const b = conversation();
+      await store.recordTurn(
+        turn(a, { bot: support, at: at(5, 1), webSearchCalls: 2, newConversation: true }),
+      );
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 2), webSearchCalls: 3 }));
+      // Without the field, as core writes a turn that ran none, and records before 0.9.
+      await store.recordTurn(turn(b, { bot: support, at: at(5, 3), newConversation: true }));
+      await store.recordTurn(
+        turn(b, { bot: support, at: at(5, 4), model: 'contract-other', webSearchCalls: 1 }),
+      );
+      await store.recordTurn(turn(b, { bot: support, at: at(6, 1) }));
+      // The same turn again adds nothing.
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 2), webSearchCalls: 3 }));
+      const { turns } = await store.days({ from: day(5), to: day(6), bot: support });
+      const searched = turnRow(turns, day(5), support, 'contract-model');
+      expect([searched?.turns, searched?.webSearchCalls]).toEqual([3, 5]);
+      expect(turnRow(turns, day(5), support, 'contract-other')?.webSearchCalls).toBe(1);
+      expect(turnRow(turns, day(6), support, 'contract-model')?.webSearchCalls).toBe(0);
     });
 
     test('counts a turn written twice once', async ({ store, bot, conversation, turn }) => {

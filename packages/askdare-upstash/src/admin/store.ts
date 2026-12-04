@@ -279,10 +279,14 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
         ['cw', u.cacheWriteTokens],
         ['o', u.outputTokens],
         ['r', u.reasoningTokens],
+        // Web searches (0.9); a day's field without it, written before, reads as 0.
+        ['ws', record.webSearchCalls ?? 0],
       ];
       const increments: (string | number)[] = [];
       for (const [metric, value] of counters) {
-        if (value !== 0) increments.push(`${row}${SEP}${metric}`, Math.round(value));
+        if (Number.isFinite(value) && value !== 0) {
+          increments.push(`${row}${SEP}${metric}`, Math.round(value));
+        }
       }
       if (record.newConversation) {
         increments.push(`${botRow(record.source, record.bot, version)}${SEP}conversations`, 1);
@@ -398,11 +402,14 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
                 failed: 0,
                 unanswered: 0,
                 usage: zeroUsage(),
+                webSearchCalls: 0,
               };
               turns.set(id, row);
             }
             if (metric === 'turns' || metric === 'failed' || metric === 'unanswered') {
               row[metric] += value;
+            } else if (metric === 'ws') {
+              row.webSearchCalls = (row.webSearchCalls ?? 0) + value;
             } else {
               const usage = usageOf({ [metric]: value });
               row.usage.inputTokens += usage.inputTokens;
