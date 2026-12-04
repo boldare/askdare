@@ -1,0 +1,167 @@
+# ADR-0043: AI SDK UI and AG-UI on askdare's backend: adapters in the browser
+
+- **Status:** Proposed. Written in task 0.9-x3 with throwaway spike s13; waits on the maintainer's answers to "Questions for the maintainer". The briefs of 0.9-i1 and 0.9-i2 already follow the recommendations, marked as pending acceptance.
+- **Date:** 2026-12-04
+- **Related:** [ADR-0004](0004-threat-model.md) (the client never chooses history, tools or identifiers), [ADR-0006](0006-support-matrix-and-versioning.md) (public surface), [ADR-0011](0011-react-api-and-inline-chat.md) (a chat inside the app's page, same origin), [ADR-0015](0015-reply-options.md), [ADR-0017](0017-tool-renderers.md), [ADR-0019](0019-compliance-and-guardrails.md) (the AI notice), [ADR-0023](0023-human-check-and-react-budget.md) (the human check), [ADR-0027](0027-stream-resume.md), [ADR-0030](0030-handoff.md), [ADR-0031](0031-forms-and-leads.md), [ADR-0038](0038-tools.md) (approving a call). The roadmap's direction: askdare doesn't compete on chat UI primitives; it interoperates with AI SDK, AI Elements, assistant-ui and CopilotKit.
+
+## Context
+
+Teams that already build their chat UI with the Vercel AI SDK (`useChat`, AI Elements, assistant-ui's AI SDK runtime) or with an AG-UI client (CopilotKit, assistant-ui's AG-UI runtime) want askdare's backend behind it: the bot defined in code, its knowledge, tools, limits, budgets, handoff, forms and approvals. The maintainer chose both ecosystems for 0.9 (2026-12-02).
+
+### What the two ecosystems expect (checked 2026-12-04)
+
+Versions on npm that day: `ai` 7.1.0 and `@ai-sdk/react` 4.0.195; `@ag-ui/client` and `@ag-ui/core` 1.0.5; `@assistant-ui/react-ai-sdk` 1.4.25 (peer `ai` `^7.0.101`), `@assistant-ui/react-ag-ui` 0.1.13 (`@ag-ui/client` `^1.0.3`); `@copilotkit/react-core` 1.91.0 (`@ag-ui/client` 1.0.5, `rxjs` 7.8.1). Sources: the [stream protocol](https://ai-sdk.dev/docs/ai-sdk-ui/stream-protocol), [transport](https://ai-sdk.dev/docs/ai-sdk-ui/transport), [tool usage](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-tool-usage) and [resume](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-resume-streams) pages; AG-UI's [events](https://docs.ag-ui.com/concepts/events), [types](https://docs.ag-ui.com/sdk/js/core/types), [`AbstractAgent`](https://docs.ag-ui.com/sdk/js/client/abstract-agent), [tools](https://docs.ag-ui.com/concepts/tools) and [interrupts](https://docs.ag-ui.com/concepts/interrupts) pages; and, where the pages are vague, the published `.d.ts` and source of `ai` 7.1.0 and `@ag-ui/client` 1.0.5.
+
+- **AI SDK UI.** `useChat` keeps the messages. Its `ChatTransport` has `sendMessages({ trigger: 'submit-message' | 'regenerate-message', chatId, messageId, messages, abortSignal, headers?, body?, metadata? })`, which answers a `ReadableStream` of UI message chunks, `reconnectToStream({ chatId })`, which answers a stream or `null`, and an optional `resumeStreamIsReplay`. `DefaultChatTransport` posts every message to the server, which answers SSE with `x-vercel-ai-ui-message-stream: v1`. Chunks: `start`, `start-step`, `text-*`, `reasoning-*`, `source-url` (`sourceId`, `url`, `title?`), `source-document` (`sourceId`, `mediaType`, `title`), `file`, `data-<name>` (`id?`, `data`, `transient?`; a later part with the same `id` replaces the earlier one), `tool-input-*`, `tool-output-available`, `tool-output-error`, `tool-approval-request` (`toolCallId`, `approvalId`, `reason?`), `tool-output-denied`, `finish-step`, `finish` (`finishReason?`, `messageMetadata?`), `message-metadata`, `abort`, `error` (`errorText`). Tool approval in 7.x: a tool part goes to `approval-requested`, the app calls `addToolApprovalResponse({ id, approved })`, the part goes to `approval-responded`, and `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses` calls `sendMessages` again with that assistant message last. When a stream fails, `useChat`'s `error` is the very error the stream failed with (`AbstractChat.makeRequest` rethrows it).
+- **AG-UI.** An agent's `run(input: RunAgentInput): Observable<BaseEvent>` (rxjs) gets `threadId`, `runId`, `messages`, `tools` (the client's own tools), `context`, `state`, `forwardedProps` and `resume?`, and emits `RUN_STARTED`, `TEXT_MESSAGE_*`, `REASONING_*`, `TOOL_CALL_START`/`ARGS`/`END`/`RESULT`, `STATE_*`, `MESSAGES_SNAPSHOT`, `ACTIVITY_*`, `CUSTOM` (`name`, `value`), `RUN_FINISHED` (`result?`, `outcome?`) and `RUN_ERROR` (`message`, `code?`). `HttpAgent` posts `RunAgentInput` to a server; a subclass of `AbstractAgent` can run anything in the browser. Interrupts are in the 1.0.5 types (`RunFinishedInterruptOutcome`, `Interrupt` with `id`, `reason`, `toolCallId?`, `message?`, `responseSchema?`, `expiresAt?`, and `ResumeEntry` in the next run), although the events page still marks them draft. `connect(input)` lets a client restore a thread. There is no source or citation type.
+
+### The constraint
+
+Both ecosystems assume the client owns the conversation: AI SDK's default transport posts the whole history, and AG-UI's input carries history, tools, state and context. askdare's server never takes history, tools, instructions, a model or a conversation ID from the client (ADR-0004); the conversation is the server's, behind a resume token. A server endpoint that spoke either protocol as designed would have to ignore most of its input or trust it.
+
+### Spike s13 (throwaway branch, never pushed or merged)
+
+On a local branch, a `ChatTransport` and an `AbstractAgent` subclass of about 200 lines each, both built on core's internal `ChatClient` (`chat/chat-client.ts`) imported from source:
+- **Unit runs** on recorded askdare streams: AI SDK's `readUIMessageStream` built the expected parts; AG-UI's `runAgent`, which applies AG-UI's own event verifier, accepted every event sequence and built `agent.messages`.
+- **Live runs** against `next dev` in `site/` with `e2e/servers/mock-openai.mjs` (bot `halo`): text, a tool card (`[card]`), a form (`[form]`), a handoff with its form (`[handoff]`), an approval card (`[book]`) approved through the AI SDK path and declined through the AG-UI interrupt, and the history after it. Each request carried only the newest message; a system message, client tools and context in the input never left the browser.
+- **Findings that shape the decision:**
+  1. An answer to an approval must continue the card's UI message: a `start` chunk with a new `messageId` resets the message in `readUIMessageStream`. The server's own `tool.status` for the approved call then settles the card in place; a declined call needs a `tool-output-denied` from the transport.
+  2. A step's `tool.ui` events come after all its `tool.status` events, so a call's output is known only when the step settles: the transport holds `done` until the next event that isn't `tool.ui`, `form` or `tool.approval`.
+  3. A stream that fails with a custom error class keeps its fields in `useChat`'s `error`, so `code`, `retryAfterMs` and the text key survive without a custom part.
+  4. `ChatClient` plus the protocol's validation is 5.8 KB gzipped in a browser build; each adapter with it is 7.4 KB (AI SDK) and 6.9 KB (AG-UI), with `ai`, `@ag-ui/*` and `rxjs` external.
+  5. An event that fails validation is dropped, and the turn then ends without `message.end`, so the client resumes; a fixture with a malformed rating key showed it. The adapters inherit `ChatClient`'s resume and its tolerance of unknown events.
+
+## Decision
+
+### 1. The translation lives in the browser, over askdare's protocol
+
+**Two browser adapters, one per ecosystem, talk to askdare's existing endpoints with its access and resume tokens and translate its SSE events.** Each sends only what a visitor does now: the newest user message (its text and files), the answer to an approval card, a form submission, a rating, a handoff request. Everything else the client library holds (earlier messages, system messages, client tools, state, context, `forwardedProps`, `body`, `headers`, `metadata`) stays in the browser.
+
+- **No server or protocol change.** Protocol version 1 stays as it is, and nothing new reaches ADR-0004: the server sees the same requests as from askdare's own chat.
+- **Not a server endpoint that speaks the UI message stream or `RunAgentInput`.** It would have to discard the history, tools and state it is sent, which makes it a protocol that only looks standard, and it would still need askdare's sessions, tokens and resume, so a client would need askdare-specific code anyway. What it would gain is AG-UI's server-to-server use (an orchestrator calling askdare as one agent among many), which isn't a 0.9 goal: it is under Later, with its own decision on authentication.
+- **What "the newest message" means.** AI SDK: the last message when it is the user's; or, when it is an assistant message with a part in `approval-responded`, that approval. AG-UI: `resume` when present, else the last message when it is the user's. Anything else (`regenerate-message`, a last message from the assistant without an approval answer) is refused with `invalid_input` before any request.
+
+### 2. Both build on core's `ChatClient`, bundled, not exported
+
+**The add-ons bundle core's internal `ChatClient` and the protocol's validation at build time, through a private workspace package.** Option (c) of the brief, with one implementation: the private package `packages/askdare-client` (`"private": true`, never published) re-exports `ChatClient`, `memoryStorage`, `browserStorage` and the protocol's event types from core's source, and each add-on's `tsdown` inlines it (`noExternal`). The add-ons' `.d.ts` never names its types.
+
+- **Why not (a), each add-on its own client.** Sessions with renewal and the human check, identity, the resume policy of ADR-0027, history pages and validation are about 750 lines in `chat-client.ts` and 340 in `protocol/validate.ts`, with 1,000 lines of tests. Two more copies would drift from the server, and every protocol change would land three times.
+- **Why not (b), `@boldare/askdare/client` as public API.** `ChatClient` was designed for askdare's own chat: its options (`SafeStorage`, `translate`, the widget's language switch) and its event callback would become API under ADR-0006 and need their own size budget, and `chat/*`, a hot file for c1, b1 and h2 in 0.9, would change under an API freeze. (b) stays open: if Vue, Svelte or vanilla users ask for a framework-free client, the private package becomes a public entry later, which is additive.
+- **What it costs.** No public surface and no change to hot files now. `chat/chat-client.ts`, `chat/storage.ts` and `protocol/*` gain two consumers: a change there must keep the add-ons' tests green, which `pnpm check` runs. An add-on ships the `ChatClient` of the commit it was built from, and a server on a newer protocol version answers "please reload", as for the widget. An app that uses both `@boldare/askdare/react` and an adapter loads the client twice (5.8 KB gzipped); the docs say not to combine them on one page.
+
+### 3. Two packages
+
+| | `@boldare/askdare-ai-sdk` | `@boldare/askdare-ag-ui` |
+| --- | --- | --- |
+| Export | `askdareTransport(options)` | `AskdareAgent`, a subclass of `AbstractAgent` |
+| Peers | `ai` `^7.1.0`; `@boldare/askdare` (the same minor) | `@ag-ui/client` `^1.0.5`, `rxjs` `^7.8.1`; `@boldare/askdare` (the same minor) |
+| Not a peer | React, `@ai-sdk/react` (the app's) | React, CopilotKit, assistant-ui (the app's) |
+| Size (spike, gzipped, peers external) | 7.4 KB | 6.9 KB |
+
+- **Ranges.** `ai` 7.1.0 and `@ag-ui/client` 1.0.5 are the versions s13 checked. i1 and i2 test the lowest and the latest of each range in CI and widen a range only on a passing run. `rxjs` is a peer because `@ag-ui/client` doesn't re-export `Observable`, and the agent's `Observable` must be the one the client subscribes to; i2 checks it under pnpm's strict layout.
+- **Types.** Their `.d.ts` may name `ai`'s and `@ag-ui/*`'s types and core's public types. Core's `.d.ts` never names them, and `check-dts-no-leak` keeps checking `openai` and `next` in the add-ons too.
+- **Options, the same in both:** `config`, the value `getChatConfig` returns, as `Root` takes it (base path, bot, language, human check, forms, texts); `storage?` (default `localStorage`, the same keys as askdare's own chat, so the widget and an adapter on one origin share the conversation); `humanToken?` (decision 5); `fetch?` for tests. Methods beside the protocol of each ecosystem: `loadHistory({ before? })`, `rate(handle, rating, comment?)`, `submitForm(handle, values)`, `handoff()`, `identify(token | null)`, `setLocale(tag)`, `deleteConversation()`, each a thin call to `ChatClient`.
+
+### 4. The mapping, feature by feature
+
+"Custom" is a namespaced part or event of askdare's: `data-askdare-*` parts in the AI SDK, `askdare.*` names for `CUSTOM` events in AG-UI. Their payloads are the protocol's, so `docs/protocol.md` documents them once.
+
+#### AI SDK UI (`UIMessageChunk`)
+
+| askdare | Chunks the transport emits | How |
+| --- | --- | --- |
+| `conversation.created`, `user.ack` | none | `ChatClient` stores the resume token; the UI keeps `useChat`'s own message IDs |
+| `message.start` | `start` (`messageId`), `start-step` | Mapped. An approval's answer: `start` without `messageId` and no `start-step`, so the card's message continues (finding 1) |
+| `reasoning` | `reasoning-start`, `reasoning-end`, no delta | Mapped: an empty reasoning part, which AI Elements shows as "Thinking". askdare never sends reasoning content |
+| `text.delta` | `text-start`, `text-delta`, `text-end` | Mapped. Markdown, untrusted: decision 5 |
+| `citation` | `source-url` (`sourceId: "<index>"`, `url`, `title`), or `source-document` (`mediaType: 'application/octet-stream'`, `title`) without `url` | Mapped. The `[n]` markers stay in the text, and `sourceId` is `n` |
+| `tool.status` `running` | `tool-input-available` (`toolCallId`, `toolName`, `input: {}`) | Mapped to a `tool-<name>` part. Arguments never leave the server, so `input` is always empty |
+| `tool.status` `done`, `tool.ui` | `tool-output-available`, `output` the `tool.ui` data or `null`, once the step settles | Mapped (finding 2). Tool cards are `tool-<name>` parts the app renders by name, AI SDK's idiom for generative UI; the app types them in its `UIMessage` |
+| `tool.status` `error` | `tool-output-error`, a generic `errorText` | Mapped |
+| `replies` | `data-askdare-replies` (`items`), id `<messageId>:replies` | Custom. A click is `sendMessage({ text })` |
+| `handoff` | `data-askdare-handoff` (`state`), id `<messageId>:handoff`, so the final state replaces `requested` | Custom. The button is `transport.handoff()`, which answers `{ state, form? }` for the app's own state |
+| `form` | `data-askdare-form` (`callId`, `name`, `handle`, `purpose`), id `callId` | Custom. Fields come from `config.forms`; sending is `transport.submitForm(handle, values)` |
+| `tool.approval` | `tool-input-available`, then `tool-approval-request` (`approvalId` the handle, `reason` the summary) | Mapped to AI SDK's own approval: the part is `approval-requested`, the app calls `addToolApprovalResponse` with `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses`, and the transport sends `approval: { handle, approve }`. A decline adds `tool-output-denied`. A response `reason` isn't sent: askdare takes none. An expired card fails with `not_found` |
+| `message.end` | `finish-step`, `finish` with `finishReason` (`completed` → `stop`, `max_output_tokens` → `length`, `content_filter` → `content-filter`, others → `other`) and `messageMetadata.askdare` (`reason`, `feedback?`) | Mapped |
+| `error`, or a refused request | the stream fails with `AskdareError` (`code`, `message` in the visitor's language when the key has a text, `key?`, `params?`, `retryAfterMs?`) | Mapped (finding 3): `useChat`'s `error` is that `AskdareError` |
+| Attachments | `file` parts of the newest message are read (`data:` or `blob:` URL) and sent through `POST /attachments`; the handles go with the message | Mapped, for the kinds and sizes `config.attachments` allows; a refused file fails before the message is sent. After a reload, only the count: `metadata.askdare.attachments` |
+| Ratings | `metadata.askdare.feedback` on answers | `transport.rate(handle, rating, comment?)` |
+| A dropped connection | none: `ChatClient` resumes inside the same stream (ADR-0027) | Mapped. `reconnectToStream` answers `null` and `resumeStreamIsReplay` is `false`; `useChat`'s `resume` isn't needed |
+| History on reload | `transport.loadHistory({ before? })` answers `{ messages: UIMessage[], before? }` with the same parts as live | Mapped. The answer to an approval is merged into the card's message, as it streamed |
+| Language | `setLocale(tag)`, then new texts from `GET /config` | Mapped |
+| `regenerate-message`, editing an earlier message | refused with `invalid_input` | Not available: the server keeps one linear conversation |
+| Client tools (`onToolCall`, `addToolOutput`) | never called | Not available: tools are the server's (ADR-0004) |
+
+#### AG-UI (`BaseEvent`)
+
+| askdare | Events the agent emits | How |
+| --- | --- | --- |
+| The turn | `RUN_STARTED`, then `RUN_FINISHED` (`result: { reason, feedback? }`) or `RUN_ERROR` | One run is one askdare turn |
+| `conversation.created`, `user.ack`, `message.start` | none | The assistant message starts with its first text or tool call |
+| `reasoning` | `REASONING_START`, `REASONING_END`, without `REASONING_MESSAGE_*` | Mapped; no content |
+| `text.delta` | `TEXT_MESSAGE_START` (`role: assistant`), `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END` | Mapped |
+| `citation` | `CUSTOM` `askdare.citation` (`messageId`, `index`, `title`, `url?`) | Custom: AG-UI has no citation type |
+| `tool.status` `running` | `TOOL_CALL_START` (`toolCallId`, `toolCallName`, `parentMessageId`), `TOOL_CALL_END`, no `TOOL_CALL_ARGS` | Mapped; arguments stay on the server |
+| `tool.status` `done`, `tool.ui` | `TOOL_CALL_RESULT`, `content` the JSON of the `tool.ui` data or `null`, once the step settles | Mapped. CopilotKit and assistant-ui render tool calls by name with their result |
+| `tool.status` `error` | `TOOL_CALL_RESULT`, `content` `{"status":"error"}` | Mapped |
+| `replies`, `handoff`, `form` | `CUSTOM` `askdare.replies`, `askdare.handoff`, `askdare.form`, with the event's fields | Custom; a reply click is a new user message, the rest are agent methods as in the AI SDK table |
+| `tool.approval` | `TOOL_CALL_START`, `TOOL_CALL_END`, then `RUN_FINISHED` with `outcome: { type: 'interrupt', interrupts: [{ id: handle, reason: 'tool_call', toolCallId, message: summary, responseSchema: { approved: boolean }, expiresAt }] }` | Mapped to AG-UI's interrupt. The next run's `resume: [{ interruptId, status: 'resolved', payload: { approved } }]` sends the approval; `cancelled` declines. Live-checked with `@ag-ui/client` 1.0.5 |
+| `message.end` | `TEXT_MESSAGE_END` | Mapped; reason and rating handle in `RUN_FINISHED.result` |
+| `error`, or a refused request | `RUN_ERROR` (`message`, `code`), with `key`, `params` and `retryAfterMs` in `metadata.askdare` | Mapped |
+| Attachments | image and document parts of the newest `UserMessage` (`data` or `url` sources) are uploaded as in the AI SDK table | Mapped |
+| A dropped connection | none: `ChatClient` resumes inside the run | Mapped |
+| History on reload | `connect()` emits `MESSAGES_SNAPSHOT` (assistant messages with `toolCalls`, tool messages for cards, askdare's other fields in each message's `metadata.askdare`), then `RUN_FINISHED`, with the interrupt when the latest card is pending | Mapped; `connectAgent()` restores the thread |
+| `threadId` | never sent | The conversation is the resume token in the browser, one per bot as in the widget. A `threadId` the agent hasn't seen starts a new conversation |
+| `tools`, `context`, `state`, `forwardedProps`, earlier `messages` | never sent; a development warning when `tools` isn't empty | Not available, by design (ADR-0004). No `STATE_*` events |
+
+### 5. What the app must still provide
+
+askdare's own chat guarantees these; a third-party UI doesn't, so the adapters' docs require them, and the example pages and their e2e tests show each one:
+- **The AI notice** (ADR-0019, EU AI Act art. 50): `config.widget.texts['disclosure.text']` with `config.widget.disclosure.privacyUrl`, visible before the first message, unless the bot sets `disclosure: false`. The e2e test asserts it.
+- **Safe rendering:** answers are untrusted Markdown: no raw HTML, links only through an http(s) and `mailto:` check, no remote images unless the app allowlists them (ADR-0004, `THREAT_MODEL.md`). The example configures AI Elements' Markdown rendering that way. Reply items, form texts, handoff states, approval summaries and tool data are plain text, never Markdown or HTML (ADR-0015, ADR-0017, ADR-0031, ADR-0038).
+- **Accessibility:** focus, labels, a polite live region for new answers and statuses. The examples run axe in e2e as the site's other pages do.
+- **The human check** (ADR-0023): when `config.humanCheck` is set, the app renders the Turnstile challenge with `config.humanCheck.siteKey` and passes `humanToken`; the adapter throws at construction without it.
+- **Tool cards:** components chosen by tool name in the app's UI (AI SDK tool parts, CopilotKit's or assistant-ui's tool renderers), not `toolRenderers`, which belongs to askdare's React entry. ADR-0017's rule stays: render `data` as text, links through a URL check, and a click is a visitor message.
+
+### 6. Embedding and origin
+
+The adapters run in the app's own page, on the chat route's origin, as `Root` does (ADR-0011). The server keeps refusing cross-site `POST` and `DELETE` with `401`, so a page on another origin can't use them, and no CORS is added. They don't run inside the widget's iframe, and the widget doesn't change. Storage is first-party `localStorage` under askdare's existing keys, with the same fallback to memory.
+
+### 7. Testing
+
+- **Unit tests in each add-on** on recorded streams: one fixture per feature (text, reasoning, citations with and without URL, a tool card, a status-only tool, a failed tool, replies, handoff, forms, an approval approved and declined, every `message.end` reason, every error code, a resumed stream), recorded once from the e2e mock and kept in the private package, so both add-ons read the same streams. The AI SDK side runs them through `readUIMessageStream`; the AG-UI side through `runAgent`, whose verifier rejects an invalid sequence. Both assert that nothing but the newest message leaves the browser, with history, system messages, tools and state in the input.
+- **A coverage test:** each add-on lists the protocol event types it maps, and fails when `PROTOCOL_EVENT_TYPES` has one it doesn't list. A new event, such as live chat's in h1, then gets a deliberate mapping.
+- **e2e on the site,** against the OpenAI mock like the rest: `site/app/examples/ai-sdk/` with `useChat` and AI Elements, and `site/app/examples/ag-ui/` with assistant-ui's AG-UI runtime (question 4), each covering text, citations, a tool card, replies, a form, handoff, an approval approved and declined, a reload, the AI notice and axe.
+
+### 8. Public surface, for 0.9's z1
+
+- **`@boldare/askdare-ai-sdk`:** `askdareTransport`, `AskdareTransportOptions`, the returned `AskdareTransport` type (the `ChatTransport` and the methods of decision 3), `AskdareError`, `AskdareUIMessage` (a `UIMessage` typed with askdare's metadata and data parts); the data part names `data-askdare-replies`, `data-askdare-handoff` and `data-askdare-form` with their payloads, and `metadata.askdare`.
+- **`@boldare/askdare-ag-ui`:** `AskdareAgent`, `AskdareAgentOptions`, the same methods; the `CUSTOM` names `askdare.citation`, `askdare.replies`, `askdare.handoff` and `askdare.form` with their values; `RUN_FINISHED.result`, `metadata.askdare` on `RUN_ERROR` and the interrupt's shape (`reason: 'tool_call'`, payload `{ approved }`).
+- **Core:** nothing at runtime. The adapters take what `getChatConfig` returns; that type is reachable today only as `ReturnType<typeof getChatConfig>`, and z1 decides whether to export it by name as `ChatConfig`.
+
+## Consequences
+
+- **Teams on AI SDK UI or AG-UI get askdare's backend without giving up their UI,** and askdare's guarantees on the server stay whole: the client still chooses nothing ADR-0004 forbids.
+- **What the UI guarantees moves to the app:** the AI notice, safe rendering, accessibility and the human check. The docs make them requirements, the examples show them, and askdare can't enforce them in someone else's components.
+- **Some of each ecosystem doesn't work with askdare:** regenerating, editing an earlier message, client tools, AG-UI state and several threads per visitor. The docs list them, and the adapters refuse or ignore them rather than fake them.
+- **Two more packages to release and keep current** with ecosystems that change monthly (`ai` 5, 6 and 7 all still get releases). The ranges are narrow on purpose, and i1 and i2 add `ai@latest` and `@ag-ui/client@latest` to the nightly canary.
+- **`chat/chat-client.ts` and `protocol/*` gain two consumers** without becoming public: a change there runs the add-ons' tests too.
+- **No change to core, the protocol, the hot files or the React budget in 0.9.**
+
+## Questions for the maintainer
+
+Each has a recommendation, which the decisions above and the briefs of i1 and i2 follow.
+
+1. **Where does the translation live?** Recommended: in the browser, over protocol version 1 (decision 1). A server endpoint that speaks either protocol goes under Later, for AG-UI's server-to-server use.
+2. **What do the adapters build on?** Recommended: core's `ChatClient`, bundled through a private workspace package (decision 2, option c). Alternatives: (a) a client in each add-on; (b) a public `@boldare/askdare/client`, now.
+3. **Packages and ranges?** Recommended: `@boldare/askdare-ai-sdk` with peer `ai` `^7.1.0`, and `@boldare/askdare-ag-ui` with peers `@ag-ui/client` `^1.0.5` and `rxjs` `^7.8.1`, each released by hand from 0.1.0 like the other add-ons.
+4. **Which AG-UI client for the example page and e2e?** Recommended: assistant-ui's AG-UI runtime (`@assistant-ui/react-ag-ui`), which runs a local agent with no server runtime. CopilotKit is checked by hand in i2 and documented if it works without its own runtime server.
+5. **Approvals as each ecosystem's own mechanism?** Recommended: yes, AI SDK's tool approval parts and AG-UI's interrupts, as the spike ran them. The fallback, if a client doesn't support AG-UI interrupts yet, is a `CUSTOM` `askdare.approval` event and an `approve(handle, approve)` method on the agent; i2 reports which clients need it.
+6. **One conversation per bot per browser, shared with the widget?** Recommended: yes, the same storage keys, so switching UIs keeps the conversation; a new AG-UI `threadId` starts a new one, as "New chat" does in the widget.
+
+## Alternatives considered
+
+- **Server endpoints that speak the UI message stream and `RunAgentInput`** (`createChatHandler` serving `POST /ai-sdk` and `POST /ag-ui`). Standard clients would work with `DefaultChatTransport` and `HttpAgent` unchanged, but the endpoints would discard the history, tools and state they are sent, still need askdare's session and resume tokens in headers or `body`, and add a second and third wire format to the protocol's versioning. The gain, AG-UI's server-to-server use, isn't wanted in 0.9.
+- **The UI message stream as askdare's own protocol, version 2.** One fewer translation for AI SDK users, but it would tie askdare's wire format and its versioning to the AI SDK's releases, leave AG-UI to translate anyway, and break every deployed widget.
+- **Translating on the server and keeping the client's history as a hint.** Rejected by ADR-0004: history from the client is untrusted input the model would read as its own past.
+- **One package for both ecosystems** (`@boldare/askdare-interop`). Fewer packages, but each app would install the other ecosystem's peers or get warnings, and the two change on different schedules.
