@@ -59,6 +59,8 @@ defineBot({
 
 Tell the model in `instructions` when to use the documents, for example "Answer questions about our products only from the documents you can search, and cite them."
 
+**Sources when the bot also calls a tool.** OpenAI marks which documents an answer cites only when the answer is written in the same model call as the search. If the model searches, then calls one of your tools (or an MCP tool) and answers after it, the answer comes back without those marks. askdare then lists the documents that the message's searches returned. These are the documents the model read, which may be more than it used. An answer whose own call searched and cited nothing still shows no sources. History shows the same list after a reload, with either conversation store. `askdare eval` doesn't count these documents as cited. With [your own index](#your-own-index), citations are part of the answer's text, so they keep their exact sources in this case too.
+
 ## Costs and limits
 
 - File search is billed per call, and the retrieved chunks count as input tokens. Vector store storage is billed per GB per day above the free tier. See OpenAI pricing.
