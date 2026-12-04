@@ -123,6 +123,7 @@ mkdir -p .claude/skills && cp -R node_modules/@boldare/askdare/skills/askdare .c
 | Fix a chat that doesn't work | [Troubleshooting](troubleshooting.md) |
 | Answer from your documents, with citations | [Knowledge base](knowledge-base.md) |
 | Let the bot call your own functions | [Tools](tools.md) |
+| See features put together for a use case: order status, bookings, leads to a CRM | [Examples](examples.md) |
 | Know who is signed in | [Signed-in visitors](identity.md) |
 | Accept images and PDFs | [Attachments](attachments.md) |
 | Let visitors dictate | [Voice input](voice-input.md) |

@@ -274,3 +274,5 @@ For each server, `askdare doctor` checks that it answers and lists its tools wit
 - **Reserved names.** `file_search` (a knowledge base in a vector store), `search_knowledge` (a knowledge base in your own index, see [Knowledge base](knowledge-base.md#your-own-index)), `web_search` ([web search](knowledge-base.md#web-search-as-a-fallback)) and `suggest_replies` (reply options, `widget.replies: 'suggest'`) are built in; `defineBot` refuses a tool with any of these names. `suggest_replies` runs none of your code and shows no status to the visitor.
 
 The demo site has working examples in [`site/tools.ts`](../site/tools.ts), `book_call` among them, which waits for approval.
+
+[Examples](examples.md) has recipes that put tools together with cards, reply options, forms and handoff: order status, booking a consultation, a product page assistant.

@@ -42,6 +42,17 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
       'identity',
     ],
   },
+  {
+    title: 'Examples',
+    pages: [
+      'examples',
+      'recipe-order-status',
+      'recipe-booking',
+      'recipe-product-page',
+      'recipe-slack-crm',
+      'recipe-analytics',
+    ],
+  },
   { title: 'Look and feel', pages: ['styling', 'themes', 'texts', 'react'] },
   {
     title: 'Running it',
