@@ -163,6 +163,48 @@ describe('token service', () => {
     });
   });
 
+  it('opens every sealed type of the previous secret during rotation, but not its pseudonyms', async () => {
+    const old = await createTokenService({ secret: OLD_SECRET });
+    const rotated = await createTokenService({ secret: SECRET, previousSecrets: [OLD_SECRET] });
+    const retired = await createTokenService({ secret: SECRET });
+    const conversation = { visitorId: VISITOR, conversationId: 'conv_1' };
+    const admin = await old.issueAdmin({ subject: 'secret', fingerprint: 'f', role: 'owner' });
+    const sealed = {
+      resume: (await old.issueResume('support', conversation)).token,
+      feedback: (await old.issueFeedback('support', { ...conversation, itemId: 'msg_1' })).token,
+      history: (
+        await old.issueHistoryCursor('support', { conversationId: 'conv_1', before: 'b', skip: 0 })
+      ).token,
+      doctor: (await old.issueDoctor()).token,
+      eval: (await old.issueEval()).token,
+      admin: admin.token,
+      reference: await old.sealAdminReference('conv_1', admin.grant.session, admin.expiresAt),
+    };
+    const open = (tokens: typeof old) =>
+      Promise.all([
+        tokens.verifyResume(sealed.resume, 'support'),
+        tokens.verifyFeedback(sealed.feedback, 'support'),
+        tokens.verifyHistoryCursor(sealed.history, 'support'),
+        tokens.verifyDoctor(sealed.doctor),
+        tokens.verifyEval(sealed.eval),
+        tokens.verifyAdmin(sealed.admin),
+      ]);
+    await expect(open(rotated)).resolves.toBeDefined();
+    await expect(
+      rotated.openAdminReference(sealed.reference, admin.grant.session),
+    ).resolves.toEqual({ conversationId: 'conv_1' });
+    // Pseudonyms use the current secret only: the same user gets a new one from the rotation on.
+    expect(await rotated.pseudonym('user:42')).toBe(await retired.pseudonym('user:42'));
+    expect(await rotated.pseudonym('user:42')).not.toBe(await old.pseudonym('user:42'));
+    // Once the previous secret is removed, nothing it sealed opens.
+    await expect(retired.verifyResume(sealed.resume, 'support')).rejects.toThrow();
+    await expect(retired.verifyDoctor(sealed.doctor)).rejects.toThrow();
+    await expect(retired.verifyEval(sealed.eval)).rejects.toThrow();
+    await expect(
+      retired.openAdminReference(sealed.reference, admin.grant.session),
+    ).resolves.toBeUndefined();
+  });
+
   it('refuses short or low-entropy secrets at startup', async () => {
     await expect(createTokenService({ secret: 'too-short' })).rejects.toThrow(/at least 32/);
     await expect(createTokenService({ secret: 'a'.repeat(64) })).rejects.toThrow(/random/);
