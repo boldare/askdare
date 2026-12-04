@@ -41,7 +41,7 @@ What the 0.8 release left open and fits in a patch, from "Known gaps" below, pla
 - [`p1`](tasks/0.8.x-p1-doctor-memory-stores.md): `doctor` warns about every in-memory store in production (the turn log, the memory conversation, file and admin stores; rate limits already have their warning). It changes a few lines of `server/handler.ts`, so it lands before 0.9's r1a or h1 starts;
 - [`p2`](tasks/0.8.x-p2-rotate-chat-secret.md): docs for rotating `CHAT_SECRET`: what changes for pseudonyms, review links, `doctor` and `eval`, with a checklist;
 - `p3` (done, 2026-12-04): `askdare eval`'s estimate raised to what the release's live run spent: 8,000 tokens per turn without a baseline, re-runs counted for a quarter of the cases, and the refusal prints its parts (ADR-0035, "As built in 0.8-q3");
-- [`p4`](tasks/0.8.x-p4-append-after-note.md): a turn on an item store no longer fails as "busy" when a handoff or form note lands while it streams;
+- `p4`, done: a turn on an item store no longer fails as "busy" when a handoff or form note lands while it streams;
 - [`p5`](tasks/0.8.x-p5-file-citations-across-steps.md): an answer from a vector store keeps its sources when the model called another tool (an MCP tool, say) between the search and the answer. Found on the docs bot with DeepWiki (PR #299). askdare keeps every step's sources, but OpenAI's answer step came without `file_citation` annotations. It needs a live recording first, then the maintainer's choice between rebuilding the sources from the turn's search results and documenting the limit.
 
 Two lines of "Known gaps" that looked like patches aren't: a text for web search and web search fees in the admin records both change the public API, so they are 0.9's c1 and w1.
@@ -155,7 +155,6 @@ What 0.6, 0.7 and 0.8 leave open, found by their tasks and reviews. Each line na
 
 **Smaller items:**
 - A message sent at the moment a compaction is stored gets a "please wait" error (documented in [ADR-0029](docs/adr/0029-compaction-for-item-stores.md)). Later.
-- A note that `POST /handoff` or `POST /forms` appends while a turn on an item store is still running can make that turn's next append conflict, and the visitor sees "conversation busy" (ADR-0030, "As built"). 0.8.x, [p4](tasks/0.8.x-p4-append-after-note.md).
 - No browser event when a handoff is requested or a form is sent: the headless budget had no room for the 78 bytes. Later, if analytics asks for them.
 - The console's playground doesn't show a turn's usage, which reaches `onUsage` only after the stream closes. Later.
 - The launcher greeting and the unread badge were checked with VoiceOver on macOS only, not NVDA or VoiceOver on iOS. Before the next greeting change.

@@ -4,6 +4,13 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type BotDefinition, createBot } from '../bot/define-bot';
+import {
+  formSentNote,
+  formShownNote,
+  formValuesItem,
+  handoffNote,
+  storedHandoffNote,
+} from '../conversations/handoff-notes';
 import { itemHistory } from '../conversations/history';
 import { memoryConversations } from '../conversations/memory';
 import type { ConversationStore, PositionedItem, StoredItem } from '../conversations/port';
@@ -492,6 +499,175 @@ describe('stateless turns from an item store', () => {
       const items = await stored(where);
       expect(items.map((item) => item.id)).toEqual([items[0]?.id, 'itm_other']);
       expect(bodies).toHaveLength(1);
+    });
+  });
+
+  describe('a handoff or form note during the turn (ADR-0030, ADR-0031)', () => {
+    const user = (id: string, text: string): StoredItem => ({
+      id,
+      type: 'message',
+      role: 'user',
+      parts: [{ type: 'text', text }],
+    });
+
+    /** A tool that appends these items to the conversation while it runs, as `POST /forms` would. */
+    const appending = (
+      where: { readonly store: ConversationStore; readonly conversationId: string },
+      items: () => readonly StoredItem[],
+    ) =>
+      makeBot({
+        tools: [
+          defineTool({
+            name: 'get_weather',
+            description: 'Current weather for a city.',
+            input: z.object({ city: z.string() }),
+            execute: async () => {
+              await where.store.append(where.conversationId, items());
+              return { tempC: 12 };
+            },
+          }),
+        ],
+      });
+
+    const notes = (items: readonly StoredItem[]) =>
+      items.flatMap((item) => (storedHandoffNote(item) ? [item.id] : []));
+
+    it('lets the turn finish after a note between two of its appends, and history shows both', async () => {
+      const where = await newConversation();
+      serve(fixture('function-call'), textTurnEvents(['It is 12°C.']));
+      const note = handoffNote('sent');
+      const { result } = turn(where, { bot: appending(where, () => [note]) });
+      const done = await result;
+
+      const items = await stored(where);
+      // The visitor's message, the note, the rest of the answer.
+      expect(items.map((item) => item.type)).toEqual([
+        'message',
+        'message',
+        'call',
+        'call_output',
+        'message',
+      ]);
+      expect(items[1]?.id).toBe(note.id);
+      expectNoDanglingCall(items);
+      expect(done.version).toBe(items.at(-1)?.seq);
+      // The next model call read the note where it is stored.
+      expect(
+        inputOf(bodies[1]).map(
+          (item) =>
+            (item as { role?: string; type?: string }).role ?? (item as { type?: string }).type,
+        ),
+      ).toEqual(['user', 'developer', 'function_call', 'function_call_output']);
+
+      const { messages } = await itemHistory(where.store)(where.conversationId, {});
+      expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+      expect(messages[1]).toMatchObject({ text: 'It is 12°C.', handoff: { state: 'sent' } });
+      expect(messages[1]?.id).toBe(done.answerItemId);
+
+      // The next turn replays the same order.
+      serve(textTurnEvents(['Sure.']));
+      await turn(where, { text: 'Thanks' }).result;
+      expect(inputOf(bodies[2])).toEqual([
+        ...inputOf(bodies[1]),
+        expect.anything(),
+        expect.anything(),
+      ]);
+    });
+
+    it('puts a sent form and its handoff on the answer the form is under', async () => {
+      const where = await newConversation();
+      serve(textTurnEvents(['Hello.']), fixture('function-call'), textTurnEvents(['It is 12°C.']));
+      await turn(where).result;
+      // The visitor asked for a person after the first answer and sees the handoff's form.
+      const callId = 'hv_form1';
+      await where.store.append(where.conversationId, [
+        formShownNote('contact', callId, 'handoff'),
+        handoffNote('requested', callId),
+      ]);
+      const sent = () => [
+        formSentNote('contact', callId),
+        formValuesItem([['Topic', 'pricing']]),
+        handoffNote('sent', callId),
+      ];
+      await turn(where, { text: 'Weather?', bot: appending(where, sent) }).result;
+
+      const items = await stored(where);
+      expectNoDanglingCall(items);
+      expect(notes(items)).toHaveLength(4);
+      const { messages } = await itemHistory(where.store)(where.conversationId, {});
+      expect(messages.map((message) => message.role)).toEqual([
+        'user',
+        'assistant',
+        'user',
+        'assistant',
+      ]);
+      expect(messages[1]).toMatchObject({
+        text: 'Hello.',
+        handoff: { state: 'sent' },
+        forms: [{ callId, name: 'contact', state: 'sent' }],
+      });
+      expect(messages[3]).toMatchObject({ text: 'It is 12°C.' });
+      expect(messages[3]?.handoff).toBeUndefined();
+      expect(messages[3]?.forms).toBeUndefined();
+    });
+
+    it("lets the turn start after a note lands before its visitor's message", async () => {
+      const memory = memoryConversations();
+      const store: ConversationStore = {
+        ...memory,
+        async context(id, options) {
+          const context = await memory.context(id, options);
+          await memory.append(id, [handoffNote('unavailable')]);
+          return context;
+        },
+      };
+      const where = await newConversation(store);
+      serve(textTurnEvents(['Hello.']));
+      await turn(where).result;
+      const items = await stored(where);
+      expect(items.map((item) => (item.type === 'message' ? item.role : item.type))).toEqual([
+        'developer',
+        'user',
+        'assistant',
+      ]);
+    });
+
+    it('still ends the turn as busy when a visitor message lands with the note', async () => {
+      const where = await newConversation();
+      serve(fixture('function-call'));
+      const bot = appending(where, () => [handoffNote('sent'), user('itm_other', 'Hey')]);
+      await expect(turn(where, { bot }).result).rejects.toMatchObject({ code: 'rate_limited' });
+      const items = await stored(where);
+      expect(items.map((item) => item.type)).toEqual(['message', 'message', 'message']);
+      expect(bodies).toHaveLength(1);
+    });
+
+    it('still ends the turn as busy when a visitor message lands after the note', async () => {
+      const where = await newConversation();
+      serve(fixture('function-call'));
+      const bot = appending(where, () => [handoffNote('sent')]);
+      // The re-read finds a visitor's message the conflict didn't count yet.
+      const store: ConversationStore = {
+        ...where.store,
+        async page(id, options) {
+          await where.store.append(id, [user('itm_late', 'Hey')]);
+          return where.store.page(id, options);
+        },
+      };
+      await expect(
+        turn({ store, conversationId: where.conversationId }, { bot }).result,
+      ).rejects.toMatchObject({ code: 'rate_limited' });
+      expect((await stored(where)).map((item) => item.id).at(-1)).toBe('itm_late');
+    });
+
+    it('takes a form value only right after its sent note', async () => {
+      const where = await newConversation();
+      serve(fixture('function-call'));
+      const bot = appending(where, () => [
+        handoffNote('sent'),
+        formValuesItem([['Topic', 'pricing']]),
+      ]);
+      await expect(turn(where, { bot }).result).rejects.toMatchObject({ code: 'rate_limited' });
     });
   });
 
