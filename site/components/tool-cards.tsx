@@ -4,7 +4,9 @@ import './tool-cards.css';
 import * as Chat from '@boldare/askdare/react';
 import type { ReactElement } from 'react';
 // Types only: the tools run on the server and never reach this bundle.
+import type { issPosition, nextLaunches, spacePicture } from '@/examples/space/tools';
 import type { currentTime, exchangeRate } from '@/tools';
+import { spaceRenderers } from './space-cards';
 
 /** The current time a tool looked up, as a card under the answer (ADR-0017). */
 function TimeCard({ data }: Chat.ToolRendererProps<typeof currentTime>): ReactElement {
@@ -58,4 +60,14 @@ function RateCard({ data }: Chat.ToolRendererProps<typeof exchangeRate>): ReactE
 export const toolRenderers = {
   get_current_time: TimeCard,
   get_exchange_rate: RateCard,
-} satisfies Chat.ToolRenderers<[typeof currentTime, typeof exchangeRate]>;
+  // Mission Control's (examples/space/tools.ts).
+  ...spaceRenderers,
+} satisfies Chat.ToolRenderers<
+  [
+    typeof currentTime,
+    typeof exchangeRate,
+    typeof issPosition,
+    typeof nextLaunches,
+    typeof spacePicture,
+  ]
+>;

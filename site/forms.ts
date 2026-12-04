@@ -65,3 +65,43 @@ export const handoffForm = defineForm({
   ],
   submit: { en: 'Send', pl: 'Wyślij' },
 });
+
+/**
+ * Mission Control's lead form (0.9-d2): the model shows it when a visitor wants to hear about
+ * launches. It goes to the same onLead as Brightloop's, which logs it without the values.
+ */
+export const launchAlertsForm = defineForm({
+  name: 'launch_alerts',
+  description:
+    'Sign-up for email alerts about upcoming rocket launches. Show it when the visitor wants to be told about launches.',
+  title: { en: 'Launch alerts', pl: 'Powiadomienia o startach' },
+  fields: [
+    { name: 'email', type: 'email', label: 'Email', required: true },
+    {
+      name: 'launches',
+      type: 'select',
+      label: { en: 'Which launches', pl: 'Które starty' },
+      options: [
+        { value: 'all', label: { en: 'Every launch', pl: 'Wszystkie' } },
+        { value: 'crewed', label: { en: 'Crewed launches', pl: 'Załogowe' } },
+        { value: 'nearby', label: { en: 'Launches near me', pl: 'W pobliżu' } },
+      ],
+      // The bot can go on talking about these launches; it never sees the email.
+      toModel: true,
+    },
+    {
+      name: 'consent',
+      type: 'consent',
+      label: {
+        en: 'Send me launch alerts by email.',
+        pl: 'Chcę dostawać powiadomienia o startach e-mailem.',
+      },
+      required: true,
+    },
+  ],
+  submit: { en: 'Sign up', pl: 'Zapisz mnie' },
+  done: {
+    en: 'You’re on the list! (This is a demo: no alerts will be sent.)',
+    pl: 'Zapisano! (To demo: nie wyślemy żadnych powiadomień).',
+  },
+});

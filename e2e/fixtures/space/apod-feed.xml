@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:apod="https://science.nasa.gov/apod/">
+<channel>
+	<title>APOD Basic</title>
+	<description>APOD Basic markup feed.</description>
+	<link>https://science.nasa.gov/</link>
+	<atom:link href="https://science.nasa.gov/feed/apod-basic/" rel="self" type="application/rss+xml" />
+	<language>en-us</language>
+	<item>
+		<title>Northern Mercury from BepiColombo</title>
+		<link>https://science.nasa.gov/image-article/apod-2026-december-4-northern-mercury-from-bepicolombo/</link>
+		<guid isPermaLink="true">https://science.nasa.gov/image-article/apod-2026-december-4-northern-mercury-from-bepicolombo/</guid>
+		<pubDate>Fri, 04 Dec 2026 05:05:00 +0000</pubDate>
+		<apod:url>https://science.nasa.gov/image-article/apod-2026-december-4-northern-mercury-from-bepicolombo/</apod:url>
+		<apod:hdurl>https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Mercury_north_pole_bepicolomboM-CAM_1.jpg?w=8533&#038;h=8533&#038;fit=clip</apod:hdurl>
+		<apod:discussion>https://asterisk.apod.com/discuss_apod.php?date=261204</apod:discussion>
+		<apod:credit><![CDATA[<a href="https://www.esa.int/missions/about-us/directorates/science/bepicolombo">ESA/BepiColombo/MTM</a><br>License: <a href="https://creativecommons.org/licenses/by-sa/3.0/igo/">CC BY-SA 3.0 IGO</a>]]></apod:credit>
+		<apod:copyright><![CDATA[<a href="https://www.esa.int/missions/about-us/directorates/science/bepicolombo">ESA/BepiColombo/MTM</a><br>License: <a href="https://creativecommons.org/licenses/by-sa/3.0/igo/">CC BY-SA 3.0 IGO</a>]]></apod:copyright>
+		<apod:alt>The cratered surface of Mercury along the terminator is seen from orbit behind one of BepiColombo&#039;s solar arrays.</apod:alt>
+		<apod:primary_image_alt>The cratered surface of Mercury along the terminator is seen from orbit behind one of BepiColombo&#039;s solar arrays.</apod:primary_image_alt>
+		<apod:explanation><![CDATA[<strong>Explanation:</strong> <a href="https://www.esa.int/media/mercury-s-shadowy-north-pole-revealed-by-m-cam-1">Mercury's shadowy north polar region</a> is captured in this spacecraft selfie. The image was taken by BepiColombo's Monitoring Camera 1 on 8 January 2025, during <a href="https://www.esa.int/articles/about-us/directorates/science/bepicolombo/top-three-images-from-bepicolombo-s-sixth-mercury-flyby">its sixth flyby</a> of the Solar System's innermost planet. Seen left of one of the spacecraft solar arrays are large craters along Mercury's terminator, the shadow boundary between planetary night and day. Located very near <a href="https://science.nasa.gov/image-article/apod-2012-december-1-northern-mercury/">Mercury's north pole itself</a>, the crater rim walls can cast permanent shadows on the crater floors. That creates some of the coldest places in the Solar System on the planet <a href="https://science.nasa.gov/mercury/">closest to the Sun</a>! On November 21, after an 8 year journey through the inner Solar System, <a href="https://www.esa.int/articles/about-us/directorates/operations/bepicolombo-safely-in-mercury-orbit-despite-unexpected-challenge">the BepiColombo spacecraft</a> achieved orbit around Mercury. That makes it only the second <a href="https://science.nasa.gov/image-article/apod-2026-june-13-interplanetary-earth/">spacecraft from Earth</a> to do so, following the <a href="https://science.nasa.gov/mission/messenger/">MESSENGER mission</a> that reached Mercury orbit in 2011. This December, BepiColombo will release two separate Mercury orbiters to explore the <a href="https://www.smithsonianmag.com/science-nature/the-seven-most-amazing-discoveries-weve-made-by-exploring-mercury-180984109/">still enigmatic</a> world, ESA's <a href="https://www.esa.int/articles/about-us/directorates/science/bepicolombo/mercury-planetary-orbiter">Mercury Planetary Orbiter</a> and JAXA's <a href="https://www.esa.int/articles/about-us/directorates/science/bepicolombo/mercury-magnetospheric-orbiter-mio">Mercury Magnetospheric Orbiter</a>.<br><br><strong>Tomorrow's picture:</strong> MESSENGER's First Day]]></apod:explanation>
+		<description><![CDATA[<strong>Explanation:</strong> <a href="https://www.esa.int/media/mercury-s-shadowy-north-pole-revealed-by-m-cam-1">Mercury's shadowy north polar region</a> is captured in this spacecraft selfie. The image was taken by BepiColombo's Monitoring Camera 1 on 8 January 2025, during <a href="https://www.esa.int/articles/about-us/directorates/science/bepicolombo/top-three-images-from-bepicolombo-s-sixth-mercury-flyby">its sixth flyby</a> of the Solar System's innermost planet. Seen left of one of the spacecraft solar arrays are large craters along Mercury's terminator, the shadow boundary between planetary night and day. Located very near <a href="https://science.nasa.gov/image-article/apod-2012-december-1-northern-mercury/">Mercury's north pole itself</a>, the crater rim walls can cast permanent shadows on the crater floors. That creates some of the coldest places in the Solar System on the planet <a href="https://science.nasa.gov/mercury/">closest to the Sun</a>! On November 21, after an 8 year journey through the inner Solar System, <a href="https://www.esa.int/articles/about-us/directorates/operations/bepicolombo-safely-in-mercury-orbit-despite-unexpected-challenge">the BepiColombo spacecraft</a> achieved orbit around Mercury. That makes it only the second <a href="https://science.nasa.gov/image-article/apod-2026-june-13-interplanetary-earth/">spacecraft from Earth</a> to do so, following the <a href="https://science.nasa.gov/mission/messenger/">MESSENGER mission</a> that reached Mercury orbit in 2011. This December, BepiColombo will release two separate Mercury orbiters to explore the <a href="https://www.smithsonianmag.com/science-nature/the-seven-most-amazing-discoveries-weve-made-by-exploring-mercury-180984109/">still enigmatic</a> world, ESA's <a href="https://www.esa.int/articles/about-us/directorates/science/bepicolombo/mercury-planetary-orbiter">Mercury Planetary Orbiter</a> and JAXA's <a href="https://www.esa.int/articles/about-us/directorates/science/bepicolombo/mercury-magnetospheric-orbiter-mio">Mercury Magnetospheric Orbiter</a>.<br><br><strong>Tomorrow's picture:</strong> MESSENGER's First Day]]></description>
+		<content:encoded><![CDATA[<!doctype html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title> APOD: 2026 December 4 - Northern Mercury from BepiColombo</title>
+<link rel="canonical" href="https://science.nasa.gov/image-article/apod-2026-december-4-northern-mercury-from-bepicolombo/">
+<!-- gsfc meta tags -->
+<meta name="orgcode" content="661">
+<meta name="rno" content="Dana Bolles">
+<meta name="content-owner" content="Robert Nemiroff">
+<meta name="webmaster" content="Stephen.F.Fantasia.1">
+<meta name="description" content="Explanation: Mercury&#039;s shadowy north polar region is captured in this spacecraft selfie. The image was taken by BepiColombo&#039;s Monitoring Camera 1 on 8 January 2025, during its sixth flyby of the Solar System&#039;s innermost planet. Seen left of one of the spacecraft solar arrays are large craters along Mercury&#039;s terminator, the shadow boundary between planetary night and day. Located very near Mercury&#039;s north pole itself, the crater rim walls can cast permanent shadows on the crater floors. That creates some of the coldest places in the Solar System on the planet closest to the Sun! On November 21, after an 8 year journey through the inner Solar System, the BepiColombo spacecraft achieved orbit around Mercury. That makes it only the second spacecraft from Earth to do so, following the MESSENGER mission that reached Mercury orbit in 2011. This December, BepiColombo will release two separate Mercury orbiters to explore the still enigmatic world, ESA&#039;s Mercury Planetary Orbiter and JAXA&#039;s Mercury Magnetospheric Orbiter.Tomorrow&#039;s picture: MESSENGER&#039;s First Day">
+<!-- -->
+<meta name="keywords" content="northern mercury from bepicolombo">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Northern Mercury from BepiColombo">
+<meta property="og:url" content="https://science.nasa.gov/image-article/apod-2026-december-4-northern-mercury-from-bepicolombo/">
+<meta property="og:site_name" content="NASA Science">
+<meta property="og:image" content="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Mercury_north_pole_bepicolomboM-CAM_1.jpg?w=8533&#038;h=8533&#038;fit=clip">
+<meta property="og:image:secure_url" content="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Mercury_north_pole_bepicolomboM-CAM_1.jpg?w=8533&#038;h=8533&#038;fit=clip">
+<meta property="og:image:alt" content="The cratered surface of Mercury along the terminator is seen from orbit behind one of BepiColombo&#039;s solar arrays.">
+<meta property="article:published_time" content="2026-12-04T00:05:00-05:00">
+<meta property="article:modified_time" content="2026-12-03T14:53:12-05:00">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Northern Mercury from BepiColombo">
+<meta name="twitter:site" content="@NASA">
+<meta name="twitter:creator" content="@NASA">
+<meta name="twitter:image" content="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Mercury_north_pole_bepicolomboM-CAM_1.jpg?w=8533&#038;h=8533&#038;fit=clip">
+</head>
+<body BGCOLOR="#F4F4FF" text="#000000" link="#0000FF" vlink="#7F0F9F"
+alink="#FF0000">
+
+<center>
+<h1> Astronomy Picture of the Day </h1>
+<p>
+
+<a href="https://science.nasa.gov/apod/archive/">Discover the cosmos!</a>
+Each day a different image or photograph of our fascinating universe is
+featured, along with a brief explanation written by a professional astronomer.
+<p>
+
+2026 December 4<br>
+
+<a href="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Mercury_north_pole_bepicolomboM-CAM_1.jpg">
+<IMG SRC="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Mercury_north_pole_bepicolomboM-CAM_1.jpg" alt="The cratered surface of Mercury along the terminator is seen from orbit behind one of BepiColombo&#039;s solar arrays."></a>
+</center>
+
+<center>
+<b> Northern Mercury from BepiColombo </b> <br>
+
+<b>Image Credit &
+<a href="https://science.nasa.gov/apod/about-apod/">Copyright</a>:</b>
+
+<a href="https://www.esa.int/missions/about-us/directorates/science/bepicolombo">ESA/BepiColombo/MTM</a><br>License: <a href="https://creativecommons.org/licenses/by-sa/3.0/igo/">CC BY-SA 3.0 IGO</a>
+</center>
+
+<p>
+
+<b> Explanation: </b>
+
+<strong>Explanation:</strong> <a href="https://www.esa.int/media/mercury-s-shadowy-north-pole-revealed-by-m-cam-1">Mercury's shadowy north polar region</a> is captured in this spacecraft selfie. The image was taken by BepiColombo's Monitoring Camera 1 on 8 January 2025, during <a href="https://www.esa.int/articles/about-us/directorates/science/bepicolombo/top-three-images-from-bepicolombo-s-sixth-mercury-flyby">its sixth flyby</a> of the Solar System's innermost planet. Seen left of one of the spacecraft solar arrays are large craters along Mercury's terminator, the shadow boundary between planetary night and day. Located very near <a href="https://science.nasa.gov/image-article/apod-2012-december-1-northern-mercury/">Mercury's north pole itself</a>, the crater rim walls can cast permanent shadows on the crater floors. That creates some of the coldest places in the Solar System on the planet <a href="https://science.nasa.gov/mercury/">closest to the Sun</a>! On November 21, after an 8 year journey through the inner Solar System, <a href="https://www.esa.int/articles/about-us/directorates/operations/bepicolombo-safely-in-mercury-orbit-despite-unexpected-challenge">the BepiColombo spacecraft</a> achieved orbit around Mercury. That makes it only the second <a href="https://science.nasa.gov/image-article/apod-2026-june-13-interplanetary-earth/">spacecraft from Earth</a> to do so, following the <a href="https://science.nasa.gov/mission/messenger/">MESSENGER mission</a> that reached Mercury orbit in 2011. This December, BepiColombo will release two separate Mercury orbiters to explore the <a href="https://www.smithsonianmag.com/science-nature/the-seven-most-amazing-discoveries-weve-made-by-exploring-mercury-180984109/">still enigmatic</a> world, ESA's <a href="https://www.esa.int/articles/about-us/directorates/science/bepicolombo/mercury-planetary-orbiter">Mercury Planetary Orbiter</a> and JAXA's <a href="https://www.esa.int/articles/about-us/directorates/science/bepicolombo/mercury-magnetospheric-orbiter-mio">Mercury Magnetospheric Orbiter</a>.<br><br><strong>Tomorrow's picture:</strong> MESSENGER's First Day
+<p> <center>
+
+
+<p> <hr>
+<a href="https://science.nasa.gov/image-article/apod-2026-december-3-the-dragons-egg/">&lt;</a>
+| <a href="https://science.nasa.gov/apod/archive/">Archive</a>
+| <a href="https://science.nasa.gov/apod/archive/">Index</a>
+| <a href="https://science.nasa.gov/apod/archive/">Search</a>
+| <a href="https://science.nasa.gov/apod/calendar/">Calendar</a>
+| <a href="/feed/apod-basic/">RSS</a>
+| <a href="https://science.nasa.gov/apod/education-links/">Education</a>
+| <a href="https://science.nasa.gov/apod/about-apod/">About APOD</a>
+| <a href="https://asterisk.apod.com/discuss_apod.php?date=261204">Discuss</a>
+| &gt;
+
+<hr><p>
+<b> Authors & editors: </b>
+Jerry Bonnell, Cecilia Chirenti, Robert Nemiroff, Keighley Rockcliffe<br>
+<b>NASA Official: </b> Dana Bolles<a href="https://science.nasa.gov/apod/about-apod/">Specific rights apply</a>.<br>
+<a href="http://www.nasa.gov/about/highlights/HP_Privacy.html">NASA Web
+Privacy Policy and Important Notices</a><br>
+<b>A service of:</b>
+<a href="http://astrophysics.gsfc.nasa.gov/">ASD</a> at
+<a href="http://www.nasa.gov/">NASA</a> /
+<a href="http://www.nasa.gov/centers/goddard/">GSFC</a>
+<br><b>&</b> <a href="http://www.mtu.edu/">Michigan Tech. U.</a><br>
+</center>
+</body>
+</html>]]></content:encoded>
+	</item>
+	<item>
+		<title>The Dragon&#039;s Egg</title>
+		<link>https://science.nasa.gov/image-article/apod-2026-december-3-the-dragons-egg/</link>
+		<guid isPermaLink="true">https://science.nasa.gov/image-article/apod-2026-december-3-the-dragons-egg/</guid>
+		<pubDate>Thu, 03 Dec 2026 05:05:00 +0000</pubDate>
+		<apod:url>https://science.nasa.gov/image-article/apod-2026-december-3-the-dragons-egg/</apod:url>
+		<apod:hdurl>https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/dragon_egg.jpg?w=3702&#038;h=3702&#038;fit=clip</apod:hdurl>
+		<apod:discussion>https://asterisk.apod.com/discuss_apod.php?date=261203</apod:discussion>
+		<apod:credit><![CDATA[<a href="https://www.flickr.com/photos/204123224@N06/">Anirudh Shastry</a>]]></apod:credit>
+		<apod:copyright><![CDATA[<a href="https://www.flickr.com/photos/204123224@N06/">Anirudh Shastry</a>]]></apod:copyright>
+		<apod:alt>See Explanation.  Clicking on the picture will download the highest resolution version available.</apod:alt>
+		<apod:explanation><![CDATA[<strong>Explanation:</strong> <a href="https://en.wikipedia.org/wiki/Here_be_dragons">Here there be dragons</a>? There are no actual dragons in space, but the <a href="https://starman.blog/gallery/nebulae/ngc-6164-the-dragons-egg-nebula-in-ara/">featured image</a> shows a beautiful <a href="https://science.nasa.gov/universe/stories/quick-reads/decoding-nebulae/">emission nebula</a> called the <a href="https://science.nasa.gov/image-article/apod-2025-april-24-ngc-6164-a-dragons-egg/">Dragon's Egg</a>. It earned this name due to its shape and closeness to another striking nebula known as the <a href="https://science.nasa.gov/image-article/apod-2026-july-7-ngc-6188-dragons-of-ara/">Dragons of Ara</a>. What we see as the "<a href="https://science.nasa.gov/image-article/apod-2024-april-24-dragons-egg-bipolar-emission-nebula/">egg</a>" is gas that was ejected from the central star and is <a href="https://www.cfa.harvard.edu/news/understanding-ionized-gas">ionized</a> by its radiation. This seemingly <a href="https://en.wikipedia.org/wiki/HD_148937">central star</a> is still the object of active studies. It is a binary of two massive <a href="https://en.wikipedia.org/wiki/O-type_star">O-type</a> <a href="https://science.nasa.gov/universe/stars/types/">stars</a>, possibly the result of an <a href="https://www.science.org/doi/10.1126/science.adg7700">earlier merger in a triple star system</a>. They orbit each other so <a href="https://images.unsplash.com/photo-1765203219283-045dcac3a7df">closely</a> that they can't be seen as individual stars through an ordinary telescope, but detailed observation of their combined light using <a href="https://en.wikipedia.org/wiki/Binary_star#Spectroscopic_binaries">spectroscopy</a> allows us to tell them apart. In some East Asian stories, <a href="https://studycli.org/chinese-culture/chinese-dragons/">dragons</a> protect treasures of wisdom instead of <a href="https://science.nasa.gov/image-article/apod-2026-september-14-where-your-elements-came-from/">gold</a>. The Dragon's Egg is helping us to improve our knowledge of the fates and properties of massive stars.<br><br><strong>Tomorrow's picture:</strong> it's cold outside]]></apod:explanation>
+		<description><![CDATA[<strong>Explanation:</strong> <a href="https://en.wikipedia.org/wiki/Here_be_dragons">Here there be dragons</a>? There are no actual dragons in space, but the <a href="https://starman.blog/gallery/nebulae/ngc-6164-the-dragons-egg-nebula-in-ara/">featured image</a> shows a beautiful <a href="https://science.nasa.gov/universe/stories/quick-reads/decoding-nebulae/">emission nebula</a> called the <a href="https://science.nasa.gov/image-article/apod-2025-april-24-ngc-6164-a-dragons-egg/">Dragon's Egg</a>. It earned this name due to its shape and closeness to another striking nebula known as the <a href="https://science.nasa.gov/image-article/apod-2026-july-7-ngc-6188-dragons-of-ara/">Dragons of Ara</a>. What we see as the "<a href="https://science.nasa.gov/image-article/apod-2024-april-24-dragons-egg-bipolar-emission-nebula/">egg</a>" is gas that was ejected from the central star and is <a href="https://www.cfa.harvard.edu/news/understanding-ionized-gas">ionized</a> by its radiation. This seemingly <a href="https://en.wikipedia.org/wiki/HD_148937">central star</a> is still the object of active studies. It is a binary of two massive <a href="https://en.wikipedia.org/wiki/O-type_star">O-type</a> <a href="https://science.nasa.gov/universe/stars/types/">stars</a>, possibly the result of an <a href="https://www.science.org/doi/10.1126/science.adg7700">earlier merger in a triple star system</a>. They orbit each other so <a href="https://images.unsplash.com/photo-1765203219283-045dcac3a7df">closely</a> that they can't be seen as individual stars through an ordinary telescope, but detailed observation of their combined light using <a href="https://en.wikipedia.org/wiki/Binary_star#Spectroscopic_binaries">spectroscopy</a> allows us to tell them apart. In some East Asian stories, <a href="https://studycli.org/chinese-culture/chinese-dragons/">dragons</a> protect treasures of wisdom instead of <a href="https://science.nasa.gov/image-article/apod-2026-september-14-where-your-elements-came-from/">gold</a>. The Dragon's Egg is helping us to improve our knowledge of the fates and properties of massive stars.<br><br><strong>Tomorrow's picture:</strong> it's cold outside]]></description>
+		<content:encoded><![CDATA[<!doctype html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title> APOD: 2026 December 3 - The Dragon&#039;s Egg</title>
+<link rel="canonical" href="https://science.nasa.gov/image-article/apod-2026-december-3-the-dragons-egg/">
+<!-- gsfc meta tags -->
+<meta name="orgcode" content="661">
+<meta name="rno" content="Dana Bolles">
+<meta name="content-owner" content="Cecilia Chirenti">
+<meta name="webmaster" content="Stephen.F.Fantasia.1">
+<meta name="description" content="Explanation: Here there be dragons? There are no actual dragons in space, but the featured image shows a beautiful emission nebula called the Dragon&#039;s Egg. It earned this name due to its shape and closeness to another striking nebula known as the Dragons of Ara. What we see as the &quot;egg&quot; is gas that was ejected from the central star and is ionized by its radiation. This seemingly central star is still the object of active studies. It is a binary of two massive O-type stars, possibly the result of an earlier merger in a triple star system. They orbit each other so closely that they can&#039;t be seen as individual stars through an ordinary telescope, but detailed observation of their combined light using spectroscopy allows us to tell them apart. In some East Asian stories, dragons protect treasures of wisdom instead of gold. The Dragon&#039;s Egg is helping us to improve our knowledge of the fates and properties of massive stars.Tomorrow&#039;s picture: it&#039;s cold outside">
+<!-- -->
+<meta name="keywords" content="the dragon&#039;s egg">
+<meta property="og:type" content="article">
+<meta property="og:title" content="The Dragon&#039;s Egg">
+<meta property="og:url" content="https://science.nasa.gov/image-article/apod-2026-december-3-the-dragons-egg/">
+<meta property="og:site_name" content="NASA Science">
+<meta property="og:image" content="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/dragon_egg.jpg?w=3702&#038;h=3702&#038;fit=clip">
+<meta property="og:image:secure_url" content="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/dragon_egg.jpg?w=3702&#038;h=3702&#038;fit=clip">
+<meta property="og:image:alt" content="See Explanation.  Clicking on the picture will download the highest resolution version available.">
+<meta property="article:published_time" content="2026-12-03T00:05:00-05:00">
+<meta property="article:modified_time" content="2026-12-04T14:35:24-05:00">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="The Dragon&#039;s Egg">
+<meta name="twitter:site" content="@NASA">
+<meta name="twitter:creator" content="@NASA">
+<meta name="twitter:image" content="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/dragon_egg.jpg?w=3702&#038;h=3702&#038;fit=clip">
+</head>
+<body BGCOLOR="#F4F4FF" text="#000000" link="#0000FF" vlink="#7F0F9F"
+alink="#FF0000">
+
+<center>
+<h1> Astronomy Picture of the Day </h1>
+<p>
+
+<a href="https://science.nasa.gov/apod/archive/">Discover the cosmos!</a>
+Each day a different image or photograph of our fascinating universe is
+featured, along with a brief explanation written by a professional astronomer.
+<p>
+
+2026 December 3<br>
+
+<a href="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/dragon_egg.jpg">
+<IMG SRC="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/dragon_egg.jpg" alt="See Explanation.  Clicking on the picture will download the highest resolution version available."></a>
+</center>
+
+<center>
+<b> The Dragon&#039;s Egg </b> <br>
+
+<b>Image Credit &
+<a href="https://science.nasa.gov/apod/about-apod/">Copyright</a>:</b>
+
+<a href="https://www.flickr.com/photos/204123224@N06/">Anirudh Shastry</a>
+</center>
+
+<p>
+
+<b> Explanation: </b>
+
+<strong>Explanation:</strong> <a href="https://en.wikipedia.org/wiki/Here_be_dragons">Here there be dragons</a>? There are no actual dragons in space, but the <a href="https://starman.blog/gallery/nebulae/ngc-6164-the-dragons-egg-nebula-in-ara/">featured image</a> shows a beautiful <a href="https://science.nasa.gov/universe/stories/quick-reads/decoding-nebulae/">emission nebula</a> called the <a href="https://science.nasa.gov/image-article/apod-2025-april-24-ngc-6164-a-dragons-egg/">Dragon's Egg</a>. It earned this name due to its shape and closeness to another striking nebula known as the <a href="https://science.nasa.gov/image-article/apod-2026-july-7-ngc-6188-dragons-of-ara/">Dragons of Ara</a>. What we see as the "<a href="https://science.nasa.gov/image-article/apod-2024-april-24-dragons-egg-bipolar-emission-nebula/">egg</a>" is gas that was ejected from the central star and is <a href="https://www.cfa.harvard.edu/news/understanding-ionized-gas">ionized</a> by its radiation. This seemingly <a href="https://en.wikipedia.org/wiki/HD_148937">central star</a> is still the object of active studies. It is a binary of two massive <a href="https://en.wikipedia.org/wiki/O-type_star">O-type</a> <a href="https://science.nasa.gov/universe/stars/types/">stars</a>, possibly the result of an <a href="https://www.science.org/doi/10.1126/science.adg7700">earlier merger in a triple star system</a>. They orbit each other so <a href="https://images.unsplash.com/photo-1765203219283-045dcac3a7df">closely</a> that they can't be seen as individual stars through an ordinary telescope, but detailed observation of their combined light using <a href="https://en.wikipedia.org/wiki/Binary_star#Spectroscopic_binaries">spectroscopy</a> allows us to tell them apart. In some East Asian stories, <a href="https://studycli.org/chinese-culture/chinese-dragons/">dragons</a> protect treasures of wisdom instead of <a href="https://science.nasa.gov/image-article/apod-2026-september-14-where-your-elements-came-from/">gold</a>. The Dragon's Egg is helping us to improve our knowledge of the fates and properties of massive stars.<br><br><strong>Tomorrow's picture:</strong> it's cold outside
+<p> <center>
+
+<b> Tomorrow's picture: </b><a href="https://science.nasa.gov/image-article/apod-2026-december-4-northern-mercury-from-bepicolombo/">APOD: 2026 December 4 – Northern Mercury from BepiColombo</a>
+
+<p> <hr>
+<a href="https://science.nasa.gov/image-article/apod-2026-december-2-the-curious-case-of-abell-35/">&lt;</a>
+| <a href="https://science.nasa.gov/apod/archive/">Archive</a>
+| <a href="https://science.nasa.gov/apod/archive/">Index</a>
+| <a href="https://science.nasa.gov/apod/archive/">Search</a>
+| <a href="https://science.nasa.gov/apod/calendar/">Calendar</a>
+| <a href="/feed/apod-basic/">RSS</a>
+| <a href="https://science.nasa.gov/apod/education-links/">Education</a>
+| <a href="https://science.nasa.gov/apod/about-apod/">About APOD</a>
+| <a href="https://asterisk.apod.com/discuss_apod.php?date=261203">Discuss</a>
+| <a href="https://science.nasa.gov/image-article/apod-2026-december-4-northern-mercury-from-bepicolombo/">&gt;</a>
+
+<hr><p>
+<b> Authors & editors: </b>
+Cecilia Chirenti, Robert Nemiroff, Jerry Bonnell, Keighley Rockcliffe<br>
+<b>NASA Official: </b> Dana Bolles<a href="https://science.nasa.gov/apod/about-apod/">Specific rights apply</a>.<br>
+<a href="http://www.nasa.gov/about/highlights/HP_Privacy.html">NASA Web
+Privacy Policy and Important Notices</a><br>
+<b>A service of:</b>
+<a href="http://astrophysics.gsfc.nasa.gov/">ASD</a> at
+<a href="http://www.nasa.gov/">NASA</a> /
+<a href="http://www.nasa.gov/centers/goddard/">GSFC</a>
+<br><b>&</b> <a href="http://www.mtu.edu/">Michigan Tech. U.</a><br>
+</center>
+</body>
+</html>]]></content:encoded>
+	</item>
+	<item>
+		<title>The Curious Case of Abell 35</title>
+		<link>https://science.nasa.gov/image-article/apod-2026-december-2-the-curious-case-of-abell-35/</link>
+		<guid isPermaLink="true">https://science.nasa.gov/image-article/apod-2026-december-2-the-curious-case-of-abell-35/</guid>
+		<pubDate>Wed, 02 Dec 2026 05:05:00 +0000</pubDate>
+		<apod:url>https://science.nasa.gov/image-article/apod-2026-december-2-the-curious-case-of-abell-35/</apod:url>
+		<apod:hdurl>https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Abell35.jpg?w=5733&#038;h=4325&#038;fit=clip</apod:hdurl>
+		<apod:discussion>https://asterisk.apod.com/discuss_apod.php?date=261202</apod:discussion>
+		<apod:credit><![CDATA[<a href="http://www.gcvc.cloud/">Aldo Zanetti</a>]]></apod:credit>
+		<apod:copyright><![CDATA[<a href="http://www.gcvc.cloud/">Aldo Zanetti</a>]]></apod:copyright>
+		<apod:alt>A large smudge of gas occupies the center of the image. It almost looks like a thumb print. In the center is a bright star, which is surrounded by a bow shock. The darkness of space speckled with stars and far off galaxies occupies the background.</apod:alt>
+		<apod:primary_image_alt>A large smudge of gas occupies the center of the image. It almost looks like a thumb print. In the center is a bright star, which is surrounded by a bow shock. The darkness of space speckled with stars and far off galaxies occupies the background.</apod:primary_image_alt>
+		<apod:explanation><![CDATA[<strong>Explanation:</strong> Is it a <a href="https://esahubble.org/wordbank/planetary-nebula/">planetary nebula</a>? A <a href="https://science.nasa.gov/science-research/astrophysics/cosmic-bow-shocks/">bow shock</a>? Or a <a href="https://www.britannica.com/science/Stromgren-sphere">Strömgren sphere</a>? Today’s image features entry #35 in <a href="https://articles.adsabs.harvard.edu/pdf/1966ApJ...144..259A">George Abell’s catalog of planetary nebulas</a>. Typically, a small- to medium-sized star will puff up as it runs out of fuel and will shed layers of gas and <a href="https://science.nasa.gov/image-article/apod-2026-november-25-spherex-seeing-through-dust/">dust</a>. The star’s remaining hot core energizes the surrounding gas, making it glow as a <a href="https://science.nasa.gov/image-article/apod-2026-june-22-m27-the-dumbbell-nebula/">planetary nebula</a>. Abell 35, however, does not fit in neatly with the other <a href="https://app.astrobin.com/i/xh6aja">planetary nebulas</a>. <a href="https://science.nasa.gov/ems/10_ultravioletwaves/">Ultraviolet light</a> from the central <a href="https://science.nasa.gov/universe/stars/multiple-star-systems/">binary</a>’s <a href="https://imagine.gsfc.nasa.gov/science/objects/dwarfs1.html">white dwarf</a> excites surrounding oxygen and hydrogen, causing the gas to glow blue and red, respectively. The system’s motion through interstellar gas and dust may be shaping the oxygen into a <a href="https://science.nasa.gov/image-article/apod-2026-february-16-unexplained-shocks-around-a-white-dwarf-star/">bow-shock</a>-like structure. The hydrogen emission does not appear similarly shaped, suggesting some of the glowing hydrogen could be interstellar in origin — like a <a href="https://science.nasa.gov/image-article/apod-2026-february-14-roses-are-red/">Strömgren sphere</a> — rather than ejected by the star system. Abell 35's exact nature and classification is still an open case.<br><br><strong>Tomorrow's picture:</strong> dragon's egg]]></apod:explanation>
+		<description><![CDATA[<strong>Explanation:</strong> Is it a <a href="https://esahubble.org/wordbank/planetary-nebula/">planetary nebula</a>? A <a href="https://science.nasa.gov/science-research/astrophysics/cosmic-bow-shocks/">bow shock</a>? Or a <a href="https://www.britannica.com/science/Stromgren-sphere">Strömgren sphere</a>? Today’s image features entry #35 in <a href="https://articles.adsabs.harvard.edu/pdf/1966ApJ...144..259A">George Abell’s catalog of planetary nebulas</a>. Typically, a small- to medium-sized star will puff up as it runs out of fuel and will shed layers of gas and <a href="https://science.nasa.gov/image-article/apod-2026-november-25-spherex-seeing-through-dust/">dust</a>. The star’s remaining hot core energizes the surrounding gas, making it glow as a <a href="https://science.nasa.gov/image-article/apod-2026-june-22-m27-the-dumbbell-nebula/">planetary nebula</a>. Abell 35, however, does not fit in neatly with the other <a href="https://app.astrobin.com/i/xh6aja">planetary nebulas</a>. <a href="https://science.nasa.gov/ems/10_ultravioletwaves/">Ultraviolet light</a> from the central <a href="https://science.nasa.gov/universe/stars/multiple-star-systems/">binary</a>’s <a href="https://imagine.gsfc.nasa.gov/science/objects/dwarfs1.html">white dwarf</a> excites surrounding oxygen and hydrogen, causing the gas to glow blue and red, respectively. The system’s motion through interstellar gas and dust may be shaping the oxygen into a <a href="https://science.nasa.gov/image-article/apod-2026-february-16-unexplained-shocks-around-a-white-dwarf-star/">bow-shock</a>-like structure. The hydrogen emission does not appear similarly shaped, suggesting some of the glowing hydrogen could be interstellar in origin — like a <a href="https://science.nasa.gov/image-article/apod-2026-february-14-roses-are-red/">Strömgren sphere</a> — rather than ejected by the star system. Abell 35's exact nature and classification is still an open case.<br><br><strong>Tomorrow's picture:</strong> dragon's egg]]></description>
+		<content:encoded><![CDATA[<!doctype html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title> APOD: 2026 December 2 - The Curious Case of Abell 35</title>
+<link rel="canonical" href="https://science.nasa.gov/image-article/apod-2026-december-2-the-curious-case-of-abell-35/">
+<!-- gsfc meta tags -->
+<meta name="orgcode" content="661">
+<meta name="rno" content="Dana Bolles">
+<meta name="content-owner" content="Robert Nemiroff">
+<meta name="webmaster" content="Stephen.F.Fantasia.1">
+<meta name="description" content="Explanation: Is it a planetary nebula? A bow shock? Or a Strömgren sphere? Today’s image features entry #35 in George Abell’s catalog of planetary nebulas. Typically, a small- to medium-sized star will puff up as it runs out of fuel and will shed layers of gas and dust. The star’s remaining hot core energizes the surrounding gas, making it glow as a planetary nebula. Abell 35, however, does not fit in neatly with the other planetary nebulas. Ultraviolet light from the central binary’s white dwarf excites surrounding oxygen and hydrogen, causing the gas to glow blue and red, respectively. The system’s motion through interstellar gas and dust may be shaping the oxygen into a bow-shock-like structure. The hydrogen emission does not appear similarly shaped, suggesting some of the glowing hydrogen could be interstellar in origin — like a Strömgren sphere — rather than ejected by the star system. Abell 35&#039;s exact nature and classification is still an open case.Tomorrow&#039;s picture: dragon&#039;s egg">
+<!-- -->
+<meta name="keywords" content="the curious case of abell 35">
+<meta property="og:type" content="article">
+<meta property="og:title" content="The Curious Case of Abell 35">
+<meta property="og:url" content="https://science.nasa.gov/image-article/apod-2026-december-2-the-curious-case-of-abell-35/">
+<meta property="og:site_name" content="NASA Science">
+<meta property="og:image" content="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Abell35.jpg?w=5733&#038;h=4325&#038;fit=clip">
+<meta property="og:image:secure_url" content="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Abell35.jpg?w=5733&#038;h=4325&#038;fit=clip">
+<meta property="og:image:alt" content="A large smudge of gas occupies the center of the image. It almost looks like a thumb print. In the center is a bright star, which is surrounded by a bow shock. The darkness of space speckled with stars and far off galaxies occupies the background.">
+<meta property="article:published_time" content="2026-12-02T00:05:00-05:00">
+<meta property="article:modified_time" content="2026-12-04T14:32:56-05:00">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="The Curious Case of Abell 35">
+<meta name="twitter:site" content="@NASA">
+<meta name="twitter:creator" content="@NASA">
+<meta name="twitter:image" content="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Abell35.jpg?w=5733&#038;h=4325&#038;fit=clip">
+</head>
+<body BGCOLOR="#F4F4FF" text="#000000" link="#0000FF" vlink="#7F0F9F"
+alink="#FF0000">
+
+<center>
+<h1> Astronomy Picture of the Day </h1>
+<p>
+
+<a href="https://science.nasa.gov/apod/archive/">Discover the cosmos!</a>
+Each day a different image or photograph of our fascinating universe is
+featured, along with a brief explanation written by a professional astronomer.
+<p>
+
+2026 December 2<br>
+
+<a href="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Abell35.jpg">
+<IMG SRC="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/Abell35.jpg" alt="A large smudge of gas occupies the center of the image. It almost looks like a thumb print. In the center is a bright star, which is surrounded by a bow shock. The darkness of space speckled with stars and far off galaxies occupies the background."></a>
+</center>
+
+<center>
+<b> The Curious Case of Abell 35 </b> <br>
+
+<b>Image Credit &
+<a href="https://science.nasa.gov/apod/about-apod/">Copyright</a>:</b>
+
+<a href="http://www.gcvc.cloud/">Aldo Zanetti</a>
+</center>
+
+<p>
+
+<b> Explanation: </b>
+
+<strong>Explanation:</strong> Is it a <a href="https://esahubble.org/wordbank/planetary-nebula/">planetary nebula</a>? A <a href="https://science.nasa.gov/science-research/astrophysics/cosmic-bow-shocks/">bow shock</a>? Or a <a href="https://www.britannica.com/science/Stromgren-sphere">Strömgren sphere</a>? Today’s image features entry #35 in <a href="https://articles.adsabs.harvard.edu/pdf/1966ApJ...144..259A">George Abell’s catalog of planetary nebulas</a>. Typically, a small- to medium-sized star will puff up as it runs out of fuel and will shed layers of gas and <a href="https://science.nasa.gov/image-article/apod-2026-november-25-spherex-seeing-through-dust/">dust</a>. The star’s remaining hot core energizes the surrounding gas, making it glow as a <a href="https://science.nasa.gov/image-article/apod-2026-june-22-m27-the-dumbbell-nebula/">planetary nebula</a>. Abell 35, however, does not fit in neatly with the other <a href="https://app.astrobin.com/i/xh6aja">planetary nebulas</a>. <a href="https://science.nasa.gov/ems/10_ultravioletwaves/">Ultraviolet light</a> from the central <a href="https://science.nasa.gov/universe/stars/multiple-star-systems/">binary</a>’s <a href="https://imagine.gsfc.nasa.gov/science/objects/dwarfs1.html">white dwarf</a> excites surrounding oxygen and hydrogen, causing the gas to glow blue and red, respectively. The system’s motion through interstellar gas and dust may be shaping the oxygen into a <a href="https://science.nasa.gov/image-article/apod-2026-february-16-unexplained-shocks-around-a-white-dwarf-star/">bow-shock</a>-like structure. The hydrogen emission does not appear similarly shaped, suggesting some of the glowing hydrogen could be interstellar in origin — like a <a href="https://science.nasa.gov/image-article/apod-2026-february-14-roses-are-red/">Strömgren sphere</a> — rather than ejected by the star system. Abell 35's exact nature and classification is still an open case.<br><br><strong>Tomorrow's picture:</strong> dragon's egg
+<p> <center>
+
+<b> Tomorrow's picture: </b><a href="https://science.nasa.gov/image-article/apod-2026-december-3-the-dragons-egg/">APOD: 2026 December 3 &#8211; The Dragon&#8217;s Egg</a>
+
+<p> <hr>
+<a href="https://science.nasa.gov/image-article/apod-2026-december-1-asteroids-didymos-and-dimorphos-after-impact/">&lt;</a>
+| <a href="https://science.nasa.gov/apod/archive/">Archive</a>
+| <a href="https://science.nasa.gov/apod/archive/">Index</a>
+| <a href="https://science.nasa.gov/apod/archive/">Search</a>
+| <a href="https://science.nasa.gov/apod/calendar/">Calendar</a>
+| <a href="/feed/apod-basic/">RSS</a>
+| <a href="https://science.nasa.gov/apod/education-links/">Education</a>
+| <a href="https://science.nasa.gov/apod/about-apod/">About APOD</a>
+| <a href="https://asterisk.apod.com/discuss_apod.php?date=261202">Discuss</a>
+| <a href="https://science.nasa.gov/image-article/apod-2026-december-3-the-dragons-egg/">&gt;</a>
+
+<hr><p>
+<b> Authors & editors: </b>
+Keighley Rockcliffe, Robert Nemiroff, Jerry Bonnell, Cecilia Chirenti<br>
+<b>NASA Official: </b> Dana Bolles<a href="https://science.nasa.gov/apod/about-apod/">Specific rights apply</a>.<br>
+<a href="http://www.nasa.gov/about/highlights/HP_Privacy.html">NASA Web
+Privacy Policy and Important Notices</a><br>
+<b>A service of:</b>
+<a href="http://astrophysics.gsfc.nasa.gov/">ASD</a> at
+<a href="http://www.nasa.gov/">NASA</a> /
+<a href="http://www.nasa.gov/centers/goddard/">GSFC</a>
+<br><b>&</b> <a href="http://www.mtu.edu/">Michigan Tech. U.</a><br>
+</center>
+</body>
+</html>]]></content:encoded>
+	</item>
+</channel>
+</rss>

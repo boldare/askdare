@@ -3,14 +3,14 @@
 // follow-lang (the chat follows the page's language), trusted-types (the default page, sent with a
 // CSP that enforces Trusted Types), greeting-off (data-greeting="off").
 // ?lang= sets the page language, which a bot with locale 'auto' follows.
-// ?bot=own-page embeds the bot whose iframe shows the site's own page (embedPath, ADR-0018).
+// ?bot=space embeds Mission Control, whose iframe shows the site's own page (embedPath, ADR-0018).
 import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 
 const APP_ORIGIN = process.env.APP_ORIGIN ?? 'http://localhost:3100';
 const PORTS = [Number(process.env.HOST_PORT ?? 4000), Number(process.env.FOREIGN_PORT ?? 4001)];
 const SRC = `${APP_ORIGIN}/api/chat/widget.js?bot=support`;
-const BOTS = ['support', 'own-page'];
+const BOTS = ['support', 'space'];
 
 const VARIANTS = {
   default: `<script src="${SRC}" async></script>`,

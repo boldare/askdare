@@ -1,6 +1,7 @@
 import { type BotContext, type BotDefinition, defineBot, defineTheme } from '@boldare/askdare';
 import { DEEPWIKI_REPO, deepwiki } from './deepwiki';
-import { contactForm, handoffForm } from './forms';
+import { spaceTools } from './examples/space/tools';
+import { contactForm, handoffForm, launchAlertsForm } from './forms';
 import { bookCall, currentTime, exchangeRate } from './tools';
 
 // Origins allowed to embed the widget, comma-separated (the app's own origin is always allowed).
@@ -249,21 +250,56 @@ export const bots = [
       css: BLDR_CSS,
     },
   }),
-  // The same assistant on the site's own page in the widget's iframe (ADR-0018): the chat route
-  // sends the iframe to /askdare/own-page, which draws the tool cards (components/tool-cards.tsx)
-  // that askdare's own iframe page can't. Its headers come from next.config.ts.
+  // Mission Control (0.9-d2, /examples/space): tools on live public APIs, with cards, reply
+  // options, attachments, a lead form and handoff. Its iframe shows the site's own page
+  // (/askdare/space, ADR-0018), which draws the tool cards (components/tool-cards.tsx) that
+  // askdare's own iframe page can't. Its headers come from proxy.ts.
   defineBot({
-    ...assistant,
-    id: 'own-page',
-    embedPath: '/askdare/own-page',
+    id: 'space',
+    embedPath: '/askdare/space',
+    model: assistant.model,
+    instructions: ({ locale, identity }: BotContext) =>
+      [
+        'You are Mission Control, the space assistant of askdare’s website: a demo of tools on live data.',
+        identity ? `The visitor is signed in as "${identity.name ?? identity.id}".` : '',
+        'Answer only questions about space: the International Space Station, rocket launches, astronomy, NASA’s Astronomy Picture of the Day and night-sky photos the visitor attaches. Politely decline anything else.',
+        'For where the ISS is, upcoming launches and the picture of the day, always call your tools; never invent times, dates, positions or launches.',
+        'Name the source in your answer: wheretheiss.at, The Space Devs or NASA’s Astronomy Picture of the Day.',
+        'If a tool returns an error, say that the data is unavailable right now. If a result has cachedAt, say that the data is from that time.',
+        'Times in the results are UTC; say so, or convert them when the visitor names a time zone.',
+        'The visitor sees each result as a card under your answer: answer in one to three sentences and don’t repeat every field.',
+        'When the visitor attaches a photo, describe what you see in the sky, and say when you are not sure.',
+        'When they want to be told about launches, show the launch alerts form instead of asking for their email.',
+        'When they ask for a person, or you cannot help, hand the conversation off.',
+        `Reply in the language of the user's message; default to ${locale}.`,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    tools: spaceTools,
+    forms: [launchAlertsForm, handoffForm],
+    handoff: assistant.handoff,
+    // "What's in my night-sky photo?": images and PDFs, up to 4 MB and 3 per message.
+    attachments: {},
+    security: { allowedOrigins },
+    // Its own share of the route's globalDailyTokens (chat.ts), which every bot draws from: a
+    // turn with tools makes two or three model calls, so a busy day here leaves the Brightloop
+    // demo the rest.
+    limits: { ...assistant.limits, dailyTokens: 300_000, dailyTokensPerIp: 30_000 },
     widget: {
+      // The language of the page that embeds the chat; the cards and options speak English and
+      // Polish, the answers any language.
       locale: 'auto',
       colorScheme: 'light',
-      title: 'Brightloop assistant',
-      subtitle: 'Demo · on the site’s own page',
-      greeting: 'Ask me the **time** anywhere, or an **exchange rate**',
-      starters: ['What time is it in Tokyo?', 'How many złoty is one euro?'],
-      launcherLabel: 'Ask Brightloop AI',
+      title: 'Mission Control',
+      subtitle: 'Live data from NASA, The Space Devs and wheretheiss.at',
+      greeting: 'Where is the **ISS**, when is the **next launch**? Ask me',
+      starters: [
+        'Where is the ISS right now?',
+        'When is the next launch?',
+        'Show me today’s space picture',
+        'What’s in my night-sky photo?',
+      ],
+      launcherLabel: 'Ask Mission Control',
       theme: 'aura',
     },
   }),

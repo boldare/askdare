@@ -21,6 +21,7 @@ import {
   DEEPWIKI_PORT,
   DEEPWIKI_URL,
 } from './e2e/support/deepwiki';
+import { SPACE_APIS, SPACE_APIS_PORT } from './e2e/support/space';
 import {
   WEBHOOK_CERT_DIR,
   WEBHOOK_DEBUG,
@@ -60,7 +61,7 @@ export default defineConfig({
       // A phone (touch, a narrow viewport, the full-screen panel): the embedding, accessibility, the
       // chat inside a page, forms, handoff and approving a call. Part of `pnpm e2e`.
       name: 'mobile',
-      testMatch: /(embed|a11y|inline|replies|forms|handoff|approval)\.spec\.ts/,
+      testMatch: /(embed|a11y|inline|replies|space|forms|handoff|approval)\.spec\.ts/,
       use: {
         ...devices['Pixel 7'],
         // The fake microphone of the chromium project, for dictation.
@@ -75,7 +76,7 @@ export default defineConfig({
     {
       name: 'firefox',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff|approval)\.spec\.ts/,
+        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
       use: {
         ...devices['Desktop Firefox'],
         // A fake microphone without a prompt, like Chromium's flags above.
@@ -90,7 +91,7 @@ export default defineConfig({
     {
       name: 'webkit',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|forms|handoff|approval)\.spec\.ts/,
+        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
       use: { ...devices['Desktop Safari'] },
     },
     {
@@ -122,6 +123,13 @@ export default defineConfig({
       reuseExistingServer: false,
       // The host page signs visitors in like a site's backend would, with the app's IDENTITY_SECRET.
       env: { APP_ORIGIN, HOST_PORT: '4100', FOREIGN_PORT: '4101', IDENTITY_SECRET },
+    },
+    {
+      // wheretheiss.at, Launch Library 2 and NASA's APOD for Mission Control (e2e/space.spec.ts).
+      command: 'node e2e/servers/space-apis.mjs',
+      url: `${SPACE_APIS}/health`,
+      reuseExistingServer: false,
+      env: { SPACE_APIS_PORT: String(SPACE_APIS_PORT) },
     },
     {
       // Google's place for the console's sign-in on /admin (e2e/admin-sign-in.spec.ts).
@@ -209,6 +217,11 @@ export default defineConfig({
         CRON_SECRET,
         // The docs bot asks the DeepWiki stand-in above (e2e/mcp.spec.ts), never the real one.
         ASKDARE_E2E_DEEPWIKI_URL: process.env.ASKDARE_E2E_LIVE_DEEPWIKI === '1' ? '' : DEEPWIKI_URL,
+        // Mission Control's APIs, from recorded JSON: no test calls the real ones.
+        SPACE_WHERETHEISS_URL: `${SPACE_APIS}/wheretheiss`,
+        SPACE_LAUNCH_LIBRARY_URL: `${SPACE_APIS}/launch-library`,
+        SPACE_APOD_URL: `${SPACE_APIS}/apod`,
+        SPACEDEVS_API_KEY: '',
         UPSTASH_REDIS_REST_URL: '',
         KV_REST_API_URL: '',
       },
