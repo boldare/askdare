@@ -140,7 +140,7 @@ describe('upstashAdminStore', () => {
     const day = Math.floor(Date.UTC(2026, 11, 4) / DAY_MS);
     const row = (model: string) => `~["t","chat","support","${model}","default"]\u001f`;
     const redis: RedisEval = {
-      async eval<TArgs extends unknown[], TData>() {
+      async eval<_TArgs extends unknown[], TData>() {
         return [
           [
             day,
