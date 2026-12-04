@@ -23,7 +23,7 @@ import {
   updateBaseline,
   writeBaseline,
 } from './eval-baseline';
-import { DEFAULT_MAX_TOKENS, estimateTokens } from './eval-budget';
+import { DEFAULT_MAX_TOKENS, estimateTokens, type TokenEstimate } from './eval-budget';
 import { EvalCasesError, loadCases, selectCases } from './eval-cases';
 import {
   type CaseOutcome,
@@ -606,6 +606,17 @@ async function writeReport(root: string, file: string, text: string): Promise<vo
   await writeFile(path, text);
 }
 
+/** The estimate's parts, for the refusal: what a team can change to fit the budget. */
+function estimateParts(estimate: TokenEstimate, retries: number): string {
+  const tokens = (n: number) => n.toLocaleString('en-US');
+  const parts = [`${tokens(estimate.runs)} for the runs`];
+  if (estimate.grader > 0) parts.push(`${tokens(estimate.grader)} for the grader`);
+  if (estimate.reruns > 0) {
+    parts.push(`${tokens(estimate.reruns)} for re-runs of failing cases (--retries ${retries})`);
+  }
+  return parts.join(', ');
+}
+
 /** `askdare eval`: returns the exit code (ADR-0035, decision 4). */
 export async function evalCommand(
   args: readonly string[],
@@ -699,12 +710,12 @@ export async function evalCommand(
 
   const index = indexBaseline(baseline);
   const estimate = estimateTokens(items, index, options);
-  const header = `askdare eval: ${cases.length} case${cases.length === 1 ? '' : 's'}${showVersions ? `, version${ran.length === 1 ? '' : 's'} ${ran.join(', ')},` : ''} against ${options.base}${options.updateBaseline ? `, ${options.runs} run${options.runs === 1 ? '' : 's'} each for the baseline` : ''}; estimated ${estimate.toLocaleString('en-US')} of ${options.maxTokens.toLocaleString('en-US')} tokens.`;
+  const header = `askdare eval: ${cases.length} case${cases.length === 1 ? '' : 's'}${showVersions ? `, version${ran.length === 1 ? '' : 's'} ${ran.join(', ')},` : ''} against ${options.base}${options.updateBaseline ? `, ${options.runs} run${options.runs === 1 ? '' : 's'} each for the baseline` : ''}; estimated ${estimate.total.toLocaleString('en-US')} of ${options.maxTokens.toLocaleString('en-US')} tokens.`;
   const pretty = options.reporters.some((reporter) => reporter.kind === 'pretty');
   if (pretty && refused === undefined) print(`${header}\n`);
-  if (estimate > options.maxTokens) {
+  if (estimate.total > options.maxTokens) {
     printError(
-      `askdare eval: the run needs about ${estimate.toLocaleString('en-US')} tokens, over the budget of ${options.maxTokens.toLocaleString('en-US')}. Raise --max-tokens, or pick fewer cases with --bot, --case or --tag.`,
+      `askdare eval: the run needs about ${estimate.total.toLocaleString('en-US')} tokens, over the budget of ${options.maxTokens.toLocaleString('en-US')}: ${estimateParts(estimate, options.retries)}. Raise --max-tokens, or pick fewer cases with --bot, --case or --tag${estimate.reruns > 0 ? ', or lower --retries' : ''}.`,
     );
     return 2;
   }
@@ -756,7 +767,7 @@ export async function evalCommand(
     startedAt,
     mode: options.updateBaseline ? 'baseline' : 'candidate',
     baseline: { path: baselinePath, present: hasBaseline },
-    budget: { maxTokens: options.maxTokens, estimate, spent: pool.spent },
+    budget: { maxTokens: options.maxTokens, estimate: estimate.total, spent: pool.spent },
     stopped,
     exitCode: code,
     answers: options.answers,
