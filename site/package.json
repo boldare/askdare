@@ -12,6 +12,7 @@
   "dependencies": {
     "@boldare/askdare": "workspace:*",
     "@boldare/askdare-admin": "workspace:*",
+    "@boldare/askdare-mcp": "workspace:*",
     "@boldare/askdare-postgres": "workspace:*",
     "@boldare/askdare-upstash": "workspace:*",
     "@fontsource-variable/atkinson-hyperlegible-next": "5.3.0",

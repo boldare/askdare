@@ -1,4 +1,5 @@
 import { type BotContext, type BotDefinition, defineBot, defineTheme } from '@boldare/askdare';
+import { DEEPWIKI_REPO, deepwiki } from './deepwiki';
 import { contactForm, handoffForm } from './forms';
 import { bookCall, currentTime, exchangeRate } from './tools';
 
@@ -151,8 +152,10 @@ const BLDR_CSS = `
 const docsInstructions = (locale: string, length: string): string =>
   [
     'You answer questions about askdare, an open source Next.js library for embeddable AI chatbots on the OpenAI API.',
-    'Answer only from the askdare documentation you can search, and cite the pages you used.',
-    'If the documentation does not cover something, say so and suggest where to look; never invent options, commands or defaults.',
+    'Search the askdare documentation first, and cite the pages you used.',
+    `Only when the documentation does not answer a question about how askdare works inside, ask deepwiki__ask_wiki_question, with repoName "${DEEPWIKI_REPO}" and never another repository, a self-contained question without the visitor's personal details.`,
+    "Say which part of your answer comes from askdare's source through DeepWiki, after the documentation you cite.",
+    'If neither covers something, say so and suggest where to look; never invent options, commands or defaults.',
     `${length}, with code only when it helps.`,
     `Reply in the language of the user's message; default to ${locale}.`,
   ].join(' ');
@@ -265,7 +268,8 @@ export const bots = [
     },
   }),
   // The docs answer questions about askdare from docs/ itself, once synced with
-  // `node site/scripts/docs-kb.mjs` (DOCS_VECTOR_STORE_ID). The docs pages show it only then.
+  // `node site/scripts/docs-kb.mjs` (DOCS_VECTOR_STORE_ID), and from askdare's code through
+  // DeepWiki when the docs don't cover it (docs/recipe-mcp.md). The docs pages show it only then.
   defineBot({
     id: 'docs',
     model: process.env.ASKDARE_MODEL ?? 'gpt-6-luna',
@@ -281,8 +285,19 @@ export const bots = [
     knowledge: process.env.DOCS_VECTOR_STORE_ID
       ? { vectorStoreId: process.env.DOCS_VECTOR_STORE_ID }
       : undefined,
+    // askdare's own source through DeepWiki's MCP server, when the docs don't answer (site/deepwiki.ts).
+    tools: [...deepwiki],
     security: { allowedOrigins },
-    limits: { dailyTokens: 400_000, dailyTokensPerIp: 40_000 },
+    limits: {
+      dailyTokens: 400_000,
+      dailyTokensPerIp: 40_000,
+      // A DeepWiki answer measured about 1,400-1,800 characters, sent to the model twice (its text
+      // and structuredContent), so 3-4k characters (about 1k tokens) per call, far below the
+      // 16,000-character cap, and read again on each later turn. One question per turn is enough;
+      // 100 a day is about 100k tokens on first read, a quarter of the bot's budget, and 10 per
+      // visitor a quarter of their 40k.
+      remoteCalls: { perTurn: 1, perBotPerDay: 100, perVisitorPerDay: 10 },
+    },
     widget: {
       locale: 'en',
       colorScheme: 'auto',

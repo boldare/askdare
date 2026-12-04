@@ -16,6 +16,12 @@ import {
 } from './e2e/support/admin';
 import { E2E_DATABASE_URL } from './e2e/support/database';
 import {
+  DEEPWIKI_ANSWER,
+  DEEPWIKI_DEBUG,
+  DEEPWIKI_PORT,
+  DEEPWIKI_URL,
+} from './e2e/support/deepwiki';
+import {
   WEBHOOK_CERT_DIR,
   WEBHOOK_DEBUG,
   WEBHOOK_PORT,
@@ -143,6 +149,20 @@ export default defineConfig({
       },
     },
     {
+      // DeepWiki's MCP server for the docs bot (site/deepwiki.ts), over HTTPS with the webhook's
+      // certificate, so after it. ASKDARE_E2E_LIVE_DEEPWIKI=1 leaves the site on the real server,
+      // for the nightly check of the pinned fingerprint (e2e/mcp.spec.ts, canary.yml).
+      command: 'node e2e/servers/deepwiki.mjs',
+      url: `${DEEPWIKI_DEBUG}/health`,
+      reuseExistingServer: false,
+      env: {
+        DEEPWIKI_PORT: String(DEEPWIKI_PORT),
+        DEEPWIKI_DEBUG_PORT: new URL(DEEPWIKI_DEBUG).port,
+        DEEPWIKI_ANSWER,
+        WEBHOOK_CERT_DIR,
+      },
+    },
+    {
       command: './node_modules/.bin/next start --port 3100',
       cwd: 'site',
       url: `${APP_ORIGIN}/api/chat/widget.js`,
@@ -187,6 +207,8 @@ export default defineConfig({
         ADMIN_OIDC_ISSUER: MOCK_OIDC_ISSUER,
         // The daily sweep route (e2e/cron.spec.ts).
         CRON_SECRET,
+        // The docs bot asks the DeepWiki stand-in above (e2e/mcp.spec.ts), never the real one.
+        ASKDARE_E2E_DEEPWIKI_URL: process.env.ASKDARE_E2E_LIVE_DEEPWIKI === '1' ? '' : DEEPWIKI_URL,
         UPSTASH_REDIS_REST_URL: '',
         KV_REST_API_URL: '',
       },

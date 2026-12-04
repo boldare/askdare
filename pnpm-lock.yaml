@@ -184,6 +184,9 @@ importers:
       '@commitlint/config-conventional':
         specifier: ^21.2.4
         version: 21.2.4
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
       '@playwright/test':
         specifier: ^1.65.1
         version: 1.65.1
@@ -431,6 +434,9 @@ importers:
       '@boldare/askdare-admin':
         specifier: workspace:*
         version: link:../packages/askdare-admin
+      '@boldare/askdare-mcp':
+        specifier: workspace:*
+        version: link:../packages/askdare-mcp
       '@boldare/askdare-postgres':
         specifier: workspace:*
         version: link:../packages/askdare-postgres

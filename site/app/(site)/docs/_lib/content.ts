@@ -51,6 +51,7 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
       'recipe-product-page',
       'recipe-slack-crm',
       'recipe-analytics',
+      'recipe-mcp',
     ],
   },
   { title: 'Look and feel', pages: ['styling', 'themes', 'texts', 'react'] },

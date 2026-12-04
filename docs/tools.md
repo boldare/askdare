@@ -197,7 +197,7 @@ The card is the `ToolApproval` primitive ([React](react.md#approving-a-tool-call
 
 ## Tools from an MCP server
 
-A bot can use the tools of a remote [MCP](https://modelcontextprotocol.io) server your site already runs or buys (a CRM, a booking system, a docs server) with the add-on [`@boldare/askdare-mcp`](../packages/askdare-mcp). askdare is the MCP client: it lists the server's tools, checks each call and calls the server itself, so the timeout, the output cap, the untrusted wrapper, the remote call limits and the visitor's approval all apply ([ADR-0038](adr/0038-tools.md), decision 1). It never uses OpenAI's hosted MCP tool.
+A bot can use the tools of a remote [MCP](https://modelcontextprotocol.io) server your site already runs or buys (a CRM, a booking system, a docs server) with the add-on [`@boldare/askdare-mcp`](../packages/askdare-mcp). askdare is the MCP client: it lists the server's tools, checks each call and calls the server itself, so the timeout, the output cap, the untrusted wrapper, the remote call limits and the visitor's approval all apply ([ADR-0038](adr/0038-tools.md), decision 1). It never uses OpenAI's hosted MCP tool. For a working example, see [Answers from your code, through MCP](recipe-mcp.md): this site's docs bot asks DeepWiki's public MCP server about askdare's source.
 
 ```bash
 pnpm add @boldare/askdare-mcp
