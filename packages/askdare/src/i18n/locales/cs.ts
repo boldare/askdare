@@ -22,6 +22,7 @@ export const CS: Dictionary = {
   'status.loading': 'Načítám konverzaci…',
   'status.thinking': 'Přemýšlím…',
   'status.searching': 'Prohledávám dokumenty…',
+  'status.webSearch': 'Prohledávám web…',
   'status.tool': 'Používám {name}…',
   'status.reconnecting': 'Znovu se připojuji…',
   'status.typing': 'Asistent píše',

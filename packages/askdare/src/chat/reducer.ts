@@ -132,7 +132,9 @@ export function activityFor(event: ProtocolEvent, t: Translate): string | null |
     return event.state === 'running'
       ? event.name === 'file_search' || event.name === 'search_knowledge'
         ? t('status.searching')
-        : t('status.tool', { name: event.name })
+        : event.name === 'web_search'
+          ? t('status.webSearch')
+          : t('status.tool', { name: event.name })
       : null;
   if (event.type === 'text.delta' || event.type === 'message.end') return null;
   return undefined;

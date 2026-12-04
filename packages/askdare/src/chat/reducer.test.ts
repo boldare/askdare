@@ -180,4 +180,24 @@ describe('activityFor', () => {
     expect(activityFor({ type: 'text.delta', messageId: 'm', delta: 'x' }, t)).toBeNull();
     expect(activityFor({ type: 'user.ack', messageId: 'm' }, t)).toBeUndefined();
   });
+
+  it('names a web search and a document search instead of the tool', () => {
+    const running = (name: string) =>
+      activityFor({ type: 'tool.status', messageId: 'm', callId: 'c', name, state: 'running' }, t);
+    expect(running('web_search')).toBe('Searching the web…');
+    expect(running('file_search')).toBe('Searching documents…');
+    expect(running('search_knowledge')).toBe('Searching documents…');
+    expect(
+      activityFor(
+        { type: 'tool.status', messageId: 'm', callId: 'c', name: 'web_search', state: 'done' },
+        t,
+      ),
+    ).toBeNull();
+    expect(
+      activityFor(
+        { type: 'tool.status', messageId: 'm', callId: 'c', name: 'web_search', state: 'running' },
+        translator(textsFor('de')),
+      ),
+    ).toBe('Durchsuche das Web…');
+  });
 });
