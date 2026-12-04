@@ -46,6 +46,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0040](0040-studio.md) | Bots managed in a database: `@boldare/askdare-studio` | Proposed (waits on spike s12) |
 | [0041](0041-runtime-themes.md) | Themes switched at runtime | Accepted (task 0.9-x1; built by r1a to r1c and r2) |
 | [0043](0043-ai-sdk-and-ag-ui-adapters.md) | AI SDK UI and AG-UI on askdare's backend: adapters in the browser | Accepted (task 0.9-x3, spike s13; built in 0.9 by i1 and i2) |
+| [0044](0044-live-chat.md) | Live chat after a handoff, and the vendor adapters | Accepted (task 0.9-x4) |
 
 ## Template
 
