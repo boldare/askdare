@@ -23,6 +23,7 @@ export const FR: Dictionary = {
   'status.loading': 'Chargement de la conversation…',
   'status.thinking': 'Réflexion…',
   'status.searching': 'Recherche dans les documents…',
+  'status.webSearch': 'Recherche sur le web…',
   'status.tool': 'Utilisation de {name}…',
   'status.reconnecting': 'Reconnexion…',
   'status.typing': 'L’assistant écrit',

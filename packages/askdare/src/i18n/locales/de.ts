@@ -19,6 +19,7 @@ export const DE: Dictionary = {
   'status.loading': 'Gespräch wird geladen…',
   'status.thinking': 'Denke nach…',
   'status.searching': 'Durchsuche Dokumente…',
+  'status.webSearch': 'Durchsuche das Web…',
   'status.tool': 'Verwende {name}…',
   'status.reconnecting': 'Verbindung wird wiederhergestellt…',
   'status.typing': 'Der Assistent schreibt',
