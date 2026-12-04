@@ -37,11 +37,12 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 
 ## 0.8.x: patches
 
-What the 0.8 release left open and fits in a patch, from "Known gaps" below, planned on 2026-12-02. Each lands on `main` with `--no-ff`, ships as it is ready, and reaches `release/0.9` by a merge of `main`. All four can run side by side:
+What the 0.8 release left open and fits in a patch, from "Known gaps" below, planned on 2026-12-02. Each lands on `main` with `--no-ff`, ships as it is ready, and reaches `release/0.9` by a merge of `main`. All five can run side by side:
 - [`p1`](tasks/0.8.x-p1-doctor-memory-stores.md): `doctor` warns about every in-memory store in production (the turn log, the memory conversation, file and admin stores; rate limits already have their warning). It changes a few lines of `server/handler.ts`, so it lands before 0.9's r1a or h1 starts;
 - [`p2`](tasks/0.8.x-p2-rotate-chat-secret.md): docs for rotating `CHAT_SECRET`: what changes for pseudonyms, review links, `doctor` and `eval`, with a checklist;
 - [`p3`](tasks/0.8.x-p3-eval-estimate.md): `askdare eval`'s estimate raised to what the release's live run spent (about twice the old one);
-- [`p4`](tasks/0.8.x-p4-append-after-note.md): a turn on an item store no longer fails as "busy" when a handoff or form note lands while it streams.
+- [`p4`](tasks/0.8.x-p4-append-after-note.md): a turn on an item store no longer fails as "busy" when a handoff or form note lands while it streams;
+- [`p5`](tasks/0.8.x-p5-file-citations-across-steps.md): an answer from a vector store keeps its sources when the model called another tool (an MCP tool, say) between the search and the answer. Found on the docs bot with DeepWiki (PR #299). askdare keeps every step's sources, but OpenAI's answer step came without `file_citation` annotations. It needs a live recording first, then the maintainer's choice between rebuilding the sources from the turn's search results and documenting the limit.
 
 Two lines of "Known gaps" that looked like patches aren't: a text for web search and web search fees in the admin records both change the public API, so they are 0.9's c1 and w1.
 
