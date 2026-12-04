@@ -32,6 +32,7 @@ test('the examples lead to a recipe, whose code links to GitHub', async ({ page 
   // The sidebar has the recipes in their own group (collapsed on phones, so no role queries).
   const group = page.locator('.d-side-group', { hasText: 'Examples' });
   await expect(group.locator('a[href="/docs/recipe-booking"]')).toHaveCount(1);
+  await expect(group.locator('a[href="/docs/recipe-travel-desk"]')).toHaveCount(1);
 
   await page
     .locator('.d-article')
