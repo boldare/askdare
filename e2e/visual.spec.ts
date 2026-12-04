@@ -194,3 +194,30 @@ test('the demo console', async ({ page }) => {
     mask: [dashboard.locator('tbody th[scope="row"]')],
   });
 });
+
+// Mission Control (/examples/space): the page, and its three cards on the recorded API answers of
+// e2e/servers/space-apis.mjs. Times move with the clock, so they are masked.
+test('Mission Control and its cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.goto('http://localhost:3100/examples/space');
+  const chat = page.locator('.space-chat');
+  await expect(chat.getByRole('textbox')).toBeEnabled();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page).toHaveScreenshot('space-page.png');
+
+  for (const [trigger, tool, name] of [
+    ['[space:iss]', 'get_iss_position', 'space-iss.png'],
+    ['[space:launches]', 'get_next_launches', 'space-launches.png'],
+    ['[space:apod]', 'get_space_picture', 'space-picture.png'],
+  ] as const) {
+    const answers = chat.locator('[data-ask-part="message"][data-role="assistant"]');
+    const before = await answers.count();
+    await chat.getByRole('textbox').fill(`Show me ${trigger}`);
+    await chat.getByRole('textbox').press('Enter');
+    await expect(answers).toHaveCount(before + 1);
+    await expect(answers.last()).toHaveAttribute('data-status', 'done');
+    const card = answers.last().locator(`[data-ask-tool="${tool}"]`);
+    await expect(card).toHaveCount(1);
+    await expect(card).toHaveScreenshot(name, { mask: [card.locator('time, [role="timer"]')] });
+  }
+});
