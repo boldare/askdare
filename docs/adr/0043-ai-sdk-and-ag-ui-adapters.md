@@ -1,6 +1,6 @@
 # ADR-0043: AI SDK UI and AG-UI on askdare's backend: adapters in the browser
 
-- **Status:** Proposed. Written in task 0.9-x3 with throwaway spike s13; waits on the maintainer's answers to "Questions for the maintainer". The briefs of 0.9-i1 and 0.9-i2 already follow the recommendations, marked as pending acceptance.
+- **Status:** Accepted on 2026-12-04 by the maintainer, with every recommendation (see "Settled with the maintainer"). Written in task 0.9-x3 with throwaway spike s13; built in 0.9 by i1 and i2.
 - **Date:** 2026-12-04
 - **Related:** [ADR-0004](0004-threat-model.md) (the client never chooses history, tools or identifiers), [ADR-0006](0006-support-matrix-and-versioning.md) (public surface), [ADR-0011](0011-react-api-and-inline-chat.md) (a chat inside the app's page, same origin), [ADR-0015](0015-reply-options.md), [ADR-0017](0017-tool-renderers.md), [ADR-0019](0019-compliance-and-guardrails.md) (the AI notice), [ADR-0023](0023-human-check-and-react-budget.md) (the human check), [ADR-0027](0027-stream-resume.md), [ADR-0030](0030-handoff.md), [ADR-0031](0031-forms-and-leads.md), [ADR-0038](0038-tools.md) (approving a call). The roadmap's direction: askdare doesn't compete on chat UI primitives; it interoperates with AI SDK, AI Elements, assistant-ui and CopilotKit.
 
@@ -148,16 +148,16 @@ The adapters run in the app's own page, on the chat route's origin, as `Root` do
 - **`chat/chat-client.ts` and `protocol/*` gain two consumers** without becoming public: a change there runs the add-ons' tests too.
 - **No change to core, the protocol, the hot files or the React budget in 0.9.**
 
-## Questions for the maintainer
+## Settled with the maintainer (2026-12-04)
 
-Each has a recommendation, which the decisions above and the briefs of i1 and i2 follow.
+The draft left these questions open, each with a recommendation. The maintainer accepted all six as recommended ("Yes, accept all"), and the decisions above are written that way.
 
-1. **Where does the translation live?** Recommended: in the browser, over protocol version 1 (decision 1). A server endpoint that speaks either protocol goes under Later, for AG-UI's server-to-server use.
-2. **What do the adapters build on?** Recommended: core's `ChatClient`, bundled through a private workspace package (decision 2, option c). Alternatives: (a) a client in each add-on; (b) a public `@boldare/askdare/client`, now.
-3. **Packages and ranges?** Recommended: `@boldare/askdare-ai-sdk` with peer `ai` `^7.1.0`, and `@boldare/askdare-ag-ui` with peers `@ag-ui/client` `^1.0.5` and `rxjs` `^7.8.1`, each released by hand from 0.1.0 like the other add-ons.
-4. **Which AG-UI client for the example page and e2e?** Recommended: assistant-ui's AG-UI runtime (`@assistant-ui/react-ag-ui`), which runs a local agent with no server runtime. CopilotKit is checked by hand in i2 and documented if it works without its own runtime server.
-5. **Approvals as each ecosystem's own mechanism?** Recommended: yes, AI SDK's tool approval parts and AG-UI's interrupts, as the spike ran them. The fallback, if a client doesn't support AG-UI interrupts yet, is a `CUSTOM` `askdare.approval` event and an `approve(handle, approve)` method on the agent; i2 reports which clients need it.
-6. **One conversation per bot per browser, shared with the widget?** Recommended: yes, the same storage keys, so switching UIs keeps the conversation; a new AG-UI `threadId` starts a new one, as "New chat" does in the widget.
+1. **Where does the translation live?** Settled: in the browser, over protocol version 1 (decision 1). A server endpoint that speaks either protocol goes under Later, for AG-UI's server-to-server use.
+2. **What do the adapters build on?** Settled: core's `ChatClient`, bundled through a private workspace package (decision 2, option c). Not (a), a client in each add-on, nor (b), a public `@boldare/askdare/client` now.
+3. **Packages and ranges?** Settled: `@boldare/askdare-ai-sdk` with peer `ai` `^7.1.0`, and `@boldare/askdare-ag-ui` with peers `@ag-ui/client` `^1.0.5` and `rxjs` `^7.8.1`, each released by hand from 0.1.0 like the other add-ons.
+4. **Which AG-UI client for the example page and e2e?** Settled: assistant-ui's AG-UI runtime (`@assistant-ui/react-ag-ui`), which runs a local agent with no server runtime. CopilotKit is checked by hand in i2 and documented if it works without its own runtime server.
+5. **Approvals as each ecosystem's own mechanism?** Settled: yes, AI SDK's tool approval parts and AG-UI's interrupts, as the spike ran them. The fallback, if a client doesn't support AG-UI interrupts yet, is a `CUSTOM` `askdare.approval` event and an `approve(handle, approve)` method on the agent; i2 reports which clients need it.
+6. **One conversation per bot per browser, shared with the widget?** Settled: yes, the same storage keys, so switching UIs keeps the conversation; a new AG-UI `threadId` starts a new one, as "New chat" does in the widget.
 
 ## Alternatives considered
 
