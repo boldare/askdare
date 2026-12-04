@@ -256,8 +256,22 @@ const unwrapCdata = (value: string): string =>
   value.replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, '$1');
 
 /** HTML as plain text: tags dropped, entities decoded, white space collapsed. */
+/**
+ * Drops every tag, again until none is left (`<scr<script>ipt>` leaves nothing), then any `<` or
+ * `>` still standing, so no markup survives; entities are decoded only after that, into text.
+ */
+export function stripTags(html: string): string {
+  let text = html;
+  let previous: string;
+  do {
+    previous = text;
+    text = text.replace(/<[^<>]*>/g, '');
+  } while (text !== previous);
+  return text.replace(/[<>]/g, '');
+}
+
 const plain = (html: string): string =>
-  decodeEntities(html.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, ''))
+  decodeEntities(stripTags(html.replace(/<br\s*\/?>/gi, ' ')))
     .replace(/\s+/g, ' ')
     .trim();
 

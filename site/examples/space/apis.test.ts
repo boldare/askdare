@@ -8,6 +8,7 @@ import {
   parseApodDay,
   parseApodFeed,
   pickLaunches,
+  stripTags,
   USER_AGENT,
 } from './apis';
 
@@ -164,6 +165,17 @@ describe('APOD', () => {
     expect(
       creditParts('Image: <b>Ana</b> &amp; <a href="javascript:alert(1)">Bo</a><br><i>Cy</i>'),
     ).toEqual([{ text: 'Image: Ana &' }, { text: 'Bo' }, { text: '; Cy' }]);
+  });
+
+  it('leaves no markup, even from tags hidden inside tags or left open', () => {
+    expect(stripTags('<scr<script>ipt>alert(1)</scr</script>ipt>')).toBe('alert(1)');
+    expect(stripTags('<<b>img src=x onerror=alert(1)>')).toBe('');
+    expect(stripTags('a <script b')).toBe('a script b');
+    // Entities are decoded after the tags are gone: what they spell stays text, never a tag.
+    expect(creditParts('&lt;script&gt;alert(1)&lt;/script&gt;')).toEqual([
+      { text: '<script>alert(1)</script>' },
+    ]);
+    expect(explanationText('<scr<script>ipt>x</script> A comet.')).toBe('x A comet.');
   });
 
   it('drops the explanation’s label and tomorrow’s tease, and shortens it', () => {
