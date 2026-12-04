@@ -96,7 +96,7 @@ The full list is in [Configuration](configuration.md#onusage). In short:
 
 - **Counted:** input, cached input, cache-write input, output and reasoning tokens; model calls; tool calls with their durations and outcomes.
 - **Named:** the bot, the model and the prompt version.
-- **Identified by pseudonyms:** the conversation and the visitor (or the signed-in user), as HMACs that change when `CHAT_SECRET` rotates.
+- **Identified by pseudonyms:** the conversation and the visitor (or the signed-in user), as HMACs that change when `CHAT_SECRET` rotates, even with `CHAT_SECRET_PREVIOUS` ([Rotating secrets](privacy.md#rotating-secrets)).
 - **Never included:** message text, tool arguments or results, file names, IP addresses, raw conversation or visitor IDs, and for remote calls the URL, the headers and the server's answer.
 
 Each tool call in `tools` says what it reached in `kind` (since 0.8): `function` for a `defineTool` or a built-in tool such as `search_knowledge`, `http` for an [`httpTool`](tools.md#calling-your-own-api-with-httptool), `mcp` for an MCP server's tool and `web_search` for a web search. An `http` call also has `status`, the code your server answered with, also when the call failed (a `404`, or a `302` that wasn't followed); it is absent when the request got no answer (a timeout, a network error, a value that couldn't go in the URL, or a call a limit refused). So you can watch your own API from the chat's side:

@@ -62,7 +62,7 @@ experiment: {
 ```
 
 - **Shares** are whole numbers from 0 to 100 that add up to 100, keyed by the bot's `version` and the names in `versions`. A version with 0, or left out, gets no new conversations.
-- **By visitor:** a new conversation's version comes from a bucket of 0 to 99, a hash of the bot, the experiment's `name` and the visitor's pseudonym (the `visitor` that `onUsage` reports). The shares become ranges in the split's order: `v1` 0–89, `shorter` 90–99. So the same visitor lands in the same version in every new conversation, and a signed-in user does on every device. A visitor who clears the widget's storage gets a new visitor ID and may land elsewhere.
+- **By visitor:** a new conversation's version comes from a bucket of 0 to 99, a hash of the bot, the experiment's `name` and the visitor's pseudonym (the `visitor` that `onUsage` reports). The shares become ranges in the split's order: `v1` 0–89, `shorter` 90–99. So the same visitor lands in the same version in every new conversation, and a signed-in user does on every device. A visitor who clears the widget's storage gets a new visitor ID and may land elsewhere, and everyone is bucketed again when `CHAT_SECRET` rotates ([Rotating secrets](privacy.md#rotating-secrets)).
 - **Once per conversation:** a conversation keeps the version it started with, across turns, reloads and signing in.
 - **Sealed:** the version is in the conversation's encrypted handles. The visitor can't pick a version, not even for testing, and can't see which one they got. QA uses the playground.
 

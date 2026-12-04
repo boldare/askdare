@@ -329,6 +329,26 @@ describe('the admin console route', () => {
     expect((await handler(post('/admin/api/config', {}, bearer(token)))).status).toBe(401);
   });
 
+  it('ends a session when CHAT_SECRET rotates, even with CHAT_SECRET_PREVIOUS', async () => {
+    const { handler } = setup();
+    const { token } = await signIn(handler);
+    const before = tokens;
+    try {
+      tokens = await createTokenService({
+        secret: 'cm90YXRlZC1jaGF0LXNlY3JldC1mb3ItdGhlLWNvbnNvbGU',
+        previousSecrets: [CHAT_SECRET],
+      });
+      // The token still opens with the previous secret, but its fingerprint is a pseudonym, and
+      // pseudonyms come from the current secret only: the session ends, and a new sign-in works.
+      await expect(tokens.verifyAdmin(token ?? '')).resolves.toBeDefined();
+      expect((await handler(post('/admin/api/config', {}, bearer(token)))).status).toBe(401);
+      const again = await signIn(handler);
+      expect((await handler(post('/admin/api/config', {}, bearer(again.token)))).status).toBe(200);
+    } finally {
+      tokens = before;
+    }
+  });
+
   it('signs in an allowlisted identity and refuses others', async () => {
     const { handler } = setup();
     const { token } = await signIn(handler, { identity: await identityToken('owner-1') });

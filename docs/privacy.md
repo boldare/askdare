@@ -160,7 +160,7 @@ Every model request carries a `safety_identifier`, so OpenAI can trace abuse to 
 - For an anonymous visitor, it is an HMAC of the random visitor ID.
 - For a signed-in visitor, it is an HMAC of `user:` followed by your user ID, so it is the same on every device.
 
-The HMAC key is derived from `CHAT_SECRET`, so knowing a user ID isn't enough to compute it. It is still a pseudonym, not anonymous data: with the secret, the link to a user can be restored. It changes when `CHAT_SECRET` rotates.
+The HMAC key is derived from `CHAT_SECRET`, so knowing a user ID isn't enough to compute it. It is still a pseudonym, not anonymous data: with the secret, the link to a user can be restored. It changes when `CHAT_SECRET` rotates, even with `CHAT_SECRET_PREVIOUS` ([Rotating secrets](#rotating-secrets)).
 
 ## At OpenAI
 
@@ -286,10 +286,25 @@ Your tools may send data to further services of your own.
 
 ### `CHAT_SECRET`
 
-`CHAT_SECRET` encrypts the session tokens, the resume tokens in browsers and the handles of uploaded files.
+`CHAT_SECRET` has two jobs:
 
-- **With `CHAT_SECRET_PREVIOUS`:** put the old secret there and set a new `CHAT_SECRET`. Existing tokens keep working, and new ones use the new secret. Remove the old one after 30 days, when the last resume tokens expire ([Going public](going-public.md#2-secrets-and-environment)).
-- **Without it:** every visitor loses access to their current conversation. The chat forgets it and starts a new one at the next message, and files uploaded but not yet sent must be attached again. The old conversations stay in your OpenAI project, and nobody can reach them through the chat any more.
+- **It encrypts every token and handle askdare hands out:** visitors' session and resume tokens, the handles of uploaded files, ratings, forms and approvals, history cursors, the console's sessions and conversation references, and the short-lived tokens of `askdare doctor` and `askdare eval`.
+- **It keys every pseudonym:** the HMACs of visitors, users and conversations in the reports, the admin store and the [`safety_identifier`](#safety_identifier).
+
+`CHAT_SECRET_PREVIOUS` helps with the first job only.
+
+- **With `CHAT_SECRET_PREVIOUS`:** put the old secret there and set a new `CHAT_SECRET`. Every token sealed with the old secret still opens, and new ones use the new secret. Remove the old one after 30 days, when the last resume tokens expire. The steps are in [Going public](going-public.md#rotating-the-chat-secret).
+- **Without it:** every visitor loses access to their current conversation. The chat forgets it and starts a new one at the next message, and files uploaded but not yet sent must be attached again. The old conversations stay in your conversation store (your OpenAI project by default), and nobody can reach them through the chat any more. `doctor` and `eval` need the new secret at once. Use this only when the old secret may have leaked.
+
+**What changes even with `CHAT_SECRET_PREVIOUS`.** Pseudonyms use the current secret only, so from the deploy on:
+
+- **Visitors and users get new pseudonyms.** The `visitor` in `onUsage`, `onFeedback`, `onTranscript`, `onHandoff` and `onLead` reports, the pseudonym in new admin records and the `safety_identifier` sent to OpenAI all change, and so does the conversation's pseudonym in `onUsage`. Anything that counts distinct visitors over time, such as your own analytics fed by `onUsage` or a dashboard handler of your own, counts a returning visitor as new from that day, and a conversation that spans the rotation reports under two pseudonyms. Records already stored keep the old ones. The console's built-in dashboard counts conversations, turns, ratings, leads and handoffs, not visitors, so its numbers carry on.
+- **A deletion request by pseudonym needs both.** One person's records from before and after the rotation carry different pseudonyms. Look for both, or find the records by conversation, until the old ones are swept.
+- **Prompt experiments split again.** A visitor's bucket comes from their pseudonym ([Split new conversations](prompt-versions.md#split-new-conversations)), so new conversations are bucketed again, as when the experiment's `name` changes. Conversations already started keep their version.
+- **Every console session ends.** A session carries a fingerprint, which is a pseudonym, so every open console is signed out at its next request. Sign in again. Conversations open in the console close with it: their references are sealed for one session, at most 15 minutes, so no older link to a review exists that could break. The playground's own conversations belong to a pseudonym of whoever signed in, so after the rotation it can't continue or delete earlier ones. They still show in **Conversations**.
+- **Work in flight at the deploy.** A few short-lived guards are keyed by pseudonyms too. An answer streaming during the deploy can't be picked up again with `POST /resume`. A card waiting for approval reads as expired after a reload. A form sent just before the deploy can be sent once more. A handoff retried across the deploy gets a new ID, so a receiver that deduplicates by ID may see it twice. The widget no longer marks the answers this browser rated before the rotation; the ratings themselves are in your reports.
+- **`askdare doctor` and `askdare eval`** sign their requests with the `CHAT_SECRET` in their environment. Before the deploy, the app accepts only the old secret. While it holds the old one in `CHAT_SECRET_PREVIOUS`, it accepts both. Once that is removed, only the new one works. So change the secret in CI and in the `--env-file` you run `doctor` with right after the deploy, not after you remove the previous secret. A CI job that starts its own copy of the app with its own secret isn't affected.
+- **Nothing is deleted.** Conversations, files, admin records and transcripts stay where they are, with their old pseudonyms, until their retention or a sweep removes them.
 
 ### `IDENTITY_SECRET`
 
