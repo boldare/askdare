@@ -55,6 +55,7 @@ import {
   callsFunctions,
   danglingCallId,
   executeCalls,
+  lastStepRule,
   maxToolCalls,
   responseTools,
   type StepOffer,
@@ -342,18 +343,22 @@ async function runStep(
   input: ResponseInputItem[],
   citations: CitationRegistry,
   choice: ReturnType<typeof toolChoice>,
+  rule: string | undefined,
   web: WebSearchSteps,
 ): Promise<StepOutcome> {
   const { bot } = request;
   const tools = responseTools(bot);
   const maxCalls = maxToolCalls(bot, web.allowed);
+  const instructions = guardedInstructions(
+    bot,
+    instructionsFor(bot, request.promptVersion)(request.context),
+  );
   const stream = await client.responses.create(
     {
       model: bot.model,
-      instructions: guardedInstructions(
-        bot,
-        instructionsFor(bot, request.promptVersion)(request.context),
-      ),
+      // A last step that takes functions away says so at the very end, after everything the
+      // other steps share (`lastStepRule`).
+      instructions: rule === undefined ? instructions : `${instructions}\n\n${rule}`,
       input,
       ...(context.kind === 'provider'
         ? {
@@ -606,6 +611,7 @@ async function turn(
           input,
           citations,
           toolChoice(bot, last, offer),
+          lastStepRule(bot, last, offer),
           web,
         );
       } catch (error) {

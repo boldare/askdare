@@ -238,6 +238,14 @@ Amended on 2026-11-30 (task z1), as the maintainer settled before 0.8.0 shipped:
 - **Decision 4, the MCP add-on's approval:** `McpAllowedTool.approval` is core's `ToolApproval` (with the arguments as `Readonly<Record<string, unknown>>`), exported from `@boldare/askdare`; the add-on's own `McpApproval` is gone.
 - **Decision 1, fingerprints:** their format (`sha256:` and 32 hex digits, over the name, description, input schema and `readOnlyHint`) is public API (ADR-0006), since apps pin them in `allow`: changing it is a breaking change.
 
+## As built in 0.8.x: the last step says why
+
+Amended on 2026-12-04, after the daily live smoke failed from 2026-12-01 with no change to askdare's code (model behaviour drift at OpenAI, `gpt-6.1-terra`):
+- **The loop:** a bot with `handoff`, a model form and a vector store, on its last step, sends `allowed_tools` with only `file_search`. Asked for a person or an offer, the model searched the documents about 14 times in one response, spent its `max_output_tokens` on reasoning and ended without text. `allowed_tools` restricts the calls without telling the model why.
+- **Decision 3, `max_tool_calls`, doesn't bound it:** the reference says calls past the maximum are "ignored", not refused. Sending `max_tool_calls: 2` shrank the input but the model kept trying (about 8 searches still visible) and the turn still ended at `max_output_tokens`. `maxToolCalls` stays as it was: it bounds the web search fee, which is what it is for.
+- **The fix:** a last step that takes away functions the model could call before ends the instructions with one more rule (`lastStepRule` in `openai/tools.ts`): no function can be called now, write the answer, say that a handover or a form can't happen in this answer and that the visitor can ask again, and, while a hosted search is left, search only for facts. Measured: 3.4k input tokens instead of about 22k, about 160 output tokens, 10 s instead of 45–50 s, with the price from the documents and the sentence about the person and the form.
+- **The prompt cache:** every other step keeps its instructions as they were, and the rule goes last, after everything the steps share. On models before GPT-6.2 the instructions start the prefix, so a last step that follows earlier steps misses the cache from there on, once per turn that reaches it; a bot with `maxSteps: 1` sends the rule on every turn, so its prefix stays stable. From GPT-6.2 the API puts top-level `instructions` after the input ([keep the prefix unchanged](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged)), so nothing changes in the prefix at all. A developer message appended to `input` would keep the prefix on every model, but with a conversation store at OpenAI it would be stored in the conversation and read back on later turns, where the functions are available again.
+
 ## Consequences
 
 - **New public API ([ADR-0006](0006-support-matrix-and-versioning.md), when each part ships):**

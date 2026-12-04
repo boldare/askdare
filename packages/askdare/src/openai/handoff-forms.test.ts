@@ -18,6 +18,7 @@ import {
   sseStream,
   textTurnEvents,
 } from './testing/msw';
+import { LAST_STEP_RULE, LAST_STEP_SEARCH_RULE, lastStepRule } from './tools';
 
 // The reserved `handoff` (ADR-0030) and `show_form` (ADR-0031) tools against recorded streams.
 const server = setupServer();
@@ -203,6 +204,62 @@ describe('the reserved tools', () => {
     expect(
       ((served.bodies[0]?.['tools'] ?? []) as { name: string }[]).map((tool) => tool.name),
     ).toEqual(['echo', HANDOFF]);
+  });
+});
+
+describe('the last step', () => {
+  it('tells the model that handoff and show_form are out of reach while file search stays', async () => {
+    // Without it a model asked for a person searched the documents until the tokens ran out.
+    const served = serve([textTurnEvents(['From €15. I can hand you over if you ask again.'])]);
+    await run(
+      bot({
+        handoff: true,
+        forms: [offer],
+        knowledge: { vectorStoreId: 'vs_kb' },
+        limits: { maxSteps: 1 },
+      }),
+      { handoff: handoff({ state: 'sent' }), showForm: async () => ({ handle: 'h' }) },
+    );
+    expect(served.bodies[0]?.['tool_choice']).toEqual({
+      type: 'allowed_tools',
+      mode: 'auto',
+      tools: [{ type: 'file_search' }],
+    });
+    expect(served.bodies[0]?.['instructions']).toBe(
+      `Help.\n\n${LAST_STEP_RULE} ${LAST_STEP_SEARCH_RULE}`,
+    );
+  });
+
+  it('adds the rule only to the last step, after the steps that share the instructions', async () => {
+    const served = serve([
+      callStep(functionCall('call_1', 'echo', '{"word":"hi"}')),
+      textTurnEvents(['hi']),
+    ]);
+    await run(bot({ tools: [echo], handoff: true, limits: { maxSteps: 2 } }), {
+      handoff: handoff({ state: 'sent' }),
+    });
+    expect(served.bodies.map((body) => body['instructions'])).toEqual([
+      'Help.',
+      `Help.\n\n${LAST_STEP_RULE}`,
+    ]);
+    expect(served.bodies[1]?.['tool_choice']).toBe('none');
+  });
+
+  it('adds no rule when the last step takes no function away', async () => {
+    const served = serve([textTurnEvents(['Hi'])]);
+    await run(bot({ handoff: true, limits: { maxSteps: 1 } }), {
+      handoff: handoff({ state: 'sent' }, false),
+    });
+    expect(served.bodies[0]?.['tool_choice']).toBe('none');
+    expect(served.bodies[0]?.['instructions']).toBe('Help.');
+  });
+
+  it('mentions searching only while a hosted search is left', () => {
+    const offerAll = { suggest: true, handoff: true, form: true, webSearch: true };
+    const web = bot({ tools: [echo], webSearch: { when: 'always' } });
+    expect(lastStepRule(web, true, offerAll)).toBe(`${LAST_STEP_RULE} ${LAST_STEP_SEARCH_RULE}`);
+    expect(lastStepRule(web, true, { ...offerAll, webSearch: false })).toBe(LAST_STEP_RULE);
+    expect(lastStepRule(web, false, offerAll)).toBeUndefined();
   });
 });
 
