@@ -441,20 +441,28 @@ describe('askdare eval exits 2 when it cannot run or finish', () => {
   });
 
   it('when the estimate is over the budget, printing it', async () => {
-    await cases([simple('a'), simple('b')]);
-    expect(await evaluate(app({}), '--max-tokens', '7999')).toBe(2);
-    expect(err.join('\n')).toContain('needs about 8,000 tokens, over the budget of 7,999');
+    await cases([simple('a'), simple('b', { expect: { reference: 'Hi.' } })]);
+    expect(await evaluate(app({}), '--max-tokens', '26999')).toBe(2);
+    // Two one-turn cases without a baseline, one graded: 8,000 tokens a turn, 2,000 for the
+    // grader, and a quarter of the cases failing their 2 re-runs.
+    expect(err.join('\n')).toContain(
+      'needs about 27,000 tokens, over the budget of 26,999: 16,000 for the runs, 2,000 for the grader, 9,000 for re-runs of failing cases (--retries 2). Raise --max-tokens, or pick fewer cases with --bot, --case or --tag, or lower --retries.',
+    );
+    expect(await evaluate(app({}), '--max-tokens', '17999', '--retries', '0')).toBe(2);
+    expect(err.join('\n')).toContain(
+      'needs about 18,000 tokens, over the budget of 17,999: 16,000 for the runs, 2,000 for the grader. Raise --max-tokens, or pick fewer cases with --bot, --case or --tag.',
+    );
     expect(requests).toHaveLength(0);
   });
 
   it('when the budget is spent: no new case starts, and the results so far are reported', async () => {
     await cases([simple('a'), simple('b'), simple('c')]);
     const heavy = app({ a: [{ passed: true, tokens: 50_000 }] });
-    expect(await evaluate(heavy, '--concurrency', '1', '--max-tokens', '20000')).toBe(2);
+    expect(await evaluate(heavy, '--concurrency', '1', '--max-tokens', '40000')).toBe(2);
     expect(requests.map((request) => request.case.id)).toEqual(['a']);
     expect(output()).toContain('✔ support a  1/1');
     expect(output()).toContain('Not run (2): b, c');
-    expect(output()).toContain('Stopped: The budget of 20,000 tokens is spent.');
+    expect(output()).toContain('Stopped: The budget of 40,000 tokens is spent.');
   });
 
   it('when OpenAI keeps failing (credit or quota): stops cleanly after its retries', async () => {
@@ -498,19 +506,19 @@ describe('askdare eval exits 2 when it cannot run or finish', () => {
     const flex = {
       status: 502,
       code: 'upstream_error',
-      params: { reason: 'flex_unavailable', spentTokens: 9_000 },
+      params: { reason: 'flex_unavailable', spentTokens: 20_000 },
     };
     const code = await evaluate(
       app({ busy: [flex, flex, { passed: true, tokens: 1_000 }] }),
       '--concurrency',
       '1',
       '--max-tokens',
-      '15000',
+      '40000',
     );
-    // 2 × 9,000 + 1,000 spent: over the budget, so nothing new starts after "busy".
+    // 2 × 20,000 + 1,000 spent: over the budget, so nothing new starts after "busy".
     expect(code).toBe(2);
     expect(requests.map((request) => request.case.id)).toEqual(['busy', 'busy', 'busy']);
-    expect(output()).toContain('Stopped: The budget of 15,000 tokens is spent.');
+    expect(output()).toContain('Stopped: The budget of 40,000 tokens is spent.');
   });
 
   it('carries on when Flex has capacity again, and goes on to the next case', async () => {
