@@ -14,10 +14,10 @@ Each guide explains one feature. These recipes put several together for a real u
 Coming in 0.9:
 
 - **Travel desk** (hotels, travel agencies, venues): the weather from MET Norway summarized per day, the time and the exchange rate, and a table booking with slots as reply options and a form.
-- **Mission Control** (anyone who wants to see tools at work): a live bot on this site with tool cards and reply options on real data, and its source.
+- **[Mission Control](https://askdare.vercel.app/examples/space)** (anyone who wants to see tools at work): a live bot on this site with tool cards and reply options on real data from NASA, The Space Devs and wheretheiss.at. Its source is in [`site/examples/space/`](../site/examples/space).
 
 ## Before you copy
 
-- **The recipes are not bots this site serves.** Each one defines its own bot, route and page, as your app would. The live examples on this site are the demo on the home page and the docs chat.
+- **The recipes are not bots this site serves.** Each one defines its own bot, route and page, as your app would. The live examples on this site are the demo on the home page, Mission Control and the docs chat.
 - **Every recipe needs the chat route** from [Getting started](getting-started.md): `bot.ts` stands for your `askdare.config.ts`, and `route.ts` for `app/api/chat/[...path]/route.ts`.
 - **Tools take who the visitor is from `identity`,** never from the model's arguments ([Tools](tools.md#rules)). The recipes that look up a person's data show how.

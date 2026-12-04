@@ -53,6 +53,7 @@ const FEATURES = [
     text: 'Let the assistant check an order or a price, and show the result as your own card. Zod validates the arguments.',
     href: '/docs/tools',
     more: 'Tools',
+    example: { href: '/examples/space', label: 'See them on live data' },
   },
   {
     title: 'Images, PDFs and voice',
@@ -271,6 +272,11 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
                 <span className="dot" aria-hidden="true" />
                 <h3>{feature.title}</h3>
                 <p>{feature.text}</p>
+                {'example' in feature && (
+                  <a className="more" href={feature.example.href}>
+                    {feature.example.label} <span className="arrow">→</span>
+                  </a>
+                )}
                 <a className="more" href={feature.href}>
                   {feature.more} <span className="arrow">→</span>
                 </a>
