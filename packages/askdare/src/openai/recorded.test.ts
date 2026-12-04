@@ -140,6 +140,24 @@ const withoutUsageDetails = (sse: string): string =>
     })
     .join('\n\n')}\n\n`;
 
+/** The files the recorded search returned, in result order, one per page. */
+const CONSULTED: ProtocolEvent[] = [
+  {
+    type: 'citation',
+    messageId: 'msg_r',
+    index: 1,
+    title: 'Migrating from @boldare/openai-assistant',
+    url: 'http://localhost:3000/docs/migrating-from-openai-assistant',
+  },
+  {
+    type: 'citation',
+    messageId: 'msg_r',
+    index: 2,
+    title: 'Command line',
+    url: 'http://localhost:3000/docs/cli',
+  },
+];
+
 describe.each<Mode>(['conversation', 'stateless'])(
   'recorded Responses API streams (%s)',
   (mode) => {
@@ -316,6 +334,45 @@ describe.each<Mode>(['conversation', 'stateless'])(
           url: undefined,
         },
       ]);
+    });
+
+    it("shows the first step's files under an answer written after another tool", async () => {
+      // Recorded live (gpt-6-luna, 2026-12-04, file-search-after-tool.smoke.ts): the first
+      // response searched the docs and called a function; the answer, in the second, searched
+      // nothing and came with `annotations: []` (0.8.x-p5).
+      const streams = [fixture('file-search-then-tool'), fixture('file-search-after-tool')];
+      server.use(
+        http.post(`${OPENAI_TEST_BASE_URL}/responses`, () => {
+          const body = streams.shift();
+          if (body === undefined) throw new Error('No response left to serve.');
+          return new HttpResponse(body, { headers: { 'Content-Type': 'text/event-stream' } });
+        }),
+      );
+      const docsBot = createBot({
+        id: 'support',
+        model: 'gpt-6-luna',
+        instructions: 'Be brief.',
+        knowledge: { vectorStoreId: 'vs_redacted' },
+        tools: [
+          defineTool({
+            name: 'get_release',
+            description: "askdare's latest release.",
+            input: z.object({}),
+            execute: () => ({ version: '0.8.0', released: '2026-12-02' }),
+          }),
+        ],
+      });
+      const events: ProtocolEvent[] = [];
+      const where = await target(mode);
+      await gateway.runTurn({ ...request(events, where), bot: docsBot });
+
+      expect(streams).toEqual([]);
+      expect(textOf(events)).toContain('widget.js');
+      expect(events.filter((event) => event.type === 'citation')).toEqual(CONSULTED);
+      if (mode === 'stateless') {
+        const { items } = await where.conversations.page(where.conversationId);
+        expect(JSON.stringify(items.at(-1))).toContain('"citations"');
+      }
     });
 
     it('merges a repeated citation marker, also when the repeat arrives in a later delta', async () => {
