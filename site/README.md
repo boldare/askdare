@@ -36,6 +36,7 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
    | `HANDOFF_WEBHOOK_URL`, `HANDOFF_WEBHOOK_SECRET` | Optional: a test webhook (https, Standard Webhooks `whsec_…`) that "Talk to a person" posts to; without them the log gets a line per request. Never a real support inbox: the demo promises nobody an answer |
    | `ADMIN_SECRET` | Optional: turns on the admin console at `/api/chat/admin` with the dashboard. 32+ random characters, different from `CHAT_SECRET`; store it as **Secret**. With the console on, the admin store keeps visitors' messages and answers (transcripts) for the conversation review, for 30 days |
    | `ADMIN_ALLOW`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_SESSION_SECRET`, `IDENTITY_SECRET` | Optional: the askdare team opens the console from `/admin` with Google, without `ADMIN_SECRET`. See [Console sign-in](#console-sign-in) |
+   | `SPACEDEVS_API_KEY` | Optional: a Launch Library 2 key for Mission Control, only if the free 15 calls an hour per IP aren't enough on Vercel's shared addresses. Store it as **Secret**. See [Third-party APIs of the examples](#third-party-apis-of-the-examples); the other APIs there need no key |
    | `CRON_SECRET` | With `ADMIN_SECRET`: the bearer token Vercel Cron sends to the daily sweep (`/api/cron/sweep`, scheduled at 03:00 UTC in `vercel.json`), which deletes admin records older than 30 days. 16+ random characters, different from the others; store it as **Secret**. Without it the route answers `404` and nothing is swept, so `askdare doctor` warns once records outlive the retention |
 
    Add each with `npx -y vercel@65.4.0 env add <NAME> production`, which asks for the value, or in the project's settings. Store `OPENAI_API_KEY` and `CHAT_SECRET` as **Secret** and the rest as **Config** (`--type config`). The build runs in GitHub Actions, where `vercel pull` gets only a placeholder for a Secret. That is fine for the key and the secret, which the chat reads when it runs, but the pages read the model and the store IDs while they build.
@@ -57,6 +58,70 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
    ```bash
    SITE_URL=https://<project>.vercel.app node site/scripts/docs-kb.mjs
    ```
+
+## Third-party APIs of the examples
+
+Mission Control (`/examples/space`, 0.9-d2) and the travel desk recipe (`docs/`, 0.9-d3) use other people's public APIs. Each was checked against its own terms on **2026-12-02**; check again before changing how the site calls one, and when a call starts failing. The rules for all of them:
+
+- Only the server calls them, through the shared cache (`site/examples/space/cache.ts`), never the visitor's browser. The Space Devs and MET Norway ask for this, and it keeps visitors' IP addresses away from them.
+- Every request sends `User-Agent: askdare-site/<version> (+https://github.com/boldare/askdare)`. MET Norway blocks requests without one, and The Space Devs ask for it.
+- When an API is down or limits us, the tool answers from the cache if it has a copy and says how old it is, or returns `{ error }`, so the model says the data is unavailable and no card is drawn. The e2e tests answer from recorded JSON (`e2e/servers/space-apis.mjs`) and never call these APIs.
+- No logo of NASA, The Space Devs or Yr, and nothing that suggests any of them endorses askdare or Boldare.
+
+| | wheretheiss.at | Launch Library 2 | NASA APOD | MET Norway Locationforecast | OpenHolidays API |
+| --- | --- | --- | --- | --- | --- |
+| Used by | Mission Control: `get_iss_position` | Mission Control: `get_next_launches` | Mission Control: `get_space_picture` | Travel desk recipe: the weather | Travel desk recipe: public holidays |
+| Key | None | None; optional `SPACEDEVS_API_KEY` | None | None | None |
+| Limit | 350 requests per 5 minutes, per IP | 15 requests an hour, per IP, without a key | None published | 20 requests a second, all of the site's traffic together | None published |
+| Cache | 10 seconds | 10 minutes | Past dates 24 hours; today 1 hour | Until the `Expires` header | 24 hours |
+| Credit | "Position: wheretheiss.at" | "Launch data: The Space Devs" | APOD's own credit line, "Astronomy Picture of the Day, NASA" | "Weather data from MET Norway" | "Holiday data: OpenHolidays API, ODbL" |
+
+### wheretheiss.at: where the ISS is
+
+- **Endpoints:** `https://api.wheretheiss.at/v1/satellites/25544` for the position (latitude, longitude, altitude in km, velocity in km/h, `visibility`, `timestamp`), and `https://api.wheretheiss.at/v1/coordinates/{lat},{lon}` for the country below, as `country_code`. Over the sea `country_code` is `??`, and no ocean names are given, so the card says "over the ocean".
+- **Terms:** none published. The [developer page](https://wheretheiss.at/w/developer) and the [about page](https://wheretheiss.at/w/about) state no terms, licence, credit or commercial-use rule, and `/w/terms` is a 404. No key ("there is no authentication required"). The site is run by one person (© Linzig, LLC), is marked beta and promises no uptime.
+- **Limit:** the docs say "roughly 1 per second"; the response headers say `X-Rate-Limit-Limit: 350` per `X-Rate-Limit-Interval: 5 minutes`. Vercel's outgoing addresses are shared with other customers, so the headers may report less than that.
+- **Credit:** not required. The card says "Position: wheretheiss.at" with a link, as a courtesy.
+- **Cache:** the API sends `Cache-Control: no-cache`, and the ISS moves about 7.7 km a second. Cache the position for 10 seconds (about 80 km, less than a pixel on the card's world map) and the country lookup with it.
+- **When it's down:** a cached position no more than 10 minutes old, with its time on the card; then `{ error }`.
+
+### Launch Library 2 (The Space Devs): the next launches
+
+- **Endpoint:** `https://ll.thespacedevs.com/2.3.0/launches/upcoming/`. 2.3.0 is the supported version; 2.2.0 and older are unsupported. Use `hide_recent_previous=true`, or launches from the last 24 hours stay in `upcoming`. `https://lldev.thespacedevs.com` is the same API with stale, limited data and no limit: use it in local development, never in production.
+- **Terms:** the [Space Devs FAQ, "Terms of use"](https://github.com/TheSpaceDevs/Tutorials/blob/main/faqs/faq_TSD.md#terms-of-use): the data may be used "in any way, shape, or form", without forwarding it "without adding value" (Mission Control summarizes and draws it), with no guarantee of accuracy. Commercial use isn't excluded. The OpenAPI document at [ll.thespacedevs.com/docs](https://ll.thespacedevs.com/docs) is under the Apache License 2.0.
+- **Limit:** 15 calls an hour per IP without a key ([LL2 FAQ](https://github.com/TheSpaceDevs/Tutorials/blob/main/faqs/faq_LL2.md#is-ll2-free-to-use)). Vercel's outgoing addresses are shared, so other customers may use up those 15 calls. So: one request per refresh (`?limit=20&mode=normal&hide_recent_previous=true`), filtered by provider or pad from the cache rather than with a new request, at most 6 calls an hour. `GET /2.3.0/api-throttle/` shows the limit and the calls used and doesn't count against the limit. If a preview deployment's log shows 429s from it, the maintainer gets a key from a [Patreon tier](https://www.patreon.com/TheSpaceDevs) (the FAQ's [How do I get an API key?](https://github.com/TheSpaceDevs/Tutorials/blob/main/faqs/faq_LL2.md#how-do-i-get-an-api-key)) and sets `SPACEDEVS_API_KEY`, which the site sends as `Authorization: Token <key>`.
+- **Credit:** "not mandatory, but is encouraged and appreciated". The card says "Launch data: The Space Devs" with a link to [thespacedevs.com/llapi](https://thespacedevs.com/llapi).
+- **Images:** each launch's image carries its own licence, from about 40 (`/2.3.0/config/image_licenses/`): some are CC BY, others non-commercial, no-derivatives or "Unknown". The card shows no launch images or mission patches.
+- **Cache:** the Space Devs "heavily encourage" caching on the server. The data changes a few times a day, and several times an hour near a launch. Cache the list for 10 minutes; the card's countdown runs in the browser from `net`.
+- **When it's down or limits us:** the cached list, however old, with its time on the card (`net` and `status` may have changed); with no cached list, `{ error }`. The status page is [ll.thespacedevs.com/health_check/](https://ll.thespacedevs.com/health_check/).
+
+### NASA APOD: the astronomy picture of the day
+
+- **Endpoint:** NASA archived the APOD API at `api.nasa.gov/planetary/apod` on 2026-12-01 (the banner on [api.nasa.gov](https://api.nasa.gov/); on 2026-12-02 it answered 503). APOD now comes from NASA's science site, described in NASA's [APOD Feed And API User Guide](https://api.nasa.gov/assets/files/apod/APOD-APIs-and-RSS-info.pdf):
+  - `https://science.nasa.gov/wp-json/wp/v2/apod-basic/{YYMMDD}` for one day (for example `261202`), with `date`, `title`, `permalink`, `media_type` (`image`, `video` or `iframe`), `explanation` (HTML), `credit` and `copyright` (HTML with links), `alt` and `hdurl` (on `assets.science.nasa.gov`);
+  - `https://science.nasa.gov/feed/apod-basic/`, an RSS feed of the last 30 days with the same fields.
+
+  On 2026-12-02 the RSS feed answered in under a second, while the JSON route often took more than 30 seconds for a date that wasn't cached. Read today's and recent pictures from the feed; use the JSON route for older dates, with a 10-second `timeoutMs`.
+- **Key:** none. The new endpoints don't take one, so the site needs no NASA key. (The old API's limits, for the record: `DEMO_KEY` 30 an hour and 50 a day per IP, a free key 1,000 an hour.)
+- **Terms and image rights:** no terms for the endpoints. The [APOD about page](https://science.nasa.gov/apod/apod-about) says some images are copyrighted, that using them "publicly or commercially" needs the owner's permission, and that "Neither NASA nor APOD can grant permission". NASA's own images are public domain, but [NASA's media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/) ask that NASA be credited and that nothing suggests NASA endorses a commercial product, and NASA's insignia and logos aren't public domain. The plan was to show the image when it is public domain (credited only to NASA or another US government source) and only a link otherwise, but the endpoints can't tell the two apart: in the 30 entries of the feed on 2026-12-02, `copyright` always equals `credit`, and every entry's HTML has the same "Image Credit & Copyright:" label, NASA's own pictures included. A rule on the credit's names would have shown none of those 30, since each NASA one also names a processor, ESA or a licence ("Processing & License: …"). So the card shows the title, the date, the credit line and a link to the picture on NASA's site (`permalink`), and never the image. If the feed later marks copyright separately again, revisit this. A `video` or `iframe` gets the same link and no player.
+- **Credit:** APOD's own credit line from `credit`, as plain text with its links, then "Astronomy Picture of the Day, NASA" linked to the `permalink`.
+- **Cache:** the endpoints send `Cache-Control: max-age=60`. A past date's picture doesn't change: cache it for 24 hours. Cache today's for 1 hour, since the pages don't say when the next one appears.
+- **When it's down:** the cached entry for that date; then `{ error }`.
+
+### MET Norway Locationforecast 2.0: the weather (travel desk recipe)
+
+- **Endpoint:** `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={lat}&lon={lon}`, HTTPS and `GET` only, gzip; coordinates with at most 4 decimals (5 or more get a 403).
+- **Terms:** [Terms of Service](https://api.met.no/doc/TermsOfService) (last revised 2026-11-05) and [Licence](https://api.met.no/doc/License): the data is under the [Norwegian Licence for Open Government Data (NLOD) 2.0](https://data.norge.no/nlod/en/2.0) and [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Commercial use is allowed: the [FAQ](https://docs.api.met.no/doc/FAQ) answers "Is this API free, even for commercial use?" with "Yes!". The terms must be "read, understood and accepted by a human in authority" before use: Boldare's maintainer accepted them on 2026-12-02. Changes to the terms are announced on the mailing list on the [support page](https://api.met.no/doc/support); read them again when one comes. "Yr" may not be used in a service's name, nor its logo.
+- **Identification:** every request sends an identifying `User-Agent` with a contact: an email address, a website with technical contact details, or a repository. Missing or generic ones (Node's default `fetch` included) get a 403, and imitating a browser's breaks the terms. The recipe takes the `User-Agent` as a required setting, so a developer who copies it sends their own and never the site's.
+- **Limit:** under 20 requests a second for the whole application; more needs an agreement. Throttled requests get a 429. A 203 means the API version is deprecated.
+- **Credit:** "Weather data from MET Norway", with a link to [api.met.no](https://api.met.no/) and to the CC BY 4.0 licence. It may be on a separate page if that is easy to find. Daily summaries are derived data: say that they are derived and not MET Norway's responsibility, for example "Daily summaries based on data from MET Norway".
+- **Cache:** never request again before the `Expires` header's time; send `If-Modified-Since` with the last `Last-Modified` and keep using the cached copy on a 304. Forecasts update every hour in the Nordic area and every 6 hours elsewhere, so wait at least half of that before asking again. Never schedule requests on the hour.
+- **When it's down:** the site serves no travel desk bot, so it calls MET Norway only if a recipe's code runs, never in the build or the e2e tests. The recipe's tool returns the cached forecast while it hasn't expired, then `{ error }`; it treats a 403 as a setup error (a missing `User-Agent` or too many decimals), not as an outage. No SLA: "There are no guarantees of delivery".
+
+### OpenHolidays API: public holidays (travel desk recipe)
+
+- **Nager.Date doesn't qualify.** `date.nager.at` now redirects to `nagerholidays.com`, whose [terms](https://nagerholidays.com/legal/termsofservice) (2023-09-15) allow the Web API for "private or non-profit projects" and require "active sponsorship" for commercial ones. Not on a company site without a sponsorship.
+- **The replacement, chosen by the maintainer on 2026-12-02:** [OpenHolidays API](https://www.openholidaysapi.org/en/), as the travel desk's holidays tool. Its [FAQ](https://www.openholidaysapi.org/en/faq/) says commercial use is permitted and free; the data is under the [ODbL](https://opendatacommons.org/licenses/odbl/), which asks for a credit: "Holiday data: OpenHolidays API, ODbL", with links. No key and no published limit. It covers 36 countries, most of them in Europe, plus Brazil, Mexico and South Africa: `https://openholidaysapi.org/PublicHolidays?countryIsoCode=PL&validFrom=2026-12-01&validTo=2026-12-31&languageIsoCode=EN`. Holidays for a year don't change: cache them for 24 hours. When it's down, the tool returns `{ error }` and the recipe still answers the weather. The [data's licence](https://github.com/openpotato/openholidaysapi.data/blob/main/LICENSE) is the ODbL; the service's code is AGPL-3.0, which doesn't apply to calling it. Without network access, the `date-holidays` package (ISC, with data under CC BY-SA 3.0, 207 countries) is the other option.
 
 ## Console sign-in
 
