@@ -38,6 +38,18 @@ export function memoryConversations(): ConversationStore {
   const store: ConversationStore = {
     name: 'memory',
 
+    async diagnose() {
+      return process.env['NODE_ENV'] === 'development'
+        ? []
+        : [
+            {
+              status: 'warn',
+              title: 'Conversations are kept in memory: a deploy or restart forgets them.',
+              fix: 'Use postgresConversations() from @boldare/askdare-postgres, or the default OpenAI conversations.',
+            },
+          ];
+    },
+
     async create({ botId, owner }) {
       const id = crypto.randomUUID();
       const now = Date.now();

@@ -130,6 +130,18 @@ export function memoryAdminStore(): AdminStore {
   const store: AdminStore = {
     name: 'memory',
 
+    async diagnose() {
+      return process.env['NODE_ENV'] === 'development'
+        ? []
+        : [
+            {
+              status: 'warn',
+              title: 'Admin records are kept in memory: a deploy or restart forgets them.',
+              fix: 'Use postgresAdminStore() from @boldare/askdare-postgres, or upstashAdminStore() from @boldare/askdare-upstash.',
+            },
+          ];
+    },
+
     async recordTurn(record, options) {
       options?.signal?.throwIfAborted();
       const id = key(record.conversationId, record.at);

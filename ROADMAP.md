@@ -38,7 +38,7 @@ The console works only for whoever runs askdare, so a visitor to the site can't 
 ## 0.8.x: patches
 
 What the 0.8 release left open and fits in a patch, from "Known gaps" below, planned on 2026-12-02. Each lands on `main` with `--no-ff`, ships as it is ready, and reaches `release/0.9` by a merge of `main`. All five can run side by side:
-- [`p1`](tasks/0.8.x-p1-doctor-memory-stores.md): `doctor` warns about every in-memory store in production (the turn log, the memory conversation, file and admin stores; rate limits already have their warning). It changes a few lines of `server/handler.ts`, so it lands before 0.9's r1a or h1 starts;
+- `p1` (done): `doctor` warns about every in-memory store in production (the turn log, the memory conversation, file and admin stores; rate limits already have their warning). It changes a few lines of `server/handler.ts`, so it lands before 0.9's r1a or h1 starts;
 - [`p2`](tasks/0.8.x-p2-rotate-chat-secret.md): docs for rotating `CHAT_SECRET`: what changes for pseudonyms, review links, `doctor` and `eval`, with a checklist;
 - `p3` (done, 2026-12-04): `askdare eval`'s estimate raised to what the release's live run spent: 8,000 tokens per turn without a baseline, re-runs counted for a quarter of the cases, and the refusal prints its parts (ADR-0035, "As built in 0.8-q3");
 - `p4`, done: a turn on an item store no longer fails as "busy" when a handoff or form note lands while it streams;
@@ -149,7 +149,6 @@ What 0.6, 0.7 and 0.8 leave open, found by their tasks and reviews. Each line na
 - **Auto-merge is off in the repository.** A note for the maintainer, not a task: pull requests are merged by hand until the maintainer changes the setting.
 
 **Stores that survive a deploy:**
-- `doctor` warns about in-memory rate limits (`sharedLimits`), but not about the turn log, which falls back to memory by default, or the memory conversation, file and admin stores, which only `console.warn` when created; all reset on every deploy and differ per instance (checked 2026-12-02). A check for each. 0.8.x, [p1](tasks/0.8.x-p1-doctor-memory-stores.md).
 - Rotating `CHAT_SECRET` changes visitor pseudonyms and invalidates sealed references, so the dashboard counts returning visitors as new and old review links stop opening; records stay. Document how to rotate, and decide whether pseudonyms get a key of their own that outlives a rotation (an ADR if so). 0.8.x for the docs ([p2](tasks/0.8.x-p2-rotate-chat-secret.md)), the key split if someone needs it.
 - Exporting or backing up admin records (the dashboard's history) is left to the store's own backups (Postgres, or Upstash's paid plans). Later, on request.
 
