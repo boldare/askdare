@@ -51,6 +51,7 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
       'recipe-product-page',
       'recipe-slack-crm',
       'recipe-analytics',
+      'recipe-mcp',
     ],
   },
   { title: 'Look and feel', pages: ['styling', 'themes', 'texts', 'react'] },
@@ -75,7 +76,6 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
       'support',
     ],
   },
-  { title: 'Examples', pages: ['recipe-mcp'] },
   { title: 'Reference', pages: ['protocol', 'migrating-from-openai-assistant', 'adr'] },
 ];
 
