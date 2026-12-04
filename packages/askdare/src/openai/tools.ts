@@ -200,6 +200,30 @@ export function toolChoice(
   return allowed.length > 0 ? { type: 'allowed_tools', mode: 'auto', tools: allowed } : 'none';
 }
 
+/** Tells the model on the last step that the functions it sees are out of reach. */
+export const LAST_STEP_RULE =
+  "This is the last step of the turn: no function can be called now, so write your answer to the visitor. If they asked for something only a function does, such as handing them over to a person or showing a form, say in one sentence that it can't be done in this answer and that they can ask for it again.";
+
+/** Added to `LAST_STEP_RULE` when the last step may still run a hosted search. */
+export const LAST_STEP_SEARCH_RULE =
+  'Search only for facts to answer with, never for a way to do what only a function does.';
+
+/**
+ * The rule that goes after the instructions on a last step that leaves out functions the model
+ * could call before. `allowed_tools` restricts the calls without telling the model why: asked for
+ * a person or an offer with only `file_search` left, a model searched the documents over and over
+ * until `max_output_tokens` ended the turn without an answer (live smoke, 2026-12). Hosted calls
+ * past `max_tool_calls` are only ignored, so a bound doesn't stop that either. Undefined on every
+ * other step, which keeps their instructions, and the prompt cache, as they were.
+ */
+export function lastStepRule(bot: Bot, lastStep: boolean, offer: StepOffer): string | undefined {
+  if (!lastStep || !callsFunctions(bot, offer)) return undefined;
+  const searches =
+    bot.knowledge?.vectorStoreId !== undefined ||
+    (bot.webSearch !== undefined && offer.webSearch === true);
+  return searches ? `${LAST_STEP_RULE} ${LAST_STEP_SEARCH_RULE}` : LAST_STEP_RULE;
+}
+
 /**
  * The most hosted tool calls one response may make, for a bot with web search (ADR-0038,
  * decision 3): the searches the step may still run, plus one for `file_search` when the bot has
