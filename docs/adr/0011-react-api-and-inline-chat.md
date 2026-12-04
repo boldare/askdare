@@ -1,6 +1,6 @@
 # ADR-0011: Headless React API and the chat inside a page
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by [ADR-0041](0041-runtime-themes.md): `Theme` and `DefaultChat` take a look's name, the theme root gains `data-ask-theme`, and a bot with several looks gets one inline stylesheet per look.
 - **Date:** 2026-11-10
 
 ## Context
