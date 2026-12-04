@@ -21,6 +21,24 @@ describe('memoryConversations', () => {
     }
   });
 
+  it('tells askdare doctor that conversations are kept in memory, except in development', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      vi.stubEnv('NODE_ENV', 'production');
+      expect(await memoryConversations().diagnose?.()).toEqual([
+        expect.objectContaining({
+          status: 'warn',
+          title: expect.stringContaining('kept in memory'),
+        }),
+      ]);
+      vi.stubEnv('NODE_ENV', 'development');
+      expect(await memoryConversations().diagnose?.()).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('sweeps nothing once the signal is aborted', async () => {
     const store = memoryConversations();
     const id = await store.create({ botId: 'support', owner: 'visitor:v1' });
