@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { defineConfig } from 'vitest/config';
+import { askdare, askdareTesting } from './vitest.aliases.ts';
 
 // Live tests against real APIs. Run only on demand (`pnpm smoke`), never in `pnpm test`.
 // Secrets come from git-ignored env files (see docs/live-testing.md): .env.smoke.local wins,
@@ -28,6 +29,8 @@ for (const [name, fallback] of [
 }
 
 export default defineConfig({
+  // Add-ons' smoke tests import @boldare/askdare by name, and the job has no build step: the source.
+  resolve: { alias: [askdareTesting, askdare] },
   test: {
     include: ['packages/*/src/**/*.smoke.ts'],
   },
