@@ -57,6 +57,8 @@ export const bots = [
 ];
 ```
 
+**On a public site.** `CHAT_SECRET` never leaves your server: the browser gets only short-lived encrypted session tokens and never chooses the model, instructions or tools. `allowedOrigins` keeps other sites from embedding the chat, but it can't stop a script calling the API, so rate limits and daily token budgets per bot and per IP cap what anyone can spend. An optional Cloudflare Turnstile check and your OpenAI project's hard spend limit back them up. Go through the [going-public checklist](docs/going-public.md) before you launch.
+
 **[Getting started](docs/getting-started.md)** takes you from an empty app to a working chat in about 15 minutes.
 
 Or [try it first, in five minutes](#your-chatbot-in-five-minutes), without your own app.
