@@ -253,6 +253,13 @@ const identityToken = (sub: string, { audience = 'askdare:admin', lifetime = 300
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+// The admin store keys a turn by its conversation and start time in milliseconds, so two turns of
+// one conversation that start in the same millisecond count once. The mocked gateway is that fast.
+const nextMillisecond = async (): Promise<void> => {
+  const start = Date.now();
+  while (Date.now() === start) await new Promise((resolve) => setTimeout(resolve, 1));
+};
+
 describe('the admin console route', () => {
   it('answers 404 on every path while the console is off', async () => {
     const { handler } = setup({ console: false });
@@ -700,6 +707,7 @@ describe("the playground's prompt versions (ADR-0039, decision 5)", () => {
     const created = first.find((event) => event.type === 'conversation.created');
     const reference = created?.type === 'conversation.created' ? created.resumeToken : '';
     // The conversation keeps its version, whatever a later message names.
+    await nextMillisecond();
     await events(
       await handler(
         post(
