@@ -59,7 +59,7 @@
     "@boldare/askdare": "workspace:^",
     "@modelcontextprotocol/server": "2.4.0",
     "publint": "^0.3.25",
-    "tsdown": "^0.23.7",
+    "tsdown": "^0.23.8",
     "zod": "^4.6.7"
   }
 }
