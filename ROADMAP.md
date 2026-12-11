@@ -14,6 +14,7 @@ askdare is the website chatbot a team owns in code: self-hosted in their Next.js
 - **How releases are cut:** each minor tells one story. Breaking changes stay allowed in 0.x ([ADR-0006](docs/adr/0006-support-matrix-and-versioning.md)), and 1.0 comes when the API review is done, not on a date (see "1.0: stable").
 - **The production path:** your own conversation store, with nothing kept at the model provider ([ADR-0024](docs/adr/0024-conversation-store.md)), is the setup we recommend for production before 1.0. The starter, which has no database, stays on OpenAI Conversations (the maintainer, 2026-12-11).
 - **Where it goes after 0.9:** planned with the maintainer on 2026-12-11 from an audit of this roadmap against the market. Open models (0.10), then trust (0.11), knowledge that keeps up (0.12), the quality loop (0.13), procedures (0.14), every surface (0.15) and people in the loop (0.16), then 1.0. The studio runs beside them as its own track.
+- **Optional features are settings:** anything that extends askdare and that one site wants and another doesn't comes as a setting the site turns on, off or changes, never as fixed behavior. It ships with a sensible default, and the docs say what the default is and why. A feature that changes what visitors see or what data leaves the site (consent, analytics, e-mail, stored values) states its default in its ADR (the maintainer, 2026-12-11).
 - **How decisions change:** an accepted ADR is never rewritten. A new ADR supersedes or extends it and says why.
 
 ## Released
@@ -147,6 +148,8 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - a red-team set for `askdare eval`, mapped to OWASP's LLM and Agentic Top 10;
   - an evidence record per turn (the prompt version, sources, model and settings), with an export that shows tampering;
   - personal data redacted in stored transcripts;
+  - consent before the chat, as a setting per bot. Off by default. Turned on, it uses defaults that work as they are: built-in texts in the seven languages, consent required before the first message (`consent_required` from the server), a record kept with the conversation and shown in its review, and a new request when a new version of the text is published. The site can change each part: the text and its versions, when it is asked (before the first message or before the first form), whether a new version asks again, and whether the record is kept. It needs an ADR, since it amends ADR-0019 and ADR-0031;
+  - chat events and consent to analytics, as a setting: by default events go out as they do today; a site can hold them until the page reports consent, and choose which events wait. A recipe for common cookie banners;
   - "never trapped": a way to a person always in view, detection of loops and frustration, and a fallback when no one is available;
   - a statement against EN 301 549 v4.1.1.
 - **0.12, knowledge that keeps up:**
@@ -155,6 +158,8 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - Notion and Confluence as add-ons;
   - resyncing on a schedule, with a diff;
   - PDF, DOCX and PPTX on your own index (ADR-0025);
+  - better search on your own index, both as settings of the index: reranking of the fused results by a small model (off by default), and the full-text language (`simple` by default, as today, or the documents' language) (ADR-0025 decision 4 left both out);
+  - retrieval tests that need no API key: frozen query embeddings and, for each question, the chunks it must find, run in CI on every pull request (an amendment to ADR-0035);
   - searching before the turn without a tool, and an in-process index for small sites.
 - **0.13, the quality loop:**
   - QA of every conversation with the eval grader against criteria written in prose, sampled and capped in cost;
@@ -166,6 +171,7 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
 - **0.14, procedures and durable actions:**
   - `defineProcedure`, with steps, conditions, deterministic steps in code, approval points and tools per step, compiled to instructions and a tool policy;
   - actions bound to the app's signed-in user;
+  - forms on a rule, as settings per form, not only when the model picks one: a form shown after the visitor's Nth message, before the bot answers further, and a form whose submission runs a model turn (from Later). Both off by default; both amend ADR-0031;
   - durable conversations: approvals and tool calls that wait hours or days, then resume in the same thread.
 - **0.15, every surface:** one bot definition with one policy everywhere:
   - the bot as an MCP server, over stateless Streamable HTTP, offering knowledge search and allowlisted actions under the same budgets, approvals and audit (never the chat endpoint itself);
@@ -177,6 +183,9 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
 - **0.16, people in the loop:**
   - live chat from the console on the same stream (0.9 brings it from Slack);
   - Chatwoot as a bridge, then live chat with HubSpot and Zendesk;
+  - leads that aren't lost: an opt-in outbox that retries an `onLead` that throws and keeps what still fails, encrypted and for a set period, for a replay from the console. It needs an ADR, since ADR-0031 says askdare stores no form values;
+  - leads to HubSpot through its Forms API in `@boldare/askdare-hubspot`, beside 0.9's tickets. Whether the visitor's consent and HubSpot's tracking cookie are sent is a setting; by default the cookie goes only after consent;
+  - a confirmation e-mail to the visitor after a lead, off by default, with its text and its limits per mailbox, conversation and day as settings, and e-mail adapters (Microsoft Graph, Resend, Postmark) that `emailHandoff` uses too (from Later);
   - business hours and an offline mode;
   - notes and a status per conversation;
   - a record of who opened which transcript.
@@ -267,11 +276,13 @@ Ordered when a release is planned:
 - the console for teams, after 0.8's roles (a record of who opened which transcript, and notes and a status per conversation, are 0.16's): a CSV export of costs and conversations; alerts when a budget runs low or 👎 ratings jump; erasure across all of a signed-in visitor's conversations, which needs an `AdminStore` query by visitor (ADR-0034, when written);
 - the AI SDK and AG-UI adapters on the server side, if ADR-0043 leaves them out of 0.9;
 - handoff and lead records in the admin store beyond counts, only if ADR-0031's "askdare stores no form values" is revisited for the handoff adapters (ADR-0032);
-- adopting an anonymous conversation at sign-in (`reassign`, ADR-0024), and a Postgres turn log (ADR-0027);
+- adopting an anonymous conversation at sign-in (`reassign`, ADR-0024), and a Postgres turn log (ADR-0027), with rate limits and budgets in Postgres too, so a site that has Postgres and no Upstash can run several instances;
+- a deployment guide for a server of your own: Docker, `next start` behind a reverse proxy, one instance or several, and the stores each needs;
 - copying and exporting a conversation (business hours are 0.16's);
 - a `CustomEvent` for GTM ([ADR-0013](docs/adr/0013-browser-events.md));
-- from 0.8's plan, not built in 0.8: `npx @boldare/askdare init` turning the console on with a generated `ADMIN_SECRET`; a form whose submission runs a model turn, as an opt-in per form ([ADR-0031](docs/adr/0031-forms-and-leads.md)); admin metrics per conversation: handoff facts per conversation so the resolution rate isn't a daily ratio, a better "unanswered questions" signal than the citation heuristic, more dashboard queries with their Upstash backfill ([ADR-0032](docs/adr/0032-admin-store.md)); the greeting's text following a language switch while it is shown ([ADR-0033](docs/adr/0033-greeting-and-loader-budget.md));
-- from the 0.7 decisions, each only when someone asks: ready-made email adapters (Resend, Postmark) as small add-ons ([ADR-0030](docs/adr/0030-handoff.md)); handoff reasons a bot defines itself (ADR-0030); form fields the model fills in, which first needs an ADR on prompt injection ([ADR-0031](docs/adr/0031-forms-and-leads.md)); a `POST <basePath>/sweep` route for cron services ([ADR-0032](docs/adr/0032-admin-store.md)); a greeting shown once per session even when the visitor ignores it, which would need storage before the visitor acts ([ADR-0033](docs/adr/0033-greeting-and-loader-budget.md)).
+- from 0.8's plan, not built in 0.8: `npx @boldare/askdare init` turning the console on with a generated `ADMIN_SECRET` (a form whose submission runs a model turn is 0.14's); admin metrics per conversation: handoff facts per conversation so the resolution rate isn't a daily ratio, a better "unanswered questions" signal than the citation heuristic, more dashboard queries with their Upstash backfill ([ADR-0032](docs/adr/0032-admin-store.md)); the greeting's text following a language switch while it is shown ([ADR-0033](docs/adr/0033-greeting-and-loader-budget.md));
+- from the 0.7 decisions, each only when someone asks (ready-made e-mail adapters are 0.16's): handoff reasons a bot defines itself ([ADR-0030](docs/adr/0030-handoff.md)); form fields the model fills in, which first needs an ADR on prompt injection ([ADR-0031](docs/adr/0031-forms-and-leads.md)); a `POST <basePath>/sweep` route for cron services ([ADR-0032](docs/adr/0032-admin-store.md)); a greeting shown once per session even when the visitor ignores it, which would need storage before the visitor acts ([ADR-0033](docs/adr/0033-greeting-and-loader-budget.md));
+- WordPress, last: WordPress as a knowledge source through its REST API (pages, posts and custom post types, with what the site removed pruned from the index), and a small WordPress plugin that adds the script tag and, if the site turns it on, hands the cookie banner's consent to the chat.
 
 Considered and not planned (the plan of 2026-12-11 adds the first five):
 - voice and omnichannel infrastructure of our own, where hosted products are strongest (we come in through adapters, after 1.0);
