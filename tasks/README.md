@@ -11,7 +11,11 @@ Open roadmap work, one file per task. [ROADMAP.md](../ROADMAP.md) says what each
   - `blocked`: it waits for the tasks under "Depends on";
   - `in progress`: someone works on it, on the branch named in the file.
 - **The pull request that finishes a task deletes its file.** The changeset, the ADRs and git history keep the record, so this folder only ever lists open work.
-- **Only the next release gets task files.** Anything further out is a line under Later in the roadmap until it is planned.
+- **Only the next release gets task files,** with two exceptions:
+  - a decision (an ADR) that the release after it needs gets its task file one release ahead, so the code isn't kept waiting;
+  - the studio track runs beside the core releases and has its own files, `studio-<id>-<short-name>.md`.
+
+  Anything further out is a line in the roadmap until it is planned.
 - **Hot files** (listed in the roadmap) are changed by one task at a time. Tasks that don't touch them can run side by side.
 
 ## Template
