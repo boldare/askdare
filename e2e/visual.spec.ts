@@ -196,7 +196,16 @@ test('the demo console', async ({ page }) => {
 });
 
 // Mission Control (/examples/space): the page, and its three cards on the recorded API answers of
-// e2e/servers/space-apis.mjs. Times move with the clock, so they are masked.
+// e2e/servers/space-apis.mjs. Times move with the clock, so they are masked. The launch card's dates
+// follow today's date too ("9 Dec", "12 Dec"), and a mask is as wide as the text under it, so the
+// launch card's masked parts get a fixed width while it is captured.
+const FIXED_TIMES = `
+  [data-space-card="launches"] :is(time, [role="timer"]) {
+    display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom;
+    inline-size: 9em;
+  }
+  [data-space-card="launches"] .space-more time { inline-size: 3.5em; }
+`;
 test('Mission Control and its cards', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.goto('http://localhost:3100/examples/space');
@@ -218,6 +227,9 @@ test('Mission Control and its cards', async ({ page }) => {
     await expect(answers.last()).toHaveAttribute('data-status', 'done');
     const card = answers.last().locator(`[data-ask-tool="${tool}"]`);
     await expect(card).toHaveCount(1);
-    await expect(card).toHaveScreenshot(name, { mask: [card.locator('time, [role="timer"]')] });
+    await expect(card).toHaveScreenshot(name, {
+      mask: [card.locator('time, [role="timer"]')],
+      style: FIXED_TIMES,
+    });
   }
 });
