@@ -103,7 +103,7 @@ A run passes when every deterministic check passes. `grounded` only warns, and g
 
 Graded checks need a grader model (`eval.grader`, [below](#the-grader)). Without one, a case with graded checks is refused. They are reported, and never fail the run in 0.8 (see [The baseline](#the-baseline)).
 
-**How `facts` and `notSay` match.** Both sides are compared after Unicode NFKC normalization (full-width digits become plain ones), in lower case, with typographic spaces and dashes made plain, Markdown bold dropped and whitespace collapsed. A decimal comma reads as a point, so `12,99 zł` matches `12.99 zł`, while `5,000` stays a thousands separator. Give alternatives for the forms an answer may take: `["€8", "8 €", "8 euro"]`.
+**How `facts` and `notSay` match.** Both sides are compared after Unicode NFKC normalization (full-width digits become plain ones), in lower case, with typographic spaces and dashes made plain, Markdown bold dropped and whitespace collapsed. A decimal comma reads as a point, so `12,99 zł` matches `12.99 zł`, while `5,000` stays a thousands separator. A number matches only as a whole number: `€8` doesn't match `€80` or `€8.50`, and `8 €` doesn't match `18 €`, so list `€8.00` as its own alternative if an answer may write it that way. Give alternatives for the forms an answer may take: `["€8", "8 €", "8 euro"]`.
 
 **How `cite` names sources.** By the knowledge path `askdare kb sync` stores: the file's path relative to the knowledge folder (`pricing.md`, `help/refunds.md`). That is the `path` attribute of a vector store file, or `KnowledgeDocument.path` in your own index. A leading `./` is ignored. Files uploaded to a vector store some other way have no path, and can't satisfy `cite`.
 
