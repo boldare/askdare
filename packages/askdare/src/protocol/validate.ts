@@ -88,7 +88,8 @@ const is =
   (value) =>
     test(value) ? value : undefined;
 const string = (min: number, max?: number): Parse => is((value) => text(value, min, max));
-const among = (options: readonly string[]): Parse => is((value) => oneOf(value, options));
+const among = (options: readonly string[]): Parse =>
+  is((value) => options.includes(value as string));
 const pattern = (regex: RegExp): Parse =>
   is((value) => typeof value === 'string' && regex.test(value));
 const list =
