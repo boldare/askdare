@@ -41,16 +41,21 @@ test.describe('a code question', () => {
       { name: 'ask_wiki_question', args: { repoName: 'boldare/askdare', question } },
     ]);
 
-    // The model is told to search and cite the docs first, and to ask DeepWiki only about askdare.
+    // The model is told to search and cite the docs first, and that DeepWiki answers about askdare.
     const requests = (await (await fetch(`${MOCK_OPENAI}/debug/requests`)).json()) as {
       instructions: string;
       input: string;
     }[];
     const asked = requests.find((request) => request.input.includes(question));
     expect(asked?.instructions).toContain('Search the askdare documentation first');
-    expect(asked?.instructions).toContain(
-      'repoName "boldare/askdare" and never another repository',
-    );
+    expect(asked?.instructions).toContain("It answers from askdare's source (boldare/askdare).");
+
+    // DeepWiki sends its answer as text and as structuredContent: the model reads it once.
+    const answered = requests.filter((request) => request.input.includes(DEEPWIKI_ANSWER));
+    expect(answered.length).toBeGreaterThan(0);
+    for (const request of answered) {
+      expect(request.input.split(DEEPWIKI_ANSWER)).toHaveLength(2);
+    }
   });
 });
 

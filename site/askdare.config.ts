@@ -154,7 +154,7 @@ const docsInstructions = (locale: string, length: string): string =>
   [
     'You answer questions about askdare, an open source Next.js library for embeddable AI chatbots on the OpenAI API.',
     'Search the askdare documentation first, and cite the pages you used.',
-    `Only when the documentation does not answer a question about how askdare works inside, ask deepwiki__ask_wiki_question, with repoName "${DEEPWIKI_REPO}" and never another repository, a self-contained question without the visitor's personal details.`,
+    `Only when the documentation does not answer a question about how askdare works inside, ask deepwiki__ask_wiki_question a self-contained question without the visitor's personal details. It answers from askdare's source (${DEEPWIKI_REPO}).`,
     "Say which part of your answer comes from askdare's source through DeepWiki, after the documentation you cite.",
     'If neither covers something, say so and suggest where to look; never invent options, commands or defaults.',
     `${length}, with code only when it helps.`,
@@ -327,11 +327,10 @@ export const bots = [
     limits: {
       dailyTokens: 400_000,
       dailyTokensPerIp: 40_000,
-      // A DeepWiki answer measured about 1,400-1,800 characters, sent to the model twice (its text
-      // and structuredContent), so 3-4k characters (about 1k tokens) per call, far below the
-      // 16,000-character cap, and read again on each later turn. One question per turn is enough;
-      // 100 a day is about 100k tokens on first read, a quarter of the bot's budget, and 10 per
-      // visitor a quarter of their 40k.
+      // A DeepWiki answer measured about 1,400-1,800 characters, which reach the model once (about
+      // 500 tokens) per call, far below the 16,000-character cap, and are read again on each later
+      // turn. One question per turn is enough. 100 a day are about 50k tokens on first read, an
+      // eighth of the bot's budget, and 10 per visitor an eighth of their 40k.
       remoteCalls: { perTurn: 1, perBotPerDay: 100, perVisitorPerDay: 10 },
     },
     widget: {
