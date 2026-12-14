@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -60,18 +60,42 @@ test('records a baseline, then runs against it with JSON and JUnit reports', asy
   for (const entry of written.cases) {
     expect(entry).toMatchObject({ bot: 'support', runs: 3, passes: 3, model: 'mock-model' });
     expect(entry.tokens).toBeGreaterThan(0);
+    expect(entry.fingerprint).toMatch(/^[0-9a-f]{16}$/);
   }
   // No answers in the baseline.
   expect(JSON.stringify(written)).not.toContain('You said');
 
-  const run = await askdareEval(work, [
+  const reporters = [
     '--reporter',
     'pretty',
     '--reporter',
     'json=reports/eval.json',
     '--reporter',
     'junit=reports/junit.xml',
+  ];
+  // Nothing changed since the baseline: every case keeps its result, and nothing runs.
+  const reused = await askdareEval(work, reporters);
+  expect(reused.code, reused.stdout).toBe(0);
+  expect(reused.stdout).toContain('4 reused from the baseline');
+  expect(reused.stdout).toContain('estimated 0 of');
+  expect(reused.stdout).toContain('= support echo  3/3  reused');
+  expect(reused.stdout).toContain(
+    'Reused 4 of 4 cases from the baseline: 4 passed, 0 failed, 0 flaky.',
+  );
+  const reusedReport = JSON.parse(await readFile(join(work, 'reports', 'eval.json'), 'utf8'));
+  expect(reusedReport.summary.reused).toBe(4);
+  expect(reusedReport.results.map((result: { reused: boolean }) => result.reused)).toEqual([
+    true,
+    true,
+    true,
+    true,
   ]);
+  const reusedJunit = await readFile(join(work, 'reports', 'junit.xml'), 'utf8');
+  expect(reusedJunit).toContain(
+    '<testsuites name="askdare eval" tests="4" failures="0" errors="0" skipped="0"',
+  );
+
+  const run = await askdareEval(work, ['--all', ...reporters]);
   expect(run.code, run.stdout).toBe(0);
   expect(run.stdout).toContain('Pass rate 100% of 4 cases');
   expect(run.stdout).toMatch(/Baseline 100% ± 0 points over the same 4 cases/);
@@ -88,6 +112,18 @@ test('records a baseline, then runs against it with JSON and JUnit reports', asy
   expect(JSON.stringify(report)).not.toContain('You said');
   const junit = await readFile(join(work, 'reports', 'junit.xml'), 'utf8');
   expect(junit).toContain('<testsuites name="askdare eval" tests="4" failures="0" errors="0"');
+
+  // An edited case runs again; the others keep their results.
+  const file = join(work, 'evals', 'support.eval.json');
+  const set = JSON.parse(await readFile(file, 'utf8'));
+  const [echo] = set.cases;
+  echo.turns = ['Hello again'];
+  echo.expect.facts = [['You said: Hello again']];
+  await writeFile(file, JSON.stringify(set, null, 2));
+  const edited = await askdareEval(work, []);
+  expect(edited.code, edited.stdout).toBe(0);
+  expect(edited.stdout).toContain('✔ support echo  1/1  changed');
+  expect(edited.stdout).toContain('Reused 3 of 4 cases');
 });
 
 test('exits 1 on a forbidden string, and shows answers only with --answers', async () => {
@@ -148,8 +184,10 @@ test("runs the site's own set against two prompt versions, side by side, a basel
   ]);
 
   const report = join(work, 'eval.json');
+  // --all: nothing changed since the baseline, which would otherwise reuse every case.
   const run = await askdareEval(site, [
     ...picked,
+    '--all',
     '--reporter',
     'pretty',
     '--reporter',
