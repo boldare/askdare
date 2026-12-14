@@ -86,7 +86,7 @@ Added on 2026-12-11, when the plan after 0.9 was settled:
   - ADR-0042 designs a general Open Responses profile with OpenRouter as its preset, so a second endpoint needs no code of its own.
 
   helping.io joins the docs' verified list in 0.10 if it passes. Its stateful endpoint is a question for 0.10's x1.
-- **Your own store as the production path in the docs** ([`d9`](tasks/0.9-d9-production-store.md)): docs only, so it lands on `main` beside the examples.
+- **Your own store as the production path in the docs** (`d9` (done, 2026-12-14)): docs only, so it lands on `main` beside the examples.
 
 Not in 0.9: verifying Hugging Face and local servers, and native adapters (both 0.10); handoff and lead records in the admin store (Later).
 
