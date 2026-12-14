@@ -50,7 +50,7 @@ Then check the live app with the production values, from your copy:
 npx @boldare/askdare doctor --url https://<your app> --env-file .env.production.local
 ```
 
-Limits are counted in each instance's memory. With more than one instance, add `@boldare/askdare-upstash` so they share them. The full steps are in `node_modules/@boldare/askdare/docs/deployment.md`; before the chat goes public, work through `going-public.md` next to it.
+Limits are counted in each instance's memory. With more than one instance, add `@boldare/askdare-upstash` so they share them. The starter keeps conversations at OpenAI, which is fine to start with. For production, read `own-your-data.md` in `node_modules/@boldare/askdare/docs/`, next to `deployment.md`. The full steps are in `node_modules/@boldare/askdare/docs/deployment.md`; before the chat goes public, work through `going-public.md` next to it.
 
 ## Embed the chat on another site
 

@@ -1,6 +1,6 @@
 # Deployment
 
-askdare runs wherever Next.js runs on Node.js. It needs no database: conversations live in OpenAI, and your app only stores signed tokens in the visitor's browser. To keep conversations and knowledge in your own Postgres instead, see [Own your data](own-your-data.md), which adds its variables and the `migrate` step. These are the steps for Vercel and Heroku. Before the chat is public, also work through the [going-public checklist](going-public.md).
+askdare runs wherever Next.js runs on Node.js. It needs no database: conversations live in OpenAI, and your app only stores signed tokens in the visitor's browser. For production, we recommend keeping conversations in your own store, such as Postgres with `@boldare/askdare-postgres`, so that the model provider keeps none of them. [Own your data](own-your-data.md) adds its variables and the `migrate` step. These are the steps for Vercel and Heroku. Before the chat is public, also work through the [going-public checklist](going-public.md).
 
 ## What every deployment needs
 

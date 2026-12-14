@@ -59,6 +59,8 @@ export const bots = [
 
 **On a public site.** `CHAT_SECRET` never leaves your server: the browser gets only short-lived encrypted session tokens and never chooses the model, instructions or tools. `allowedOrigins` keeps other sites from embedding the chat, but it can't stop a script calling the API, so rate limits and daily token budgets per bot and per IP cap what anyone can spend. An optional Cloudflare Turnstile check and your OpenAI project's hard spend limit back them up. Go through the [going-public checklist](docs/going-public.md) before you launch.
 
+**In production.** For production, we recommend keeping conversations in your own store, such as Postgres with `@boldare/askdare-postgres`, so that the model provider keeps none of them. See [Own your data](docs/own-your-data.md). The starter and `init` keep conversations at OpenAI with no database, which is fine to start with.
+
 **[Getting started](docs/getting-started.md)** takes you from an empty app to a working chat in about 15 minutes.
 
 Or [try it first, in five minutes](#your-chatbot-in-five-minutes), without your own app.
