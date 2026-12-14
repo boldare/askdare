@@ -115,7 +115,7 @@ everything → z1 → y1
 - **How ADR-0041 changed this order:** the plan had r1 as one task after b1. ADR-0041 split it: r1a touches neither `chat/*` nor React, so it doesn't wait for c1 or b1 and starts as soon as `release/0.9` has p1, before h1. Only r1b runs after b1, which changes the same React files.
 - **The critical path** is x4 → h1 → h2 → t1 → z1, through Core, with b1 and r1b before h2. Ports and add-ons (o1, i1, i2, h3 to h5, w1, a1) don't wait on Core. z1 (the API review and ADR-0006) and y1 (the release) get their task files when the code is in.
 - **Where t1 goes:** its mark rides on the protocol, and the widget shows it in `chat/*`. So it comes after h2, the last 0.9 task on both. If ADR-0045 keeps the mark out of the browser bundle (server and protocol only), t1 goes after h1 instead and leaves `chat/*` alone.
-- **ADR numbers:** 0041 is x1's, 0042 x2's, 0043 x3's, 0044 x4's, 0045 x5's. Reserved beyond 0.9: 0046 for the studio's x1, 0047 for 0.10's x1.
+- **ADR numbers:** 0041 is x1's, 0042 x2's, 0043 x3's, 0044 x4's, 0045 x5's. Reserved beyond 0.9: 0046 for the studio's x1, 0047 for 0.10's x1. 0048 is proposed for 0.15's agent surfaces.
 
 **Branch.** 0.9's code lands on `release/0.9`, created from `main` on 2026-12-04, when c1 and w1 started. Decisions, docs, the examples and the 0.8.x patches land on `main`, and `main` is merged into `release/0.9` after each patch. y1 merges it into `main`.
 
@@ -179,7 +179,7 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - WebMCP from the loader, behind a flag;
   - analytics and limits for agent traffic, apart from people's.
 
-  0.9's AI SDK and AG-UI adapters are its first part.
+  0.9's AI SDK and AG-UI adapters are its first part. The MCP server, WebMCP and the limits for agent traffic are proposed in [ADR-0048](docs/adr/0048-agents-as-visitors.md), which waits on spike s14; MCP Apps get their own ADR.
 - **0.16, people in the loop:**
   - live chat from the console on the same stream (0.9 brings it from Slack);
   - Chatwoot as a bridge, then live chat with HubSpot and Zendesk;
