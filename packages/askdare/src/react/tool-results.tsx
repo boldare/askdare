@@ -2,6 +2,7 @@ import {
   Component,
   type ComponentProps,
   type ComponentType,
+  type Context,
   createContext,
   type ReactElement,
   type ReactNode,
@@ -49,9 +50,12 @@ export type ToolRenderers<Tools extends readonly { readonly name: string }[] = n
 
 export type { ToolUi };
 
-const RenderersContext = createContext<ToolRenderers | undefined>(undefined);
+/** Components for tools' results. `Root` provides them, `EmbedRoot` through the provider below. */
+export const RenderersContext: Context<ToolRenderers | undefined> = createContext<
+  ToolRenderers | undefined
+>(undefined);
 
-/** Provides `Root`'s `toolRenderers` to `ToolResults`. */
+/** Provides `EmbedRoot`'s `toolRenderers` to `ToolResults`. */
 export function ToolRenderersProvider({
   renderers,
   children,

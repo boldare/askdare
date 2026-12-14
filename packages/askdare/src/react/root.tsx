@@ -11,9 +11,9 @@ import type { ChatConfig } from '../chat/config';
 import type { ChatEventListener } from '../chat/events';
 import { identityToken, type PageOptions, pageOptions } from '../chat/page-options';
 import { createChatStore } from '../chat/store';
-import { ChatProvider } from './context';
+import { StoreContext } from './context';
 import { noteMissingDisclosure } from './disclosure';
-import { type ToolRenderers, ToolRenderersProvider } from './tool-results';
+import { RenderersContext, type ToolRenderers } from './tool-results';
 
 // Replaced by the app's bundler. Declared here because the React entry builds without Node's types.
 declare const process: { readonly env: { readonly NODE_ENV?: string | undefined } };
@@ -127,8 +127,8 @@ export function Root({
   }, [key, store]);
 
   return (
-    <ChatProvider store={store}>
-      <ToolRenderersProvider renderers={toolRenderers}>{children}</ToolRenderersProvider>
-    </ChatProvider>
+    <StoreContext.Provider value={store}>
+      <RenderersContext.Provider value={toolRenderers}>{children}</RenderersContext.Provider>
+    </StoreContext.Provider>
   );
 }
