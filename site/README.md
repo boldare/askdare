@@ -68,6 +68,8 @@ Mission Control (`/examples/space`, 0.9-d2) and the travel desk recipe (`docs/`,
 - When an API is down or limits us, the tool answers from the cache if it has a copy and says how old it is, or returns `{ error }`, so the model says the data is unavailable and no card is drawn. The e2e tests answer from recorded JSON (`e2e/servers/space-apis.mjs`) and never call these APIs.
 - No logo of NASA, The Space Devs or Yr, and nothing that suggests any of them endorses askdare or Boldare.
 
+How Mission Control does it (`site/examples/space/`): `apis.ts` asks the three APIs and keeps a few fields, `cache.ts` holds the copies, and `tools.ts` defines the tools with the times below. The copies live in the site's Upstash database when one is connected (keys under `askdare-space:`, each kept as long as a stale copy may answer), so every instance shares them and one at a time refreshes a key; each instance also keeps a copy in memory. Without Upstash, each instance keeps its own. `<version>` is `@boldare/askdare`'s. `SPACE_WHERETHEISS_URL`, `SPACE_LAUNCH_LIBRARY_URL` and `SPACE_APOD_URL` replace the APIs' base URLs, for the e2e tests' fixture server; unset, the tools call the real APIs, and Launch Library 2 is `lldev.thespacedevs.com` under `next dev`. The APOD feed has no `media_type`: only a day from the JSON route says whether it is a video.
+
 | | wheretheiss.at | Launch Library 2 | NASA APOD | MET Norway Locationforecast | OpenHolidays API |
 | --- | --- | --- | --- | --- | --- |
 | Used by | Mission Control: `get_iss_position` | Mission Control: `get_next_launches` | Mission Control: `get_space_picture` | Travel desk recipe: the weather | Travel desk recipe: public holidays |

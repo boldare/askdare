@@ -7,7 +7,7 @@ import type {
 import type { Bot } from '../bot/define-bot';
 import { newItemId } from '../conversations/items';
 import type { CompactionModel, StoredItem, StoredPart } from '../conversations/port';
-import { type CitationContext, textCitations } from './citations';
+import { type CitationContext, textCitations, withConsulted } from './citations';
 import { type InlineFiles, type MissingFiles, toResponseInput } from './items';
 
 /** The `provider` of native items written by OpenAI models. */
@@ -126,7 +126,7 @@ export function fromResponseOutput(
       type: 'message',
       role: 'assistant',
       ...(output.phase ? { phase: output.phase } : {}),
-      parts: messageParts(output, context),
+      parts: withConsulted(messageParts(output, context), context.consulted?.get(output.id)),
     };
   }
   if (output.type === 'function_call') {

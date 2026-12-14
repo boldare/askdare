@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
 export const metadata: Metadata = {
-  title: 'Brightloop assistant',
+  title: 'Mission Control',
   // A page for the widget's iframe only.
   robots: { index: false, follow: false },
 };

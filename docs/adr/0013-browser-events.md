@@ -1,6 +1,7 @@
 # ADR-0013: Chat events in the browser, metadata only
 
 - **Status:** Accepted. Updated 2026-11-27: the loader also emits `greeting.shown` and `greeting.dismissed`, with no fields ([ADR-0033](0033-greeting-and-loader-budget.md)).
+- **Amended by:** [ADR-0044](0044-live-chat.md) (2026-12-04): `message.received` gains `from: 'person'` for a person's reply in live chat.
 - **Date:** 2026-11-11
 
 ## Context

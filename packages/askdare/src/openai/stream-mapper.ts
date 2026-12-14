@@ -14,7 +14,14 @@ import { citationKey, PassageLookup, passageCitation } from '../knowledge/passag
 import type { KnowledgeIndex, Passage } from '../knowledge/port';
 import type { ProtocolEvent } from '../protocol/events';
 import { ZERO_USAGE } from '../usage';
-import { addSources, citationSource, type KnowledgeSources } from './citations';
+import {
+  addSources,
+  type CitationSource,
+  citationSource,
+  citesFiles,
+  consultedSources,
+  type KnowledgeSources,
+} from './citations';
 
 export interface FunctionCall {
   readonly callId: string;
@@ -40,6 +47,10 @@ export interface StepOutcome {
   readonly webSearchCalls: number;
   /** Every output item of the step, in order, as a stateless turn stores them. */
   readonly output: readonly ResponseOutputItem[];
+  /** Whether the step ran a `file_search`. */
+  readonly searchedFiles: boolean;
+  /** Whether the step's text cites a file through an annotation. */
+  readonly citedFiles: boolean;
 }
 
 /** Assigns stable [n] markers to sources across all steps of one turn. */
@@ -115,6 +126,14 @@ export class CitationRegistry {
     this.#observe.cited({ index, key, kind: 'passage', path: passage.path, text: passage.text });
   }
 
+  /**
+   * The files this turn's searches returned, for an answer without file annotations
+   * (`consultedSources`). Never reported to the observer as cited.
+   */
+  consulted(): CitationSource[] {
+    return consultedSources(this.sources.keys(), this.sources);
+  }
+
   /** Returns the marker for a source and whether it is new. */
   register(key: string): { readonly index: number; readonly isNew: boolean } {
     const existing = this.#indices.get(key);
@@ -181,6 +200,8 @@ export class ResponseStreamMapper {
   /** When each web search of the step started, by item ID, for its report. */
   readonly #searchStarts = new Map<string, number>();
   #webSearchCalls = 0;
+  #searchedFiles = false;
+  #citedFiles = false;
   #answerItemId: string | undefined;
   #textItemId: string | undefined;
   #outcome: StepOutcome | undefined;
@@ -251,6 +272,7 @@ export class ResponseStreamMapper {
         if (event.item.type === 'reasoning') {
           this.#emit({ type: 'reasoning', messageId: this.#messageId, state: 'done' });
         } else if (event.item.type === 'file_search_call') {
+          this.#searchedFiles = true;
           this.#citations.addFileSearch(event.item);
         } else if (event.item.type === 'web_search_call') {
           // OpenAI bills searches; an `open_page` or `find_in_page` of a reasoning model is free.
@@ -307,6 +329,10 @@ export class ResponseStreamMapper {
   ): void {
     this.#emitText(this.#markers.flush());
     const usage = event.response.usage;
+    const output =
+      event.response.output?.length > 0
+        ? event.response.output
+        : this.#done.filter((item) => item !== undefined);
     this.#outcome = {
       status: event.type === 'response.completed' ? 'completed' : 'incomplete',
       incompleteReason: event.response.incomplete_details?.reason,
@@ -316,10 +342,18 @@ export class ResponseStreamMapper {
       usage: tokenUsage(usage),
       functionCalls: this.#functionCalls,
       webSearchCalls: billedSearches(event.response) ?? this.#webSearchCalls,
-      output:
-        event.response.output?.length > 0
-          ? event.response.output
-          : this.#done.filter((item) => item !== undefined),
+      output,
+      searchedFiles: this.#searchedFiles || output.some((item) => item.type === 'file_search_call'),
+      // From the items too: a server may send the annotations only with the finished message.
+      citedFiles:
+        this.#citedFiles ||
+        output.some(
+          (item) =>
+            item.type === 'message' &&
+            item.content.some(
+              (part) => part.type === 'output_text' && citesFiles(part.annotations),
+            ),
+        ),
     };
   }
 
@@ -385,6 +419,7 @@ export class ResponseStreamMapper {
   }
 
   #handleAnnotation(annotation: unknown): void {
+    if (citesFiles([annotation])) this.#citedFiles = true;
     const source = citationSource(annotation, this.#citations.sources);
     if (!source) return;
     const { index, isNew } = this.#citations.register(source.key);

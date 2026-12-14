@@ -43,6 +43,24 @@ describe('memoryAdminStore', () => {
     }
   });
 
+  it('tells askdare doctor that admin records are kept in memory, except in development', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      vi.stubEnv('NODE_ENV', 'production');
+      expect(await memoryAdminStore().diagnose?.()).toEqual([
+        expect.objectContaining({
+          status: 'warn',
+          title: expect.stringContaining('kept in memory'),
+        }),
+      ]);
+      vi.stubEnv('NODE_ENV', 'development');
+      expect(await memoryAdminStore().diagnose?.()).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('returns copies: changing a returned row changes nothing stored', async () => {
     const store = memoryAdminStore();
     await store.recordTurn(turn);

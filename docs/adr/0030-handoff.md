@@ -1,6 +1,7 @@
 # ADR-0030: Handoff to a human
 
 - **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p1, c1, c2, c3 and c4. Decisions 2, 5, 6 and 9 are amended below ("As built in 0.7").
+- **Amended by:** [ADR-0044](0044-live-chat.md) (2026-12-04): with a live channel, the bot stops while a person is asked or writing (decision 8), and four states follow `requested`.
 - **Date:** 2026-11-26
 - **Related:** [ADR-0031](0031-forms-and-leads.md) (the form a handoff collects contact details with, and falls back to). Built by tasks 0.7-p1 (transports), c1 (protocol), c2 (chat state), c3 (bot and handler) and c4 (UI).
 
@@ -143,7 +144,7 @@ Amended on 2026-11-27 (task z1), where the code differs from the decision above:
 - **Decision 5, where the transports live:** `webhookHandoff`, `emailHandoff` and their types are exported from `@boldare/askdare/next`, next to `ChatHandoffReport` and the other reports. A transport throws `HandoffDeliveryError` (internal) or whatever the app's `send` threw.
 - **Decision 6, a message left through the handoff's form:** its `onLead` is awaited, with the same ten seconds as `onHandoff`, since its outcome (`saved` or `failed`) is what the visitor sees. A model form's `onLead` still runs after the response (ADR-0031).
 - **Decision 9, the protocol:** `POST /handoff`'s `form` and history's `forms[]` also carry `purpose` (`handoff` or `message`), so the chat picks the right title after a click or a reload. The chat state has the `handoff()` action; it emits no browser event for a handoff (78 bytes the headless budget didn't have).
-- **Known limits:** a note appended by `POST /handoff` while a turn on an item store is running can make that turn's next append conflict, which the visitor sees as "conversation busy". `ROADMAP.md` lists it.
+- **Known limits:** a note appended by `POST /handoff` while a turn on an item store is running can make that turn's next append conflict, which the visitor sees as "conversation busy". Fixed in 0.8.x (p4): on a conflict, the turn reads what was appended since its last write and, when it is only handoff or form notes (and a form's values after its sent note), takes them into its window and appends once more after them. The stored order is the visitor's message, the note, the rest of the answer; a turn's appends never split a call from its output, so the note lands between steps. A note right before the output of a call waiting for approval (ADR-0038) would split them, so that turn still ends as busy.
 
 ## Consequences
 

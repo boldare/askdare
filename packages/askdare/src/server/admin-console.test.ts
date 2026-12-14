@@ -253,6 +253,13 @@ const identityToken = (sub: string, { audience = 'askdare:admin', lifetime = 300
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+// The admin store keys a turn by its conversation and start time in milliseconds, so two turns of
+// one conversation that start in the same millisecond count once. The mocked gateway is that fast.
+const nextMillisecond = async (): Promise<void> => {
+  const start = Date.now();
+  while (Date.now() === start) await new Promise((resolve) => setTimeout(resolve, 1));
+};
+
 describe('the admin console route', () => {
   it('answers 404 on every path while the console is off', async () => {
     const { handler } = setup({ console: false });
@@ -327,6 +334,26 @@ describe('the admin console route', () => {
     const { token } = await signIn(handler);
     secret = 'cm90YXRlZC1hZG1pbi1zZWNyZXQtZm9yLXRoZS1jb25zb2xl';
     expect((await handler(post('/admin/api/config', {}, bearer(token)))).status).toBe(401);
+  });
+
+  it('ends a session when CHAT_SECRET rotates, even with CHAT_SECRET_PREVIOUS', async () => {
+    const { handler } = setup();
+    const { token } = await signIn(handler);
+    const before = tokens;
+    try {
+      tokens = await createTokenService({
+        secret: 'cm90YXRlZC1jaGF0LXNlY3JldC1mb3ItdGhlLWNvbnNvbGU',
+        previousSecrets: [CHAT_SECRET],
+      });
+      // The token still opens with the previous secret, but its fingerprint is a pseudonym, and
+      // pseudonyms come from the current secret only: the session ends, and a new sign-in works.
+      await expect(tokens.verifyAdmin(token ?? '')).resolves.toBeDefined();
+      expect((await handler(post('/admin/api/config', {}, bearer(token)))).status).toBe(401);
+      const again = await signIn(handler);
+      expect((await handler(post('/admin/api/config', {}, bearer(again.token)))).status).toBe(200);
+    } finally {
+      tokens = before;
+    }
   });
 
   it('signs in an allowlisted identity and refuses others', async () => {
@@ -680,6 +707,7 @@ describe("the playground's prompt versions (ADR-0039, decision 5)", () => {
     const created = first.find((event) => event.type === 'conversation.created');
     const reference = created?.type === 'conversation.created' ? created.resumeToken : '';
     // The conversation keeps its version, whatever a later message names.
+    await nextMillisecond();
     await events(
       await handler(
         post(

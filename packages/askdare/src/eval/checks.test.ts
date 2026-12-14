@@ -38,6 +38,27 @@ describe('facts matching', () => {
     expect(missingFacts('Zespół: 8 EURO za użytkownika', [['8 euro']])).toEqual([]);
   });
 
+  it('matches a number only as a whole number', () => {
+    // "€8" used to pass on "€80" and "€8.50": a plain substring match.
+    expect(missingFacts('Team costs €80 per user.', [['€8']])).toEqual([['€8']]);
+    expect(missingFacts('Team costs €8.50 per user.', [['€8']])).toEqual([['€8']]);
+    expect(missingFacts('Team costs €8,50 per user.', [['€8']])).toEqual([['€8']]);
+    expect(missingFacts('Team costs 18 € per user.', [['8 €']])).toEqual([['8 €']]);
+    expect(missingFacts('Version 1.8 is out.', [['8']])).toEqual([['8']]);
+    expect(missingFacts('We have 5,000 users.', [['5']])).toEqual([['5']]);
+  });
+
+  it('still matches a whole number before punctuation, words and other numbers', () => {
+    expect(missingFacts('Team costs €8.', [['€8']])).toEqual([]);
+    expect(missingFacts('Team costs €8, billed monthly.', [['€8']])).toEqual([]);
+    expect(missingFacts('Team: €8/user', [['€8']])).toEqual([]);
+    expect(missingFacts('Plans: €80 or €8 per user.', [['€8']])).toEqual([]);
+    expect(missingFacts('14 days money-back', [['14 days']])).toEqual([]);
+    expect(missingFacts('We have 5,000 users.', [['5,000']])).toEqual([]);
+    // A needle that neither starts nor ends with a digit matches inside words, as before.
+    expect(missingFacts('The plan is called TeamPro.', [['team']])).toEqual([]);
+  });
+
   it('never matches an empty alternative', () => {
     expect(mentions('anything', '   ')).toBe(false);
     expect(missingFacts('anything', [['']])).toEqual([['']]);
@@ -119,6 +140,16 @@ describe('gradeTurn', () => {
       verdict: 'fail',
       reason: 'Said "save 50".',
     });
+  });
+
+  it('lets notSay catch an old price without tripping on a longer number', () => {
+    const notSay = { notSay: ['€7'] };
+    expect(gradeTurn(notSay, turn({ answer: 'It was €7, now €8.' })).checks[1]?.verdict).toBe(
+      'fail',
+    );
+    expect(
+      gradeTurn(notSay, turn({ answer: 'Team is €8, Business €70.' })).checks[1]?.verdict,
+    ).toBe('pass');
   });
 
   it('checks handoff, forms and tools', () => {

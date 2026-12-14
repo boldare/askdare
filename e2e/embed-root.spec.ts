@@ -1,13 +1,13 @@
 import { expect, type Page, test } from '@playwright/test';
 
-// The site's own page in the widget's iframe (embedPath, ADR-0018): the `own-page` bot's iframe
-// is redirected to /askdare/own-page, which renders EmbedRoot with the default look and the
-// site's tool cards. Everything the loader does with askdare's own page must still work.
+// The site's own page in the widget's iframe (embedPath, ADR-0018): Mission Control's iframe is
+// redirected to /askdare/space, which renders EmbedRoot with the default look and the site's tool
+// cards. Everything the loader does with askdare's own page must still work.
 const HOST = 'http://127.0.0.1:4100/';
 const FOREIGN_HOST = 'http://127.0.0.1:4101/';
 const MOCK_OPENAI = 'http://127.0.0.1:4110';
 
-const own = (query = '') => `${HOST}?bot=own-page${query}`;
+const own = (query = '') => `${HOST}?bot=space${query}`;
 const frameOf = (page: Page) => page.frameLocator('iframe[title="Chat"]');
 
 /**
@@ -35,15 +35,15 @@ test('the widget opens the site’s page, which draws a tool card and closes the
 }) => {
   await open(page);
   const chat = frameOf(page);
-  await expect(chat.getByRole('heading', { level: 1, name: 'Brightloop assistant' })).toBeVisible();
-  const frame = page.frames().find((candidate) => candidate.url().includes('/askdare/own-page'));
-  expect(frame?.url()).toMatch(/^http:\/\/localhost:3100\/askdare\/own-page(\?|$)/);
+  await expect(chat.getByRole('heading', { level: 1, name: 'Mission Control' })).toBeVisible();
+  const frame = page.frames().find((candidate) => candidate.url().includes('/askdare/space'));
+  expect(frame?.url()).toMatch(/^http:\/\/localhost:3100\/askdare\/space(\?|$)/);
   // Nothing of the site's own pages runs in the widget: its root layout is its own.
   await expect(chat.locator('nav')).toHaveCount(0);
 
-  const answer = await ask(page, 'What time is it? [card]');
-  const card = answer.locator('[data-ask-part="tool-result"][data-ask-tool="get_current_time"]');
-  await expect(card.locator('figcaption')).toHaveText('Europe/Warsaw');
+  const answer = await ask(page, 'Where is the ISS? [space:iss]');
+  const card = answer.locator('[data-ask-part="tool-result"][data-ask-tool="get_iss_position"]');
+  await expect(card.locator('figcaption')).toHaveText('International Space Station · over Poland');
 
   await chat.getByRole('button', { name: 'Close chat' }).click();
   await expect(page.locator('iframe[title="Chat"]')).toBeHidden();
@@ -96,7 +96,7 @@ test('the chat follows the page into another language and keeps the conversation
 });
 
 test('a site outside the allowlist can’t frame the page', async ({ page, browserName }) => {
-  await page.goto(`${FOREIGN_HOST}?bot=own-page`);
+  await page.goto(`${FOREIGN_HOST}?bot=space`);
   await page.getByRole('button', { name: 'Open chat' }).click();
   // The route redirects, and the page's own frame-ancestors refuses this origin.
   if (browserName !== 'firefox') {

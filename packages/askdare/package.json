@@ -85,21 +85,21 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
-    "@fontsource-variable/atkinson-hyperlegible-next": "5.3.0",
-    "@fontsource-variable/geist": "5.3.0",
-    "@fontsource-variable/plus-jakarta-sans": "5.3.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "5.3.1",
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "5.3.1",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "happy-dom": "^21.0.4",
-    "marked": "18.3.0",
-    "next": "^16.4.6",
-    "preact": "11.2.0",
+    "marked": "18.4.1",
+    "next": "^16.5.1",
+    "preact": "11.3.0",
     "publint": "^0.3.25",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsdown": "^0.23.7",
-    "vite": "^8.4.0",
+    "tsdown": "^0.23.10",
+    "vite": "^8.4.2",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
@@ -116,7 +116,7 @@
     }
   },
   "dependencies": {
-    "jose": "^6.2.18",
-    "openai": "^7.65.0"
+    "jose": "^6.3.1",
+    "openai": "^7.72.0"
   }
 }

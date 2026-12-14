@@ -24,6 +24,8 @@ import type { ProtocolEvent } from '../protocol/events';
 import type { HistoryResponse } from '../protocol/history';
 import { historyResponseSchema } from '../protocol/schemas';
 import { decodeEvent, SseParser } from '../protocol/sse';
+import { memoryTurnLog } from '../resume/memory-turn-log';
+import type { TurnEventLog } from '../resume/turn-log';
 import { createIdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { defineTool } from '../tools/define-tool';
@@ -864,6 +866,45 @@ describe('doctor: tool checks', () => {
       { status: 'warn', title: 'MCP server "crm" does not list "gone".' },
     ]);
     expect(diagnose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('doctor: the turn log', () => {
+  const run = async (resume: TurnEventLog, development = false) => {
+    const own = createRequestHandler({
+      bots: [bot],
+      basePath: '/api/chat',
+      assets,
+      gateway: () => gateway,
+      conversations,
+      tokens: async () => tokens,
+      limits: createLimits({ store: memoryStore() }),
+      clientIp: () => 'test',
+      resume,
+      development,
+    });
+    const response = await own(
+      new Request(`${BASE}/doctor`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${(await tokens.issueDoctor()).token}` },
+      }),
+    );
+    return doctorReportSchema.parse(await response.json()).bots[0]?.checks ?? [];
+  };
+  const warning = expect.objectContaining({
+    status: 'warn',
+    title: 'Resuming an answer works only on the instance that streamed it.',
+    fix: expect.stringContaining('@boldare/askdare-upstash'),
+  });
+
+  it('warns in production when the log is kept in memory, per instance', async () => {
+    expect(await run(memoryTurnLog())).toContainEqual(warning);
+  });
+
+  it('is silent in development and with a shared log', async () => {
+    expect(await run(memoryTurnLog(), true)).not.toContainEqual(warning);
+    const shared: TurnEventLog = { ...memoryTurnLog(), shared: true };
+    expect(await run(shared)).not.toContainEqual(warning);
   });
 });
 

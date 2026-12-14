@@ -3,6 +3,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
+import { handoffNote } from '../conversations/handoff-notes';
 import { historyPageFromItems } from '../conversations/history';
 import { memoryConversations } from '../conversations/memory';
 import type { ConversationStore, StoredItem } from '../conversations/port';
@@ -427,6 +428,28 @@ describe('approval in an item store', () => {
     expect(input.findIndex((item) => item.type === 'function_call_output')).toBeLessThan(
       input.findLastIndex((item) => item.role === 'user'),
     );
+  });
+
+  it('stays busy when a note lands before the call’s output, which may not follow it', async () => {
+    const { store: memory, id } = await waiting();
+    const store: ConversationStore = {
+      ...memory,
+      async context(conversationId, options) {
+        const context = await memory.context(conversationId, options);
+        await memory.append(conversationId, [handoffNote('sent')]);
+        return context;
+      },
+    };
+    serve([textTurnEvents(['Sure.'])]);
+    await expect(run2(store, id, { text: 'What about prices?' })).rejects.toMatchObject({
+      code: 'rate_limited',
+    });
+    expect((await stored(memory, id)).map((item) => item.id).slice(0, 3)).toEqual([
+      'u1',
+      'a1',
+      'c1',
+    ]);
+    expect(await stored(memory, id)).toHaveLength(4);
   });
 
   it('answers it not_approved also when its tool sat the turn out (an MCP server down)', async () => {
