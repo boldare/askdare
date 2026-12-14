@@ -74,9 +74,9 @@ export class SseParser {
   /** Feeds a decoded text chunk and returns the events completed by it. */
   push(chunk: string): RawSseEvent[] {
     let text = chunk;
-    if (!this.#started && text.length > 0) {
+    if (!this.#started && text) {
       this.#started = true;
-      if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+      text = text.replace(/^\uFEFF/, '');
     }
     if (this.#pendingCr && text.startsWith('\n')) text = text.slice(1);
     this.#pendingCr = text.endsWith('\r');
