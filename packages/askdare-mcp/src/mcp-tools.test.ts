@@ -79,6 +79,14 @@ const named = (tools: Tool[], name: string): Tool => {
   return tool;
 };
 
+const printOf = (tool: TestTool) =>
+  fingerprint({
+    name: tool.definition.name,
+    description: tool.definition.description,
+    inputSchema: tool.definition.inputSchema,
+    readOnlyHint: tool.definition.annotations?.readOnlyHint,
+  });
+
 const summary = {
   summary: (input: Readonly<Record<string, unknown>>) => `Create ${input['title']}`,
 };
@@ -314,14 +322,6 @@ describe('mcpTools: listing', () => {
 });
 
 describe('mcpTools: fingerprints', () => {
-  const printOf = (tool: TestTool) =>
-    fingerprint({
-      name: tool.definition.name,
-      description: tool.definition.description,
-      inputSchema: tool.definition.inputSchema,
-      readOnlyHint: tool.definition.annotations?.readOnlyHint,
-    });
-
   it('keeps a tool whose pinned fingerprint matches, and leaves out one whose definition changed', async () => {
     const pinned = printOf(findContact);
     expect(pinned).toMatch(/^sha256:[0-9a-f]{32}$/);
@@ -477,6 +477,303 @@ describe('mcpTools: calls', () => {
     await expect(find?.execute({ email: 'ana@example.com' }, callContext())).rejects.toMatchObject({
       name: 'McpResponseTooLargeError',
     });
+  });
+});
+
+const ANSWER = 'askdare checks the token in the handler.';
+
+/** DeepWiki's `ask_wiki_question` (e2e/servers/deepwiki.mjs), answering as FastMCP does. */
+const askWiki: TestTool = {
+  definition: {
+    name: 'ask_wiki_question',
+    description:
+      "Ask any question about a GitHub repository's codebase and get an AI-powered answer\ngrounded in its DeepWiki.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoName: {
+          anyOf: [{ type: 'string' }, { items: { type: 'string' }, type: 'array' }],
+          description: 'GitHub repository or list of repositories (max 10) in owner/repo format.',
+        },
+        question: { description: 'The question to ask about the repository.', type: 'string' },
+      },
+      required: ['repoName', 'question'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: { result: { type: 'string' } },
+      required: ['result'],
+      'x-fastmcp-wrap-result': true,
+    },
+  },
+  call: () => ({
+    content: [{ type: 'text', text: ANSWER }],
+    structuredContent: { result: ANSWER },
+  }),
+};
+
+/** A tool of a team's own server, scoped by a tenant the app fixes. */
+const findOrder: TestTool = {
+  definition: {
+    name: 'find_order',
+    description: 'Finds an order.',
+    inputSchema: {
+      type: 'object',
+      properties: { tenant: { type: 'string', pattern: '^user-' }, order: { type: 'string' } },
+      required: ['tenant', 'order'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  call: (args) => ({ content: [{ type: 'text', text: `Order ${String(args['order'])}` }] }),
+};
+
+const QUESTION = 'How does the handler check the token?';
+
+describe('mcpTools: fixed arguments', () => {
+  beforeEach(() => {
+    server.tools.set('ask_wiki_question', askWiki);
+    server.tools.set('find_order', findOrder);
+  });
+
+  const wiki = (extra: Record<string, unknown> = {}) =>
+    mcpTools({
+      server: 'deepwiki',
+      url: server.url,
+      allow: [
+        {
+          name: 'ask_wiki_question',
+          approval: false,
+          arguments: { repoName: 'boldare/askdare' },
+          ...extra,
+        },
+      ],
+    });
+
+  it('takes a fixed argument out of the schema the model gets', async () => {
+    const [ask] = wiki();
+    const loaded = await ask?.load?.(loadContext());
+    const parameters = loaded?.parameters as {
+      properties: Record<string, unknown>;
+      required: string[];
+    };
+    expect(Object.keys(parameters.properties)).toEqual(['question']);
+    expect(parameters.required).toEqual(['question']);
+    expect(loaded?.strict).toBe(true);
+  });
+
+  it('refuses model arguments that set a fixed one, and never calls the server with them', async () => {
+    const [ask] = wiki();
+    const loaded = await ask?.load?.(loadContext());
+    expect(loaded?.input.safeParse({ question: QUESTION }).success).toBe(true);
+    const set = loaded?.input.safeParse({ question: QUESTION, repoName: 'other/repo' });
+    expect(set?.success).toBe(false);
+    expect(JSON.stringify(set?.error?.issues)).toContain('repoName');
+    expect(JSON.stringify(set?.error?.issues)).not.toContain('other/repo');
+    await expect(
+      ask?.execute({ question: QUESTION, repoName: 'other/repo' }, callContext()),
+    ).rejects.toThrow();
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it('sends the fixed arguments with the model’s', async () => {
+    const [ask] = wiki();
+    await ask?.load?.(loadContext());
+    const output = await ask?.execute({ question: QUESTION }, callContext());
+    expect(output).toEqual({ text: ANSWER });
+    expect(server.calls).toEqual([
+      { name: 'ask_wiki_question', args: { question: QUESTION, repoName: 'boldare/askdare' } },
+    ]);
+  });
+
+  it('runs a function with the call’s context, as headers gets it', async () => {
+    const tenant = vi.fn(
+      (context: { identity?: { id: string } | undefined }) =>
+        context.identity?.id ?? 'user-anonymous',
+    );
+    const [find] = mcpTools({
+      server: 'shop',
+      url: server.url,
+      allow: [{ name: 'find_order', arguments: { tenant } }],
+    });
+    const loaded = await find?.load?.(loadContext());
+    expect(loaded?.parameters).toMatchObject({ properties: { order: { type: 'string' } } });
+    await find?.execute({ order: 'A-1' }, callContext());
+    expect(server.calls).toEqual([
+      { name: 'find_order', args: { order: 'A-1', tenant: 'user-7' } },
+    ]);
+    expect(tenant).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'call', tool: 'find_order', botId: 'support' }),
+    );
+  });
+
+  it('fails a call whose function returns a value the schema refuses, before sending anything', async () => {
+    for (const value of [() => 'tenant-x', () => new Date(), async () => Number.NaN]) {
+      const [find] = mcpTools({
+        server: 'shop',
+        url: server.url,
+        allow: [{ name: 'find_order', arguments: { tenant: value as () => string } }],
+      });
+      await find?.load?.(loadContext());
+      await expect(find?.execute({ order: 'A-1' }, callContext())).rejects.toMatchObject({
+        name: 'McpFixedArgumentsError',
+        message: expect.not.stringContaining('tenant-x'),
+      });
+    }
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it('fails a call with the error of a function that throws', async () => {
+    const [find] = mcpTools({
+      server: 'shop',
+      url: server.url,
+      allow: [
+        {
+          name: 'find_order',
+          arguments: {
+            tenant: () => {
+              throw new RangeError('no tenant');
+            },
+          },
+        },
+      ],
+    });
+    await expect(find?.execute({ order: 'A-1' }, callContext())).rejects.toBeInstanceOf(RangeError);
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it('leaves the tool out when a fixed argument doesn’t fit, and doctor fails', async () => {
+    server.tools.set('combined', {
+      definition: {
+        name: 'combined',
+        description: 'A root anyOf.',
+        inputSchema: {
+          type: 'object',
+          properties: { repoName: { type: 'string' }, question: { type: 'string' } },
+          anyOf: [{ required: ['repoName'] }, { required: ['question'] }],
+        },
+        annotations: { readOnlyHint: true },
+      },
+    });
+    const cases = [
+      { name: 'ask_wiki_question', arguments: { project: 'secret-project' }, argument: 'project' },
+      { name: 'ask_wiki_question', arguments: { repoName: 404_404 }, argument: 'repoName' },
+      { name: 'combined', arguments: { repoName: 'secret/repo' }, argument: 'repoName' },
+    ];
+    for (const { name, arguments: fixed, argument } of cases) {
+      const report = vi.fn();
+      const [tool] = mcpTools({
+        server: 'deepwiki',
+        url: server.url,
+        allow: [{ name, approval: false, arguments: fixed }],
+      });
+      expect(await tool?.load?.(loadContext(report))).toBeUndefined();
+      const message = String(report.mock.calls[0]?.[0]?.message);
+      expect(message).toContain(`"${name}" is left out`);
+      expect(message).toContain(`"${argument}"`);
+      const value = String(Object.values(fixed)[0]);
+      expect(message).not.toContain(value);
+      const checks = (await tool?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
+      const failed = checks.filter((check) => check.status === 'fail');
+      expect(failed).toEqual([
+        expect.objectContaining({
+          title: expect.stringContaining(`can't fix "${argument}" of "${name}"`),
+          fix: expect.any(String),
+        }),
+      ]);
+      expect(JSON.stringify(checks)).not.toContain(value);
+      expect(checks.filter((check) => check.status === 'warn')).toEqual([]);
+    }
+  });
+
+  it('adds no doctor line when every fixed argument fits', async () => {
+    const [ask] = wiki();
+    const checks = (await ask?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
+    expect(checks.map((check) => check.status)).toEqual(['ok', 'ok', 'ok']);
+  });
+
+  it('keeps the fingerprint of the server’s definition', async () => {
+    const [ask] = wiki({ fingerprint: printOf(askWiki) });
+    expect(await ask?.load?.(loadContext())).toBeDefined();
+  });
+
+  it('refuses arguments that aren’t JSON values or functions, at startup', () => {
+    const bad = (fixed: unknown) => () =>
+      mcpTools({
+        server: 'crm',
+        url: 'https://mcp.example.com/mcp',
+        allow: [{ name: 'a', arguments: fixed as never }],
+      });
+    expect(bad('x')).toThrow(/arguments/);
+    expect(bad({ a: undefined })).toThrow(/arguments/);
+    expect(bad({ a: Number.NaN })).toThrow(/arguments/);
+    expect(bad({ a: Number.POSITIVE_INFINITY })).toThrow(/arguments/);
+    expect(bad({ a: 1n })).toThrow(/arguments/);
+    expect(bad({ a: new Date() })).toThrow(/arguments/);
+    expect(bad({ a: { nested: new Map() } })).toThrow(/arguments/);
+    expect(bad({ '': 'x' })).toThrow(/arguments/);
+    const cyclic: Record<string, unknown> = {};
+    cyclic['self'] = cyclic;
+    expect(bad({ a: cyclic })).toThrow(/arguments/);
+    expect(bad({ a: { list: [1, 'two', null, { ok: true }] }, b: () => 'x' })).not.toThrow();
+    let error: unknown;
+    try {
+      bad({ a: 'secret-value', b: undefined })();
+    } catch (caught) {
+      error = caught;
+    }
+    expect(String(error)).toMatch(/arguments of "a"/);
+    expect(String(error)).not.toContain('secret-value');
+  });
+});
+
+describe('mcpTools: each result once', () => {
+  const resultOf = async (call: NonNullable<TestTool['call']>) => {
+    server.tools.set('find_contact', { ...findContact, call });
+    const [find] = mcpTools({ server: 'crm', url: server.url, allow: ['find_contact'] });
+    return find?.execute({ email: 'ana@example.com' }, callContext());
+  };
+
+  it('sends FastMCP’s { result } wrapper of the text as the text only', async () => {
+    expect(
+      await resultOf(() => ({
+        content: [{ type: 'text', text: ANSWER }],
+        structuredContent: { result: ANSWER },
+      })),
+    ).toEqual({ text: ANSWER });
+  });
+
+  it('sends structured content serialized as text as the structured content only', async () => {
+    const data = { id: 'C-1', tags: ['vip'], owner: { name: 'Ana', team: 'sales' } };
+    const reordered = { owner: { team: 'sales', name: 'Ana' }, tags: ['vip'], id: 'C-1' };
+    expect(
+      await resultOf(() => ({
+        content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+        structuredContent: reordered,
+      })),
+    ).toEqual({ structuredContent: reordered });
+    expect(
+      await resultOf(() => ({
+        content: [{ type: 'text', text: '[1,2]' }],
+        structuredContent: { result: [1, 2] },
+      })),
+    ).toEqual({ structuredContent: { result: [1, 2] } });
+  });
+
+  it('sends both when they differ', async () => {
+    expect(
+      await resultOf(() => ({
+        content: [{ type: 'text', text: 'Ana, VIP' }],
+        structuredContent: { result: 'Ana' },
+      })),
+    ).toEqual({ text: 'Ana, VIP', structuredContent: { result: 'Ana' } });
+    expect(
+      await resultOf(() => ({
+        content: [{ type: 'text', text: '{"id":"C-2"}' }],
+        structuredContent: { id: 'C-1' },
+      })),
+    ).toEqual({ text: '{"id":"C-2"}', structuredContent: { id: 'C-1' } });
   });
 });
 
