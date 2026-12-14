@@ -55,13 +55,14 @@ export async function startRecording(maxSeconds: number): Promise<Recording> {
     });
   } catch (error) {
     const name = error instanceof DOMException ? error.name : '';
-    if (name === 'NotAllowedError' || name === 'SecurityError') {
-      throw new MicrophoneError('blocked', { cause: error });
-    }
-    if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-      throw new MicrophoneError('missing', { cause: error });
-    }
-    throw new MicrophoneError('failed', { cause: error });
+    throw new MicrophoneError(
+      name === 'NotAllowedError' || name === 'SecurityError'
+        ? 'blocked'
+        : name === 'NotFoundError' || name === 'OverconstrainedError'
+          ? 'missing'
+          : 'failed',
+      { cause: error },
+    );
   }
 
   try {
