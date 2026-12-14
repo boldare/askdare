@@ -301,7 +301,9 @@ export const isEventType = (type: string): type is ProtocolEvent['type'] =>
 export function parseEvent(value: unknown): ProtocolEvent | undefined {
   const type = record(value) ? value['type'] : undefined;
   const fields =
-    typeof type === 'string' && isEventType(type) ? shape(value, EVENTS[type]) : undefined;
+    typeof type === 'string' && Object.hasOwn(EVENTS, type)
+      ? shape(value, EVENTS[type as ProtocolEvent['type']])
+      : undefined;
   return fields && ({ type, ...fields } as ProtocolEvent);
 }
 
