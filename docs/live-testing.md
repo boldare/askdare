@@ -79,7 +79,32 @@ Before a release that changes `@boldare/askdare-s3`, run its `fileStoreContract`
 
 Each run writes and deletes a few files, the largest 4 MB, under `askdare-smoke/<random>/`; it costs fractions of a cent. Record the date and the result in the release pull request.
 
+### The Zendesk handoff against a trial account
+
+Before a release that changes `@boldare/askdare-zendesk`, run its smoke test against a real Zendesk. The unit tests use a fake API written from Zendesk's docs. This run checks the real answers and settles what the docs leave open. It needs no OpenAI key.
+
+1. **A trial.** Start a Zendesk Suite trial (14 days, OAuth works on it). Never use a production account.
+2. **An OAuth client,** created as in the [add-on's README](../packages/askdare-zendesk/README.md#create-the-oauth-client), by a dedicated agent. Kind Confidential. Allow `tickets:write` for the transport, and `tickets:read` and `users:read` for the test, which reads the tickets back with its own token. Optionally note a group's ID.
+3. **The variables** in `.env.smoke.local`, the same way as the OpenAI key (from the clipboard, not typed into the shell):
+
+   ```bash
+   SMOKE_ZENDESK_SUBDOMAIN=…        # acme for acme.zendesk.com
+   SMOKE_ZENDESK_CLIENT_ID=…
+   SMOKE_ZENDESK_CLIENT_SECRET=…
+   SMOKE_ZENDESK_GROUP_ID=…         # optional
+   ```
+
+   Without the first three, the test is skipped.
+4. **Run it:**
+
+   ```bash
+   pnpm smoke packages/askdare-zendesk
+   ```
+
+A run sends one report with a transcript twice, with a new requester under `example.com`, and one report without a contact. It then reads the tickets back by `external_id` and checks one ticket per handoff, the requester, the tags, the group and a private first comment. It also checks that a token's `expires_in` is in seconds, and prints how long a cold handoff took. The run leaves two tickets and one end user in the trial. If the new requester fails with a `403`, `tickets:write` alone can't create users: record that. Record the date and the result in the pull request.
+
 ## 4. Afterwards
 
 - Revoke or rotate the key when you no longer need it, and the S3 and R2 keys too.
+- Delete the Zendesk test client (Admin Center, Apps and integrations, APIs, OAuth clients).
 - Check the project's usage page. A full S1 run uses a few tens of thousands of tokens.

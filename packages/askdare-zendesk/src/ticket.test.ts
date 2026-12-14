@@ -1,0 +1,202 @@
+import type { ChatHandoffReport } from '@boldare/askdare/next';
+import { describe, expect, it } from 'vitest';
+import { MAX_BODY_BYTES, ticketJson } from './ticket';
+
+const report: ChatHandoffReport = {
+  id: 'hof_1',
+  bot: 'support',
+  version: 'default',
+  locale: 'en',
+  createdAt: Date.UTC(2026, 11, 14, 9, 30),
+  trigger: 'model',
+  reason: 'complaint',
+  visitor: 'v_abc',
+  conversationId: 'conv_1',
+  available: true,
+};
+
+interface Ticket {
+  readonly subject: string;
+  readonly comment: { readonly body: string; readonly public: boolean };
+  readonly requester?: { readonly name: string; readonly email: string };
+  readonly external_id: string;
+  readonly tags: readonly string[];
+  readonly group_id?: number;
+}
+
+const ticket = (
+  overrides: Partial<ChatHandoffReport> = {},
+  settings: { tags?: readonly string[]; groupId?: number } = {},
+): Ticket =>
+  (
+    JSON.parse(ticketJson({ ...report, ...overrides }, { tags: ['askdare'], ...settings })) as {
+      ticket: Ticket;
+    }
+  ).ticket;
+
+const identity = { id: 'u_7', name: 'Ben Doe', email: 'ben@example.com', claims: {} };
+
+describe('the requester', () => {
+  it('comes from the contact', () => {
+    const { requester } = ticket({
+      contact: { email: 'anna@example.com', name: '  Anna\nSmith ' },
+      identity,
+    });
+    expect(requester).toEqual({ name: 'Anna Smith', email: 'anna@example.com' });
+  });
+
+  it('comes from the identity without a contact', () => {
+    expect(ticket({ identity }).requester).toEqual({ name: 'Ben Doe', email: 'ben@example.com' });
+  });
+
+  it('takes the identity name, then the email local part, when the contact has no name', () => {
+    expect(ticket({ contact: { email: 'anna@example.com' }, identity }).requester?.name).toBe(
+      'Ben Doe',
+    );
+    expect(ticket({ contact: { email: 'anna@example.com', name: ' ' } }).requester?.name).toBe(
+      'anna',
+    );
+  });
+
+  it('cuts the name at 255 characters', () => {
+    const { requester } = ticket({ contact: { email: 'a@example.com', name: '😀'.repeat(300) } });
+    expect(Array.from(requester?.name ?? '')).toHaveLength(255);
+  });
+
+  it('is left out for an invalid email', () => {
+    const invalid = ticket({ contact: { email: 'Anna <anna@example.com>', name: 'Anna' } });
+    expect(invalid).not.toHaveProperty('requester');
+    expect(invalid.comment.body).toContain('The visitor left no email address');
+    expect(ticket({ contact: { email: true } })).not.toHaveProperty('requester');
+  });
+
+  it('is left out without a contact', () => {
+    const anonymous = ticket();
+    expect(anonymous).not.toHaveProperty('requester');
+    expect(anonymous.comment.body).toMatch(
+      /The visitor left no email address, so the requester is the OAuth client's agent\.\n$/,
+    );
+  });
+});
+
+describe('the fields', () => {
+  it('has a fixed subject, a private note and the handoff ID as external_id', () => {
+    const fields = ticket({ bot: 'sup\nport' });
+    expect(fields.subject).toBe('Handoff request from sup port: a complaint');
+    expect(fields.comment.public).toBe(false);
+    expect(fields.external_id).toBe('hof_1');
+  });
+
+  it('tags askdare and the reason by default', () => {
+    expect(ticket().tags).toEqual(['askdare', 'complaint']);
+  });
+
+  it('puts custom tags before the reason, without duplicates', () => {
+    expect(ticket({ reason: 'sales' }, { tags: ['chat', 'sales'] }).tags).toEqual([
+      'chat',
+      'sales',
+    ]);
+    expect(ticket({}, { tags: [] }).tags).toEqual(['complaint']);
+  });
+
+  it('sends group_id only when set', () => {
+    expect(ticket({}, { groupId: 123 }).group_id).toBe(123);
+    expect(ticket()).not.toHaveProperty('group_id');
+  });
+});
+
+describe('the note', () => {
+  it('holds the report fields and the reply line', () => {
+    const { body } = ticket({
+      identity,
+      contact: { email: 'anna@example.com', name: 'Anna', consent: true, newsletter: false },
+    }).comment;
+    expect(body).toBe(
+      [
+        'A visitor asked to talk to a person.',
+        '',
+        'Bot: support',
+        'Reason: a complaint',
+        'Requested by: the bot',
+        'Language: en',
+        'Time: 2026-12-14T09:30:00.000Z',
+        'Handoff ID: hof_1',
+        'Conversation ID: conv_1',
+        'Visitor: v_abc',
+        '',
+        'Signed-in user:',
+        '  ID: u_7',
+        '  Name: Ben Doe',
+        '  Email: ben@example.com',
+        '',
+        'Contact details:',
+        '  email: anna@example.com',
+        '  name: Anna',
+        '  consent: yes',
+        '  newsletter: no',
+        '',
+        'Reply publicly on this ticket to answer the visitor at anna@example.com.',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('says when the visitor left a message while nobody was available', () => {
+    expect(ticket({ available: false, trigger: 'visitor' }).comment.body).toMatch(
+      /^A visitor left a message while nobody was available\.\n[\s\S]*Requested by: the visitor \(button\)/,
+    );
+  });
+
+  it('has no summary or messages for a `none` report', () => {
+    const { body } = ticket().comment;
+    expect(body).not.toContain('Summary from the bot:');
+    expect(body).not.toContain('Conversation:');
+  });
+
+  it('adds the summary', () => {
+    const { body } = ticket({ summary: 'Wants a refund.' }).comment;
+    expect(body).toContain('\nSummary from the bot:\nWants a refund.\n');
+    expect(body).not.toContain('Conversation:');
+  });
+
+  it('adds the transcript', () => {
+    const { body } = ticket({
+      summary: 'Wants a refund.',
+      transcript: [
+        { role: 'user', text: 'My order is late.' },
+        { role: 'assistant', text: 'Sorry about that.' },
+      ],
+    }).comment;
+    expect(body).toContain(
+      '\nConversation:\n\nVisitor:\nMy order is late.\n\nBot:\nSorry about that.\n',
+    );
+  });
+
+  it('leaves out the oldest messages to stay within 60,000 bytes', () => {
+    const transcript = Array.from({ length: 50 }, (_, index) => ({
+      role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+      text: `message ${index} ${'ż'.repeat(1500)}`,
+    }));
+    const { body } = ticket({ transcript }).comment;
+
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(MAX_BODY_BYTES);
+    const kept = (body.match(/^message \d+ /gm) ?? []).length;
+    const dropped = 50 - kept;
+    expect(dropped).toBeGreaterThan(0);
+    expect(body).toContain(`[${dropped} earlier messages left out to fit Zendesk's size limit.]`);
+    expect(body).not.toContain(`message ${dropped - 1} `);
+    expect(body).toContain(`message ${dropped} `);
+    expect(body).toContain('message 49 ');
+    expect(body).toMatch(/The visitor left no email address, .*\n$/);
+  });
+
+  it('cuts the text on a character boundary as a last resort', () => {
+    const { body } = ticket({ summary: '😀'.repeat(20_000) }).comment;
+    const bytes = new TextEncoder().encode(body).length;
+
+    expect(bytes).toBeLessThanOrEqual(MAX_BODY_BYTES);
+    expect(bytes).toBeGreaterThan(MAX_BODY_BYTES - 100);
+    expect(body).not.toContain('�');
+    expect(body).toMatch(/😀\n\[Cut to fit Zendesk's size limit\.\]\n$/);
+  });
+});
