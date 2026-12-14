@@ -8,9 +8,11 @@ import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../protocol/version';
 import type { ChatWidget } from './config';
 import type { SafeStorage } from './storage';
 
-/** The parts of a widget a language switch replaces, checked before use. */
+/**
+ * The parts of a widget a language switch replaces, checked before use. A null or undefined widget,
+ * or null texts, throw instead, which `fetchWidget` takes as no widget.
+ */
 function isWidget(value: unknown): value is ChatWidget {
-  if (typeof value !== 'object' || value === null) return false;
   const widget = value as Record<string, unknown>;
   const texts = widget['texts'];
   return (
@@ -18,8 +20,7 @@ function isWidget(value: unknown): value is ChatWidget {
       (key) => typeof widget[key] === 'string',
     ) &&
     typeof texts === 'object' &&
-    texts !== null &&
-    Object.values(texts).every((text) => typeof text === 'string')
+    Object.values(texts as object).every((text) => typeof text === 'string')
   );
 }
 
