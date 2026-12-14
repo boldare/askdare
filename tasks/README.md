@@ -18,6 +18,16 @@ Open roadmap work, one file per task. [ROADMAP.md](../ROADMAP.md) says what each
   Anything further out is a line in the roadmap until it is planned.
 - **Hot files** (listed in the roadmap) are changed by one task at a time. Tasks that don't touch them can run side by side.
 
+## Automated tasks
+
+Tasks with the `ready` status can be shipped by [claude-rollout](https://github.com/boldare/claude-rollout): a driver on the maintainer's machine starts headless Claude Code agents in containers, one per task. For each task, an agent turns the file into a brief and checks it against the code, an implementer opens the pull request as a bot account and waits for green CI, and an independent verifier tries to refute it. The driver merges it (squash) only after the maintainer approves it on GitHub.
+
+- A task file is the source of its brief, so everything an agent needs is in the file: the base branch, the files, what not to touch and a Definition of Done that can be checked.
+- Hot files and dependencies between tasks become `deps` in the rollout's manifest, so tasks that share them never run side by side.
+- What agents can't do stays with the maintainer: decisions (ADRs), `/security-review`, live checks with real keys, the first release of a new package and merging `release/x.y` into `main`. A task that needs one of these says so in its Definition of Done.
+
+The rollouts' manifests and plans stay on the maintainer's machine, outside the repository.
+
 ## Template
 
 ```markdown
