@@ -287,7 +287,7 @@ Ordered when a release is planned:
 Considered and not planned (the plan of 2026-12-11 adds the first five):
 - voice and omnichannel infrastructure of our own, where hosted products are strongest (we come in through adapters, after 1.0);
 - a no-code editor as the core (the studio stays optional, and code stays the source of truth);
-- llms.txt and NLWeb as features (hardly anyone reads them; at most a source for `kb sync`);
+- llms.txt as a feature (hardly anyone reads it; at most a source for `kb sync`); an NLWeb `/ask` route is deferred, not refused: [ADR-0048](docs/adr/0048-agents-as-visitors.md)'s decision 10 fixes its shape (retrieval only, behind the agents opt-in) and the signals that bring it in;
 - checkout inside the chat (early adoption, wide liability);
 - a companion mode and protections for minors (SB 243), unless deployments drift that way;
 - price tables in the core (the app passes prices, ADR-0032); loading the greeting as a second script (ADR-0033's fallback, only if the 5.5 KB budget must shrink again); shorter console warnings in the loader (only if the budget gets tight).

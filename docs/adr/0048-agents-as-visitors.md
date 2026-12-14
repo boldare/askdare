@@ -21,13 +21,14 @@ Everything that would answer it well is already in the bot: the knowledge base t
 - WebMCP from the loader, behind a flag;
 - analytics and limits for agent traffic, apart from people's.
 
-It also lists "llms.txt and NLWeb as features" under "Considered and not planned", and an A2A Agent Card after 1.0. This ADR decides the first, third and fourth items and how they fit what askdare already guarantees. MCP Apps get their own ADR: they change the widget, not the server.
+It also lists "llms.txt and NLWeb as features" under "Considered and not planned", and an A2A Agent Card after 1.0. This ADR decides the first, third and fourth items and how they fit what askdare already guarantees, and turns the NLWeb line into a deferral with a fixed shape (decision 10). MCP Apps get their own ADR: they change the widget, not the server.
 
 ### What the ecosystem offers (checked 2026-12-14; s14 checks again against the specifications)
 
 - **MCP** (the specification the official TypeScript SDK 2.x implements): Streamable HTTP can run statelessly, one JSON-RPC request per HTTP request with no session ID kept by the server. Tools carry annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) that hosts use to decide what to confirm with the person, and may return `structuredContent` against an `outputSchema`. **Elicitation** lets a server ask the host's user for input or confirmation in the middle of a call; a client declares whether it supports it. A discovery document for servers ("server cards") has been proposed but isn't final. `@modelcontextprotocol/server` 2.4.0 is already pinned in this repository, as a dev dependency of `@boldare/askdare-mcp`'s tests.
 - **WebMCP:** a draft from the W3C Web Machine Learning community group that lets a page register tools for an agent running in the browser. Only Chrome implements it; secondary sources disagree on the version, and say the API moved from `navigator.modelContext` to `document.modelContext` during 2026. Firefox and Safari have published no plans. A polyfill exists.
 - **Hosts:** ChatGPT and Claude connect remote MCP servers by URL, and both run directories of them. Which of them support elicitation today is one of s14's checks.
+- **NLWeb:** Microsoft's open project, announced in May 2025: a `/ask` route that takes a natural-language question and answers with a list of Schema.org items, and an MCP endpoint beside it in every instance. There is no versioned specification. Secondary sources say the reference implementation has had no substantive change since mid-2026, that announced adopters mostly don't answer on `/ask`, and that no major assistant has said it calls it. Cloudflare's AI Search offers an NLWeb worker in preview.
 
 ### The constraints askdare brings
 
@@ -45,7 +46,7 @@ It also lists "llms.txt and NLWeb as features" under "Considered and not planned
 **Agents reach a bot through one MCP server per bot, built from the same definition, and through WebMCP tools in the page that call that same server.** The chat endpoints (`/session`, `/messages` and the rest) stay for people.
 
 - **No model turn on askdare's side for an agent.** The agent has its own model. What it lacks is the business's facts and a way to act. A second model in between would spend the bot's budget on every agent question, add a second layer that can be wrong, and need a conversation, a session and the human check for a caller that is a program.
-- **One machine interface.** No NLWeb `/ask` route and no A2A card in this decision: the roadmap keeps them out, and an MCP server already answers both use cases for the hosts that matter. Either can be added later as a thin translation of the same tools.
+- **One machine interface.** No NLWeb `/ask` route and no A2A card in this decision: an MCP server already answers both use cases for the hosts that matter. Either can be added later as a thin translation of the same tools. For `/ask`, decision 10 fixes that translation now and names the signals that bring it in.
 
 ### 2. The MCP route lives in the add-on, mounted by the handler
 
@@ -138,6 +139,15 @@ How an agent learns that a site has an MCP server isn't settled in the ecosystem
 - **`@boldare/askdare-mcp/server`:** `mcpServer` and `McpServerOptions`. The options are empty in this decision and exist so a later one can add some without breaking the API.
 - **Experimental:** `agents.webmcp` and `agents.js`.
 
+### 10. NLWeb `/ask`: not now, with its shape fixed and the signals to revisit
+
+**No `/ask` route in this decision. Its shape is settled here, so adding it later is a small task, not a new design.**
+
+- **Why not now:** NLWeb has no versioned specification and little movement (see "Context"), and none of the hosts this ADR is for is known to call a site's `/ask`. Every NLWeb instance also serves MCP, so a client built for NLWeb can already reach decision 2's route. A public route is a promise under ADR-0006, and a promise to a protocol without a specification is one askdare couldn't keep.
+- **The shape, when it comes:** `POST <basePath>/ask/<botId>`, behind the same `agents` opt-in and a flag of its own (`agents.nlweb: true`), in `@boldare/askdare-mcp/server` beside the MCP route. It is served by `search_knowledge` alone: the same `query` limit, `searchesPerBotPerDay`, kill switches and `onAgentCall` with `kind: 'search'`. The answer is the passages as NLWeb's list of results, each with its title and URL. No model turn (decision 1), so NLWeb's modes that need one, such as a generated answer or a summary, aren't offered. Forms and tools stay on MCP. No CORS, as for MCP.
+- **Signals to revisit, any one is enough:** a major assistant or browser agent documents that it calls `/ask`; NLWeb publishes a versioned specification or moves to a neutral standards body; an askdare user asks for it in an issue, naming the client that needs it. Then a short ADR amends this decision, starting with the specification's result format, and the work is one task: the route and the translation of results.
+- **Until then,** a site that wants an NLWeb endpoint can run NLWeb itself next to askdare, from the same documents its knowledge base is synced from.
+
 ## Consequences
 
 - **A business's facts reach the assistants people now ask,** from the operator's own documents, with links to its own pages, and its forms take requests from people who never opened the site. The same definition and the same limits cover people and agents.
@@ -152,7 +162,7 @@ How an agent learns that a site has an MCP server isn't settled in the ecosystem
 ## Alternatives considered
 
 - **An `ask` tool that runs a chat turn and returns the bot's answer.** It is the simplest to explain, and the agent would get the bot's tone and instructions. But it spends the bot's tokens on every agent question, stacks two models that can each be wrong, needs a conversation and a session per caller, and makes the bot a free model proxy, which 0.11's scope controls exist to prevent. The roadmap says "never the chat endpoint itself". It stays possible later as an opt-in tool with its own budget.
-- **An NLWeb `/ask` route and a `rel="nlweb"` link.** Few agents call it, and the roadmap keeps NLWeb out. Its useful part, natural-language questions over the site's content, is `search_knowledge`.
+- **An NLWeb `/ask` route and a `rel="nlweb"` link, now.** It costs little once `search_knowledge` is served to agents, and some readiness checkers score it. But few clients call it, the protocol has no versioned specification to promise against, and its useful part, natural-language questions over the site's content, is `search_knowledge` over MCP. Deferred with a fixed shape in decision 10 rather than refused.
 - **The MCP server in core.** It is simpler to wire, but core would gain a dependency that changes with each specification revision, for a feature most bots won't turn on. The add-on already speaks MCP as a client, so the server entry sits beside it.
 - **A stateful server with sessions and server-sent events.** Nothing here streams or needs memory between calls. A session store would be one more thing to run, and serverless hosts would lose it between instances.
 - **CORS on the route for WebMCP, called straight from the host page.** It is fewer moving parts, but it breaks ADR-0004's same-origin rule for every bot that turns WebMCP on, and the iframe already gives a same-origin path.
