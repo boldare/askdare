@@ -1020,7 +1020,6 @@ declare function defineBot(definition: BotDefinition): BotHandle;
 export { AdminDashboard as $, ToolApproval as A, PresetName as B, GuardHook as C, Jsonified as D, ModerationConfig as E, ToolLoadContext as F, HumanCheckContext as G, ThemeVariants as H, defineTool as I, FormDefinition as J, HumanVerifier as K, ColorScheme as L, ToolContext as M, ToolDefinition as N, LoadedTool as O, ToolKind as P, FormText as Q, ThemeDefinition as R, GuardContext as S, GuardrailOptions as T, VisitorIdentity as U, ThemeTokens as V, HumanChallenge as W, FormFieldType as X, FormField as Y, defineForm as Z, WebSearchConfig as _, BotHandle as a, ReasoningEffort as b, BotVersion as c, HandoffLimits as d, AdminDashboardHandler as et, KnowledgeConfig as f, defineBot as g, WidgetConfig as h, BotExperiment as i, ToolCheck as j, Tool as k, HandoffAvailabilityContext as l, VoiceConfig as m, BotContext as n, AdminRole as nt, BotLimits as o, RemoteCallLimits as p, Form as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, AdminDashboardRequest as tt, HandoffConfig as u, WebSearchLimits as v, GuardVerdict as w, Verbosity as x, BotModel as y, defineTheme as z };
 
 // ==== embed.d.ts ====
-
 import { f as EmbedChatConfig, i as ToolRenderers } from "./tool-results.js";
 import { ReactElement, ReactNode } from "react";
 interface EmbedRootProps {
@@ -1951,7 +1950,6 @@ export declare function embedPageHeaders(options: {
 export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffEmail, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
-
 import { _ as ChatFormOption, a as ToolResults, b as FormPurpose, c as ChatConfig, d as ChatWidget, g as ChatFormField, h as ChatForm, i as ToolRenderers, l as ChatHumanCheck, m as ThemeVariants, n as LinkProps, o as ToolResultsProps, p as PresetName, r as ToolRendererProps, s as ChatAttachments, t as Link, u as ChatStyles, v as FormFieldErrors, y as FormFieldType } from "./tool-results.js";
 import { ComponentProps, ComponentType, NamedExoticComponent, ReactElement, ReactNode, Ref } from "react";
 /**
@@ -2850,7 +2848,6 @@ export declare function rateLimitStoreContract(name: string, create: () => RateL
 export type { AdminStoreContractOptions, ContractExpect, ContractRunner, ConversationStoreContractOptions, FakeEmbedderOptions, FileStoreContractOptions, KnowledgeDocumentInput, KnowledgeIndexContractOptions, OpenKnowledgeIndex, TurnEventLogContractOptions };
 
 // ==== tool-results.d.ts ====
-
 import { ComponentProps, ComponentType, ReactElement } from "react";
 /** The closed set of field types (ADR-0031, point 1). */
 declare const FORM_FIELD_TYPES: readonly ["text", "email", "phone", "select", "textarea", "consent"];
