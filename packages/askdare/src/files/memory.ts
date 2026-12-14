@@ -30,6 +30,18 @@ export function memoryFiles(): FileStore {
   });
 
   return {
+    async diagnose() {
+      return process.env['NODE_ENV'] === 'development'
+        ? []
+        : [
+            {
+              status: 'warn',
+              title: 'Attachments are kept in memory: a deploy or restart forgets them.',
+              fix: 'Use s3Files() from @boldare/askdare-s3.',
+            },
+          ];
+    },
+
     async put(file, options) {
       options?.signal?.throwIfAborted();
       let id = randomId();

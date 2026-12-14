@@ -55,6 +55,6 @@
     "@arethetypeswrong/cli": "^0.18.5",
     "@boldare/askdare": "workspace:^",
     "publint": "^0.3.25",
-    "tsdown": "^0.23.7"
+    "tsdown": "^0.23.8"
   }
 }

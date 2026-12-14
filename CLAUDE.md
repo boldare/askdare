@@ -1,6 +1,6 @@
 # askdare — project instructions
 
-`@boldare/askdare` is a Next.js library for embeddable AI chatbots, built on the official `openai` SDK (Responses API and Conversations API). Status: 0.4.0 released on npm; 0.4.x patches and 0.5 are planned (see `ROADMAP.md`). Architecture decisions live in `docs/adr/`. Read the relevant ADR before changing anything it covers.
+`@boldare/askdare` is a Next.js library for embeddable AI chatbots, built on the official `openai` SDK (Responses API and Conversations API). What has shipped and what comes next is in `ROADMAP.md`. Architecture decisions live in `docs/adr/`. Read the relevant ADR before changing anything it covers.
 
 ## Repository layout
 
@@ -45,9 +45,13 @@ pnpm changeset
 
 - **No global installs.** Never install global packages (`npm i -g`, `pnpm add -g`) or run unpinned `@latest` tools. Add tools as pinned dev dependencies instead.
 - **Branches and commits:**
-  - Work on a branch `type/short-description`, and merge into `main` with `--no-ff` once the step's Definition of Done is met.
+  - Work on a branch `type/short-description`, and merge into `main` with `--no-ff` once the step's Definition of Done is met. Integration branches (`release/x.y` into `main`) always merge with `--no-ff`.
   - Commits follow Conventional Commits (`feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`).
   - Commit locally as work completes. **Never push, create remote repositories or publish to npm without the user's explicit approval.**
+- **Agents run by claude-rollout** (`ROLLOUT_ROLE` is set; see [Automated tasks](tasks/README.md#automated-tasks)):
+  - The approval to push is given for the PR's own branch: the implementer pushes that branch and opens or updates its pull request against the base its brief names, as its protocol says. It never pushes anywhere else, merges, approves or publishes.
+  - The rollout driver squash-merges the pull request after the maintainer's approval, so a task's pull request lands as one commit. This replaces `--no-ff` for those pull requests only.
+  - Commit subjects are one line with no body, which a hook enforces. Slash commands and MCP servers aren't available: read the project skills as files in `.claude/skills/`.
 - **Changesets:** changes to published packages need a changeset. See the `release` skill.
 - **ADRs:** decisions that are expensive to reverse get an ADR. See the `adr` skill.
 

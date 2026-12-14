@@ -4,7 +4,7 @@ import { missingAttachmentText } from '../attachments/missing';
 import { newItemId } from '../conversations/items';
 import type { StoredItem, StoredPart } from '../conversations/port';
 import type { InlineFile } from '../gateway';
-import { type CitationContext, textCitations } from './citations';
+import { type CitationContext, textCitations, withConsulted } from './citations';
 import { PAGE_CONTEXT_MARKER, pageContextPart } from './page-context';
 
 /** What `pageContextPart` puts before the page's description. */
@@ -184,7 +184,7 @@ export function fromConversationItem(
       type: 'message',
       role: item.role,
       ...(item.phase ? { phase: item.phase } : {}),
-      parts: storedParts(item.content, context),
+      parts: withConsulted(storedParts(item.content, context), context.consulted?.get(id)),
     };
   }
   if (item.type === 'function_call') {

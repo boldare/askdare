@@ -1,6 +1,6 @@
 # ADR-0040: Bots managed in a database: `@boldare/askdare-studio`
 
-- **Status:** Proposed. Planned in the roadmap ("The studio", own track), not started. Waiting on the audit and spike s12, whose task is written when the track is scheduled, and then the maintainer's answers to "Open questions", which stay open until s12 has gathered evidence for each.
+- **Status:** Proposed. Planned in the roadmap ("The studio", own track), not started. Scheduled on 2026-12-11. Waiting on the audit and spike s12 ([its task](../../tasks/studio-s12-audit-and-spike.md)), and then the maintainer's answers to "Open questions", which stay open until s12 has gathered evidence for each.
 - **Date:** 2026-11-30
 - **Extends:** [ADR-0016](0016-admin.md) (a second add-on with storage, beside `@boldare/askdare-admin`), [ADR-0034](0034-console-roles.md) (decision 6: in an app that uses the studio, users and roles are managed in the console), [ADR-0039](0039-prompt-versions.md) (a published revision is a prompt version). All stay accepted.
 - **Touches:** [ADR-0004](0004-threat-model.md) (a new way to change what a bot does: an authenticated write from the console), [ADR-0006](0006-support-matrix-and-versioning.md) (a new package, and a new port in core's public API).

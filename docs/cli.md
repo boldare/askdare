@@ -108,6 +108,7 @@ Without `--env-file`, `doctor` reads the environment the way `next dev` does: va
 `doctor` asks the app at `--url` to test its own setup. The request carries a 2-minute token signed with `CHAT_SECRET`, so only someone who knows the app's secret can run it. Without `CHAT_SECRET`, the live checks are skipped with a warning.
 
 - The app is reachable, in development or production. In production, `doctor` warns when the state gallery is on, and when rate limits are kept in memory per instance.
+- In production, it warns about every other store kept in memory, per instance: the turn log, so resuming an answer works only on the instance that streamed it, and `memoryConversations()`, `memoryFiles()` and `memoryAdminStore()`, which a deploy or restart empties. Each warning names the shared store to use instead ([Deployment](deployment.md#what-stays-in-one-instance)).
 - It reports when the route redirects (often `proxy.ts`), when there is no askdare route, when the app's `CHAT_SECRET` differs from yours, when the app is switched off with `ASKDARE_DISABLED` or has no `CHAT_SECRET`, and when there were too many runs.
 
 **Each bot**, with the key and model of the running app:

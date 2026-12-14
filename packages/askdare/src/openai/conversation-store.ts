@@ -3,7 +3,7 @@ import { NotFoundError } from 'openai';
 import type { ConversationStore, PositionedItem } from '../conversations/port';
 import { withHistory } from '../conversations/provider-history';
 import { attachedFileIds } from './attachments';
-import { addSources, type KnowledgeSources } from './citations';
+import { addSources, consultedByAnswer, type KnowledgeSources } from './citations';
 import { checkConversations } from './diagnose';
 import { fromOpenAIError } from './errors';
 import { listHistory } from './history';
@@ -102,10 +102,12 @@ export function createOpenAIConversations(client: () => OpenAI): ConversationSto
         for (const item of oldestFirst) {
           if (item.type === 'file_search_call') addSources(item, sources);
         }
+        // A turn cut by the page's start loses its consulted sources, never gains wrong ones.
+        const consulted = consultedByAnswer(oldestFirst, sources);
         // No sequence numbers at OpenAI: positions count within the page.
         const items = oldestFirst.map(
           (item, index): PositionedItem => ({
-            ...fromConversationItem(item, { sources }),
+            ...fromConversationItem(item, { sources, consulted }),
             seq: index + 1,
             at: 0,
           }),

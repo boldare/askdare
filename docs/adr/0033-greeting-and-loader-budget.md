@@ -1,6 +1,7 @@
 # ADR-0033: A proactive greeting and an unread badge in the loader, and its budget
 
 - **Status:** Accepted on 2026-11-27 (task z1), as built by tasks l1 and l2. Decisions 1 to 3 are amended below ("As built in 0.7"). ADR-0005 has the dated update; ADR-0013's catalog gains the two events.
+- **Amended by:** [ADR-0044](0044-live-chat.md) (2026-12-04): a person's reply in live chat reaches the page as `message.received` with `from: 'person'`, so the badge counts it (decision 4).
 - **Date:** 2026-11-26
 - **Amends, once accepted:** [ADR-0005](0005-embedding-model.md) (the loader's budget, and what it may store) and [ADR-0013](0013-browser-events.md) (two events in the catalog).
 - **Evidence:** spike S10 ([findings](../../spikes/s10-loader/FINDINGS.md)). Every size below is gzipped and measured as `scripts/inline-assets.mjs` measures the budget: the loader built with the look placeholder.

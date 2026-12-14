@@ -1586,6 +1586,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       }
       // And the file store: its checks, and no test upload to OpenAI (ADR-0037, decision 9).
       if (config.files) storeChecks.push(...(await fileStoreChecks(config.files)));
+      // Every bot can resume, so the turn log's warning goes with the stores' (ADR-0027).
+      if (!config.development && config.resume && !config.resume.shared) {
+        storeChecks.push({
+          status: 'warn',
+          title: 'Resuming an answer works only on the instance that streamed it.',
+          fix: 'Set resume.log, such as upstashTurnLog() from @boldare/askdare-upstash.',
+        });
+      }
       onProgress?.({ type: 'stores', checks: storeChecks });
       const bots: DoctorReport['bots'][number][] = [];
       for (const bot of config.bots) {

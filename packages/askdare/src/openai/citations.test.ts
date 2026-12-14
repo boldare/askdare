@@ -1,7 +1,15 @@
+import type { ConversationItem } from 'openai/resources/conversations/items';
 import type { ResponseFileSearchToolCall } from 'openai/resources/responses/responses';
 import { describe, expect, it } from 'vitest';
 import { MarkerMerger, mergeRepeatedMarkers } from '../citation-markers';
-import { addSources, citationSource, type KnowledgeSources } from './citations';
+import { guardNote } from '../conversations/guard-notes';
+import {
+  addSources,
+  citationSource,
+  consultedByAnswer,
+  type KnowledgeSources,
+  withConsulted,
+} from './citations';
 
 type Results = NonNullable<ResponseFileSearchToolCall['results']> | null;
 
@@ -192,5 +200,151 @@ describe('MarkerMerger', () => {
 
   it('releases held text at the end of the stream', () => {
     expect(stream(['Pixel [1] ', '['])).toEqual(['Pixel [1]', '', ' [']);
+  });
+});
+
+describe('consultedByAnswer', () => {
+  const file = (id: string) => ({
+    file_id: id,
+    filename: `${id}.md`,
+    attributes: { title: id.toUpperCase(), url: `https://example.test/${id}` },
+  });
+  const visitor = (id: string) => ({
+    id,
+    type: 'message',
+    role: 'user',
+    status: 'completed',
+    content: [{ type: 'input_text', text: 'Hi' }],
+  });
+  const search = (id: string, ...files: string[]) => ({
+    id,
+    type: 'file_search_call',
+    status: 'completed',
+    queries: ['q'],
+    results: files.map(file),
+  });
+  const call = {
+    id: 'fc_1',
+    type: 'function_call',
+    call_id: 'call_1',
+    name: 'ask',
+    arguments: '{}',
+  };
+  const output = (id: string) => ({
+    id,
+    type: 'function_call_output',
+    call_id: 'call_1',
+    output: '{}',
+  });
+  const answer = (id: string, annotations: unknown[] = []) => ({
+    id,
+    type: 'message',
+    role: 'assistant',
+    status: 'completed',
+    content: [{ type: 'output_text', text: 'Pixel.', annotations }],
+  });
+  const developer = (id: string, text: string) => ({
+    id,
+    type: 'message',
+    role: 'developer',
+    status: 'completed',
+    content: [{ type: 'input_text', text }],
+  });
+  const note = developer('note', guardNote('replaced'));
+  const consulted = (items: unknown[]) => {
+    const list = items as ConversationItem[];
+    const sources: KnowledgeSources = new Map();
+    for (const item of list) {
+      if (item.type === 'file_search_call') addSources(item, sources);
+    }
+    return Object.fromEntries(consultedByAnswer(list, sources));
+  };
+
+  it("gives an answer after another tool's step the files of the turn's earlier searches", () => {
+    expect(
+      consulted([visitor('u1'), search('fs1', 'a', 'b', 'a'), call, output('o1'), answer('m1')]),
+    ).toEqual({
+      m1: [
+        { title: 'A', url: 'https://example.test/a' },
+        { title: 'B', url: 'https://example.test/b' },
+      ],
+    });
+  });
+
+  it('gives nothing to an answer whose own response searched, or that cites a file', () => {
+    expect(
+      consulted([
+        visitor('u1'),
+        search('fs1', 'a'),
+        call,
+        output('o1'),
+        search('fs2'),
+        answer('m1'),
+      ]),
+    ).toEqual({});
+    const cites = [{ type: 'file_citation', file_id: 'a', filename: 'a.md', index: 6 }];
+    expect(
+      consulted([visitor('u1'), search('fs1', 'a'), call, output('o1'), answer('m1', cites)]),
+    ).toEqual({});
+  });
+
+  it('keeps the sources when a handoff note landed between the search and the answer', () => {
+    expect(
+      Object.keys(
+        consulted([
+          visitor('u1'),
+          search('fs1', 'a'),
+          call,
+          output('o1'),
+          developer('handoff', '[askdare:handoff] requested'),
+          answer('m1'),
+        ]),
+      ),
+    ).toEqual(['m1']);
+  });
+
+  it("never carries a search into the next visitor's turn, or onto a guardrail's replacement", () => {
+    expect(
+      consulted([visitor('u1'), search('fs1', 'a'), answer('m1'), visitor('u2'), answer('m2')]),
+    ).toEqual({});
+    // The model's own answer keeps its sources; the replacement after askdare's note gets none.
+    expect(
+      Object.keys(
+        consulted([
+          visitor('u1'),
+          search('fs1', 'a'),
+          call,
+          output('o1'),
+          answer('m1'),
+          note,
+          answer('m2'),
+        ]),
+      ),
+    ).toEqual(['m1']);
+  });
+});
+
+describe('withConsulted', () => {
+  it("adds the sources after the last text part's own, once each", () => {
+    expect(
+      withConsulted(
+        [
+          { type: 'text', text: 'One.' },
+          {
+            type: 'text',
+            text: 'Two.',
+            citations: [{ title: 'A', url: 'https://example.test/a' }],
+          },
+        ],
+        [{ title: 'A', url: 'https://example.test/a' }, { title: 'B' }],
+      ),
+    ).toEqual([
+      { type: 'text', text: 'One.' },
+      {
+        type: 'text',
+        text: 'Two.',
+        citations: [{ title: 'A', url: 'https://example.test/a' }, { title: 'B' }],
+      },
+    ]);
   });
 });

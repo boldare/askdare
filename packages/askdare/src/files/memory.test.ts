@@ -23,6 +23,24 @@ describe('memoryFiles', () => {
     }
   });
 
+  it('tells askdare doctor that attachments are kept in memory, except in development', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      vi.stubEnv('NODE_ENV', 'production');
+      expect(await memoryFiles().diagnose?.()).toEqual([
+        expect.objectContaining({
+          status: 'warn',
+          title: expect.stringContaining('kept in memory'),
+        }),
+      ]);
+      vi.stubEnv('NODE_ENV', 'development');
+      expect(await memoryFiles().diagnose?.()).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('warns nowhere else', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

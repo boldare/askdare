@@ -15,6 +15,20 @@ askdare runs wherever Next.js runs on Node.js. It needs no database: conversatio
 
 Set them in your host's settings, never in files you commit.
 
+## What stays in one instance
+
+Some defaults keep their state in the memory of each instance: every deploy or restart forgets it, and instances don't see each other's. That is fine for one Heroku dyno and for development, not for Vercel or several dynos. In production, `askdare doctor` warns about each one it finds, with the shared option to use instead:
+
+| `doctor` warns | Kept in memory | Shared option |
+|---|---|---|
+| Rate limits and budgets are kept in memory, per instance. | `limits.store`, by default | `upstashStore()` from `@boldare/askdare-upstash` ([Vercel](#vercel), step 3) |
+| Resuming an answer works only on the instance that streamed it. | `resume.log`, by default | `upstashTurnLog()` from `@boldare/askdare-upstash` ([Resuming answers](#resuming-answers)) |
+| Conversations are kept in memory: a deploy or restart forgets them. | `memoryConversations()` | `postgresConversations()` from `@boldare/askdare-postgres`, or the default OpenAI conversations |
+| Attachments are kept in memory: a deploy or restart forgets them. | `memoryFiles()` | `s3Files()` from `@boldare/askdare-s3` ([Attachments](attachments.md#in-your-own-storage)) |
+| Admin records are kept in memory: a deploy or restart forgets them. | `memoryAdminStore()` | `postgresAdminStore()` from `@boldare/askdare-postgres`, or `upstashAdminStore()` from `@boldare/askdare-upstash` ([Admin](admin.md)) |
+
+The memory stores also write a warning to the logs once when they start in production, for hosts where nobody runs `doctor`.
+
 ## One-click deploy
 
 To see askdare running on a host before you add it to your own app, deploy the [starter](https://github.com/boldare/askdare/tree/main/examples/starter): the app that `npx @boldare/askdare init` makes of a fresh `create-next-app`, with one bot. It takes about five minutes, and [askdare.vercel.app/deploy](https://askdare.vercel.app/deploy) walks you through it.

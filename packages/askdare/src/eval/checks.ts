@@ -61,10 +61,41 @@ export function normalizeText(text: string): string {
     .trim();
 }
 
-/** Whether `needle` appears in `haystack`, both normalized. An empty needle never matches. */
+const isDigit = (char: string | undefined): boolean =>
+  char !== undefined && char >= '0' && char <= '9';
+const isDecimalMark = (char: string | undefined): boolean => char === '.' || char === ',';
+
+/** A number in `text` goes on at `at`: a digit, or a decimal point or comma before one. */
+const numberGoesOn = (text: string, at: number): boolean =>
+  isDigit(text[at]) || (isDecimalMark(text[at]) && isDigit(text[at + 1]));
+
+/** A number in `text` ends just before `at`: a digit, or a digit and a decimal point or comma. */
+const numberEndsBefore = (text: string, at: number): boolean =>
+  isDigit(text[at - 1]) || (isDecimalMark(text[at - 1]) && isDigit(text[at - 2]));
+
+/**
+ * Whether the normalized `wanted` appears in the normalized `haystack`. A needle that starts or ends
+ * with a digit only matches a whole number there: `€8` doesn't match `€80` or `€8.50`, and `8 €`
+ * doesn't match `18 €`. An empty needle never matches.
+ */
+function contains(haystack: string, wanted: string): boolean {
+  if (wanted === '') return false;
+  const digitFirst = isDigit(wanted[0]);
+  const digitLast = isDigit(wanted[wanted.length - 1]);
+  for (let at = haystack.indexOf(wanted); at !== -1; at = haystack.indexOf(wanted, at + 1)) {
+    if (digitFirst && numberEndsBefore(haystack, at)) continue;
+    if (digitLast && numberGoesOn(haystack, at + wanted.length)) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Whether `needle` appears in `haystack`, both normalized, a number in it only as a whole number.
+ * An empty needle never matches.
+ */
 export function mentions(haystack: string, needle: string): boolean {
-  const wanted = normalizeText(needle);
-  return wanted !== '' && normalizeText(haystack).includes(wanted);
+  return contains(normalizeText(haystack), normalizeText(needle));
 }
 
 /** The fact groups none of whose alternatives appear in the text. */
@@ -75,10 +106,7 @@ export function missingFacts(
   const haystack = normalizeText(text);
   return facts.filter(
     (alternatives) =>
-      !alternatives.some((alternative) => {
-        const wanted = normalizeText(alternative);
-        return wanted !== '' && haystack.includes(wanted);
-      }),
+      !alternatives.some((alternative) => contains(haystack, normalizeText(alternative))),
   );
 }
 

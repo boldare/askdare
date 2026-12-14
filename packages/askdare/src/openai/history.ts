@@ -10,7 +10,7 @@ import type { HistoryPage, HistoryRequest } from '../conversations/provider-hist
 import { citedSourceIds } from '../knowledge/markers';
 import { PassageLookup } from '../knowledge/passages';
 import type { KnowledgeIndex } from '../knowledge/port';
-import { addSources, type KnowledgeSources } from './citations';
+import { addSources, consultedByAnswer, type KnowledgeSources } from './citations';
 import { fromConversationItem } from './items';
 
 /** Distinct passages looked up per store page of history: about two per answer. */
@@ -90,8 +90,10 @@ export async function listHistory(
     if (item.type === 'file_search_call') addSources(item, sources);
   }
   const passages = knowledge ? await citedPassages(knowledge, items, signal) : undefined;
+  // Answers written after another tool's step carry no file annotations (task 0.8.x-p5).
+  const consulted = consultedByAnswer(items, sources);
   const page = historyPageFromItems(
-    items.map((item) => fromConversationItem(item, { sources, passages })),
+    items.map((item) => fromConversationItem(item, { sources, passages, consulted })),
     // Options belong to the latest answer, which only the latest page has.
     { replies: before ? undefined : replies, ui, checked, knowledge, approval },
   );

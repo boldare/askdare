@@ -245,7 +245,7 @@ When a whole bot's budget or the global one runs out, the server log says so onc
 
 **Why:** sessions last 15 minutes. The widget renews them by itself and repeats a refused request once, so visitors rarely see these texts. When they do, the renewed session was refused too. The usual cause is instances that don't share the same `CHAT_SECRET`: a session from one instance is unreadable on another, for example during a deployment that changed the secret.
 
-**Fix:** use the same `CHAT_SECRET` on every instance. When you change it, move the old value to `CHAT_SECRET_PREVIOUS` first ([Going public](going-public.md#2-secrets-and-environment)). Then reload the page.
+**Fix:** use the same `CHAT_SECRET` on every instance. When you change it, move the old value to `CHAT_SECRET_PREVIOUS` first ([Rotating the chat secret](going-public.md#rotating-the-chat-secret)). Then reload the page.
 
 ## The human check fails
 

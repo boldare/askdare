@@ -80,6 +80,33 @@ const suggests = (body, text) =>
 const callsClock = (body, text) =>
   text.includes('[card]') && Boolean(body.tools?.some((tool) => tool.name === 'get_current_time'));
 
+/**
+ * Mission Control's tools (site/examples/space/tools.ts) for "[space:iss]", "[space:launches]",
+ * "[space:apod]" and "[space:apod-down]" (a day whose API answers 500), as "[card]" calls the
+ * clock. They reach e2e/servers/space-apis.mjs, never the real APIs.
+ */
+const SPACE_CALLS = {
+  iss: ['get_iss_position', {}],
+  launches: ['get_next_launches', { provider: null, pad: null, count: null }],
+  apod: ['get_space_picture', { date: null }],
+  'apod-down': ['get_space_picture', { date: '2000-01-01' }],
+};
+const SPACE_TOOLS = new Set(Object.values(SPACE_CALLS).map(([name]) => name));
+/** What the model says when a space tool returns `{ error }`, as the bot's instructions ask. */
+const SPACE_UNAVAILABLE = 'Sorry, that data is unavailable right now.';
+const spaceCall = (body, text, id) => {
+  const [name, args] = SPACE_CALLS[/\[space:([a-z-]+)\]/.exec(text)?.[1]] ?? [];
+  if (!name || !offers(body, name)) return undefined;
+  return {
+    id: `fc_${id}`,
+    type: 'function_call',
+    call_id: `call_${id}`,
+    name,
+    arguments: JSON.stringify(args),
+    status: 'completed',
+  };
+};
+
 /** Whether the step lets the model call a function: offered in `tools` and allowed by `tool_choice`. */
 const offers = (body, name) =>
   Boolean(body.tools?.some((tool) => tool.name === name)) &&
@@ -409,9 +436,12 @@ createServer(async (request, response) => {
       const booking = items.find(
         (item) => item.type === 'function_call' && item.call_id === input[0].call_id,
       );
+      const spaceFailed =
+        SPACE_TOOLS.has(booking?.name) && String(input[0].output).includes('"error"');
       const reply =
         (booking?.name === 'book_call' ? afterBooking(input[0].output) : undefined) ??
         (booking?.name === DEEPWIKI_TOOL ? afterDeepwiki(input[0].output) : undefined) ??
+        (spaceFailed ? SPACE_UNAVAILABLE : undefined) ??
         `You said: ${text} (in ${body.conversation})`;
       items.push({
         id: `msg_${items.length}`,
@@ -453,6 +483,11 @@ createServer(async (request, response) => {
       };
       items.push(clock);
       return streamResponse(response, '', undefined, clock);
+    }
+    const space = spaceCall(body, userText, items.length);
+    if (space) {
+      items.push(space);
+      return streamResponse(response, '', undefined, space);
     }
     const handoff = handoffCall(body, userText, items.length);
     if (handoff) {

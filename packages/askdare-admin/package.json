@@ -54,9 +54,9 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
     "@boldare/askdare": "workspace:^",
-    "preact": "11.2.0",
+    "preact": "11.3.0",
     "publint": "^0.3.25",
-    "tsdown": "^0.23.7",
-    "vite": "^8.4.0"
+    "tsdown": "^0.23.8",
+    "vite": "^8.4.2"
   }
 }

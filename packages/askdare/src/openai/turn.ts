@@ -7,10 +7,13 @@ import {
   firstAfterCompaction,
   floorTooHigh,
 } from '../conversations/compaction';
+import { isFormValues, storedHandoffNote } from '../conversations/handoff-notes';
 import { contextWindow, newItemId, visitorItem } from '../conversations/items';
 import { conversationBusy, conversationGone, storeFailure } from '../conversations/owner';
 import {
   type ConversationContext,
+  type PositionedItem,
+  type StoredCitation,
   type StoredItem,
   VersionConflictError,
 } from '../conversations/port';
@@ -33,6 +36,7 @@ import {
 import { SUGGEST_REPLIES, suggestedReplies } from '../tools/suggest-replies';
 import { addUsage, ZERO_USAGE } from '../usage';
 import { missingFiles, readInlineFiles, replayedFileIds, storedFileIds } from './attachments';
+import { storedCitation } from './citations';
 import { fromOpenAIError, missingFileError } from './errors';
 import { guardedInstructions } from './guardrails';
 import { type InlineFiles, toResponseInput } from './items';
@@ -251,8 +255,9 @@ class Replay {
     const opening = visitor
       ? [...unapproved(request, items), visitor]
       : storedOutputs(await answer());
+    replay.#items.push(...items);
     await replay.#append(opening);
-    replay.#items.push(...items, ...opening);
+    replay.#items.push(...opening);
     replay.#attached = new Set(replayedFileIds(opening));
     return replay;
   }
@@ -287,12 +292,15 @@ class Replay {
     outcome: StepOutcome,
     outputs: readonly ResponseInputItem[],
     citations: CitationRegistry,
+    /** The answer's consulted sources, by its provider ID (task 0.8.x-p5). */
+    consulted?: ReadonlyMap<string, readonly StoredCitation[]>,
   ): Promise<(providerId: string) => string | undefined> {
     const ids = new Map<string, string>();
     const items: StoredItem[] = [];
     let lastMessage: string | undefined;
+    const context = { sources: citations.sources, passages: citations.passages, consulted };
     for (const output of outcome.output) {
-      const item = fromResponseOutput(output, this.#family, citations);
+      const item = fromResponseOutput(output, this.#family, context);
       if (!item) continue;
       items.push(item);
       if (item.type === 'message') lastMessage = item.id;
@@ -312,20 +320,78 @@ class Replay {
     return (providerId) => ids.get(providerId) ?? lastMessage;
   }
 
+  /**
+   * Appends at the version the turn last wrote. A handoff or form note the server appended
+   * meanwhile (ADR-0030, ADR-0031) is not another turn: the turn reads it into its window, so the
+   * rest of the turn and every later one replay the same order, and appends once more after it.
+   */
   async #append(items: readonly StoredItem[]): Promise<void> {
-    try {
-      this.#version = await this.#request.conversations.append(
-        this.#request.conversationId,
-        items,
-        { expect: this.#version, signal: this.#request.signal },
-      );
-    } catch (error) {
-      // Another turn wrote first: this one stores nothing more (ADR-0024, decision 3).
-      if (error instanceof VersionConflictError) throw conversationBusy(error);
-      const { conversations, conversationId, signal } = this.#request;
-      throw await storeFailure(conversations, conversationId, error, signal);
+    const { conversations, conversationId, signal } = this.#request;
+    for (let retried = false; ; retried = true) {
+      try {
+        this.#version = await conversations.append(conversationId, items, {
+          expect: this.#version,
+          signal,
+        });
+        return;
+      } catch (error) {
+        if (!(error instanceof VersionConflictError)) {
+          throw await storeFailure(conversations, conversationId, error, signal);
+        }
+        // A note between a call and its output would be an invalid sequence for the model.
+        const notes =
+          retried || answersEarlierCall(items) ? undefined : await notesSince(this.#request, error);
+        // Another turn wrote first: this one stores nothing more (ADR-0024, decision 3).
+        if (!notes) throw conversationBusy(error);
+        this.#items.push(...notes.items);
+        this.#version = notes.version;
+      }
     }
   }
+}
+
+/** Whether these items answer a call stored before them, as an approval's opening does. */
+function answersEarlierCall(items: readonly StoredItem[]): boolean {
+  const calls = new Set(items.flatMap((item) => (item.type === 'call' ? [item.callId] : [])));
+  return items.some((item) => item.type === 'call_output' && !calls.has(item.callId));
+}
+
+/** The most items `notesSince` reads: a button's two notes and a form's three, with room. */
+const MAX_NOTES = 8;
+
+/**
+ * The items appended since the turn's last write, when every one is a handoff or form note
+ * (ADR-0030, ADR-0031) or the form values that follow one, and the version they leave. Undefined
+ * when anything else landed: a visitor's message, another turn's step, or more than `MAX_NOTES`.
+ * Notes are only ever appended whole and on their own, so they never split a call from its output.
+ */
+async function notesSince(
+  request: TurnRequest,
+  conflict: VersionConflictError,
+): Promise<{ readonly items: readonly StoredItem[]; readonly version: number } | undefined> {
+  const gap = conflict.actual - conflict.expected;
+  if (gap < 1 || gap > MAX_NOTES) return undefined;
+  let items: readonly PositionedItem[];
+  try {
+    ({ items } = await request.conversations.page(request.conversationId, {
+      limit: gap,
+      signal: request.signal,
+    }));
+  } catch {
+    // The store can't say what landed: the conflict stands.
+    return undefined;
+  }
+  // Exactly the items after the turn's last write: one more since the conflict, and it's busy.
+  if (items.some((item, index) => item.seq !== conflict.expected + 1 + index)) return undefined;
+  if (items.length !== gap) return undefined;
+  let afterSent = false;
+  for (const item of items) {
+    const followsSent = afterSent;
+    const note = storedHandoffNote(item);
+    afterSent = note?.kind === 'form' && note.state === 'sent';
+    if (!note && !(followsSent && isFormValues(item))) return undefined;
+  }
+  return { items, version: conflict.actual };
 }
 
 /** The turn's `serviceTier`, honoured only on the eval path: a visitor's turn never sends one. */
@@ -410,6 +476,34 @@ async function runStep(
   // The SDK ends iteration quietly when the signal aborts, so check it explicitly.
   if (request.signal.aborted) throw request.signal.reason;
   return mapper.outcome();
+}
+
+/**
+ * Shows the files the turn's earlier steps found under an answer whose own step searched nothing
+ * and cites no file: OpenAI annotates only an answer written in the response that ran the search,
+ * so an answer after another tool's step comes without annotations (task 0.8.x-p5). Returns them
+ * as stored with the answer; undefined when there are none.
+ */
+function consultedCitations(
+  outcome: StepOutcome,
+  citations: CitationRegistry,
+  request: TurnRequest,
+): StoredCitation[] | undefined {
+  if (outcome.searchedFiles || outcome.citedFiles) return undefined;
+  const consulted = citations.consulted();
+  for (const source of consulted) {
+    const { index, isNew } = citations.register(source.key);
+    if (isNew) {
+      request.emit({
+        type: 'citation',
+        messageId: request.messageId,
+        index,
+        title: source.title,
+        url: source.url,
+      });
+    }
+  }
+  return consulted.length > 0 ? consulted.map(storedCitation) : undefined;
 }
 
 /** Counts a failure of the counters by its kind only: a store error may quote its key. */
@@ -762,8 +856,18 @@ async function turn(
         (answered.length === 0 || answerItemId)
       ) {
         for (const form of forms) request.emit(form);
+        const consulted = answerItemId
+          ? consultedCitations(outcome, citations, request)
+          : undefined;
         // The last step's items go in with the answers to its `suggest_replies` calls.
-        const storedId = replay ? await replay.record(outcome, answered, citations) : undefined;
+        const storedId = replay
+          ? await replay.record(
+              outcome,
+              answered,
+              citations,
+              answerItemId && consulted ? new Map([[answerItemId, consulted]]) : undefined,
+            )
+          : undefined;
         if (!replay && answered.length > 0) await storeOutputs(request, answered);
         // Visitors rate the answer by its stored ID in an item store (ADR-0024).
         const rated = answerItemId && storedId ? storedId(answerItemId) : answerItemId;

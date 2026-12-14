@@ -85,7 +85,7 @@ Everything to the left of the route handler is untrusted: the host page, the ifr
 The library can't do these for you. [The going-public guide](docs/going-public.md) walks through each one:
 
 1. A **dedicated OpenAI project**: a restricted key, a model allowlist and a **hard spend limit** with alerts.
-2. A random `CHAT_SECRET` of at least 32 characters, kept out of git, with a rotation plan.
+2. A random `CHAT_SECRET` of at least 32 characters, kept out of git, with a rotation plan ([the checklist](docs/going-public.md#rotating-the-chat-secret); what a rotation changes besides sessions is in [Privacy](docs/privacy.md#rotating-secrets)).
 3. An accurate `security.allowedOrigins` list.
 4. A **shared rate-limit store** (`@boldare/askdare-upstash`) when more than one instance serves traffic.
 5. The right `trustProxy` setting for your hosting.

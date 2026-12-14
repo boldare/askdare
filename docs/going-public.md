@@ -24,9 +24,18 @@ openssl rand -base64 32   # use the output as CHAT_SECRET
 | `TURNSTILE_SECRET_KEY` | for a human check | The Turnstile widget's secret key; see step 3 |
 | `ASKDARE_DISABLED` | no | Set `true` to switch every bot off. It takes effect when the app restarts with the new value: on Vercel, redeploy; on Heroku, changing a config var restarts the dynos. |
 
-**To rotate the secret:**
-1. Move the current secret to `CHAT_SECRET_PREVIOUS` and set a new `CHAT_SECRET`.
-2. After 30 days, when the last resume tokens expire, remove the old secret.
+### Rotating the chat secret
+
+With `CHAT_SECRET_PREVIOUS`, visitors keep their conversations and files through a rotation. Pseudonyms still change from the deploy on, the console signs everyone out once, and `doctor` and `eval` need the new secret before the old one is removed ([what changes](privacy.md#rotating-secrets)). To rotate:
+
+1. Generate a new secret. Move the current one to `CHAT_SECRET_PREVIOUS` (after a comma, if a former one is still there) and set the new one as `CHAT_SECRET`, in every environment that serves this app's traffic.
+2. Deploy, or restart, so that every instance runs with both.
+3. Right after the deploy, put the new secret where `askdare doctor` and `askdare eval` read it: your CI's secret store and the env file you pass with `--env-file`. Run `doctor` against the app to check.
+4. Write the date down next to your dashboard figures and your own analytics: from that day, visitors have new pseudonyms, so per-visitor counts start over and prompt experiments split again.
+5. Sign in to the console again.
+6. After 30 days, when the last resume tokens expire, remove the old secret from `CHAT_SECRET_PREVIOUS` and deploy again.
+
+If the old secret may have leaked, skip `CHAT_SECRET_PREVIOUS`: everything sealed with the old secret stops working at once, and visitors start new conversations.
 
 ## 3. Bot configuration
 
