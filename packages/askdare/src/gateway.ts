@@ -440,7 +440,7 @@ export interface EvalInputsRequest {
 /** One file of a vector store, with the attributes `askdare kb sync` writes. */
 export interface VectorStoreFile {
   readonly fileId: string;
-  /** Only `completed` copies are searchable; anything else is replaced. */
+  /** Only `completed` copies are searchable. `kb sync` replaces any other. */
   readonly status: string;
   readonly path: string | undefined;
   readonly sha256: string | undefined;

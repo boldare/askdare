@@ -113,7 +113,7 @@ test('records a baseline, then runs against it with JSON and JUnit reports', asy
   const junit = await readFile(join(work, 'reports', 'junit.xml'), 'utf8');
   expect(junit).toContain('<testsuites name="askdare eval" tests="4" failures="0" errors="0"');
 
-  // An edited case runs again; the others keep their results.
+  // An edited case runs again. The others keep their results.
   const file = join(work, 'evals', 'support.eval.json');
   const set = JSON.parse(await readFile(file, 'utf8'));
   const [echo] = set.cases;

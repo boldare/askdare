@@ -304,7 +304,7 @@ export function jsonReport(
       language: verdict.outcome.case.language,
       tags: verdict.outcome.case.case.tags ?? [],
       hash: verdict.outcome.case.hash,
-      // The app's value for the case's bot, version and language; null when it sent none.
+      // The app's value for the case's bot, version and language, or null when it sent none.
       fingerprint: verdict.outcome.case.fingerprint ?? null,
       // Reported from the baseline, not run: its `results` are empty.
       reused: verdict.reused,

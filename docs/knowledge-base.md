@@ -127,7 +127,7 @@ A bot has either `vectorStoreId` or `index`, not both. `maxResults` (1–50, def
 - **Doctor.** `askdare doctor` reports the index's checks: whether the database answers, the pgvector version, whether the index was synced, and whether it was synced with the bot's embedder.
 - **Costs.** No per-search fee: each search is one embedding request for the query and one database query. An answer that searches takes two model calls, search and answer.
 
-To use another database, implement the `KnowledgeIndex` port and run `knowledgeIndexContract` from `@boldare/askdare/testing` against it.
+To use another database, implement the `KnowledgeIndex` port and run `knowledgeIndexContract` from `@boldare/askdare/testing` against it. Its optional `revision()` answers a short string that changes whenever the synced content does: with it, `askdare eval` reuses the baseline's results of the bot's cases while the documents stay the same, and without it, they always run ([Unchanged cases](eval.md#unchanged-cases)). `pgvectorIndex` has it.
 
 Try it in the demo site: `pnpm --dir site kb:sync` uploads the sample documents in `site/knowledge/`.
 

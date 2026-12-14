@@ -160,7 +160,7 @@ defineBot({
 - **Assignment is by visitor and once per conversation.** A new conversation gets a version from a bucket of the visitor's pseudonym (the `visitor` of `onUsage`), the bot and the experiment's name, and keeps it for life, also after the split changes or the visitor signs in. The same visitor lands in the same version in each new conversation.
 - **The visitor can neither choose nor see it.** It is sealed in the conversation's encrypted handles.
 - **Every report and admin record names the version** that answered, `default` included.
-- **Change the text, change the name.** askdare can't tell when a version's text changed under the same name.
+- **Change the text, change the name.** Reports can't tell when a version's text changed under the same name. `askdare eval` can, and runs those cases again ([Unchanged cases](eval.md#unchanged-cases)).
 
 The guide is [Prompt versions](prompt-versions.md): drafting a version, testing it, a 10 % split and promoting it.
 

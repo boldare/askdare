@@ -193,9 +193,10 @@ Runs the test cases in `evals/*.eval.json` against your running app, one run per
 | `--version <name>` | the bot's own version | Run the cases against that [prompt version](prompt-versions.md), or `all` for every version of each bot. Repeatable; versions are reported side by side, each against its own baseline. An unknown version stops the run before any case. See [Testing answers](eval.md#prompt-versions). |
 | `--concurrency <n>` | `4` | Runs at once, 1 to 8. The app runs at most 8 eval requests per instance. |
 | `--retries <n>` | `2` | Re-runs of a case that failed, until one passes, 0 to 5. |
-| `--max-tokens <n>` | `1000000` | The run's budget in tokens. A run estimated above it is refused, and no new run starts once it is spent. |
+| `--max-tokens <n>` | `1000000` | The run's budget in tokens. A run estimated above it is refused, and no new run starts once it is spent. Cases reused from the baseline cost nothing. |
+| `--all` | | Run every case, also those whose baseline result would be reused because neither the case nor the app's fingerprint changed. See [Unchanged cases](eval.md#unchanged-cases). |
 | `--baseline <file>` | `<dir>/baseline.json` | The baseline to compare with. Read when it exists. |
-| `--update-baseline` | | Run every case `--runs` times, without re-runs, and write the baseline. Written only when the run finished without errors. |
+| `--update-baseline` | | Run each case whose case or fingerprint changed `--runs` times, without re-runs, and write the baseline. The other entries stay as they were. With `--all`, every case runs. Written only when the run finished without errors. |
 | `--runs <n>` | `3` | Runs per case for `--update-baseline`, 1 to 10. |
 | `--reporter <reporter>` | `pretty` | `pretty` (the terminal), `junit=<file>` or `json=<file>`. Repeatable; they combine, and `pretty` is printed only when it is given or no reporter is. |
 | `--fail-on fail` | | Exit `1` on a case that fails every run, even when the baseline knows it fails. |
@@ -332,5 +333,5 @@ npx @boldare/askdare --help
 | Code | When |
 | --- | --- |
 | `0` | No case regressed and no `notSay` check failed. |
-| `1` | A case regressed: it passed every baseline run and failed every run now. Or a `notSay` check failed in any run: a forbidden string is never noise. Without a baseline, any case that failed every run; with `--fail-on fail`, that too even with a baseline. Graded checks count toward none of these in 0.8. |
+| `1` | A case regressed: it passed every baseline run and failed every run now. Or a `notSay` check failed in any run: a forbidden string is never noise. Without a baseline, any case that failed every run; with `--fail-on fail`, that too even with a baseline. A case reused from the baseline counts as its baseline did: a `notSay` that failed there, or with `--fail-on fail` a failure in every baseline run. Graded checks count toward none of these in 0.8. |
 | `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, a wrong option, no `CHAT_SECRET`, the app unreachable, without the eval endpoint or rejecting the token, a bot or `--version` the app doesn't have, a case the app refused, the budget refused or spent, the bot's daily budget used up, OpenAI failing (out of credit or quota), or a case OpenAI's Flex tier had no capacity for (`eval.serviceTier`; reported as not run while the others go on). The results so far are still reported. |

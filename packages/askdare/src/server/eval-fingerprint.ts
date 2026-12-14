@@ -133,15 +133,13 @@ export async function evalFingerprints(
     request.report(new AskdareError('internal_error', { message: error.message.slice(0, 300) }));
   };
   const listings = new Map<string, Promise<readonly VectorStoreFile[]>>();
-  const listing = (vectorStoreId: string): Promise<readonly VectorStoreFile[]> => {
+  const listing = (
+    vectorStoreId: string,
+    list: NonNullable<ModelGateway['vectorStoreFiles']>,
+  ): Promise<readonly VectorStoreFile[]> => {
     let files = listings.get(vectorStoreId);
     if (files === undefined) {
-      const list = gateway.vectorStoreFiles?.bind(gateway);
-      files = list
-        ? bounded(signal, (deadline) => list({ vectorStoreId, signal: deadline }))
-        : Promise.reject(new Error('no listing'));
-      // Each bot that reads it handles a failure; this one only keeps it from going unhandled.
-      files.catch(() => undefined);
+      files = bounded(signal, (deadline) => list({ vectorStoreId, signal: deadline }));
       listings.set(vectorStoreId, files);
     }
     return files;
@@ -152,11 +150,12 @@ export async function evalFingerprints(
     if (knowledge === undefined) return null;
     try {
       if (knowledge.vectorStoreId !== undefined) {
-        if (gateway.vectorStoreFiles === undefined) {
+        const list = gateway.vectorStoreFiles?.bind(gateway);
+        if (list === undefined) {
           logFailure(bot, 'this provider path can’t list its vector store');
           return undefined;
         }
-        const files = await listing(knowledge.vectorStoreId);
+        const files = await listing(knowledge.vectorStoreId, list);
         return { maxResults: knowledge.maxResults, files: storeFiles(files) };
       }
       const { index } = knowledge;
