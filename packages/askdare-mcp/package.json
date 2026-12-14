@@ -44,7 +44,7 @@
     "check:package": "publint --strict && attw --pack . --profile esm-only && node ../../scripts/check-dts-no-leak.mjs dist"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.4.0"
+    "@modelcontextprotocol/client": "2.5.0"
   },
   "peerDependencies": {
     "@boldare/askdare": "workspace:^",
@@ -57,9 +57,9 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
     "@boldare/askdare": "workspace:^",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "publint": "^0.3.25",
-    "tsdown": "^0.23.8",
+    "tsdown": "^0.23.10",
     "zod": "^4.6.7"
   }
 }
