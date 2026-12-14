@@ -107,15 +107,10 @@ export function useChatConfig(): ChatConfig {
   return useSyncExternalStore(store.subscribe, read, read);
 }
 
-/** The chat's state; re-renders on every change. */
-function useSnapshot(store: ChatStore): ChatState {
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
-}
-
 /** The whole chat: its state, actions, bot settings and texts. Re-renders on every change. */
 export function useChat(): Chat {
   const store = useStore();
-  const state = useSnapshot(store);
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
   const { config } = store;
   const { page } = state;
   const bot = useMemo<ChatBot>(
