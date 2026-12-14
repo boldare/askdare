@@ -87,12 +87,12 @@ export function Root({
     setHeld({ id, store });
   }
 
-  // The latest function, so a new one per render doesn't resubscribe. A layout effect, so it is
-  // current before any event that follows the render.
-  const listener = useRef(onEvent);
+  // The latest props, so a new function per render doesn't resubscribe. A layout effect, so they
+  // are current before any event that follows the render.
+  const latest = useRef({ onEvent, config });
   useLayoutEffect(() => {
-    listener.current = onEvent;
-  }, [onEvent]);
+    latest.current = { onEvent, config };
+  });
 
   // Before start(), so the first request already carries the identity.
   useEffect(() => {
@@ -104,7 +104,7 @@ export function Root({
   useEffect(() => {
     // Listening before start(), so it hears `ready`, and until after stop(), so it hears how an
     // answer under way ended.
-    const stopEvents = store.onEvent((event) => listener.current?.(event));
+    const stopEvents = store.onEvent((event) => latest.current.onEvent?.(event));
     store.start();
     // After the children's first render, so a Disclosure among them has marked the chat.
     if (process.env.NODE_ENV !== 'production') noteMissingDisclosure(store);
@@ -116,12 +116,8 @@ export function Root({
 
   // A config in another language: the chat takes its texts and keeps the conversation.
   const locale = config.widget.locale;
-  const latest = useRef(config);
-  useLayoutEffect(() => {
-    latest.current = config;
-  }, [config]);
   useEffect(() => {
-    if (store.config.widget.locale !== locale) void store.setLocale(locale, latest.current);
+    if (store.config.widget.locale !== locale) void store.setLocale(locale, latest.current.config);
   }, [locale, store]);
 
   const key = JSON.stringify(page);
