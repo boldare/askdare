@@ -608,6 +608,28 @@ describe('mcpTools: fixed arguments', () => {
     );
   });
 
+  it('awaits a function that returns a promise', async () => {
+    const [find] = mcpTools({
+      server: 'shop',
+      url: server.url,
+      allow: [
+        {
+          name: 'find_order',
+          arguments: {
+            tenant: async (context) => {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+              return context.identity?.id ?? 'user-anonymous';
+            },
+          },
+        },
+      ],
+    });
+    await find?.execute({ order: 'A-1' }, callContext());
+    expect(server.calls).toEqual([
+      { name: 'find_order', args: { order: 'A-1', tenant: 'user-7' } },
+    ]);
+  });
+
   it('fails a call whose function returns a value the schema refuses, before sending anything', async () => {
     for (const value of [() => 'tenant-x', () => new Date(), async () => Number.NaN]) {
       const [find] = mcpTools({
