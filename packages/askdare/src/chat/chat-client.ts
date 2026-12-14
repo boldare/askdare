@@ -2,7 +2,7 @@ import type { ApprovalAnswer } from '../protocol/approval';
 import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { ChatForm } from '../protocol/forms';
 import type { HistoryResponse } from '../protocol/history';
-import { decodeEvent, SseParser } from '../protocol/sse';
+import { SseParser } from '../protocol/sse';
 import { parseEvent, parseHistory } from '../protocol/validate';
 import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../protocol/version';
 import type { ChatWidget } from './config';
@@ -729,20 +729,24 @@ export class ChatClient {
         if (done) break;
         arm();
         for (const raw of parser.push(decoder.decode(value, { stream: true }))) {
-          const result = decodeEvent(raw);
-          if (!result.ok) continue;
-          if (result.event.type === 'conversation.created' || result.event.type === 'message.end') {
-            const token = result.event.resumeToken;
+          let event: ProtocolEvent | undefined;
+          try {
+            event = parseEvent(JSON.parse(raw.data));
+          } catch {
+            // Skipped below, like any event that breaks the protocol.
+          }
+          // Not an event of the protocol, or not of the type it was sent as: newer servers add
+          // events, which older clients skip.
+          if (event?.type !== raw.event) continue;
+          if (event.type === 'conversation.created' || event.type === 'message.end') {
+            const token = event.resumeToken;
             // Issued for whoever sent the message: ignored once someone else is signed in, who
             // keeps the conversation the sign-in gave them (or none).
             if (token && key === this.#resumeKey()) this.#options.storage.set(key, token);
-          } else if (result.event.type === 'error' && result.event.code === 'not_found') {
+          } else if (event.type === 'error' && event.code === 'not_found') {
             this.reset(); // the conversation is gone (e.g. deleted by retention): start a new one
           }
-          onEvent(
-            result.event.type === 'error' ? this.#localize(result.event) : result.event,
-            Number(raw.id),
-          );
+          onEvent(event.type === 'error' ? this.#localize(event) : event, Number(raw.id));
         }
       }
       return stalled;
