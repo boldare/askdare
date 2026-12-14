@@ -624,6 +624,94 @@ describe('mcpTools: fixed arguments', () => {
     expect(server.calls).toHaveLength(0);
   });
 
+  it('fails a call whose function returns something other than JSON, where the schema takes anything', async () => {
+    server.tools.set('find_any', {
+      definition: {
+        name: 'find_any',
+        description: 'Finds anything.',
+        inputSchema: {
+          type: 'object',
+          properties: { tenant: {}, order: { type: 'string' } },
+          required: ['tenant', 'order'],
+        },
+        annotations: { readOnlyHint: true },
+      },
+      call: () => ({ content: [{ type: 'text', text: 'found' }] }),
+    });
+    const values: (() => unknown)[] = [
+      () => new Map(),
+      () => new Date(),
+      () => Number.NaN,
+      async () => ({ at: new Date() }),
+    ];
+    for (const value of values) {
+      const [find] = mcpTools({
+        server: 'shop',
+        url: server.url,
+        allow: [{ name: 'find_any', arguments: { tenant: value as () => string } }],
+      });
+      await expect(find?.execute({ order: 'A-1' }, callContext())).rejects.toMatchObject({
+        name: 'McpFixedArgumentsError',
+      });
+    }
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it('copies static values, so a later change to them never reaches a call', async () => {
+    const repos = ['boldare/askdare'];
+    const [ask] = mcpTools({
+      server: 'deepwiki',
+      url: server.url,
+      allow: [{ name: 'ask_wiki_question', approval: false, arguments: { repoName: repos } }],
+    });
+    repos.push('other/repo');
+    await ask?.execute({ question: QUESTION }, callContext());
+    expect(server.calls).toEqual([
+      { name: 'ask_wiki_question', args: { question: QUESTION, repoName: ['boldare/askdare'] } },
+    ]);
+  });
+
+  it('keeps an emptied required, and decides strict on the schema the model gets', async () => {
+    const tool = (name: string, properties: Record<string, { type: string }>, required: string[]) =>
+      server.tools.set(name, {
+        definition: {
+          name,
+          description: 'Reads a wiki.',
+          inputSchema: { type: 'object', properties, required, additionalProperties: false },
+          annotations: { readOnlyHint: true },
+        },
+      });
+    tool('read_wiki', { repoName: { type: 'string' } }, ['repoName']);
+    // Not strict as listed: repoName isn't required. Strict without it.
+    tool('loose_wiki', { repoName: { type: 'string' }, question: { type: 'string' } }, [
+      'question',
+    ]);
+    const [read, loose] = mcpTools({
+      server: 'deepwiki',
+      url: server.url,
+      allow: ['read_wiki', 'loose_wiki'].map((name) => ({
+        name,
+        arguments: { repoName: 'boldare/askdare' },
+      })),
+    });
+    const readLoaded = await read?.load?.(loadContext());
+    expect(readLoaded?.parameters).toEqual({
+      type: 'object',
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    });
+    expect(readLoaded?.strict).toBe(true);
+    const looseLoaded = await loose?.load?.(loadContext());
+    expect(looseLoaded?.parameters).toEqual({
+      type: 'object',
+      properties: { question: { type: 'string' } },
+      required: ['question'],
+      additionalProperties: false,
+    });
+    expect(looseLoaded?.strict).toBe(true);
+  });
+
   it('fails a call with the error of a function that throws', async () => {
     const [find] = mcpTools({
       server: 'shop',
@@ -658,6 +746,10 @@ describe('mcpTools: fixed arguments', () => {
     });
     const cases = [
       { name: 'ask_wiki_question', arguments: { project: 'secret-project' }, argument: 'project' },
+      // An open schema would take the value, and a function's value isn't checked at listing:
+      // only the missing property refuses these two.
+      { name: 'find_contact', arguments: { project: 'secret-project' }, argument: 'project' },
+      { name: 'ask_wiki_question', arguments: { project: () => 'x' }, argument: 'project' },
       { name: 'ask_wiki_question', arguments: { repoName: 404_404 }, argument: 'repoName' },
       { name: 'combined', arguments: { repoName: 'secret/repo' }, argument: 'repoName' },
     ];
@@ -687,6 +779,57 @@ describe('mcpTools: fixed arguments', () => {
     }
   });
 
+  it('leaves the tool out for each root keyword that combines schemas or constrains properties', async () => {
+    // Built as `{ [keyword]: value }`: a literal `then` key reads as a thenable to the linter.
+    const roots: [string, unknown][] = [
+      ['allOf', [{ required: ['question'] }]],
+      ['anyOf', [{ required: ['question'] }]],
+      ['oneOf', [{ required: ['question'] }]],
+      ['not', { required: ['other'] }],
+      ['if', { required: ['question'] }],
+      ['then', { required: ['repoName'] }],
+      ['else', { required: ['repoName'] }],
+      ['$ref', '#/$defs/base'],
+      ['$dynamicRef', '#/$defs/base'],
+      ['dependentRequired', { question: ['repoName'] }],
+      ['dependentSchemas', { question: { required: ['repoName'] } }],
+      ['dependencies', { question: ['repoName'] }],
+      ['patternProperties', { '^x-': { type: 'string' } }],
+      ['propertyNames', { maxLength: 20 }],
+      ['unevaluatedProperties', false],
+      ['minProperties', 1],
+      ['maxProperties', 5],
+    ];
+    for (const [keyword, value] of roots) {
+      server.tools.set('rooted', {
+        definition: {
+          name: 'rooted',
+          description: 'A tool.',
+          inputSchema: {
+            type: 'object',
+            properties: { repoName: { type: 'string' }, question: { type: 'string' } },
+            $defs: { base: { type: 'object' } },
+            [keyword]: value,
+          },
+          annotations: { readOnlyHint: true },
+        },
+      });
+      const [tool] = mcpTools({
+        server: 'deepwiki',
+        url: server.url,
+        allow: [{ name: 'rooted', arguments: { repoName: 'boldare/askdare' } }],
+      });
+      expect(await tool?.load?.(loadContext()), keyword).toBeUndefined();
+      const checks = (await tool?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
+      expect(
+        checks.filter((check) => check.status === 'fail'),
+        keyword,
+      ).toEqual([
+        expect.objectContaining({ title: expect.stringContaining(`uses ${keyword} at the root`) }),
+      ]);
+    }
+  });
+
   it('adds no doctor line when every fixed argument fits', async () => {
     const [ask] = wiki();
     const checks = (await ask?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
@@ -706,6 +849,14 @@ describe('mcpTools: fixed arguments', () => {
         allow: [{ name: 'a', arguments: fixed as never }],
       });
     expect(bad('x')).toThrow(/arguments/);
+    expect(bad(new Date())).toThrow(/arguments/);
+    expect(
+      bad(
+        new (class Fixed {
+          readonly a = 'x';
+        })(),
+      ),
+    ).toThrow(/arguments/);
     expect(bad({ a: undefined })).toThrow(/arguments/);
     expect(bad({ a: Number.NaN })).toThrow(/arguments/);
     expect(bad({ a: Number.POSITIVE_INFINITY })).toThrow(/arguments/);
@@ -768,6 +919,13 @@ describe('mcpTools: each result once', () => {
         structuredContent: { result: 'Ana' },
       })),
     ).toEqual({ text: 'Ana, VIP', structuredContent: { result: 'Ana' } });
+    // Only a wrapper whose one key is `result` is unwrapped: here `id` is data the text lacks.
+    expect(
+      await resultOf(() => ({
+        content: [{ type: 'text', text: 'Ana' }],
+        structuredContent: { result: 'Ana', id: 'C-1' },
+      })),
+    ).toEqual({ text: 'Ana', structuredContent: { result: 'Ana', id: 'C-1' } });
     expect(
       await resultOf(() => ({
         content: [{ type: 'text', text: '{"id":"C-2"}' }],
