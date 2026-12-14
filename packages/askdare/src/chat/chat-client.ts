@@ -308,8 +308,10 @@ export class ChatClient {
   /** This browser's ratings of answers, by feedback key (ADR-0012: askdare stores none). */
   ratings(): Readonly<Record<string, 'up' | 'down'>> {
     try {
-      const stored: unknown = JSON.parse(this.#options.storage.get(this.#ratingsKey()) ?? '{}');
-      if (typeof stored !== 'object' || stored === null) return {};
+      // Not an object: null throws, and the entries of any other value hold no rating.
+      const stored: Readonly<Record<string, unknown>> = JSON.parse(
+        this.#options.storage.get(this.#ratingsKey()) ?? '{}',
+      );
       return Object.fromEntries(
         Object.entries(stored).filter(
           (entry): entry is [string, 'up' | 'down'] => entry[1] === 'up' || entry[1] === 'down',
