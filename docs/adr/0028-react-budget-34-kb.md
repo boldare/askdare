@@ -28,3 +28,7 @@ ADR-0017 says a further addition needs room made first. A bug-fix release of the
 
 - **Pin `marked` at 18.2.0 and ignore it in Dependabot:** keeps the budget, but leaves rendering bugs in and puts every later `marked` release behind a refactor.
 - **Make room first:** the right long-term move, but a refactor of the entry shouldn't block a patch-level dependency update.
+
+## As measured
+
+- **2026-12-14, 0.9-b1** (`scripts/react-size.mjs`, Node 24): `react.js` from 35,288 to 34,649 of 35,840 B gzipped (35 KiB in the script since the `marked` 18.4.1 update), the headless case from 12,014 to 11,781 of 12,288, the embed case from 12,777 to 12,589 of 14,336.
