@@ -4,8 +4,10 @@ import { fakeEmbedder, knowledgeDocument, knowledgeIndexContract } from '@boldar
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrate, pgvectorIndex } from '../index';
+import { migrateParts } from '../schema/migrate';
 import { createTestSchema, TEST_DATABASE_URL, type TestSchema } from '../testing/database';
 import { fullTextQuery, hnswIndexName, vectorExpression } from './pgvector-index';
+import { DOCUMENTS_TABLE, INDEXES_TABLE, KNOWLEDGE_SCHEMA } from './schema';
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
@@ -185,7 +187,7 @@ describe.skipIf(!TEST_DATABASE_URL)('pgvectorIndex against Postgres', () => {
     expect(checks['knowledge.schema']).toEqual({
       id: 'knowledge.schema',
       ok: true,
-      detail: 'Schema version 1.',
+      detail: 'Schema version 2.',
     });
     expect(checks['knowledge.synced']).toEqual({
       id: 'knowledge.synced',
@@ -231,12 +233,29 @@ describe.skipIf(!TEST_DATABASE_URL)('pgvectorIndex against Postgres', () => {
       const checks = await index.diagnose();
       expect(checks.find((check) => check.id === 'knowledge.schema')).toMatchObject({
         ok: false,
-        detail: 'Schema version 0 of 1: run `npx askdare-postgres migrate`.',
+        detail: 'Schema version 0 of 2: run `npx askdare-postgres migrate`.',
       });
       expect(checks.find((check) => check.id === 'knowledge.synced')?.ok).toBe(false);
     } finally {
       await bare.drop();
     }
+  });
+
+  it('has no revision right after the migration, until the next sync', async () => {
+    const index = open('migrated');
+    const documents = [doc('a.md', 'A', 'Refunds are possible within 14 days.')];
+    await index.sync(documents);
+    const revision = await index.revision?.();
+    expect(revision).toMatch(/^[0-9a-f]{64}$/);
+    // As knowledge migration 2 leaves an index that an older version synced.
+    await schema.pool.query(`update ${INDEXES_TABLE} set revision = null where index_id = $1`, [
+      'migrated',
+    ]);
+    expect(await index.revision?.()).toBe(undefined);
+    expect((await index.sync(documents)).unchanged).toBe(1);
+    expect(await index.revision?.()).toBe(revision);
+    await index.clear();
+    expect(await index.revision?.()).toBe(undefined);
   });
 
   it('reports an unreachable database as a failed check', async () => {
@@ -247,5 +266,48 @@ describe.skipIf(!TEST_DATABASE_URL)('pgvectorIndex against Postgres', () => {
     const checks = await index.diagnose();
     expect(checks).toHaveLength(1);
     expect(checks[0]).toMatchObject({ id: 'knowledge.reachable', ok: false });
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)('the knowledge part on a 0.8 database', () => {
+  let schema: TestSchema;
+  const embedder = fakeEmbedder();
+
+  beforeAll(async () => {
+    schema = await createTestSchema();
+    // The knowledge part as 0.8 shipped it, with an index 0.8's sync made.
+    const released = { ...KNOWLEDGE_SCHEMA, migrations: KNOWLEDGE_SCHEMA.migrations.slice(0, 1) };
+    await migrateParts(schema.pool, [released]);
+    await schema.pool.query(
+      `insert into ${INDEXES_TABLE} (index_id, embedder, dimensions) values ('old', $1, $2)`,
+      [embedder.id, embedder.dimensions],
+    );
+  });
+
+  afterAll(async () => {
+    await schema.drop();
+  });
+
+  it('refuses to sync before migrate, writing no document, and still searches', async () => {
+    const index = pgvectorIndex({ pool: schema.pool, indexId: 'old', embedder });
+    const documents = [doc('a.md', 'A', 'Refunds are possible within 14 days.')];
+    await expect(index.sync(documents)).rejects.toThrow(
+      "The knowledge index's schema is behind: run `npx askdare-postgres migrate`.",
+    );
+    await expect(
+      pgvectorIndex({ pool: schema.pool, indexId: 'new', embedder }).sync(documents),
+    ).rejects.toThrow('schema is behind');
+    const written = await schema.pool.query(`select 1 from ${DOCUMENTS_TABLE}`);
+    expect(written.rowCount).toBe(0);
+    expect(await index.search('refunds', { maxResults: 3 })).toEqual([]);
+    await expect(index.revision?.()).rejects.toThrow('schema is behind');
+
+    const report = await migrate({ pool: schema.pool, parts: ['knowledge'] });
+    expect(report.applied).toEqual([
+      { part: 'knowledge', version: 2, name: 'add the index revision' },
+    ]);
+    expect(await index.revision?.()).toBe(undefined);
+    expect((await index.sync(documents)).added).toEqual(['a.md']);
+    expect(await index.revision?.()).toMatch(/^[0-9a-f]{64}$/);
   });
 });
