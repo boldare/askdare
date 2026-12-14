@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminStore } from '../admin/port';
 import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
+import { instructionsFor } from '../bot/versions';
 import { visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import type { ConversationStore } from '../conversations/port';
@@ -15,6 +16,7 @@ import {
   type EvalResult,
   evalResultSchema,
   evalVersionsResultSchema,
+  FINGERPRINT,
 } from '../protocol/eval';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { adminWriter } from './admin-records';
@@ -1053,5 +1055,76 @@ describe('POST /eval: prompt versions (ADR-0039)', () => {
     );
     expect(refused.status).toBe(401);
     expect(turns).toEqual([]);
+  });
+
+  it('answers fingerprints per version and language for the bots named in languages', async () => {
+    const handler = makeHandler([versioned(), define({ id: 'sales' })], {
+      eval: GRADER,
+      gateway: () => ({
+        ...gateway,
+        evalInputs: ({ bot, version, context }) => ({
+          instructions: instructionsFor(bot, version)(context),
+          model: bot.model,
+        }),
+      }),
+    });
+    const response = await handler(
+      post(
+        '/eval',
+        {
+          protocol: EVAL_PROTOCOL,
+          kind: 'versions',
+          bots: ['support', 'sales', 'nobody'],
+          languages: [
+            { bot: 'support', languages: ['en-us', 'pl', 'not a tag!'] },
+            { bot: 'nobody', languages: ['en'] },
+          ],
+        },
+        await evalToken(),
+      ),
+    );
+    expect(response.status).toBe(200);
+    const listed = evalVersionsResultSchema.parse(await response.json());
+    expect(listed.bots.map((entry) => entry.bot)).toEqual(['support', 'sales']);
+    const [support, sales] = listed.bots;
+    expect(sales).toEqual({ bot: 'sales', versions: ['default'] });
+    expect(support?.fingerprints?.map(({ version, language }) => `${version}:${language}`)).toEqual(
+      ['v1:en-us', 'v1:pl', 'v1:not a tag!', 'shorter:en-us', 'shorter:pl', 'shorter:not a tag!'],
+    );
+    const values = support?.fingerprints ?? [];
+    for (const value of values.filter((item) => item.language !== 'not a tag!')) {
+      expect(value.fingerprint).toMatch(FINGERPRINT);
+      expect(value.graded).toMatch(FINGERPRINT);
+    }
+    expect(values.filter((item) => item.language === 'not a tag!')).toEqual([
+      { version: 'v1', language: 'not a tag!', fingerprint: 'unknown', graded: 'unknown' },
+      { version: 'shorter', language: 'not a tag!', fingerprint: 'unknown', graded: 'unknown' },
+    ]);
+    // Hashes only: no instructions in the answer.
+    expect(JSON.stringify(listed)).not.toContain('Help');
+    expect(turns).toEqual([]);
+  });
+
+  it('refuses languages it can’t bound, naming the field only', async () => {
+    const handler = makeHandler([versioned()]);
+    const tooMany = Array.from({ length: 51 }, (_, index) => `x-${index}`);
+    const response = await handler(
+      post(
+        '/eval',
+        {
+          protocol: EVAL_PROTOCOL,
+          kind: 'versions',
+          bots: ['support'],
+          languages: [{ bot: 'support', languages: tooMany }],
+        },
+        await evalToken(),
+      ),
+    );
+    expect(response.status).toBe(400);
+    const { error } = (await response.json()) as { error: { code: string; message: string } };
+    expect(error.code).toBe('invalid_input');
+    expect(error.message).toBe(
+      'Invalid request: languages[0].languages: Too big: expected array to have <=50 items',
+    );
   });
 });

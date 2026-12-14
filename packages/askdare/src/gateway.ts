@@ -429,6 +429,25 @@ export interface DiagnoseRequest {
   readonly webSearch?: boolean | undefined;
 }
 
+/** What an eval fingerprint hashes of one prompt version in one language (ADR-0035, as built in 0.9-e1). */
+export interface EvalInputsRequest {
+  /** The bot as a turn sees it: tools with `load` already loaded. */
+  readonly bot: Bot;
+  readonly version: string;
+  readonly context: BotContext;
+}
+
+/** One file of a vector store, with the attributes `askdare kb sync` writes. */
+export interface VectorStoreFile {
+  readonly fileId: string;
+  /** Only `completed` copies are searchable; anything else is replaced. */
+  readonly status: string;
+  readonly path: string | undefined;
+  readonly sha256: string | undefined;
+  readonly title: string | undefined;
+  readonly url: string | undefined;
+}
+
 /**
  * Everything the server needs from the model provider. The OpenAI implementation lives in
  * `src/openai/`; nothing else may depend on the `openai` package (ADR-0002). Conversations live
@@ -454,6 +473,20 @@ export interface ModelGateway {
    * refused on this provider path.
    */
   grade?(request: GradeRequest): Promise<GradeResult>;
+  /**
+   * What every step of an eval turn sends besides the conversation, as JSON data, for the eval
+   * fingerprint. Throws when the instructions throw. Absent: the fingerprint is unknown and every
+   * case runs.
+   */
+  evalInputs?(request: EvalInputsRequest): Readonly<Record<string, unknown>>;
+  /**
+   * A vector store's files with their attributes, for the eval fingerprint. Absent: the
+   * fingerprint of a bot on a vector store is unknown.
+   */
+  vectorStoreFiles?(request: {
+    readonly vectorStoreId: string;
+    readonly signal: AbortSignal;
+  }): Promise<readonly VectorStoreFile[]>;
   /** Small live requests that show whether the key, model and stores work (`askdare doctor`). */
   diagnose(request: DiagnoseRequest): Promise<readonly DoctorCheck[]>;
 }

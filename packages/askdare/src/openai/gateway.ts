@@ -5,9 +5,11 @@ import { createOpenAIClient, type OpenAIClientOptions } from './client';
 import { compactConversation } from './compaction';
 import { diagnoseBot } from './diagnose';
 import { fromOpenAIError } from './errors';
+import { evalInputs } from './eval-inputs';
 import { grade } from './grader';
 import { moderate } from './guardrails';
 import { runTurn } from './turn';
+import { listVectorStoreFiles } from './vector-store-files';
 
 export type OpenAIGatewayOptions = OpenAIClientOptions;
 
@@ -69,6 +71,16 @@ export function createOpenAIGateway(options: OpenAIGatewayOptions): ModelGateway
     diagnose: (request) => diagnoseBot(client, request),
 
     grade: (request) => grade(client, request),
+
+    evalInputs: (request) => evalInputs(request),
+
+    async vectorStoreFiles({ vectorStoreId, signal }) {
+      try {
+        return await listVectorStoreFiles(client, vectorStoreId, signal);
+      } catch (error) {
+        throw fromOpenAIError(error, signal.aborted);
+      }
+    },
 
     async moderate(request) {
       try {

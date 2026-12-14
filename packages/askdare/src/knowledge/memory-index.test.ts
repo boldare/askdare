@@ -54,4 +54,27 @@ describe('memoryKnowledgeIndex', () => {
     });
     await expect(other.search('team plan', { maxResults: 3 })).rejects.toThrow(/kb sync/);
   });
+
+  it('has no revision before its first sync and after clear, and one per content', async () => {
+    const shared = memoryKnowledgeStore();
+    const index = memoryKnowledgeIndex({ embedder: fakeEmbedder(), store: shared });
+    expect(await index.revision?.()).toBe(undefined);
+    await index.sync([document]);
+    const revision = await index.revision?.();
+    expect(revision).toMatch(/^[0-9a-f]{64}$/);
+    // Another embedder is other content, even for the same documents.
+    const other = memoryKnowledgeIndex({
+      embedder: fakeEmbedder({ id: 'fake:other' }),
+      store: shared,
+    });
+    await other.sync([document]);
+    const switched = await other.revision?.();
+    expect(switched).not.toBe(revision);
+    await index.clear();
+    expect(await index.revision?.()).toBe(undefined);
+    // The same content in a fresh store hashes the same.
+    const fresh = memoryKnowledgeIndex({ embedder: fakeEmbedder({ id: 'fake:other' }) });
+    await fresh.sync([document]);
+    expect(await fresh.revision?.()).toBe(switched);
+  });
 });
