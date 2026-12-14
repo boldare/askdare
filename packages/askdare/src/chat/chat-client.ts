@@ -346,7 +346,7 @@ export class ChatClient {
           botId: this.#options.botId,
           feedback: handle,
           rating,
-          ...(comment ? { comment } : {}),
+          comment: comment || undefined,
         }),
       );
       return response.ok ? undefined : (await this.#errorFromResponse(response, false)).message;
@@ -472,18 +472,17 @@ export class ChatClient {
     let ended = false;
     let lost = this.#failure();
     let path = '/messages';
-    let request = (): RequestBody => {
-      const resumeToken = this.#options.storage.get(this.#resumeKey());
-      return json({
+    // Empty fields become undefined, which JSON leaves out.
+    let request = (): RequestBody =>
+      json({
         botId,
         text: message.text,
         locale: this.#locale,
-        ...(message.attachments?.length ? { attachments: message.attachments } : {}),
-        ...(message.approval ? { approval: message.approval } : {}),
-        ...(context ? { context } : {}),
-        ...(resumeToken ? { resumeToken } : {}),
+        attachments: message.attachments?.length ? message.attachments : undefined,
+        approval: message.approval || undefined,
+        context: context || undefined,
+        resumeToken: this.#options.storage.get(this.#resumeKey()) || undefined,
       });
-    };
     // Where the request's session keeps the conversation: the tokens the turn hands back were
     // issued for that session, so a sign-in or sign-out meanwhile must not get them.
     let key = '';
@@ -614,12 +613,13 @@ export class ChatClient {
     const response = await this.#fetch(`${this.#options.basePath}/session`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
+      // Empty fields become undefined, which JSON leaves out.
       body: JSON.stringify({
         botId: this.#options.botId,
-        ...(resumeToken ? { resumeToken } : {}),
-        ...(accessToken ? { accessToken } : {}),
-        ...(identityToken === undefined ? {} : { identityToken }),
-        ...(humanToken ? { humanToken } : {}),
+        resumeToken: resumeToken || undefined,
+        accessToken: accessToken || undefined,
+        identityToken,
+        humanToken: humanToken || undefined,
       }),
     });
     if (response.status === 401 && accessToken && !stale && this.#options.humanToken) {
