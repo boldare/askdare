@@ -40,8 +40,10 @@ const GRADER: ResolvedEvalOptions['grader'] = {
   settings: { reasoningEffort: 'low' },
 };
 
-const lookup = (description = 'Looks up an order.', input = z.object({ orderId: z.string() })) =>
-  defineTool({ name: 'order_status', description, input, execute: async () => 'shipped' });
+const lookup = (
+  description = 'Looks up an order.',
+  input: z.ZodObject = z.object({ orderId: z.string() }),
+): Tool => defineTool({ name: 'order_status', description, input, execute: async () => 'shipped' });
 
 const loaded = (parameters: Record<string, unknown>): LoadedTool => ({
   description: 'Finds a contact.',

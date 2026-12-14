@@ -52,6 +52,34 @@ describe('withVersions', () => {
     );
   });
 
+  it('gives each case the fingerprint of its version and language: graded for a graded case', () => {
+    const graded = loaded('g', { expect: { reference: '€8' } });
+    const polish = { ...loaded('p'), language: 'pl' };
+    const fingerprints = new Map([
+      [
+        'support',
+        [
+          { version: 'v1', language: 'en', fingerprint: 'a'.repeat(16), graded: 'b'.repeat(16) },
+          { version: 'shorter', language: 'en', fingerprint: 'c'.repeat(16), graded: 'unknown' },
+        ],
+      ],
+    ]);
+    const items = withVersions([support, graded, polish, sales], versions, ['all'], fingerprints);
+    expect(items.map((item) => `${item.version} ${item.case.id} ${item.fingerprint}`)).toEqual([
+      `v1 a ${'a'.repeat(16)}`,
+      `shorter a ${'c'.repeat(16)}`,
+      `v1 g ${'b'.repeat(16)}`,
+      'shorter g unknown',
+      // No value for this language, nor for a bot the app sent none for.
+      'v1 p undefined',
+      'shorter p undefined',
+      'default b undefined',
+    ]);
+    expect(withVersions([support], versions, []).map((item) => item.fingerprint)).toEqual([
+      undefined,
+    ]);
+  });
+
   it('refuses a bot the app does not have', () => {
     expect(() => withVersions([loaded('c', {}, 'nobody')], versions, [])).toThrow(
       'The app has no bot "nobody"',
