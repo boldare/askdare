@@ -11,8 +11,16 @@ import {
 import { z } from 'zod';
 import { checkHeaders, withConnection } from './connection';
 import {
+  type FixedArgumentRefusal,
+  type FixedArguments,
+  fixSchema,
+  isJsonValue,
+  parseFixedArguments,
+} from './fixed-arguments';
+import {
   type ArgumentCheck,
   argumentChecker,
+  canonical,
   FINGERPRINT,
   fingerprint,
   isPlainObject,
@@ -46,7 +54,22 @@ export type McpHeadersContext =
       readonly source?: 'chat' | 'console' | 'eval' | undefined;
     };
 
-/** What a tool's approval gets: the arguments as the server's schema validated them. */
+/** What `headers` and a fixed argument's function get for a call. */
+type McpCallContext = Extract<McpHeadersContext, { operation: 'call' }>;
+
+/** A JSON value: a string, a finite number, a boolean, `null`, or arrays and plain objects of those. */
+type McpArgumentValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly McpArgumentValue[]
+  | { readonly [key: string]: McpArgumentValue };
+
+/**
+ * What a tool's approval gets: the model's arguments as the model's schema validated them,
+ * without the fixed ones.
+ */
 type McpApproval = ToolApproval<Readonly<Record<string, unknown>>>;
 
 /** One allowed tool, with its fingerprint and approval. */
@@ -67,6 +90,20 @@ export interface McpAllowedTool {
    * approval, and any other is left out (a tool that may write needs a summary).
    */
   readonly approval?: ToolApproval<Readonly<Record<string, unknown>>> | false | undefined;
+  /**
+   * Values for top-level arguments from your code, never from the model, such as
+   * `{ repoName: 'acme/docs' }`. They leave the schema the model gets. A function runs on every
+   * call with what `headers` gets, for a value per visitor such as a tenant from `identity`.
+   */
+  readonly arguments?:
+    | Readonly<
+        Record<
+          string,
+          | McpArgumentValue
+          | ((context: McpCallContext) => McpArgumentValue | PromiseLike<McpArgumentValue>)
+        >
+      >
+    | undefined;
 }
 
 export interface McpToolsOptions {
@@ -108,6 +145,17 @@ export class McpToolUnavailableError extends Error {
   }
 }
 
+/**
+ * A fixed argument's function returned something other than JSON, or the merged arguments don't
+ * fit the tool's schema. Nothing was sent.
+ */
+class McpFixedArgumentsError extends Error {
+  constructor() {
+    super('the fixed arguments of the MCP tool do not fit its schema');
+    this.name = 'McpFixedArgumentsError';
+  }
+}
+
 /** A listing took longer than `LIST_TIMEOUT_MS`. */
 class McpListingTimeoutError extends Error {
   constructor() {
@@ -137,6 +185,7 @@ interface Entry {
   readonly name: string;
   readonly fingerprint?: string | undefined;
   readonly approval?: McpApproval | false | undefined;
+  readonly arguments?: FixedArguments | undefined;
 }
 
 /** An allowed tool as the latest listing has it. */
@@ -144,11 +193,16 @@ interface Listed {
   readonly fingerprint: string;
   /** Usable this turn; absent when refused. */
   readonly loaded?: LoadedTool | undefined;
+  /** Checks the model's arguments. */
   readonly check?: ((args: unknown) => ArgumentCheck) | undefined;
+  /** Checks the model's arguments merged with the fixed ones, against the full schema. */
+  readonly checkMerged?: ((args: unknown) => ArgumentCheck) | undefined;
   /** Why it is left out. */
   readonly refused?: string | undefined;
   /** The pinned fingerprint differs. */
   readonly changed?: boolean | undefined;
+  /** Its fixed arguments don't fit its schema. */
+  readonly unfixable?: FixedArgumentRefusal | undefined;
 }
 
 type Listing =
@@ -183,7 +237,9 @@ function parseUrl(url: unknown): URL | string {
 function parseEntry(entry: unknown, problems: string[]): Entry | undefined {
   const value = typeof entry === 'string' ? { name: entry } : entry;
   if (!isPlainObject(value) || typeof value['name'] !== 'string') {
-    problems.push('each allow entry must be a tool name or { name, fingerprint?, approval? }');
+    problems.push(
+      'each allow entry must be a tool name or { name, fingerprint?, approval?, arguments? }',
+    );
     return undefined;
   }
   const name = value['name'];
@@ -204,9 +260,11 @@ function parseEntry(entry: unknown, problems: string[]): Entry | undefined {
       `approval of "${name}" must be { summary: (input) => string }, false or left out`,
     );
   }
+  const fixed = parseFixedArguments(name, value['arguments'], problems);
   return {
     name,
     ...(typeof pinned === 'string' ? { fingerprint: pinned } : {}),
+    ...(fixed ? { arguments: fixed } : {}),
     ...(approval === false || isPlainObject(approval)
       ? { approval: approval as McpApproval | false }
       : {}),
@@ -249,14 +307,29 @@ function listTool(entry: Entry, definition: Record<string, unknown>): Listed {
   }
   const checker = argumentChecker(definition['inputSchema']);
   if (typeof checker !== 'function') return { fingerprint: print, refused: checker.refused };
-  const schema = modelSchema(definition['inputSchema'] as Record<string, unknown>);
+  const full = definition['inputSchema'] as Record<string, unknown>;
+  let modelChecker = checker;
+  let schema = modelSchema(full);
+  if (entry.arguments) {
+    const fixed = fixSchema(full, entry.arguments);
+    if ('refusal' in fixed) {
+      return {
+        fingerprint: print,
+        refused: `it can't fix "${fixed.refusal.argument}": ${fixed.refusal.reason}`,
+        unfixable: fixed.refusal,
+      };
+    }
+    modelChecker = fixed.check;
+    schema = modelSchema(fixed.schema);
+  }
   const input = z.looseObject({}).superRefine((args, context) => {
-    const result = checker(args);
+    const result = modelChecker(args);
     if (!result.valid) context.addIssue({ code: 'custom', message: result.message });
   });
   return {
     fingerprint: print,
-    check: checker,
+    check: modelChecker,
+    checkMerged: checker,
     loaded: {
       description: description || `The "${entry.name}" tool.`,
       parameters: schema,
@@ -266,7 +339,38 @@ function listTool(entry: Entry, definition: Record<string, unknown>): Listed {
   };
 }
 
-/** What the model sees of a result: its text and structured content, never anything to fetch. */
+/**
+ * The data the text and the structured content both carry, or undefined when they differ. The
+ * spec asks a server to send structured content as text too, and FastMCP wraps its text as
+ * `{ result }`.
+ */
+function duplicated(joined: string, structured: unknown): { readonly value: unknown } | undefined {
+  const candidates = [structured];
+  if (isPlainObject(structured) && Object.keys(structured).join() === 'result') {
+    candidates.push(structured['result']);
+  }
+  try {
+    let parsed: string | undefined;
+    try {
+      parsed = canonical(JSON.parse(joined));
+    } catch {
+      // Not JSON: only the same string can match.
+    }
+    for (const candidate of candidates) {
+      if (candidate === joined || (parsed !== undefined && parsed === canonical(candidate))) {
+        return { value: candidate };
+      }
+    }
+  } catch {
+    // Nested too deep to compare: both are sent.
+  }
+  return undefined;
+}
+
+/**
+ * What the model sees of a result: its text and structured content, one of them when they carry
+ * the same data, never anything to fetch.
+ */
 function resultOutput(result: unknown): Record<string, unknown> {
   if (!isPlainObject(result)) throw new McpToolError();
   if (result['isError'] === true) throw new McpToolError();
@@ -282,9 +386,17 @@ function resultOutput(result: unknown): Record<string, unknown> {
     }
   }
   const output: Record<string, unknown> = {};
-  if (texts.length > 0) output['text'] = texts.join('\n');
-  if (result['structuredContent'] !== undefined) {
-    output['structuredContent'] = result['structuredContent'];
+  const joined = texts.length > 0 ? texts.join('\n') : undefined;
+  const structured = result['structuredContent'];
+  const same =
+    joined !== undefined && structured !== undefined ? duplicated(joined, structured) : undefined;
+  if (same && typeof same.value === 'string') {
+    output['text'] = same.value;
+  } else {
+    // A duplicate that isn't a string goes as the server sent it: as text, the model would read
+    // it as escaped JSON inside JSON.
+    if (joined !== undefined && !same) output['text'] = joined;
+    if (structured !== undefined) output['structuredContent'] = structured;
   }
   if (omitted > 0) output['omittedContent'] = omitted;
   return output;
@@ -296,7 +408,8 @@ function resultOutput(result: unknown): Record<string, unknown> {
  * their descriptions and schemas are read from the server's `tools/list` before a turn, cached
  * for 10 minutes; arguments are checked against the listed schema; each call has a timeout and
  * the 16,000-character cap; results are always wrapped as untrusted; and a tool the server
- * doesn't mark read-only needs the visitor's approval with your `summary`.
+ * doesn't mark read-only needs the visitor's approval with your `summary`. An entry's
+ * `arguments` fix top-level arguments to values from your code, which the model never sees.
  *
  * ```ts
  * const crm = mcpTools({
@@ -447,6 +560,22 @@ export function mcpTools(options: McpToolsOptions): Tool[] {
     return result.ok ? result.tools.get(entry.name)?.loaded : undefined;
   };
 
+  /** The fixed arguments' values for one call: a function's must be JSON. */
+  const resolveFixed = async (
+    fixed: FixedArguments,
+    context: McpCallContext,
+  ): Promise<Record<string, unknown>> => {
+    const values = await Promise.all(
+      Object.entries(fixed).map(async ([name, value]): Promise<[string, unknown]> => {
+        if (typeof value !== 'function') return [name, value];
+        const computed: unknown = await value(context);
+        if (!isJsonValue(computed)) throw new McpFixedArgumentsError();
+        return [name, computed];
+      }),
+    );
+    return Object.fromEntries(values);
+  };
+
   const call = async (entry: Entry, input: unknown, context: ToolContext): Promise<unknown> => {
     // askdare checked the arguments against the turn's listing; a direct call is checked here.
     const result = await current();
@@ -454,7 +583,7 @@ export function mcpTools(options: McpToolsOptions): Tool[] {
     if (!listed?.check || listed.refused !== undefined) throw new McpToolUnavailableError();
     const checked = listed.check(input);
     if (!checked.valid) throw new McpToolUnavailableError();
-    const headers = await headersFor({
+    const callContext: McpCallContext = {
       operation: 'call',
       tool: entry.name,
       botId: context.botId,
@@ -462,13 +591,17 @@ export function mcpTools(options: McpToolsOptions): Tool[] {
       locale: context.locale,
       identity: context.identity,
       source: context.source,
-    });
+    };
+    let args = input as Record<string, unknown>;
+    if (entry.arguments) {
+      // The model's arguments can't hold a fixed name: the check above refused it.
+      args = { ...args, ...(await resolveFixed(entry.arguments, callContext)) };
+      if (!listed.checkMerged?.(args).valid) throw new McpFixedArgumentsError();
+    }
+    const headers = await headersFor(callContext);
     const signal = AbortSignal.any([context.signal, AbortSignal.timeout(timeoutMs)]);
     const answer = await withConnection(endpoint, headers, signal, timeoutMs, (client) =>
-      client.callTool(
-        { name: entry.name, arguments: input as Record<string, unknown> },
-        { signal, timeout: timeoutMs },
-      ),
+      client.callTool({ name: entry.name, arguments: args }, { signal, timeout: timeoutMs }),
     );
     return resultOutput(answer);
   };
@@ -515,7 +648,19 @@ export function mcpTools(options: McpToolsOptions): Tool[] {
         fix: 'Read the new description and schema, then pin the fingerprint printed below.',
       });
     }
-    const refused = [...result.tools].filter(([, tool]) => tool.refused && !tool.changed);
+    const unfixable = [...result.tools].flatMap(([name, tool]) =>
+      tool.unfixable ? [`"${tool.unfixable.argument}" of "${name}": ${tool.unfixable.reason}`] : [],
+    );
+    if (unfixable.length > 0) {
+      checks.push({
+        status: 'fail',
+        title: `${label} can't fix ${unfixable.join('; ')}.`,
+        fix: 'Fix only top-level properties of the tool’s input schema, with values it accepts, or leave the tool’s arguments out of allow.',
+      });
+    }
+    const refused = [...result.tools].filter(
+      ([, tool]) => tool.refused && !tool.changed && !tool.unfixable,
+    );
     if (refused.length > 0) {
       checks.push({
         status: 'warn',
