@@ -1132,6 +1132,59 @@ describe('POST /eval: prompt versions (ADR-0039)', () => {
     ).toEqual(['v1:en', 'shorter:en']);
   });
 
+  it('puts the app’s eval.grader in graded only', async () => {
+    const first = async (extra: Partial<HandlerConfig>) => {
+      const handler = makeHandler([versioned()], { gateway: describing, ...extra });
+      const response = await handler(
+        post(
+          '/eval',
+          {
+            protocol: EVAL_PROTOCOL,
+            kind: 'versions',
+            bots: ['support'],
+            languages: [{ bot: 'support', languages: ['en'] }],
+          },
+          await evalToken(),
+        ),
+      );
+      return evalVersionsResultSchema.parse(await response.json()).bots[0]?.fingerprints?.[0];
+    };
+    const ungraded = await first({ eval: {} });
+    const graded = await first({ eval: GRADER });
+    expect(graded?.fingerprint).toBe(ungraded?.fingerprint);
+    expect(graded?.graded).not.toBe(ungraded?.graded);
+  });
+
+  it('answers timeout, reporting nothing, when the CLI goes away during the fingerprints', async () => {
+    const cli = new AbortController();
+    const handler = makeHandler([define({ knowledge: { vectorStoreId: 'vs_1' } })], {
+      gateway: () => ({
+        ...describing(),
+        vectorStoreFiles: ({ signal }) =>
+          new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            cli.abort();
+          }),
+      }),
+    });
+    const response = await handler(
+      new Request(`${BASE}/eval`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(await evalToken()) },
+        body: JSON.stringify({
+          protocol: EVAL_PROTOCOL,
+          kind: 'versions',
+          bots: ['support'],
+          languages: [{ bot: 'support', languages: ['en'] }],
+        }),
+        signal: cli.signal,
+      }),
+    );
+    expect(response.status).toBe(504);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe('timeout');
+    expect(errors).toEqual([]);
+  });
+
   it('refuses languages it can’t bound, naming the field only', async () => {
     const handler = makeHandler([versioned()]);
     const tooMany = Array.from({ length: 51 }, (_, index) => `x-${index}`);

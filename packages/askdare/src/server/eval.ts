@@ -679,18 +679,25 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         for (const entry of body.languages ?? []) {
           if (!asked.has(entry.bot)) asked.set(entry.bot, entry.languages);
         }
-        const fingerprints = body.languages
-          ? await evalFingerprints({
-              bots: bots.flatMap((bot) => {
-                const languages = asked.get(bot.id);
-                return languages ? [{ bot, languages }] : [];
-              }),
-              gateway: config.gateway(),
-              grader: options.grader,
-              signal: request.signal,
-              report,
-            })
-          : undefined;
+        let fingerprints: Awaited<ReturnType<typeof evalFingerprints>> | undefined;
+        try {
+          fingerprints = body.languages
+            ? await evalFingerprints({
+                bots: bots.flatMap((bot) => {
+                  const languages = asked.get(bot.id);
+                  return languages ? [{ bot, languages }] : [];
+                }),
+                gateway: config.gateway(),
+                grader: options.grader,
+                signal: request.signal,
+                report,
+              })
+            : undefined;
+        } catch (error) {
+          // The CLI went away: nobody reads the answer, so nothing is reported either.
+          if (request.signal.aborted) return errorResponse(new AskdareError('timeout'));
+          throw error;
+        }
         const listed: EvalVersionsResult = {
           protocol: EVAL_PROTOCOL,
           bots: bots.map((bot) => {
