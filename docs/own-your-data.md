@@ -1,6 +1,6 @@
 # Own your data
 
-By default, askdare needs no database: OpenAI keeps the conversations, and the knowledge base is an OpenAI vector store. This guide moves a bot to your own Postgres, step by step, and says what that changes for privacy, cost and operations. It builds on the app that [`init`](getting-started.md) makes, with one bot in `askdare.config.ts` and the route in `app/api/chat/[...path]/route.ts`.
+By default, askdare needs no database: OpenAI keeps the conversations, and the knowledge base is an OpenAI vector store. This guide is the recommended production setup. It moves a bot to your own Postgres, step by step, and says what that changes for privacy, cost and operations. It builds on the app that [`init`](getting-started.md) makes, with one bot in `askdare.config.ts` and the route in `app/api/chat/[...path]/route.ts`.
 
 | Data | By default | After this guide |
 | --- | --- | --- |
@@ -13,7 +13,9 @@ The two moves are independent: you can keep conversations in Postgres and knowle
 
 ## When to move, and when not to
 
-Move when one of these applies:
+For production, we recommend keeping conversations in your own store, such as Postgres with `@boldare/askdare-postgres`, so that the model provider keeps none of them. A production chat should not depend on state that a provider keeps and can change or shut down: in 2026 OpenAI shut down Agent Builder and Prompt Objects and made Evals read-only. Stateless model providers also need your own store ([ADR-0026](adr/0026-provider-path.md)).
+
+It also gives you:
 
 - **Zero Data Retention.** OpenAI's Conversations API isn't eligible for ZDR, so a ZDR organisation can't use the default. With your own store, turns are stateless (`store: false`).
 - **Data residency.** Conversations and knowledge sit in a database in the region you choose ([What stays at OpenAI](#what-stays-at-openai)).
@@ -21,11 +23,17 @@ Move when one of these applies:
 - **Long conversations.** Only a store of your own can [compact](#6-compact-long-conversations) them.
 - **Knowledge without per-search fees,** searched the same way on every model path.
 
-Stay on the defaults when:
+With `attachments` on, also add a [file store](attachments.md#in-your-own-storage), or files still go to OpenAI Files (ADR-0037).
 
-- you don't want to run, back up and migrate a database: the defaults need only an API key and a secret;
-- your knowledge base is mostly PDFs, Word or PowerPoint files: your own index reads Markdown, MDX, plain text and HTML only, for now ([Knowledge base](knowledge-base.md#sync));
-- you only need resume on one server or one Heroku dyno: the in-memory default does that already.
+The default is still fine when:
+
+- it is a prototype or a demo
+- it is a small site
+- you don't want to run, back up and migrate a database: the defaults need only an API key and a secret
+- your knowledge base is mostly PDFs, Word or PowerPoint files: your own index reads Markdown, MDX, plain text and HTML only, for now ([Knowledge base](knowledge-base.md#sync))
+- you only need resume on one server or one Heroku dyno: the in-memory default does that already
+
+Move before launch: existing conversations are not copied, so returning visitors start a new one ([step 2](#2-keep-conversations-in-postgres)).
 
 ## What you need
 
