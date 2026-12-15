@@ -39,7 +39,7 @@ The bot needs `handoff` turned on. Give it a handoff form with an `email` field,
 | `token` | required | A HubSpot service key, or an existing private app token, with the [scopes below](#set-up-hubspot). It is trimmed, and must have no spaces or control characters. |
 | `pipeline` | the default pipeline | The internal ID of the ticket pipeline. Needs `stage`, since each pipeline's statuses have their own IDs. |
 | `stage` | `1` | The internal ID of the status a ticket starts in. `1` is "New" in HubSpot's original default pipeline. |
-| `owner` | none | The numeric ID of the HubSpot owner each ticket is assigned to. |
+| `owner` | none | The ID of the HubSpot owner each ticket is assigned to: a string of 1 to 20 digits. |
 
 A value that doesn't fit throws a `TypeError` when `hubspotHandoff()` is called, at startup. No message quotes the value.
 
@@ -78,12 +78,12 @@ Visitors' text, contact details and allowed content then stay in your HubSpot ac
 - **`doctor` doesn't reach HubSpot.** Core has no check for an `onHandoff` transport, so `npx @boldare/askdare doctor` can't see the key or the property. Check by hand:
   1. In HubSpot's ticket properties, find `askdare_handoff_id` and confirm that it requires unique values.
   2. Open the chat, press **Talk to a person**, fill in the form with your own email, and find the ticket in HubSpot with that contact.
-- **When it fails,** the visitor sees "failed" (or "saved", with `onLead`), and `onError` gets `internal_error` with the class name `HubSpotHandoffError`, never its message. If you log the error yourself, its message holds the step (`contact` or `ticket`), HubSpot's status, its category and its correlation ID, which identifies the request at HubSpot. It never holds the token, the report or HubSpot's own message.
+- **When it fails,** the visitor sees "failed" (or "saved", with `onLead`), and `onError` gets `internal_error` with the class name `HubSpotHandoffError`, never its message. If you log the error yourself, its message names the step (`contact` or `ticket`) and what went wrong: a timeout, a broken connection, a redirect, or HubSpot's status. With a status come HubSpot's category and correlation ID when its answer has them. The correlation ID identifies the request at HubSpot. The message never holds the token, the report or HubSpot's own message.
 
 ## Failures, retries, duplicates and rate limits
 
 - **A call has 9 seconds** from its start, within the ten seconds askdare gives a handoff, and each request at most 4. Redirects are not followed.
-- **Only a `429` is retried,** once, after a second, if the time allows. A `401`, `403`, `5xx`, a network error or a timeout throws at once, and the handoff ends failed. So does an email HubSpot refuses for the contact.
+- **Only a `429` is retried,** once, after a second, if the time allows. A `401`, `403`, `5xx`, a network error, an answer cut off or a timeout throws at once, and the handoff ends failed. So does an email HubSpot refuses for the contact.
 - **Duplicates count as delivered.** HubSpot has no idempotency header, so the unique property stands in for one. When HubSpot refuses a ticket because `askdare_handoff_id` already has that value, the same handoff was already delivered, and the call resolves. A handoff makes one ticket.
 - **A missing property throws** "The ticket property askdare_handoff_id does not exist in HubSpot", and is never taken as a duplicate.
 - **Rate limits:** each handoff makes one request (no email) or two, plus one per `429`. Free and Starter accounts allow 100 requests per 10 seconds, shared with every other app on the account.

@@ -14,7 +14,7 @@ export interface HubSpotHandoffOptions {
   readonly pipeline?: string | undefined;
   /** The internal ID of the ticket status a handoff starts in. Default: `1`, the default pipeline's first. */
   readonly stage?: string | undefined;
-  /** The numeric ID of the HubSpot owner each ticket is assigned to. Default: none. */
+  /** The ID of the HubSpot owner each ticket is assigned to, as a string of digits. Default: none. */
   readonly owner?: string | undefined;
 }
 
@@ -69,7 +69,7 @@ export function hubspotHandoff(
   const idRule = '1 to 64 letters, digits, `_` or `-` (an internal ID)';
   const pipeline = parseId('pipeline', options.pipeline, PIPELINE_ID, idRule);
   const stage = parseId('stage', options.stage, PIPELINE_ID, idRule);
-  const owner = parseId('owner', options.owner, OWNER_ID, 'a numeric owner ID');
+  const owner = parseId('owner', options.owner, OWNER_ID, 'a string of 1 to 20 digits');
   if (pipeline !== undefined && stage === undefined) {
     throw invalid("`pipeline` needs `stage`: each pipeline's statuses have their own IDs.");
   }

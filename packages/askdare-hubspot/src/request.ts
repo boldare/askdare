@@ -68,7 +68,7 @@ async function send(request: HubSpotRequest, ms: number): Promise<HubSpotAnswer>
     throw new HubSpotHandoffError(`HubSpot could not be reached (${step}).`, { cause });
   }
   const { status } = response;
-  if (response.type === 'opaqueredirect' || (status >= 300 && status < 400)) {
+  if (status >= 300 && status < 400) {
     await response.body?.cancel().catch(() => undefined);
     throw new HubSpotHandoffError(
       `HubSpot answered with a redirect (${status}), which is not followed (${step}).`,
@@ -82,8 +82,13 @@ async function send(request: HubSpotRequest, ms: number): Promise<HubSpotAnswer>
   let text = '';
   try {
     text = await response.text();
-  } catch {
-    if (response.ok) throw timedOut(step, ms);
+  } catch (cause) {
+    // A refusal's status stands without its body.
+    if (response.ok) {
+      throw signal.aborted
+        ? timedOut(step, ms)
+        : new HubSpotHandoffError(`HubSpot's answer was cut off (${step}).`, { cause });
+    }
   }
   if (!response.ok) return { ok: false, status, body: text };
   try {
@@ -95,8 +100,9 @@ async function send(request: HubSpotRequest, ms: number): Promise<HubSpotAnswer>
 
 /**
  * Sends one request to HubSpot within the call's budget. Only a `429` is retried, once, after a
- * second, when the budget still has room for it. Redirects, network errors and timeouts throw.
- * Other refusals come back for the caller to judge.
+ * second, when the budget still has room for it. A redirect, a network error, a timeout before
+ * the status, and a 2xx answer that can't be read in full all throw. Refusals come back for the
+ * caller to judge, with an empty body when theirs didn't arrive in time.
  */
 export async function hubspotRequest(request: HubSpotRequest): Promise<HubSpotAnswer> {
   const left = (): number => BUDGET_MS - (Date.now() - request.startedAt);
