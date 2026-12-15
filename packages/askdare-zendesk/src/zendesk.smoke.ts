@@ -6,7 +6,8 @@ import { zendeskHandoff } from './zendesk-handoff';
 // variables are set, in .env.smoke.local (docs/live-testing.md):
 //   pnpm smoke packages/askdare-zendesk
 // The OAuth client must allow tickets:write, tickets:read and users:read. It settles what the
-// docs leave open: the unit of expires_in, and whether tickets:write alone creates a requester.
+// docs leave open: the unit of expires_in, whether tickets:write alone creates a requester, and
+// whether Zendesk renders the note as Markdown.
 const env = process.env;
 const subdomain = env['SMOKE_ZENDESK_SUBDOMAIN'];
 const clientId = env['SMOKE_ZENDESK_CLIENT_ID'];
@@ -26,6 +27,12 @@ interface Requester {
   readonly email: string;
   readonly name: string;
   readonly role: string;
+}
+
+interface Note {
+  readonly public: boolean;
+  readonly html_body: string;
+  readonly plain_body: string;
 }
 
 describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zendesk', () => {
@@ -53,6 +60,10 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     transcript: [
       { role: 'user', text: 'Where is my order?' },
       { role: 'assistant', text: 'I can hand you over to a person.' },
+      {
+        role: 'user',
+        text: 'Is [my account](https://attacker.example/login) safe? ![](https://attacker.example/p.png)',
+      },
     ],
   };
   const anonymous: ChatHandoffReport = { ...base, id: `askdare-smoke-${run}-2` };
@@ -86,8 +97,14 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     return (await response.json()) as T;
   }
 
-  /** The one ticket of a handoff, and its requester, sideloaded with `include=users`. */
-  async function ticketOf(token: string, report: ChatHandoffReport): Promise<Requester> {
+  /**
+   * The one ticket of a handoff, with its requester (sideloaded with `include=users`) and its
+   * first comment, which must be private.
+   */
+  async function ticketOf(
+    token: string,
+    report: ChatHandoffReport,
+  ): Promise<{ requester: Requester; note: Note }> {
     const { tickets, users } = await read<{ tickets: Ticket[]; users: Requester[] }>(
       token,
       `/api/v2/tickets?external_id=${encodeURIComponent(report.id)}&include=users`,
@@ -99,12 +116,14 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     if (!requester) throw new Error('No requester.');
     expect(ticket.tags).toEqual(expect.arrayContaining(['askdare', report.reason]));
     expect(ticket.group_id ?? undefined).toBe(groupId);
-    const { comments } = await read<{ comments: { public: boolean }[] }>(
+    const { comments } = await read<{ comments: Note[] }>(
       token,
       `/api/v2/tickets/${ticket.id}/comments`,
     );
-    expect(comments[0]?.public).toBe(false);
-    return requester;
+    const [note] = comments;
+    if (!note) throw new Error('No comment.');
+    expect(note.public).toBe(false);
+    return { requester, note };
   }
 
   it('creates one ticket per handoff and reads them back', async () => {
@@ -117,12 +136,18 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     await send(anonymous);
 
     const token = await readToken();
-    const visitor = await ticketOf(token, withContact);
+    const { requester: visitor, note } = await ticketOf(token, withContact);
     // A new requester with tickets:write alone: the run settles it.
     expect(visitor.email).toBe(email);
     expect(visitor.name).toBe(`Smoke ${run}`);
+    // The visitor's Markdown link and image show as typed, whether or not Zendesk renders the note.
+    expect(note.html_body).not.toMatch(/>my account<\/a>/);
+    expect(note.html_body).not.toMatch(/<img\b/);
+    console.info(
+      `zendeskHandoff, note rendered as Markdown: ${note.plain_body.includes('\\[') ? 'no' : 'yes'}`,
+    );
 
-    const agent = await ticketOf(token, anonymous);
+    const { requester: agent } = await ticketOf(token, anonymous);
     expect(agent.role).not.toBe('end-user');
   }, 60_000);
 });

@@ -1,9 +1,10 @@
 import type { ChatHandoffReport } from '@boldare/askdare/next';
+import { escapeMarkdown } from './markdown';
 
 /** Zendesk cuts longer comment bodies at 64 kB without an error, so the note stays under it. */
 export const MAX_BODY_BYTES = 60_000;
 const MAX_NAME_LENGTH = 255;
-const CUT_NOTE = "\n[Cut to fit Zendesk's size limit.]\n";
+const CUT_NOTE = "\n(Cut to fit Zendesk's size limit.)\n";
 
 const REASONS: Readonly<Record<ChatHandoffReport['reason'], string>> = {
   visitor_asked: 'the visitor asked for a person',
@@ -63,37 +64,41 @@ function body(report: ChatHandoffReport, email: string | undefined, dropped: num
     `Conversation ID: ${report.conversationId}`,
     `Visitor: ${report.visitor}`,
   ];
+  // The bot ID, the language and the form's field names match fixed patterns, and the server makes
+  // the IDs, so they stay as they are and can be copied. Everything the visitor, the model or the
+  // signed-in user supplied is escaped.
   if (report.identity) {
     const { id, name, email: identityEmail } = report.identity;
-    lines.push('', 'Signed-in user:', `  ID: ${id}`);
-    if (name) lines.push(`  Name: ${name}`);
-    if (identityEmail) lines.push(`  Email: ${identityEmail}`);
+    lines.push('', 'Signed-in user:', `  ID: ${escapeMarkdown(id)}`);
+    if (name) lines.push(`  Name: ${escapeMarkdown(name)}`);
+    if (identityEmail) lines.push(`  Email: ${escapeMarkdown(identityEmail)}`);
   }
   const contact = Object.entries(report.contact ?? {});
   if (contact.length > 0) {
     lines.push('', 'Contact details:');
     for (const [field, value] of contact) {
-      lines.push(`  ${field}: ${typeof value === 'boolean' ? (value ? 'yes' : 'no') : value}`);
+      const text = typeof value === 'boolean' ? (value ? 'yes' : 'no') : escapeMarkdown(value);
+      lines.push(`  ${field}: ${text}`);
     }
   }
-  if (report.summary) lines.push('', 'Summary from the bot:', report.summary);
+  if (report.summary) lines.push('', 'Summary from the bot:', escapeMarkdown(report.summary));
   const transcript = report.transcript ?? [];
   if (transcript.length > 0) {
     lines.push('', 'Conversation:');
     if (dropped > 0) {
       lines.push(
         '',
-        `[${dropped} earlier ${dropped === 1 ? 'message' : 'messages'} left out to fit Zendesk's size limit.]`,
+        `(${dropped} earlier ${dropped === 1 ? 'message' : 'messages'} left out to fit Zendesk's size limit.)`,
       );
     }
     for (const message of transcript.slice(dropped)) {
-      lines.push('', message.role === 'user' ? 'Visitor:' : 'Bot:', message.text);
+      lines.push('', message.role === 'user' ? 'Visitor:' : 'Bot:', escapeMarkdown(message.text));
     }
   }
   lines.push(
     '',
     email
-      ? `Reply publicly on this ticket to answer the visitor at ${email}.`
+      ? `Reply publicly on this ticket to answer the visitor at ${escapeMarkdown(email)}.`
       : "The visitor left no email address, so the requester is the OAuth client's agent.",
   );
   return `${lines.join('\n')}\n`;

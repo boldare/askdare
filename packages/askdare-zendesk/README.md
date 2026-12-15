@@ -75,7 +75,7 @@ The add-on asks for a token that lasts 30 minutes, so a client created before 20
 | `group_id` | `groupId`, when set. |
 
 - **The note is private.** Zendesk's default trigger emails a public first comment to the requester. The visitor typed that address, which may not be theirs, and the note holds internal IDs and maybe the conversation. So the visitor gets nothing until your team replies publicly. That first public reply is what reaches them by email.
-- **Plain text only.** The note has no HTML, so nothing from the conversation can carry a hidden link or an image.
+- **Plain text, with Markdown escaped.** The note has no HTML. Zendesk renders Markdown in a comment an agent writes, and the note is written with the OAuth client's agent's token. So the add-on escapes the Markdown in everything the visitor, the model or the signed-in user supplied. Links, images, HTML, emphasis, code, quotes, tables and headings in that text show as typed, and a link shows its address. The bot's answers show as their Markdown source. Some formatting can remain, such as a list, and Zendesk may still turn a bare web address into a link. If Zendesk shows the note as plain text instead, the escapes show as backslashes.
 - **The size.** Zendesk cuts comments over 64 kB without an error. The add-on keeps the note under 60,000 bytes. It leaves out the oldest messages first and says how many, and cuts the text itself only when that isn't enough.
 
 ### Without a contact

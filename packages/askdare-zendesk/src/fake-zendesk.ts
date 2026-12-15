@@ -2,7 +2,10 @@
 // token endpoint and ticket creation with `Idempotency-Key`. Not exported by the package.
 import { type HttpHandler, HttpResponse, http } from 'msw';
 
-/** An answer the test scripts instead of the fake's own: a status, a hang or a network error. */
+/**
+ * An answer the test scripts instead of the fake's own: a status, a hang, a network error, or a
+ * function for anything else, such as moving the clock before answering.
+ */
 export type ScriptedAnswer =
   | {
       readonly status: number;
@@ -10,7 +13,8 @@ export type ScriptedAnswer =
       readonly body?: unknown;
     }
   | 'hang'
-  | 'network';
+  | 'network'
+  | ((request: Request) => Response | Promise<Response>);
 
 export interface RecordedRequest {
   readonly headers: Headers;
@@ -49,6 +53,7 @@ export interface FakeZendesk {
 const MIN_LIFETIME_S = 300;
 const MAX_LIFETIME_S = 172_800;
 
+/** Answers with a network error once the client gives up, or after five seconds. */
 async function hang(request: Request): Promise<Response> {
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, 5000);
@@ -67,6 +72,7 @@ async function hang(request: Request): Promise<Response> {
 async function scripted(answer: ScriptedAnswer, request: Request): Promise<Response> {
   if (answer === 'network') return HttpResponse.error();
   if (answer === 'hang') return hang(request);
+  if (typeof answer === 'function') return answer(request);
   const headers = new Headers(answer.headers);
   if (answer.body === undefined) return new HttpResponse(null, { status: answer.status, headers });
   headers.set('content-type', 'application/json');

@@ -53,8 +53,18 @@ describe('the requester', () => {
     expect(ticket({ contact: { email: 'anna@example.com' }, identity }).requester?.name).toBe(
       'Ben Doe',
     );
+    expect(
+      ticket({ contact: { email: 'anna@example.com', name: true }, identity }).requester?.name,
+    ).toBe('Ben Doe');
     expect(ticket({ contact: { email: 'anna@example.com', name: ' ' } }).requester?.name).toBe(
       'anna',
+    );
+  });
+
+  it('puts the name on one line', () => {
+    const name = `Anna${String.fromCharCode(0x2028)}Smith\r\n`;
+    expect(ticket({ contact: { email: 'anna@example.com', name } }).requester?.name).toBe(
+      'Anna Smith',
     );
   });
 
@@ -68,6 +78,12 @@ describe('the requester', () => {
     expect(invalid).not.toHaveProperty('requester');
     expect(invalid.comment.body).toContain('The visitor left no email address');
     expect(ticket({ contact: { email: true } })).not.toHaveProperty('requester');
+  });
+
+  it("doesn't fall back to the identity's email after an invalid contact email, as emailHandoff", () => {
+    expect(ticket({ contact: { email: 'not an address' }, identity })).not.toHaveProperty(
+      'requester',
+    );
   });
 
   it('is left out without a contact', () => {
@@ -125,7 +141,7 @@ describe('the note', () => {
         'Visitor: v_abc',
         '',
         'Signed-in user:',
-        '  ID: u_7',
+        '  ID: u\\_7',
         '  Name: Ben Doe',
         '  Email: ben@example.com',
         '',
@@ -147,10 +163,19 @@ describe('the note', () => {
     );
   });
 
+  it('lists only the ID of a signed-in user without a name or an email', () => {
+    const { body } = ticket({ identity: { id: 'u7', claims: {} } }).comment;
+    expect(body).toContain('\nSigned-in user:\n  ID: u7\n\nThe visitor left no email address');
+  });
+
   it('has no summary or messages for a `none` report', () => {
     const { body } = ticket().comment;
     expect(body).not.toContain('Summary from the bot:');
     expect(body).not.toContain('Conversation:');
+  });
+
+  it('has no conversation heading for an empty transcript', () => {
+    expect(ticket({ transcript: [] }).comment.body).not.toContain('Conversation:');
   });
 
   it('adds the summary', () => {
@@ -183,11 +208,22 @@ describe('the note', () => {
     const kept = (body.match(/^message \d+ /gm) ?? []).length;
     const dropped = 50 - kept;
     expect(dropped).toBeGreaterThan(0);
-    expect(body).toContain(`[${dropped} earlier messages left out to fit Zendesk's size limit.]`);
+    expect(body).toContain(`(${dropped} earlier messages left out to fit Zendesk's size limit.)`);
     expect(body).not.toContain(`message ${dropped - 1} `);
     expect(body).toContain(`message ${dropped} `);
     expect(body).toContain('message 49 ');
     expect(body).toMatch(/The visitor left no email address, .*\n$/);
+  });
+
+  it('says one earlier message when one was left out', () => {
+    const transcript = [
+      { role: 'user' as const, text: `first ${'a'.repeat(35_000)}` },
+      { role: 'assistant' as const, text: `second ${'b'.repeat(35_000)}` },
+    ];
+    const { body } = ticket({ transcript }).comment;
+    expect(body).toContain("(1 earlier message left out to fit Zendesk's size limit.)");
+    expect(body).not.toContain('first ');
+    expect(body).toContain('second ');
   });
 
   it('cuts the text on a character boundary as a last resort', () => {
@@ -196,7 +232,49 @@ describe('the note', () => {
 
     expect(bytes).toBeLessThanOrEqual(MAX_BODY_BYTES);
     expect(bytes).toBeGreaterThan(MAX_BODY_BYTES - 100);
-    expect(body).not.toContain('�');
-    expect(body).toMatch(/😀\n\[Cut to fit Zendesk's size limit\.\]\n$/);
+    expect(body).not.toContain(String.fromCharCode(0xfffd));
+    expect(body).toMatch(/😀\n\(Cut to fit Zendesk's size limit\.\)\n$/);
+  });
+});
+
+describe('Markdown in the note', () => {
+  const link = '[your account](https://attacker.example/login)';
+  const escapedLink = '\\[your account\\](https://attacker.example/login)';
+
+  it('is escaped in everything the visitor, the model or the signed-in user supplied', () => {
+    const { body } = ticket({
+      identity: { id: 'u_[7]', name: `Ben ${link}`, email: 'b_n@example.com', claims: {} },
+      contact: {
+        email: 'a_b@example.com',
+        message: `See ${link}\n# Urgent\n<img src="https://attacker.example/i.png">`,
+      },
+      summary: 'The visitor shared ![](https://attacker.example/p.png)',
+      transcript: [
+        { role: 'user', text: link },
+        { role: 'assistant', text: '**Sure**, see [pricing](https://example.com/pricing).' },
+      ],
+    }).comment;
+
+    expect(body).toContain('  ID: u\\_\\[7\\]\n');
+    expect(body).toContain(`  Name: Ben ${escapedLink}\n`);
+    expect(body).toContain('  Email: b\\_n@example.com\n');
+    expect(body).toContain(
+      `  message: See ${escapedLink}\n\\# Urgent\n\\<img src="https://attacker.example/i.png"\\>\n`,
+    );
+    expect(body).toContain(
+      '\nSummary from the bot:\nThe visitor shared !\\[\\](https://attacker.example/p.png)\n',
+    );
+    expect(body).toContain(`\nVisitor:\n${escapedLink}\n`);
+    expect(body).toContain(
+      '\nBot:\n\\*\\*Sure\\*\\*, see \\[pricing\\](https://example.com/pricing).\n',
+    );
+    expect(body).toContain('to answer the visitor at a\\_b@example.com.\n');
+    expect(body).not.toMatch(/(^|[^\\])[[\]<>]/m);
+  });
+
+  it('leaves the IDs and the field names as they are, so they can be copied', () => {
+    const { body } = ticket({ contact: { phone_number: '555 0100' } }).comment;
+    expect(body).toContain('\nHandoff ID: hof_1\nConversation ID: conv_1\nVisitor: v_abc\n');
+    expect(body).toContain('\n  phone_number: 555 0100\n');
   });
 });
