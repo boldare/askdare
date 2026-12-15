@@ -475,7 +475,8 @@ export class ChatClient {
     let ended = false;
     let lost = this.#failure();
     let path = '/messages';
-    // Empty fields become undefined, which JSON leaves out.
+    // The last four fields are undefined when absent or empty, and JSON leaves them out. `text` is
+    // always sent, empty with an approval, as the server requires.
     let request = (): RequestBody =>
       json({
         botId,
@@ -616,7 +617,9 @@ export class ChatClient {
     const response = await this.#fetch(`${this.#options.basePath}/session`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      // Empty fields become undefined, which JSON leaves out.
+      // `resumeToken`, `accessToken` and `humanToken` are undefined when absent or empty, and JSON
+      // leaves them out. `identityToken` is left out only when undefined. Null signs the visitor
+      // out, so it is sent.
       body: JSON.stringify({
         botId: this.#options.botId,
         resumeToken: resumeToken || undefined,
