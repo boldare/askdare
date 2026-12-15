@@ -346,6 +346,85 @@ export function knowledgeIndexContract(
       expect(await synced(index)).toBe(false);
     });
 
+    // `revision` is optional, and the runner has no skip: an index without it passes these as is.
+    test('keeps its revision across a sync that changed nothing, and in another instance', async (open) => {
+      const index = await open();
+      if (index.revision === undefined) return;
+      await index.sync(fixtures());
+      const first = await index.revision();
+      expect(typeof first).toBe('string');
+      expect((first?.length ?? 0) > 0 && (first?.length ?? 0) <= 128).toBe(true);
+      await index.sync(fixtures());
+      expect(await index.revision()).toBe(first);
+      // A folder read in another order is the same content.
+      await index.sync(fixtures().reverse());
+      expect(await index.revision()).toBe(first);
+      expect(await (await open()).revision?.()).toBe(first);
+    });
+
+    test('changes its revision with the embedder', async (open) => {
+      const index = await open();
+      if (index.revision === undefined) return;
+      const documents = fixtures();
+      await index.sync(documents);
+      const first = await index.revision();
+      const other = fakeEmbedder({ dimensions: embedder.dimensions, id: `${embedder.id}:other` });
+      const switched = await open('a', other);
+      await switched.sync(documents);
+      const revision = await switched.revision?.();
+      expect(typeof revision).toBe('string');
+      expect(revision === first).toBe(false);
+    });
+
+    test('changes its revision with a document’s text, title or URL', async (open) => {
+      const index = await open();
+      if (index.revision === undefined) return;
+      const before = fixtures();
+      const [pricing, ...rest] = before;
+      if (pricing === undefined) throw new Error('No pricing fixture.');
+      await index.sync(before);
+      const revisions = [await index.revision()];
+      const { path, sha256: fileHash, title, url } = pricing;
+      const variants = [
+        doc(path, title, PRICING.replace('14 days', '30 days'), url),
+        // The same file hash: a title or a URL from the folder's settings, not the file.
+        knowledgeDocument({ path, sha256: fileHash, title: 'Prices', url, text: PRICING }),
+        knowledgeDocument({
+          path,
+          sha256: fileHash,
+          title,
+          url: 'https://example.test/plans',
+          text: PRICING,
+        }),
+      ];
+      for (const variant of variants) {
+        await index.sync([variant, ...rest]);
+        const revision = await index.revision();
+        expect(typeof revision).toBe('string');
+        expect(revisions.includes(revision)).toBe(false);
+        revisions.push(revision);
+      }
+    });
+
+    test('changes its revision when a document is added or removed, and on clear', async (open) => {
+      const index = await open();
+      if (index.revision === undefined) return;
+      const before = fixtures();
+      await index.sync(before.slice(0, 2));
+      const two = await index.revision();
+      await index.sync(before);
+      const three = await index.revision();
+      expect(typeof three).toBe('string');
+      expect(three === two).toBe(false);
+      await index.sync(before.slice(1));
+      const removed = await index.revision();
+      expect(typeof removed).toBe('string');
+      expect(removed === three).toBe(false);
+      await index.clear();
+      const cleared = await index.revision();
+      expect(cleared === undefined || cleared !== removed).toBe(true);
+    });
+
     test('stops a search when aborted', async (open) => {
       const index = await open();
       await index.sync(fixtures());

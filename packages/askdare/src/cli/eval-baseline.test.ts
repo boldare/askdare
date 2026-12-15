@@ -56,6 +56,15 @@ describe('baselineEntry', () => {
     });
     expect(JSON.stringify(result)).not.toContain('€8');
   });
+
+  it('keeps the fingerprint the runs were recorded against, never unknown', () => {
+    const runs = [run('a', true)];
+    const recorded = loaded('a', {}, 'support', 'default', 'a1b2c3d4e5f60718');
+    expect(baselineEntry({ case: recorded, runs }).fingerprint).toBe('a1b2c3d4e5f60718');
+    const unknown = loaded('a', {}, 'support', 'default', 'unknown');
+    expect('fingerprint' in baselineEntry({ case: unknown, runs })).toBe(false);
+    expect('fingerprint' in baselineEntry({ case: loaded('a'), runs })).toBe(false);
+  });
 });
 
 describe('baselineEntry with a grader call', () => {
@@ -130,6 +139,26 @@ describe('readBaseline and writeBaseline', () => {
     await writeBaseline(path(), baseline);
     expect(JSON.parse(await readFile(path(), 'utf8'))).toMatchObject({ version: 1 });
     expect(await readBaseline(path(), 'evals/baseline.json')).toEqual(baseline);
+    const fingerprinted = {
+      version: 1 as const,
+      cases: [entry(loaded('a', {}, 'support', 'default', 'a1b2c3d4e5f60718'), 3, 3)],
+    };
+    await writeBaseline(path(), fingerprinted);
+    expect(await readBaseline(path(), 'evals/baseline.json')).toEqual(fingerprinted);
+  });
+
+  it('refuses an entry whose fingerprint is not 16 hex digits', async () => {
+    await writeBaseline(path(), { version: 1, cases: [] });
+    await writeFile(
+      path(),
+      JSON.stringify({
+        version: 1,
+        cases: [{ ...entry(loaded('a'), 3, 3), fingerprint: 'unknown' }],
+      }),
+    );
+    await expect(readBaseline(path(), 'evals/baseline.json')).rejects.toThrow(
+      'cases.0.fingerprint',
+    );
   });
 
   it('refuses a file that is not a baseline, naming it', async () => {

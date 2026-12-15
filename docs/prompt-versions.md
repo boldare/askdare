@@ -18,7 +18,7 @@ export const support = defineBot({
 
 A name is 1–32 lowercase letters, digits or dashes, starting with a letter. It is in every report and admin record, so naming the version is useful even without an experiment: bump it when you edit the instructions (`v1`, then `v2`), and the reports and the dashboard show when the new text took over.
 
-**Change the text, change the name.** askdare can't tell when the text behind a name changed (a function's output can't be fingerprinted), so two texts under one name read as one version in every report. Use each name once in a bot's life.
+**Change the text, change the name.** Reports can't tell when the text behind a name changed, so two texts under one name read as one version in every report and on the dashboard. `askdare eval` does notice it, and runs those cases again instead of reusing their baseline results ([Testing answers](eval.md#unchanged-cases)). Use each name once in a bot's life.
 
 ## Draft a version
 
@@ -46,7 +46,7 @@ Before giving it visitors, run your [eval cases](eval.md) against it, so a versi
 npx @boldare/askdare eval --version v1 --version shorter
 ```
 
-runs every case against both, reports them side by side, and compares each version with its own baseline: `shorter`'s cases are new until you record its baseline with `--update-baseline --version shorter`. Eval runs the version you name, never the experiment's split, and writes no admin records. See [Testing answers](eval.md#prompt-versions). The console's **Tests** view has the playground's version picker too, for the cases passed to `eval.cases`.
+runs every case against both, except cases unchanged since their baseline, which keep its result, reports them side by side, and compares each version with its own baseline: `shorter`'s cases are new until you record its baseline with `--update-baseline --version shorter`. Eval runs the version you name, never the experiment's split, and writes no admin records. See [Testing answers](eval.md#prompt-versions). The console's **Tests** view has the playground's version picker too, for the cases passed to `eval.cases`.
 
 Run `npx @boldare/askdare doctor` after adding a version: it lists the bot's versions and split, and resolves every version's instructions for an anonymous visitor, so a function that throws for one version fails there and not on a visitor's first message.
 

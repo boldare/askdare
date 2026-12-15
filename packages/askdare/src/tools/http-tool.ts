@@ -112,9 +112,20 @@ export type HttpCallResult =
 /** The call with its outcome, for askdare's tool runner: the status goes to the usage report. */
 export const HTTP_CALL: unique symbol = Symbol('askdare.httpCall');
 
+/**
+ * What a call is sent to, for the eval fingerprint (ADR-0035, as built in 0.9-e1). Headers, query,
+ * body and response are functions, so they stay out.
+ */
+export const HTTP_TEMPLATE: unique symbol = Symbol('askdare.httpTemplate');
+
 /** A tool `httpTool` built, with the call its runner uses. */
 export interface HttpTool extends Tool {
   readonly [HTTP_CALL]: (input: unknown, context: ToolContext) => Promise<HttpCallResult>;
+  readonly [HTTP_TEMPLATE]: {
+    readonly url: string;
+    readonly method: string;
+    readonly maxResponseBytes: number;
+  };
 }
 
 /** Whether a tool was built by `httpTool`. */
@@ -420,5 +431,9 @@ export function httpTool<
       return result.output as Output;
     },
   });
-  return Object.freeze({ ...tool, [HTTP_CALL]: call });
+  return Object.freeze({
+    ...tool,
+    [HTTP_CALL]: call,
+    [HTTP_TEMPLATE]: Object.freeze({ url: definition.url, method, maxResponseBytes: maxBytes }),
+  });
 }

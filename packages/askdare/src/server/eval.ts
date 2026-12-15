@@ -35,6 +35,7 @@ import {
 } from '../protocol/eval';
 import type { ErrorCode, MessageEndReason, ProtocolEvent } from '../protocol/events';
 import { addUsage, ZERO_USAGE } from '../usage';
+import { evalFingerprints } from './eval-fingerprint';
 import type { HandlerConfig } from './handler';
 import { bearerToken, errorResponse, jsonResponse, MAX_BODY_BYTES, readBytes } from './http';
 import { hookError, streamTurn } from './stream-turn';
@@ -669,11 +670,40 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
     return inSlot(async (options) => {
       const body = await readEvalRequest(request);
       if ('kind' in body) {
+        const bots = [...new Set(body.bots)].flatMap((id) => {
+          const bot = findBot(id);
+          return bot ? [bot] : [];
+        });
+        // The first entry of a bot named twice, so its answer stays within the result's limits.
+        const asked = new Map<string, readonly string[]>();
+        for (const entry of body.languages ?? []) {
+          if (!asked.has(entry.bot)) asked.set(entry.bot, entry.languages);
+        }
+        let fingerprints: Awaited<ReturnType<typeof evalFingerprints>> | undefined;
+        try {
+          fingerprints = body.languages
+            ? await evalFingerprints({
+                bots: bots.flatMap((bot) => {
+                  const languages = asked.get(bot.id);
+                  return languages ? [{ bot, languages }] : [];
+                }),
+                gateway: config.gateway(),
+                grader: options.grader,
+                signal: request.signal,
+                report,
+              })
+            : undefined;
+        } catch (error) {
+          // The CLI went away: nobody reads the answer, so nothing is reported either.
+          if (request.signal.aborted) return errorResponse(new AskdareError('timeout'));
+          throw error;
+        }
         const listed: EvalVersionsResult = {
           protocol: EVAL_PROTOCOL,
-          bots: [...new Set(body.bots)].flatMap((id) => {
-            const bot = findBot(id);
-            return bot ? [{ bot: bot.id, versions: versionNames(bot) }] : [];
+          bots: bots.map((bot) => {
+            const own = fingerprints?.get(bot.id);
+            const versions = versionNames(bot);
+            return own ? { bot: bot.id, versions, fingerprints: own } : { bot: bot.id, versions };
           }),
         };
         return jsonResponse(listed);

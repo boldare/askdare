@@ -26,6 +26,15 @@ export const EVAL_GRADER_VERSION: 1 = 1;
  */
 export const FLEX_UNAVAILABLE = 'flex_unavailable';
 
+/**
+ * A fingerprint the server can't compute, such as for a bot whose knowledge listing failed: the
+ * CLI runs the cases it covers.
+ */
+export const UNKNOWN_FINGERPRINT: 'unknown' = 'unknown';
+
+/** A fingerprint: the first 16 hex digits of a SHA-256, like a case's hash. */
+export const FINGERPRINT: RegExp = /^[0-9a-f]{16}$/;
+
 /** One run of one case. */
 export interface EvalRequest {
   readonly protocol: 1;
@@ -45,17 +54,42 @@ export interface EvalRequest {
 /**
  * The prompt versions of the named bots (ADR-0039), asked once before a run: the CLI keys results
  * and baselines by version, expands `--version all`, and stops on an unknown name before any case.
+ * The same request also asks for fingerprints (ADR-0035, "As built in 0.9-e1"), so the CLI reuses
+ * the baseline's result of a case nothing has changed for. An older app refuses `languages` with
+ * `invalid_input`, which says to run the CLI of the app's version.
  */
 export interface EvalVersionsRequest {
   readonly protocol: 1;
   readonly kind: 'versions';
   readonly bots: readonly string[];
+  /** The bots whose fingerprints the CLI wants, each with its cases' languages. */
+  readonly languages?:
+    | readonly { readonly bot: string; readonly languages: readonly string[] }[]
+    | undefined;
 }
 
-/** Each named bot the app has, with its versions, the bot's own first. Unknown bots are left out. */
+/** One version and language of a bot, hashed: what a case's run depends on besides the case. */
+export interface EvalFingerprint {
+  readonly version: string;
+  /** As the CLI sent it. */
+  readonly language: string;
+  /** Without the grader: for cases with deterministic checks only. Or `unknown`. */
+  readonly fingerprint: string;
+  /** With the grader: for cases with graded checks. Or `unknown`. */
+  readonly graded: string;
+}
+
+/**
+ * Each named bot the app has, with its versions, the bot's own first. Unknown bots are left out.
+ * A bot named in `languages` also gets its fingerprints. Without them, every case runs.
+ */
 export interface EvalVersionsResult {
   readonly protocol: 1;
-  readonly bots: readonly { readonly bot: string; readonly versions: readonly string[] }[];
+  readonly bots: readonly {
+    readonly bot: string;
+    readonly versions: readonly string[];
+    readonly fingerprints?: readonly EvalFingerprint[] | undefined;
+  }[];
 }
 
 /** One check's verdict, with a short reason for a failure or a warning. */
@@ -120,16 +154,36 @@ export const evalRequestSchema: z.ZodType<EvalRequest> = z
   })
   .strict();
 
-/** The bots whose versions the CLI asks for: the bots of its case files. */
+/**
+ * The bots whose versions the CLI asks for: the bots of its case files. With `languages`, the bots
+ * whose fingerprints it wants, and the languages of their cases.
+ */
 export const evalVersionsRequestSchema: z.ZodType<EvalVersionsRequest> = z
   .object({
     protocol: z.literal(EVAL_PROTOCOL),
     kind: z.literal('versions'),
     bots: z.array(z.string().max(64)).max(1_000),
+    languages: z
+      .array(
+        z
+          .object({
+            bot: z.string().max(64),
+            languages: z.array(z.string().max(35)).min(1).max(50),
+          })
+          .strict(),
+      )
+      .max(1_000)
+      .optional(),
   })
   .strict();
 
-/** The versions as the CLI checks them. */
+const fingerprintValue = z
+  .string()
+  .refine((value) => value === UNKNOWN_FINGERPRINT || FINGERPRINT.test(value), {
+    message: 'must be 16 hex digits or unknown',
+  });
+
+/** The versions as the CLI checks them, with the fingerprints when it asked for them. */
 export const evalVersionsResultSchema: z.ZodType<EvalVersionsResult> = z.object({
   protocol: z.literal(EVAL_PROTOCOL),
   bots: z
@@ -137,6 +191,17 @@ export const evalVersionsResultSchema: z.ZodType<EvalVersionsResult> = z.object(
       z.object({
         bot: z.string().max(64),
         versions: z.array(z.string().regex(VERSION_NAME)).min(1).max(MAX_VERSIONS),
+        fingerprints: z
+          .array(
+            z.object({
+              version: z.string().regex(VERSION_NAME),
+              language: z.string().max(35),
+              fingerprint: fingerprintValue,
+              graded: fingerprintValue,
+            }),
+          )
+          .max(500)
+          .optional(),
       }),
     )
     .max(1_000),

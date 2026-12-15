@@ -1,3 +1,4 @@
+import { canonicalJson } from '../eval/canonical-json';
 import { checkKnowledgeDocuments, embeddingInput } from './document';
 import type {
   Embedder,
@@ -197,6 +198,22 @@ export function memoryKnowledgeIndex(options: MemoryKnowledgeIndexOptions): Know
     async clear(call: KnowledgeCallOptions = {}): Promise<void> {
       call.signal?.throwIfAborted();
       store.indexes.delete(indexId);
+    },
+
+    async revision(call: KnowledgeCallOptions = {}): Promise<string | undefined> {
+      call.signal?.throwIfAborted();
+      const index = store.indexes.get(indexId);
+      if (index === undefined) return undefined;
+      const documents = [...index.documents.values()]
+        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+        .map((document) => [document.path, document.sha256, document.title, document.url ?? null]);
+      const digest = await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(canonicalJson({ embedder: index.embedderId, documents })),
+      );
+      return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
+        '',
+      );
     },
 
     async diagnose(call: KnowledgeCallOptions = {}): Promise<readonly KnowledgeCheck[]> {

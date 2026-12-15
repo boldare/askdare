@@ -3,7 +3,14 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { ToolContext } from './define-tool';
-import { HTTP_CALL, type HttpCallResult, HttpToolError, httpTool, isHttpTool } from './http-tool';
+import {
+  HTTP_CALL,
+  HTTP_TEMPLATE,
+  type HttpCallResult,
+  HttpToolError,
+  httpTool,
+  isHttpTool,
+} from './http-tool';
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -56,6 +63,31 @@ describe('httpTool definition', () => {
   it('builds an ordinary tool marked as http', () => {
     expect(orderStatus).toMatchObject({ name: 'order_status', kind: 'http', timeoutMs: 10_000 });
     expect(isHttpTool(orderStatus)).toBe(true);
+  });
+
+  it('keeps its URL template, method and size cap readable for the eval fingerprint', () => {
+    if (!isHttpTool(orderStatus)) throw new Error('not an httpTool');
+    expect(orderStatus[HTTP_TEMPLATE]).toEqual({
+      url: 'https://shop.example.com/api/orders/{orderId}',
+      method: 'GET',
+      maxResponseBytes: 64 * 1024,
+    });
+    const cancel = httpTool({
+      name: 'cancel_order',
+      description: 'Cancels an order.',
+      input: z.object({ orderId: z.string() }),
+      url: 'https://shop.example.com/api/orders/{orderId}/cancel',
+      method: 'POST',
+      approval: false,
+      maxResponseBytes: 1_024,
+      headers: () => ({ authorization: 'Bearer secret' }),
+    });
+    if (!isHttpTool(cancel)) throw new Error('not an httpTool');
+    expect(cancel[HTTP_TEMPLATE]).toEqual({
+      url: 'https://shop.example.com/api/orders/{orderId}/cancel',
+      method: 'POST',
+      maxResponseBytes: 1_024,
+    });
   });
 
   const input = z.object({

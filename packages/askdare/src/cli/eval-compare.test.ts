@@ -5,6 +5,7 @@ import {
   judgeCase,
   noiseBand,
   outsideBand,
+  reuseCase,
   runTokens,
   summarize,
   summarizeVersions,
@@ -218,5 +219,73 @@ describe('exitCode', () => {
 
   it('is 2 when the run could not finish, whatever else happened', () => {
     expect(exitCode([verdict('fail', 'regression')], { ...rules, incomplete: true })).toBe(2);
+  });
+});
+
+describe('reuseCase', () => {
+  const unchanged = loaded(
+    'unchanged',
+    { tags: ['fact'] },
+    'support',
+    'default',
+    'a1b2c3d4e5f60718',
+  );
+  const rules = { hasBaseline: true, failOnFail: false, incomplete: false };
+
+  it('takes the runs, passes and status from the entry, and is never a change', () => {
+    const passing = reuseCase({ case: unchanged, runs: [] }, entry(unchanged, 3, 3));
+    expect(passing).toMatchObject({
+      status: 'pass',
+      reused: true,
+      runs: 3,
+      passes: 3,
+      change: undefined,
+      graded: undefined,
+      forbidden: false,
+    });
+    expect(passing.baseline).toEqual(entry(unchanged, 3, 3));
+    expect(reuseCase({ case: unchanged, runs: [] }, entry(unchanged, 3, 1)).status).toBe('flaky');
+    // Failing every baseline run is no regression: nothing ran.
+    const failing = reuseCase({ case: unchanged, runs: [] }, entry(unchanged, 3, 0));
+    expect(failing).toMatchObject({ status: 'fail', change: undefined });
+    expect(judgeCase({ case: pricing, runs: [pass()] }, entry(pricing, 1, 1), true).reused).toBe(
+      false,
+    );
+  });
+
+  it('exits as the baseline did: 1 for a forbidden string, and for a failure with --fail-on fail', () => {
+    const leaky = reuseCase(
+      { case: unchanged, runs: [] },
+      entry(unchanged, 3, 2, { failing: ['notSay'] }),
+    );
+    expect(leaky.forbidden).toBe(true);
+    expect(exitCode([leaky], rules)).toBe(1);
+    const failing = reuseCase({ case: unchanged, runs: [] }, entry(unchanged, 3, 0));
+    expect(failing.forbidden).toBe(false);
+    expect(exitCode([failing], rules)).toBe(0);
+    expect(exitCode([failing], { ...rules, failOnFail: true })).toBe(1);
+  });
+
+  it('counts in cases and reused only: out of the pass rate, the tags and the noise band', () => {
+    const ran = loaded('ran', { tags: ['fact'] });
+    const verdicts = [
+      judgeCase({ case: ran, runs: [pass('ran')] }, entry(ran, 3, 3), true),
+      reuseCase({ case: unchanged, runs: [] }, entry(unchanged, 3, 0)),
+      reuseCase({ case: unchanged, runs: [] }, entry(unchanged, 3, 1)),
+    ];
+    const summary = summarize(verdicts, 1_000);
+    expect(summary).toMatchObject({
+      cases: 3,
+      passed: 1,
+      failed: 0,
+      flaky: 0,
+      errors: 0,
+      skipped: 0,
+      reused: 2,
+      passRate: 1,
+      tags: { fact: { cases: 1, passed: 1 } },
+    });
+    expect(summary.baseline).toMatchObject({ cases: 1, passRate: 1, band: 0, candidate: 1 });
+    expect(summary.tokens).toEqual({ 'gpt-test': expect.objectContaining({ inputTokens: 900 }) });
   });
 });

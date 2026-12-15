@@ -3905,6 +3905,15 @@ interface KnowledgeIndex {
   /** Removes everything this index holds. */
   clear(options?: KnowledgeCallOptions): Promise<void>;
   diagnose(options?: KnowledgeCallOptions): Promise<readonly KnowledgeCheck[]>;
+  /**
+   * A short string, at most 128 characters, that changes whenever the synced content changes (a
+   * document's file hash, title or URL, a document added or removed, the embedder) and stays the
+   * same after a sync that changed nothing. Sync is idempotent, so a CI job that syncs before
+   * `askdare eval` still reuses the baseline's results. `undefined` when the index can't tell:
+   * never synced, or a sync failed midway. Without it, `askdare eval` runs every case of the bots
+   * on this index.
+   */
+  revision?(options?: KnowledgeCallOptions): Promise<string | undefined>;
 }
 interface Embeddings {
   /** One vector per input, in input order, each `dimensions` long. */

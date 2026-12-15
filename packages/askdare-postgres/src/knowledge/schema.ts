@@ -56,5 +56,11 @@ create index ${CHUNKS_TABLE}_sha256 on ${CHUNKS_TABLE} (index_id, sha256);
 create index ${CHUNKS_TABLE}_tsv on ${CHUNKS_TABLE} using gin (tsv);
 `,
     },
+    {
+      version: 2,
+      name: 'add the index revision',
+      // Null until the index's next sync, so `askdare eval` runs its bots' cases until then.
+      sql: `alter table ${INDEXES_TABLE} add column revision text;`,
+    },
   ],
 };
