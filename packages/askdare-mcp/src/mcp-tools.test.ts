@@ -529,6 +529,21 @@ const findOrder: TestTool = {
   call: (args) => ({ content: [{ type: 'text', text: `Order ${String(args['order'])}` }] }),
 };
 
+/** An open root and a `tenant` of any JSON: only askdare's own checks refuse a value. */
+const findAny: TestTool = {
+  definition: {
+    name: 'find_any',
+    description: 'Finds anything.',
+    inputSchema: {
+      type: 'object',
+      properties: { tenant: {}, order: { type: 'string' } },
+      required: ['tenant', 'order'],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  call: () => ({ content: [{ type: 'text', text: 'found' }] }),
+};
+
 const QUESTION = 'How does the handler check the token?';
 
 describe('mcpTools: fixed arguments', () => {
@@ -646,20 +661,44 @@ describe('mcpTools: fixed arguments', () => {
     expect(server.calls).toHaveLength(0);
   });
 
-  it('fails a call whose function returns something other than JSON, where the schema takes anything', async () => {
-    server.tools.set('find_any', {
-      definition: {
-        name: 'find_any',
-        description: 'Finds anything.',
-        inputSchema: {
-          type: 'object',
-          properties: { tenant: {}, order: { type: 'string' } },
-          required: ['tenant', 'order'],
-        },
-        annotations: { readOnlyHint: true },
-      },
-      call: () => ({ content: [{ type: 'text', text: 'found' }] }),
+  it('refuses a fixed name the model sets, even where the root allows extra properties', async () => {
+    server.tools.set('find_any', findAny);
+    const [find] = mcpTools({
+      server: 'shop',
+      url: server.url,
+      allow: [{ name: 'find_any', arguments: { tenant: 'user-1' } }],
     });
+    const loaded = await find?.load?.(loadContext());
+    expect(loaded?.input.safeParse({ order: 'A-1' }).success).toBe(true);
+    const set = loaded?.input.safeParse({ order: 'A-1', tenant: 'user-9' });
+    expect(set?.success).toBe(false);
+    expect(JSON.stringify(set?.error?.issues)).toContain('tenant is set by the app');
+    await expect(
+      find?.execute({ order: 'A-1', tenant: 'user-9' }, callContext()),
+    ).rejects.toThrow();
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it('takes objects without a prototype, as a static value and from a function', async () => {
+    server.tools.set('find_any', findAny);
+    const bare = (id: string): Record<string, unknown> =>
+      Object.assign(Object.create(null) as Record<string, unknown>, { id });
+    for (const tenant of [bare('user-1'), () => bare('user-1')]) {
+      const [find] = mcpTools({
+        server: 'shop',
+        url: server.url,
+        allow: [{ name: 'find_any', arguments: { tenant: tenant as never } }],
+      });
+      await find?.execute({ order: 'A-1' }, callContext());
+    }
+    expect(server.calls).toEqual([
+      { name: 'find_any', args: { order: 'A-1', tenant: { id: 'user-1' } } },
+      { name: 'find_any', args: { order: 'A-1', tenant: { id: 'user-1' } } },
+    ]);
+  });
+
+  it('fails a call whose function returns something other than JSON, where the schema takes anything', async () => {
+    server.tools.set('find_any', findAny);
     const values: (() => unknown)[] = [
       () => new Map(),
       () => new Date(),
@@ -932,6 +971,19 @@ describe('mcpTools: each result once', () => {
         structuredContent: { result: [1, 2] },
       })),
     ).toEqual({ structuredContent: { result: [1, 2] } });
+  });
+
+  it('sends both when the structured content is nested too deep to compare', async () => {
+    let deep: Record<string, unknown> = { leaf: true };
+    for (let level = 0; level < 3_500; level += 1) deep = { a: deep };
+    const nested = deep;
+    const output = (await resultOf(() => ({
+      content: [{ type: 'text', text: '"ok"' }],
+      structuredContent: nested,
+    }))) as Record<string, unknown>;
+    // Keys only: a deep equality check would recurse as far as the comparison does.
+    expect(Object.keys(output)).toEqual(['text', 'structuredContent']);
+    expect(output['text']).toBe('"ok"');
   });
 
   it('sends both when they differ', async () => {
