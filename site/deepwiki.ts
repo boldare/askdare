@@ -1,6 +1,6 @@
 import { mcpTools } from '@boldare/askdare-mcp';
 
-/** The repository the docs bot asks about: its instructions name it, `mcpTools` can't fix it. */
+/** The repository the docs bot asks about, fixed in `allow`: the model can't choose another. */
 export const DEEPWIKI_REPO = 'boldare/askdare';
 
 /**
@@ -26,6 +26,8 @@ export const deepwiki = mcpTools({
       // question about public code and changes nothing, so it runs without the visitor's
       // approval; what goes to DeepWiki is the model's question, as the instructions say.
       approval: false,
+      // The model's schema has no repoName, and a call that sets it is refused.
+      arguments: { repoName: DEEPWIKI_REPO },
     },
   ],
   // An answer took 10-11 s when measured (2026-12-02): over the 10 s default.

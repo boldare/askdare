@@ -230,6 +230,23 @@ The model sees the tools as `crm__find_contact` and `crm__create_ticket`, so two
 
 The description and input schema come from the server's `tools/list`, read before a turn and reused for 10 minutes by every turn of the server instance. If the listing fails (5 s), the server's tools sit out the turns for 30 seconds before it is tried again, and `onError` hears about it once until a listing succeeds. Before each call, askdare checks the arguments against the listed schema; a schema OpenAI's strict mode can't take is sent with `strict: false`. A tool whose schema askdare can't check, or whose description is longer than 4,000 characters, is left out, and `askdare doctor` says why.
 
+### Fixed arguments
+
+An `allow` entry's `arguments` fixes a tool's arguments to values from your code, which the model can't change:
+
+```ts
+allow: [
+  { name: 'ask_wiki_question', arguments: { repoName: 'acme/docs' } },
+  // A function of the call's context, as `headers` gets it: a value per visitor.
+  { name: 'find_order', arguments: { tenant: (context) => context.identity?.id ?? 'guest' } },
+],
+```
+
+- Fixed arguments leave the schema the model gets, and a call in which the model sets one is refused. askdare merges them into the model's arguments and checks the result against the tool's full schema before the call.
+- A value is JSON, or a function that returns JSON. A function runs on every call, so it handles an anonymous visitor (`identity` undefined) itself.
+- Only top-level properties can be fixed, each as a whole. A fixed name the schema doesn't list, a value that doesn't fit it, a schema that combines schemas at its root (`anyOf`, `allOf`, `$ref` and the like), or a `$ref` elsewhere that may lead into a fixed property leaves the tool out, and `doctor` fails.
+- The fingerprint stays the server's definition, and `approval.summary` gets only the model's arguments.
+
 ### Approval and `readOnlyHint`
 
 A tool that may change something needs the visitor's [approval](#approving-a-call). An MCP server says a tool only reads with the annotation `readOnlyHint: true`; such tools run without approval. Any other tool needs one of these in `allow`:
@@ -241,9 +258,9 @@ A tool with neither is left out, and `doctor` warns. `readOnlyHint` is the serve
 
 ### Where the data goes
 
-- **To the MCP server:** whatever the model passes in the arguments, which can include what the visitor typed, goes to the server under its own retention and residency, not OpenAI's. Treat it as you would any processor of the visitor's data, in your privacy notice too.
+- **To the MCP server:** whatever the model passes in the arguments, which can include what the visitor typed, goes to the server with your fixed arguments, under the server's own retention and residency, not OpenAI's. Treat it as you would any processor of the visitor's data, in your privacy notice too.
 - **Headers** come from your `headers(context)`: for a call, `context` has the bot, the locale, `source`, the pseudonymous `visitorId` and the verified `identity` of a signed-in visitor, so you can send a token minted for that user. A listing is shared by every visitor, so its `context` is `{ operation: 'list' }` only. Headers are never logged and never reach OpenAI or the browser; nothing of the visitor's request (cookies, `Authorization`, IP headers) is forwarded.
-- **Back to the model:** the text of the result and its `structuredContent`, wrapped as untrusted data whatever your `toolResults` says, within the 16,000-character cap. Images, audio and resources are dropped and never fetched. An `isError` result is a failed call, and the model sees askdare's "The tool failed.", never the server's text.
+- **Back to the model:** the text of the result and its `structuredContent`, or one of them when they carry the same data: a string as the text, other JSON as `structuredContent`. Both are wrapped as untrusted data whatever your `toolResults` says, within the 16,000-character cap. Images, audio and resources are dropped and never fetched. An `isError` result is a failed call, and the model sees askdare's "The tool failed.", never the server's text.
 - **Logs:** askdare logs the tool's name and an error's class, never the URL, headers, arguments or results.
 
 Each call gets a connection of its own, so one visitor's headers never carry another's call. The client declares no capabilities: a server can't ask for sampling, roots or elicitation, so it can't make the model write, read your files or prompt the visitor. Redirects fail the request, each response is read up to 1 MB, and a call takes at most `timeoutMs` (10 s by default, at most 30 s). Every call counts against `limits.remoteCalls`, like an `httpTool`'s.
@@ -260,7 +277,7 @@ Pin it in `allow` to be told about changes: `{ name: 'find_contact', fingerprint
 
 ### `doctor`
 
-For each server, `askdare doctor` checks that it answers and lists its tools within 5 s (with the headers of a listing), that every name in `allow` exists and can be used, and that no pinned fingerprint changed, then prints the fingerprints.
+For each server, `askdare doctor` checks that it answers and lists its tools within 5 s (with the headers of a listing), that every name in `allow` exists and can be used, that each fixed argument fits the tool's schema, and that no pinned fingerprint changed, then prints the fingerprints. A function's value is only known at a call, so `doctor` checks its name only.
 
 ## Rules
 
