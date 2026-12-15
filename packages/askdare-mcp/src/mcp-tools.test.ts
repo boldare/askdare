@@ -124,6 +124,9 @@ describe('mcpTools: definition', () => {
     expect(bad({ allow: ['a.b'] })).toThrow(/letters/);
     expect(bad({ allow: [{ name: 'a', fingerprint: 'abc' }] })).toThrow(/fingerprint/);
     expect(bad({ allow: [{ name: 'a', approval: true }] })).toThrow(/approval/);
+    expect(bad({ allow: [{ approval: false }] })).toThrow(
+      'each allow entry must be a tool name or { name, fingerprint?, approval?, arguments? }',
+    );
     expect(bad({ timeoutMs: 30_001 })).toThrow(/timeoutMs/);
     expect(bad({ timeoutMs: 50 })).toThrow(/timeoutMs/);
     expect(bad({ headers: 'Bearer x' })).toThrow(/headers/);
@@ -812,7 +815,19 @@ describe('mcpTools: fixed arguments', () => {
       { name: 'find_contact', arguments: { project: 'secret-project' }, argument: 'project' },
       { name: 'ask_wiki_question', arguments: { project: () => 'x' }, argument: 'project' },
       { name: 'ask_wiki_question', arguments: { repoName: 404_404 }, argument: 'repoName' },
+      // A function before a static value doesn't end the check of the static one.
+      {
+        name: 'find_order',
+        arguments: { tenant: () => 'user-1', order: 404_404 },
+        argument: 'order',
+      },
       { name: 'combined', arguments: { repoName: 'secret/repo' }, argument: 'repoName' },
+      // The root rules out every fixed argument, so the reason names them all.
+      {
+        name: 'combined',
+        arguments: { repoName: 'secret/repo', question: 'secret-question' },
+        argument: 'repoName", "question',
+      },
     ];
     for (const { name, arguments: fixed, argument } of cases) {
       const report = vi.fn();
@@ -821,12 +836,14 @@ describe('mcpTools: fixed arguments', () => {
         url: server.url,
         allow: [{ name, approval: false, arguments: fixed }],
       });
-      expect(await tool?.load?.(loadContext(report))).toBeUndefined();
+      expect(await tool?.load?.(loadContext(report)), name).toBeUndefined();
       const message = String(report.mock.calls[0]?.[0]?.message);
       expect(message).toContain(`"${name}" is left out`);
       expect(message).toContain(`"${argument}"`);
-      const value = String(Object.values(fixed)[0]);
-      expect(message).not.toContain(value);
+      const values = Object.values(fixed)
+        .filter((each) => typeof each !== 'function')
+        .map(String);
+      for (const value of values) expect(message).not.toContain(value);
       const checks = (await tool?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
       const failed = checks.filter((check) => check.status === 'fail');
       expect(failed).toEqual([
@@ -835,8 +852,10 @@ describe('mcpTools: fixed arguments', () => {
           fix: expect.any(String),
         }),
       ]);
-      expect(JSON.stringify(checks)).not.toContain(value);
+      for (const value of values) expect(JSON.stringify(checks)).not.toContain(value);
       expect(checks.filter((check) => check.status === 'warn')).toEqual([]);
+      // A refused tool still has its fingerprint printed, to pin once the arguments are fixed.
+      expect(checks.some((check) => check.title.includes(`${name} sha256:`))).toBe(true);
     }
   });
 
@@ -891,6 +910,112 @@ describe('mcpTools: fixed arguments', () => {
     }
   });
 
+  it('drops the dialect marker from the schema the model gets', async () => {
+    server.tools.set('find_note', {
+      definition: {
+        name: 'find_note',
+        description: 'Finds a note.',
+        inputSchema: {
+          $schema: 'http://json-schema.org/draft-07/schema#',
+          type: 'object',
+          properties: { tenant: { type: 'string' }, title: { type: 'string' } },
+          required: ['tenant', 'title'],
+          additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true },
+      },
+    });
+    const [find] = mcpTools({
+      server: 'notes',
+      url: server.url,
+      allow: [{ name: 'find_note', arguments: { tenant: 'user-1' } }],
+    });
+    const loaded = await find?.load?.(loadContext());
+    expect(loaded?.parameters).toEqual({
+      type: 'object',
+      properties: { title: { type: 'string' } },
+      required: ['title'],
+      additionalProperties: false,
+    });
+    expect(loaded?.strict).toBe(true);
+  });
+
+  it('names every tool whose fixed arguments don’t fit in one doctor failure', async () => {
+    server.tools.set('find_order', findOrder);
+    const tools = mcpTools({
+      server: 'shop',
+      url: server.url,
+      allow: [
+        { name: 'find_contact', arguments: { project: 'p-1' } },
+        { name: 'find_order', arguments: { region: 'eu' } },
+      ],
+    });
+    const checks = (await tools[0]?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
+    const failed = checks.filter((check) => check.status === 'fail');
+    expect(failed).toHaveLength(1);
+    expect(failed[0]?.title).toContain('"project" of "find_contact"');
+    expect(failed[0]?.title).toContain('"region" of "find_order"');
+  });
+
+  it('treats empty arguments as none', async () => {
+    server.tools.set('combined', {
+      definition: {
+        name: 'combined',
+        description: 'A root anyOf.',
+        inputSchema: {
+          type: 'object',
+          properties: { email: { type: 'string' } },
+          anyOf: [{ required: ['email'] }],
+        },
+        annotations: { readOnlyHint: true },
+      },
+    });
+    const [tool] = mcpTools({
+      server: 'crm',
+      url: server.url,
+      allow: [{ name: 'combined', arguments: {} }],
+    });
+    expect(await tool?.load?.(loadContext())).toBeDefined();
+  });
+
+  it('leaves `required` out of the model’s schema when the server’s has none', async () => {
+    server.tools.set('loose_note', {
+      definition: {
+        name: 'loose_note',
+        description: 'Finds a note.',
+        inputSchema: {
+          type: 'object',
+          properties: { tenant: { type: 'string' }, title: { type: 'string' } },
+        },
+        annotations: { readOnlyHint: true },
+      },
+    });
+    const [find] = mcpTools({
+      server: 'notes',
+      url: server.url,
+      allow: [{ name: 'loose_note', arguments: { tenant: 'user-1' } }],
+    });
+    const loaded = await find?.load?.(loadContext());
+    expect(loaded?.parameters).toStrictEqual({
+      type: 'object',
+      properties: { title: { type: 'string' } },
+    });
+    expect(loaded?.strict).toBe(false);
+  });
+
+  it('fixes only properties the schema lists itself, never inherited names', async () => {
+    for (const name of ['toString', 'constructor', 'hasOwnProperty']) {
+      const report = vi.fn();
+      const [find] = mcpTools({
+        server: 'crm',
+        url: server.url,
+        allow: [{ name: 'find_contact', arguments: { [name]: 'x' } }],
+      });
+      expect(await find?.load?.(loadContext(report)), name).toBeUndefined();
+      expect(String(report.mock.calls[0]?.[0]?.message)).toContain(`can't fix "${name}"`);
+    }
+  });
+
   it('adds no doctor line when every fixed argument fits', async () => {
     const [ask] = wiki();
     const checks = (await ask?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
@@ -937,6 +1062,38 @@ describe('mcpTools: fixed arguments', () => {
     }
     expect(String(error)).toMatch(/arguments of "a"/);
     expect(String(error)).not.toContain('secret-value');
+    // Each message is the only problem: a root that isn't an object isn't read further.
+    expect(
+      bad(
+        new (class Unset {
+          readonly a = undefined;
+        })(),
+      ),
+    ).toThrow(/must be an object of argument names and values$/);
+    expect(bad({ a: 'x', '': 'y' })).toThrow(/must name each argument$/);
+    expect(bad({ a: 'x', b: ['ok', Number.NaN] })).toThrow(/must be JSON values or functions$/);
+    expect(bad({ a: { ok: 1, no: Number.NaN } })).toThrow(/must be JSON values or functions$/);
+  });
+
+  it('takes JSON values at most 32 levels deep', () => {
+    const nest = (levels: number, wrap: (inner: unknown) => unknown): unknown => {
+      let value: unknown = 'leaf';
+      for (let level = 0; level < levels; level += 1) value = wrap(value);
+      return value;
+    };
+    const make = (value: unknown) => () =>
+      mcpTools({
+        server: 'crm',
+        url: 'https://mcp.example.com/mcp',
+        allow: [{ name: 'a', arguments: { a: value as never } }],
+      });
+    for (const wrap of [(inner: unknown) => [inner], (inner: unknown) => ({ inner })]) {
+      expect(make(nest(32, wrap))).not.toThrow();
+      expect(make(nest(33, wrap))).toThrow(/arguments/);
+    }
+    const loop: unknown[] = [];
+    loop.push(loop);
+    expect(make(loop)).toThrow(/arguments/);
   });
 });
 
@@ -971,6 +1128,22 @@ describe('mcpTools: each result once', () => {
         structuredContent: { result: [1, 2] },
       })),
     ).toEqual({ structuredContent: { result: [1, 2] } });
+  });
+
+  it('sends only what the result has, with no empty or undefined key', async () => {
+    // Keys too: a key holding undefined would pass toEqual.
+    const structuredOnly = (await resultOf(() => ({
+      content: [],
+      structuredContent: { id: 'C-1' },
+    }))) as Record<string, unknown>;
+    expect(Object.keys(structuredOnly)).toEqual(['structuredContent']);
+    expect(structuredOnly['structuredContent']).toEqual({ id: 'C-1' });
+    // A text that is JSON's null, with no structured content to match it.
+    const textOnly = (await resultOf(() => ({
+      content: [{ type: 'text', text: 'null' }],
+    }))) as Record<string, unknown>;
+    expect(Object.keys(textOnly)).toEqual(['text']);
+    expect(textOnly['text']).toBe('null');
   });
 
   it('sends both when the structured content is nested too deep to compare', async () => {

@@ -54,10 +54,11 @@ function jsonValue(value: unknown, depth: number): boolean {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
   if (typeof value === 'number') return Number.isFinite(value);
   if (Array.isArray(value)) return value.every((each) => jsonValue(each, depth + 1));
-  if (typeof value === 'object' && hasPlainPrototype(value)) {
-    return Object.values(value).every((each) => jsonValue(each, depth + 1));
-  }
-  return false;
+  return (
+    typeof value === 'object' &&
+    hasPlainPrototype(value) &&
+    Object.values(value).every((each) => jsonValue(each, depth + 1))
+  );
 }
 
 /**
@@ -83,16 +84,15 @@ export function parseFixedArguments(
     return undefined;
   }
   const entries = Object.entries(value);
-  let valid = true;
   if (entries.some(([name]) => name === '')) {
     problems.push(`arguments of "${tool}" must name each argument`);
-    valid = false;
   }
   if (!entries.every(([, each]) => typeof each === 'function' || isJsonValue(each))) {
     problems.push(`arguments of "${tool}" must be JSON values or functions`);
-    valid = false;
+    // Copying a cyclic value would throw before mcpTools reports the problem.
+    return undefined;
   }
-  if (!valid || entries.length === 0) return undefined;
+  if (entries.length === 0) return undefined;
   return Object.fromEntries(
     entries.map(([name, each]) => [
       name,
@@ -110,12 +110,13 @@ export function fixSchema(
   fixed: FixedArguments,
 ): FixedSchema | { readonly refusal: FixedArgumentRefusal } {
   const names = Object.keys(fixed);
-  const first = names[0] ?? '';
+  // Every fixed argument, for a refusal that isn't about one of them.
+  const all = names.join('", "');
   const keyword = WHOLE_SCHEMA_KEYWORDS.find((key) => schema[key] !== undefined);
   if (keyword !== undefined) {
     return {
       refusal: {
-        argument: first,
+        argument: all,
         reason: `its input schema uses ${keyword} at the root, so one property can't be taken out of it`,
       },
     };
@@ -138,20 +139,21 @@ export function fixSchema(
       return { refusal: { argument: name, reason: "its value doesn't fit the input schema" } };
     }
   }
+  const fixedNames = new Set(names);
   const reduced: Record<string, unknown> = {
     ...schema,
     properties: Object.fromEntries(
-      Object.entries(properties).filter(([name]) => !Object.hasOwn(fixed, name)),
+      Object.entries(properties).filter(([name]) => !fixedNames.has(name)),
     ),
   };
   // Kept even when empty: strict mode needs `required`.
   const required = schema['required'];
   if (Array.isArray(required)) {
-    reduced['required'] = required.filter((name) => !Object.hasOwn(fixed, name));
+    reduced['required'] = required.filter((name) => !fixedNames.has(name));
   }
   const check = argumentChecker(reduced);
   if (typeof check !== 'function') {
-    return { refusal: { argument: first, reason: check.refused } };
+    return { refusal: { argument: all, reason: check.refused } };
   }
   return {
     schema: reduced,
