@@ -13,7 +13,7 @@ import { type EvalFingerprint, FINGERPRINT } from '../protocol/eval';
 import { defineTool, type LoadedTool, type Tool } from '../tools/define-tool';
 import { httpTool } from '../tools/http-tool';
 import type { ResolvedEvalOptions } from './eval';
-import { evalFingerprints } from './eval-fingerprint';
+import { evalFingerprints, KNOWLEDGE_TIMEOUT_MS } from './eval-fingerprint';
 
 // Mutable, so a test can move core's version or the grader prompt's and see what changes.
 const moved = vi.hoisted(() => ({ askdare: '0.9.0', grader: 1 }));
@@ -301,6 +301,112 @@ describe('evalFingerprints', () => {
     graded.add(newPrompt?.graded);
     expect(graded.size).toBe(graders.length + 2);
   });
+
+  it('changes with maxResults, web search and its limits, and toolResults', async () => {
+    const index = memoryKnowledgeIndex({ embedder: fakeEmbedder() });
+    await index.sync([doc('pricing.md', 'The Team plan costs 12 euros.')]);
+    const pairs: [Partial<BotDefinition>, Partial<BotDefinition>][] = [
+      [
+        { knowledge: { vectorStoreId: 'vs_1' } },
+        { knowledge: { vectorStoreId: 'vs_1', maxResults: 8 } },
+      ],
+      [{ knowledge: { index } }, { knowledge: { index, maxResults: 8 } }],
+      [{}, { webSearch: { when: 'always' } }],
+      [
+        { webSearch: { when: 'always' } },
+        { webSearch: { when: 'always', limits: { perBotPerDay: 10 } } },
+      ],
+      // Without tools, the rule for tool results isn't in the instructions.
+      [{}, { toolResults: 'untrusted' }],
+    ];
+    for (const [before, after] of pairs) {
+      expect(await fingerprint(after)).not.toBe(await fingerprint(before));
+    }
+  });
+
+  it('reads a store’s files in any order, with their status and the files kb sync didn’t write', async () => {
+    const knowledge = { vectorStoreId: 'vs_1' };
+    const base = await fingerprint({ knowledge });
+    storeFiles = [...storeFiles].reverse();
+    expect(await fingerprint({ knowledge })).toBe(base);
+    storeFiles = [
+      file('pricing.md', 'a'.repeat(64), { status: 'in_progress' }),
+      file('support.md', 'b'.repeat(64)),
+    ];
+    const pending = await fingerprint({ knowledge });
+    expect(pending).not.toBe(base);
+    const upload = {
+      fileId: 'file-upload',
+      status: 'completed',
+      path: undefined,
+      sha256: undefined,
+      title: undefined,
+      url: undefined,
+    };
+    storeFiles = [...storeFiles, upload];
+    const unmanaged = await fingerprint({ knowledge });
+    expect(unmanaged).not.toBe(pending);
+    storeFiles = [...storeFiles.slice(0, 2), { ...upload, status: 'failed' }];
+    expect(await fingerprint({ knowledge })).not.toBe(unmanaged);
+  });
+
+  it('hashes the instructions for the canonical locale, as a run sends them', async () => {
+    const bot = createBot({ ...BASE, instructions: ({ locale }) => `Answer in ${locale}.` });
+    const [lower, canonical] = await fingerprintsOf(bot, { languages: ['en-us', 'en-US'] });
+    expect(lower?.language).toBe('en-us');
+    expect(lower?.fingerprint).toBe(canonical?.fingerprint);
+  });
+
+  it('answers each language once, however often it was asked', async () => {
+    const values = await fingerprintsOf(createBot(BASE), { languages: ['en', 'pl', 'en'] });
+    expect(values.map(({ version, language }) => `${version}:${language}`)).toEqual([
+      'default:en',
+      'default:pl',
+    ]);
+  });
+
+  it('passes a tool’s own load report on, as a turn does', async () => {
+    const reports: AskdareError[] = [];
+    const reporting = remote(async ({ report }) => {
+      report(new Error(`The server lists a tool askdare can't use. ${'x'.repeat(400)}`));
+      return loaded({ properties: { q: { type: 'string' } } });
+    });
+    const all = await evalFingerprints({
+      bots: [{ bot: createBot({ ...BASE, tools: [reporting] }), languages: ['en'] }],
+      gateway: gateway(),
+      grader: GRADER,
+      signal: new AbortController().signal,
+      report: (error) => reports.push(error),
+    });
+    expect(all.get('support')?.[0]?.fingerprint).toMatch(FINGERPRINT);
+    expect(reports.map((error) => [error.code, error.message.length])).toEqual([
+      ['internal_error', 300],
+    ]);
+    expect(reports[0]?.message).toMatch(/^The server lists a tool askdare can't use\. x+$/);
+  });
+
+  it('stops, logging nothing, when the CLI goes away during a knowledge listing', async () => {
+    const cli = new AbortController();
+    const leaving = gateway({
+      vectorStoreFiles: ({ signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          cli.abort();
+        }),
+    });
+    const bot = createBot({ ...BASE, knowledge: { vectorStoreId: 'vs_1' } });
+    await expect(
+      evalFingerprints({
+        bots: [{ bot, languages: ['en'] }],
+        gateway: leaving,
+        grader: GRADER,
+        signal: cli.signal,
+        report: () => {},
+      }),
+    ).rejects.toThrow();
+    // Nobody reads the answer: a listing cut short isn't a failure worth a log line.
+    expect(errors).toEqual([]);
+  });
 });
 
 describe('evalFingerprints, unknown', () => {
@@ -330,8 +436,9 @@ describe('evalFingerprints, unknown', () => {
       'default:de:unknown:unknown',
       'default:not a tag!:unknown:unknown',
     ]);
-    expect(errors.join('\n')).toContain('(TypeError)');
-    expect(errors.join('\n')).not.toContain('No German texts');
+    expect(errors).toEqual([
+      '[askdare] eval fingerprint of bot "support": the instructions of version "default" threw for language "de" (TypeError). Its cases will run.',
+    ]);
   });
 
   it('for every value of a bot whose loaded tool sat out', async () => {
@@ -355,33 +462,59 @@ describe('evalFingerprints, unknown', () => {
     expect(unknown(await fingerprintsOf(failing))).toEqual(['default:en:unknown:unknown']);
   });
 
-  it('when the vector store can’t be listed: no listing, a failure or a timeout', async () => {
-    const bot = createBot({ ...BASE, knowledge: { vectorStoreId: 'vs_1' } });
-    const { vectorStoreFiles: _, ...without } = gateway();
-    expect(unknown(await fingerprintsOf(bot, { gateway: without }))).toEqual([
-      'default:en:unknown:unknown',
-    ]);
+  /** What a failure logs: the bot and the error's class, once per bot. */
+  const line = (what: string): string =>
+    `[askdare] eval fingerprint of bot "support": ${what}. Its cases will run.`;
+  const timedOut = (): AbortSignal =>
+    AbortSignal.abort(new DOMException('The operation timed out.', 'TimeoutError'));
 
-    const cause = Object.assign(new Error('connect ECONNREFUSED https://internal.example'), {
+  it('when the vector store can’t be listed: no listing, a failure or a timeout', async () => {
+    const bot = createBot({
+      ...BASE,
+      versions: { shorter: { instructions: 'Be very brief.' } },
+      knowledge: { vectorStoreId: 'vs_1' },
+    });
+    const languages = ['en', 'pl'];
+    const none = ['default:en', 'default:pl', 'shorter:en', 'shorter:pl'].map(
+      (key) => `${key}:unknown:unknown`,
+    );
+    const { vectorStoreFiles: _, ...without } = gateway();
+    expect(unknown(await fingerprintsOf(bot, { gateway: without, languages }))).toEqual(none);
+
+    const connection = Object.assign(new Error('connect ECONNREFUSED https://internal.example'), {
       name: 'APIConnectionError',
     });
-    const failing = gateway({
-      vectorStoreFiles: async () => {
-        throw new AskdareError('upstream_error', { cause });
-      },
-    });
-    expect(unknown(await fingerprintsOf(bot, { gateway: failing }))).toEqual([
-      'default:en:unknown:unknown',
-    ]);
-    expect(errors).toContain(
-      '[askdare] eval fingerprint of bot "support": the knowledge listing failed (APIConnectionError). Its cases will run.',
-    );
-    expect(errors.join('\n')).not.toContain('internal.example');
+    // The OpenAI SDK's errors are all named Error: the code says more.
+    const generic = new Error('502 Bad gateway at https://internal.example');
+    const failures = [
+      gateway({
+        vectorStoreFiles: async () => {
+          throw new AskdareError('upstream_error', { cause: connection });
+        },
+      }),
+      gateway({
+        vectorStoreFiles: async () => {
+          throw new AskdareError('upstream_error', { cause: generic });
+        },
+      }),
+      gateway({ vectorStoreFiles: () => Promise.reject('down') }),
+    ];
+    for (const failing of failures) {
+      expect(unknown(await fingerprintsOf(bot, { gateway: failing, languages }))).toEqual(none);
+    }
 
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(timedOut);
     const slow = gateway({ vectorStoreFiles: () => new Promise(() => {}) });
-    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort());
-    expect(unknown(await fingerprintsOf(bot, { gateway: slow }))).toEqual([
-      'default:en:unknown:unknown',
+    expect(unknown(await fingerprintsOf(bot, { gateway: slow, languages }))).toEqual(none);
+    expect(timeout).toHaveBeenCalledWith(KNOWLEDGE_TIMEOUT_MS);
+    expect(KNOWLEDGE_TIMEOUT_MS).toBe(30_000);
+
+    expect(errors).toEqual([
+      line('this provider path can’t list its vector store'),
+      line('the knowledge listing failed (APIConnectionError)'),
+      line('the knowledge listing failed (upstream_error)'),
+      line('the knowledge listing failed (string)'),
+      line('the knowledge listing failed (TimeoutError)'),
     ]);
   });
 
@@ -403,11 +536,18 @@ describe('evalFingerprints, unknown', () => {
       const bot = createBot({ ...BASE, knowledge: { index } });
       expect(unknown(await fingerprintsOf(bot))).toEqual(['default:en:unknown:unknown']);
     }
-    expect(errors.join('\n')).not.toContain('The database is down');
 
-    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort());
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(timedOut);
     const hanging = { ...synced, revision: () => new Promise<string>(() => {}) };
     const bot = createBot({ ...BASE, knowledge: { index: hanging } });
     expect(unknown(await fingerprintsOf(bot))).toEqual(['default:en:unknown:unknown']);
+    expect(timeout).toHaveBeenCalledWith(KNOWLEDGE_TIMEOUT_MS);
+
+    expect(errors).toEqual([
+      line('its knowledge index has no revision()'),
+      line('its knowledge index has no revision yet'),
+      line('the knowledge revision failed (Error)'),
+      line('the knowledge revision failed (TimeoutError)'),
+    ]);
   });
 });

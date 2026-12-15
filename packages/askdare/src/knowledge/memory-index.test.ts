@@ -76,5 +76,6 @@ describe('memoryKnowledgeIndex', () => {
     const fresh = memoryKnowledgeIndex({ embedder: fakeEmbedder({ id: 'fake:other' }) });
     await fresh.sync([document]);
     expect(await fresh.revision?.()).toBe(switched);
+    await expect(fresh.revision?.({ signal: AbortSignal.abort() })).rejects.toThrow();
   });
 });

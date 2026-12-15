@@ -242,22 +242,34 @@ describe.skipIf(!TEST_DATABASE_URL)('pgvectorIndex against Postgres', () => {
     }
   });
 
-  /** The test pool, through which a sync stops right after it wrote its first document. */
-  const stopping = (controller: AbortController): PostgresPool => ({
+  /** The test pool, with `before` and `after` run around each statement a sync sends. */
+  const watched = (hooks: {
+    readonly before?: (text: string) => void;
+    readonly after?: (text: string) => void;
+  }): PostgresPool => ({
     query: (text, values) =>
       schema.pool.query(text, values === undefined ? undefined : [...values]),
     connect: async () => {
       const client = await schema.pool.connect();
       return {
         query: async (text, values) => {
+          hooks.before?.(text);
           const result = await client.query(text, values === undefined ? undefined : [...values]);
-          if (text.includes(`insert into ${DOCUMENTS_TABLE}`)) controller.abort();
+          hooks.after?.(text);
           return result;
         },
         release: (destroy) => client.release(destroy),
       };
     },
   });
+
+  /** A sync through it stops right after it wrote its first document. */
+  const stopping = (controller: AbortController): PostgresPool =>
+    watched({
+      after: (text) => {
+        if (text.includes(`insert into ${DOCUMENTS_TABLE}`)) controller.abort();
+      },
+    });
 
   const folder = (days: string): KnowledgeDocument[] => [
     doc('a.md', 'A', `Refunds are possible within ${days} days.`),
@@ -321,6 +333,30 @@ describe.skipIf(!TEST_DATABASE_URL)('pgvectorIndex against Postgres', () => {
     await index.clear();
   });
 
+  it('has no revision after a sync that only removed documents and failed before it finished', async () => {
+    const index = open('midway-removal');
+    await index.sync(folder('14'));
+    expect(await index.revision?.()).toMatch(/^[0-9a-f]{64}$/);
+    // The connection drops at the sync's last statement, the one that writes the revision.
+    const dropping = watched({
+      before: (text) => {
+        if (text.includes('set synced_at')) throw new Error('The connection dropped.');
+      },
+    });
+    const failing = pgvectorIndex({
+      pool: dropping,
+      indexId: 'midway-removal',
+      embedder: fakeEmbedder(),
+    });
+    await expect(failing.sync(folder('14').slice(0, 1))).rejects.toThrow('The connection dropped.');
+    const stored = await schema.pool.query<{ path: string }>(
+      `select path from ${DOCUMENTS_TABLE} where index_id = 'midway-removal'`,
+    );
+    expect(stored.rows).toEqual([{ path: 'a.md' }]);
+    expect(await index.revision?.()).toBe(undefined);
+    await index.clear();
+  });
+
   it('has no revision right after the migration, until the next sync', async () => {
     const index = open('migrated');
     const documents = [doc('a.md', 'A', 'Refunds are possible within 14 days.')];
@@ -368,15 +404,26 @@ describe.skipIf(!TEST_DATABASE_URL)('the knowledge part on a 0.8 database', () =
     await schema.drop();
   });
 
-  it('refuses to sync before migrate, writing no document, and still searches', async () => {
-    const index = pgvectorIndex({ pool: schema.pool, indexId: 'old', embedder });
+  it('refuses to sync before migrate, embedding and writing nothing, and still searches', async () => {
+    let embedded = 0;
+    const counting: Embedder = {
+      id: embedder.id,
+      dimensions: embedder.dimensions,
+      embed: (texts, options) => {
+        embedded += texts.length;
+        return embedder.embed(texts, options);
+      },
+    };
+    const index = pgvectorIndex({ pool: schema.pool, indexId: 'old', embedder: counting });
     const documents = [doc('a.md', 'A', 'Refunds are possible within 14 days.')];
     await expect(index.sync(documents)).rejects.toThrow(
       "The knowledge index's schema is behind: run `npx askdare-postgres migrate`.",
     );
     await expect(
-      pgvectorIndex({ pool: schema.pool, indexId: 'new', embedder }).sync(documents),
+      pgvectorIndex({ pool: schema.pool, indexId: 'new', embedder: counting }).sync(documents),
     ).rejects.toThrow('schema is behind');
+    // Refused before the embedder was paid for anything.
+    expect(embedded).toBe(0);
     const written = await schema.pool.query(`select 1 from ${DOCUMENTS_TABLE}`);
     expect(written.rowCount).toBe(0);
     expect(await index.search('refunds', { maxResults: 3 })).toEqual([]);

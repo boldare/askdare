@@ -532,6 +532,9 @@ describe('askdare eval reuses unchanged cases (0.9-e1)', () => {
     expect(output()).toContain('Forbidden strings (1): leaky (reused)');
     expect(output()).toContain('Failing (2): leaky (reused), broken (reused)');
     expect(output()).toContain('Flaky (1): wobbly (reused)');
+    expect(output()).toContain(
+      'Reused 3 of 3 cases from the baseline: 0 passed, 2 failed, 1 flaky. --all runs every case.',
+    );
     expect(output()).not.toContain('Regressions');
 
     await cases([simple('broken'), simple('wobbly')]);
@@ -546,6 +549,8 @@ describe('askdare eval reuses unchanged cases (0.9-e1)', () => {
     prints = byLanguage({ pl: C });
     out = [];
     expect(await evaluate(app({}))).toBe(0);
+    // Reused cases right after the header, before the cases that run.
+    expect(out.slice(1, 3)).toEqual(['  = support a  3/3  reused', '  ✔ support b  1/1']);
     expect(output()).toContain(
       'Pass rate 100% of 1 cases (first runs): 1 passed, 0 failed, 0 flaky.',
     );
@@ -555,12 +560,14 @@ describe('askdare eval reuses unchanged cases (0.9-e1)', () => {
     );
   });
 
-  it('asks for a bot’s first 50 languages only, and runs the cases in the others', async () => {
+  it('asks for a bot’s first 50 languages, sorted, and runs the cases in the others', async () => {
     const languages = Array.from(
       { length: 51 },
       (_, index) => `en-${String(index + 1).padStart(3, '0')}`,
     );
-    await cases(languages.map((language, index) => simple(`c${index}`, { language })));
+    // Files in the opposite order: the request doesn't depend on how the folder is laid out.
+    const shuffled = [...languages].reverse();
+    await cases(shuffled.map((language, index) => simple(`c${index}`, { language })));
     expect(await evaluate(app({}), '--update-baseline', '--runs', '1')).toBe(0);
     expect(listings[0]?.languages).toEqual([{ bot: 'support', languages: languages.slice(0, 50) }]);
     requests = [];
@@ -568,6 +575,24 @@ describe('askdare eval reuses unchanged cases (0.9-e1)', () => {
     expect(await evaluate(app({}))).toBe(0);
     expect(requests.map((request) => request.case.language)).toEqual(['en-051']);
     expect(output()).toContain('50 reused from the baseline');
+  });
+
+  it('asks for the languages of the selected cases, and the versions of every bot', async () => {
+    versions = { support: ['default'], sales: ['default'] };
+    await cases([
+      simple('a'),
+      simple('b', { language: 'pl', tags: ['smoke'] }),
+      simple('s', { bot: 'sales', language: 'de' }),
+    ]);
+    expect(await evaluate(app({}), '--tag', 'smoke')).toBe(0);
+    expect(listings).toEqual([
+      {
+        protocol: 1,
+        kind: 'versions',
+        bots: ['support', 'sales'],
+        languages: [{ bot: 'support', languages: ['pl'] }],
+      },
+    ]);
   });
 
   it('shows a reused version side by side with one that ran', async () => {
@@ -592,7 +617,10 @@ describe('askdare eval reuses unchanged cases (0.9-e1)', () => {
       '--reporter',
       'junit=reports/junit.xml',
     ];
+    out = [];
     expect(await evaluate(app({}), ...reporters)).toBe(0);
+    // Without pretty, reused cases print nothing either.
+    expect(out).toEqual([]);
     const report = JSON.parse(await readFile(join(root, 'reports', 'eval.json'), 'utf8'));
     expect(report.summary).toMatchObject({ cases: 3, reused: 2, passed: 1, failed: 0 });
     expect(report.summary.versions).toEqual([

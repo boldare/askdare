@@ -356,7 +356,24 @@ export function knowledgeIndexContract(
       expect((first?.length ?? 0) > 0 && (first?.length ?? 0) <= 128).toBe(true);
       await index.sync(fixtures());
       expect(await index.revision()).toBe(first);
+      // A folder read in another order is the same content.
+      await index.sync(fixtures().reverse());
+      expect(await index.revision()).toBe(first);
       expect(await (await open()).revision?.()).toBe(first);
+    });
+
+    test('changes its revision with the embedder', async (open) => {
+      const index = await open();
+      if (index.revision === undefined) return;
+      const documents = fixtures();
+      await index.sync(documents);
+      const first = await index.revision();
+      const other = fakeEmbedder({ dimensions: embedder.dimensions, id: `${embedder.id}:other` });
+      const switched = await open('a', other);
+      await switched.sync(documents);
+      const revision = await switched.revision?.();
+      expect(typeof revision).toBe('string');
+      expect(revision === first).toBe(false);
     });
 
     test('changes its revision with a document’s text, title or URL', async (open) => {
