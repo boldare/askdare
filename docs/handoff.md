@@ -339,7 +339,7 @@ A request counts when it is accepted, before delivery, and a failed delivery sta
 
 What leaves your app, and where:
 
-- **To your `onHandoff`:** the report above. Contact details always; message content only with `content: 'summary'` or `'transcript'`. From there it goes where your transport sends it: your webhook's receiver, your mail provider and the inboxes in `to`, or your HubSpot account. Name them in your privacy notice.
+- **To your `onHandoff`:** the report above. Contact details always, and message content only with `content: 'summary'` or `'transcript'`. From there it goes where your transport sends it: your webhook's receiver, your mail provider and the inboxes in `to`, or your HubSpot account. Name them in your privacy notice.
 - **To the model:** with the model's tool on, the `handoff` call and its result, which are stored in the conversation like every tool call, including the summary when there is one. The form's values never go to the model unless you mark a field `toModel` ([Forms](forms.md#what-the-model-sees)).
 
 What askdare keeps:
