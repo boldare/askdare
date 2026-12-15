@@ -1252,6 +1252,36 @@ describe('mcpTools: fixed arguments', () => {
         refusal: `"tenant": its input schema ${generic}`,
       },
       {
+        // `~01` is `~1` once unescaped: `~1` goes first, as RFC 6901 asks.
+        label: 'an escaped "~1" in the name',
+        properties: { 'a~1': { type: 'string' }, owner: { $ref: '#/properties/a~01' } },
+        fixed: { 'a~1': 't-1' },
+        refusal: `"a~1": ${targeted}`,
+      },
+      {
+        label: 'two escaped "/" in the name',
+        properties: { 'a/b/c': { type: 'string' }, owner: { $ref: '#/properties/a~1b~1c' } },
+        fixed: { 'a/b/c': 't-1' },
+        refusal: `"a/b/c": ${targeted}`,
+      },
+      {
+        // `$` is reserved, so only a full percent-decoding reads `%24` back.
+        label: 'a percent-encoded reserved character',
+        properties: { a$b: { type: 'string' }, owner: { $ref: '#/properties/a%24b' } },
+        fixed: { a$b: 't-1' },
+        refusal: `"a$b": ${targeted}`,
+      },
+      {
+        // A nested property with the fixed name is not the fixed property: its references count.
+        label: 'a nested property named like the fixed one',
+        properties: {
+          tenant: { type: 'string' },
+          owner: { type: 'object', properties: { tenant: { $ref: '#/properties/tenant' } } },
+        },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": ${targeted}`,
+      },
+      {
         // A path in another document, though it reads like this one's properties.
         label: 'a relative document',
         properties: {
@@ -1537,6 +1567,13 @@ describe('mcpTools: each result once', () => {
         structuredContent: { result: 'abc' },
       })),
     ).toEqual({ text: 'abc' });
+    // The same for a number: JSON, not a string, so the structured copy is kept.
+    expect(
+      await resultOf(() => ({
+        content: [{ type: 'text', text: '123' }],
+        structuredContent: { result: 123 },
+      })),
+    ).toEqual({ structuredContent: { result: 123 } });
   });
 
   it('still counts the blocks it drops when it keeps one copy', async () => {
