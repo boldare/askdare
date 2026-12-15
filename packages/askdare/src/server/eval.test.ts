@@ -1057,16 +1057,19 @@ describe('POST /eval: prompt versions (ADR-0039)', () => {
     expect(turns).toEqual([]);
   });
 
+  /** The fake gateway, describing what a step sends, so the route can fingerprint it. */
+  const describing = (): ModelGateway => ({
+    ...gateway,
+    evalInputs: ({ bot, version, context }) => ({
+      instructions: instructionsFor(bot, version)(context),
+      model: bot.model,
+    }),
+  });
+
   it('answers fingerprints per version and language for the bots named in languages', async () => {
     const handler = makeHandler([versioned(), define({ id: 'sales' })], {
       eval: GRADER,
-      gateway: () => ({
-        ...gateway,
-        evalInputs: ({ bot, version, context }) => ({
-          instructions: instructionsFor(bot, version)(context),
-          model: bot.model,
-        }),
-      }),
+      gateway: describing,
     });
     const response = await handler(
       post(
@@ -1103,6 +1106,30 @@ describe('POST /eval: prompt versions (ADR-0039)', () => {
     // Hashes only: no instructions in the answer.
     expect(JSON.stringify(listed)).not.toContain('Help');
     expect(turns).toEqual([]);
+  });
+
+  it('answers a bot named twice in languages for its first entry only', async () => {
+    const handler = makeHandler([versioned()], { gateway: describing });
+    const response = await handler(
+      post(
+        '/eval',
+        {
+          protocol: EVAL_PROTOCOL,
+          kind: 'versions',
+          bots: ['support'],
+          languages: [
+            { bot: 'support', languages: ['en'] },
+            { bot: 'support', languages: ['pl', 'de'] },
+          ],
+        },
+        await evalToken(),
+      ),
+    );
+    expect(response.status).toBe(200);
+    const listed = evalVersionsResultSchema.parse(await response.json());
+    expect(
+      listed.bots[0]?.fingerprints?.map(({ version, language }) => `${version}:${language}`),
+    ).toEqual(['v1:en', 'shorter:en']);
   });
 
   it('refuses languages it can’t bound, naming the field only', async () => {

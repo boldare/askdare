@@ -3,6 +3,7 @@ import type { Embedder, KnowledgeDocument } from '@boldare/askdare';
 import { fakeEmbedder, knowledgeDocument, knowledgeIndexContract } from '@boldare/askdare/testing';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { PostgresPool } from '../connection';
 import { migrate, pgvectorIndex } from '../index';
 import { migrateParts } from '../schema/migrate';
 import { createTestSchema, TEST_DATABASE_URL, type TestSchema } from '../testing/database';
@@ -239,6 +240,85 @@ describe.skipIf(!TEST_DATABASE_URL)('pgvectorIndex against Postgres', () => {
     } finally {
       await bare.drop();
     }
+  });
+
+  /** The test pool, through which a sync stops right after it wrote its first document. */
+  const stopping = (controller: AbortController): PostgresPool => ({
+    query: (text, values) =>
+      schema.pool.query(text, values === undefined ? undefined : [...values]),
+    connect: async () => {
+      const client = await schema.pool.connect();
+      return {
+        query: async (text, values) => {
+          const result = await client.query(text, values === undefined ? undefined : [...values]);
+          if (text.includes(`insert into ${DOCUMENTS_TABLE}`)) controller.abort();
+          return result;
+        },
+        release: (destroy) => client.release(destroy),
+      };
+    },
+  });
+
+  const folder = (days: string): KnowledgeDocument[] => [
+    doc('a.md', 'A', `Refunds are possible within ${days} days.`),
+    doc('b.md', 'B', `Invoices go out every ${days} days.`),
+  ];
+
+  it('has no revision after a sync that failed midway, until a sync completes', async () => {
+    const index = open('midway');
+    await index.sync(folder('14'));
+    const before = await index.revision?.();
+    expect(before).toMatch(/^[0-9a-f]{64}$/);
+
+    const controller = new AbortController();
+    const stopped = pgvectorIndex({
+      pool: stopping(controller),
+      indexId: 'midway',
+      embedder: fakeEmbedder(),
+    });
+    await expect(stopped.sync(folder('30'), { signal: controller.signal })).rejects.toThrow();
+    // Half the folder is in: the index holds content no revision describes.
+    const stored = await schema.pool.query<{ path: string; sha256: string }>(
+      `select path, sha256 from ${DOCUMENTS_TABLE} where index_id = 'midway' order by path`,
+    );
+    expect(stored.rows.map((row) => row.sha256)).toEqual([
+      folder('30')[0]?.sha256,
+      folder('14')[1]?.sha256,
+    ]);
+    expect(await index.revision?.()).toBe(undefined);
+
+    await index.sync(folder('30'));
+    const after = await index.revision?.();
+    expect(after).toMatch(/^[0-9a-f]{64}$/);
+    expect(after).not.toBe(before);
+    await index.clear();
+  });
+
+  it('has no revision after a first sync, or one with another embedder, that failed midway', async () => {
+    const fresh = new AbortController();
+    await expect(
+      pgvectorIndex({
+        pool: stopping(fresh),
+        indexId: 'midway-new',
+        embedder: fakeEmbedder(),
+      }).sync(folder('14'), { signal: fresh.signal }),
+    ).rejects.toThrow();
+    expect(await open('midway-new').revision?.()).toBe(undefined);
+
+    const index = open('midway-restart');
+    await index.sync(folder('14'));
+    expect(await index.revision?.()).toMatch(/^[0-9a-f]{64}$/);
+    const switched = new AbortController();
+    await expect(
+      pgvectorIndex({
+        pool: stopping(switched),
+        indexId: 'midway-restart',
+        embedder: fakeEmbedder({ dimensions: 16 }),
+      }).sync(folder('14'), { signal: switched.signal }),
+    ).rejects.toThrow();
+    expect(await index.revision?.()).toBe(undefined);
+    await open('midway-new').clear();
+    await index.clear();
   });
 
   it('has no revision right after the migration, until the next sync', async () => {

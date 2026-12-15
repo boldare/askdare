@@ -555,6 +555,33 @@ describe('askdare eval reuses unchanged cases (0.9-e1)', () => {
     );
   });
 
+  it('asks for a bot’s first 50 languages only, and runs the cases in the others', async () => {
+    const languages = Array.from(
+      { length: 51 },
+      (_, index) => `en-${String(index + 1).padStart(3, '0')}`,
+    );
+    await cases(languages.map((language, index) => simple(`c${index}`, { language })));
+    expect(await evaluate(app({}), '--update-baseline', '--runs', '1')).toBe(0);
+    expect(listings[0]?.languages).toEqual([{ bot: 'support', languages: languages.slice(0, 50) }]);
+    requests = [];
+    out = [];
+    expect(await evaluate(app({}))).toBe(0);
+    expect(requests.map((request) => request.case.language)).toEqual(['en-051']);
+    expect(output()).toContain('50 reused from the baseline');
+  });
+
+  it('shows a reused version side by side with one that ran', async () => {
+    versions = { support: ['v1', 'shorter'] };
+    await cases([simple('a')]);
+    expect(await evaluate(app({}), '--update-baseline', '--runs', '1', '--version', 'all')).toBe(0);
+    prints = (version) =>
+      version === 'shorter' ? { fingerprint: C, graded: C } : { fingerprint: A, graded: B };
+    out = [];
+    expect(await evaluate(app({}), '--version', 'all')).toBe(0);
+    expect(output()).toContain('  = support@v1 a  1/1  reused');
+    expect(output()).toContain('    support a: v1 = 1/1  reused · shorter ✔ 1/1');
+  });
+
   it('reports reused cases in JSON and in JUnit, never as skipped', async () => {
     await cases([simple('a'), simple('broken'), simple('b', { language: 'pl' })]);
     expect(await evaluate(app({ broken: [{ passed: false }] }), '--update-baseline')).toBe(1);
