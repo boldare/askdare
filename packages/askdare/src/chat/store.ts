@@ -193,8 +193,6 @@ export function focusRequests(): {
 /** As the server's limit for a rating's comment. */
 const MAX_COMMENT = 500;
 
-const megabytes = (bytes: number): string => `${Math.floor(bytes / 100_000) / 10} MB`;
-
 function revokePreviews(files: readonly { readonly previewUrl?: string | undefined }[]): void {
   for (const file of files) if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
 }
@@ -438,7 +436,7 @@ export function createChatStore(
       return;
     }
     if (prepared.blob.size > allowed.maxBytes) {
-      fail(t('attachment.tooLarge', { size: megabytes(allowed.maxBytes) }));
+      fail(t('attachment.tooLarge', { size: `${Math.floor(allowed.maxBytes / 100_000) / 10} MB` }));
       return;
     }
     if (controller.signal.aborted) return;

@@ -2,15 +2,17 @@ import type { ApprovalAnswer } from '../protocol/approval';
 import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { ChatForm } from '../protocol/forms';
 import type { HistoryResponse } from '../protocol/history';
-import { decodeEvent, SseParser } from '../protocol/sse';
+import { SseParser } from '../protocol/sse';
 import { parseEvent, parseHistory } from '../protocol/validate';
 import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../protocol/version';
 import type { ChatWidget } from './config';
 import type { SafeStorage } from './storage';
 
-/** The parts of a widget a language switch replaces, checked before use. */
+/**
+ * The parts of a widget a language switch replaces, checked before use. A null or undefined widget,
+ * or null texts, throw instead, which `fetchWidget` takes as no widget.
+ */
 function isWidget(value: unknown): value is ChatWidget {
-  if (typeof value !== 'object' || value === null) return false;
   const widget = value as Record<string, unknown>;
   const texts = widget['texts'];
   return (
@@ -18,8 +20,7 @@ function isWidget(value: unknown): value is ChatWidget {
       (key) => typeof widget[key] === 'string',
     ) &&
     typeof texts === 'object' &&
-    texts !== null &&
-    Object.values(texts).every((text) => typeof text === 'string')
+    Object.values(texts as object).every((text) => typeof text === 'string')
   );
 }
 
@@ -308,8 +309,10 @@ export class ChatClient {
   /** This browser's ratings of answers, by feedback key (ADR-0012: askdare stores none). */
   ratings(): Readonly<Record<string, 'up' | 'down'>> {
     try {
-      const stored: unknown = JSON.parse(this.#options.storage.get(this.#ratingsKey()) ?? '{}');
-      if (typeof stored !== 'object' || stored === null) return {};
+      // Not an object: null throws, and the entries of any other value hold no rating.
+      const stored: Readonly<Record<string, unknown>> = JSON.parse(
+        this.#options.storage.get(this.#ratingsKey()) ?? '{}',
+      );
       return Object.fromEntries(
         Object.entries(stored).filter(
           (entry): entry is [string, 'up' | 'down'] => entry[1] === 'up' || entry[1] === 'down',
@@ -346,7 +349,7 @@ export class ChatClient {
           botId: this.#options.botId,
           feedback: handle,
           rating,
-          ...(comment ? { comment } : {}),
+          comment: comment || undefined,
         }),
       );
       return response.ok ? undefined : (await this.#errorFromResponse(response, false)).message;
@@ -472,18 +475,18 @@ export class ChatClient {
     let ended = false;
     let lost = this.#failure();
     let path = '/messages';
-    let request = (): RequestBody => {
-      const resumeToken = this.#options.storage.get(this.#resumeKey());
-      return json({
+    // The last four fields are undefined when absent or empty, and JSON leaves them out. `text` is
+    // always sent, empty with an approval, as the server requires.
+    let request = (): RequestBody =>
+      json({
         botId,
         text: message.text,
         locale: this.#locale,
-        ...(message.attachments?.length ? { attachments: message.attachments } : {}),
-        ...(message.approval ? { approval: message.approval } : {}),
-        ...(context ? { context } : {}),
-        ...(resumeToken ? { resumeToken } : {}),
+        attachments: message.attachments?.length ? message.attachments : undefined,
+        approval: message.approval || undefined,
+        context: context || undefined,
+        resumeToken: this.#options.storage.get(this.#resumeKey()) || undefined,
       });
-    };
     // Where the request's session keeps the conversation: the tokens the turn hands back were
     // issued for that session, so a sign-in or sign-out meanwhile must not get them.
     let key = '';
@@ -614,12 +617,15 @@ export class ChatClient {
     const response = await this.#fetch(`${this.#options.basePath}/session`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
+      // `resumeToken`, `accessToken` and `humanToken` are undefined when absent or empty, and JSON
+      // leaves them out. `identityToken` is left out only when undefined. Null signs the visitor
+      // out, so it is sent.
       body: JSON.stringify({
         botId: this.#options.botId,
-        ...(resumeToken ? { resumeToken } : {}),
-        ...(accessToken ? { accessToken } : {}),
-        ...(identityToken === undefined ? {} : { identityToken }),
-        ...(humanToken ? { humanToken } : {}),
+        resumeToken: resumeToken || undefined,
+        accessToken: accessToken || undefined,
+        identityToken,
+        humanToken: humanToken || undefined,
       }),
     });
     if (response.status === 401 && accessToken && !stale && this.#options.humanToken) {
@@ -729,20 +735,24 @@ export class ChatClient {
         if (done) break;
         arm();
         for (const raw of parser.push(decoder.decode(value, { stream: true }))) {
-          const result = decodeEvent(raw);
-          if (!result.ok) continue;
-          if (result.event.type === 'conversation.created' || result.event.type === 'message.end') {
-            const token = result.event.resumeToken;
+          let event: ProtocolEvent | undefined;
+          try {
+            event = parseEvent(JSON.parse(raw.data));
+          } catch {
+            // Skipped below, like any event that breaks the protocol.
+          }
+          // Not an event of the protocol, or not of the type it was sent as: newer servers add
+          // events, which older clients skip.
+          if (event?.type !== raw.event) continue;
+          if (event.type === 'conversation.created' || event.type === 'message.end') {
+            const token = event.resumeToken;
             // Issued for whoever sent the message: ignored once someone else is signed in, who
             // keeps the conversation the sign-in gave them (or none).
             if (token && key === this.#resumeKey()) this.#options.storage.set(key, token);
-          } else if (result.event.type === 'error' && result.event.code === 'not_found') {
+          } else if (event.type === 'error' && event.code === 'not_found') {
             this.reset(); // the conversation is gone (e.g. deleted by retention): start a new one
           }
-          onEvent(
-            result.event.type === 'error' ? this.#localize(result.event) : result.event,
-            Number(raw.id),
-          );
+          onEvent(event.type === 'error' ? this.#localize(event) : event, Number(raw.id));
         }
       }
       return stalled;

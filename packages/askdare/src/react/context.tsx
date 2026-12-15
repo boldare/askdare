@@ -48,7 +48,8 @@ export interface Chat {
   readonly t: Translate;
 }
 
-const StoreContext = createContext<ChatStore | null>(null);
+/** The chat's store. `Root` provides it, and `ChatProvider` provides one made elsewhere. */
+export const StoreContext: Context<ChatStore | null> = createContext<ChatStore | null>(null);
 
 /**
  * The chat is the whole document of the widget's iframe (`EmbedRoot`, ADR-0018): `close` asks the
@@ -71,7 +72,7 @@ export function useFrame(): Frame | null {
 }
 const MessageContext = createContext<ChatMessage | null>(null);
 
-/** Provides a chat store to the primitives below. `Root` creates one; the iframe brings its own. */
+/** Provides a chat store made outside `Root`, as `EmbedRoot` and the iframe make theirs. */
 export function ChatProvider({
   store,
   children,
@@ -106,15 +107,10 @@ export function useChatConfig(): ChatConfig {
   return useSyncExternalStore(store.subscribe, read, read);
 }
 
-/** The chat's state; re-renders on every change. */
-function useSnapshot(store: ChatStore): ChatState {
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
-}
-
 /** The whole chat: its state, actions, bot settings and texts. Re-renders on every change. */
 export function useChat(): Chat {
   const store = useStore();
-  const state = useSnapshot(store);
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
   const { config } = store;
   const { page } = state;
   const bot = useMemo<ChatBot>(

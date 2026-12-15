@@ -208,6 +208,7 @@ interface Lexed {
 }
 
 function lexAll(text: string): Lexed {
+  // The build fixes marked's options to these (scripts/marked-lexer-only.ts): change both together.
   const tokens = Lexer.lex(text, { gfm: true });
   const extensible =
     Object.keys(tokens.links).length === 0 &&

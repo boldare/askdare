@@ -31,25 +31,6 @@ export function acceptTypes(allowed: AllowedFiles): string {
   ].join(',');
 }
 
-async function encodeJpeg(bitmap: ImageBitmap, width: number, height: number): Promise<Blob> {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  if (!context) throw new UnsupportedFileError();
-  // JPEG has no transparency: paint it white instead of black.
-  context.fillStyle = '#fff';
-  context.fillRect(0, 0, width, height);
-  context.drawImage(bitmap, 0, 0, width, height);
-  return new Promise((resolve, reject) =>
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new UnsupportedFileError())),
-      'image/jpeg',
-      JPEG_QUALITY,
-    ),
-  );
-}
-
 /**
  * Gets a file ready to upload. Images are decoded, downsized and re-encoded as JPEG in the
  * browser, which drops EXIF data such as the GPS position and turns HEIC photos into a format
@@ -68,7 +49,22 @@ export async function prepareFile(file: File, allowed: AllowedFiles): Promise<Pr
     const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
     const width = Math.max(1, Math.round(bitmap.width * scale));
     const height = Math.max(1, Math.round(bitmap.height * scale));
-    const blob = await encodeJpeg(bitmap, width, height);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new UnsupportedFileError();
+    // JPEG has no transparency: paint it white instead of black.
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, width, height);
+    context.drawImage(bitmap, 0, 0, width, height);
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (jpeg) => (jpeg ? resolve(jpeg) : reject(new UnsupportedFileError())),
+        'image/jpeg',
+        JPEG_QUALITY,
+      ),
+    );
     return { blob, name: `${baseName(file.name)}.jpg`, kind: 'image' };
   } finally {
     bitmap.close();

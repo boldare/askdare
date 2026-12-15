@@ -13,6 +13,13 @@
 // Then the rule sets askdare never turns on go too (`dropUnusedRules`): it lexes with `gfm` and
 // neither `pedantic` nor `breaks`, so those tables point at the GFM rules, and the regular
 // expressions only they used are cut from the module.
+//
+// Last, the options are folded into the code (`foldLexerOptions`). Their values are fixed because
+// `Lexer.lex(text, { gfm: true })` in src/react/markdown.tsx is the only call in every build that
+// uses this plugin. The Lexer and its Tokenizer then read `this.options` as `{ gfm: true }` plus
+// the `tokenizer` the Lexer adds. So `gfm` reads become `true`, reads of `pedantic`, `breaks`,
+// `silent`, `extensions` and `hooks` become `undefined`, and the build drops the code for other
+// values. Another option at that call needs this list changed too.
 import { parseAst } from 'vite';
 
 const MARKED = /[\\/]node_modules[\\/]marked[\\/]lib[\\/]marked\.esm\.js$/;
@@ -20,7 +27,10 @@ const MARKED = /[\\/]node_modules[\\/]marked[\\/]lib[\\/]marked\.esm\.js$/;
 /** Escapes every regular-expression metacharacter, so a minified name is matched literally. */
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Rewrites marked's ESM build so that only its classes and defaults are left. */
+/**
+ * Rewrites marked's ESM build so that only its classes and defaults are left, with askdare's
+ * options folded in.
+ */
 export function lexerOnlyMarked(code: string): string {
   const exports = code.lastIndexOf('export{');
   const close = code.indexOf('};', exports);
@@ -48,8 +58,10 @@ export function lexerOnlyMarked(code: string): string {
   if (!list.some(([exported]) => exported === 'Lexer')) {
     throw new Error('marked-lexer-only: Lexer is not declared before the cut');
   }
-  return dropUnusedRules(
-    `${kept}export{${list.map(([exported, local]) => `${local} as ${exported}`).join(',')}};`,
+  return foldLexerOptions(
+    dropUnusedRules(
+      `${kept}export{${list.map(([exported, local]) => `${local} as ${exported}`).join(',')}};`,
+    ),
   );
 }
 
@@ -189,6 +201,69 @@ export function dropUnusedRules(code: string): string {
   }
 }
 
+/** The value of each option while askdare lexes, as code. */
+const FIXED_OPTIONS: ReadonlyMap<string, string> = new Map([
+  ['pedantic', '(void 0)'],
+  ['breaks', '(void 0)'],
+  ['silent', '(void 0)'],
+  ['extensions', '(void 0)'],
+  ['hooks', '(void 0)'],
+  ['gfm', '(!0)'],
+]);
+
+interface OptionRead {
+  readonly name: string;
+  readonly value: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Every `this.options.<name>` that reads a fixed option, with its value. Writes are not reads. */
+function optionReads(node: unknown, parent?: Node, found: OptionRead[] = []): OptionRead[] {
+  if (Array.isArray(node)) {
+    for (const child of node) optionReads(child, parent, found);
+  } else if (typeof node === 'object' && node !== null) {
+    const read = node as Node;
+    const options = read['object'] as Node | undefined;
+    const name = (read['property'] as Node | undefined)?.['name'];
+    const value = typeof name === 'string' ? FIXED_OPTIONS.get(name) : undefined;
+    const written =
+      (parent?.type === 'AssignmentExpression' && parent['left'] === read) ||
+      parent?.type === 'UpdateExpression';
+    if (
+      read.type === 'MemberExpression' &&
+      !read['computed'] &&
+      typeof name === 'string' &&
+      value !== undefined &&
+      options?.type === 'MemberExpression' &&
+      !options['computed'] &&
+      (options['object'] as Node).type === 'ThisExpression' &&
+      (options['property'] as Node)['name'] === 'options' &&
+      !written
+    ) {
+      found.push({ name, value, start: read.start, end: read.end });
+    }
+    for (const child of Object.values(read)) optionReads(child, read, found);
+  }
+  return found;
+}
+
+/**
+ * Replaces each read of a fixed option with its value while askdare lexes, so the build drops the
+ * code for other values, such as `pedantic` mode.
+ */
+export function foldLexerOptions(code: string): string {
+  const reads = optionReads(parseAst(code));
+  if (!reads.some((read) => read.name === 'pedantic')) {
+    throw new Error('marked-lexer-only: no `this.options.pedantic` read found');
+  }
+  let result = code;
+  for (const { value, start, end } of reads.sort((a, b) => b.start - a.start)) {
+    result = result.slice(0, start) + value + result.slice(end);
+  }
+  return result;
+}
+
 /** A Rolldown plugin with a filtered transform hook, as tsdown takes it. */
 interface TransformPlugin {
   readonly name: string;
@@ -198,7 +273,10 @@ interface TransformPlugin {
   };
 }
 
-/** The plugin; tested with marked's real build in src/marked-lexer-only.test.ts. */
+/**
+ * The plugin. src/marked-lexer-only.test.ts and src/marked-lexer-only.fold.test.ts test it with
+ * marked's real build.
+ */
 export const markedLexerOnly: TransformPlugin = {
   name: 'askdare:marked-lexer-only',
   transform: {
