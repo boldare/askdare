@@ -7,7 +7,8 @@ const text = (value: unknown): string | undefined =>
 /**
  * Every file of a vector store, with the attributes `askdare kb sync` writes (`GET
  * /vector_stores/{id}/files`, every page). For `kb sync` and the eval fingerprint, so it reads no
- * local files.
+ * local files. When `signal` aborts, the SDK rejects instead of fetching another page, so a
+ * listing cut short never answers part of a store.
  */
 export async function listVectorStoreFiles(
   client: OpenAI,
@@ -30,7 +31,5 @@ export async function listVectorStoreFiles(
       url: text(file.attributes?.['url']),
     });
   }
-  // A partial list would hash as another store's.
-  if (signal?.aborted) throw signal.reason;
   return files;
 }

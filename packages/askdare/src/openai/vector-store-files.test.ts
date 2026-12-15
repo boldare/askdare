@@ -85,6 +85,29 @@ describe('listVectorStoreFiles', () => {
     expect(afters).toEqual([null, 'file-1']);
   });
 
+  it('rejects, requesting no further page, when its signal aborts', async () => {
+    const run = new AbortController();
+    const afters: (string | null)[] = [];
+    server.use(
+      http.get(`${OPENAI_TEST_BASE_URL}/vector_stores/vs_1/files`, ({ request }) => {
+        const after = new URL(request.url).searchParams.get('after');
+        afters.push(after);
+        // The eval request that asked goes away while the first page loads.
+        if (after === null) run.abort();
+        const id = after === null ? 'file-1' : 'file-2';
+        return HttpResponse.json({
+          object: 'list',
+          data: [file(id, { path: `${id}.md`, sha256: 'a1' })],
+          first_id: id,
+          last_id: id,
+          has_more: after === null,
+        });
+      }),
+    );
+    await expect(listVectorStoreFiles(client, 'vs_1', run.signal)).rejects.toThrow();
+    expect(afters).toEqual([null]);
+  });
+
   it('is the gateway’s vectorStoreFiles, which maps errors as the other methods do', async () => {
     server.use(
       http.get(`${OPENAI_TEST_BASE_URL}/vector_stores/vs_1/files`, () =>
