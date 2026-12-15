@@ -2,11 +2,12 @@
 "@boldare/askdare-hubspot": minor
 ---
 
-New package `@boldare/askdare-hubspot`: each handoff to a person becomes a HubSpot ticket (ADR-0044, decision 9). `hubspotHandoff({ token, pipeline?, stage?, owner? })` is an `onHandoff` transport for `createChatHandler`, written with `fetch` and no HubSpot SDK.
+New package `@boldare/askdare-hubspot`: each handoff to a person becomes a HubSpot ticket (ADR-0044, decision 9). `hubspotHandoff({ token, pipeline?, stage?, owner?, legalBasis? })` is an `onHandoff` transport for `createChatHandler`, written with `fetch` and no HubSpot SDK.
 
 - The visitor's contact is found or created by email, with nothing written to it but the address, and the ticket is associated with it. Your team answers from HubSpot by email.
 - The ticket's subject names the bot and the reason. Its description holds the reason, the bot, the language, the IDs and the contact details as plain text, plus the summary or the messages only as the bot's `content` allows.
-- `pipeline` and `stage` are internal IDs. Without them the ticket goes to the default pipeline's first status. `owner` sets the ticket's owner.
+- `pipeline` and `stage` are internal IDs. Without them the ticket goes to HubSpot's original pipeline (`0`) and its first status (`1`). `owner` sets the ticket's owner.
+- `legalBasis` is the legal basis for a new contact on an account with data privacy settings on. Without it, such a visitor's ticket has no contact.
 - Each report's `id` goes in the ticket property `askdare_handoff_id`, which you create with unique values. HubSpot refuses a retry of the same handoff as a duplicate, which counts as delivered, so a handoff makes one ticket.
 - A `429` gets one retry. Any other failure throws within the handoff's ten seconds, so the visitor sees `failed`, or `saved` through `onLead`.
 - `token` is a HubSpot service key, or an existing private app token, with the `tickets`, `crm.objects.contacts.read` and `crm.objects.contacts.write` scopes. It never appears in an error.

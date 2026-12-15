@@ -91,7 +91,7 @@ Before a release that changes `@boldare/askdare-hubspot`, run its smoke test aga
    printf 'SMOKE_HUBSPOT_TOKEN=%s\n' "$(pbpaste)" >> .env.smoke.local && pbcopy < /dev/null
    ```
 
-   `SMOKE_HUBSPOT_OWNER`, an owner's numeric ID, is optional. Without the token, the test is skipped.
+   `SMOKE_HUBSPOT_OWNER`, an owner's numeric ID, is optional. So is `SMOKE_HUBSPOT_LEGAL_BASIS`, one of the add-on's `legalBasis` values, which the test needs when the account's data privacy settings are on (the default in the EU): without it the ticket has no contact and the test fails. Without the token, the test is skipped.
 4. Run it:
 
    ```bash

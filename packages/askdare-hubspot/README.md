@@ -37,19 +37,20 @@ The bot needs `handoff` turned on. Give it a handoff form with an `email` field,
 | Option | Default | What it does |
 | --- | --- | --- |
 | `token` | required | A HubSpot service key, or an existing private app token, with the [scopes below](#set-up-hubspot). It is trimmed, and must have no spaces or control characters. |
-| `pipeline` | the default pipeline | The internal ID of the ticket pipeline. Needs `stage`, since each pipeline's statuses have their own IDs. |
-| `stage` | `1` | The internal ID of the status a ticket starts in. `1` is "New" in HubSpot's original default pipeline. |
+| `pipeline` | `0` | The internal ID of the ticket pipeline. `0` is HubSpot's original pipeline. Needs `stage`, since each pipeline's statuses have their own IDs. |
+| `stage` | `1` | The internal ID of the status a ticket starts in. `1` is "New" in HubSpot's original pipeline. |
 | `owner` | none | The ID of the HubSpot owner each ticket is assigned to: a string of 1 to 20 digits. |
+| `legalBasis` | none | The legal basis a new contact gets on an account whose data privacy settings are on ([below](#accounts-with-data-privacy-settings-on)). One of HubSpot's values: `'Legitimate interest – prospect/lead'`, `'Legitimate interest – existing customer'`, `'Legitimate interest - other'`, `'Performance of a contract'`, `'Freely given consent from contact'`, `'Not applicable'`. |
 
 A value that doesn't fit throws a `TypeError` when `hubspotHandoff()` is called, at startup. No message quotes the value.
 
 ## What reaches HubSpot
 
-- **A contact**, found or created by the visitor's email (`POST /crm/objects/2026-09/contacts/batch/upsert`). Only `email` is written. An upsert overwrites what it writes, so a visitor who types someone else's address can't change that person's name or phone. The email comes from the handoff form's `email` field, or from the signed-in identity. Without a valid email there is no contact.
+- **A contact**, found or created by the visitor's email (`POST /crm/objects/2026-09/contacts/batch/upsert`). Only `email` is written. An upsert overwrites what it writes, so a visitor who types someone else's address can't change that person's name or phone. The email comes from the handoff form's `email` field, or from the signed-in identity. Without a valid email there is no contact. On an account with data privacy settings on, a new contact also needs a legal basis ([below](#accounts-with-data-privacy-settings-on)).
 - **A ticket** (`POST /crm/objects/2026-09/tickets`), associated with the contact:
   - `subject`: fixed text with the bot and the reason, such as "Handoff request from support: a complaint".
   - `content`: plain text with the reason, who asked, the language and time, the handoff, conversation and visitor IDs (the visitor's is a pseudonym), the signed-in user, the contact details, and the last line "Answer the visitor by email from this ticket, at …".
-  - `hs_pipeline_stage`, and `hs_pipeline` and `hubspot_owner_id` when set.
+  - `hs_pipeline` and `hs_pipeline_stage` (HubSpot requires both since API version 2026-09), and `hubspot_owner_id` when set.
   - `askdare_handoff_id`: the request's `id`.
 - **The bot's `content` level decides the rest.** With `'none'` (the default), nothing from the conversation. With `'summary'`, also the model's summary. With `'transcript'`, also the visible messages, each under `Visitor:` or `Bot:`. The add-on adds nothing the report doesn't carry. The description holds at most 60,000 characters: the oldest messages are dropped first, with a note that they were cut.
 
@@ -69,9 +70,18 @@ Visitors' text, contact details and allowed content then stay in your HubSpot ac
    - require unique values: on
 
    Or create it with the Properties API, with `"hasUniqueValue": true`. A property can be made unique only when it is created, never later, and a new unique property can't reuse the internal name of a deleted one. So turn unique values on the first time.
-3. **The pipeline, the status and the owner**, if the defaults don't fit:
+3. **The legal basis**, if your account's data privacy settings are on ([below](#accounts-with-data-privacy-settings-on)).
+4. **The pipeline, the status and the owner**, if the defaults don't fit:
    - Pipelines and statuses take internal IDs, not their labels. HubSpot's ticket pipeline settings and its Pipelines API show them. Pass them as `pipeline` and `stage`. Set both when your default pipeline isn't HubSpot's original one, whose ID is `0` with statuses `1` (New) to `4` (Closed).
    - An owner's ID is not their user ID. HubSpot's Owners API lists it as `id`.
+
+### Accounts with data privacy settings on
+
+HubSpot's data privacy settings (Settings, Privacy & Consent) are on by default for accounts in the EU. Then HubSpot refuses to create a contact without a legal basis (`hs_legal_basis`), and updates an existing one without it.
+
+- **Without `legalBasis`**, a visitor HubSpot doesn't know yet gets a ticket with no contact. Their email stays in the ticket's text, so your team can still answer. A known visitor's ticket is associated as usual.
+- **With `legalBasis`**, the add-on creates the contact with it, and associates the ticket. Choosing the legal basis is your decision, under your privacy notice, so the add-on has no default.
+- **An existing contact is never changed.** The first upsert writes only the email. The legal basis goes into a second one, sent only after HubSpot refused to create the contact without it.
 
 ## Check it
 

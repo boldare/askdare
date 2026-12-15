@@ -1,4 +1,5 @@
 import { delay, type HttpHandler, HttpResponse, http } from 'msw';
+import { LEGAL_BASES, LEGAL_BASIS_PROPERTY } from './contact-refusal';
 import { HUBSPOT_API, HUBSPOT_API_VERSION } from './request';
 
 /** One request as the fake saw it. */
@@ -43,6 +44,11 @@ export interface FakeHubSpotOptions {
   readonly token: string;
   /** Whether the account has the `askdare_handoff_id` property. Default: true. */
   readonly handoffIdProperty?: boolean;
+  /**
+   * Whether the account's data privacy settings are on, so a new contact needs `hs_legal_basis`.
+   * Default: false.
+   */
+  readonly legalBasisRequired?: boolean;
 }
 
 export const FAKE_CORRELATION_ID = 'a1b2c3d4-0000-4000-8000-123456789abc';
@@ -129,9 +135,32 @@ export function fakeHubSpot(options: FakeHubSpotOptions): FakeHubSpot {
       if (!authorized) return unauthorized();
       const answer = queued.contact.shift();
       if (answer) return oneOff(answer, body);
-      const input = (body as { inputs: { id: string; properties: { email: string } }[] }).inputs[0];
+      const input = (body as { inputs: { id: string; properties: Record<string, string> }[] })
+        .inputs[0];
       const email = input?.id ?? '';
       const known = contacts.get(email);
+      const legalBasis = input?.properties[LEGAL_BASIS_PROPERTY];
+      if (legalBasis !== undefined && !(LEGAL_BASES as readonly string[]).includes(legalBasis)) {
+        return failure(
+          400,
+          'VALIDATION_ERROR',
+          invalidValues([
+            {
+              isValid: false,
+              message: `${legalBasis} was not one of the allowed options`,
+              error: 'INVALID_OPTION',
+              name: LEGAL_BASIS_PROPERTY,
+            },
+          ]),
+        );
+      }
+      if (known === undefined && options.legalBasisRequired && legalBasis === undefined) {
+        return failure(
+          400,
+          'VALIDATION_ERROR',
+          'Cannot create object with type: CONTACT. The following required properties were missing: [hs_legal_basis]',
+        );
+      }
       const id = known ?? newId();
       contacts.set(email, id);
       return HttpResponse.json({
@@ -148,13 +177,13 @@ export function fakeHubSpot(options: FakeHubSpotOptions): FakeHubSpot {
         properties: Record<string, string>;
         associations?: unknown;
       };
-      if (!properties['hs_pipeline_stage']) {
+      // As HubSpot answers since API version 2026-09.
+      const missing = ['hs_pipeline', 'hs_pipeline_stage'].filter((name) => !properties[name]);
+      if (missing.length > 0) {
         return failure(
           400,
           'VALIDATION_ERROR',
-          invalidValues([
-            { isValid: false, message: 'hs_pipeline_stage is required', name: 'hs_pipeline_stage' },
-          ]),
+          `Cannot create object with type: TICKET. The following required properties were missing: [${missing.join(', ')}]`,
         );
       }
       const handoffId = properties['askdare_handoff_id'];

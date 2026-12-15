@@ -25,7 +25,7 @@ afterAll(() => server.close());
 
 function setup(
   options: Partial<HubSpotHandoffOptions> = {},
-  fake: { handoffIdProperty?: boolean } = {},
+  fake: { handoffIdProperty?: boolean; legalBasisRequired?: boolean } = {},
 ): FakeHubSpot & { send: (report: ChatHandoffReport) => Promise<void> } {
   const hubspot = fakeHubSpot({ token: TOKEN, ...fake });
   server.use(...hubspot.handlers);
@@ -140,6 +140,7 @@ describe('hubspotHandoff', () => {
       properties: {
         subject: 'Handoff request from support: the visitor asked for a person',
         content: expect.any(String),
+        hs_pipeline: '0',
         hs_pipeline_stage: '1',
         askdare_handoff_id: REPORT.id,
       },
@@ -160,6 +161,107 @@ describe('hubspotHandoff', () => {
       hs_pipeline: 'support-pipeline',
       hs_pipeline_stage: '4821',
       hubspot_owner_id: '987654',
+    });
+  });
+
+  it("sends HubSpot's original pipeline with a stage set alone", async () => {
+    const hubspot = setup({ stage: '3' });
+    await hubspot.send(REPORT);
+    expect(ticketProperties(hubspot)).toMatchObject({ hs_pipeline: '0', hs_pipeline_stage: '3' });
+  });
+
+  describe('accounts that require a legal basis for new contacts', () => {
+    const LEGAL_BASIS = 'Legitimate interest – prospect/lead';
+    const upserts = (hubspot: FakeHubSpot): unknown[] =>
+      hubspot.requests.filter(({ path }) => path.endsWith('/upsert')).map(({ body }) => body);
+
+    it('creates the ticket without a contact when no legal basis is set', async () => {
+      const hubspot = setup({}, { legalBasisRequired: true });
+      await expect(hubspot.send(REPORT)).resolves.toBeUndefined();
+      expect(upserts(hubspot)).toHaveLength(1);
+      expect(hubspot.contacts.size).toBe(0);
+      expect(ticketBody(hubspot)).not.toHaveProperty('associations');
+      expect(content(hubspot)).toMatch(
+        /Answer the visitor by email from this ticket, at ada@example\.com\.$/,
+      );
+      expect(hubspot.tickets.size).toBe(1);
+    });
+
+    it('creates the contact with the legal basis only after HubSpot asked for it', async () => {
+      const hubspot = setup({ legalBasis: LEGAL_BASIS }, { legalBasisRequired: true });
+      await hubspot.send(REPORT);
+      expect(upserts(hubspot)).toEqual([
+        {
+          inputs: [
+            {
+              idProperty: 'email',
+              id: 'ada@example.com',
+              properties: { email: 'ada@example.com' },
+            },
+          ],
+        },
+        {
+          inputs: [
+            {
+              idProperty: 'email',
+              id: 'ada@example.com',
+              properties: { email: 'ada@example.com', hs_legal_basis: LEGAL_BASIS },
+            },
+          ],
+        },
+      ]);
+      const contactId = hubspot.contacts.get('ada@example.com');
+      expect(contactId).toBeDefined();
+      expect(ticketBody(hubspot)['associations']).toEqual([
+        {
+          to: { id: contactId },
+          types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 16 }],
+        },
+      ]);
+    });
+
+    it('never sends the legal basis for an existing contact', async () => {
+      const hubspot = setup({ legalBasis: LEGAL_BASIS }, { legalBasisRequired: true });
+      hubspot.contacts.set('ada@example.com', '42');
+      await hubspot.send(REPORT);
+      expect(upserts(hubspot)).toHaveLength(1);
+      expect(JSON.stringify(upserts(hubspot))).not.toContain('hs_legal_basis');
+      expect(ticketBody(hubspot)['associations']).toMatchObject([{ to: { id: '42' } }]);
+    });
+
+    it('never sends the legal basis to an account that does not ask for it', async () => {
+      const hubspot = setup({ legalBasis: LEGAL_BASIS });
+      await hubspot.send(REPORT);
+      expect(upserts(hubspot)).toHaveLength(1);
+      expect(JSON.stringify(upserts(hubspot))).not.toContain('hs_legal_basis');
+    });
+
+    it('throws when the upsert with the legal basis fails, and sends no ticket', async () => {
+      const hubspot = setup({ legalBasis: LEGAL_BASIS }, { legalBasisRequired: true });
+      server.use(
+        http.post(CONTACTS_UPSERT_URL, async ({ request }) => {
+          const body = (await request.clone().json()) as {
+            inputs: { properties: Record<string, string> }[];
+          };
+          if (body.inputs[0]?.properties['hs_legal_basis'] === undefined) return;
+          return HttpResponse.json(
+            { status: 'error', category: 'INTERNAL_ERROR', correlationId: FAKE_CORRELATION_ID },
+            { status: 500 },
+          );
+        }),
+      );
+      const error = await failure(hubspot.send(REPORT));
+      expect(error.message).toBe(
+        `HubSpot answered 500 (contact), category INTERNAL_ERROR, correlation ID ${FAKE_CORRELATION_ID}.`,
+      );
+      expect(ticketRequests(hubspot)).toHaveLength(0);
+    });
+
+    it('still throws on any other contact refusal without a legal basis set', async () => {
+      const hubspot = setup();
+      hubspot.queue('contact', 'server-error');
+      await failure(hubspot.send(REPORT));
+      expect(ticketRequests(hubspot)).toHaveLength(0);
     });
   });
 
@@ -607,6 +709,14 @@ describe('hubspotHandoff', () => {
       ['a stage with a slash', { token: TOKEN, stage: '1/2' }],
       ['a non-numeric owner', { token: TOKEN, owner: 'ada' }],
       ['an owner given as a number', { token: TOKEN, owner: 987654 as unknown as string }],
+      [
+        'an unknown legal basis',
+        { token: TOKEN, legalBasis: 'Legitimate interest' as unknown as 'Not applicable' },
+      ],
+      [
+        'a legal basis with a hyphen for the en dash',
+        { token: TOKEN, legalBasis: 'Legitimate interest - prospect/lead' as 'Not applicable' },
+      ],
     ])('refuses %s', (_, options) => {
       let error: unknown;
       try {

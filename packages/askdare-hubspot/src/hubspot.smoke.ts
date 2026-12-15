@@ -1,15 +1,18 @@
 import type { ChatHandoffReport } from '@boldare/askdare/next';
 import { afterAll, describe, expect, it } from 'vitest';
+import type { HubSpotLegalBasis } from './contact-refusal';
 import { hubspotHandoff } from './handoff';
 import { HUBSPOT_API, HUBSPOT_API_VERSION } from './request';
 
 // The transport against the maintainer's HubSpot developer test account, before a release: that
 // unique values work on tickets and a repeat counts as delivered (ADR-0044, decision 9). It runs
-// only with SMOKE_HUBSPOT_TOKEN (and optionally SMOKE_HUBSPOT_OWNER) in .env.smoke.local
+// only with SMOKE_HUBSPOT_TOKEN (and optionally SMOKE_HUBSPOT_OWNER, and SMOKE_HUBSPOT_LEGAL_BASIS for an
+// account with data privacy settings on) in .env.smoke.local
 // (docs/live-testing.md). Each run creates and deletes one contact and one ticket:
 //   pnpm smoke packages/askdare-hubspot
 const token = process.env['SMOKE_HUBSPOT_TOKEN'];
 const owner = process.env['SMOKE_HUBSPOT_OWNER'];
+const legalBasis = process.env['SMOKE_HUBSPOT_LEGAL_BASIS'] as HubSpotLegalBasis | undefined;
 const OBJECTS = `${HUBSPOT_API}/crm/objects/${HUBSPOT_API_VERSION}`;
 
 describe.skipIf(!token)('hubspotHandoff against HubSpot', () => {
@@ -50,14 +53,14 @@ describe.skipIf(!token)('hubspotHandoff against HubSpot', () => {
   }, 30_000);
 
   it('creates the ticket, and takes the same report again as delivered', async () => {
-    const send = hubspotHandoff({ token: token ?? '', owner });
+    const send = hubspotHandoff({ token: token ?? '', owner, legalBasis });
     await send(report);
     await send(report);
   }, 30_000);
 
   it('finds one ticket by its handoff ID, with the subject and the contact', async () => {
     const response = await call(
-      `/tickets/${report.id}?idProperty=askdare_handoff_id&properties=subject,content,hs_pipeline_stage&associations=contacts`,
+      `/tickets/${report.id}?idProperty=askdare_handoff_id&properties=subject,content,hs_pipeline,hs_pipeline_stage&associations=contacts`,
     );
     expect(response.status).toBe(200);
     const ticket = (await response.json()) as {
@@ -65,6 +68,8 @@ describe.skipIf(!token)('hubspotHandoff against HubSpot', () => {
       associations?: { contacts?: { results: { id: string }[] } };
     };
     expect(ticket.properties['subject']).toBe('Handoff request from smoke: the bot could not help');
+    expect(ticket.properties['hs_pipeline']).toBe('0');
+    expect(ticket.properties['hs_pipeline_stage']).toBe('1');
     const contacts = new Set(ticket.associations?.contacts?.results.map(({ id }) => id));
     expect(contacts.size).toBe(1);
   }, 30_000);
