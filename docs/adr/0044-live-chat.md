@@ -1,6 +1,6 @@
 # ADR-0044: Live chat after a handoff, and the vendor adapters
 
-- **Status:** Accepted on 2026-12-04 by the maintainer, with every recommendation (see "Settled with the maintainer"). Built by tasks 0.9-h1 to h5, after 0.9-b1 makes room.
+- **Status:** Accepted on 2026-12-04 by the maintainer, with every recommendation (see "Settled with the maintainer"). Built by tasks 0.9-h1 to h5, after 0.9-b1 makes room. Decision 9 is amended for HubSpot below ("As built in 0.9-h4").
 - **Date:** 2026-12-04
 - **Amends:** [ADR-0030](0030-handoff.md) (decision 8: the bot stops while a person writes; new handoff states; a live channel next to `onHandoff`), [ADR-0033](0033-greeting-and-loader-budget.md) (decision 4: a person's reply reaches the page as `message.received`) and [ADR-0013](0013-browser-events.md) (`message.received` gains `from`).
 - **Related:** [ADR-0004](0004-threat-model.md), [ADR-0006](0006-support-matrix-and-versioning.md), [ADR-0022](0022-guardrails-implementation.md) (developer notes), [ADR-0024](0024-conversation-store.md), [ADR-0027](0027-stream-resume.md), [ADR-0028](0028-react-budget-34-kb.md), [ADR-0031](0031-forms-and-leads.md), [ADR-0032](0032-admin-store.md), [ADR-0041](0041-runtime-themes.md) (it takes React room first).
@@ -314,6 +314,16 @@ Typing indicators, files in live chat (either way), several people in one conver
 - **h1** (server) after r1a (`bot/define-bot.ts`, `server/handler.ts`) and e1 (`protocol/*`), with 0.8.x-p1 and p4 merged in.
 - **h3** (Slack) after h1.
 - **h2** (chat) after h1, b1 and r1b. It changes `embed/host-events.ts` after r1c.
+
+## As built in 0.9-h4
+
+Amended on 2026-12-14 (task h4, the HubSpot add-on), where the code differs from or adds to decision 9:
+- **`doctor` doesn't check the property.** Core has no check for an `onHandoff` transport, and h4 doesn't change core. The add-on's README says how to check the property by hand. A `doctor` hook for transports in core is a follow-up, which h5 needs too.
+- **`hs_pipeline_stage` is always sent:** `stage`, or `1`, the first status of HubSpot's original default pipeline. HubSpot's guide asks for it. `pipeline` without `stage` is refused when the transport is created, since each pipeline's statuses have their own IDs.
+- **The contact upsert writes only the email.** An upsert overwrites what it writes, so a name or phone from the form could change another person's record when a visitor types their address (T48). The other contact details go only into the ticket's description.
+- **A duplicate** is a `409` that names `askdare_handoff_id` or has the category `OBJECT_ALREADY_EXISTS`, or a `400` that names the property and says "already has that value". Either counts as delivered. A `400` that names the property with `PROPERTY_DOESNT_EXIST` throws a fixed message that says to create it. These shapes come from HubSpot's docs and community reports, and the live smoke test checks them against a developer test account.
+- **The search before creating is not built.** It comes only if the smoke run shows that unique values fail on tickets.
+- **Only a `429` is retried,** once, after a second, within a budget of 9 s from the call's start. Each request has at most 4 s. A network error, a timeout, a redirect or any other status throws without a retry.
 
 ## Consequences
 

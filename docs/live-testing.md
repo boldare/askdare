@@ -79,7 +79,28 @@ Before a release that changes `@boldare/askdare-s3`, run its `fileStoreContract`
 
 Each run writes and deletes a few files, the largest 4 MB, under `askdare-smoke/<random>/`; it costs fractions of a cent. Record the date and the result in the release pull request.
 
+### The HubSpot handoff against a test account
+
+Before a release that changes `@boldare/askdare-hubspot`, run its smoke test against a real HubSpot account. The unit tests use a fake, so only this run shows that HubSpot refuses a repeated `askdare_handoff_id` in the shape the add-on expects. It needs no OpenAI key.
+
+1. A free **developer test account**, only for this. Create it from a HubSpot developer account. It has Enterprise features for 90 days, and it expires only after 90 days without API calls.
+2. In it, create the ticket property `askdare_handoff_id` with unique values and a service key with the scopes, both as the [add-on's README](../packages/askdare-hubspot/README.md#set-up-hubspot) says.
+3. Add the key to `.env.smoke.local` from the clipboard, as with the OpenAI key, not typed into the shell:
+
+   ```bash
+   printf 'SMOKE_HUBSPOT_TOKEN=%s\n' "$(pbpaste)" >> .env.smoke.local && pbcopy < /dev/null
+   ```
+
+   `SMOKE_HUBSPOT_OWNER`, an owner's numeric ID, is optional. Without the token, the test is skipped.
+4. Run it:
+
+   ```bash
+   pnpm smoke packages/askdare-hubspot
+   ```
+
+Each run creates one contact (`askdare-smoke-<random>@example.com`) and one ticket, sends the same handoff twice, reads the ticket back by its handoff ID, and deletes both. Record the date and the result in the pull request.
+
 ## 4. Afterwards
 
-- Revoke or rotate the key when you no longer need it, and the S3 and R2 keys too.
+- Revoke or rotate the key when you no longer need it, and the S3, R2 and HubSpot keys too.
 - Check the project's usage page. A full S1 run uses a few tens of thousands of tokens.

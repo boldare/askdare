@@ -1,11 +1,11 @@
 # Handoff to a person
 
-A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare has no inbox: it hands each request to your `onHandoff` function, which sends it where your team works, by email or to a webhook, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). Live chat between an agent and the visitor in the same window isn't part of 0.7.
+A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare has no inbox: it hands each request to your `onHandoff` function, which sends it where your team works, by email, to a webhook or to HubSpot, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). Live chat between an agent and the visitor in the same window isn't part of 0.7.
 
 | | |
 | --- | --- |
 | Who can ask | The visitor, with "Talk to a person" in the chat's header, and the model, through a built-in `handoff` tool. Each can be turned off. |
-| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()` or a function of your own |
+| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot` or a function of your own |
 | What a request carries | The reason, the bot, the language, the visitor's contact details from a form, and, only if you turn it on, a summary or the conversation's messages |
 | What askdare keeps | Nothing of the request. The conversation gets a short note with the outcome and no content |
 
@@ -124,7 +124,7 @@ The bot keeps answering after a handoff: in a one-way handoff the person answers
 
 ## Contact details
 
-With a `form`, the chat shows that form under the answer, and the request goes out once the visitor sends it. It is an ordinary [form](forms.md), usually with `model: false` so the model can't show it for anything else. The person replies to its `email` field: `emailHandoff()` uses it as the reply address, and the chat's "sent" text names it.
+With a `form`, the chat shows that form under the answer, and the request goes out once the visitor sends it. It is an ordinary [form](forms.md), usually with `model: false` so the model can't show it for anything else. The person replies to its `email` field: `emailHandoff()` uses it as the reply address, `hubspotHandoff()` uses it for the contact, and the chat's "sent" text names it.
 
 - **A signed-in visitor whose identity has an email** ([Signed-in visitors](identity.md)) skips the form while someone is available: that email is the reply address.
 - **While nobody is available,** the same form is shown as a message to leave, titled "Nobody is available right now. Leave a message and we'll reply by email." (`handoff.unavailableTitle`). Its values go to your [`onLead`](forms.md#what-onlead-receives) with `source.kind: 'handoff'`, and the visitor sees `saved`. Without `onLead`, they go to `onHandoff` with `available: false`, so they still reach a person, later.
@@ -163,7 +163,7 @@ While nobody is available, a bot with a form takes a message (see above), and on
 
 `onHandoff` is any function that takes the report and resolves when the request was delivered. It is **awaited**, unlike the other hooks, because its outcome is what the visitor sees, and it has ten seconds. A throw or the deadline means the request failed: the visitor is told (or the message saved), and `onError` receives `internal_error` with the name of the error's class only, never its message, since a receiver's error can quote what it was sent.
 
-askdare ships two transports in `@boldare/askdare/next`. Neither adds a dependency.
+askdare ships two transports in `@boldare/askdare/next`. Neither adds a dependency. The add-on `@boldare/askdare-hubspot` adds a third.
 
 ### Webhook
 
@@ -245,6 +245,32 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **Plain text only.** askdare writes no HTML email, so nothing from the conversation can carry a hidden link or a tracking image.
 - **`send` must throw when the email wasn't sent,** or the visitor is told it was.
 
+### HubSpot
+
+`hubspotHandoff({ token, pipeline?, stage?, owner? })`, from the add-on `@boldare/askdare-hubspot`, turns each request into a HubSpot ticket. It calls HubSpot's API with `fetch` and adds no HubSpot SDK.
+
+```ts
+// app/api/chat/[...path]/route.ts
+import { createChatHandler } from '@boldare/askdare/next';
+import { hubspotHandoff } from '@boldare/askdare-hubspot';
+import { bots } from '@/askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  onHandoff: hubspotHandoff({ token: process.env.HUBSPOT_SERVICE_KEY ?? '' }),
+});
+```
+
+- **The ticket** has a subject with the bot and the reason, such as "Handoff request from support: a complaint". Its description is plain text with the same fields as the email above: the reason, who asked, the IDs, the signed-in user, the contact details, and the summary and messages when `content` adds them. It goes to `pipeline` and `stage` (internal IDs), or to the default pipeline's first status, and to `owner` when set.
+- **The contact** is found or created by the visitor's email, and the ticket is associated with it. Nothing but the email is written to the contact, so a visitor who types someone else's address can't change that person's record. Without an email, the ticket has no contact.
+- **One ticket per request.** The request's `id` goes into the ticket property `askdare_handoff_id`, which you create with unique values. HubSpot refuses the same `id` twice, and the add-on takes that refusal as delivered.
+- **A `429`** gets one retry after a second. Every other failure throws, within nine seconds, so the visitor sees `failed`, or `saved` with `onLead`.
+- **Your team answers by email from HubSpot.** It is one-way: nothing from HubSpot reaches the chat.
+
+The [add-on's README](https://github.com/boldare/askdare/tree/main/packages/askdare-hubspot#readme) says how to create the key and the property and how to check the setup.
+
 ### Both, or your own
 
 A transport is a function, so combine them in your own:
@@ -313,7 +339,7 @@ A request counts when it is accepted, before delivery, and a failed delivery sta
 
 What leaves your app, and where:
 
-- **To your `onHandoff`:** the report above. Contact details always; message content only with `content: 'summary'` or `'transcript'`. From there it goes where your transport sends it: your webhook's receiver, or your mail provider and the inboxes in `to`. Name them in your privacy notice.
+- **To your `onHandoff`:** the report above. Contact details always; message content only with `content: 'summary'` or `'transcript'`. From there it goes where your transport sends it: your webhook's receiver, your mail provider and the inboxes in `to`, or your HubSpot account. Name them in your privacy notice.
 - **To the model:** with the model's tool on, the `handoff` call and its result, which are stored in the conversation like every tool call, including the summary when there is one. The form's values never go to the model unless you mark a field `toModel` ([Forms](forms.md#what-the-model-sees)).
 
 What askdare keeps:
