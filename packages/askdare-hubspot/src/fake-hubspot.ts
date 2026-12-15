@@ -7,6 +7,8 @@ export interface FakeHubSpotRequest {
   readonly path: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: unknown;
+  /** From `performance.now()`, which tests that fake `Date` leave running. */
+  readonly receivedAt: number;
 }
 
 export interface FakeTicket {
@@ -102,6 +104,7 @@ export function fakeHubSpot(options: FakeHubSpotOptions): FakeHubSpot {
   };
 
   async function receive(request: Request): Promise<{ body: unknown; authorized: boolean }> {
+    const receivedAt = performance.now();
     const text = await request.text();
     const body: unknown = text ? JSON.parse(text) : undefined;
     requests.push({
@@ -109,6 +112,7 @@ export function fakeHubSpot(options: FakeHubSpotOptions): FakeHubSpot {
       path: new URL(request.url).pathname,
       headers: Object.fromEntries(request.headers),
       body,
+      receivedAt,
     });
     return {
       body,

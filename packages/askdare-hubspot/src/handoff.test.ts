@@ -7,6 +7,7 @@ import {
   CONTACTS_UPSERT_URL,
   FAKE_CORRELATION_ID,
   type FakeHubSpot,
+  type FakeHubSpotRequest,
   fakeHubSpot,
   TICKETS_URL,
 } from './fake-hubspot';
@@ -42,12 +43,14 @@ const REPORT: ChatHandoffReport = {
   visitor: 'v_pseudonym',
   conversationId: 'conv_123',
   available: true,
-  contact: { name: 'Ada Visitor', email: 'ada@example.com', consent: true },
+  contact: { name: 'Ada Visitor', email: 'ada@example.com', consent: true, newsletter: false },
 };
 
+const ticketRequests = (hubspot: FakeHubSpot): FakeHubSpotRequest[] =>
+  hubspot.requests.filter(({ path }) => path.endsWith('/tickets'));
+
 function ticketBody(hubspot: FakeHubSpot, index = 0): Record<string, unknown> {
-  const tickets = hubspot.requests.filter((request) => request.path.endsWith('/tickets'));
-  return tickets[index]?.body as Record<string, unknown>;
+  return ticketRequests(hubspot)[index]?.body as Record<string, unknown>;
 }
 
 function ticketProperties(hubspot: FakeHubSpot, index = 0): Record<string, string> {
@@ -65,6 +68,49 @@ async function failure(promise: Promise<unknown>): Promise<HubSpotHandoffError> 
   const { message } = error as HubSpotHandoffError;
   expect(message).not.toContain(TOKEN);
   return error as HubSpotHandoffError;
+}
+
+/** Under fake `Date` the clock stands still, so after this exactly `ms` of the 9 s budget remain. */
+const leaveBudget = (ms: number): void => {
+  vi.setSystemTime(Date.now() + 9000 - ms);
+};
+
+const upsertLeaving = (ms: number) =>
+  http.post(CONTACTS_UPSERT_URL, () => {
+    leaveBudget(ms);
+    return HttpResponse.json({ status: 'COMPLETE', results: [{ id: '7' }] });
+  });
+
+const encoder = new TextEncoder();
+
+/**
+ * An answer whose body sends its first bytes, then waits until it is cancelled or, with
+ * `cutAfterMs`, breaks off. The declared length keeps the client waiting for the rest. Without
+ * it, undici fails an assertion when it aborts such a body over msw's socket.
+ */
+function partialAnswer(
+  status: number,
+  options: {
+    readonly onCancel?: () => void;
+    readonly cutAfterMs?: number;
+    readonly headers?: Readonly<Record<string, string>>;
+  } = {},
+): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode('{"status":'));
+      if (options.cutAfterMs !== undefined) {
+        setTimeout(() => controller.error(new Error('connection reset')), options.cutAfterMs);
+      }
+    },
+    cancel() {
+      options.onCancel?.();
+    },
+  });
+  return new HttpResponse(body, {
+    status,
+    headers: { 'content-length': '1000', ...options.headers },
+  });
 }
 
 describe('hubspotHandoff', () => {
@@ -127,11 +173,14 @@ describe('hubspotHandoff', () => {
     expect(hubspot.contacts.has('user@example.com')).toBe(false);
   });
 
-  it("uses the identity's email when the contact has none", async () => {
+  it.each([
+    ['no contact', undefined],
+    ['a contact email that is not text', { email: true }],
+  ])("uses the identity's email with %s", async (_, contact) => {
     const hubspot = setup();
     await hubspot.send({
       ...REPORT,
-      contact: undefined,
+      contact,
       identity: { id: 'u_1', email: ' user@example.com ', claims: {} },
     });
     expect(hubspot.requests[0]?.body).toMatchObject({
@@ -143,11 +192,13 @@ describe('hubspotHandoff', () => {
   });
 
   it.each([
-    ['no email', { contact: { name: 'Ada' } }],
-    ['a malformed email', { contact: { email: 'ada@example' } }],
-  ])('sends no upsert and no association with %s', async (_, change) => {
+    ['no email', { name: 'Ada' }],
+    ['an email without a dot in the domain', { email: 'ada@example' }],
+    ['an email with a display name', { email: 'Ada <ada@example.com>' }],
+    ['an email with a line break', { email: 'ada@example.com\nBcc: eve@example.com' }],
+  ])('sends no upsert and no association with %s', async (_, contact) => {
     const hubspot = setup();
-    await hubspot.send({ ...REPORT, ...change });
+    await hubspot.send({ ...REPORT, contact });
     expect(hubspot.requests.map(({ path }) => path)).toEqual(['/crm/objects/2026-09/tickets']);
     expect(ticketBody(hubspot)).not.toHaveProperty('associations');
     expect(content(hubspot).endsWith('\nThe visitor left no email address.')).toBe(true);
@@ -157,7 +208,7 @@ describe('hubspotHandoff', () => {
     const hubspot = setup();
     await hubspot.send(REPORT);
     await hubspot.send(REPORT);
-    expect(hubspot.requests.filter(({ path }) => path.endsWith('/tickets'))).toHaveLength(2);
+    expect(ticketRequests(hubspot)).toHaveLength(2);
     expect(hubspot.tickets.size).toBe(1);
   });
 
@@ -199,6 +250,7 @@ describe('hubspotHandoff', () => {
           '  name: Ada Visitor',
           '  email: ada@example.com',
           '  consent: yes',
+          '  newsletter: no',
           '',
           'Answer the visitor by email from this ticket, at ada@example.com.',
         ].join('\n'),
@@ -248,11 +300,32 @@ describe('hubspotHandoff', () => {
       );
     });
 
-    it('keeps a line break out of the subject', async () => {
+    it('names a signed-in user with only an ID, and no contact details', async () => {
       const hubspot = setup();
-      await hubspot.send({ ...REPORT, bot: 'support\r\nBcc: x' });
+      await hubspot.send({ ...REPORT, contact: undefined, identity: { id: 'u_2', claims: {} } });
+      expect(content(hubspot).split('\nVisitor: v_pseudonym\n')[1]).toBe(
+        '\nSigned-in user:\n  ID: u_2\n\nThe visitor left no email address.',
+      );
+    });
+
+    it.each([
+      ['visitor_asked', 'the visitor asked for a person'],
+      ['cannot_help', 'the bot could not help'],
+      ['complaint', 'a complaint'],
+      ['sensitive', 'a sensitive topic'],
+      ['sales', 'a sales question'],
+    ] as const)('names the reason %s', async (reason, label) => {
+      const hubspot = setup();
+      await hubspot.send({ ...REPORT, reason });
+      expect(ticketProperties(hubspot)['subject']).toBe(`Handoff request from support: ${label}`);
+      expect(content(hubspot)).toContain(`\nReason: ${label}\n`);
+    });
+
+    it('keeps line breaks out of the subject', async () => {
+      const hubspot = setup();
+      await hubspot.send({ ...REPORT, bot: 'support\r\nBcc: x\u2028y\u2029z' });
       expect(ticketProperties(hubspot)['subject']).toBe(
-        'Handoff request from support Bcc: x: the visitor asked for a person',
+        'Handoff request from support Bcc: x y z: the visitor asked for a person',
       );
     });
 
@@ -271,22 +344,34 @@ describe('hubspotHandoff', () => {
       expect(text.endsWith('at ada@example.com.')).toBe(true);
     });
 
-    it('cuts one long text at the limit without splitting a surrogate pair', async () => {
+    it('drops even the newest message when it alone is too long', async () => {
       const hubspot = setup();
-      await hubspot.send({ ...REPORT, summary: '😀'.repeat(40_000) });
+      await hubspot.send({ ...REPORT, transcript: [{ role: 'user', text: 'y'.repeat(70_000) }] });
       const text = content(hubspot);
       expect(text.length).toBeLessThanOrEqual(60_000);
-      expect(text.length).toBeGreaterThan(59_990);
+      expect(text).toContain('\nConversation:\n(Older messages were cut.)\n');
+      expect(text).not.toContain('yyyy');
+      expect(text.endsWith('at ada@example.com.')).toBe(true);
+    });
+
+    it('cuts one long text at the limit without splitting a surrogate pair', async () => {
+      const hubspot = setup();
+      // The `x` puts the limit inside a pair, so the cut keeps one code unit less.
+      await hubspot.send({ ...REPORT, summary: `x${'😀'.repeat(40_000)}` });
+      const text = content(hubspot);
+      expect(text.length).toBe(59_999);
       expect(text.endsWith('😀')).toBe(true);
     });
   });
 
-  describe('retries', () => {
-    it('retries a 429 once', async () => {
+  describe('retries and the budget', () => {
+    it('retries a 429 once, a second later', async () => {
       const hubspot = setup();
       hubspot.queue('ticket', 'rate-limited');
       await hubspot.send(REPORT);
-      expect(hubspot.requests.filter(({ path }) => path.endsWith('/tickets'))).toHaveLength(2);
+      const times = ticketRequests(hubspot).map(({ receivedAt }) => receivedAt);
+      expect(times).toHaveLength(2);
+      expect((times[1] ?? 0) - (times[0] ?? 0)).toBeGreaterThanOrEqual(990);
       expect(hubspot.tickets.size).toBe(1);
     });
 
@@ -297,16 +382,31 @@ describe('hubspotHandoff', () => {
       expect(error.message).toBe(
         `HubSpot answered 429 (ticket), category RATE_LIMITS, correlation ID ${FAKE_CORRELATION_ID}.`,
       );
-      expect(hubspot.requests.filter(({ path }) => path.endsWith('/tickets'))).toHaveLength(2);
+      expect(ticketRequests(hubspot)).toHaveLength(2);
     });
 
-    it('does not retry a 429 when less than two seconds of the budget are left', async () => {
+    it('retries a 429 with two seconds of the budget left', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       let requests = 0;
       server.use(
         http.post(TICKETS_URL, () => {
           requests += 1;
-          vi.setSystemTime(Date.now() + 7100);
+          if (requests > 1) return HttpResponse.json({ id: '1' }, { status: 201 });
+          leaveBudget(2000);
+          return HttpResponse.json({ status: 'error', category: 'RATE_LIMITS' }, { status: 429 });
+        }),
+      );
+      await hubspotHandoff({ token: TOKEN })({ ...REPORT, contact: undefined });
+      expect(requests).toBe(2);
+    });
+
+    it('does not retry a 429 with less than two seconds of the budget left', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      let requests = 0;
+      server.use(
+        http.post(TICKETS_URL, () => {
+          requests += 1;
+          leaveBudget(1999);
           return HttpResponse.json({ status: 'error', category: 'RATE_LIMITS' }, { status: 429 });
         }),
       );
@@ -314,20 +414,27 @@ describe('hubspotHandoff', () => {
       expect(requests).toBe(1);
     });
 
-    it('sends no ticket when less than a second of the budget is left', async () => {
+    it('gives a request only what is left of the budget', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       const hubspot = setup();
-      server.use(
-        http.post(CONTACTS_UPSERT_URL, () => {
-          vi.setSystemTime(Date.now() + 8100);
-          return HttpResponse.json({ status: 'COMPLETE', results: [{ id: '7' }] });
-        }),
-      );
+      hubspot.queue('ticket', 'no-answer');
+      server.use(upsertLeaving(1000));
+      const startedAt = performance.now();
+      const error = await failure(hubspot.send(REPORT));
+      expect(error.message).toBe('HubSpot did not answer within 1000 ms (ticket).');
+      expect(performance.now() - startedAt).toBeLessThan(2500);
+      expect(ticketRequests(hubspot)).toHaveLength(1);
+    });
+
+    it('sends no request with less than a second of the budget left', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const hubspot = setup();
+      server.use(upsertLeaving(999));
       const error = await failure(hubspot.send(REPORT));
       expect(error.message).toBe(
         "Too little of the handoff's time was left to call HubSpot (ticket).",
       );
-      expect(hubspot.requests).toHaveLength(0);
+      expect(ticketRequests(hubspot)).toHaveLength(0);
     });
   });
 
@@ -339,7 +446,7 @@ describe('hubspotHandoff', () => {
       expect(error.message).toBe(
         `HubSpot answered 500 (ticket), category INTERNAL_ERROR, correlation ID ${FAKE_CORRELATION_ID}.`,
       );
-      expect(hubspot.requests.filter(({ path }) => path.endsWith('/tickets'))).toHaveLength(1);
+      expect(ticketRequests(hubspot)).toHaveLength(1);
     });
 
     it('throws on a 401', async () => {
@@ -352,14 +459,40 @@ describe('hubspotHandoff', () => {
       expect(hubspot.requests).toHaveLength(1);
     });
 
-    it('throws on a redirect without following it', async () => {
+    it('throws on a redirect without following it, and cancels its body', async () => {
       const hubspot = setup();
-      hubspot.queue('ticket', 'redirect');
+      let cancelled = 0;
+      server.use(
+        http.post(TICKETS_URL, () =>
+          partialAnswer(302, {
+            headers: { location: 'https://elsewhere.example/tickets' },
+            onCancel: () => {
+              cancelled += 1;
+            },
+          }),
+        ),
+      );
       const error = await failure(hubspot.send(REPORT));
       expect(error.message).toBe(
         'HubSpot answered with a redirect (302), which is not followed (ticket).',
       );
-      expect(hubspot.requests).toHaveLength(2);
+      await vi.waitFor(() => expect(cancelled).toBe(1));
+    });
+
+    it('cancels the body of a created ticket unread', async () => {
+      const hubspot = setup();
+      let cancelled = 0;
+      server.use(
+        http.post(TICKETS_URL, () =>
+          partialAnswer(201, {
+            onCancel: () => {
+              cancelled += 1;
+            },
+          }),
+        ),
+      );
+      await hubspot.send(REPORT);
+      await vi.waitFor(() => expect(cancelled).toBe(1));
     });
 
     it('throws on a network error, with it as the cause', async () => {
@@ -371,15 +504,37 @@ describe('hubspotHandoff', () => {
       expect(hubspot.requests).toHaveLength(2);
     });
 
-    it('throws when HubSpot does not answer', async () => {
+    it('throws when the contact answer stalls', async () => {
       const hubspot = setup();
-      hubspot.queue('contact', 'no-answer');
-      const startedAt = Date.now();
+      server.use(http.post(CONTACTS_UPSERT_URL, () => partialAnswer(200)));
+      const startedAt = performance.now();
       const error = await failure(hubspot.send(REPORT));
       expect(error.message).toBe('HubSpot did not answer within 4000 ms (contact).');
-      expect(Date.now() - startedAt).toBeLessThan(6000);
-      expect(hubspot.requests).toHaveLength(1);
+      expect(performance.now() - startedAt).toBeLessThan(6000);
+      expect(ticketRequests(hubspot)).toHaveLength(0);
     }, 10_000);
+
+    it('throws when the contact answer is cut off, with the error as the cause', async () => {
+      const hubspot = setup();
+      server.use(http.post(CONTACTS_UPSERT_URL, () => partialAnswer(200, { cutAfterMs: 10 })));
+      const error = await failure(hubspot.send(REPORT));
+      expect(error.message).toBe("HubSpot's answer was cut off (contact).");
+      expect(error.cause).toBeInstanceOf(Error);
+      expect(ticketRequests(hubspot)).toHaveLength(0);
+    });
+
+    it("reads a refusal's body only within the request's time", async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const hubspot = setup();
+      server.use(
+        upsertLeaving(1000),
+        http.post(TICKETS_URL, () => partialAnswer(500)),
+      );
+      const startedAt = performance.now();
+      const error = await failure(hubspot.send(REPORT));
+      expect(error.message).toBe('HubSpot answered 500 (ticket).');
+      expect(performance.now() - startedAt).toBeLessThan(2500);
+    });
 
     it('sends no ticket when the upsert fails', async () => {
       const hubspot = setup();
@@ -391,16 +546,25 @@ describe('hubspotHandoff', () => {
       ]);
     });
 
-    it('throws when the upsert answers without a contact', async () => {
-      const hubspot = setup();
-      server.use(
-        http.post(CONTACTS_UPSERT_URL, () =>
+    const withoutContact: readonly [string, () => Response, number][] = [
+      [
+        'with errors only',
+        () =>
           HttpResponse.json({ status: 'COMPLETE', errors: [{ status: 'error' }] }, { status: 207 }),
-        ),
-      );
+        207,
+      ],
+      ['an empty ID', () => HttpResponse.json({ status: 'COMPLETE', results: [{ id: '' }] }), 200],
+      ['a numeric ID', () => HttpResponse.json({ status: 'COMPLETE', results: [{ id: 42 }] }), 200],
+      ['a null result', () => HttpResponse.json({ status: 'COMPLETE', results: [null] }), 200],
+      ['a body of null', () => HttpResponse.text('null'), 200],
+      ['a body that is not JSON', () => HttpResponse.text('<html>OK</html>'), 200],
+    ];
+    it.each(withoutContact)('throws when the upsert answers %s', async (_, answer, status) => {
+      const hubspot = setup();
+      server.use(http.post(CONTACTS_UPSERT_URL, answer));
       const error = await failure(hubspot.send(REPORT));
-      expect(error.message).toBe('HubSpot answered 207 without a contact ID (contact).');
-      expect(hubspot.requests).toHaveLength(0);
+      expect(error.message).toBe(`HubSpot answered ${status} without a contact ID (contact).`);
+      expect(ticketRequests(hubspot)).toHaveLength(0);
     });
 
     it('keeps the token and the visitor text HubSpot quotes out of the message', async () => {
@@ -434,12 +598,15 @@ describe('hubspotHandoff', () => {
 
   describe('construction', () => {
     it.each([
+      ['no token', {} as HubSpotHandoffOptions],
       ['an empty token', { token: '   ' }],
       ['a token with an inner space', { token: `${TOKEN} x` }],
       ['a token with a control character', { token: `${TOKEN}\u0000` }],
       ['pipeline without stage', { token: TOKEN, pipeline: '0' }],
-      ['a non-numeric owner', { token: TOKEN, owner: 'ada' }],
+      ['a pipeline with a slash', { token: TOKEN, pipeline: 'support/main', stage: '1' }],
       ['a stage with a slash', { token: TOKEN, stage: '1/2' }],
+      ['a non-numeric owner', { token: TOKEN, owner: 'ada' }],
+      ['an owner given as a number', { token: TOKEN, owner: 987654 as unknown as string }],
     ])('refuses %s', (_, options) => {
       let error: unknown;
       try {
