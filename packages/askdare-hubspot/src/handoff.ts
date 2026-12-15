@@ -1,0 +1,142 @@
+import type { ChatHandoffReport } from '@boldare/askdare/next';
+import { HubSpotHandoffError } from './error';
+import { HUBSPOT_API_VERSION, hubspotRequest, statusError } from './request';
+import { HANDOFF_ID_PROPERTY, ticketRefusal } from './ticket-refusal';
+import { ticketContent, ticketSubject } from './ticket-text';
+
+export interface HubSpotHandoffOptions {
+  /**
+   * A HubSpot service key, or an existing private app token, with the `tickets`,
+   * `crm.objects.contacts.read` and `crm.objects.contacts.write` scopes. Keep it in the environment.
+   */
+  readonly token: string;
+  /** The internal ID of the ticket pipeline. Default: the account's default pipeline. Needs `stage`. */
+  readonly pipeline?: string | undefined;
+  /** The internal ID of the ticket status a handoff starts in. Default: `1`, the default pipeline's first. */
+  readonly stage?: string | undefined;
+  /** The numeric ID of the HubSpot owner each ticket is assigned to. Default: none. */
+  readonly owner?: string | undefined;
+}
+
+const PIPELINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const OWNER_ID = /^\d{1,20}$/;
+const UNSAFE_TOKEN = /[\s\p{Cc}]/u;
+/** The pattern the handoff form applies to its `email` field. */
+const EMAIL =
+  /^[^\s@]{1,64}@(?=.{1,253}$)(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+\p{L}{2,63}$/u;
+const DEFAULT_STAGE = '1';
+const OBJECTS = `/crm/objects/${HUBSPOT_API_VERSION}`;
+
+const invalid = (message: string): TypeError =>
+  new TypeError(`[askdare] hubspotHandoff: ${message}`);
+
+function parseId(name: string, value: unknown, pattern: RegExp, rule: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !pattern.test(value))
+    throw invalid(`\`${name}\` must be ${rule}.`);
+  return value;
+}
+
+function visitorEmail(report: ChatHandoffReport): string | undefined {
+  const fromContact = report.contact?.['email'];
+  const candidate = (
+    typeof fromContact === 'string' ? fromContact : report.identity?.email
+  )?.trim();
+  return candidate && EMAIL.test(candidate) ? candidate : undefined;
+}
+
+function contactId(result: unknown): string | undefined {
+  if (typeof result !== 'object' || result === null) return undefined;
+  const { results } = result as { results?: unknown };
+  const first: unknown = Array.isArray(results) ? results[0] : undefined;
+  if (typeof first !== 'object' || first === null) return undefined;
+  const { id } = first as { id?: unknown };
+  return typeof id === 'string' && id !== '' ? id : undefined;
+}
+
+/**
+ * A handoff transport that turns each report into a HubSpot ticket, associated with the visitor's
+ * contact, found or created by email. One ticket per report `id`. Only a `429` is retried, once.
+ * Throws a `HubSpotHandoffError` when HubSpot did not take the ticket.
+ */
+export function hubspotHandoff(
+  options: HubSpotHandoffOptions,
+): (report: ChatHandoffReport) => Promise<void> {
+  const token = typeof options.token === 'string' ? options.token.trim() : '';
+  if (!token || UNSAFE_TOKEN.test(token)) {
+    throw invalid('`token` must be a HubSpot service key, with no spaces or control characters.');
+  }
+  const idRule = '1 to 64 letters, digits, `_` or `-` (an internal ID)';
+  const pipeline = parseId('pipeline', options.pipeline, PIPELINE_ID, idRule);
+  const stage = parseId('stage', options.stage, PIPELINE_ID, idRule);
+  const owner = parseId('owner', options.owner, OWNER_ID, 'a numeric owner ID');
+  if (pipeline !== undefined && stage === undefined) {
+    throw invalid("`pipeline` needs `stage`: each pipeline's statuses have their own IDs.");
+  }
+
+  return async (report) => {
+    const startedAt = Date.now();
+    const email = visitorEmail(report);
+
+    let contact: string | undefined;
+    if (email) {
+      const answer = await hubspotRequest({
+        token,
+        step: 'contact',
+        path: `${OBJECTS}/contacts/batch/upsert`,
+        // An upsert overwrites what it writes: only the email, so a visitor who types someone
+        // else's address can't change that person's record.
+        body: { inputs: [{ idProperty: 'email', id: email, properties: { email } }] },
+        startedAt,
+        readResult: true,
+      });
+      if (!answer.ok) throw statusError('contact', answer.status, answer.body);
+      contact = contactId(answer.result);
+      if (contact === undefined) {
+        throw new HubSpotHandoffError(
+          `HubSpot answered ${answer.status} without a contact ID (contact).`,
+        );
+      }
+    }
+
+    const answer = await hubspotRequest({
+      token,
+      step: 'ticket',
+      path: `${OBJECTS}/tickets`,
+      body: {
+        properties: {
+          subject: ticketSubject(report),
+          content: ticketContent(report, email),
+          hs_pipeline_stage: stage ?? DEFAULT_STAGE,
+          [HANDOFF_ID_PROPERTY]: report.id,
+          ...(pipeline === undefined ? {} : { hs_pipeline: pipeline }),
+          ...(owner === undefined ? {} : { hubspot_owner_id: owner }),
+        },
+        ...(contact === undefined
+          ? {}
+          : {
+              associations: [
+                {
+                  to: { id: contact },
+                  // Ticket to contact.
+                  types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 16 }],
+                },
+              ],
+            }),
+      },
+      startedAt,
+      readResult: false,
+    });
+    if (answer.ok) return;
+    switch (ticketRefusal(answer.status, answer.body)) {
+      case 'duplicate':
+        return;
+      case 'missing-property':
+        throw new HubSpotHandoffError(
+          `The ticket property ${HANDOFF_ID_PROPERTY} does not exist in HubSpot. Create it as the README says.`,
+        );
+      case 'other':
+        throw statusError('ticket', answer.status, answer.body);
+    }
+  };
+}
