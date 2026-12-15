@@ -244,7 +244,7 @@ allow: [
 
 - Fixed arguments leave the schema the model gets, and a call in which the model sets one is refused. askdare merges them into the model's arguments and checks the result against the tool's full schema before the call.
 - A value is JSON, or a function that returns JSON. A function runs on every call, so it handles an anonymous visitor (`identity` undefined) itself.
-- Only top-level properties can be fixed, each as a whole. A fixed name the schema doesn't list, a value that doesn't fit it, or a schema that combines schemas at its root (`anyOf`, `allOf`, `$ref` and the like) leaves the tool out, and `doctor` fails.
+- Only top-level properties can be fixed, each as a whole. A fixed name the schema doesn't list, a value that doesn't fit it, a schema that combines schemas at its root (`anyOf`, `allOf`, `$ref` and the like), or a `$ref` elsewhere that may lead into a fixed property leaves the tool out, and `doctor` fails.
 - The fingerprint stays the server's definition, and `approval.summary` gets only the model's arguments.
 
 ### Approval and `readOnlyHint`

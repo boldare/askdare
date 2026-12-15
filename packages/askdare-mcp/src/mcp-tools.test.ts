@@ -879,6 +879,10 @@ describe('mcpTools: fixed arguments', () => {
       ['unevaluatedProperties', false],
       ['minProperties', 1],
       ['maxProperties', 5],
+      ['const', { repoName: 'boldare/askdare', question: 'How?' }],
+      ['enum', [{ repoName: 'boldare/askdare', question: 'How?' }]],
+      // `#` would recurse into the root on every check, and the validator gives up on the schema.
+      ['$recursiveRef', '#/$defs/base'],
     ];
     for (const [keyword, value] of roots) {
       server.tools.set('rooted', {
@@ -1070,6 +1074,7 @@ describe('mcpTools: fixed arguments', () => {
         })(),
       ),
     ).toThrow(/must be an object of argument names and values$/);
+    expect(bad(null)).toThrow(/arguments of "a" must be an object of argument names and values$/);
     expect(bad({ a: 'x', '': 'y' })).toThrow(/must name each argument$/);
     expect(bad({ a: 'x', b: ['ok', Number.NaN] })).toThrow(/must be JSON values or functions$/);
     expect(bad({ a: { ok: 1, no: Number.NaN } })).toThrow(/must be JSON values or functions$/);
@@ -1095,6 +1100,319 @@ describe('mcpTools: fixed arguments', () => {
     loop.push(loop);
     expect(make(loop)).toThrow(/arguments/);
   });
+
+  /** A tool named `assign` with these properties and root keywords, read-only. */
+  const assign = (properties: Record<string, object>, extra: Record<string, unknown> = {}) => {
+    server.tools.set('assign', {
+      definition: {
+        name: 'assign',
+        description: 'Assigns a task.',
+        inputSchema: {
+          type: 'object',
+          properties,
+          ...extra,
+        } as TestTool['definition']['inputSchema'],
+        annotations: { readOnlyHint: true },
+      },
+      call: () => ({ content: [{ type: 'text', text: 'assigned' }] }),
+    });
+  };
+
+  it('leaves the tool out when the rest of its schema may refer into a fixed property', async () => {
+    const generic = "has a $ref outside $defs and its other properties, so one property can't";
+    const targeted = 'another part of its input schema refers to it with $ref';
+    const cases: {
+      label: string;
+      properties: Record<string, object>;
+      extra?: Record<string, unknown>;
+      fixed: Record<string, string>;
+      refusal: string;
+    }[] = [
+      {
+        // zod-to-json-schema writes this when a server reuses one schema for two properties.
+        label: 'a property that refers to the fixed one',
+        properties: { tenant: { type: 'string' }, owner: { $ref: '#/properties/tenant' } },
+        extra: { required: ['tenant', 'owner'], additionalProperties: false },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": ${targeted}`,
+      },
+      {
+        label: 'a definition that refers to the fixed one',
+        properties: { tenant: { type: 'string' }, owner: { $ref: '#/$defs/Owner' } },
+        extra: { $defs: { Owner: { $ref: '#/properties/tenant' } } },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": ${targeted}`,
+      },
+      {
+        label: 'a percent-encoded pointer',
+        properties: { tenant: { type: 'string' }, owner: { $ref: '#/properties/ten%61nt' } },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": ${targeted}`,
+      },
+      {
+        label: 'an escaped "/" in the name',
+        properties: { 'a/b': { type: 'string' }, owner: { $ref: '#/properties/a~1b' } },
+        fixed: { 'a/b': 't-1' },
+        refusal: `"a/b": ${targeted}`,
+      },
+      {
+        label: 'an escaped "~" in the name',
+        properties: { 'a~b': { type: 'string' }, owner: { $ref: '#/properties/a~0b' } },
+        fixed: { 'a~b': 't-1' },
+        refusal: `"a~b": ${targeted}`,
+      },
+      {
+        label: 'the whole schema',
+        properties: {
+          tenant: { type: 'string' },
+          children: { type: 'array', items: { $ref: '#' } },
+        },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": its input schema ${generic}`,
+      },
+      {
+        label: 'an anchor',
+        properties: { tenant: { type: 'string' }, owner: { $ref: '#owner' } },
+        extra: { $defs: { Owner: { $anchor: 'owner', type: 'string' } } },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": its input schema ${generic}`,
+      },
+      {
+        label: 'another document',
+        properties: {
+          tenant: { type: 'string' },
+          owner: { $ref: 'https://schemas.example.com/owner' },
+        },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": its input schema ${generic}`,
+      },
+      {
+        label: 'a pointer that is not valid percent-encoding',
+        properties: { tenant: { type: 'string' }, owner: { $ref: '#/properties/%E0%A4%A' } },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": its input schema ${generic}`,
+      },
+      {
+        label: 'the properties as a whole',
+        properties: { tenant: { type: 'string' }, owner: { $ref: '#/properties' } },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": its input schema ${generic}`,
+      },
+      {
+        label: 'a keyword other than $defs, definitions or properties',
+        properties: { tenant: { type: 'string' }, owner: { $ref: '#/additionalProperties/items' } },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": its input schema ${generic}`,
+      },
+      {
+        label: 'a nested $recursiveRef',
+        properties: { tenant: { type: 'string' }, owner: { $recursiveRef: '#' } },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": its input schema ${generic}`,
+      },
+      {
+        label: 'a nested $dynamicRef',
+        properties: { tenant: { type: 'string' }, owner: { $dynamicRef: '#meta' } },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": its input schema ${generic}`,
+      },
+    ];
+    for (const { label, properties, extra, fixed, refusal } of cases) {
+      assign(properties, extra);
+      const report = vi.fn();
+      const [tool] = mcpTools({
+        server: 'tasks',
+        url: server.url,
+        allow: [{ name: 'assign', arguments: fixed }],
+      });
+      expect(await tool?.load?.(loadContext(report)), label).toBeUndefined();
+      expect(String(report.mock.calls[0]?.[0]?.message), label).toContain(
+        `"assign" is left out: it can't fix ${refusal}`,
+      );
+      const checks = (await tool?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
+      expect(
+        checks.filter((check) => check.status === 'fail').map((check) => check.title),
+        label,
+      ).toEqual([expect.stringContaining(`can't fix ${refusal.replace(':', ` of "assign":`)}`)]);
+    }
+  });
+
+  it('keeps references into $defs, definitions and the properties that stay', async () => {
+    const cases: {
+      label: string;
+      properties: Record<string, object>;
+      extra?: Record<string, unknown>;
+    }[] = [
+      {
+        label: '$defs',
+        properties: { tenant: { type: 'string' }, owner: { $ref: '#/$defs/Owner' } },
+        extra: { $defs: { Owner: { type: 'string' } } },
+      },
+      {
+        label: 'definitions',
+        properties: { tenant: { type: 'string' }, owner: { $ref: '#/definitions/Owner' } },
+        extra: { definitions: { Owner: { type: 'string' } } },
+      },
+      {
+        label: 'a property that stays',
+        properties: {
+          tenant: { type: 'string' },
+          manager: { type: 'string' },
+          owner: { $ref: '#/properties/manager' },
+        },
+      },
+      {
+        // The fixed property's own references leave with it, even one askdare can't follow.
+        label: 'the fixed property’s own anchor',
+        properties: { tenant: { $ref: '#tenant' }, owner: { type: 'string' } },
+        extra: { $defs: { Tenant: { $anchor: 'tenant', type: 'string', pattern: '^t-' } } },
+      },
+      {
+        // A property named $ref holds a schema, not a reference.
+        label: 'a property named $ref',
+        properties: { tenant: { type: 'string' }, $ref: { type: 'string' } },
+      },
+    ];
+    for (const { label, properties, extra } of cases) {
+      assign(properties, extra);
+      const report = vi.fn();
+      const [tool] = mcpTools({
+        server: 'tasks',
+        url: server.url,
+        allow: [{ name: 'assign', arguments: { tenant: 't-1' } }],
+      });
+      const loaded = await tool?.load?.(loadContext(report));
+      expect(report, label).not.toHaveBeenCalled();
+      const { tenant: _fixed, ...kept } = properties;
+      expect(loaded?.parameters, label).toEqual({ type: 'object', properties: kept, ...extra });
+    }
+  });
+
+  it('fixes a property whose own schema uses a $ref or oneOf, checking the value against it', async () => {
+    assign(
+      {
+        tenant: { $ref: '#/$defs/Tenant' },
+        region: { oneOf: [{ const: 'eu' }, { const: 'us' }] },
+        title: { type: 'string' },
+      },
+      { $defs: { Tenant: { type: 'string', pattern: '^t-' } } },
+    );
+    const load = async (fixed: Record<string, string>) => {
+      const report = vi.fn();
+      const [tool] = mcpTools({
+        server: 'tasks',
+        url: server.url,
+        allow: [{ name: 'assign', arguments: fixed }],
+      });
+      const loaded = await tool?.load?.(loadContext(report));
+      return { loaded, message: String(report.mock.calls[0]?.[0]?.message) };
+    };
+    const fits = await load({ tenant: 't-1', region: 'eu' });
+    expect(fits.loaded?.parameters).toEqual({
+      type: 'object',
+      properties: { title: { type: 'string' } },
+      $defs: { Tenant: { type: 'string', pattern: '^t-' } },
+    });
+    expect((await load({ tenant: 'x-1' })).message).toContain(
+      `can't fix "tenant": its value doesn't fit the input schema`,
+    );
+    expect((await load({ region: 'asia' })).message).toContain(
+      `can't fix "region": its value doesn't fit the input schema`,
+    );
+  });
+
+  it('leaves out only the tool whose schema has no properties, not the rest of the server', async () => {
+    server.tools.set('bare', {
+      definition: {
+        name: 'bare',
+        description: 'No properties.',
+        inputSchema: { type: 'object' },
+        annotations: { readOnlyHint: true },
+      },
+    });
+    const report = vi.fn();
+    const [find, bare] = mcpTools({
+      server: 'crm',
+      url: server.url,
+      allow: ['find_contact', { name: 'bare', arguments: { tenant: 't-1' } }],
+    });
+    expect(await find?.load?.(loadContext(report))).toBeDefined();
+    expect(await bare?.load?.(loadContext(report))).toBeUndefined();
+    expect(String(report.mock.calls[0]?.[0]?.message)).toContain(
+      `"bare" is left out: it can't fix "tenant": it isn't a top-level property`,
+    );
+  });
+
+  it('checks fixed arguments only after the fingerprint, the description, the approval and the schema', async () => {
+    server.tools.set('long', {
+      definition: {
+        name: 'long',
+        description: 'x'.repeat(4_001),
+        inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
+        annotations: { readOnlyHint: true },
+      },
+    });
+    server.tools.set('odd', {
+      definition: {
+        name: 'odd',
+        description: 'Odd schema.',
+        inputSchema: { type: 'object', $schema: 'https://example.com/my-dialect' },
+        annotations: { readOnlyHint: true },
+      },
+    });
+    const unfixable = { project: 'p-1' };
+    const cases = [
+      {
+        entry: {
+          name: 'find_contact',
+          fingerprint: `sha256:${'0'.repeat(32)}`,
+          arguments: unfixable,
+        },
+        warning: 'changed',
+      },
+      { entry: { name: 'long', arguments: unfixable }, warning: 'longer than 4000' },
+      { entry: { name: 'create_ticket', arguments: unfixable }, warning: 'readOnlyHint' },
+      { entry: { name: 'odd', arguments: unfixable }, warning: 'could not be checked' },
+    ];
+    for (const { entry, warning } of cases) {
+      const [tool] = mcpTools({ server: 'crm', url: server.url, allow: [entry] });
+      const checks = (await tool?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
+      expect(
+        checks.filter((check) => check.status === 'fail'),
+        entry.name,
+      ).toEqual([]);
+      expect(
+        checks.some((check) => check.status === 'warn' && check.title.includes(warning)),
+        entry.name,
+      ).toBe(true);
+    }
+  });
+
+  it('runs a function on every call, with the same context headers gets', async () => {
+    const contexts: unknown[] = [];
+    const headers = vi.fn((context: { operation: string }) => {
+      if (context.operation === 'call') contexts.push(context);
+      return {};
+    });
+    const tenant = vi.fn(
+      (context: { identity?: { id: string } | undefined }) => context.identity?.id ?? 'user-0',
+    );
+    const [find] = mcpTools({
+      server: 'shop',
+      url: server.url,
+      headers,
+      allow: [{ name: 'find_order', arguments: { tenant } }],
+    });
+    await find?.execute({ order: 'A-1' }, callContext());
+    await find?.execute(
+      { order: 'A-2' },
+      { ...callContext(), identity: { id: 'user-8', claims: {} } },
+    );
+    expect(server.calls.map((call) => call.args['tenant'])).toEqual(['user-7', 'user-8']);
+    expect(tenant).toHaveBeenCalledTimes(2);
+    expect(tenant.mock.calls[0]?.[0]).toBe(contexts[0]);
+    expect(tenant.mock.calls[1]?.[0]).toBe(contexts[1]);
+  });
 });
 
 describe('mcpTools: each result once', () => {
@@ -1111,6 +1429,28 @@ describe('mcpTools: each result once', () => {
         structuredContent: { result: ANSWER },
       })),
     ).toEqual({ text: ANSWER });
+  });
+
+  it('sends the string itself when the text is the string as JSON', async () => {
+    // What the SDK's McpServer sends a 2025 client for a tool that returns a string.
+    expect(
+      await resultOf(() => ({
+        content: [{ type: 'text', text: JSON.stringify('abc') }],
+        structuredContent: { result: 'abc' },
+      })),
+    ).toEqual({ text: 'abc' });
+  });
+
+  it('still counts the blocks it drops when it keeps one copy', async () => {
+    expect(
+      await resultOf(() => ({
+        content: [
+          { type: 'text', text: ANSWER },
+          { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+        ],
+        structuredContent: { result: ANSWER },
+      })),
+    ).toEqual({ text: ANSWER, omittedContent: 1 });
   });
 
   it('sends structured content serialized as text as the structured content only', async () => {

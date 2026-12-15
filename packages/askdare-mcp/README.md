@@ -60,7 +60,7 @@ An `allow` entry:
 
 - `name`: the tool's name as the server lists it, letters, digits, `_` and `-`;
 - `approval`: `{ summary: (input) => string }` makes the visitor approve every call with that sentence; `false` runs it without approval; absent, it runs without approval only if the server marks it `readOnlyHint: true`, and is left out otherwise;
-- `fingerprint`: the one `doctor` printed for the tool. When the server's definition changes, the tool sits out every turn until you pin the new one;
+- `fingerprint`: the one `doctor` printed for the tool. When the server's definition changes, the tool sits out every turn until you pin the new one.
 - `arguments`: values for the tool's arguments from your code, never from the model, such as `{ repoName: 'acme/docs' }`. A value is JSON, or a function of the call's context. See [Fixed arguments](#fixed-arguments).
 
 ## What it does
@@ -68,7 +68,7 @@ An `allow` entry:
 - **Only the allowed tools exist.** A tool the server lists but `allow` doesn't name never reaches the model, and a call to it is an unknown tool.
 - **Definitions come from the server.** The description and input schema come from `tools/list`, read before a turn and reused for 10 minutes by every turn of the instance. A listing that fails or takes over 5 s leaves the server's tools out of the turn; `onError` hears about it once until a listing succeeds, and it is tried again after 30 s.
 - **Arguments are checked** against the listed schema before the call, with `@cfworker/json-schema` (bundled in the SDK), which interprets the schema and never fetches a remote `$ref`. The schema goes to the model with `strict: true` only when it surely fits OpenAI's strict mode, and `strict: false` otherwise. A tool whose schema can't be checked, or whose description is longer than 4,000 characters, is left out.
-- **Results:** the text content and `structuredContent` go to the model. When the text is the same data as `structuredContent` (the same string, or JSON equal to it or to its `{ result }` wrapper), the model gets one copy: a string as `text`, any other JSON as `structuredContent`, as the server sent it. Both are wrapped as untrusted data whatever the bot's `toolResults` says, within askdare's 16,000-character cap. Images, audio and resources are dropped and never fetched; the model is told how many were (`omittedContent`). An `isError` result is a failed call, and the model sees askdare's "The tool failed.", never the server's text.
+- **Results:** the text content and `structuredContent` go to the model. When the text is the same data as `structuredContent` (the same string, or JSON equal to it or to its `{ result }` wrapper), the model gets one copy: a string as `text`, any other JSON as `structuredContent`, as the server sent it. Both are wrapped as untrusted data whatever the bot's `toolResults` says, within askdare's 16,000-character cap. Images, audio and resources are dropped and never fetched, and the model is told how many were (`omittedContent`). An `isError` result is a failed call, and the model sees askdare's "The tool failed.", never the server's text.
 - **Calls:** each listing and each call opens its own connection and closes it after, so one visitor's headers never carry another's call. Redirects fail the request; each response is read up to 1 MB. Every call counts against the bot's `limits.remoteCalls` (per turn and per day).
 - **No client capabilities:** the client declares no sampling, roots or elicitation and fulfils no input request, so a server can't make the model write, read your files or prompt the visitor.
 - **Logs:** askdare logs the tool's name and an error's class, never the URL, headers, arguments or results.
@@ -112,8 +112,8 @@ const crm = mcpTools({
 - **The model never sees them.** Fixed arguments leave the schema the model gets, from `properties` and `required`. A call in which the model sets one is refused, and the model is told to leave it out.
 - **The merged arguments are checked.** askdare adds the fixed arguments to the model's and checks the result against the tool's full schema before the call. Nothing is sent when it doesn't fit.
 - **A function** gets the call's context (`{ operation: 'call', tool, botId, visitorId, locale, identity, source }`) and must return a JSON value. `identity` is undefined for an anonymous visitor, so the function decides what that visitor gets. When it throws, the call fails with its error.
-- **Only top-level properties** can be fixed, each as a whole. A property whose own schema uses `anyOf`, `oneOf` or a `$ref` can be fixed, and its value is checked against that schema. A nested property can't: fix the top-level property that holds it. A schema that combines schemas or constrains the properties as a whole at its root (`allOf`, `anyOf`, `oneOf`, `not`, `if`, `$ref`, `patternProperties`, `minProperties` and the like) leaves the tool out.
-- **A fixed argument that doesn't fit leaves the tool out.** A name the schema doesn't list at the top level, or a value it refuses, keeps the tool out of every turn, `onError` hears about it, and `doctor` fails. A function's value is only known at a call, so `doctor` checks its name only.
+- **Only top-level properties** can be fixed, each as a whole. A property whose own schema uses `anyOf`, `oneOf` or a `$ref` can be fixed, and its value is checked against that schema. A nested property can't: fix the top-level property that holds it. A schema that combines schemas or constrains the properties as a whole at its root (`allOf`, `anyOf`, `oneOf`, `not`, `if`, `$ref`, `patternProperties`, `minProperties`, `const` and the like) leaves the tool out. Outside the fixed properties, a `$ref` must point into `$defs`, `definitions` or a property the model keeps. One that points into a fixed property, to the whole schema, to an anchor or to another document leaves the tool out too.
+- **A fixed argument that doesn't fit leaves the tool out.** A name the schema doesn't list at the top level, a value it refuses, or a schema it can't be taken out of keeps the tool out of every turn, `onError` hears about it, and `doctor` fails. A function's value is only known at a call, so `doctor` checks its name only.
 - **The fingerprint doesn't change.** It covers the server's definition, not your `arguments`.
 - **`approval.summary`** gets only the model's arguments, without the fixed ones.
 
@@ -137,7 +137,7 @@ For each server, `askdare doctor` checks that it answers and lists its tools wit
 
 ## Where the data goes
 
-What the model passes to a tool, which can include what the visitor typed, goes to the MCP server with your fixed arguments, under that server's retention and residency, not OpenAI's. List it in your privacy notice as you would any processor of the visitor's data. A compromised or malicious server can try to steer the model through its descriptions and results; pinned fingerprints, the untrusted wrapper and approval limit what it can do, but only allow servers you trust (`THREAT_MODEL.md`, T39).
+What the model passes to a tool, which can include what the visitor typed, goes to the MCP server with your fixed arguments, under that server's retention and residency, not OpenAI's. List it in your privacy notice as you would any processor of the visitor's data. A compromised or malicious server can try to steer the model through its descriptions and results. Pinned fingerprints, the untrusted wrapper and approval limit what it can do, but only allow servers you trust (`THREAT_MODEL.md`, T39).
 
 ## Requirements
 

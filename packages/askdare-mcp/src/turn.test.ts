@@ -363,6 +363,47 @@ describe('MCP tools in a turn', () => {
     expect(mcp.calls).toEqual([]);
   });
 
+  it('gives approval.summary the model’s arguments, without the fixed ones', async () => {
+    mcp.tools.set('file_ticket', {
+      definition: {
+        name: 'file_ticket',
+        description: 'Files a ticket for a tenant.',
+        inputSchema: {
+          type: 'object',
+          properties: { tenant: { type: 'string' }, title: { type: 'string' } },
+          required: ['tenant', 'title'],
+          additionalProperties: false,
+        },
+      },
+      call: () => ({ content: [{ type: 'text', text: 'filed' }] }),
+    });
+    const bot = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'Help.',
+      tools: mcpTools({
+        server: 'crm',
+        url: mcp.url,
+        allow: [
+          {
+            name: 'file_ticket',
+            arguments: { tenant: 'tenant-1' },
+            approval: { summary: (input) => `File ${JSON.stringify(input)}` },
+          },
+        ],
+      }),
+    });
+    steps(
+      callStep([{ id: 'a', name: 'crm__file_ticket', args: '{"title":"Printer broken"}' }]),
+      textTurnEvents(['Unused.']),
+    );
+    const { events } = await run(bot, { requestApproval: async () => 'handle-1' });
+    expect(events.filter((event) => event.type === 'tool.approval')).toEqual([
+      expect.objectContaining({ summary: 'File {"title":"Printer broken"}' }),
+    ]);
+    expect(mcp.calls).toEqual([]);
+  });
+
   it('leaves the server’s tools out of a turn when it can’t be listed', async () => {
     mcp.failWith = 503;
     const report = vi.fn();

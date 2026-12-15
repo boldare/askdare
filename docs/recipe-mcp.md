@@ -4,8 +4,8 @@ The "askdare docs" chat on this site answers from these docs. When they don't co
 
 It is the plumbing a team would use for its own CRM's or ticket system's MCP server, on data anyone may read. It combines:
 
-- [`mcpTools`](tools.md#tools-from-an-mcp-server) from `@boldare/askdare-mcp`, with one allowed tool, its fingerprint pinned and the repository fixed;
-- the bot's [remote call limits](tools.md#tools-from-an-mcp-server) (`limits.remoteCalls`);
+- [`mcpTools`](tools.md#tools-from-an-mcp-server) from `@boldare/askdare-mcp`, with one allowed tool, its fingerprint pinned and the repository fixed.
+- The bot's [remote call limits](tools.md#tools-from-an-mcp-server) (`limits.remoteCalls`).
 - `askdare doctor`'s MCP checks, in CI.
 
 ## Why DeepWiki

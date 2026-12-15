@@ -25,7 +25,13 @@ const WHOLE_SCHEMA_KEYWORDS: readonly string[] = [
   'unevaluatedProperties',
   'minProperties',
   'maxProperties',
+  'const',
+  'enum',
+  '$recursiveRef',
 ];
+
+/** Keywords whose string value refers to another schema. */
+const REFERENCE_KEYWORDS: ReadonlySet<string> = new Set(['$ref', '$dynamicRef', '$recursiveRef']);
 
 /** An `allow` entry's fixed arguments by name: a JSON value, or a function of the call's context. */
 export type FixedArguments = Readonly<Record<string, unknown>>;
@@ -102,6 +108,54 @@ export function parseFixedArguments(
 }
 
 /**
+ * Where a reference may lead once the fixed properties are gone: the fixed argument it points
+ * into, `true` when askdare can't tell (the whole schema, an anchor, another document), or `false`
+ * for a JSON pointer into `$defs`, `definitions` or a property that stays.
+ */
+function leadsInto(reference: string, fixedNames: ReadonlySet<string>): string | boolean {
+  if (!reference.startsWith('#/')) return true;
+  let pointer: string;
+  try {
+    pointer = decodeURIComponent(reference.slice(2));
+  } catch {
+    return true;
+  }
+  const [first, second] = pointer
+    .split('/')
+    .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
+  if (second === undefined) return true;
+  if (first === '$defs' || first === 'definitions') return false;
+  if (first !== 'properties') return true;
+  return fixedNames.has(second) ? second : false;
+}
+
+/**
+ * The first reference in the schema the model keeps that may lead into a fixed property. The
+ * validator follows a reference only when it checks an argument, so a dangling one would fail
+ * every call instead of leaving the tool out. The fixed properties' own references leave with them.
+ */
+function reachingReference(
+  schema: Record<string, unknown>,
+  fixedNames: ReadonlySet<string>,
+): string | true | undefined {
+  const properties = schema['properties'];
+  const pending: unknown[] = [schema];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (typeof node !== 'object' || node === null) continue;
+    for (const [key, value] of Object.entries(node)) {
+      if (node === properties && fixedNames.has(key)) continue;
+      if (REFERENCE_KEYWORDS.has(key) && typeof value === 'string') {
+        const target = leadsInto(value, fixedNames);
+        if (target !== false) return target;
+      }
+      pending.push(value);
+    }
+  }
+  return undefined;
+}
+
+/**
  * The listed input schema without the fixed arguments, or why they can't be fixed in it. Only
  * top-level properties can be fixed, each as a whole, and each static value must fit the schema.
  */
@@ -128,6 +182,25 @@ export function fixSchema(
       refusal: { argument: missing, reason: "it isn't a top-level property of its input schema" },
     };
   }
+  const fixedNames = new Set(names);
+  const reference = reachingReference(schema, fixedNames);
+  if (reference === true) {
+    return {
+      refusal: {
+        argument: all,
+        reason:
+          "its input schema has a $ref outside $defs and its other properties, so one property can't be taken out of it",
+      },
+    };
+  }
+  if (reference !== undefined) {
+    return {
+      refusal: {
+        argument: reference,
+        reason: 'another part of its input schema refers to it with $ref',
+      },
+    };
+  }
   for (const name of names) {
     const value = fixed[name];
     // A function's value is only known at the call, which checks it.
@@ -139,7 +212,6 @@ export function fixSchema(
       return { refusal: { argument: name, reason: "its value doesn't fit the input schema" } };
     }
   }
-  const fixedNames = new Set(names);
   const reduced: Record<string, unknown> = {
     ...schema,
     properties: Object.fromEntries(
