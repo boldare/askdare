@@ -21,6 +21,13 @@ interface Ticket {
   readonly group_id: number | null;
 }
 
+interface Requester {
+  readonly id: number;
+  readonly email: string;
+  readonly name: string;
+  readonly role: string;
+}
+
 describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zendesk', () => {
   if (!subdomain || !clientId || !clientSecret) return;
   const origin = `https://${subdomain.toLowerCase()}.zendesk.com`;
@@ -79,14 +86,17 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     return (await response.json()) as T;
   }
 
-  async function ticketOf(token: string, report: ChatHandoffReport): Promise<Ticket> {
-    const { tickets } = await read<{ tickets: Ticket[] }>(
+  /** The one ticket of a handoff, and its requester, sideloaded with `include=users`. */
+  async function ticketOf(token: string, report: ChatHandoffReport): Promise<Requester> {
+    const { tickets, users } = await read<{ tickets: Ticket[]; users: Requester[] }>(
       token,
-      `/api/v2/tickets?external_id=${encodeURIComponent(report.id)}`,
+      `/api/v2/tickets?external_id=${encodeURIComponent(report.id)}&include=users`,
     );
     expect(tickets).toHaveLength(1);
     const [ticket] = tickets;
     if (!ticket) throw new Error('No ticket.');
+    const requester = users.find((user) => user.id === ticket.requester_id);
+    if (!requester) throw new Error('No requester.');
     expect(ticket.tags).toEqual(expect.arrayContaining(['askdare', report.reason]));
     expect(ticket.group_id ?? undefined).toBe(groupId);
     const { comments } = await read<{ comments: { public: boolean }[] }>(
@@ -94,7 +104,7 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
       `/api/v2/tickets/${ticket.id}/comments`,
     );
     expect(comments[0]?.public).toBe(false);
-    return ticket;
+    return requester;
   }
 
   it('creates one ticket per handoff and reads them back', async () => {
@@ -107,20 +117,12 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     await send(anonymous);
 
     const token = await readToken();
-    const visitorTicket = await ticketOf(token, withContact);
-    const { user: visitor } = await read<{ user: { email: string; name: string } }>(
-      token,
-      `/api/v2/users/${visitorTicket.requester_id}`,
-    );
+    const visitor = await ticketOf(token, withContact);
     // A new requester with tickets:write alone: the run settles it.
     expect(visitor.email).toBe(email);
     expect(visitor.name).toBe(`Smoke ${run}`);
 
-    const agentTicket = await ticketOf(token, anonymous);
-    const { user: agent } = await read<{ user: { role: string } }>(
-      token,
-      `/api/v2/users/${agentTicket.requester_id}`,
-    );
+    const agent = await ticketOf(token, anonymous);
     expect(agent.role).not.toBe('end-user');
   }, 60_000);
 });
