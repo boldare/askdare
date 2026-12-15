@@ -84,7 +84,7 @@ Each run writes and deletes a few files, the largest 4 MB, under `askdare-smoke/
 Before a release that changes `@boldare/askdare-hubspot`, run its smoke test against a real HubSpot account. The unit tests use a fake, so only this run shows that HubSpot refuses a repeated `askdare_handoff_id` in the shape the add-on expects. It needs no OpenAI key.
 
 1. A free **developer test account**, only for this. Create it from a HubSpot developer account. It has Enterprise features for 90 days, and it expires only after 90 days without API calls.
-2. In it, create the ticket property `askdare_handoff_id` with unique values and a service key with the scopes, both as the [add-on's README](../packages/askdare-hubspot/README.md#set-up-hubspot) says.
+2. In it, create the ticket property `askdare_handoff_id` with unique values and a service key with the scopes, both as the [add-on's README](../packages/askdare-hubspot/README.md#set-up-hubspot) says. The test also reads the ticket back, so give the key `tickets`, or `crm.objects.tickets.read` next to `crm.objects.tickets.write`.
 3. Add the key to `.env.smoke.local` from the clipboard, as with the OpenAI key, not typed into the shell:
 
    ```bash
@@ -98,7 +98,7 @@ Before a release that changes `@boldare/askdare-hubspot`, run its smoke test aga
    pnpm smoke packages/askdare-hubspot
    ```
 
-Each run creates one contact (`askdare-smoke-<random>@example.com`) and one ticket, sends the same handoff twice, reads the ticket back by its handoff ID, and deletes both. Record the date and the result in the pull request.
+Each run creates one contact (`askdare-smoke-<random>@example.com`) and one ticket, sends the same handoff twice, reads the ticket back by its handoff ID, and deletes both. By default, HubSpot also creates a company for `example.com` from the contact's domain. The test doesn't delete it. Record the date and the result in the pull request.
 
 ## 4. Afterwards
 

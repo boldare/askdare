@@ -46,13 +46,15 @@ A value that doesn't fit throws a `TypeError` when `hubspotHandoff()` is called,
 
 ## What reaches HubSpot
 
-- **A contact**, found or created by the visitor's email (`POST /crm/objects/2026-09/contacts/batch/upsert`). Only `email` is written. An upsert overwrites what it writes, so a visitor who types someone else's address can't change that person's name or phone. The email comes from the handoff form's `email` field, or from the signed-in identity. Without a valid email there is no contact. On an account with data privacy settings on, a new contact also needs a legal basis ([below](#accounts-with-data-privacy-settings-on)).
-- **A ticket** (`POST /crm/objects/2026-09/tickets`), associated with the contact:
+- **A contact**, found or created by the visitor's email (`POST /crm/objects/2026-09/contacts/batch/upsert`). Only `email` is written, and `legalBasis` to a new contact when HubSpot asks for one ([below](#accounts-with-data-privacy-settings-on)). An upsert overwrites what it writes, so a visitor who types someone else's address can't change that person's name or phone. The email comes from the handoff form's `email` field, or from the signed-in identity. Without a valid email there is no contact.
+- **A company, from HubSpot itself.** By default, HubSpot creates a company from the email's domain when it creates a contact, and associates the two. That is a setting of your HubSpot account, not something the add-on sends.
+- **A ticket** (`POST /crm/objects/2026-09/tickets`), associated with the contact when there is one:
   - `subject`: fixed text with the bot and the reason, such as "Handoff request from support: a complaint".
   - `content`: plain text with the reason, who asked, the language and time, the handoff, conversation and visitor IDs (the visitor's is a pseudonym), the signed-in user, the contact details, and the last line "Answer the visitor by email from this ticket, at …".
   - `hs_pipeline` and `hs_pipeline_stage` (HubSpot requires both since API version 2026-09), and `hubspot_owner_id` when set.
   - `askdare_handoff_id`: the request's `id`.
 - **The bot's `content` level decides the rest.** With `'none'` (the default), nothing from the conversation. With `'summary'`, also the model's summary. With `'transcript'`, also the visible messages, each under `Visitor:` or `Bot:`. The add-on adds nothing the report doesn't carry. The description holds at most 60,000 characters: the oldest messages are dropped first, with a note that they were cut.
+- **Plain text, with clickable addresses.** HTML and Markdown in the description show as typed. HubSpot's ticket view still turns a bare web address into a link, so a link a visitor wrote is one click away for your team. Treat it like a link in an email from a stranger.
 
 Visitors' text, contact details and allowed content then stay in your HubSpot account under its retention. Name HubSpot in your privacy notice ([Privacy](https://github.com/boldare/askdare/blob/main/docs/privacy.md#handoffs-and-leads)).
 
@@ -72,7 +74,7 @@ Visitors' text, contact details and allowed content then stay in your HubSpot ac
    Or create it with the Properties API, with `"hasUniqueValue": true`. A property can be made unique only when it is created, never later, and a new unique property can't reuse the internal name of a deleted one. So turn unique values on the first time.
 3. **The legal basis**, if your account's data privacy settings are on ([below](#accounts-with-data-privacy-settings-on)).
 4. **The pipeline, the status and the owner**, if the defaults don't fit:
-   - Pipelines and statuses take internal IDs, not their labels. HubSpot's ticket pipeline settings and its Pipelines API show them. Pass them as `pipeline` and `stage`. Set both when your default pipeline isn't HubSpot's original one, whose ID is `0` with statuses `1` (New) to `4` (Closed).
+   - Pipelines and statuses take internal IDs, not their labels. HubSpot's ticket pipeline settings and its Pipelines API show them. Pass them as `pipeline` and `stage`. Without them, tickets go to HubSpot's original pipeline, whose ID is `0` with statuses `1` (New) to `4` (Closed). Set `stage` alone for another status of that pipeline, and both for another pipeline.
    - An owner's ID is not their user ID. HubSpot's Owners API lists it as `id`.
 
 ### Accounts with data privacy settings on
@@ -87,7 +89,7 @@ HubSpot's data privacy settings (Settings, Privacy & Consent) are on by default 
 
 - **`doctor` doesn't reach HubSpot.** Core has no check for an `onHandoff` transport, so `npx @boldare/askdare doctor` can't see the key or the property. Check by hand:
   1. In HubSpot's ticket properties, find `askdare_handoff_id` and confirm that it requires unique values.
-  2. Open the chat, press **Talk to a person**, fill in the form with your own email, and find the ticket in HubSpot with that contact.
+  2. Open the chat, press **Talk to a person**, fill in the form with your own email, and find the ticket in HubSpot. It is associated with your contact, unless HubSpot asked for a legal basis that you didn't set ([above](#accounts-with-data-privacy-settings-on)).
 - **When it fails,** the visitor sees "failed" (or "saved", with `onLead`), and `onError` gets `internal_error` with the class name `HubSpotHandoffError`, never its message. If you log the error yourself, its message names the step (`contact` or `ticket`) and what went wrong: a timeout, a broken connection, a redirect, or HubSpot's status. With a status come HubSpot's category and correlation ID when its answer has them. The correlation ID identifies the request at HubSpot. The message never holds the token, the report or HubSpot's own message.
 
 ## Failures, retries, duplicates and rate limits
@@ -96,7 +98,7 @@ HubSpot's data privacy settings (Settings, Privacy & Consent) are on by default 
 - **Only a `429` is retried,** once, after a second, if the time allows. A `401`, `403`, `5xx`, a network error, an answer cut off or a timeout throws at once, and the handoff ends failed. So does an email HubSpot refuses for the contact.
 - **Duplicates count as delivered.** HubSpot has no idempotency header, so the unique property stands in for one. When HubSpot refuses a ticket because `askdare_handoff_id` already has that value, the same handoff was already delivered, and the call resolves. A handoff makes one ticket.
 - **A missing property throws** "The ticket property askdare_handoff_id does not exist in HubSpot", and is never taken as a duplicate.
-- **Rate limits:** each handoff makes one request (no email) or two, plus one per `429`. Free and Starter accounts allow 100 requests per 10 seconds, shared with every other app on the account.
+- **Rate limits:** each handoff makes one request without an email, two with one, and three when HubSpot asks for a legal basis and `legalBasis` is set, plus one per `429`. Free and Starter accounts allow 100 requests per 10 seconds, shared with every other app on the account.
 
 ## Tests
 
@@ -106,7 +108,7 @@ The unit tests run against a fake HubSpot in memory (msw):
 pnpm test packages/askdare-hubspot
 ```
 
-A smoke test runs against a real HubSpot developer test account, only with `SMOKE_HUBSPOT_TOKEN` set. Each run creates and deletes one contact and one ticket ([Live testing](https://github.com/boldare/askdare/blob/main/docs/live-testing.md#the-hubspot-handoff-against-a-test-account)):
+A smoke test runs against a real HubSpot developer test account, only with `SMOKE_HUBSPOT_TOKEN` set. Each run creates one contact and one ticket and deletes both. On an account with data privacy settings on, it also needs `SMOKE_HUBSPOT_LEGAL_BASIS` ([Live testing](https://github.com/boldare/askdare/blob/main/docs/live-testing.md#the-hubspot-handoff-against-a-test-account)):
 
 ```bash
 pnpm smoke packages/askdare-hubspot
