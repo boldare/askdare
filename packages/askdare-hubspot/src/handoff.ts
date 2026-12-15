@@ -148,7 +148,7 @@ export function hubspotHandoff(
         properties: {
           subject: ticketSubject(report),
           content: ticketContent(report, email),
-          // HubSpot requires the pipeline with the status since API version 2026-09.
+          // The API version in use refuses a ticket without the pipeline, so the default is sent too.
           hs_pipeline: pipeline ?? DEFAULT_PIPELINE,
           hs_pipeline_stage: stage ?? DEFAULT_STAGE,
           [HANDOFF_ID_PROPERTY]: report.id,

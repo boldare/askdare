@@ -18,6 +18,12 @@ const LEGAL_BASIS_MISSING = answer(
 const cases: readonly [string, number, string, ContactRefusal][] = [
   ['the missing legal basis', 400, LEGAL_BASIS_MISSING, 'legal-basis'],
   [
+    'the missing legal basis, in other case',
+    400,
+    answer('VALIDATION_ERROR', 'The Following Required Properties Were Missing: [hs_legal_basis]'),
+    'legal-basis',
+  ],
+  [
     'another missing property',
     400,
     answer(
