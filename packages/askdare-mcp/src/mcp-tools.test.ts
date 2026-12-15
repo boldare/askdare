@@ -814,6 +814,12 @@ describe('mcpTools: fixed arguments', () => {
       // only the missing property refuses these two.
       { name: 'find_contact', arguments: { project: 'secret-project' }, argument: 'project' },
       { name: 'ask_wiki_question', arguments: { project: () => 'x' }, argument: 'project' },
+      // Of two names the schema doesn't list, the first is named.
+      {
+        name: 'find_contact',
+        arguments: { project: 'secret-project', region: 'secret-region' },
+        argument: 'project',
+      },
       { name: 'ask_wiki_question', arguments: { repoName: 404_404 }, argument: 'repoName' },
       // A function before a static value doesn't end the check of the static one.
       {
@@ -912,6 +918,30 @@ describe('mcpTools: fixed arguments', () => {
         expect.objectContaining({ title: expect.stringContaining(`uses ${keyword} at the root`) }),
       ]);
     }
+    // Of several, the reason names the first one askdare checks: an `if`, not its `then`.
+    const then = 'then';
+    server.tools.set('rooted', {
+      definition: {
+        name: 'rooted',
+        description: 'A tool.',
+        inputSchema: {
+          type: 'object',
+          properties: { repoName: { type: 'string' }, question: { type: 'string' } },
+          if: { required: ['question'] },
+          [then]: { required: ['repoName'] },
+        },
+        annotations: { readOnlyHint: true },
+      },
+    });
+    const [paired] = mcpTools({
+      server: 'deepwiki',
+      url: server.url,
+      allow: [{ name: 'rooted', arguments: { repoName: 'boldare/askdare' } }],
+    });
+    const pairedChecks = (await paired?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
+    expect(
+      pairedChecks.filter((check) => check.status === 'fail').map((check) => check.title),
+    ).toEqual([expect.stringContaining('uses if at the root')]);
   });
 
   it('drops the dialect marker from the schema the model gets', async () => {
@@ -957,8 +987,9 @@ describe('mcpTools: fixed arguments', () => {
     const checks = (await tools[0]?.diagnose?.(AbortSignal.timeout(5_000))) ?? [];
     const failed = checks.filter((check) => check.status === 'fail');
     expect(failed).toHaveLength(1);
-    expect(failed[0]?.title).toContain('"project" of "find_contact"');
-    expect(failed[0]?.title).toContain('"region" of "find_order"');
+    expect(failed[0]?.title).toBe(
+      `MCP server "shop" can't fix "project" of "find_contact": it isn't a top-level property of its input schema; "region" of "find_order": it isn't a top-level property of its input schema.`,
+    );
   });
 
   it('treats empty arguments as none', async () => {
@@ -1075,6 +1106,10 @@ describe('mcpTools: fixed arguments', () => {
       ),
     ).toThrow(/must be an object of argument names and values$/);
     expect(bad(null)).toThrow(/arguments of "a" must be an object of argument names and values$/);
+    // Not an object, even with the prototype of one.
+    expect(bad(Object.setPrototypeOf(() => 'x', null))).toThrow(
+      /arguments of "a" must be an object of argument names and values$/,
+    );
     expect(bad({ a: 'x', '': 'y' })).toThrow(/must name each argument$/);
     expect(bad({ a: 'x', b: ['ok', Number.NaN] })).toThrow(/must be JSON values or functions$/);
     expect(bad({ a: { ok: 1, no: Number.NaN } })).toThrow(/must be JSON values or functions$/);
@@ -1216,6 +1251,28 @@ describe('mcpTools: fixed arguments', () => {
         fixed: { tenant: 't-1' },
         refusal: `"tenant": its input schema ${generic}`,
       },
+      {
+        // A path in another document, though it reads like this one's properties.
+        label: 'a relative document',
+        properties: {
+          tenant: { type: 'string' },
+          manager: { type: 'string' },
+          owner: { $ref: './properties/manager' },
+        },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": its input schema ${generic}`,
+      },
+      {
+        // A reference askdare can follow doesn't end the search: the one under it is checked too.
+        label: 'a reference under a reference into $defs',
+        properties: {
+          tenant: { type: 'string' },
+          owner: { $ref: '#/$defs/Owner', items: { $ref: '#/properties/tenant' } },
+        },
+        extra: { $defs: { Owner: { type: 'array' } } },
+        fixed: { tenant: 't-1' },
+        refusal: `"tenant": ${targeted}`,
+      },
     ];
     for (const { label, properties, extra, fixed, refusal } of cases) {
       assign(properties, extra);
@@ -1271,6 +1328,13 @@ describe('mcpTools: fixed arguments', () => {
         // A property named $ref holds a schema, not a reference.
         label: 'a property named $ref',
         properties: { tenant: { type: 'string' }, $ref: { type: 'string' } },
+      },
+      {
+        label: 'a null in the schema',
+        properties: {
+          tenant: { type: 'string' },
+          owner: { type: ['string', 'null'], default: null },
+        },
       },
     ];
     for (const { label, properties, extra } of cases) {
@@ -1381,10 +1445,11 @@ describe('mcpTools: fixed arguments', () => {
         checks.filter((check) => check.status === 'fail'),
         entry.name,
       ).toEqual([]);
+      // One warning, for the first check the tool fails.
       expect(
-        checks.some((check) => check.status === 'warn' && check.title.includes(warning)),
+        checks.filter((check) => check.status === 'warn').map((check) => check.title),
         entry.name,
-      ).toBe(true);
+      ).toEqual([expect.stringContaining(warning)]);
     }
   });
 
@@ -1412,6 +1477,39 @@ describe('mcpTools: fixed arguments', () => {
     expect(tenant).toHaveBeenCalledTimes(2);
     expect(tenant.mock.calls[0]?.[0]).toBe(contexts[0]);
     expect(tenant.mock.calls[1]?.[0]).toBe(contexts[1]);
+  });
+
+  it('names the first fixed argument the model sets', async () => {
+    assign({ tenant: { type: 'string' }, region: { type: 'string' }, title: { type: 'string' } });
+    const [tool] = mcpTools({
+      server: 'tasks',
+      url: server.url,
+      allow: [{ name: 'assign', arguments: { tenant: 't-1', region: 'eu' } }],
+    });
+    const loaded = await tool?.load?.(loadContext());
+    const set = loaded?.input.safeParse({ title: 'Report', region: 'us', tenant: 't-9' });
+    expect(JSON.stringify(set?.error?.issues)).toContain('tenant is set by the app');
+    expect(JSON.stringify(set?.error?.issues)).not.toContain('region is set');
+  });
+
+  it('takes only the arguments a direct call holds itself', async () => {
+    server.tools.set('find_any', findAny);
+    const [find] = mcpTools({
+      server: 'shop',
+      url: server.url,
+      allow: [{ name: 'find_any', arguments: { tenant: 'user-1' } }],
+    });
+    // An inherited tenant is never sent, so it isn't the model setting one.
+    const inherited = Object.assign(Object.create({ tenant: 'user-9' }) as object, {
+      order: 'A-1',
+    });
+    await find?.execute(inherited as Record<string, unknown>, callContext());
+    expect(server.calls).toEqual([{ name: 'find_any', args: { order: 'A-1', tenant: 'user-1' } }]);
+    // Arguments that aren't an object are unavailable, like any that fail the schema.
+    await expect(find?.execute(null as never, callContext())).rejects.toMatchObject({
+      name: 'McpToolUnavailableError',
+    });
+    expect(server.calls).toHaveLength(1);
   });
 });
 
