@@ -1,11 +1,11 @@
 # Handoff to a person
 
-A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare has no inbox: it hands each request to your `onHandoff` function, which sends it where your team works, by email, to a webhook or to HubSpot, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). Live chat between an agent and the visitor in the same window isn't part of 0.7.
+A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare has no inbox: it hands each request to your `onHandoff` function, which sends it where your team works, by email, to a webhook, to HubSpot or as a Zendesk ticket, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). Live chat between an agent and the visitor in the same window isn't part of 0.7.
 
 | | |
 | --- | --- |
 | Who can ask | The visitor, with "Talk to a person" in the chat's header, and the model, through a built-in `handoff` tool. Each can be turned off. |
-| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot` or a function of your own |
+| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot`, `zendeskHandoff()` from `@boldare/askdare-zendesk` or a function of your own |
 | What a request carries | The reason, the bot, the language, the visitor's contact details from a form, and, only if you turn it on, a summary or the conversation's messages |
 | What askdare keeps | Nothing of the request. The conversation gets a short note with the outcome and no content |
 
@@ -163,7 +163,7 @@ While nobody is available, a bot with a form takes a message (see above), and on
 
 `onHandoff` is any function that takes the report and resolves when the request was delivered. It is **awaited**, unlike the other hooks, because its outcome is what the visitor sees, and it has ten seconds. A throw or the deadline means the request failed: the visitor is told (or the message saved), and `onError` receives `internal_error` with the name of the error's class only, never its message, since a receiver's error can quote what it was sent.
 
-askdare ships two transports in `@boldare/askdare/next`. Neither adds a dependency. The add-on `@boldare/askdare-hubspot` adds a third.
+askdare ships two transports in `@boldare/askdare/next`. Neither adds a dependency. The add-on `@boldare/askdare-hubspot` adds a third. The add-on `@boldare/askdare-zendesk` creates a Zendesk ticket.
 
 ### Webhook
 
@@ -271,6 +271,48 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 The [add-on's README](https://github.com/boldare/askdare/tree/main/packages/askdare-hubspot#readme) says how to create the key and the property and how to check the setup.
 
+### Zendesk
+
+`zendeskHandoff({ subdomain, clientId, clientSecret, groupId?, tags? })` from the add-on [`@boldare/askdare-zendesk`](../packages/askdare-zendesk/README.md) creates a Zendesk ticket per request, and your team answers from Zendesk by email. It has no dependencies.
+
+```bash
+npm install @boldare/askdare-zendesk
+```
+
+```ts
+// app/api/chat/[...path]/route.ts
+import { createChatHandler } from '@boldare/askdare/next';
+import { zendeskHandoff } from '@boldare/askdare-zendesk';
+import { bots } from '@/askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  onHandoff: zendeskHandoff({
+    subdomain: process.env.ZENDESK_SUBDOMAIN ?? '', // `acme` for acme.zendesk.com
+    clientId: process.env.ZENDESK_CLIENT_ID ?? '',
+    clientSecret: process.env.ZENDESK_CLIENT_SECRET ?? '',
+    groupId: process.env.ZENDESK_GROUP_ID ? Number(process.env.ZENDESK_GROUP_ID) : undefined,
+  }),
+});
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `subdomain` | required | Your Zendesk subdomain only, such as `acme`. Requests go to `https://<subdomain>.zendesk.com` and nowhere else. |
+| `clientId`, `clientSecret` | required | A confidential OAuth client, from your app's environment. |
+| `groupId` | none | The group the tickets go to. |
+| `tags` | `['askdare']` | The tickets' tags. The reason is always added. |
+
+- **The ticket.** The subject is fixed text with the bot and the reason, as in the email. A private note holds what the email's body holds: the reason, the IDs, the contact details and the content `content` allows. `external_id` is the report's `id`.
+- **Plain text, escaped where Zendesk renders Markdown.** In live tests, Zendesk showed a note with a requester as plain text, so the add-on sends it as typed. Without a requester, Zendesk rendered the note as Markdown, so the add-on escapes the Markdown in what the visitor, the model or the signed-in user wrote. Either way a link the visitor typed shows its address. See [What the ticket holds](../packages/askdare-zendesk/README.md#what-the-ticket-holds).
+- **The requester** is the visitor, with the `name` and `email` from the form or the signed-in user. Without a valid email, Zendesk makes the OAuth client's agent the requester, and nobody can answer the visitor from the ticket. Give the bot a form with a required `email` field.
+- **The visitor hears nothing until your team replies publicly.** The note is private, so Zendesk's default trigger doesn't email it to an address the visitor typed. The team's first public reply is what reaches the visitor.
+- **OAuth, not an API token.** Zendesk's API tokens stop working on 2027-04-30. The add-on exchanges the client's credentials for a 30-minute token with the `tickets:write` scope, and keeps it in memory until shortly before it expires. Create the client as a dedicated agent, since tickets are attributed to it and its role bounds the token. See [Create the OAuth client](../packages/askdare-zendesk/README.md#create-the-oauth-client).
+- **Retries and the ten seconds.** A network error, a timeout, a `429` or a `5xx` gets one retry, within nine seconds in all. Each ticket request sends the report's `id` as `Idempotency-Key` with the same body, so Zendesk answers a repeat within two hours with the first ticket. Any other failure, such as a `403` or a `422`, throws, and the request ends `failed` or `saved`.
+- **Nothing logged.** The add-on's errors hold a status and Zendesk's error code at most, never the secret, the token or the visitor's text.
+
 ### Both, or your own
 
 A transport is a function, so combine them in your own:
@@ -339,7 +381,7 @@ A request counts when it is accepted, before delivery, and a failed delivery sta
 
 What leaves your app, and where:
 
-- **To your `onHandoff`:** the report above. Contact details always, and message content only with `content: 'summary'` or `'transcript'`. From there it goes where your transport sends it: your webhook's receiver, your mail provider and the inboxes in `to`, or your HubSpot account. Name them in your privacy notice.
+- **To your `onHandoff`:** the report above. Contact details always, and message content only with `content: 'summary'` or `'transcript'`. From there it goes where your transport sends it: your webhook's receiver, your mail provider and the inboxes in `to`, your HubSpot account, or your Zendesk account. Name them in your privacy notice.
 - **To the model:** with the model's tool on, the `handoff` call and its result, which are stored in the conversation like every tool call, including the summary when there is one. The form's values never go to the model unless you mark a field `toModel` ([Forms](forms.md#what-the-model-sees)).
 
 What askdare keeps:

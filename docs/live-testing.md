@@ -100,7 +100,32 @@ Before a release that changes `@boldare/askdare-hubspot`, run its smoke test aga
 
 Each run creates one contact (`askdare-smoke-<random>@example.com`) and one ticket, sends the same handoff twice, reads the ticket back by its handoff ID, and deletes both. By default, HubSpot also creates a company for `example.com` from the contact's domain. The test doesn't delete it. Record the date and the result in the pull request.
 
+### The Zendesk handoff against a trial account
+
+Before a release that changes `@boldare/askdare-zendesk`, run its smoke test against a real Zendesk. The unit tests use a fake API written from Zendesk's docs. This run checks the real answers and settles what the docs leave open. It needs no OpenAI key.
+
+1. **A trial.** Start a Zendesk Suite trial (14 days, OAuth works on it). Never use a production account.
+2. **An OAuth client,** created as in the [add-on's README](../packages/askdare-zendesk/README.md#create-the-oauth-client), by a dedicated agent. Kind Confidential. Allow `tickets:write` for the transport, and `tickets:read` and `users:read` for the test, which reads the tickets back with its own token. Optionally note a group's ID.
+3. **The variables** in `.env.smoke.local`, the same way as the OpenAI key (from the clipboard, not typed into the shell):
+
+   ```bash
+   SMOKE_ZENDESK_SUBDOMAIN=…        # acme for acme.zendesk.com
+   SMOKE_ZENDESK_CLIENT_ID=…
+   SMOKE_ZENDESK_CLIENT_SECRET=…
+   SMOKE_ZENDESK_GROUP_ID=…         # optional
+   ```
+
+   Without the first three, the test is skipped. Without the group's ID, it doesn't check the group, since Zendesk then puts the ticket in the account's default group.
+4. **Run it:**
+
+   ```bash
+   pnpm smoke packages/askdare-zendesk
+   ```
+
+A run sends one report with a transcript twice, with a new requester under `example.com`, and one report without a contact. It then reads the tickets back by `external_id` and checks one ticket per handoff, the requester, the tags, the group when it is set and a private first comment. Both notes hold a Markdown link and image from the visitor. It checks that neither note renders them: the note with a requester goes as typed, and the one without is escaped. It also checks that a token's `expires_in` is in seconds (1790 to 1800 for 1800), and prints how long a cold handoff took. The run leaves two tickets and one end user in the trial. If the new requester fails with a `403`, `tickets:write` alone can't create users: record that. Record the date and the result in the pull request.
+
 ## 4. Afterwards
 
 - Revoke or rotate the key when you no longer need it, and the S3, R2 and HubSpot keys too.
+- Delete the Zendesk test client (Admin Center, Apps and integrations, APIs, OAuth clients).
 - Check the project's usage page. A full S1 run uses a few tens of thousands of tokens.

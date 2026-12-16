@@ -326,6 +326,14 @@ Amended on 2026-12-14 (task h4, the HubSpot add-on), where the code differs from
 - **The search before creating is not built.** Unique values work on tickets, as that live run showed, so it isn't needed.
 - **Only a `429` is retried,** once, after a second, within a budget of 9 s from the call's start. Each request has at most 4 s. A network error, a timeout, a redirect or any other status throws without a retry.
 
+## As built in 0.9-h5
+
+Amended on 2026-12-16 (task h5, `@boldare/askdare-zendesk`), where the code differs from or adds to the decision above. Live tests on a Zendesk trial on 2026-12-15 and 2026-12-16 settled what the docs left open:
+- **Decision 9, the scope:** the add-on asks for `tickets:write` only, which was enough for Zendesk to create a requester it didn't know yet. Zendesk creates requesters depending on the account's settings, so the README says to allow `users:write` too if new visitors' tickets fail with a `403`.
+- **Decision 9, the token:** `expires_in` is in seconds. A request for 1800 got 1800, and 1799 on some runs.
+- **Decision 12, T48, the note:** it goes as the comment's `body`, as plain text. With a requester, Zendesk showed the note as plain text, so it goes as typed: escapes there only added backslashes, and a Markdown link or image stayed text with its address. Without a requester (a second live test, 2026-12-16, with the contact email `a,b@example.com`, which core's form accepts and the transport refuses), the ticket belongs to the OAuth client's agent and Zendesk renders the note as Markdown: `[text](url)` became a clickable link reading "text", and `**text**` became bold. So on that path the add-on escapes everything the visitor, the model or the signed-in user supplied, which showed the text as typed with no visible backslashes. The bot ID, the language, the form's field names and the IDs match fixed patterns and aren't escaped. The note's last line tells a missing address from a refused one.
+- **A `422`:** the error names `groupId` only when the app set it, and otherwise says to check the ticket's fields and the account's state. The trial, locked by Zendesk's anti-fraud check after sign-up, answered every ticket with `422 RecordInvalid`.
+
 ## Consequences
 
 - **New public API (ADR-0006, listed by z1):**
