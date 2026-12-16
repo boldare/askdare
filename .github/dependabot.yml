@@ -36,6 +36,18 @@ updates:
           - version-update:semver-major
           - version-update:semver-minor
           - version-update:semver-patch
+      # The same for @boldare/askdare-ag-ui: the lowest @ag-ui/client of its range, and the rxjs it
+      # pins. CI's ag-ui job and the nightly canary test the latest @ag-ui/client.
+      - dependency-name: "@ag-ui/client"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: "rxjs"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
       # Node 22 is the oldest supported version (ADR-0006), so the types stay on 22.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]

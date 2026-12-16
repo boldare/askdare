@@ -1,6 +1,6 @@
 # @boldare/askdare-client
 
-**Private, never published.** Core's browser client and the protocol's validation, for askdare's adapters to other chat UIs: [`@boldare/askdare-ai-sdk`](../askdare-ai-sdk) now, the AG-UI agent next.
+**Private, never published.** Core's browser client and the protocol's validation, for askdare's adapters to other chat UIs: [`@boldare/askdare-ai-sdk`](../askdare-ai-sdk) and [`@boldare/askdare-ag-ui`](../askdare-ag-ui).
 
 ## Why it exists
 
@@ -19,8 +19,10 @@ Nothing here may depend on an adapter's ecosystem (`ai`, AG-UI, React).
 - `ApprovalAnswer`, `ApprovalState`, `HandoffState`, `FormPurpose`, `FormState` and `ChatForm`.
 - `parseEvent`, `prepareFile` with `UnsupportedFileError`, `formatText` and `isBasePath`.
 
-And its own module, with its test:
+And its own modules, with their tests:
 
+- `prepareUploads` with `UploadRefused` and `UploadSource` reads a message's files from `data:` or `blob:` URLs and checks them against `config.attachments` (kinds, `maxPerMessage`, `maxBytes`) before any upload, as askdare's own chat does. Any other URL is refused and never fetched.
+- `readFormReply` and `readHandoffReply`, with `PostReply`, `FormReply`, `HandoffReply` and `HandoffForm`, read what `ChatClient.post` resolves to for `/forms` and `/handoff`, as the widget's store does.
 - `StepTools` holds each call's `tool.status` `done` until its step settles, with the call's `tool.ui` data (ADR-0043, finding 2). A `tool.ui` that comes after its call settled, as a bot with output checks sends it, is returned on its own, so the adapter replaces the call's `null` output.
 
 `src/testing.ts`, for tests only, never for an adapter's runtime code: core's `fakeServer`, `echo` and `testConfig`, and the recorded streams below (`RECORDED_STREAMS`, `recordedStream`, `recordedEvents`, `recordedFrames`, `cutStream`, `streamResponse` and `recordedServer`, a `fakeServer` whose `POST /messages` answers with recorded streams).

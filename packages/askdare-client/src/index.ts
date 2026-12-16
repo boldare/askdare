@@ -55,4 +55,13 @@ export type {
 } from '../../askdare/src/protocol/history';
 export type { ToolUi } from '../../askdare/src/protocol/tool-ui';
 export { parseEvent, parseFormFieldErrors } from '../../askdare/src/protocol/validate';
+export {
+  type FormReply,
+  type HandoffForm,
+  type HandoffReply,
+  type PostReply,
+  readFormReply,
+  readHandoffReply,
+} from './post-replies';
 export { type SettledTool, StepTools } from './step-tools';
+export { prepareUploads, UploadRefused, type UploadSource } from './uploads';

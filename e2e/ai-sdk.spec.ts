@@ -6,7 +6,7 @@ import { AXE_TAGS } from './support/axe';
 // The AI SDK example (/examples/ai-sdk, ADR-0043): `useChat` with @boldare/askdare-ai-sdk on the
 // demo `support` bot and the site's components in AI Elements' shape, against the mock model.
 // Each test is a new visitor. The two form submissions here count against the support bot's 5 a
-// minute per address, with the inline lead form test of forms.spec.ts.
+// minute per address, with the two of ag-ui.spec.ts and the inline lead form test of forms.spec.ts.
 const PAGE = 'http://localhost:3100/examples/ai-sdk';
 const CHAT = '.ai-sdk-chat';
 const SUMMARY = 'Book a 30-minute call on Tuesday at 10:00 for ana@example.com';

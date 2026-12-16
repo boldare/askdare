@@ -30,7 +30,7 @@ What it doesn't cover, so it is yours to check:
 - **Your theme and CSS**: a custom theme's colors, `widget.css`, and `::part()` rules. In development, askdare warns when a theme's colors miss AA contrast.
 - **Your forms' wording and fields** (`defineForm`): their titles, labels and options, and fields whose purpose askdare can't tell from their type or name (see 1.3.5 below).
 - **What the model writes.** Answers are rendered from Markdown into real headings, lists, tables and links, but their wording, heading order, link text and language come from the model and your instructions.
-- **A chat built with `@boldare/askdare-ai-sdk`** ([AI SDK UI](ai-sdk.md#accessibility)): its UI is your app's components on `useChat`, not askdare's, so its labels, focus and live regions are yours.
+- **A chat built with `@boldare/askdare-ai-sdk`** ([AI SDK UI](ai-sdk.md#accessibility)) **or `@boldare/askdare-ag-ui`** ([AG-UI](ag-ui.md#accessibility)): its UI is your app's components on `useChat` or an AG-UI client, not askdare's, so its labels, focus and live regions are yours.
 - The askdare website.
 
 ## Method

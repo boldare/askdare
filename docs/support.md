@@ -12,6 +12,7 @@ What askdare is tested with and promises to keep working. The reasoning is in [A
 | OpenTelemetry | `@opentelemetry/api` 1.3 or later, for `@boldare/askdare-otel` | |
 | zod | 4.1 or later | 3 |
 | AI SDK | `ai` 7.1 or later within 7, for `@boldare/askdare-ai-sdk` | 6 and older |
+| AG-UI | `@ag-ui/client` 1.0.5 or later within 1, with `rxjs` 7.8.1 or later within 7 (the `rxjs` that `@ag-ui/client` pins keeps one copy), for `@boldare/askdare-ag-ui` | 0.x |
 | TypeScript | 5.9, 6.0 and 7.0 | |
 | Hosting | Vercel and Heroku | Other hosts that run `next start` should work, but aren't tested |
 
@@ -43,7 +44,7 @@ The build fails when one of these grows past its budget.
 ## How we keep it working
 
 - **Every change:** lint, types, unit and browser tests, the package checks (publint, are-the-types-wrong), the size budgets, and a snapshot of the published types. A change to the public API has to update the snapshot on purpose and come with a changeset.
-- **Every night:** the same against `next@canary`, the newest `openai` SDK and the newest `ai`, so a breaking release shows up before it reaches you.
+- **Every night:** the same against `next@canary`, the newest `openai` SDK, the newest `ai` and the newest `@ag-ui/client`, so a breaking release shows up before it reaches you.
 - **Every day:** a live test against the real OpenAI API with a cheap model: text, a tool call, file search and an image. It catches retired models and API changes.
 
 ## Versions

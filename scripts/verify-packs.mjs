@@ -223,6 +223,7 @@ try {
     'askdare-mcp',
     'askdare-hubspot',
     'askdare-ai-sdk',
+    'askdare-ag-ui',
   ]) {
     run('npx', ['-y', PNPM, 'pack', '--pack-destination', work], join(repo, 'packages', name));
   }
@@ -272,7 +273,7 @@ try {
     [
       '--input-type=module',
       '-e',
-      "const { upstashStore } = await import('@boldare/askdare-upstash'); const { otelUsage } = await import('@boldare/askdare-otel'); const { migrate } = await import('@boldare/askdare-postgres'); const { adminDashboard } = await import('@boldare/askdare-admin'); const { s3Files } = await import('@boldare/askdare-s3'); const { mcpTools } = await import('@boldare/askdare-mcp'); const { hubspotHandoff } = await import('@boldare/askdare-hubspot'); const { askdareTransport } = await import('@boldare/askdare-ai-sdk'); if (typeof upstashStore !== 'function' || typeof otelUsage !== 'function' || typeof migrate !== 'function' || typeof adminDashboard !== 'function' || typeof s3Files !== 'function' || typeof mcpTools !== 'function' || typeof hubspotHandoff !== 'function' || typeof askdareTransport !== 'function') process.exit(1);",
+      "const { upstashStore } = await import('@boldare/askdare-upstash'); const { otelUsage } = await import('@boldare/askdare-otel'); const { migrate } = await import('@boldare/askdare-postgres'); const { adminDashboard } = await import('@boldare/askdare-admin'); const { s3Files } = await import('@boldare/askdare-s3'); const { mcpTools } = await import('@boldare/askdare-mcp'); const { hubspotHandoff } = await import('@boldare/askdare-hubspot'); const { askdareTransport } = await import('@boldare/askdare-ai-sdk'); const { AskdareAgent } = await import('@boldare/askdare-ag-ui'); if (typeof upstashStore !== 'function' || typeof otelUsage !== 'function' || typeof migrate !== 'function' || typeof adminDashboard !== 'function' || typeof s3Files !== 'function' || typeof mcpTools !== 'function' || typeof hubspotHandoff !== 'function' || typeof askdareTransport !== 'function' || typeof AskdareAgent !== 'function') process.exit(1);",
     ],
     app,
   );

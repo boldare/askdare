@@ -10,9 +10,13 @@
     "kb:sync": "askdare kb sync knowledge"
   },
   "dependencies": {
+    "@ag-ui/client": "1.0.5",
     "@ai-sdk/react": "4.0.195",
+    "@assistant-ui/react": "0.15.40",
+    "@assistant-ui/react-ag-ui": "0.1.15",
     "@boldare/askdare": "workspace:*",
     "@boldare/askdare-admin": "workspace:*",
+    "@boldare/askdare-ag-ui": "workspace:*",
     "@boldare/askdare-ai-sdk": "workspace:*",
     "@boldare/askdare-mcp": "workspace:*",
     "@boldare/askdare-postgres": "workspace:*",
@@ -34,6 +38,7 @@
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
     "remark-rehype": "^11.1.2",
+    "rxjs": "7.8.1",
     "shiki": "^4.6.1",
     "streamdown": "2.8.3",
     "three": "0.187.0",
