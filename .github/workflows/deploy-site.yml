@@ -48,7 +48,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
+          # No cache, as in release.yml: this job holds the Vercel and OpenAI secrets.
+          package-manager-cache: false
       # The project's settings (Root Directory: site) and production variables.
       - run: npx -y "$VERCEL" pull --yes --environment=production --token="$VERCEL_TOKEN"
         env:
