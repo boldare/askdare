@@ -54,7 +54,7 @@ export function HelpChat({ config }: { config: ChatConfig }) {
     transport.loadHistory().then((page) => setMessages(page.messages), () => {});
   }, [transport, setMessages]);
 
-  // Render `messages` with your components; see what each part holds below.
+  // Render `messages` with your components. What each part holds is below.
 }
 ```
 
@@ -116,7 +116,7 @@ if (error instanceof AskdareError && error.code === 'rate_limited') {
 }
 ```
 
-It has `code` (one of askdare's error codes), `message`, and `key`, `params` and `retryAfterMs` when the error has them. `sendMessages` rejects with one too, before any request: `invalid_input` for what askdare can't send (below), and the widget's own texts for a file it refuses (`attachment.unsupported`, `attachment.tooLarge`, `attachment.tooMany`). A file the server refuses rejects with the upload's own error, before the message goes out.
+It has `code` (one of askdare's error codes), `message`, and `key`, `params` and `retryAfterMs` when the error has them. `sendMessages` rejects with one too, before any request: `invalid_input` for what askdare can't send (below), and the widget's own texts for a file it refuses (`attachment.unsupported`, `attachment.tooLarge`, `attachment.tooMany`). A file the server refuses rejects with the upload's own error, before the message goes out. `stop()` during an upload ends as an abort, with no error and no message sent.
 
 ### Attachments
 

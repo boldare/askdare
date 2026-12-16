@@ -49,11 +49,26 @@ describe('askdareTransport', () => {
   it('sends the visitor’s language from the config, and the bot’s own route and id', async () => {
     const { widget } = testConfig();
     const server = recordedServer('text');
-    const { transport } = setup(server, { widget: { ...widget, locale: 'pl' } });
+    // The fake route answers under /api/chat only.
+    const elsewhere = {
+      ...server,
+      fetch: ((input, init) =>
+        server.fetch(String(input).replace('/api/helpdesk', '/api/chat'), init)) as typeof fetch,
+    };
+    const { transport, calls } = setup(elsewhere, {
+      basePath: '/api/helpdesk',
+      botId: 'helper',
+      widget: { ...widget, locale: 'pl' },
+    });
     await collect(await send(transport, [user('Cześć')]));
+    expect(calls.map((call) => call.url)).toEqual([
+      '/api/helpdesk/session',
+      '/api/helpdesk/messages',
+    ]);
+    expect(server.requests.map((request) => request.body['botId'])).toEqual(['helper', 'helper']);
     expect(server.requests.at(-1)).toMatchObject({
       path: '/messages',
-      body: { botId: 'support', text: 'Cześć', locale: 'pl' },
+      body: { botId: 'helper', text: 'Cześć', locale: 'pl' },
     });
   });
 

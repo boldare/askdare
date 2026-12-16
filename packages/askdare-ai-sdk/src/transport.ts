@@ -95,6 +95,8 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
     const handles: string[] = [];
     for (const file of files) {
       const result = await client.upload(file.blob, file.name, signal);
+      // useChat's Stop: an abort, which it ends quietly, not a failed upload to show.
+      signal?.throwIfAborted();
       if (!result.ok) throw new AskdareError({ code: 'upstream_error', message: result.message });
       handles.push(result.file.id);
     }

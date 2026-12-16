@@ -502,4 +502,91 @@ describe('attachments', () => {
     expect(calls).toHaveLength(2);
     expect(paths(server.requests)).toEqual(['/session']);
   });
+
+  it('refuses a file type the bot doesn’t allow, before any upload', async () => {
+    const imagesOnly = setup(recordedServer('text'), {
+      attachments: { ...ATTACHMENTS, pdf: false },
+    });
+    await expect(
+      send(imagesOnly.transport, [
+        {
+          id: 'user-1',
+          role: 'user',
+          parts: [{ type: 'file', mediaType: 'application/pdf', filename: 'offer.pdf', url: PDF }],
+        },
+      ]),
+    ).rejects.toMatchObject({ code: 'invalid_input', key: 'attachment.unsupported' });
+    expect(imagesOnly.calls).toEqual([]);
+  });
+
+  it('uploads a file from a blob: URL and sends its handle with the message', async () => {
+    const url = URL.createObjectURL(new Blob([PDF_BYTES], { type: 'application/pdf' }));
+    try {
+      const { transport, server } = setup(recordedServer('text'), { attachments: ATTACHMENTS });
+      await collect(
+        await send(transport, [
+          {
+            id: 'user-1',
+            role: 'user',
+            parts: [
+              { type: 'file', mediaType: 'application/pdf', filename: 'offer.pdf', url },
+              { type: 'text', text: 'And this?' },
+            ],
+          },
+        ]),
+      );
+      expect(paths(server.requests)).toEqual(['/session', '/attachments', '/messages']);
+      expect(server.requests[2]?.body).toMatchObject({
+        text: 'And this?',
+        attachments: ['file-handle'],
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
+
+  it('ends as an abort when useChat stops during an upload, and sends no message', async () => {
+    const server = recordedServer('text');
+    let started = (): void => {};
+    const uploading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    // An upload that answers only by failing when its request is aborted, as a browser's would.
+    const slow = {
+      ...server,
+      fetch: ((input, init) => {
+        if (!String(input).endsWith('/attachments')) return server.fetch(input, init);
+        started();
+        return new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          );
+        });
+      }) as typeof fetch,
+    };
+    const { transport } = setup(slow, { attachments: ATTACHMENTS });
+    const controller = new AbortController();
+    const sending = transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'chat-1',
+      messageId: undefined,
+      messages: [
+        {
+          id: 'user-1',
+          role: 'user',
+          parts: [{ type: 'file', mediaType: 'application/pdf', filename: 'offer.pdf', url: PDF }],
+        },
+      ],
+      abortSignal: controller.signal,
+    });
+    await uploading;
+    controller.abort();
+    const stopped = await sending.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(stopped).toBeInstanceOf(DOMException);
+    expect(stopped).toMatchObject({ name: 'AbortError' });
+    expect(paths(server.requests)).toEqual(['/session']);
+  });
 });
