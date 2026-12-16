@@ -209,8 +209,13 @@ describe('the note', () => {
       text: `message ${index} ${'ż'.repeat(1500)}`,
     }));
     const { body } = ticket({ transcript }).comment;
+    const bytes = new TextEncoder().encode(body).length;
 
-    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(MAX_BODY_BYTES);
+    // Zendesk cuts at 64 kB without an error. Each message here is about 3,020 bytes, so a body
+    // that kept one message too few would be under 56,900.
+    expect(MAX_BODY_BYTES).toBe(60_000);
+    expect(bytes).toBeLessThanOrEqual(60_000);
+    expect(bytes).toBeGreaterThan(56_900);
     const kept = (body.match(/^message \d+ /gm) ?? []).length;
     const dropped = 50 - kept;
     expect(dropped).toBeGreaterThan(0);
@@ -236,8 +241,9 @@ describe('the note', () => {
     const { body } = ticket({ summary: '😀'.repeat(20_000) }).comment;
     const bytes = new TextEncoder().encode(body).length;
 
-    expect(bytes).toBeLessThanOrEqual(MAX_BODY_BYTES);
-    expect(bytes).toBeGreaterThan(MAX_BODY_BYTES - 100);
+    // An emoji is 4 bytes, so a cut on a character boundary loses at most 3.
+    expect(bytes).toBeLessThanOrEqual(60_000);
+    expect(bytes).toBeGreaterThan(59_996);
     expect(body).not.toContain(String.fromCharCode(0xfffd));
     expect(body).toMatch(/😀\n\(Cut to fit Zendesk's size limit\.\)\n$/);
   });
