@@ -130,7 +130,8 @@ for (const [answer, button, reply, status] of [
     const chat = await open(page);
     const message = await ask(chat, 'Book us a call on Tuesday at 10:00 [book]');
     await expect(message).toContainText('Please approve it below.');
-    const card = message.getByRole('group', { name: SUMMARY });
+    // In the whole chat: `message` is the last answer, and the answer to the card comes after it.
+    const card = chat.getByRole('group', { name: SUMMARY });
     const sent = nextMessage(page);
     await card.getByRole('button', { name: button }).click();
     const body = (await sent).postDataJSON() as Record<string, unknown>;
