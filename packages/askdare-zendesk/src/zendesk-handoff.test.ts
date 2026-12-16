@@ -257,6 +257,17 @@ describe('the token', () => {
     expect(zendesk.tickets).toHaveLength(1);
   });
 
+  it('retries after a ticket 401 without waiting', async () => {
+    const send = createZendeskHandoff(options, { ...FAST, retryDelayMs: 1000, budgetMs: 3000 });
+    await send(report);
+    zendesk.revokeTokens();
+    const startedAt = performance.now();
+    await send({ ...report, id: 'hof_2' });
+
+    expect(zendesk.ticketRequests).toHaveLength(3);
+    expect(performance.now() - startedAt).toBeLessThan(300);
+  });
+
   it('refreshes a cached token once after a ticket 401', async () => {
     const send = handoff();
     await send(report);
@@ -585,6 +596,16 @@ describe('failures', () => {
 
     expect(error.message).toBe('Zendesk did not take the handoff within 1500 ms.');
     expect(zendesk.ticketRequests).toHaveLength(0);
+  });
+
+  it('gives each request four seconds at the default timings', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      await zendeskHandoff(options)(report);
+      expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([4000, 4000]);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it('keeps the default timings within core ten seconds', async () => {

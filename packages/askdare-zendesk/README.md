@@ -75,7 +75,7 @@ The add-on asks for a token that lasts 30 minutes, so a client created before 20
 | `group_id` | `groupId`, when set. |
 
 - **The note is private.** Zendesk's default trigger emails a public first comment to the requester. The visitor typed that address, which may not be theirs, and the note holds internal IDs and maybe the conversation. So the visitor gets nothing until your team replies publicly. That first public reply is what reaches them by email.
-- **Plain text, as typed.** The note goes as the comment's `body`, with no HTML and no escaping. In a live test (2026-12-15), Zendesk showed a note with a requester as plain text: a Markdown link or image in it stayed text, with its address, and escapes would only have shown as backslashes. Without a requester, the client's agent is the requester and may be the comment's author. Zendesk's docs say Markdown renders in an agent's comment, so there a visitor's Markdown link might show as a link. The live smoke test prints whether it does, and a form with a required `email` avoids that path ([below](#without-a-contact)).
+- **Plain text, as typed.** The note goes as the comment's `body`, with no HTML and no escaping. In a live test (2026-12-15), Zendesk showed a note with a requester as plain text: a Markdown link or image in it stayed text, with its address, and escapes would only have shown as backslashes. Without a requester, the client's agent is the requester and may be the comment's author. Zendesk's docs say Markdown renders in an agent's comment, so there a visitor's Markdown link might show as a link. The live smoke test prints whether it does. A form with a required `email` doesn't rule that path out: the form accepts some addresses the add-on refuses as a requester, such as `a,b@example.com`, and such an address also leads to a ticket without a requester ([below](#without-a-contact)). How Zendesk renders the note there isn't confirmed yet.
 - **The size.** Zendesk cuts comments over 64 kB without an error. The add-on keeps the note under 60,000 bytes. It leaves out the oldest messages first and says how many, and cuts the text itself only when that isn't enough.
 
 ### Without a contact
@@ -97,7 +97,7 @@ A visitor's email that Zendesk doesn't know yet creates a new end user, dependin
 - **What reaches Zendesk:** the requester's name and email, and the note's text: the report's fields and only the content the bot's `content` option allows. It stays under your Zendesk account's retention. Name Zendesk in your privacy notice.
 - **The add-on logs nothing.** Its errors say what happened and what to check, such as "Zendesk refused the OAuth client (401 invalid_client). Check clientId and clientSecret." They hold the status and at most Zendesk's error code, never the client secret, the token, the visitor's text or anything else of Zendesk's answer. askdare passes only the error's class name, `ZendeskHandoffError`, to `onError`.
 - **A `422`** names `groupId` only when you set it. Otherwise it says to check the ticket's fields and the account's state: a trial account that Zendesk locked after sign-up answered every ticket with `422 RecordInvalid`.
-- **Answers aren't read.** A ticket's answer holds the ticket and the visitor's details, so it is dropped unread. Only the `error` code of a `4xx` answer is read.
+- **Answers aren't read.** A ticket's answer holds the ticket and the visitor's details, so it is dropped unread. Only the token request's successful answer, for the token, and the `error` code of a `4xx` answer are read.
 
 ## Plans
 
@@ -111,7 +111,7 @@ The unit tests run against a fake Zendesk API built with MSW. Before a release, 
 
 ## Requirements
 
-`@boldare/askdare` in the range of its peer dependency, 0.7 or later for `onHandoff`, and Node.js 22 or later, on the Node.js runtime.
+`@boldare/askdare` in the range of its peer dependency (each askdare release brings a matching add-on release), and Node.js 22 or later, on the Node.js runtime.
 
 ## License
 
