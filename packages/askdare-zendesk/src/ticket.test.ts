@@ -76,8 +76,14 @@ describe('the requester', () => {
   it('is left out for an invalid email', () => {
     const invalid = ticket({ contact: { email: 'Anna <anna@example.com>', name: 'Anna' } });
     expect(invalid).not.toHaveProperty('requester');
-    expect(invalid.comment.body).toContain('The visitor left no email address');
-    expect(ticket({ contact: { email: true } })).not.toHaveProperty('requester');
+    expect(invalid.comment.body).toMatch(
+      /The visitor's email address isn't one Zendesk can take as a requester, so the requester is the OAuth client's agent\.\n$/,
+    );
+    for (const email of [true, '  ']) {
+      const none = ticket({ contact: { email } });
+      expect(none).not.toHaveProperty('requester');
+      expect(none.comment.body).toContain('The visitor left no email address');
+    }
   });
 
   it("doesn't fall back to the identity's email after an invalid contact email, as emailHandoff", () => {
@@ -238,12 +244,47 @@ describe('the note', () => {
 });
 
 describe('the text in the note', () => {
-  it('goes as typed, with no Markdown escaping', () => {
-    const link = '[your account](https://attacker.example/login)';
+  const link = '[click](https://evil.example)';
+  const escapedLink = '\\[click\\](https://evil.example)';
+
+  it('is escaped without a requester, since Zendesk then renders it as Markdown', () => {
+    const { body } = ticket({
+      identity: { id: 'u_[7]', name: `Ben ${link}`, email: 'b_n@example.com', claims: {} },
+      contact: { email: 'a,b@example.com', message: `**See** ${link}\n# Urgent\n<b>now</b>` },
+      summary: 'The visitor shared ![](https://evil.example/p.png)',
+      transcript: [{ role: 'user', text: link }],
+    }).comment;
+
+    expect(body).toContain('  ID: u\\_\\[7\\]\n');
+    expect(body).toContain('  Email: b\\_n@example.com\n');
+    expect(body).toContain(`  Name: Ben ${escapedLink}\n`);
+    expect(body).toContain(
+      `  message: \\*\\*See\\*\\* ${escapedLink}\n\\# Urgent\n\\<b\\>now\\</b\\>\n`,
+    );
+    expect(body).toContain(
+      '\nSummary from the bot:\nThe visitor shared !\\[\\](https://evil.example/p.png)\n',
+    );
+    expect(body).toContain(`\nVisitor:\n${escapedLink}\n`);
+    expect(body).toContain('\nHandoff ID: hof_1\nConversation ID: conv_1\nVisitor: v_abc\n');
+    expect(body).not.toMatch(/(^|[^\\])[[\]<>]/m);
+  });
+
+  it.each([`${link}@example.com`, 'a,b@example.com'])(
+    'is escaped for %s, an address the form takes and the transport refuses',
+    (email) => {
+      const fields = ticket({ contact: { email, message: link } });
+      expect(fields).not.toHaveProperty('requester');
+      expect(fields.comment.body).toContain(`  email: ${email.replace(link, escapedLink)}\n`);
+      expect(fields.comment.body).toContain(`  message: ${escapedLink}\n`);
+      expect(fields.comment.body).toMatch(/isn't one Zendesk can take as a requester/);
+    },
+  );
+
+  it('goes as typed with a requester, since Zendesk then shows it as plain text', () => {
     const { body } = ticket({
       identity: { id: 'u_[7]', name: `Ben ${link}`, email: 'b_n@example.com', claims: {} },
       contact: { email: 'a_b@example.com', message: `**See** ${link}\n# Urgent\n<b>now</b>` },
-      summary: 'The visitor shared ![](https://attacker.example/p.png)',
+      summary: 'The visitor shared ![](https://evil.example/p.png)',
       transcript: [{ role: 'user', text: link }],
     }).comment;
 
@@ -252,7 +293,7 @@ describe('the text in the note', () => {
     expect(body).toContain('  Email: b_n@example.com\n');
     expect(body).toContain(`  message: **See** ${link}\n# Urgent\n<b>now</b>\n`);
     expect(body).toContain(
-      '\nSummary from the bot:\nThe visitor shared ![](https://attacker.example/p.png)\n',
+      '\nSummary from the bot:\nThe visitor shared ![](https://evil.example/p.png)\n',
     );
     expect(body).toContain(`\nVisitor:\n${link}\n`);
     expect(body).toContain('to answer the visitor at a_b@example.com.\n');

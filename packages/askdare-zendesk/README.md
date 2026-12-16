@@ -75,12 +75,16 @@ The add-on asks for a token that lasts 30 minutes, so a client created before 20
 | `group_id` | `groupId`, when set. |
 
 - **The note is private.** Zendesk's default trigger emails a public first comment to the requester. The visitor typed that address, which may not be theirs, and the note holds internal IDs and maybe the conversation. So the visitor gets nothing until your team replies publicly. That first public reply is what reaches them by email.
-- **Plain text, as typed.** The note goes as the comment's `body`, with no HTML and no escaping. In a live test (2026-12-15), Zendesk showed a note with a requester as plain text: a Markdown link or image in it stayed text, with its address, and escapes would only have shown as backslashes. Without a requester, the client's agent is the requester and may be the comment's author. Zendesk's docs say Markdown renders in an agent's comment, so there a visitor's Markdown link might show as a link. The live smoke test prints whether it does. A form with a required `email` doesn't rule that path out: the form accepts some addresses the add-on refuses as a requester, such as `a,b@example.com`, and such an address also leads to a ticket without a requester ([below](#without-a-contact)). How Zendesk renders the note there isn't confirmed yet.
+- **Plain text, escaped only where Zendesk renders Markdown.** The note goes as the comment's `body`, with no HTML. Live tests on a trial account showed two cases:
+  - **With a requester** (2026-12-15), Zendesk shows the note as plain text. The add-on sends it as typed, so a Markdown link in it stays text, with its address. Escapes would only show as backslashes.
+  - **Without a requester** (2026-12-16), the ticket belongs to the OAuth client's agent and Zendesk renders the note as Markdown: a link became clickable under its text, and `**text**` became bold. So the add-on escapes the Markdown in everything the visitor, the model or the signed-in user supplied. That text then shows as typed, with no visible backslashes. The bot ID, the language, the form's field names and the IDs match fixed patterns and stay as they are.
+
+  A form with a required `email` doesn't rule out the second case: the form accepts some addresses the add-on refuses as a requester, such as `a,b@example.com` ([below](#without-a-contact)).
 - **The size.** Zendesk cuts comments over 64 kB without an error. The add-on keeps the note under 60,000 bytes. It leaves out the oldest messages first and says how many, and cuts the text itself only when that isn't enough.
 
 ### Without a contact
 
-When the report has no valid email, from the form or a signed-in user, the ticket has no `requester`. Zendesk then makes the OAuth client's agent the requester, and the note says the visitor left no email address. Nobody can answer the visitor from that ticket. Give the bot a handoff form with `email` and `name` fields ([Forms](https://askdare.vercel.app/docs/forms)) and make `email` required.
+When the report has no valid email, from the form or a signed-in user, the ticket has no `requester`. Zendesk then makes the OAuth client's agent the requester. The note's last line says the visitor left no email address, or that the address they gave isn't one Zendesk can take as a requester, such as `a,b@example.com`, which the form accepts. Nobody can answer the visitor from that ticket. Give the bot a handoff form with `email` and `name` fields ([Forms](https://askdare.vercel.app/docs/forms)) and make `email` required.
 
 A visitor's email that Zendesk doesn't know yet creates a new end user, depending on your account's settings. A known one is reused, and its name isn't changed.
 

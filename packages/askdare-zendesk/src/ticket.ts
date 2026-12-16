@@ -1,4 +1,5 @@
 import type { ChatHandoffReport } from '@boldare/askdare/next';
+import { escapeMarkdown } from './markdown';
 
 /** Zendesk cuts longer comment bodies at 64 kB without an error, so the note stays under it. */
 export const MAX_BODY_BYTES = 60_000;
@@ -30,9 +31,23 @@ interface Requester {
 
 const oneLine = (value: string): string => value.replace(LINE_BREAKS, ' ').trim();
 
-function requesterEmail(report: ChatHandoffReport): string | undefined {
+/** The address the visitor gave, from the form or the signed-in user, valid or not. */
+function givenEmail(report: ChatHandoffReport): string | undefined {
   const candidate = report.contact?.['email'] ?? report.identity?.email;
-  return typeof candidate === 'string' && EMAIL.test(candidate) ? candidate : undefined;
+  return typeof candidate === 'string' && candidate.trim() !== '' ? candidate : undefined;
+}
+
+function requesterEmail(report: ChatHandoffReport): string | undefined {
+  const candidate = givenEmail(report);
+  return candidate !== undefined && EMAIL.test(candidate) ? candidate : undefined;
+}
+
+/** The note's last line: how the team reaches the visitor, or why it can't. */
+function replyLine(report: ChatHandoffReport, email: string | undefined): string {
+  if (email) return `Reply publicly on this ticket to answer the visitor at ${email}.`;
+  return givenEmail(report) === undefined
+    ? "The visitor left no email address, so the requester is the OAuth client's agent."
+    : "The visitor's email address isn't one Zendesk can take as a requester, so the requester is the OAuth client's agent.";
 }
 
 function requester(report: ChatHandoffReport): Requester | undefined {
@@ -63,22 +78,28 @@ function body(report: ChatHandoffReport, email: string | undefined, dropped: num
     `Conversation ID: ${report.conversationId}`,
     `Visitor: ${report.visitor}`,
   ];
-  // Everything goes as typed, with no Markdown escaping. In a live test Zendesk showed a note with a
-  // requester as plain text, where escapes only added backslashes (ADR-0044, as built in 0.9-h5).
+  // Live tests (ADR-0044, as built in 0.9-h5): with a requester, Zendesk shows the note as plain
+  // text, where escapes would show as backslashes. Without one, the ticket is the OAuth client's
+  // agent's and Zendesk renders the note as Markdown, so everything the visitor, the model or the
+  // signed-in user supplied is escaped there. The bot ID, the language, the field names and the
+  // server's IDs match fixed patterns and stay as they are.
+  const text = email === undefined ? escapeMarkdown : (value: string): string => value;
   if (report.identity) {
     const { id, name, email: identityEmail } = report.identity;
-    lines.push('', 'Signed-in user:', `  ID: ${id}`);
-    if (name) lines.push(`  Name: ${name}`);
-    if (identityEmail) lines.push(`  Email: ${identityEmail}`);
+    lines.push('', 'Signed-in user:', `  ID: ${text(id)}`);
+    if (name) lines.push(`  Name: ${text(name)}`);
+    if (identityEmail) lines.push(`  Email: ${text(identityEmail)}`);
   }
   const contact = Object.entries(report.contact ?? {});
   if (contact.length > 0) {
     lines.push('', 'Contact details:');
     for (const [field, value] of contact) {
-      lines.push(`  ${field}: ${typeof value === 'boolean' ? (value ? 'yes' : 'no') : value}`);
+      lines.push(
+        `  ${field}: ${typeof value === 'boolean' ? (value ? 'yes' : 'no') : text(value)}`,
+      );
     }
   }
-  if (report.summary) lines.push('', 'Summary from the bot:', report.summary);
+  if (report.summary) lines.push('', 'Summary from the bot:', text(report.summary));
   const transcript = report.transcript ?? [];
   if (transcript.length > 0) {
     lines.push('', 'Conversation:');
@@ -89,15 +110,10 @@ function body(report: ChatHandoffReport, email: string | undefined, dropped: num
       );
     }
     for (const message of transcript.slice(dropped)) {
-      lines.push('', message.role === 'user' ? 'Visitor:' : 'Bot:', message.text);
+      lines.push('', message.role === 'user' ? 'Visitor:' : 'Bot:', text(message.text));
     }
   }
-  lines.push(
-    '',
-    email
-      ? `Reply publicly on this ticket to answer the visitor at ${email}.`
-      : "The visitor left no email address, so the requester is the OAuth client's agent.",
-  );
+  lines.push('', replyLine(report, email));
   return `${lines.join('\n')}\n`;
 }
 

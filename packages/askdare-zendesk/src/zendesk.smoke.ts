@@ -5,9 +5,9 @@ import { zendeskHandoff } from './zendesk-handoff';
 // zendeskHandoff against the maintainer's Zendesk trial, before a release. Runs only when its
 // variables are set, in .env.smoke.local (docs/live-testing.md):
 //   pnpm smoke packages/askdare-zendesk
-// The OAuth client must allow tickets:write, tickets:read and users:read. It settles what the
-// docs leave open: the unit of expires_in, whether tickets:write alone creates a requester, and
-// whether Zendesk renders the note as Markdown.
+// The OAuth client must allow tickets:write, tickets:read and users:read. It checks what the
+// docs leave open: the unit of expires_in, that tickets:write alone creates a requester, and that
+// a visitor's Markdown shows as typed in the note, with a requester and without one.
 const env = process.env;
 const subdomain = env['SMOKE_ZENDESK_SUBDOMAIN'];
 const clientId = env['SMOKE_ZENDESK_CLIENT_ID'];
@@ -155,10 +155,7 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
 
     const { requester: agent, note: agentNote } = await ticketOf(token, anonymous);
     expect(agent.role).not.toBe('end-user');
-    // Not settled yet: without a requester the client's agent may author the note, and Zendesk's
-    // docs say Markdown renders in an agent's comment. Recorded in the pull request, not asserted.
-    console.info(
-      `zendeskHandoff, note without a requester rendered as Markdown: ${rendered(agentNote) ? 'yes' : 'no'}`,
-    );
+    // Without a requester Zendesk renders the note as Markdown, so the add-on escapes it there.
+    expect(rendered(agentNote)).toBe(false);
   }, 60_000);
 });
