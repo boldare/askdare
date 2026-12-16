@@ -4,7 +4,8 @@ import { expect, type Locator, type Request, test } from '@playwright/test';
 // hand first, the server validates it again and answers with field errors, and a sent form becomes
 // its "done" text, also after a reload. The values go to the site's onLead, never to the model.
 // The server allows 5 submissions a minute per bot and address, and every test comes from one
-// address: see handoff.spec.ts for how the tests share the demo's bots.
+// address: see handoff.spec.ts for how the tests share the demo's bots. The inline lead form here
+// is the support bot's, as are the two forms of ai-sdk.spec.ts and the two of ag-ui.spec.ts.
 const APP = 'http://localhost:3100';
 const DONE = 'Thanks! Brightloop’s sales team will write to you. (This is a demo: nobody will.)';
 

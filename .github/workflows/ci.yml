@@ -171,6 +171,29 @@ jobs:
       - run: pnpm exec vitest run --project unit packages/askdare-ai-sdk packages/askdare-client
       - run: pnpm --filter askdare-site run typecheck
 
+  ag-ui:
+    # The top of @boldare/askdare-ag-ui's peer range (ADR-0043, decision 3): the workspace pins the
+    # lowest, @ag-ui/client 1.0.5 with rxjs 7.8.1, which `check` and `e2e` test. Here the newest
+    # @ag-ui/client at least a day old (minimumReleaseAge). rxjs stays: a newer one beside the rxjs
+    # @ag-ui/client pins is two copies, which docs/ag-ui.md covers.
+    name: ag-ui (@ag-ui/client@latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @boldare/askdare-ag-ui --filter askdare-site update @ag-ui/client@latest
+      - run: pnpm build
+      - run: pnpm --filter @boldare/askdare-ag-ui run typecheck
+      - run: pnpm exec vitest run --project unit packages/askdare-ag-ui packages/askdare-client
+      - run: pnpm --filter askdare-site run typecheck
+
   visual:
     # Pixel baselines depend on font rendering, so they run in the same image the -linux baselines
     # were made in (scripts/visual-linux.sh). Keep the tag in step with @playwright/test.

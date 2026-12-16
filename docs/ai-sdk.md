@@ -215,9 +215,9 @@ The transport calls the chat route on the page's own origin, as `Root` does ([AD
 
 ## One conversation with askdare's chat
 
-On the same origin, the transport and askdare's own chat (the widget or `@boldare/askdare/react`) keep the conversation under the same storage key, so a visitor who switches between them keeps the conversation.
+On the same origin, the transport, askdare's own chat (the widget or `@boldare/askdare/react`) and the AG-UI agent of `@boldare/askdare-ag-ui` ([AG-UI](ag-ui.md)) keep the conversation under the same storage key, so a visitor who switches between them keeps the conversation.
 
-Don't render both on one page. The transport bundles askdare's browser client, and `@boldare/askdare/react` has its own copy, so the page would load it twice and run two chats on one conversation.
+Don't render the transport with `@boldare/askdare/react` or the AG-UI agent on one page. Each bundles askdare's browser client, so the page would load it twice and run two chats on one conversation.
 
 ## Supported versions
 

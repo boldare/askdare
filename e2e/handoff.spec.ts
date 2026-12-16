@@ -6,8 +6,8 @@ import { type ReceivedHandoff, webhookLog } from './support/webhook';
 // model's `handoff` call both ask for contact details with the bot's handoff form, then post the
 // request to the test webhook (e2e/servers/webhook.mjs), signed with Standard Webhooks.
 // A form submission is limited to 5 a minute per bot and address, and every test comes from one
-// address: the tests here, in forms.spec.ts and admin.spec.ts share the demo's bots so that none
-// gets more than 5 in the chromium and mobile projects together.
+// address: the tests here, in forms.spec.ts, admin.spec.ts, ai-sdk.spec.ts and ag-ui.spec.ts share
+// the demo's bots so that none gets more than 5 in a minute.
 const APP = 'http://localhost:3100';
 
 async function ask(chat: Locator, text: string): Promise<Locator> {
