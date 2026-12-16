@@ -19,6 +19,18 @@ import type { AskdareTransport, AskdareTransportOptions, AskdareUIMessage } from
 
 type Params = Readonly<Record<string, string | number>>;
 
+/**
+ * A file part's content, only from what the page holds itself: never a URL elsewhere. A `data:` URL
+ * is decoded here, since fetching one needs `data:` in the page's `connect-src`.
+ */
+async function readFile(url: string): Promise<Blob> {
+  if (url.startsWith('blob:')) return (await fetch(url)).blob();
+  const [, base64, content] = /^data:[^,]*?(;base64)?,(.*)$/s.exec(url) ?? [];
+  if (content === undefined) throw new TypeError('Not a data: or blob: URL');
+  const decoded = decodeURIComponent(content);
+  return new Blob([base64 ? Uint8Array.from(atob(decoded), (c) => c.charCodeAt(0)) : decoded]);
+}
+
 const megabytes = (bytes: number): string => `${Math.floor(bytes / 100_000) / 10} MB`;
 
 /**
@@ -79,9 +91,7 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
     for (const part of parts) {
       let prepared: Awaited<ReturnType<typeof prepareFile>>;
       try {
-        // Only what the page holds itself: never a URL elsewhere.
-        if (!/^(data|blob):/.test(part.url)) throw new TypeError('Not a data: or blob: URL');
-        const blob = await (await fetch(part.url)).blob();
+        const blob = await readFile(part.url);
         const name = part.filename ?? 'file';
         prepared = await prepareFile(new File([blob], name, { type: part.mediaType }), allowed);
       } catch {
@@ -124,6 +134,23 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
       let done = false;
       // Failing a stream drops the chunks it still holds, so an error waits until they are read.
       let failure: AskdareError | undefined;
+      let started = false;
+      /** The card after its answer was refused before anything started, as askdare's chat marks it. */
+      const unanswered = (error: ErrorEvent): UIMessageChunk | undefined => {
+        // Answered before: the card keeps what this visitor chose.
+        if (outgoing.kind !== 'approval' || started || error.key === 'error.approvalAnswered') {
+          return undefined;
+        }
+        const { toolCallId, handle, summary } = outgoing;
+        return error.code === 'not_found'
+          ? { type: 'tool-output-error', toolCallId, errorText: t('approval.expired') }
+          : {
+              type: 'tool-approval-request',
+              toolCallId,
+              approvalId: handle,
+              ...(summary === undefined ? {} : { reason: summary }),
+            };
+      };
       return new ReadableStream<UIMessageChunk>({
         start(stream) {
           const finish = (error?: ErrorEvent): void => {
@@ -133,6 +160,8 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
               stream.close();
               return;
             }
+            const card = unanswered(error);
+            if (card) stream.enqueue(card);
             failure = new AskdareError(error);
             if ((stream.desiredSize ?? 0) > 0) stream.error(failure);
           };
@@ -142,6 +171,7 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
               finish(event);
               return;
             }
+            started ||= event.type === 'message.start';
             for (const chunk of mapper.push(event)) stream.enqueue(chunk);
           };
           void client

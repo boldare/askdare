@@ -1,4 +1,4 @@
-import type { ProtocolEvent } from '@boldare/askdare-client';
+import { formatText, type ProtocolEvent } from '@boldare/askdare-client';
 import {
   cutStream,
   fakeServer,
@@ -7,7 +7,7 @@ import {
   streamResponse,
   testConfig,
 } from '@boldare/askdare-client/testing';
-import type { UIMessageChunk } from 'ai';
+import { lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessageChunk } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 import { build, collect, pause, send, setup, user } from './test-support';
 import type { AskdareUIMessage } from './types';
@@ -230,6 +230,95 @@ describe('sendMessages (ADR-0043, decision 1)', () => {
     },
   );
 
+  /** A card the visitor approved, and what its message becomes when the server answers `response`. */
+  const refusedApproval = async (response: () => Promise<Response>) => {
+    const server = recordedServer('text');
+    const refusing = {
+      ...server,
+      fetch: ((input, init) =>
+        String(input).endsWith('/messages')
+          ? response()
+          : server.fetch(input, init)) as typeof fetch,
+    };
+    const { transport } = setup(refusing);
+    const part = answered('call_1', 'approval-1', true);
+    const card: AskdareUIMessage = {
+      id: 'answer-1',
+      role: 'assistant',
+      parts: [
+        { type: 'step-start' },
+        { ...part, approval: { ...part.approval, requestReason: 'Book a call' } },
+      ],
+    };
+    const { chunks, error } = await collect(
+      await send(transport, [user('Book it'), card], card.id),
+    );
+    return { chunks, error, part: (await build(chunks, card)).parts[1] };
+  };
+  const refusal = (code: string, key: string, status: number) => async () =>
+    Response.json({ error: { code, message: 'No.', key } }, { status });
+
+  it.each([
+    ['a limit', refusal('rate_limited', 'error.rate_limited', 429), 'rate_limited'],
+    ['a lost connection', () => Promise.reject(new TypeError('Failed to fetch')), 'upstream_error'],
+  ])('asks again when an approval’s answer never started: %s', async (_, response, code) => {
+    const { error, part } = await refusedApproval(response);
+    expect(error).toMatchObject({ name: 'AskdareError', code });
+    expect(part).toMatchObject({
+      toolCallId: 'call_1',
+      state: 'approval-requested',
+      approval: { id: 'approval-1', requestReason: 'Book a call' },
+    });
+    expect((part as { approval?: object }).approval).not.toHaveProperty('approved');
+  });
+
+  it('shows a card the server no longer knows as expired, and keeps one answered before', async () => {
+    const gone = await refusedApproval(refusal('not_found', 'error.not_found', 404));
+    expect(gone.error).toMatchObject({ code: 'not_found' });
+    expect(gone.part).toMatchObject({
+      state: 'output-error',
+      errorText: testConfig().widget.texts['approval.expired'],
+    });
+    const before = await refusedApproval(refusal('invalid_input', 'error.approvalAnswered', 409));
+    expect(before.error).toMatchObject({ key: 'error.approvalAnswered' });
+    expect(before.chunks).toEqual([]);
+  });
+
+  it('keeps an approved card answered when its answer fails after it started', async () => {
+    const { transport } = setup(
+      fakeServer({
+        answer: () => [
+          { type: 'message.start', messageId: 'msg-2' },
+          { type: 'error', code: 'upstream_error', message: 'No.' },
+        ],
+      }),
+    );
+    const card: AskdareUIMessage = {
+      id: 'answer-1',
+      role: 'assistant',
+      parts: [answered('call_1', 'approval-1', true)],
+    };
+    const { chunks, error } = await collect(await send(transport, [card], card.id));
+    expect(error).toMatchObject({ code: 'upstream_error' });
+    expect(chunks).toEqual([{ type: 'start' }]);
+  });
+
+  it('settles an approved card whose call never reported back, so it isn’t sent again', async () => {
+    const { transport } = setup(recordedServer('end-timeout'));
+    const card: AskdareUIMessage = {
+      id: 'answer-1',
+      role: 'assistant',
+      parts: [{ type: 'step-start' }, answered('call_1', 'approval-1', true)],
+    };
+    expect(lastAssistantMessageIsCompleteWithApprovalResponses({ messages: [card] })).toBe(true);
+    const { chunks } = await collect(await send(transport, [card], card.id));
+    const settled = await build(chunks, card);
+    expect(settled.parts[1]).toMatchObject({ state: 'output-available', output: null });
+    expect(lastAssistantMessageIsCompleteWithApprovalResponses({ messages: [settled] })).toBe(
+      false,
+    );
+  });
+
   it('sends the newest answered approval, without a messageId too, and a dynamic tool’s', async () => {
     const { transport, server } = setup(recordedServer('text'));
     const question = user('Book it [book]');
@@ -440,7 +529,17 @@ describe('attachments', () => {
     });
     await expect(
       send(many.transport, [{ ...message, parts: [...message.parts, ...message.parts] }]),
-    ).rejects.toMatchObject({ key: 'attachment.tooMany', params: { count: 1 } });
+    ).rejects.toMatchObject({
+      key: 'attachment.tooMany',
+      params: { count: 1 },
+      message: formatText(testConfig().widget.texts['attachment.tooMany'] ?? '', { count: 1 }),
+    });
+    const three = setup(recordedServer('text'), { attachments: ATTACHMENTS });
+    const four = Array.from({ length: 4 }, () => message.parts[0] as (typeof message.parts)[0]);
+    await expect(send(three.transport, [{ ...message, parts: four }])).rejects.toMatchObject({
+      params: { count: 3 },
+      message: formatText(testConfig().widget.texts['attachment.tooMany'] ?? '', { count: 3 }),
+    });
     // A URL the page doesn't hold itself is never fetched, even when it would answer with a PDF.
     const elsewhere = setup(recordedServer('text'), { attachments: ATTACHMENTS });
     const download = vi
@@ -498,7 +597,11 @@ describe('attachments', () => {
           parts: [{ type: 'file', mediaType: 'application/pdf', filename: 'offer.pdf', url: PDF }],
         },
       ]),
-    ).rejects.toMatchObject({ name: 'AskdareError', message: 'Files can be up to 4 MB.' });
+    ).rejects.toMatchObject({
+      name: 'AskdareError',
+      code: 'upstream_error',
+      message: 'Files can be up to 4 MB.',
+    });
     expect(calls).toHaveLength(2);
     expect(paths(server.requests)).toEqual(['/session']);
   });
@@ -517,6 +620,37 @@ describe('attachments', () => {
       ]),
     ).rejects.toMatchObject({ code: 'invalid_input', key: 'attachment.unsupported' });
     expect(imagesOnly.calls).toEqual([]);
+  });
+
+  it('decodes data: URLs itself, so a page’s connect-src needs no data:', async () => {
+    const bodies: Blob[] = [];
+    const server = recordedServer('text');
+    const reading = {
+      ...server,
+      fetch: ((input, init) => {
+        if (String(input).endsWith('/attachments')) bodies.push(init?.body as Blob);
+        return server.fetch(input, init);
+      }) as typeof fetch,
+    };
+    const { transport } = setup(reading, { attachments: ATTACHMENTS });
+    const download = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Blocked'));
+    const bytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe, 0x0a]);
+    const file = (url: string) =>
+      ({ type: 'file', mediaType: 'application/pdf', filename: 'offer.pdf', url }) as const;
+    try {
+      const parts = [file(dataUrl(bytes)), file('data:application/pdf,%25PDF-1.4%0Aa,b')];
+      await collect(await send(transport, [{ id: 'user-1', role: 'user', parts }]));
+      expect(download).not.toHaveBeenCalled();
+    } finally {
+      download.mockRestore();
+    }
+    expect(Buffer.from((await bodies[0]?.arrayBuffer()) ?? new ArrayBuffer())).toEqual(bytes);
+    expect(await bodies[1]?.text()).toBe('%PDF-1.4\na,b');
+    for (const url of ['data:application/pdf;base64', 'data:application/pdf;base64,***']) {
+      await expect(
+        send(transport, [{ id: 'user-1', role: 'user', parts: [file(url)] }]),
+      ).rejects.toMatchObject({ key: 'attachment.unsupported' });
+    }
   });
 
   it('uploads a file from a blob: URL and sends its handle with the message', async () => {

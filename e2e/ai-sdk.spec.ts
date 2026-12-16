@@ -148,6 +148,30 @@ for (const [answer, button, reply, status] of [
   });
 }
 
+test('an approval lost on the way can be given again', async ({ page }) => {
+  const chat = await open(page);
+  const message = await ask(chat, 'Book us a call on Tuesday at 10:00 [book]');
+  const card = message.getByRole('group', { name: SUMMARY });
+  await page.route('**/api/chat/messages', (route) => route.abort(), { times: 1 });
+  await card.getByRole('button', { name: 'Approve' }).click();
+  await expect(chat.getByRole('alert')).toBeVisible();
+  await card.getByRole('button', { name: 'Approve' }).click();
+  await expect(message).toContainText('Booked: see you on Tuesday at 10:00.');
+  await expect(chat.getByRole('alert')).toHaveCount(0);
+});
+
+test('the Send button’s label is readable while there is nothing to send', async ({ page }) => {
+  const chat = await open(page);
+  const send = chat.locator('.aie-prompt-input').getByRole('button', { name: 'Send' });
+  await expect(send).toBeDisabled();
+  // Axe skips disabled buttons.
+  const { color, background } = await send.evaluate((button) => {
+    const style = getComputedStyle(button);
+    return { color: style.color, background: style.backgroundColor };
+  });
+  expect(color).not.toBe(background);
+});
+
 test('sends nothing beyond the protocol’s fields with a second message', async ({ page }) => {
   const chat = await open(page);
   await ask(chat, 'First question');

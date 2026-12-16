@@ -147,6 +147,7 @@ export class ChunkMapper {
       case 'message.end':
         this.#endText(chunks);
         this.#endReasoning(chunks);
+        this.#settleCard(chunks);
         if (this.#step) chunks.push({ type: 'finish-step' });
         chunks.push({
           type: 'finish',
@@ -181,6 +182,16 @@ export class ChunkMapper {
     if (!this.#reasoning) return;
     chunks.push({ type: 'reasoning-end', id: this.#reasoning });
     this.#reasoning = undefined;
+  }
+
+  /**
+   * An approved card whose call never reported back settles with no data. Left as answered,
+   * `sendAutomaticallyWhen` would send the same approval again after every answer.
+   */
+  #settleCard(chunks: UIMessageChunk[]): void {
+    const id = this.#card?.toolCallId;
+    if (id === undefined || this.#closed.has(id) || this.#outputs.has(id)) return;
+    chunks.push({ type: 'tool-output-available', toolCallId: id, output: null });
   }
 
   /**

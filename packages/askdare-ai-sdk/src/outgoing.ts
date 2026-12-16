@@ -8,6 +8,8 @@ export type Outgoing =
       readonly handle: string;
       readonly approve: boolean;
       readonly toolCallId: string;
+      /** The card's summary, to ask again when the answer never reaches the server. */
+      readonly summary: string | undefined;
     };
 
 /** A tool part whose approval the visitor answered, not yet sent. */
@@ -15,7 +17,11 @@ interface AnsweredPart {
   readonly type: string;
   readonly toolCallId: string;
   readonly state: 'approval-responded';
-  readonly approval: { readonly id: string; readonly approved: boolean };
+  readonly approval: {
+    readonly id: string;
+    readonly approved: boolean;
+    readonly requestReason?: string;
+  };
 }
 
 const isAnswered = (
@@ -57,6 +63,7 @@ export function pickOutgoing(
         handle: answered.approval.id,
         approve: answered.approval.approved,
         toolCallId: answered.toolCallId,
+        summary: answered.approval.requestReason,
       }
     : undefined;
 }
