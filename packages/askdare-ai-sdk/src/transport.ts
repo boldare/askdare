@@ -7,6 +7,7 @@ import {
   isBasePath,
   type ProtocolEvent,
   parseEvent,
+  parseFormFieldErrors,
   prepareFile,
   SessionRefused,
 } from '@boldare/askdare-client';
@@ -67,6 +68,18 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
     ...(options.fetch ? { fetch: options.fetch } : {}),
     ...(options.humanToken ? { humanToken: options.humanToken } : {}),
   });
+  /** Answers and history loads under way: what they bring belongs to the conversation they began in. */
+  const running = new Set<AbortController>();
+  const track = (signal: AbortSignal | undefined): AbortController => {
+    const controller = new AbortController();
+    if (signal?.aborted) controller.abort();
+    signal?.addEventListener('abort', () => controller.abort(), { once: true });
+    running.add(controller);
+    return controller;
+  };
+  /** Ended here because its conversation is gone, not by the app's own signal. */
+  const dropped = (controller: AbortController, signal: AbortSignal | undefined): boolean =>
+    controller.signal.aborted && !signal?.aborted;
   let handoffs = 0;
   let switches = 0;
   const refuse = (key: string, params?: Params): AskdareError =>
@@ -119,17 +132,21 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
     async sendMessages({ trigger, messageId, messages, abortSignal }) {
       const outgoing = pickOutgoing(trigger, messageId, messages);
       if (!outgoing) throw refuse('error.invalid_input');
-      const attachments =
-        outgoing.kind === 'message' ? await upload(outgoing.files, abortSignal) : [];
+      const controller = track(abortSignal);
+      let attachments: string[];
+      try {
+        attachments =
+          outgoing.kind === 'message' ? await upload(outgoing.files, controller.signal) : [];
+        if (dropped(controller, abortSignal)) throw controller.signal.reason;
+      } catch (error) {
+        running.delete(controller);
+        throw error;
+      }
       const mapper = new ChunkMapper(
         outgoing.kind === 'approval'
           ? { toolCallId: outgoing.toolCallId, approved: outgoing.approve }
           : undefined,
       );
-      const controller = new AbortController();
-      const abort = (): void => controller.abort();
-      abortSignal?.addEventListener('abort', abort, { once: true });
-      if (abortSignal?.aborted) abort();
       // Set once the stream is closed, failed or cancelled: its controller takes nothing more.
       let done = false;
       // Failing a stream drops the chunks it still holds, so an error waits until they are read.
@@ -153,6 +170,13 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
       };
       return new ReadableStream<UIMessageChunk>({
         start(stream) {
+          // Fails as an abort, which `useChat` ends quietly: nothing more goes into the messages the
+          // app clears, and `sendAutomaticallyWhen` isn't asked.
+          controller.signal.addEventListener('abort', () => {
+            if (done || !dropped(controller, abortSignal)) return;
+            done = true;
+            stream.error(controller.signal.reason);
+          });
           const finish = (error?: ErrorEvent): void => {
             if (done) return;
             done = true;
@@ -182,7 +206,10 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
               onEvent,
               controller.signal,
             )
-            .then((lost) => finish(lost));
+            .then((lost) => {
+              running.delete(controller);
+              finish(lost);
+            });
         },
         // The stream asks for more when its queue is empty: a held error goes out then.
         pull(stream) {
@@ -190,7 +217,7 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
         },
         cancel() {
           done = true;
-          abort();
+          controller.abort();
         },
       });
     },
@@ -201,8 +228,10 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
     },
 
     async loadHistory({ before, signal } = {}) {
+      const controller = track(signal);
       try {
-        const page = await client.loadHistory(signal, before);
+        const page = await client.loadHistory(controller.signal, before);
+        if (dropped(controller, signal)) throw controller.signal.reason;
         return {
           messages: historyMessages(
             page.messages,
@@ -211,6 +240,7 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
           ...(page.before ? { before: page.before } : {}),
         };
       } catch (error) {
+        if (dropped(controller, signal)) throw controller.signal.reason;
         const status = error instanceof Error ? error.cause : undefined;
         if (status === 400) throw refuse('error.history');
         if (status === 404) {
@@ -221,6 +251,8 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
           });
         }
         throw failure(error, 'error.history');
+      } finally {
+        running.delete(controller);
       }
     },
 
@@ -240,9 +272,9 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
       // Sent before (409), or a handle the server no longer takes (404).
       if (status === 409) return { state: 'sent' };
       if (status === 404) return { state: 'expired' };
-      const fields = reply?.error?.fields;
-      return typeof fields === 'object' && fields !== null
-        ? { state: 'open', errors: fields as Readonly<Record<string, string>> }
+      const fields = parseFormFieldErrors(reply?.error?.fields);
+      return fields
+        ? { state: 'open', errors: fields }
         : { state: 'open', error: error ?? t('error.upstream_error') };
     },
 
@@ -279,7 +311,13 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
         : { state: final.state };
     },
 
-    identify: (token) => client.identify(token),
+    async identify(token) {
+      // What starts while the session changes already goes out as the next person.
+      const previous = [...running];
+      const gone = await client.identify(token);
+      if (gone) for (const controller of previous) controller.abort();
+      return gone;
+    },
 
     async setLocale(tag) {
       const switch_ = ++switches;
@@ -294,6 +332,10 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
       };
     },
 
-    deleteConversation: () => client.deleteConversation(),
+    deleteConversation() {
+      // Before the request: an answer's end would store the conversation's token again.
+      for (const controller of running) controller.abort();
+      return client.deleteConversation();
+    },
   };
 }

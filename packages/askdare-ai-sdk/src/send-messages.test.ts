@@ -491,7 +491,9 @@ describe('attachments', () => {
       'offer.pdf',
       'file',
     ]);
-    expect(uploads.map((call) => call.signal === controller.signal)).toEqual([true, true]);
+    expect(uploads.map((call) => call.signal?.aborted)).toEqual([false, false]);
+    controller.abort();
+    expect(uploads.map((call) => call.signal?.aborted)).toEqual([true, true]);
   });
 
   it('refuses a file too large, too many files, a bot without attachments and a URL elsewhere, before any upload', async () => {

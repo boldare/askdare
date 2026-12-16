@@ -54,5 +54,5 @@ export type {
   HistoryResponse,
 } from '../../askdare/src/protocol/history';
 export type { ToolUi } from '../../askdare/src/protocol/tool-ui';
-export { parseEvent } from '../../askdare/src/protocol/validate';
+export { parseEvent, parseFormFieldErrors } from '../../askdare/src/protocol/validate';
 export { type SettledTool, StepTools } from './step-tools';

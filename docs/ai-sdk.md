@@ -132,9 +132,9 @@ The transport also does what askdare's own chat does beside sending:
 | `rate(handle, rating, comment?)` | Rates an answer with `'up'`, `'down'` or `null`. Resolves to the error text to show, or `undefined`. Nothing is kept in storage. |
 | `submitForm(handle, values)` | Sends a form's values: text by field name, `true` or `false` for a consent. Resolves to `{ state: 'sent', handoff? }`, `{ state: 'open', errors?, error? }` (`errors` holds a text key per field, for `config.widget.texts`) or `{ state: 'expired' }`. |
 | `handoff()` | Asks for a person, as the chat's "Talk to a person" button does. Resolves to `{ state, form? }` or `{ error }`. Show it in your own state. |
-| `identify(token)` | Signs the visitor in with a token from your backend, or out with `null` ([Identity](identity.md)). Resolves to `true` when the stored conversation is gone from this browser: clear the messages then. |
+| `identify(token)` | Signs the visitor in with a token from your backend, or out with `null` ([Identity](identity.md)). Resolves to `true` when the stored conversation is gone from this browser: clear the messages then. An answer or a `loadHistory` still under way belonged to it, so it has ended as an abort (`AbortError`), which `useChat` ends quietly. |
 | `setLocale(tag)` | Switches the language of answers and errors. Resolves to `{ widget, forms? }` in it, or `undefined` when they can't be loaded or a later switch overtook this one. |
-| `deleteConversation()` | Deletes the conversation on the server and forgets it in this browser. |
+| `deleteConversation()` | Deletes the conversation on the server and forgets it in this browser. An answer or a `loadHistory` still under way ends as an abort first. Clear the messages after it. |
 
 ## What isn't available, and why
 

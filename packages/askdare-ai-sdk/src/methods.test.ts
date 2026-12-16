@@ -43,6 +43,11 @@ describe('the methods beside sending', () => {
         { error: { code: 'rate_limited', message: 'Slow down.', key: 'error.rate_limited' } },
         { status: 429 },
       ),
+      // Field errors that aren't text keys are no field errors.
+      Response.json(
+        { error: { code: 'invalid_input', message: 'Not a form.', fields: { email: { a: 1 } } } },
+        { status: 400 },
+      ),
       // A failed request isn't sent, whatever its body says.
       Response.json({ state: 'sent' }, { status: 500 }),
       { state: 'unheard-of' },
@@ -69,6 +74,7 @@ describe('the methods beside sending', () => {
       state: 'open',
       error: 'Too many messages. Please wait a moment.',
     });
+    expect(await submit()).toStrictEqual({ state: 'open', error: 'Not a form.' });
     expect(await submit()).toStrictEqual({ state: 'open', error: unavailable });
     expect(await submit()).toStrictEqual({ state: 'open', error: unavailable });
   });
