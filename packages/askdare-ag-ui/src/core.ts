@@ -25,6 +25,8 @@ export interface Core {
   readonly sent: Set<string>;
   /** The latest answer's card while it waits. */
   card: PendingCard | undefined;
+  /** Runs and history loads under way: what they bring belongs to the conversation they began in. */
+  readonly running: Set<() => void>;
   warned: boolean;
   handoffs: number;
   switches: number;
@@ -49,6 +51,7 @@ export function createCore(options: AskdareAgentOptions): Core {
     threadId: undefined,
     sent: new Set(),
     card: undefined,
+    running: new Set(),
     warned: false,
     handoffs: 0,
     switches: 0,

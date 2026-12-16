@@ -115,6 +115,48 @@ describe('the methods beside running', () => {
     expect((await second)?.widget.locale).toBe('de');
   });
 
+  it('identify, when the conversation is gone, and deleteConversation end runs and history loads under way', async () => {
+    for (const end of ['identify', 'delete'] as const) {
+      // The fake route answers the history only when the test says, whatever the signal says.
+      let answerHistory = (): void => {};
+      const server = fakeServer({
+        answer: () => recordedEvents('text').slice(0, 5),
+        holdAnswer: true,
+        historyPage: () =>
+          new Promise((resolve) => {
+            answerHistory = () => resolve({ messages: [] });
+          }),
+        identityKey: (token) => `key-${token}`,
+      });
+      const { agent, storage } = setup(server);
+      storage.set('askdare:support:resume', 'resume-1');
+      agent.addMessage({ id: 'user-1', role: 'user', content: 'Hi' });
+      const events: string[] = [];
+      let streaming = (): void => {};
+      const started = new Promise<void>((resolve) => {
+        streaming = resolve;
+      });
+      const running = agent.runAgent(
+        {},
+        {
+          onEvent: ({ event }) => {
+            events.push(event.type);
+            if (event.type === 'TEXT_MESSAGE_CONTENT') streaming();
+          },
+        },
+      );
+      await started;
+      const loading = agent.loadHistory();
+      if (end === 'identify') expect(await agent.identify('visitor-token')).toBe(true);
+      else await agent.deleteConversation();
+      answerHistory();
+      await expect(running).resolves.toBeDefined();
+      await expect(loading).rejects.toMatchObject({ name: 'AbortError' });
+      expect(events).not.toContain('RUN_FINISHED');
+      expect(events).not.toContain('RUN_ERROR');
+    }
+  });
+
   it('identify says when the stored conversation is gone, and deleteConversation forgets it', async () => {
     const signedIn = setup(fakeServer({ identityKey: (token) => `key-${token}` }));
     signedIn.storage.set('askdare:support:resume', 'resume-1');

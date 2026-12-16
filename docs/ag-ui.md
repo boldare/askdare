@@ -168,7 +168,7 @@ The card's handle is good for 10 minutes. AG-UI refuses a `resolved` answer past
 
 ## Attachments
 
-`image` and `document` parts of the visitor's message are files: images and PDFs, within the kinds, sizes and count `config.attachments` allows. A part's source must be inline data (`{ type: 'data', value, mimeType }`) or a `data:` or `blob:` URL. A provider's file ID (`{ type: 'file' }`), any other URL, `audio` and `video` are refused with `attachment.unsupported` before any upload. The files go through askdare's `POST /attachments` before the message, as in askdare's own chat, which downsizes images and drops their EXIF data. A document's `metadata.filename`, when you set it, names the upload. After a reload, a user message has only the count, in `metadata.askdare.attachments`.
+`image` and `document` parts of the visitor's message are files: images and PDFs, within the kinds, sizes and count `config.attachments` allows. A part's source must be inline data (`{ type: 'data', value, mimeType }`) or a `data:` or `blob:` URL. With a Content Security Policy, `blob:` URLs need `blob:` in `connect-src`. Inline data and `data:` URLs need nothing. A provider's file ID (`{ type: 'file' }`), any other URL, `audio` and `video` are refused with `attachment.unsupported` before any upload. The files go through askdare's `POST /attachments` before the message, as in askdare's own chat, which downsizes images and drops their EXIF data. A document's `metadata.filename`, when you set it, names the upload. After a reload, a user message has only the count, in `metadata.askdare.attachments`.
 
 ## Restoring with `connectAgent()`
 
@@ -188,13 +188,13 @@ The agent also does what askdare's own chat does beside sending:
 
 | Method | What it does |
 | --- | --- |
-| `loadHistory({ before?, signal? })` | A page of the stored conversation as `{ messages, before? }`, with the messages `connectAgent()` restores. Pass `before` for the next older page. Rejects with an `Error` whose message is the text to show. |
+| `loadHistory({ before?, signal? })` | A page of the stored conversation as `{ messages, before? }`, with the messages `connectAgent()` restores. Pass `before` for the next older page. Rejects with an `Error` whose message is the text to show, or with an `AbortError` when `identify` or `deleteConversation` ended the conversation it was loading. |
 | `rate(handle, rating, comment?)` | Rates an answer with `'up'`, `'down'` or `null`. Resolves to the error text to show, or `undefined`. Nothing is kept in storage. |
 | `submitForm(handle, values)` | Sends a form's values: text by field name, `true` or `false` for a consent. Resolves to `{ state: 'sent', handoff? }`, `{ state: 'open', errors?, error? }` (`errors` holds a text key per field, for `config.widget.texts`) or `{ state: 'expired' }`. |
 | `handoff()` | Asks for a person, as the chat's "Talk to a person" button does. Resolves to `{ state, form? }` or `{ error }`. Show it in your own state. |
-| `identify(token)` | Signs the visitor in with a token from your backend, or out with `null` ([Identity](identity.md)). Resolves to `true` when the stored conversation is gone from this browser: clear the messages then. |
+| `identify(token)` | Signs the visitor in with a token from your backend, or out with `null` ([Identity](identity.md)). Resolves to `true` when the stored conversation is gone from this browser: clear the messages then. A run or a `loadHistory` still under way belonged to it, so it has ended, a run with no further event. |
 | `setLocale(tag)` | Switches the language of answers and errors. Resolves to `{ widget, forms? }` in it, or `undefined` when they can't be loaded or a later switch overtook this one. |
-| `deleteConversation()` | Deletes the conversation on the server and forgets it in this browser. |
+| `deleteConversation()` | Deletes the conversation on the server and forgets it in this browser. A run or a `loadHistory` still under way ends first. Clear the messages after it. |
 
 `abortRun()` stops the agent's runs: their requests and uploads are aborted, and the run ends with no further event. Unsubscribing from `run()` does the same. assistant-ui's Cancel calls it. `clone()` gives a copy on the same conversation, as AG-UI middleware and CopilotKit use it.
 

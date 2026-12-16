@@ -1,6 +1,6 @@
 import type { FormPurpose } from '../../askdare/src/protocol/forms';
 import type { HandoffState } from '../../askdare/src/protocol/handoff';
-import { parseEvent } from '../../askdare/src/protocol/validate';
+import { parseEvent, parseFormFieldErrors } from '../../askdare/src/protocol/validate';
 
 /** What `ChatClient.post` resolves to. */
 export interface PostReply {
@@ -51,9 +51,9 @@ export function readFormReply(reply: PostReply, unavailable: string): FormReply 
   }
   if (reply.status === 409) return { state: 'sent' };
   if (reply.status === 404) return { state: 'expired' };
-  const fields = body?.error?.fields;
-  return typeof fields === 'object' && fields !== null
-    ? { state: 'open', errors: fields as Readonly<Record<string, string>> }
+  const fields = parseFormFieldErrors(body?.error?.fields);
+  return fields
+    ? { state: 'open', errors: fields }
     : { state: 'open', error: reply.error ?? unavailable };
 }
 

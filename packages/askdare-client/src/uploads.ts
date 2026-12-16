@@ -28,6 +28,19 @@ export class UploadRefused extends Error {
 const megabytes = (bytes: number): string => `${Math.floor(bytes / 100_000) / 10} MB`;
 
 /**
+ * A file's content, only from what the page holds itself. A `data:` URL is decoded here, since
+ * fetching one needs `data:` in the page's `connect-src`.
+ */
+async function readFile(url: string): Promise<Blob> {
+  if (url.startsWith('blob:')) return (await fetch(url)).blob();
+  const [, type = '', base64, content] = /^data:([^,;]*)[^,]*?(;base64)?,(.*)$/s.exec(url) ?? [];
+  if (content === undefined) throw new TypeError('Not a data: or blob: URL');
+  const decoded = decodeURIComponent(content);
+  const bytes = base64 ? Uint8Array.from(atob(decoded), (c) => c.charCodeAt(0)) : decoded;
+  return new Blob([bytes], { type });
+}
+
+/**
  * Reads and checks a message's files against the bot's attachment settings, before any upload:
  * the kinds, `maxPerMessage` and `maxBytes`, as askdare's own chat checks them. Rejects with
  * `UploadRefused`.
@@ -45,9 +58,7 @@ export async function prepareUploads(
   for (const file of files) {
     let result: PreparedFile;
     try {
-      // Only what the page holds itself: never a URL elsewhere.
-      if (!/^(data|blob):/.test(file.url)) throw new TypeError('Not a data: or blob: URL');
-      const blob = await (await fetch(file.url)).blob();
+      const blob = await readFile(file.url);
       const kinds = {
         images: allowed.images && file.kind !== 'pdf',
         pdf: allowed.pdf && file.kind !== 'image',

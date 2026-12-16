@@ -59,6 +59,17 @@ describe('prepareUploads', () => {
     });
   });
 
+  it('decodes a data: URL without fetching it, which a strict connect-src would block', async () => {
+    const download = vi.spyOn(globalThis, 'fetch');
+    try {
+      const [file] = await prepareUploads([pdf], ALLOWED);
+      expect(file?.blob.size).toBe(PDF_BYTES.length);
+      expect(download).not.toHaveBeenCalled();
+    } finally {
+      download.mockRestore();
+    }
+  });
+
   it('never fetches a URL the page doesn’t hold itself', async () => {
     const download = vi
       .spyOn(globalThis, 'fetch')

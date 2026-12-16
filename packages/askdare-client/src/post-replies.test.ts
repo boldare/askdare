@@ -19,6 +19,11 @@ describe('readFormReply', () => {
     expect(
       read(400, { error: { fields: { email: 'error.form.email' } } }, 'Invalid.'),
     ).toStrictEqual({ state: 'open', errors: { email: 'error.form.email' } });
+    // Field errors the protocol doesn't describe are no field errors.
+    expect(read(400, { error: { fields: { email: 42 } } }, 'Invalid.')).toStrictEqual({
+      state: 'open',
+      error: 'Invalid.',
+    });
     expect(read(400, { error: { fields: null } }, 'Not a form.')).toStrictEqual({
       state: 'open',
       error: 'Not a form.',
