@@ -15,9 +15,10 @@ Each guide explains one feature. These recipes put several together for a real u
 Coming in 0.9:
 
 - **[Mission Control](https://askdare.vercel.app/examples/space)** (anyone who wants to see tools at work): a live bot on this site with tool cards and reply options on real data from NASA, The Space Devs and wheretheiss.at. Its source is in [`site/examples/space/`](../site/examples/space).
+- **[AI SDK UI](https://askdare.vercel.app/examples/ai-sdk)** (teams on the Vercel AI SDK): the demo bot behind `useChat` with [`@boldare/askdare-ai-sdk`](ai-sdk.md), drawn with the site's own components in AI Elements' shape: sources, a tool card, reply options, forms, handoff and an approval card, with the AI notice, safe Markdown and a live region in the page's own code. Its source is in [`site/app/(site)/examples/ai-sdk/`](../site/app/(site)/examples/ai-sdk).
 
 ## Before you copy
 
-- **The recipes are not bots this site serves.** Each one defines its own bot, route and page, as your app would. The live examples on this site are the demo on the home page, Mission Control and the docs chat.
+- **The recipes are not bots this site serves.** Each one defines its own bot, route and page, as your app would. The live examples on this site are the demo on the home page, Mission Control, the AI SDK UI page and the docs chat.
 - **Every recipe needs the chat route** from [Getting started](getting-started.md): `bot.ts` stands for your `askdare.config.ts`, and `route.ts` for `app/api/chat/[...path]/route.ts`.
 - **Tools take who the visitor is from `identity`,** never from the model's arguments ([Tools](tools.md#rules)). The recipes that look up a person's data show how.

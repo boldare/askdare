@@ -1,0 +1,66 @@
+: ok
+
+id: 1
+event: conversation.created
+data: {"type":"conversation.created","resumeToken":"resume-1"}
+
+id: 2
+event: user.ack
+data: {"type":"user.ack","messageId":"msg-1"}
+
+id: 3
+event: message.start
+data: {"type":"message.start","messageId":"msg-2"}
+
+id: 4
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"I "}
+
+id: 5
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"can "}
+
+id: 6
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"book "}
+
+id: 7
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"that "}
+
+id: 8
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"call "}
+
+id: 9
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"for "}
+
+id: 10
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"you. "}
+
+id: 11
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"Please "}
+
+id: 12
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"approve "}
+
+id: 13
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"it "}
+
+id: 14
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"below."}
+
+id: 15
+event: tool.approval
+data: {"type":"tool.approval","messageId":"msg-2","callId":"call_1","name":"book_call","summary":"Book a 30-minute call on Tuesday at 10:00 for ana@example.com","handle":"approval-1"}
+
+id: 16
+event: message.end
+data: {"type":"message.end","messageId":"msg-2","reason":"completed"}
+

@@ -1,0 +1,222 @@
+/* The site's components in AI Elements' shape (components/ai-elements/), in plain CSS. */
+
+.aie-conversation {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line, #d9d9e3);
+  border-radius: var(--radius, 16px);
+  background: #fff;
+  color: #1d1d27;
+}
+
+.aie-conversation-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 18px;
+}
+
+.aie-message {
+  display: grid;
+  gap: 8px;
+  max-width: 88%;
+}
+
+.aie-message[data-from="user"] {
+  justify-self: end;
+}
+
+.aie-message-content {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #f3f3f8;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.aie-message[data-from="user"] .aie-message-content {
+  background: #2a2a8f;
+  color: #fff;
+  white-space: pre-wrap;
+}
+
+.aie-response > :first-child {
+  margin-top: 0;
+}
+
+.aie-response > :last-child {
+  margin-bottom: 0;
+}
+
+.aie-response a,
+.aie-sources a,
+.aie-notice a {
+  color: #2a2a8f;
+  text-decoration: underline;
+}
+
+.aie-response pre {
+  overflow-x: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: #ececf4;
+}
+
+/* Streamdown styles its elements with Tailwind classes, which this site doesn't have. */
+.aie-response [data-streamdown="strong"] {
+  font-weight: 600;
+}
+
+.aie-response [data-streamdown="inline-code"] {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #ececf4;
+}
+
+.aie-response [data-streamdown="blockquote"] {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--line, #d9d9e3);
+}
+
+.aie-response [data-streamdown="table-wrapper"] {
+  overflow-x: auto;
+}
+
+.aie-response table {
+  border-collapse: collapse;
+}
+
+.aie-response :is(th, td) {
+  padding: 4px 8px;
+  border: 1px solid var(--line, #d9d9e3);
+  text-align: left;
+}
+
+.aie-reasoning,
+.aie-tool[data-card="false"],
+.aie-sources-label,
+.aie-confirmation-status,
+.aie-note {
+  margin: 0;
+  color: #55556a;
+  font-size: 0.9rem;
+}
+
+.aie-sources ol {
+  margin: 4px 0 0;
+  padding-left: 1.4em;
+  font-size: 0.9rem;
+}
+
+.aie-tool[data-card="true"] {
+  padding: 10px 14px;
+  border: 1px solid var(--line, #d9d9e3);
+  border-radius: 12px;
+}
+
+.aie-tool dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+}
+
+.aie-tool dt {
+  color: #55556a;
+}
+
+.aie-tool dd {
+  margin: 0;
+}
+
+.aie-confirmation {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line, #d9d9e3);
+  border-radius: 12px;
+}
+
+.aie-confirmation legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.aie-confirmation-actions,
+.aie-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aie-conversation button,
+.aie-conversation input,
+.aie-conversation select,
+.aie-conversation textarea {
+  font: inherit;
+}
+
+.aie-conversation button {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 1px solid #2a2a8f;
+  border-radius: 999px;
+  background: #fff;
+  color: #2a2a8f;
+  cursor: pointer;
+}
+
+.aie-conversation button:disabled {
+  border-color: #b9b9c9;
+  color: #6b6b80;
+  cursor: default;
+}
+
+.aie-conversation :focus-visible {
+  outline: 3px solid #2a2a8f;
+  outline-offset: 2px;
+}
+
+.aie-prompt-input {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+  padding: 12px 18px 18px;
+  border-top: 1px solid var(--line, #d9d9e3);
+}
+
+.aie-prompt-input textarea {
+  flex: 1;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #8a8aa0;
+  border-radius: 12px;
+  resize: vertical;
+}
+
+.aie-prompt-input button[type="submit"] {
+  background: #2a2a8f;
+  color: #fff;
+}
+
+.aie-prompt-input button[type="submit"]:disabled {
+  background: #fff;
+}
+
+.aie-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

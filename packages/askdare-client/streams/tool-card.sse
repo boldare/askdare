@@ -1,0 +1,74 @@
+: ok
+
+id: 1
+event: conversation.created
+data: {"type":"conversation.created","resumeToken":"resume-1"}
+
+id: 2
+event: user.ack
+data: {"type":"user.ack","messageId":"msg-1"}
+
+id: 3
+event: message.start
+data: {"type":"message.start","messageId":"msg-2"}
+
+id: 4
+event: tool.status
+data: {"type":"tool.status","messageId":"msg-2","callId":"call_1","name":"get_current_time","state":"running"}
+
+id: 5
+event: tool.status
+data: {"type":"tool.status","messageId":"msg-2","callId":"call_1","name":"get_current_time","state":"done"}
+
+id: 6
+event: tool.ui
+data: {"type":"tool.ui","messageId":"msg-2","callId":"call_1","name":"get_current_time","data":{"timeZone":"Europe/Warsaw","now":"Tuesday, 15 December 2026 at 10:58:46 CET"}}
+
+id: 7
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"You "}
+
+id: 8
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"said: "}
+
+id: 9
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"What "}
+
+id: 10
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"time "}
+
+id: 11
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"is "}
+
+id: 12
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"it "}
+
+id: 13
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"in "}
+
+id: 14
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"Warsaw? "}
+
+id: 15
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"[card] "}
+
+id: 16
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"(in "}
+
+id: 17
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"conv_3)"}
+
+id: 18
+event: message.end
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"d77e81559621b105632e50c8b4d10b8e"}}
+

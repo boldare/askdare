@@ -1,0 +1,86 @@
+: ok
+
+id: 1
+event: conversation.created
+data: {"type":"conversation.created","resumeToken":"resume-1"}
+
+id: 2
+event: user.ack
+data: {"type":"user.ack","messageId":"msg-1"}
+
+id: 3
+event: message.start
+data: {"type":"message.start","messageId":"msg-2"}
+
+id: 4
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"Brightloop’s "}
+
+id: 5
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"prices "}
+
+id: 6
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"are "}
+
+id: 7
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"on "}
+
+id: 8
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"its "}
+
+id: 9
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"pricing "}
+
+id: 10
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"page "}
+
+id: 11
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"[1], "}
+
+id: 12
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"and "}
+
+id: 13
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"the "}
+
+id: 14
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"plans "}
+
+id: 15
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"guide "}
+
+id: 16
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"compares "}
+
+id: 17
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"them "}
+
+id: 18
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"[2]."}
+
+id: 19
+event: citation
+data: {"type":"citation","messageId":"msg-2","index":1,"title":"Brightloop pricing","url":"https://example.com/pricing"}
+
+id: 20
+event: citation
+data: {"type":"citation","messageId":"msg-2","index":2,"title":"plans-guide.md"}
+
+id: 21
+event: message.end
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"1e2ebba68024db823b9becd6b89251b0"}}
+
