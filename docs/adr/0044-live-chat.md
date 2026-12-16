@@ -315,6 +315,14 @@ Typing indicators, files in live chat (either way), several people in one conver
 - **h3** (Slack) after h1.
 - **h2** (chat) after h1, b1 and r1b. It changes `embed/host-events.ts` after r1c.
 
+## As built in 0.9-h5
+
+Amended on 2026-12-16 (task h5, `@boldare/askdare-zendesk`), where the code differs from or adds to the decision above. A live test on a Zendesk trial on 2026-12-15 settled what the docs left open:
+- **Decision 9, the scope:** the add-on asks for `tickets:write` only, which was enough for Zendesk to create a requester it didn't know yet. Zendesk creates requesters depending on the account's settings, so the README says to allow `users:write` too if new visitors' tickets fail with a `403`.
+- **Decision 9, the token:** `expires_in` is in seconds. A request for 1800 got 1800, and 1799 on some runs.
+- **Decision 12, T48, the note:** it goes as the comment's `body`, plain text as typed, with no Markdown escaping. Zendesk showed a note with a requester as plain text, so escapes only added backslashes, and a Markdown link or image stayed text with its address. The note is internal, and plain text can't hide a link or carry HTML. Not settled: a note without a requester, where the client's agent is the requester and may be the comment's author. Zendesk's docs say Markdown renders in an agent's comment. The smoke test prints whether such a note rendered.
+- **A `422`:** the error names `groupId` only when the app set it, and otherwise says to check the ticket's fields and the account's state. The trial, locked by Zendesk's anti-fraud check after sign-up, answered every ticket with `422 RecordInvalid`.
+
 ## Consequences
 
 - **New public API (ADR-0006, listed by z1):**

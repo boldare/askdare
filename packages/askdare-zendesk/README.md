@@ -59,7 +59,7 @@ Zendesk's API tokens are going away: accounts created since 2026-07-28 can't use
    - **Scopes:** allow `tickets:write` only. The add-on asks for exactly that scope, and Zendesk refuses a token request for a scope the client doesn't allow (`400 invalid_scope`).
 3. **Copy the secret** into your app's environment (`ZENDESK_CLIENT_SECRET`), never into code or a client bundle. Zendesk shows it once.
 
-Whether `tickets:write` alone lets Zendesk create a requester it doesn't know yet isn't settled by Zendesk's docs. If the tickets of new visitors fail with a `403`, allow `users:write` on the client as well, and tell us in an issue.
+In a live test on a trial account (2026-12-15), `tickets:write` alone was enough for Zendesk to create a requester it didn't know yet. Zendesk creates requesters depending on the account's settings, so if the tickets of new visitors fail with a `403` on yours, allow `users:write` on the client as well, and tell us in an issue.
 
 The add-on asks for a token that lasts 30 minutes, so a client created before 2026-04-30 doesn't get one that never expires. There is no refresh token: it exchanges the credentials again when the token is about to expire.
 
@@ -75,7 +75,7 @@ The add-on asks for a token that lasts 30 minutes, so a client created before 20
 | `group_id` | `groupId`, when set. |
 
 - **The note is private.** Zendesk's default trigger emails a public first comment to the requester. The visitor typed that address, which may not be theirs, and the note holds internal IDs and maybe the conversation. So the visitor gets nothing until your team replies publicly. That first public reply is what reaches them by email.
-- **Plain text, with Markdown escaped.** The note has no HTML. Zendesk renders Markdown in a comment an agent writes, and the note is written with the OAuth client's agent's token. So the add-on escapes the Markdown in everything the visitor, the model or the signed-in user supplied. Links, images, HTML, emphasis, code, quotes, tables and headings in that text show as typed, and a link shows its address. The bot's answers show as their Markdown source. Some formatting can remain, such as a list, and Zendesk may still turn a bare web address into a link. If Zendesk shows the note as plain text instead, the escapes show as backslashes.
+- **Plain text, as typed.** The note goes as the comment's `body`, with no HTML and no escaping. In a live test (2026-12-15), Zendesk showed a note with a requester as plain text: a Markdown link or image in it stayed text, with its address, and escapes would only have shown as backslashes. Without a requester, the client's agent is the requester and may be the comment's author. Zendesk's docs say Markdown renders in an agent's comment, so there a visitor's Markdown link might show as a link. The live smoke test prints whether it does, and a form with a required `email` avoids that path ([below](#without-a-contact)).
 - **The size.** Zendesk cuts comments over 64 kB without an error. The add-on keeps the note under 60,000 bytes. It leaves out the oldest messages first and says how many, and cuts the text itself only when that isn't enough.
 
 ### Without a contact
@@ -96,6 +96,7 @@ A visitor's email that Zendesk doesn't know yet creates a new end user, dependin
 
 - **What reaches Zendesk:** the requester's name and email, and the note's text: the report's fields and only the content the bot's `content` option allows. It stays under your Zendesk account's retention. Name Zendesk in your privacy notice.
 - **The add-on logs nothing.** Its errors say what happened and what to check, such as "Zendesk refused the OAuth client (401 invalid_client). Check clientId and clientSecret." They hold the status and at most Zendesk's error code, never the client secret, the token, the visitor's text or anything else of Zendesk's answer. askdare passes only the error's class name, `ZendeskHandoffError`, to `onError`.
+- **A `422`** names `groupId` only when you set it. Otherwise it says to check the ticket's fields and the account's state: a trial account that Zendesk locked after sign-up answered every ticket with `422 RecordInvalid`.
 - **Answers aren't read.** A ticket's answer holds the ticket and the visitor's details, so it is dropped unread. Only the `error` code of a `4xx` answer is read.
 
 ## Plans

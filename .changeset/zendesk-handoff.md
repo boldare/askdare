@@ -5,7 +5,7 @@
 New package `@boldare/askdare-zendesk`: a handoff transport that turns each request for a person into a Zendesk ticket (ADR-0044, decision 9). Pass `zendeskHandoff({ subdomain, clientId, clientSecret, groupId?, tags? })` as `onHandoff` in `createChatHandler`.
 
 - The visitor is the requester, from the handoff form's `email` and `name` or the signed-in user's. Without an email, the requester is the agent who owns the OAuth client.
-- The subject is fixed text with the bot and the reason. A private note holds the reason, the bot, the language, the IDs, the contact details and the content the bot's `content` option allows. Markdown in what the visitor, the model or the signed-in user wrote is escaped, so a link shows as typed. Zendesk's default triggers send the visitor nothing until your team replies publicly.
+- The subject is fixed text with the bot and the reason. A private note holds the reason, the bot, the language, the IDs, the contact details and the content the bot's `content` option allows. Zendesk's default triggers send the visitor nothing until your team replies publicly.
 - `external_id` is the handoff's `id`. The tags are `askdare` (or your `tags`) and the reason. `group_id` is `groupId`.
 - It signs in with OAuth client credentials, since Zendesk's API tokens stop working on 2027-04-30. It asks for a 30-minute token with the `tickets:write` scope and keeps it in memory until shortly before it expires.
 - Each ticket request sends the handoff's `id` as `Idempotency-Key`, so a retry within two hours returns the first ticket. A `429`, a `5xx` or a network error gets one retry within the handoff's ten seconds. Any other failure throws, so the handoff ends `failed` or `saved`.

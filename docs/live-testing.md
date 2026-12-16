@@ -94,14 +94,14 @@ Before a release that changes `@boldare/askdare-zendesk`, run its smoke test aga
    SMOKE_ZENDESK_GROUP_ID=…         # optional
    ```
 
-   Without the first three, the test is skipped.
+   Without the first three, the test is skipped. Without the group's ID, it doesn't check the group, since Zendesk then puts the ticket in the account's default group.
 4. **Run it:**
 
    ```bash
    pnpm smoke packages/askdare-zendesk
    ```
 
-A run sends one report with a transcript twice, with a new requester under `example.com`, and one report without a contact. It then reads the tickets back by `external_id` and checks one ticket per handoff, the requester, the tags, the group and a private first comment. It checks that a Markdown link and image in the visitor's message aren't rendered as a link or an image, and prints whether Zendesk rendered the note as Markdown. It also checks that a token's `expires_in` is in seconds, and prints how long a cold handoff took. The run leaves two tickets and one end user in the trial. If the new requester fails with a `403`, `tickets:write` alone can't create users: record that. Record the date and the result in the pull request.
+A run sends one report with a transcript twice, with a new requester under `example.com`, and one report without a contact. It then reads the tickets back by `external_id` and checks one ticket per handoff, the requester, the tags, the group when it is set and a private first comment. Both notes hold a Markdown link and image from the visitor. It checks that the note with a requester doesn't render them, and prints whether the note without one did: record that line. It also checks that a token's `expires_in` is in seconds (1790 to 1800 for 1800), and prints how long a cold handoff took. The run leaves two tickets and one end user in the trial. If the new requester fails with a `403`, `tickets:write` alone can't create users: record that. Record the date and the result in the pull request.
 
 ## 4. Afterwards
 

@@ -141,7 +141,7 @@ describe('the note', () => {
         'Visitor: v_abc',
         '',
         'Signed-in user:',
-        '  ID: u\\_7',
+        '  ID: u_7',
         '  Name: Ben Doe',
         '  Email: ben@example.com',
         '',
@@ -237,44 +237,25 @@ describe('the note', () => {
   });
 });
 
-describe('Markdown in the note', () => {
-  const link = '[your account](https://attacker.example/login)';
-  const escapedLink = '\\[your account\\](https://attacker.example/login)';
-
-  it('is escaped in everything the visitor, the model or the signed-in user supplied', () => {
+describe('the text in the note', () => {
+  it('goes as typed, with no Markdown escaping', () => {
+    const link = '[your account](https://attacker.example/login)';
     const { body } = ticket({
       identity: { id: 'u_[7]', name: `Ben ${link}`, email: 'b_n@example.com', claims: {} },
-      contact: {
-        email: 'a_b@example.com',
-        message: `See ${link}\n# Urgent\n<img src="https://attacker.example/i.png">`,
-      },
+      contact: { email: 'a_b@example.com', message: `**See** ${link}\n# Urgent\n<b>now</b>` },
       summary: 'The visitor shared ![](https://attacker.example/p.png)',
-      transcript: [
-        { role: 'user', text: link },
-        { role: 'assistant', text: '**Sure**, see [pricing](https://example.com/pricing).' },
-      ],
+      transcript: [{ role: 'user', text: link }],
     }).comment;
 
-    expect(body).toContain('  ID: u\\_\\[7\\]\n');
-    expect(body).toContain(`  Name: Ben ${escapedLink}\n`);
-    expect(body).toContain('  Email: b\\_n@example.com\n');
+    expect(body).toContain('  ID: u_[7]\n');
+    expect(body).toContain(`  Name: Ben ${link}\n`);
+    expect(body).toContain('  Email: b_n@example.com\n');
+    expect(body).toContain(`  message: **See** ${link}\n# Urgent\n<b>now</b>\n`);
     expect(body).toContain(
-      `  message: See ${escapedLink}\n\\# Urgent\n\\<img src="https://attacker.example/i.png"\\>\n`,
+      '\nSummary from the bot:\nThe visitor shared ![](https://attacker.example/p.png)\n',
     );
-    expect(body).toContain(
-      '\nSummary from the bot:\nThe visitor shared !\\[\\](https://attacker.example/p.png)\n',
-    );
-    expect(body).toContain(`\nVisitor:\n${escapedLink}\n`);
-    expect(body).toContain(
-      '\nBot:\n\\*\\*Sure\\*\\*, see \\[pricing\\](https://example.com/pricing).\n',
-    );
-    expect(body).toContain('to answer the visitor at a\\_b@example.com.\n');
-    expect(body).not.toMatch(/(^|[^\\])[[\]<>]/m);
-  });
-
-  it('leaves the IDs and the field names as they are, so they can be copied', () => {
-    const { body } = ticket({ contact: { phone_number: '555 0100' } }).comment;
-    expect(body).toContain('\nHandoff ID: hof_1\nConversation ID: conv_1\nVisitor: v_abc\n');
-    expect(body).toContain('\n  phone_number: 555 0100\n');
+    expect(body).toContain(`\nVisitor:\n${link}\n`);
+    expect(body).toContain('to answer the visitor at a_b@example.com.\n');
+    expect(body).not.toContain('\\');
   });
 });

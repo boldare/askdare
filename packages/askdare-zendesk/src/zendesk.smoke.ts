@@ -32,7 +32,6 @@ interface Requester {
 interface Note {
   readonly public: boolean;
   readonly html_body: string;
-  readonly plain_body: string;
 }
 
 describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zendesk', () => {
@@ -53,6 +52,10 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     conversationId: `conv_${run}`,
     available: true,
   };
+  const markdown = {
+    role: 'user',
+    text: 'Is [my account](https://attacker.example/login) safe? ![](https://attacker.example/p.png)',
+  } as const;
   const withContact: ChatHandoffReport = {
     ...base,
     contact: { email, name: `Smoke ${run}` },
@@ -60,13 +63,17 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     transcript: [
       { role: 'user', text: 'Where is my order?' },
       { role: 'assistant', text: 'I can hand you over to a person.' },
-      {
-        role: 'user',
-        text: 'Is [my account](https://attacker.example/login) safe? ![](https://attacker.example/p.png)',
-      },
+      markdown,
     ],
   };
-  const anonymous: ChatHandoffReport = { ...base, id: `askdare-smoke-${run}-2` };
+  const anonymous: ChatHandoffReport = {
+    ...base,
+    id: `askdare-smoke-${run}-2`,
+    transcript: [markdown],
+  };
+  /** A Markdown link or image from the visitor rendered, rather than shown as typed. */
+  const rendered = (note: Note): boolean =>
+    />my account<\/a>/.test(note.html_body) || /<img\b/.test(note.html_body);
 
   async function readToken(): Promise<string> {
     const response = await fetch(`${origin}/oauth/tokens`, {
@@ -83,8 +90,9 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     });
     expect(response.status).toBe(200);
     const answer = (await response.json()) as { access_token: string; expires_in: number };
-    // Settles the unit: seconds, as Zendesk's reference shows.
-    expect(answer.expires_in).toBe(1800);
+    // Seconds, as Zendesk's reference shows. Zendesk sometimes answers a second less, 1799.
+    expect(answer.expires_in).toBeGreaterThanOrEqual(1790);
+    expect(answer.expires_in).toBeLessThanOrEqual(1800);
     return answer.access_token;
   }
 
@@ -115,7 +123,8 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     const requester = users.find((user) => user.id === ticket.requester_id);
     if (!requester) throw new Error('No requester.');
     expect(ticket.tags).toEqual(expect.arrayContaining(['askdare', report.reason]));
-    expect(ticket.group_id ?? undefined).toBe(groupId);
+    // Without groupId, Zendesk puts the ticket in the account's default group.
+    if (groupId !== undefined) expect(ticket.group_id).toBe(groupId);
     const { comments } = await read<{ comments: Note[] }>(
       token,
       `/api/v2/tickets/${ticket.id}/comments`,
@@ -140,14 +149,16 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     // A new requester with tickets:write alone: the run settles it.
     expect(visitor.email).toBe(email);
     expect(visitor.name).toBe(`Smoke ${run}`);
-    // The visitor's Markdown link and image show as typed, whether or not Zendesk renders the note.
-    expect(note.html_body).not.toMatch(/>my account<\/a>/);
-    expect(note.html_body).not.toMatch(/<img\b/);
-    console.info(
-      `zendeskHandoff, note rendered as Markdown: ${note.plain_body.includes('\\[') ? 'no' : 'yes'}`,
-    );
+    // The note goes unescaped because Zendesk showed such a note as plain text, which this checks
+    // (ADR-0044, as built in 0.9-h5).
+    expect(rendered(note)).toBe(false);
 
-    const { requester: agent } = await ticketOf(token, anonymous);
+    const { requester: agent, note: agentNote } = await ticketOf(token, anonymous);
     expect(agent.role).not.toBe('end-user');
+    // Not settled yet: without a requester the client's agent may author the note, and Zendesk's
+    // docs say Markdown renders in an agent's comment. Recorded in the pull request, not asserted.
+    console.info(
+      `zendeskHandoff, note without a requester rendered as Markdown: ${rendered(agentNote) ? 'yes' : 'no'}`,
+    );
   }, 60_000);
 });

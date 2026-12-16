@@ -407,10 +407,33 @@ describe('failures', () => {
     expect(error.message).toBe(message);
   });
 
-  it('throws on a 422 for an unknown group', async () => {
+  it('names groupId in a 422 when it is set', async () => {
     const error = await failure(handoff({ groupId: 999 })(report));
     expect(zendesk.ticketRequests).toHaveLength(1);
-    expect(error.message).toBe('Zendesk refused the ticket (422 RecordInvalid). Check groupId.');
+    expect(error.message).toBe(
+      "Zendesk refused the ticket (422 RecordInvalid). Check groupId, the ticket's fields and the account's state.",
+    );
+  });
+
+  it('points a 422 at the fields and the account without groupId', async () => {
+    // A trial Zendesk locked after sign-up answers every ticket like this.
+    zendesk.script('tickets', {
+      status: 422,
+      body: {
+        error: 'RecordInvalid',
+        description: 'Record validation errors',
+        details: {
+          base: [
+            { description: 'ticket cannot be created/updated; this Zendesk account has expired' },
+          ],
+        },
+      },
+    });
+    const error = await failure(handoff()(report));
+    expect(zendesk.ticketRequests).toHaveLength(1);
+    expect(error.message).toBe(
+      "Zendesk refused the ticket (422 RecordInvalid). Check the ticket's fields and the account's state.",
+    );
   });
 
   it.each([

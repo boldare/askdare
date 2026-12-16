@@ -94,7 +94,11 @@ function parseTags(tags: unknown): readonly string[] {
   return [...tags];
 }
 
-async function refusal(response: Response, cachedToken: boolean): Promise<Failure> {
+async function refusal(
+  response: Response,
+  cachedToken: boolean,
+  groupSet: boolean,
+): Promise<Failure> {
   const code = await errorCode(response);
   const status = statusText(response.status, code);
   switch (response.status) {
@@ -117,8 +121,11 @@ async function refusal(response: Response, cachedToken: boolean): Promise<Failur
         error: new ZendeskHandoffError(`Zendesk answered 404 to ${WHAT}. Check subdomain.`),
       };
     case 422:
+      // An expired or locked account answers 422 too, so groupId is a suspect only when it is set.
       return {
-        error: new ZendeskHandoffError(`Zendesk refused ${WHAT} ${status}. Check groupId.`),
+        error: new ZendeskHandoffError(
+          `Zendesk refused ${WHAT} ${status}. Check ${groupSet ? 'groupId, ' : ''}the ticket's fields and the account's state.`,
+        ),
       };
     default:
       return {
@@ -177,7 +184,7 @@ export function createZendeskHandoff(
       const common = await commonFailure(response, WHAT, timings.retryDelayMs);
       if (common) return common;
       if (response.status === 401) tokens.drop(token.value);
-      return refusal(response, token.cached);
+      return refusal(response, token.cached, groupId !== undefined);
     }
 
     let retried = false;
