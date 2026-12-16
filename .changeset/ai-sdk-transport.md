@@ -1,0 +1,14 @@
+---
+'@boldare/askdare-ai-sdk': minor
+---
+
+New package `@boldare/askdare-ai-sdk`: askdare's backend behind the AI SDK's `useChat`, AI Elements or assistant-ui's AI SDK runtime (ADR-0043). `askdareTransport({ config, storage, humanToken, fetch })` takes what `getChatConfig` returns and gives an `AskdareTransport`, a `ChatTransport<AskdareUIMessage>` for `useChat({ transport })`.
+
+- Each request sends only the newest user message, its text and files, or the answer to an approval card. Earlier messages, system messages, `body`, `headers` and `metadata` stay in the browser. `regenerate-message` and editing a sent message fail with `invalid_input`.
+- askdare's events arrive as UI message chunks: text, an empty reasoning part, citations as `source-url` or `source-document` parts, tool cards as `tool-<name>` parts with the card's data as `output`, reply options, handoff and forms as `data-askdare-replies`, `data-askdare-handoff` and `data-askdare-form` parts, and the end reason and rating handle in `metadata.askdare`.
+- An approval card is the AI SDK's own tool approval. Answer it with `addToolApprovalResponse` and `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses`.
+- Errors fail the stream with `AskdareError` (`code`, the message in the visitor's language when askdare has a text for it, `key`, `params`, `retryAfterMs`), which is `useChat`'s `error`.
+- A dropped connection resumes inside the same stream, so `reconnectToStream` answers `null`.
+- `loadHistory({ before })` rebuilds the conversation as `AskdareUIMessage[]` after a reload. `rate`, `submitForm`, `handoff`, `identify`, `setLocale` and `deleteConversation` make the same requests as askdare's own chat. The transport keeps no ratings in storage.
+
+The conversation is shared with askdare's own chat on the same origin. Your app shows the AI notice, renders answers as untrusted Markdown, keeps the chat accessible and renders the human check when the bot has one. Peers: `ai` `^7.1.0` and the same minor of `@boldare/askdare`. See [AI SDK UI](https://askdare.vercel.app/docs/ai-sdk).

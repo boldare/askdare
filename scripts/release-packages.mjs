@@ -23,6 +23,7 @@ const PACKAGES = [
   'packages/askdare-s3',
   'packages/askdare-mcp',
   'packages/askdare-hubspot',
+  'packages/askdare-ai-sdk',
 ];
 
 const run = (command, args, cwd) =>

@@ -23,6 +23,10 @@ updates:
     ignore:
       - dependency-name: "@boldare/askdare"
       - dependency-name: "@boldare/askdare-upstash"
+      # The workspace pins the lowest ai of @boldare/askdare-ai-sdk's peer range, and the
+      # @ai-sdk/react that pins it. CI's ai-sdk job and the nightly canary test the latest.
+      - dependency-name: "ai"
+      - dependency-name: "@ai-sdk/react"
       # Node 22 is the oldest supported version (ADR-0006), so the types stay on 22.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]

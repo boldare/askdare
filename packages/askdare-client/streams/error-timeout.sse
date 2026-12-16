@@ -1,0 +1,30 @@
+: ok
+
+id: 1
+event: conversation.created
+data: {"type":"conversation.created","resumeToken":"resume-1"}
+
+id: 2
+event: user.ack
+data: {"type":"user.ack","messageId":"msg-1"}
+
+id: 3
+event: message.start
+data: {"type":"message.start","messageId":"msg-2"}
+
+id: 4
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"Let "}
+
+id: 5
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"me "}
+
+id: 6
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"check"}
+
+id: 7
+event: error
+data: {"type":"error","code":"timeout","message":"The assistant took too long to respond. Please try again.","key":"error.timeout"}
+

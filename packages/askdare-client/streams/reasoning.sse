@@ -1,0 +1,50 @@
+: ok
+
+id: 1
+event: conversation.created
+data: {"type":"conversation.created","resumeToken":"resume-1"}
+
+id: 2
+event: user.ack
+data: {"type":"user.ack","messageId":"msg-1"}
+
+id: 3
+event: message.start
+data: {"type":"message.start","messageId":"msg-2"}
+
+id: 4
+event: reasoning
+data: {"type":"reasoning","messageId":"msg-2","state":"started"}
+
+id: 5
+event: reasoning
+data: {"type":"reasoning","messageId":"msg-2","state":"done"}
+
+id: 6
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"The "}
+
+id: 7
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"Business "}
+
+id: 8
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"plan "}
+
+id: 9
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"includes "}
+
+id: 10
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"priority "}
+
+id: 11
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"support."}
+
+id: 12
+event: message.end
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"0f1e2d3c4b5a6978"}}
+

@@ -1,0 +1,62 @@
+: ok
+
+id: 1
+event: conversation.created
+data: {"type":"conversation.created","resumeToken":"resume-1"}
+
+id: 2
+event: user.ack
+data: {"type":"user.ack","messageId":"msg-1"}
+
+id: 3
+event: message.start
+data: {"type":"message.start","messageId":"msg-2"}
+
+id: 4
+event: tool.status
+data: {"type":"tool.status","messageId":"msg-2","callId":"fs_1","name":"file_search","state":"running"}
+
+id: 5
+event: tool.status
+data: {"type":"tool.status","messageId":"msg-2","callId":"fs_1","name":"file_search","state":"done"}
+
+id: 6
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"Support "}
+
+id: 7
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"is "}
+
+id: 8
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"open "}
+
+id: 9
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"on "}
+
+id: 10
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"weekdays "}
+
+id: 11
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"from "}
+
+id: 12
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"9:00 "}
+
+id: 13
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"to "}
+
+id: 14
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"17:00."}
+
+id: 15
+event: message.end
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"0f1e2d3c4b5a6978"}}
+

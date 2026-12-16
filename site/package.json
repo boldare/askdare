@@ -10,8 +10,10 @@
     "kb:sync": "askdare kb sync knowledge"
   },
   "dependencies": {
+    "@ai-sdk/react": "4.0.195",
     "@boldare/askdare": "workspace:*",
     "@boldare/askdare-admin": "workspace:*",
+    "@boldare/askdare-ai-sdk": "workspace:*",
     "@boldare/askdare-mcp": "workspace:*",
     "@boldare/askdare-postgres": "workspace:*",
     "@boldare/askdare-upstash": "workspace:*",
@@ -20,6 +22,7 @@
     "@fontsource-variable/plus-jakarta-sans": "5.3.1",
     "@shikijs/rehype": "^4.6.1",
     "@upstash/redis": "^1.41.1",
+    "ai": "7.1.0",
     "hast-util-to-jsx-runtime": "^2.3.7",
     "hast-util-to-string": "^3.0.1",
     "jose": "6.3.1",
@@ -32,6 +35,7 @@
     "remark-parse": "^11.0.0",
     "remark-rehype": "^11.1.2",
     "shiki": "^4.6.1",
+    "streamdown": "2.8.3",
     "three": "0.187.0",
     "unified": "^11.0.5",
     "unist-util-visit": "^5.2.0",

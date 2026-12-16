@@ -1,0 +1,58 @@
+: ok
+
+id: 1
+event: conversation.created
+data: {"type":"conversation.created","resumeToken":"resume-1"}
+
+id: 2
+event: user.ack
+data: {"type":"user.ack","messageId":"msg-1"}
+
+id: 3
+event: message.start
+data: {"type":"message.start","messageId":"msg-2"}
+
+id: 4
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"I "}
+
+id: 5
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"looked "}
+
+id: 6
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"this "}
+
+id: 7
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"up "}
+
+id: 8
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"in "}
+
+id: 9
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"several "}
+
+id: 10
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"steps "}
+
+id: 11
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"and "}
+
+id: 12
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"stopped "}
+
+id: 13
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"here."}
+
+id: 14
+event: message.end
+data: {"type":"message.end","messageId":"msg-2","reason":"max_steps"}
+

@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   canary:
-    name: next@canary, openai@latest
+    name: next@canary, openai@latest, ai@latest
     runs-on: ubuntu-latest
     # @boldare/askdare-postgres's tests run against it in `pnpm check` (as in ci.yml).
     services:
@@ -64,7 +64,8 @@ jobs:
           sed -i 's/^minimumReleaseAge: .*/minimumReleaseAge: 0/' pnpm-workspace.yaml
           pnpm --recursive update next@canary
           pnpm --filter @boldare/askdare update openai@latest
-          pnpm list --recursive --depth 0 next openai
+          pnpm --filter @boldare/askdare-ai-sdk --filter askdare-site update ai@latest @ai-sdk/react@latest
+          pnpm list --recursive --depth 0 next openai ai @ai-sdk/react
       - run: pnpm check
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
       - run: pnpm e2e

@@ -6,10 +6,10 @@ This page lists what data the chat handles, where it goes and how long it stays,
 
 | Data | Where | How long |
 | --- | --- | --- |
-| A handle to the current conversation (resume token) | The visitor's browser: `localStorage` of your app's origin, inside the chat's iframe or, for a [chat inside your page](react.md), in the page itself | Until the visitor starts a new conversation; it works for at most 30 days |
-| Which answers the visitor rated 👍 or 👎 | The same `localStorage`, when ratings are on | The latest hundred ratings; never sent anywhere |
+| A handle to the current conversation (resume token) | The visitor's browser: `localStorage` of your app's origin, inside the chat's iframe or, for a [chat inside your page](react.md) or one built with [`@boldare/askdare-ai-sdk`](ai-sdk.md), in the page itself | Until the visitor starts a new conversation; it works for at most 30 days |
+| Which answers the visitor rated 👍 or 👎 | The same `localStorage`, when ratings are on, in askdare's own chat. A chat built with `@boldare/askdare-ai-sdk` stores none | The latest hundred ratings. Never sent anywhere |
 | That the visitor dismissed the [greeting next to the launcher](embedding.md#a-greeting-and-an-unread-badge) or opened the chat | `sessionStorage` of your site's origin, only for a bot with a greeting | Until the browser session ends |
-| A session token | The chat's memory (the iframe's, or the page's for a chat inside your page), never stored | 15 minutes |
+| A session token | The chat's memory (the iframe's, or the page's for a chat inside your page or the AI SDK transport), never stored | 15 minutes |
 | Messages, answers, page context, tool calls and their results | OpenAI, as a conversation in your project; or your own [conversation store](#with-your-own-conversation-store) | Until deleted |
 | Model responses | OpenAI, unless you use your own conversation store | OpenAI's retention for stored responses |
 | Uploaded images and PDFs | OpenAI, as files in your project | 30 days, or until the conversation is deleted |
@@ -37,7 +37,7 @@ The script on your site (`widget.js`) adds the chat button and an iframe. It set
 
 ### What it stores
 
-After the visitor's first message, the chat writes an entry to `localStorage` for your app's origin: in the iframe's storage for the widget, in your page's own storage for a [chat inside your page](react.md). Nothing is written before that. A second entry follows if the visitor rates an answer.
+After the visitor's first message, the chat writes an entry to `localStorage` for your app's origin: in the iframe's storage for the widget, in your page's own storage for a [chat inside your page](react.md) and for a chat built with [`@boldare/askdare-ai-sdk`](ai-sdk.md), which writes the same conversation entry. Nothing is written before that. In askdare's own chat, a second entry follows if the visitor rates an answer. The AI SDK transport writes no ratings entry: an app that shows ratings again after a reload keeps them itself.
 
 **The conversation**
 
@@ -74,7 +74,7 @@ Only for a bot with a [greeting next to the launcher](embedding.md#a-greeting-an
 
 `data-greeting="off"` on the script tag turns the greeting off, and with it the entry, on any page; a site that asks for consent first can keep it until it has it.
 
-**A chat inside your page** has no iframe of its own: its entries sit in your page's `localStorage` beside your own, and scripts on the page can read them, the session token and the conversation. The widget's iframe keeps those from the page. See [the React guide](react.md) for when to keep the widget.
+**A chat inside your page** has no iframe of its own: its entries sit in your page's `localStorage` beside your own, and scripts on the page can read them, the session token and the conversation. The widget's iframe keeps those from the page. See [the React guide](react.md) for when to keep the widget. A chat built with `@boldare/askdare-ai-sdk` is the same: the transport keeps its conversation entry in your page's `localStorage`, with the same exposure ([AI SDK UI](ai-sdk.md#same-origin-only)).
 
 ### Consent banners
 
@@ -262,6 +262,7 @@ defineBot({
 - `privacyUrl` adds a "Privacy policy" link (`disclosure.privacy`). It must be an https URL or a path on your app.
 - You can change both texts with `widget.texts` ([Styling](styling.md#1-configuration)).
 - `disclosure: false` hides the note. Do that only when your page already tells visitors they are talking to an AI.
+- With `@boldare/askdare-ai-sdk`, your app's components show the note: `config.widget.texts['disclosure.text']` before the first message ([AI SDK UI](ai-sdk.md#the-ai-notice)).
 
 The note exists for the transparency duty in Article 50 of the EU AI Act: people should know when they interact with an AI system, unless that is obvious from the context. Who carries the duty, and whether the default note is enough for your site, depends on your role and setup. Check with your legal advisers.
 

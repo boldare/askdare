@@ -1,0 +1,267 @@
+import type { ChatConfig } from '@boldare/askdare/next';
+import {
+  browserStorage,
+  ChatClient,
+  type ErrorEvent,
+  formatText,
+  isBasePath,
+  type ProtocolEvent,
+  parseEvent,
+  prepareFile,
+  SessionRefused,
+} from '@boldare/askdare-client';
+import type { FileUIPart, UIMessageChunk, UITools } from 'ai';
+import { AskdareError } from './askdare-error';
+import { ChunkMapper } from './chunk-mapper';
+import { historyMessages } from './history';
+import { pickOutgoing } from './outgoing';
+import type { AskdareTransport, AskdareTransportOptions, AskdareUIMessage } from './types';
+
+type Params = Readonly<Record<string, string | number>>;
+
+const megabytes = (bytes: number): string => `${Math.floor(bytes / 100_000) / 10} MB`;
+
+/**
+ * askdare's backend behind `useChat` (ADR-0043): pass what `getChatConfig` returns. Each request
+ * sends only the visitor's newest message or their answer to an approval card, and askdare's
+ * events arrive as UI message chunks. Same origin only. Touches no browser global until used.
+ */
+export function askdareTransport<TOOLS extends UITools = UITools>(
+  options: AskdareTransportOptions,
+): AskdareTransport<TOOLS> {
+  const { config } = options;
+  if (!isBasePath(config.basePath)) {
+    throw new TypeError(
+      `[askdare] The chat's basePath must be a path on this app, like /api/chat; got "${config.basePath}".`,
+    );
+  }
+  if (config.humanCheck && !options.humanToken) {
+    throw new TypeError(
+      '[askdare] This bot has a human check: pass humanToken, a function that resolves to a token from its Turnstile challenge.',
+    );
+  }
+  let texts = config.widget.texts;
+  const translate = (key: string, params?: Params): string | undefined => {
+    const text = texts[key];
+    return text === undefined ? undefined : formatText(text, params);
+  };
+  const t = (key: string, params?: Params): string => translate(key, params) ?? key;
+  const client = new ChatClient({
+    basePath: config.basePath,
+    botId: config.botId,
+    locale: config.widget.locale,
+    storage: options.storage ?? browserStorage(),
+    translate,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.humanToken ? { humanToken: options.humanToken } : {}),
+  });
+  let handoffs = 0;
+  let switches = 0;
+  const refuse = (key: string, params?: Params): AskdareError =>
+    new AskdareError({ code: 'invalid_input', message: t(key, params), key, params });
+  const failure = (error: unknown, key: string): AskdareError =>
+    error instanceof SessionRefused
+      ? new AskdareError(error.event)
+      : new AskdareError({ code: 'upstream_error', message: t(key), key });
+
+  /** Reads, checks and uploads the message's files, and resolves to their handles. */
+  const upload = async (
+    parts: readonly FileUIPart[],
+    signal: AbortSignal | undefined,
+  ): Promise<string[]> => {
+    if (parts.length === 0) return [];
+    const allowed = config.attachments;
+    if (!allowed) throw refuse('attachment.unsupported');
+    if (parts.length > allowed.maxPerMessage) {
+      throw refuse('attachment.tooMany', { count: allowed.maxPerMessage });
+    }
+    const files: { readonly blob: Blob; readonly name: string }[] = [];
+    for (const part of parts) {
+      let prepared: Awaited<ReturnType<typeof prepareFile>>;
+      try {
+        // Only what the page holds itself: never a URL elsewhere.
+        if (!/^(data|blob):/.test(part.url)) throw new TypeError('Not a data: or blob: URL');
+        const blob = await (await fetch(part.url)).blob();
+        const name = part.filename ?? 'file';
+        prepared = await prepareFile(new File([blob], name, { type: part.mediaType }), allowed);
+      } catch {
+        throw refuse('attachment.unsupported');
+      }
+      if (prepared.blob.size > allowed.maxBytes) {
+        throw refuse('attachment.tooLarge', { size: megabytes(allowed.maxBytes) });
+      }
+      files.push(prepared);
+    }
+    const handles: string[] = [];
+    for (const file of files) {
+      const result = await client.upload(file.blob, file.name, signal);
+      if (!result.ok) throw new AskdareError({ code: 'upstream_error', message: result.message });
+      handles.push(result.file.id);
+    }
+    return handles;
+  };
+
+  return {
+    resumeStreamIsReplay: false,
+
+    async sendMessages({ trigger, messageId, messages, abortSignal }) {
+      const outgoing = pickOutgoing(trigger, messageId, messages);
+      if (!outgoing) throw refuse('error.invalid_input');
+      const attachments =
+        outgoing.kind === 'message' ? await upload(outgoing.files, abortSignal) : [];
+      const mapper = new ChunkMapper(
+        outgoing.kind === 'approval'
+          ? { toolCallId: outgoing.toolCallId, approved: outgoing.approve }
+          : undefined,
+      );
+      const controller = new AbortController();
+      const abort = (): void => controller.abort();
+      abortSignal?.addEventListener('abort', abort, { once: true });
+      if (abortSignal?.aborted) abort();
+      // Set once the stream is closed, failed or cancelled: its controller takes nothing more.
+      let done = false;
+      // Failing a stream drops the chunks it still holds, so an error waits until they are read.
+      let failure: AskdareError | undefined;
+      return new ReadableStream<UIMessageChunk>({
+        start(stream) {
+          const finish = (error?: ErrorEvent): void => {
+            if (done) return;
+            done = true;
+            if (!error) {
+              stream.close();
+              return;
+            }
+            failure = new AskdareError(error);
+            if ((stream.desiredSize ?? 0) > 0) stream.error(failure);
+          };
+          const onEvent = (event: ProtocolEvent): void => {
+            if (done) return;
+            if (event.type === 'error') {
+              finish(event);
+              return;
+            }
+            for (const chunk of mapper.push(event)) stream.enqueue(chunk);
+          };
+          void client
+            .send(
+              outgoing.kind === 'message'
+                ? { text: outgoing.text, attachments }
+                : { text: '', approval: { handle: outgoing.handle, approve: outgoing.approve } },
+              onEvent,
+              controller.signal,
+            )
+            .then((lost) => finish(lost));
+        },
+        // The stream asks for more when its queue is empty: a held error goes out then.
+        pull(stream) {
+          if (failure) stream.error(failure);
+        },
+        cancel() {
+          done = true;
+          abort();
+        },
+      });
+    },
+
+    // ChatClient resumes a dropped answer inside the same stream (ADR-0027).
+    async reconnectToStream() {
+      return null;
+    },
+
+    async loadHistory({ before, signal } = {}) {
+      try {
+        const page = await client.loadHistory(signal, before);
+        return {
+          messages: historyMessages(
+            page.messages,
+            t('approval.expired'),
+          ) as AskdareUIMessage<TOOLS>[],
+          ...(page.before ? { before: page.before } : {}),
+        };
+      } catch (error) {
+        const status = error instanceof Error ? error.cause : undefined;
+        if (status === 400) throw refuse('error.history');
+        if (status === 404) {
+          throw new AskdareError({
+            code: 'not_found',
+            message: t('error.conversationGone'),
+            key: 'error.conversationGone',
+          });
+        }
+        throw failure(error, 'error.history');
+      }
+    },
+
+    rate: (handle, rating, comment) => client.rate(handle, rating, comment),
+
+    async submitForm(handle, values) {
+      const { status, body, error } = await client.post('/forms', { form: handle, values });
+      const reply = body as
+        | { state?: unknown; handoff?: unknown; error?: { fields?: unknown } }
+        | undefined;
+      if (!error && reply?.state === 'sent') {
+        const handoff = parseEvent({ type: 'handoff', messageId: 'form', state: reply.handoff });
+        return handoff?.type === 'handoff'
+          ? { state: 'sent', handoff: handoff.state }
+          : { state: 'sent' };
+      }
+      // Sent before (409), or a handle the server no longer takes (404).
+      if (status === 409) return { state: 'sent' };
+      if (status === 404) return { state: 'expired' };
+      const fields = reply?.error?.fields;
+      return typeof fields === 'object' && fields !== null
+        ? { state: 'open', errors: fields as Readonly<Record<string, string>> }
+        : { state: 'open', error: error ?? t('error.upstream_error') };
+    },
+
+    async handoff() {
+      const { body, error } = await client.post('/handoff');
+      if (error) return { error };
+      // Checked as the stream's own events would be.
+      const reply = body as { state?: unknown; form?: object } | undefined;
+      const final = parseEvent({ type: 'handoff', messageId: 'handoff', state: reply?.state });
+      // The form has no call: an id of its own, for the app's data part.
+      handoffs += 1;
+      const form =
+        reply?.form &&
+        parseEvent({
+          ...reply.form,
+          type: 'form',
+          messageId: 'handoff',
+          callId: `handoff-${handoffs}`,
+        });
+      if (final?.type !== 'handoff' || (reply?.form && form?.type !== 'form')) {
+        return { error: t('error.upstream_error') };
+      }
+      return form?.type === 'form'
+        ? {
+            state: final.state,
+            form: {
+              callId: form.callId,
+              name: form.name,
+              handle: form.handle,
+              purpose: form.purpose,
+              state: 'open',
+            },
+          }
+        : { state: final.state };
+    },
+
+    identify: (token) => client.identify(token),
+
+    async setLocale(tag) {
+      const switch_ = ++switches;
+      const loaded = await client.fetchWidget(tag);
+      // A later switch overtook this one: its language wins.
+      if (!loaded || switch_ !== switches) return undefined;
+      texts = loaded.widget.texts;
+      client.setLocale(loaded.widget.locale);
+      return {
+        widget: loaded.widget as ChatConfig['widget'],
+        ...(loaded.forms ? { forms: loaded.forms } : {}),
+      };
+    },
+
+    deleteConversation: () => client.deleteConversation(),
+  };
+}

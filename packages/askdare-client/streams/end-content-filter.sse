@@ -1,0 +1,34 @@
+: ok
+
+id: 1
+event: conversation.created
+data: {"type":"conversation.created","resumeToken":"resume-1"}
+
+id: 2
+event: user.ack
+data: {"type":"user.ack","messageId":"msg-1"}
+
+id: 3
+event: message.start
+data: {"type":"message.start","messageId":"msg-2"}
+
+id: 4
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"I "}
+
+id: 5
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"can’t "}
+
+id: 6
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"continue "}
+
+id: 7
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"with"}
+
+id: 8
+event: message.end
+data: {"type":"message.end","messageId":"msg-2","reason":"content_filter"}
+
