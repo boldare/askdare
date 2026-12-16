@@ -263,6 +263,19 @@ describe('hubspotHandoff', () => {
       await failure(hubspot.send(REPORT));
       expect(ticketRequests(hubspot)).toHaveLength(0);
     });
+
+    it('throws on any other contact refusal with a legal basis set, and never sends it', async () => {
+      const hubspot = setup({ legalBasis: LEGAL_BASIS }, { legalBasisRequired: true });
+      hubspot.contacts.set('ada@example.com', '42');
+      hubspot.queue('contact', 'server-error');
+      const error = await failure(hubspot.send(REPORT));
+      expect(error.message).toBe(
+        `HubSpot answered 500 (contact), category INTERNAL_ERROR, correlation ID ${FAKE_CORRELATION_ID}.`,
+      );
+      expect(upserts(hubspot)).toHaveLength(1);
+      expect(JSON.stringify(upserts(hubspot))).not.toContain('hs_legal_basis');
+      expect(ticketRequests(hubspot)).toHaveLength(0);
+    });
   });
 
   it("takes the contact's email over the identity's", async () => {
@@ -707,7 +720,13 @@ describe('hubspotHandoff', () => {
       ['pipeline without stage', { token: TOKEN, pipeline: '0' }],
       ['a pipeline with a slash', { token: TOKEN, pipeline: 'support/main', stage: '1' }],
       ['a stage with a slash', { token: TOKEN, stage: '1/2' }],
+      ['a pipeline of 65 characters', { token: TOKEN, pipeline: 'a'.repeat(65), stage: '1' }],
+      ['a stage of 65 characters', { token: TOKEN, stage: 'a'.repeat(65) }],
+      ['an empty pipeline', { token: TOKEN, pipeline: '', stage: '1' }],
+      ['an empty stage', { token: TOKEN, stage: '' }],
       ['a non-numeric owner', { token: TOKEN, owner: 'ada' }],
+      ['an owner of 21 digits', { token: TOKEN, owner: '9'.repeat(21) }],
+      ['an empty owner', { token: TOKEN, owner: '' }],
       ['an owner given as a number', { token: TOKEN, owner: 987654 as unknown as string }],
       [
         'an unknown legal basis',
@@ -734,6 +753,28 @@ describe('hubspotHandoff', () => {
       const hubspot = setup({ token: `  ${TOKEN}\n` });
       await hubspot.send(REPORT);
       expect(hubspot.requests[0]?.headers['authorization']).toBe(`Bearer ${TOKEN}`);
+    });
+
+    it('accepts IDs at their longest and shortest', async () => {
+      const longest = setup({
+        pipeline: 'a'.repeat(64),
+        stage: 'b'.repeat(64),
+        owner: '9'.repeat(20),
+      });
+      await longest.send(REPORT);
+      expect(ticketProperties(longest)).toMatchObject({
+        hs_pipeline: 'a'.repeat(64),
+        hs_pipeline_stage: 'b'.repeat(64),
+        hubspot_owner_id: '9'.repeat(20),
+      });
+      server.resetHandlers();
+      const shortest = setup({ pipeline: 'p', stage: 's', owner: '7' });
+      await shortest.send(REPORT);
+      expect(ticketProperties(shortest)).toMatchObject({
+        hs_pipeline: 'p',
+        hs_pipeline_stage: 's',
+        hubspot_owner_id: '7',
+      });
     });
   });
 });
