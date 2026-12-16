@@ -108,7 +108,8 @@ export interface AskdareTransport<TOOLS extends UITools = UITools>
   handoff(): Promise<AskdareHandoffResult>;
   /**
    * Signs the visitor in with a token from the app's backend, or out with null. Resolves to true
-   * when the stored conversation is gone from this browser: clear the messages then.
+   * when the stored conversation is gone from this browser: clear the messages then. An answer or a
+   * `loadHistory` under way has ended as an abort by then.
    */
   identify(token: string | null): Promise<boolean>;
   /**
@@ -118,6 +119,9 @@ export interface AskdareTransport<TOOLS extends UITools = UITools>
   setLocale(
     tag: string,
   ): Promise<{ widget: ChatConfig['widget']; forms?: ChatConfig['forms'] } | undefined>;
-  /** Deletes the conversation on the server and forgets it in this browser. */
+  /**
+   * Deletes the conversation on the server and forgets it in this browser. An answer or a
+   * `loadHistory` under way ends as an abort first.
+   */
   deleteConversation(): Promise<void>;
 }

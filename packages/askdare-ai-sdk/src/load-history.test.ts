@@ -304,9 +304,10 @@ describe('loadHistory', () => {
     const controller = new AbortController();
     await transport.loadHistory({ signal: controller.signal });
     const history = calls.filter((call) => call.url.endsWith('/history'));
-    expect(history.map((call) => call.signal === controller.signal)).toEqual([true]);
-    // Aborted first: the request never reaches the server.
+    expect(history.map((call) => call.signal?.aborted)).toEqual([false]);
     controller.abort();
+    expect(history.map((call) => call.signal?.aborted)).toEqual([true]);
+    // Aborted first: the request never reaches the server.
     await expect(transport.loadHistory({ signal: controller.signal })).rejects.toMatchObject({
       name: 'AskdareError',
     });

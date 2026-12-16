@@ -43,6 +43,11 @@ describe('the methods beside sending', () => {
         { error: { code: 'rate_limited', message: 'Slow down.', key: 'error.rate_limited' } },
         { status: 429 },
       ),
+      // Field errors that aren't text keys are no field errors.
+      Response.json(
+        { error: { code: 'invalid_input', message: 'Not a form.', fields: { email: { a: 1 } } } },
+        { status: 400 },
+      ),
       // A failed request isn't sent, whatever its body says.
       Response.json({ state: 'sent' }, { status: 500 }),
       { state: 'unheard-of' },
@@ -69,6 +74,7 @@ describe('the methods beside sending', () => {
       state: 'open',
       error: 'Too many messages. Please wait a moment.',
     });
+    expect(await submit()).toStrictEqual({ state: 'open', error: 'Not a form.' });
     expect(await submit()).toStrictEqual({ state: 'open', error: unavailable });
     expect(await submit()).toStrictEqual({ state: 'open', error: unavailable });
   });
@@ -76,7 +82,7 @@ describe('the methods beside sending', () => {
   it('handoff resolves to the state with its form, or an error, checked as the stream’s events are', async () => {
     const answers: unknown[] = [
       { state: 'requested', form: { name: 'handoff', handle: 'form-2', purpose: 'handoff' } },
-      { state: 'requested', form: { name: 'handoff', handle: 'form-3', purpose: 'message' } },
+      { state: 'requested', form: { name: 'contact', handle: 'form-3', purpose: 'message' } },
       { state: 'unavailable' },
       { state: 'everywhere' },
       { state: 'requested', form: { name: 'Not a name!', handle: 'form-4', purpose: 'handoff' } },
@@ -99,7 +105,7 @@ describe('the methods beside sending', () => {
     });
     // Each form gets an id of its own, for the app's data part.
     expect(await transport.handoff()).toMatchObject({
-      form: { callId: 'handoff-2', handle: 'form-3', purpose: 'message' },
+      form: { callId: 'handoff-2', name: 'contact', handle: 'form-3', purpose: 'message' },
     });
     expect(await transport.handoff()).toStrictEqual({ state: 'unavailable' });
     expect(await transport.handoff()).toStrictEqual(unavailable);
@@ -134,6 +140,19 @@ describe('the methods beside sending', () => {
     });
     expect(server.requests.at(-1)?.body).toMatchObject({ locale: 'pl' });
     expect(await setup(fakeServer({ failConfig: true })).transport.setLocale('pl')).toBeUndefined();
+  });
+
+  it('setLocale sends the language of the loaded texts with messages, not the tag asked for', async () => {
+    const server = fakeServer();
+    const polish = {
+      ...server,
+      fetch: (async (input, init) =>
+        server.fetch(String(input).replace('lang=pl-PL', 'lang=pl'), init)) as typeof fetch,
+    };
+    const { transport } = setup(polish);
+    expect((await transport.setLocale('pl-PL'))?.widget.locale).toBe('pl');
+    await collect(await send(transport, [user('Cześć')]));
+    expect(server.requests.at(-1)?.body).toMatchObject({ locale: 'pl' });
   });
 
   it('setLocale resolves to the bot’s forms in the new language too', async () => {

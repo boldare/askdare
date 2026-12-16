@@ -86,7 +86,7 @@ Each askdare event becomes UI message chunks, so `useChat` builds the parts you 
 | `replies` | `data-askdare-replies` | Reply options, `{ items }`. |
 | `handoff` | `data-askdare-handoff` | `{ state }`. A later state replaces `requested` in the same part. |
 | `form` | `data-askdare-form` | `{ callId, name, handle, purpose, state: 'open' }`. |
-| `tool.approval` | `tool-input-available`, `tool-approval-request` | A `tool-<name>` part in `approval-requested`, with the card's handle as `approval.id` and its summary as `approval.requestReason`. |
+| `tool.approval` | `tool-input-available`, `tool-approval-request` | A `tool-<name>` part in `approval-requested`, with the card's handle as `approval.id` and its summary as `approval.requestReason`. When the visitor's answer is refused or lost before anything starts, the part goes back to `approval-requested`, so they can answer again, or to `output-error` once the card has expired. |
 | `message.end` | `finish-step`, `finish` | `finishReason`: `stop` for `completed`, `length` for `max_output_tokens`, `content-filter` for `content_filter`, `other` for the rest. `metadata.askdare` gets `reason`, and `feedback` when the answer may be rated. |
 | `error`, a refused request, a lost answer | the stream fails | `useChat`'s `error` is an `AskdareError`. |
 | a dropped connection | none | askdare resumes the answer inside the same stream ([ADR-0027](adr/0027-stream-resume.md)). |
@@ -120,7 +120,7 @@ It has `code` (one of askdare's error codes), `message`, and `key`, `params` and
 
 ### Attachments
 
-`file` parts of the visitor's message are read (a `data:` or `blob:` URL), checked against the kinds and sizes `config.attachments` allows, uploaded through askdare's `POST /attachments`, and sent with the message. Images are downsized and their EXIF data dropped first, as in askdare's own chat. Use `convertFileListToFileUIParts` from `ai`, or `sendMessage({ text, files })`.
+`file` parts of the visitor's message are read (a `data:` or `blob:` URL; with a Content Security Policy, `blob:` URLs need `blob:` in `connect-src`, `data:` URLs need nothing), checked against the kinds and sizes `config.attachments` allows, uploaded through askdare's `POST /attachments`, and sent with the message. Images are downsized and their EXIF data dropped first, as in askdare's own chat. Use `convertFileListToFileUIParts` from `ai`, or `sendMessage({ text, files })`.
 
 ## Methods
 
@@ -132,9 +132,9 @@ The transport also does what askdare's own chat does beside sending:
 | `rate(handle, rating, comment?)` | Rates an answer with `'up'`, `'down'` or `null`. Resolves to the error text to show, or `undefined`. Nothing is kept in storage. |
 | `submitForm(handle, values)` | Sends a form's values: text by field name, `true` or `false` for a consent. Resolves to `{ state: 'sent', handoff? }`, `{ state: 'open', errors?, error? }` (`errors` holds a text key per field, for `config.widget.texts`) or `{ state: 'expired' }`. |
 | `handoff()` | Asks for a person, as the chat's "Talk to a person" button does. Resolves to `{ state, form? }` or `{ error }`. Show it in your own state. |
-| `identify(token)` | Signs the visitor in with a token from your backend, or out with `null` ([Identity](identity.md)). Resolves to `true` when the stored conversation is gone from this browser: clear the messages then. |
+| `identify(token)` | Signs the visitor in with a token from your backend, or out with `null` ([Identity](identity.md)). Resolves to `true` when the stored conversation is gone from this browser: clear the messages then. An answer or a `loadHistory` still under way belonged to it, so it has ended as an abort (`AbortError`), which `useChat` ends quietly. |
 | `setLocale(tag)` | Switches the language of answers and errors. Resolves to `{ widget, forms? }` in it, or `undefined` when they can't be loaded or a later switch overtook this one. |
-| `deleteConversation()` | Deletes the conversation on the server and forgets it in this browser. |
+| `deleteConversation()` | Deletes the conversation on the server and forgets it in this browser. An answer or a `loadHistory` still under way ends as an abort first. Clear the messages after it. |
 
 ## What isn't available, and why
 
