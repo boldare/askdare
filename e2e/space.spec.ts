@@ -188,3 +188,86 @@ test('the widget speaks Polish on a Polish page, cards and options included', as
     reply.getByRole('group', { name: 'Proponowane odpowiedzi' }).getByRole('button'),
   ).toHaveText(['Gdzie jest teraz?', 'Kiedy najbliższy start?']);
 });
+
+// The launch watchlist (0.9-d7): `add_to_watchlist` waits for the visitor's approval, and the list
+// belongs to the visitor's pseudonymous id. The mock model adds the recorded schedule's next launch
+// for "[space:watch]" and reads the list for "[space:watchlist]". Each test is a new visitor.
+const WATCH_SUMMARY = 'Add Falcon 9 Block 5 | NROL-132 to your watchlist?';
+
+for (const [where, open] of [
+  ['inside the page', openPage],
+  [
+    'in the widget',
+    async (page: Page): Promise<Locator> => {
+      await page.goto(`${HOST}?bot=space`);
+      await page.getByRole('button', { name: /Open chat/ }).click();
+      await expect(page.locator('[part="launcher"]')).toHaveAttribute('data-ready', '');
+      return page.frameLocator('iframe[title]').locator('body');
+    },
+  ],
+] as const) {
+  test.describe(`the watchlist ${where}`, () => {
+    test('approved: the launch is on it, and still after a reload', async ({ page }) => {
+      const chat = await open(page);
+      const reply = await ask(chat, 'Remind me about the next Falcon 9 launch [space:watch]');
+      await expect(reply).toContainText('Please approve it below.');
+      const approval = chat.getByRole('group', { name: WATCH_SUMMARY });
+      await expect(approval).toHaveAttribute('data-state', 'pending');
+      // Nothing is written before the visitor approves.
+      await expect(card(chat, 'add_to_watchlist')).toHaveCount(0);
+
+      // The answer shows before the turn's stream closes, and the conversation takes one turn at a
+      // time: the next message waits for that, as a person typing would.
+      const turnEnded = page.waitForEvent(
+        'requestfinished',
+        (request) =>
+          request.url().endsWith('/api/chat/messages') && Boolean(request.postDataJSON()?.approval),
+      );
+      await approval.getByRole('button', { name: 'Approve' }).click();
+      const added = answers(chat).last();
+      await expect(added).toHaveAttribute('data-status', 'done');
+      await expect(added).toContainText('Added to your watchlist.');
+      await expect(approval).toHaveAttribute('data-state', 'approved');
+      const list = card(chat, 'add_to_watchlist');
+      await expect(list.locator('figcaption')).toHaveText('Your watchlist');
+      await expect(list.locator('li span')).toHaveText(['Falcon 9 Block 5 | NROL-132']);
+      await expect(list).toContainText('A demo: the list lasts a day, and no reminder is sent.');
+
+      await turnEnded;
+      await page.reload();
+      // The widget opens closed after a reload.
+      const restored = where === 'inside the page' ? chat : await open(page);
+      await expect(restored.getByRole('group', { name: WATCH_SUMMARY })).toHaveAttribute(
+        'data-state',
+        'approved',
+      );
+      const later = await ask(restored, 'What’s on my watchlist? [space:watchlist]');
+      await expect(card(later, 'get_watchlist').locator('li span')).toHaveText([
+        'Falcon 9 Block 5 | NROL-132',
+      ]);
+    });
+
+    test('declined: the bot says so, and the list stays empty', async ({ page }) => {
+      const chat = await open(page);
+      await ask(chat, 'Remind me about the next Falcon 9 launch [space:watch]');
+      const approval = chat.getByRole('group', { name: WATCH_SUMMARY });
+      const turnEnded = page.waitForEvent(
+        'requestfinished',
+        (request) =>
+          request.url().endsWith('/api/chat/messages') && Boolean(request.postDataJSON()?.approval),
+      );
+      await approval.getByRole('button', { name: 'Decline' }).click();
+      const declined = answers(chat).last();
+      await expect(declined).toHaveAttribute('data-status', 'done');
+      await expect(declined).toContainText('All right, I didn’t add it to your watchlist.');
+      await expect(approval).toHaveAttribute('data-state', 'declined');
+      await expect(card(chat, 'add_to_watchlist')).toHaveCount(0);
+
+      await turnEnded;
+      const later = await ask(chat, 'What’s on my watchlist? [space:watchlist]');
+      await expect(card(later, 'get_watchlist')).toContainText(
+        'No launches on your watchlist yet.',
+      );
+    });
+  });
+}
