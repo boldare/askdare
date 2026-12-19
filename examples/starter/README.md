@@ -52,6 +52,8 @@ npx @boldare/askdare doctor --url https://<your app> --env-file .env.production.
 
 Limits are counted in each instance's memory. With more than one instance, add `@boldare/askdare-upstash` so they share them. The full steps are in `node_modules/@boldare/askdare/docs/deployment.md`; before the chat goes public, work through `going-public.md` next to it.
 
+The starter keeps conversations at OpenAI, which is fine to start with. For production, read `own-your-data.md`, next to `deployment.md` in `node_modules/@boldare/askdare/docs/`.
+
 ## Embed the chat on another site
 
 Add the site to `ASKDARE_ALLOWED_ORIGINS` (comma-separated) where the app runs, then paste this into its pages:

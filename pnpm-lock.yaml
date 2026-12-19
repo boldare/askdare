@@ -215,7 +215,7 @@ importers:
   examples/starter:
     dependencies:
       '@boldare/askdare':
-        specifier: ^0.8.0
+        specifier: ^0.8.1
         version: link:../../packages/askdare
       next:
         specifier: ^16.5.1

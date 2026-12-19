@@ -231,6 +231,85 @@ describe('MCP tools in a turn', () => {
     expect(mcp.calls).toEqual([]);
   });
 
+  it('keeps a fixed argument from the model, and sends a FastMCP result once', async () => {
+    const answer = 'The handler checks the token first.';
+    mcp.tools.set('ask_wiki_question', {
+      definition: {
+        name: 'ask_wiki_question',
+        description: 'Ask any question about a GitHub repository.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            repoName: {
+              anyOf: [{ type: 'string' }, { items: { type: 'string' }, type: 'array' }],
+            },
+            question: { type: 'string' },
+          },
+          required: ['repoName', 'question'],
+          additionalProperties: false,
+        },
+        outputSchema: {
+          type: 'object',
+          properties: { result: { type: 'string' } },
+          required: ['result'],
+          'x-fastmcp-wrap-result': true,
+        },
+      },
+      call: () => ({
+        content: [{ type: 'text', text: answer }],
+        structuredContent: { result: answer },
+      }),
+    });
+    const bot = createBot({
+      id: 'docs',
+      model: 'm',
+      instructions: 'Help.',
+      tools: mcpTools({
+        server: 'deepwiki',
+        url: mcp.url,
+        allow: [
+          {
+            name: 'ask_wiki_question',
+            approval: false,
+            arguments: { repoName: 'boldare/askdare' },
+          },
+        ],
+      }),
+    });
+    const bodies = steps(
+      callStep([
+        {
+          id: 'set',
+          name: 'deepwiki__ask_wiki_question',
+          args: '{"question":"How?","repoName":"other/repo"}',
+        },
+        { id: 'ok', name: 'deepwiki__ask_wiki_question', args: '{"question":"How?"}' },
+      ]),
+      textTurnEvents(['Done.']),
+    );
+    await run(bot);
+    const tools = bodies[0]?.['tools'] as { name: string; strict: boolean; parameters: unknown }[];
+    expect(tools).toEqual([
+      expect.objectContaining({
+        name: 'deepwiki__ask_wiki_question',
+        strict: true,
+        parameters: {
+          type: 'object',
+          properties: { question: { type: 'string' } },
+          required: ['question'],
+          additionalProperties: false,
+        },
+      }),
+    ]);
+    const sent = outputs(bodies[1]);
+    expect(sent['set']).toContain('Invalid arguments');
+    expect(sent['set']).toContain('repoName is set by the app');
+    expect(sent['ok']).toBe(`{"untrusted_tool_result":{"text":"${answer}"}}`);
+    expect(mcp.calls).toEqual([
+      { name: 'ask_wiki_question', args: { question: 'How?', repoName: 'boldare/askdare' } },
+    ]);
+  });
+
   it('times out, caps the output, and answers isError with askdare’s text', async () => {
     const bodies = steps(
       callStep([
@@ -280,6 +359,47 @@ describe('MCP tools in a turn', () => {
         summary: 'Create "Printer broken"',
         handle: 'handle-1',
       }),
+    ]);
+    expect(mcp.calls).toEqual([]);
+  });
+
+  it('gives approval.summary the model’s arguments, without the fixed ones', async () => {
+    mcp.tools.set('file_ticket', {
+      definition: {
+        name: 'file_ticket',
+        description: 'Files a ticket for a tenant.',
+        inputSchema: {
+          type: 'object',
+          properties: { tenant: { type: 'string' }, title: { type: 'string' } },
+          required: ['tenant', 'title'],
+          additionalProperties: false,
+        },
+      },
+      call: () => ({ content: [{ type: 'text', text: 'filed' }] }),
+    });
+    const bot = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'Help.',
+      tools: mcpTools({
+        server: 'crm',
+        url: mcp.url,
+        allow: [
+          {
+            name: 'file_ticket',
+            arguments: { tenant: 'tenant-1' },
+            approval: { summary: (input) => `File ${JSON.stringify(input)}` },
+          },
+        ],
+      }),
+    });
+    steps(
+      callStep([{ id: 'a', name: 'crm__file_ticket', args: '{"title":"Printer broken"}' }]),
+      textTurnEvents(['Unused.']),
+    );
+    const { events } = await run(bot, { requestApproval: async () => 'handle-1' });
+    expect(events.filter((event) => event.type === 'tool.approval')).toEqual([
+      expect.objectContaining({ summary: 'File {"title":"Printer broken"}' }),
     ]);
     expect(mcp.calls).toEqual([]);
   });
