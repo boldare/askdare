@@ -40,6 +40,7 @@ If the old secret may have leaked, skip `CHAT_SECRET_PREVIOUS`: everything seale
 ## 3. Bot configuration
 
 - **`security.allowedOrigins`:** the exact sites allowed to embed the widget, such as `https://www.example.com`. No paths and no wildcards. The app's own origin is always allowed.
+- **Where conversations live:** For production, we recommend keeping conversations in your own store, such as Postgres with `@boldare/askdare-postgres`, so that the model provider keeps none of them. See [Own your data](own-your-data.md). The default, OpenAI Conversations, needs no database and is fine for a prototype or a small site.
 - **`limits`:** start with the defaults and tune `dailyTokens` (per bot) and `dailyTokensPerIp` to your budget. Add `limits: { globalDailyTokens }` to `createChatHandler` to cap all bots together. These budgets are the main cost control; the OpenAI hard limit is the backstop.
 - **Instructions:** they must contain **no secrets**. Assume visitors can make the model reveal them.
 - **Guardrails:** decide whether the bot needs OpenAI moderation (`moderation`), your own rules for messages and answers (`onInput`, `onOutput`), or untrusted tool results (`toolResults: 'untrusted'`) for tools that return third-party text. All are off by default. See [Guardrails](guardrails.md).
@@ -80,11 +81,11 @@ limits: { store: upstashStore(), requireSharedStore: process.env.NODE_ENV === 'p
 ## 6. Privacy and transparency
 
 - **Retention:**
-  - Conversations are stored by OpenAI until they are deleted (ADR-0003).
+  - With the default store, OpenAI keeps conversations until they are deleted (ADR-0003), and nothing can list or sweep them.
   - Decide on and document a retention policy.
-  - Clients with data-residency or zero-retention requirements need the planned own-storage add-on.
+  - With your own store, sweep old conversations on a schedule ([Own your data](own-your-data.md#8-sweep-old-conversations)).
 - **Disclosures:**
-  - Publish a privacy notice that names OpenAI (and Upstash, if used) as processors.
+  - Publish a privacy notice that names OpenAI (and Upstash and your database host, if used) as processors.
   - Tell visitors they are talking to an AI (EU AI Act, art. 50). The chat says so under the message field by default; add `widget.disclosure.privacyUrl` to link your privacy notice ([Styling](styling.md#1-configuration)). In your own markup, or your own page in the widget's iframe, place the `Disclosure` primitive ([React](react.md#your-own-markup)). `askdare doctor` lists bots with `disclosure: false`, so you can confirm each one is deliberate.
 - **Compliance:** [Compliance](compliance.md) goes through the AI Act's disclosure duty, the GDPR (the DPA with OpenAI, retention and deletion), data residency, the resume token in a chat inside your page, accessibility and hosts other than Vercel and Heroku.
 
@@ -93,6 +94,7 @@ limits: { store: upstashStore(), requireSharedStore: process.env.NODE_ENV === 'p
 - [ ] Restricted key, model allowlist and a hard spend limit, with a tested alert.
 - [ ] `CHAT_SECRET` is random, at least 32 characters, and not in git.
 - [ ] `allowedOrigins` lists only your sites.
+- [ ] You chose where conversations live: your own store (recommended), or the default for a prototype or a small site.
 - [ ] Shared store configured if you run more than one instance, and `requireSharedStore` on if that must never be forgotten.
 - [ ] If the chat is public and anonymous, you decided whether it needs a human check, and tested it with Cloudflare's test keys.
 - [ ] Instructions contain no secrets.

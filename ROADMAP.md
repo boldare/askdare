@@ -75,7 +75,7 @@ Planned on 2026-12-02, scope settled with the maintainer: OpenRouter as the one 
 - **Live chat and handoff adapters** ([ADR-0044](docs/adr/0044-live-chat.md), accepted 2026-12-04): after a handoff, a person writes in the chat from a Slack thread while the bot stays silent (`waiting`, `live`, then `ended` or `missed`). The person's replies are stored in the conversation, and the chat polls `POST /live` for them while the page is visible. Each reply reaches the page as `message.received` with `from: 'person'`, so the badge counts it. A `LiveChannel` port finds conversations through a sealed reference. Measured on a prototype: React entry +337 bytes, headless +277, loader +5. Then [`h1`](tasks/0.9-h1-live-chat-server.md), live chat on the server; [`h2`](tasks/0.9-h2-live-chat-ui.md), live chat in the chat; [`h3`](tasks/0.9-h3-slack-adapter.md), `@boldare/askdare-slack`, with live chat in a thread; `h4` (done, 2026-12-14) and `h5` (done, 2026-12-15), `@boldare/askdare-hubspot` (a service key) and `@boldare/askdare-zendesk` (OAuth client credentials, since API tokens end on 2027-04-30), tickets, one-way. Two-way HubSpot and Zendesk need their paid tiers (Custom Channels on Sales or Service Hub Enterprise, Sunshine Conversations from Suite Professional) and are under Later.
 - **`askdare eval` skips unchanged cases** (`e1` (done, 2026-12-14)): a server-side fingerprint per bot and prompt version (instructions, model and settings, tools, knowledge, core's version, the grader) kept in the baseline, so a candidate run reuses the result of every case nothing has changed for; `--all` runs everything. It amends ADR-0035.
 - **Smaller, from "Known gaps":** `c1` (done, 2026-12-04, #314), "Searching the web…" instead of "Using web_search…"; `w1` (done, 2026-12-04, #315), web search fees in the admin records and the dashboard.
-- **The MCP add-on, from 0.9-d8:** [`a1`](tasks/0.9-a1-mcp-fixed-arguments.md), `mcpTools` fixing an argument to a value the model can't change, and no duplicated `structuredContent` in a tool's output. Add-ons lane (`packages/askdare-mcp`), beside Core; d8's pull request adds the task file.
+- **The MCP add-on, from 0.9-d8:** `a1` (done, 2026-12-14), `mcpTools` fixing an argument to a value the model can't change, and no duplicated `structuredContent` in a tool's output. Add-ons lane (`packages/askdare-mcp`), beside Core.
 - **Room in the chat first** (`b1` (done, 2026-12-14)): 344 bytes are left in the React entry and 292 in the headless case. b1 frees at least 350 bytes in the entry and 200 in the headless case for live chat, with the same behavior, before h2 lands (ADR-0044 decision 7, ADR-0028). ADR-0041's React part fits without that room (about 204 and 247 bytes left after it, by CI's zlib), but r1b still runs after b1, which changes the same files. If b1 can't reach the target, a budget raise needs its own ADR; a lazy live chat chunk was measured larger on first load and is no way out. OpenRouter, eval and the interop add-ons add nothing to the React entry; the loader (348 bytes left) is r1c's alone, since the badge already counts `message.received`.
 
 Added on 2026-12-11, when the plan after 0.9 was settled:
@@ -86,7 +86,7 @@ Added on 2026-12-11, when the plan after 0.9 was settled:
   - ADR-0042 designs a general Open Responses profile with OpenRouter as its preset, so a second endpoint needs no code of its own.
 
   helping.io joins the docs' verified list in 0.10 if it passes. Its stateful endpoint is a question for 0.10's x1.
-- **Your own store as the production path in the docs** ([`d9`](tasks/0.9-d9-production-store.md)): docs only, so it lands on `main` beside the examples.
+- **Your own store as the production path in the docs** (`d9` (done, 2026-12-14)): docs only, so it lands on `main` beside the examples.
 
 Not in 0.9: verifying Hugging Face and local servers, and native adapters (both 0.10); handoff and lead records in the admin store (Later).
 
@@ -115,7 +115,7 @@ everything → z1 → y1
 - **How ADR-0041 changed this order:** the plan had r1 as one task after b1. ADR-0041 split it: r1a touches neither `chat/*` nor React, so it doesn't wait for c1 or b1 and starts as soon as `release/0.9` has p1, before h1. Only r1b runs after b1, which changes the same React files.
 - **The critical path** is x4 → h1 → h2 → t1 → z1, through Core, with b1 and r1b before h2. Ports and add-ons (o1, i1, i2, h3 to h5, w1, a1) don't wait on Core. z1 (the API review and ADR-0006) and y1 (the release) get their task files when the code is in.
 - **Where t1 goes:** its mark rides on the protocol, and the widget shows it in `chat/*`. So it comes after h2, the last 0.9 task on both. If ADR-0045 keeps the mark out of the browser bundle (server and protocol only), t1 goes after h1 instead and leaves `chat/*` alone.
-- **ADR numbers:** 0041 is x1's, 0042 x2's, 0043 x3's, 0044 x4's, 0045 x5's. Reserved beyond 0.9: 0046 for the studio's x1, 0047 for 0.10's x1.
+- **ADR numbers:** 0041 is x1's, 0042 x2's, 0043 x3's, 0044 x4's, 0045 x5's. Reserved beyond 0.9: 0046 for the studio's x1, 0047 for 0.10's x1. 0048 is proposed for 0.15's agent surfaces.
 
 **Branch.** 0.9's code lands on `release/0.9`, created from `main` on 2026-12-04, when c1 and w1 started. Decisions, docs, the examples and the 0.8.x patches land on `main`, and `main` is merged into `release/0.9` after each patch. y1 merges it into `main`.
 
@@ -179,7 +179,7 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - WebMCP from the loader, behind a flag;
   - analytics and limits for agent traffic, apart from people's.
 
-  0.9's AI SDK and AG-UI adapters are its first part.
+  0.9's AI SDK and AG-UI adapters are its first part. The MCP server, WebMCP and the limits for agent traffic are proposed in [ADR-0048](docs/adr/0048-agents-as-visitors.md), which waits on spike s14; MCP Apps get their own ADR.
 - **0.16, people in the loop:**
   - live chat from the console on the same stream (0.9 brings it from Slack);
   - Chatwoot as a bridge, then live chat with HubSpot and Zendesk;
@@ -285,7 +285,7 @@ Ordered when a release is planned:
 Considered and not planned (the plan of 2026-12-11 adds the first five):
 - voice and omnichannel infrastructure of our own, where hosted products are strongest (we come in through adapters, after 1.0);
 - a no-code editor as the core (the studio stays optional, and code stays the source of truth);
-- llms.txt and NLWeb as features (hardly anyone reads them; at most a source for `kb sync`);
+- llms.txt as a feature (hardly anyone reads it; at most a source for `kb sync`); an NLWeb `/ask` route is deferred, not refused: [ADR-0048](docs/adr/0048-agents-as-visitors.md)'s decision 10 fixes its shape (retrieval only, behind the agents opt-in) and the signals that bring it in;
 - checkout inside the chat (early adoption, wide liability);
 - a companion mode and protections for minors (SB 243), unless deployments drift that way;
 - price tables in the core (the app passes prices, ADR-0032); loading the greeting as a second script (ADR-0033's fallback, only if the 5.5 KB budget must shrink again); shorter console warnings in the loader (only if the budget gets tight).

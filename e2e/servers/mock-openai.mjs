@@ -189,8 +189,8 @@ const CITATIONS = [
 
 /**
  * The docs bot's question to DeepWiki's MCP server (site/deepwiki.ts) for a message with
- * "[deepwiki]": `deepwiki__ask_wiki_question` about askdare's repository. The next request
- * answers from its output.
+ * "[deepwiki]": `deepwiki__ask_wiki_question` with the question only, since the site fixes the
+ * repository and askdare refuses a call that sets it. The next request answers from its output.
  */
 const DEEPWIKI_TOOL = 'deepwiki__ask_wiki_question';
 const deepwikiCall = (body, text, id) =>
@@ -200,10 +200,7 @@ const deepwikiCall = (body, text, id) =>
         type: 'function_call',
         call_id: `call_${id}`,
         name: DEEPWIKI_TOOL,
-        arguments: JSON.stringify({
-          repoName: 'boldare/askdare',
-          question: text.replace('[deepwiki]', '').trim(),
-        }),
+        arguments: JSON.stringify({ question: text.replace('[deepwiki]', '').trim() }),
         status: 'completed',
       }
     : undefined;

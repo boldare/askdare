@@ -14,6 +14,12 @@ const APPEND_BATCH = 20;
 /** And returns at most this many per page. */
 const PAGE_LIMIT = 100;
 
+/**
+ * What a Conversations append takes: narrower than a Responses input, which also carries items
+ * (`client_video_metadata_call_output`, openai 7.74) that `toResponseInput` never produces.
+ */
+type ConversationInput = Parameters<OpenAI['conversations']['items']['create']>[1]['items'];
+
 const timedOut = (signal: AbortSignal | undefined): boolean =>
   signal?.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
 
@@ -67,7 +73,7 @@ export function createOpenAIConversations(client: () => OpenAI): ConversationSto
 
     async append(id, items, options) {
       // OpenAI keeps no versions, so `expect` can't be checked: it serialises turns itself.
-      const input = items.flatMap((item) => toResponseInput(item) ?? []);
+      const input = items.flatMap((item) => toResponseInput(item) ?? []) as ConversationInput;
       try {
         for (let index = 0; index < input.length; index += APPEND_BATCH) {
           await client().conversations.items.create(

@@ -11,6 +11,15 @@
  * checks that OpenAI accepts the listed schemas (`strict: false` for most real servers) and that
  * the call comes back as an MCP call that worked. `SMOKE_MCP_TOKEN`, when set, goes to the server
  * as a bearer token, never to OpenAI.
+ *
+ * The DeepWiki checks of a fixed argument run on their own, also on demand:
+ *
+ *   pnpm build && SMOKE_MCP_DEEPWIKI=1 pnpm smoke packages/askdare-mcp
+ *
+ * They allow `ask_wiki_question` of `https://mcp.deepwiki.com/mcp` with `repoName` fixed to
+ * `boldare/askdare`. Without an OpenAI key, they run `doctor`'s checks, check that the model's
+ * schema has no `repoName`, and ask one question, whose answer must come back as text only. With
+ * `OPENAI_API_KEY` and `SMOKE_MODEL`, a turn on the real model must ask DeepWiki.
  */
 import { describe, expect, it } from 'vitest';
 import { createBot } from '../../askdare/src/bot/define-bot';
@@ -88,6 +97,107 @@ describe.skipIf(!url || names.length === 0)('mcpTools against a real MCP server 
           safetyIdentifier: 'askdare-smoke',
           visitorId: `v_${'0f'.repeat(16)}`,
           messageId: 'msg_smoke',
+          signal: AbortSignal.timeout(120_000),
+          emit: (event) => {
+            if (event.type === 'text.delta') answer += event.delta;
+          },
+          onToolCall: (call) => calls.push(call),
+        });
+        console.log(
+          `[smoke] ${calls.map((call) => `${call.name}: ${call.outcome}`).join(', ')}\n${answer}`,
+        );
+        expect(result.reason).toBe('completed');
+        expect(calls).toContainEqual(expect.objectContaining({ kind: 'mcp', outcome: 'ok' }));
+      } finally {
+        await conversations.delete(conversationId);
+      }
+    },
+    180_000,
+  );
+});
+
+const deepwiki = process.env['SMOKE_MCP_DEEPWIKI'] === '1';
+const DEEPWIKI_QUESTION = 'How does the chat handler check the session token?';
+
+const deepwikiBot = () =>
+  createBot({
+    id: 'smoke-deepwiki',
+    model: model ?? 'unused',
+    instructions:
+      'Answer in two sentences at most. Ask deepwiki__ask_wiki_question about how askdare works inside.',
+    limits: { maxOutputTokens: 1_024 },
+    tools: mcpTools({
+      server: 'deepwiki',
+      url: 'https://mcp.deepwiki.com/mcp',
+      allow: [
+        {
+          name: 'ask_wiki_question',
+          approval: false,
+          arguments: { repoName: 'boldare/askdare' },
+        },
+      ],
+      timeoutMs: 30_000,
+    }),
+  });
+
+describe.skipIf(!deepwiki)('mcpTools with a fixed argument, on DeepWiki (live)', () => {
+  it('hides the fixed repository from the model and gets each answer once', async () => {
+    const tools = deepwikiBot().tools;
+    const checks = (await tools[0]?.diagnose?.(AbortSignal.timeout(15_000))) ?? [];
+    console.log(
+      `[smoke] DeepWiki:\n${checks.map((check) => `  ${check.status} ${check.title}`).join('\n')}`,
+    );
+    expect(checks.filter((check) => check.status === 'fail')).toEqual([]);
+    const loaded = await tools[0]?.load?.({
+      botId: 'smoke-deepwiki',
+      signal: AbortSignal.timeout(15_000),
+      report: () => {},
+    });
+    const parameters = loaded?.parameters as { properties?: Record<string, unknown> } | undefined;
+    expect(Object.keys(parameters?.properties ?? {})).toEqual(['question']);
+    const output = (await tools[0]?.execute(
+      { question: DEEPWIKI_QUESTION },
+      {
+        botId: 'smoke-deepwiki',
+        visitorId: `v_${'0f'.repeat(16)}`,
+        locale: 'en',
+        source: 'chat',
+        signal: AbortSignal.timeout(60_000),
+      },
+    )) as { text?: unknown; structuredContent?: unknown };
+    expect(typeof output.text).toBe('string');
+    expect(String(output.text).length).toBeGreaterThan(0);
+    expect(output.structuredContent).toBeUndefined();
+    console.log(
+      `[smoke] DeepWiki's answer reached the model as ${String(output.text).length} characters of text`,
+    );
+  }, 90_000);
+
+  it.skipIf(!apiKey || !model)(
+    'runs a turn on the real model that asks DeepWiki',
+    async () => {
+      const conversations = memoryConversations();
+      const gateway = createOpenAIGateway({ apiKey: apiKey ?? '', maxRetries: 1 });
+      const turnBot = await loadTurnTools(deepwikiBot(), {
+        signal: AbortSignal.timeout(15_000),
+        report: () => {},
+      });
+      const conversationId = await conversations.create({
+        botId: turnBot.id,
+        owner: 'visitor:smoke',
+      });
+      const calls: ToolCallRecord[] = [];
+      let answer = '';
+      try {
+        const result = await gateway.runTurn({
+          bot: turnBot,
+          conversationId,
+          conversations,
+          text: DEEPWIKI_QUESTION,
+          context: { locale: 'en' },
+          safetyIdentifier: 'askdare-smoke',
+          visitorId: `v_${'0f'.repeat(16)}`,
+          messageId: 'msg_smoke_deepwiki',
           signal: AbortSignal.timeout(120_000),
           emit: (event) => {
             if (event.type === 'text.delta') answer += event.delta;
