@@ -163,11 +163,42 @@ defineBot({
 
 Check the result in both color schemes, or set `colorScheme: 'light'` as BLDR does when you style only one. In development, `defineTheme` warns about color pairs that are hard to read; it can't check colors in your own CSS, so check those yourself.
 
+## Several looks for one bot
+
+One bot can have up to 8 looks besides its own, listed in `widget.themes`. A page switches between them while the session, the conversation and an answer under way go on: to follow the site's own dark-mode switch, or for one assistant that wears several brands ([ADR-0041](adr/0041-runtime-themes.md)).
+
+```ts
+const SHARED_CSS = '[data-ask-part="bubble"] { border-radius: 6px; }';
+
+export const support = defineBot({
+  id: 'support',
+  // …
+  widget: {
+    theme: 'aura', // the bot's own look, named `default`
+    css: SHARED_CSS,
+    themes: {
+      sage: 'sage', // a preset
+      partner: defineTheme({ extends: 'care', accent: '#4f46e5' }),
+      bldr: { theme: bldr, css: SHARED_CSS + BLDR_CSS }, // a theme with its own CSS
+    },
+  },
+});
+```
+
+- **Names** are 1 to 32 characters of `a-z`, `0-9` and `-`. `default` is the bot's own look, `widget.theme` with `widget.css`, so you can't use it in `themes`.
+- **An entry** is a preset name, a theme from `defineTheme`, or `{ theme, css }`.
+- **A look's `css` replaces `widget.css`** for that look. Without one, the look uses `widget.css`. Join the rules several looks share in code, as above, so no look gets rules written for another.
+- **A look is visual only:** tokens, variants and CSS. The texts, the avatar, the greeting next to the launcher and the default color scheme stay the bot's. Pass a different `greeting` in the same `configure` call if a look needs one.
+- **Each look costs every page about 66 bytes,** gzipped, in `widget.js`: the launcher's colors for each look come with it, so a switch repaints the launcher at once. A look's stylesheet is fetched only when a page switches to it.
+- In development, each customized look gets the same contrast warnings as `widget.theme`.
+
+The chat route serves each look as its own stylesheet, `/api/chat/theme/<bot>.css?theme=<name>`, and opens the chat in a look with `?theme=<name>&scheme=<auto|light|dark>` on its page. A look the bot doesn't list answers `404` as a stylesheet, and shows the bot's own look as a page. The look never reaches the model, the reports or the console's records; the console's Bots view lists the names.
+
 ## Fonts
 
 Fonts are OFL-licensed and served by your app, never from a CDN. A browser downloads only the fonts the chosen preset renders, and only the Latin Extended file when the text needs it (Polish, for example): at most about 80 KB per preset.
 
 ## How it is served
 
-- The theme is a small stylesheet per bot, `/api/chat/theme/<bot>.css`, with a content hash in its URL, so the first paint already has the right colors. The iframe's CSP forbids inline styles.
+- The theme is a small stylesheet per bot and look, `/api/chat/theme/<bot>.css`, with a content hash in its URL, so the first paint already has the right colors. The iframe's CSP forbids inline styles. It carries both color schemes, chosen by `data-ask-scheme` on `<html>`, so switching the scheme needs no new stylesheet.
 - The launcher on the host page follows the theme: load the script as `widget.js?bot=<id>` and the server includes that bot's launcher look (colors, label, avatar path; public configuration) in it. `data-bot` on the tag still works, with the default launcher.

@@ -356,6 +356,8 @@ export function consoleBotView(bot: Bot): Record<string, unknown> {
       feedback: widget.feedback,
       disclosure: widget.disclosure !== false,
       colorScheme: widget.theme.colorScheme,
+      // The looks' names only (ADR-0041, decision 6); `default` is the bot's own.
+      looks: Object.keys(widget.looks),
       texts: { ...widget.texts },
       textsByLocale: { ...widget.textsByLocale },
     },

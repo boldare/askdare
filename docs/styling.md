@@ -185,6 +185,7 @@ In a React app, Next.js included, add the script after hydration, for example fr
 With `@boldare/askdare/react` the chat is part of your page instead of an iframe ([React](react.md)). The tokens, parts and states above are the same. What differs:
 
 - **The theme root is an element.** Where this page says `<html>` or `:root`, a chat inside a page has `<div data-askdare-root data-ask-bot="<bot id>">` with the same variant attributes. `:root` in a bot's `widget.css` means that element there, and the rest of `widget.css` applies only inside that bot's chat.
+- **A bot with several looks** ([Themes](themes.md#several-looks-for-one-bot)) keys each look's tokens and `widget.css` by `data-ask-theme="<name>"` on the theme root, its own look as `default`, so a page that switched looks doesn't keep the old look's rules. A bot with one look has no `data-ask-theme`.
 - **Your site's stylesheet can style the chat directly.** `[data-ask-part="…"]` selectors work from your own CSS, and unlayered rules win over the chat's `@layer askdare`. The chat's own styles never reach outside it.
 - **A CSS reset must be in a layer before `askdare`,** or it overrides the chat. [React](react.md#with-a-css-reset-tailwind) has the lines for Tailwind CSS 3 and 4.
 - **Your page's Content Security Policy applies,** not the iframe's: fonts and images in `widget.css` follow your policy.

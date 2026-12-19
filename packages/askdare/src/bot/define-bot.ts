@@ -324,6 +324,27 @@ export interface WidgetConfig {
   readonly theme?: PresetName | ThemeDefinition;
   /** Default `auto`: follows the visitor's system setting. */
   readonly colorScheme?: ColorScheme;
+  /**
+   * Up to 8 more looks besides the default one (`theme` with `css`), which a page switches to at
+   * runtime by name, keeping the conversation (ADR-0041). A look is visual only: the texts, the
+   * avatar and the default color scheme stay the bot's. Names are 1 to 32 characters of `a-z`,
+   * `0-9` and `-`; `default` is the bot's own look. An entry is a preset, a theme from
+   * `defineTheme`, or `{ theme, css }`, whose `css` replaces `widget.css` for that look.
+   */
+  readonly themes?: Readonly<
+    Record<
+      string,
+      | PresetName
+      | ThemeDefinition
+      | { readonly theme: PresetName | ThemeDefinition; readonly css?: string }
+    >
+  >;
+}
+
+/** One of a bot's looks, resolved: its theme and the CSS that goes with it. */
+export interface BotLook {
+  readonly theme: ResolvedTheme;
+  readonly css: string;
 }
 
 /** Widget settings with defaults applied and the theme resolved. */
@@ -354,6 +375,8 @@ export interface BotWidget {
   readonly disclosure: false | { readonly privacyUrl: string | undefined };
   readonly css: string;
   readonly theme: ResolvedTheme;
+  /** The looks besides the default one, by name (ADR-0041); empty for a bot with one look. */
+  readonly looks: Readonly<Record<string, BotLook>>;
 }
 
 /** Another version of a bot's instructions (ADR-0039). Everything else is the bot's. */
@@ -628,6 +651,15 @@ const versionName = z
   .string()
   .regex(VERSION_NAME, 'use 1-32 lowercase letters, digits or dashes, starting with a letter');
 
+const themeSchema = z.union([z.enum(PRESET_NAMES), themeDefinitionSchema]);
+
+/** A look's name (ADR-0041): only names from code reach a URL, an attribute or a selector. */
+export const LOOK_NAME: RegExp = /^[a-z0-9-]{1,32}$/;
+/** The name of a bot's own look, `widget.theme` with `widget.css` (ADR-0041). */
+export const DEFAULT_LOOK_NAME = 'default';
+/** Each look adds about 66 bytes to every page that loads the bot's launcher. */
+const MAX_LOOKS = 8;
+
 const definitionShape = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, 'use 1-48 lowercase letters, digits or dashes'),
   model: botModelSchema,
@@ -850,8 +882,32 @@ const definitionShape = z.object({
           z.object({ delaySeconds: z.number().min(0).max(600).optional() }).strict(),
         ])
         .optional(),
-      theme: z.union([z.enum(PRESET_NAMES), themeDefinitionSchema]).optional(),
+      theme: themeSchema.optional(),
       colorScheme: z.enum(['auto', 'light', 'dark']).optional(),
+      themes: z
+        .record(
+          z.string(),
+          z.union([
+            themeSchema,
+            z.object({ theme: themeSchema, css: z.string().max(50_000).optional() }).strict(),
+          ]),
+        )
+        .superRefine((looks, context) => {
+          const names = Object.keys(looks);
+          if (names.length > MAX_LOOKS) {
+            context.addIssue({ code: 'custom', message: `must list at most ${MAX_LOOKS} looks` });
+          }
+          for (const name of names) {
+            const message =
+              name === DEFAULT_LOOK_NAME
+                ? "default is the bot's own look (widget.theme with widget.css)"
+                : LOOK_NAME.test(name)
+                  ? undefined
+                  : 'must be a name of 1 to 32 characters of a-z, 0-9 and -';
+            if (message) context.addIssue({ code: 'custom', path: [name], message });
+          }
+        })
+        .optional(),
     })
     .optional(),
   ...guardrailShape,
@@ -1030,18 +1086,34 @@ export function createBot(definition: BotDefinition): Bot {
   });
   const ownLocale = locale === 'auto' ? 'en' : locale;
   const texts = textsFor(ownLocale, widgetTexts({ texts: overrides, textsByLocale }, ownLocale));
-  const theme = resolveTheme(definition.widget?.theme, definition.widget?.colorScheme ?? 'auto');
-  // Built-in presets are checked in CI; a customized theme is checked here, in development.
-  if (
-    typeof definition.widget?.theme === 'object' &&
+  const colorScheme = widget.colorScheme ?? 'auto';
+  const development =
     (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[
       'NODE_ENV'
-    ] !== 'production'
-  ) {
-    for (const warning of themeWarnings(theme)) {
-      console.warn(`[askdare] Bot "${definition.id}" theme: ${warning}.`);
+    ] !== 'production';
+  // Built-in presets are checked in CI; a customized theme is checked here, in development.
+  const resolve = (entry: PresetName | ThemeDefinition | undefined, label: string) => {
+    const resolved = resolveTheme(entry, colorScheme);
+    if (typeof entry === 'object' && development) {
+      for (const warning of themeWarnings(resolved)) {
+        console.warn(`[askdare] Bot "${definition.id}" ${label}: ${warning}.`);
+      }
     }
-  }
+    return resolved;
+  };
+  const theme = resolve(widget.theme, 'theme');
+  const looks = Object.fromEntries(
+    Object.entries(widget.themes ?? {}).map(([name, entry]) => {
+      const look = typeof entry === 'object' && 'theme' in entry ? entry : { theme: entry };
+      return [
+        name,
+        Object.freeze({
+          theme: resolve(look.theme, `look "${name}"`),
+          css: look.css ?? widget.css ?? '',
+        }),
+      ];
+    }),
+  );
   return Object.freeze({
     [BOT]: true as const,
     id: definition.id,
@@ -1124,6 +1196,7 @@ export function createBot(definition: BotDefinition): Bot {
           : Object.freeze({ privacyUrl: widget.disclosure?.privacyUrl }),
       css: widget.css ?? '',
       theme,
+      looks: Object.freeze(looks),
     }),
     guardrails: resolveGuardrails(definition),
     handoff: resolveHandoff(definition),

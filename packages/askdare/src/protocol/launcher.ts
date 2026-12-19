@@ -43,7 +43,18 @@ export interface LauncherLook {
   readonly radius: string;
   /** Milliseconds before the greeting shows; absent for a bot without one (ADR-0033). */
   readonly greet?: number;
+  /**
+   * The bot's other looks by name (ADR-0041), each merged over this one when a page switches to
+   * it. Absent for a bot with one look. Texts stay the bot's, so a look has none.
+   */
+  readonly looks?: Readonly<Record<string, LauncherLookStyle>>;
 }
+
+/** What a look changes in the launcher: its style, colors, orb, backgrounds and radius. */
+export type LauncherLookStyle = Pick<
+  LauncherLook,
+  'style' | 'accent' | 'onAccent' | 'orb' | 'light' | 'dark' | 'text' | 'textDark' | 'radius'
+>;
 
 /** Replaced, quotes included, in the served loader by a JSON string of the requested bot's look. */
 export const LAUNCHER_PLACEHOLDER = '__ASKDARE_LAUNCHERS__';

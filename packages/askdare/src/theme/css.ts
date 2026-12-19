@@ -30,31 +30,41 @@ function declarations(tokens: ThemeTokens, scheme: 'light' | 'dark', selector = 
 }
 
 /**
- * The theme as a stylesheet, served next to the iframe so the first paint already has the right
- * colors (the CSP forbids inline styles). Token values are validated, so they can't break out.
- * Kept in the library's layer: a site's own CSS still wins.
+ * Both color schemes of a theme for one root: light on the root, dark when the root's
+ * `data-ask-scheme` is `dark`, or `auto` on a system set to dark. The page (or the iframe's
+ * document) switches the scheme by changing that attribute, with no new stylesheet.
  */
-export function themeStylesheet(theme: ResolvedTheme): string {
-  const rules =
-    theme.colorScheme === 'auto'
-      ? `${declarations(theme.light, 'light')}@media (prefers-color-scheme: dark){${declarations(theme.dark, 'dark')}}`
-      : declarations(theme[theme.colorScheme], theme.colorScheme);
-  return `@layer askdare{${rules}}`;
-}
-
-/** The theme root of one bot's chat inside a page; more specific than the skin's fallback tokens. */
-const inlineRoot = (botId: string): string => `[data-askdare-root][data-ask-bot="${botId}"]`;
-
-/**
- * The theme for a chat inside a page (ADR-0011): both schemes, chosen by `data-ask-scheme` on
- * the bot's theme root, so the page can switch it. Scoped to that bot's chat: other chats on the
- * page, and the page itself, are untouched.
- */
-export function inlineThemeStylesheet(theme: ResolvedTheme, botId: string): string {
-  const root = inlineRoot(botId);
+function bothSchemes(theme: ResolvedTheme, root: string): string {
   const dark = (scheme: string): string =>
     declarations(theme.dark, 'dark', `${root}[data-ask-scheme="${scheme}"]`);
   return `@layer askdare{${declarations(theme.light, 'light', root)}${dark('dark')}@media (prefers-color-scheme: dark){${dark('auto')}}}`;
+}
+
+/**
+ * The theme as a stylesheet, served next to the iframe so the first paint already has the right
+ * colors (the CSP forbids inline styles). Both schemes, chosen by `data-ask-scheme` on the
+ * document's root (ADR-0041, decision 3). Token values are validated, so they can't break out.
+ * Kept in the library's layer: a site's own CSS still wins.
+ */
+export function themeStylesheet(theme: ResolvedTheme): string {
+  return bothSchemes(theme, ':root');
+}
+
+/**
+ * The theme root of one bot's chat inside a page; more specific than the skin's fallback tokens.
+ * With `look`, for a bot with several looks: that look's root alone (ADR-0041, decision 3), since
+ * React never removes a stylesheet it hoisted, and two looks' rules would otherwise both apply.
+ */
+const inlineRoot = (botId: string, look?: string): string =>
+  `[data-askdare-root][data-ask-bot="${botId}"]${look === undefined ? '' : `[data-ask-theme="${look}"]`}`;
+
+/**
+ * The theme for a chat inside a page (ADR-0011): both schemes, chosen by `data-ask-scheme` on
+ * the bot's theme root, so the page can switch it. Scoped to that bot's chat (and with `look`, to
+ * that look): other chats on the page, and the page itself, are untouched.
+ */
+export function inlineThemeStylesheet(theme: ResolvedTheme, botId: string, look?: string): string {
+  return bothSchemes(theme, inlineRoot(botId, look));
 }
 
 /** At-rules that define names for the whole document and can't live inside `@scope`. */
@@ -103,16 +113,17 @@ function topLevelRules(css: string): string[] {
  * A bot's own CSS for a chat inside a page: inside `@scope` of that bot's theme root, so a rule
  * written for the iframe's document (`body`, `button`, a part of another bot) can't reach the page
  * or another chat. `:root` there means the theme root. `@font-face`, `@keyframes` and the like
- * stay global, as CSS requires.
+ * stay global, as CSS requires. With `look`, inside that look's root only.
  */
-export function inlineCustomCss(css: string, botId: string): string {
+export function inlineCustomCss(css: string, botId: string, look?: string): string {
   const global: string[] = [];
   const scoped: string[] = [];
   for (const rule of topLevelRules(css)) {
     if (GLOBAL_AT_RULE.test(rule)) global.push(rule);
     else scoped.push(rule.replaceAll(/:root\b/g, ':scope'));
   }
-  const block = scoped.length > 0 ? `@scope (${inlineRoot(botId)}){${scoped.join('\n')}}` : '';
+  const block =
+    scoped.length > 0 ? `@scope (${inlineRoot(botId, look)}){${scoped.join('\n')}}` : '';
   return [...global, block].filter(Boolean).join('\n');
 }
 
