@@ -194,6 +194,8 @@ export const support = defineBot({
 
 The chat route serves each look as its own stylesheet, `/api/chat/theme/<bot>.css?theme=<name>`, and opens the chat in a look with `?theme=<name>&scheme=<auto|light|dark>` on its page. A look the bot doesn't list answers `404` as a stylesheet, and shows the bot's own look as a page. The look never reaches the model, the reports or the console's records; the console's Bots view lists the names.
 
+In a chat inside a page, `DefaultChat` and `Theme` take the look's name as `theme` ([React: switching looks](react.md#switching-looks)); askdare's iframe and your own page in it (`EmbedRoot`) switch in place when the embedding page asks.
+
 ## Fonts
 
 Fonts are OFL-licensed and served by your app, never from a CDN. A browser downloads only the fonts the chosen preset renders, and only the Latin Extended file when the text needs it (Polish, for example): at most about 80 KB per preset.

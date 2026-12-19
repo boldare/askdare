@@ -1,10 +1,10 @@
 import { type ReactElement, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { bindBridge } from '../chat/bind-bridge';
 import type { EmbedChatConfig } from '../chat/config';
-import { connectToHost, type HostBridge, holdHandshake } from '../chat/host-bridge';
+import { connectToHost, type HostBridge, holdHandshake, type PageLook } from '../chat/host-bridge';
 import { createChatStore } from '../chat/store';
 import { followLocale } from '../chat/switch-locale';
-import { ChatProvider, type Frame, FrameContext } from '../react/context';
+import { ChatProvider, type Frame, FrameContext, LookContext } from '../react/context';
 import { noteMissingDisclosure } from '../react/disclosure';
 import { checkConfig } from '../react/root';
 import { type ToolRenderers, ToolRenderersProvider } from '../react/tool-results';
@@ -34,13 +34,16 @@ export interface EmbedRootProps {
  * `Root` for your own page in the widget's iframe (ADR-0018): the page at a bot's `embedPath`.
  * It connects to the loader on the embedding site exactly as askdare's own iframe does: the
  * visitor's identity, `askdare('configure')`, the events for `askdare('on')`, hiding and closing
- * the panel, and language switches. Put `DefaultChat`, an ejected copy of it or your own markup
- * inside; `DefaultChat` then owns the document and shows a close button. Render one per page.
+ * the panel, and switches of language and look. Put `DefaultChat`, an ejected copy of it or your
+ * own markup inside; `DefaultChat` then owns the document and shows a close button. Render one
+ * per page.
  */
 export function EmbedRoot({ config, toolRenderers, children }: EmbedRootProps): ReactElement {
   checkConfig(config);
   const [store] = useState(() => createChatStore(config));
   const [close, setClose] = useState<(() => void) | undefined>(undefined);
+  // The look the embedding page asks for (ADR-0041): the page's `Theme` follows it in place.
+  const [look, setLook] = useState<PageLook>({});
   const inline = config.mode === 'inline';
   // By value: a new config object with the same origins mustn't reconnect, which would stop an
   // answer under way.
@@ -52,6 +55,7 @@ export function EmbedRoot({ config, toolRenderers, children }: EmbedRootProps): 
     // Starts the chat once the loader has handed over the visitor's identity.
     const unbind = bindBridge(store, connection);
     const stopLocale = followLocale(store, connection, unbind);
+    const stopTheme = connection.onTheme(setLook);
     // After the children's first render, so a Disclosure among them has marked the chat.
     if (process.env.NODE_ENV !== 'production') noteMissingDisclosure(store);
     if (connection.embedded && !inline) {
@@ -64,6 +68,7 @@ export function EmbedRoot({ config, toolRenderers, children }: EmbedRootProps): 
     }
     return () => {
       stopLocale();
+      stopTheme();
       unbind();
     };
   }, [store, origins, inline]);
@@ -73,9 +78,11 @@ export function EmbedRoot({ config, toolRenderers, children }: EmbedRootProps): 
     <ChatProvider store={store}>
       <ToolRenderersProvider renderers={toolRenderers}>
         <FrameContext.Provider value={frame}>
-          {/* What `askdare doctor` looks for on the page. */}
-          <div hidden data-askdare-embed="" />
-          {children}
+          <LookContext.Provider value={look}>
+            {/* What `askdare doctor` looks for on the page. */}
+            <div hidden data-askdare-embed="" />
+            {children}
+          </LookContext.Provider>
         </FrameContext.Provider>
       </ToolRenderersProvider>
     </ChatProvider>
