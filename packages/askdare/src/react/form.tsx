@@ -10,6 +10,7 @@ import {
 import type { MessageForm } from '../chat/state';
 import type { TextKey } from '../i18n/texts';
 import { type ChatFormField, FORM_FIELD_MAX_LENGTH } from '../protocol/forms';
+import { isLiveHandoff } from '../protocol/handoff';
 import { useChatConfig, useMessage, useStore, useTexts } from './context';
 import { Link } from './tool-results';
 
@@ -104,7 +105,7 @@ export function Form({ form, ...props }: FormProps): ReactElement | null {
     const text =
       form.state === 'expired'
         ? t('form.expired')
-        : form.purpose !== 'lead' && handoff && handoff !== 'requested'
+        : form.purpose !== 'lead' && handoff && handoff !== 'requested' && !isLiveHandoff(handoff)
           ? handoff === 'sent' && email
             ? t('handoff.sentTo', { email: String(own(values, email.name)).trim() })
             : t(`handoff.${handoff}`)

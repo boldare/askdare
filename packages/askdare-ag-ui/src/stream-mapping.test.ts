@@ -40,7 +40,7 @@ const SCHEMA = {
 
 describe('the AG-UI table (ADR-0043, decision 4)', () => {
   it('runs every recorded stream through runAgent, whose verifier accepts each sequence', async () => {
-    expect(RECORDED_STREAMS).toHaveLength(29);
+    expect(RECORDED_STREAMS).toHaveLength(30);
     for (const name of RECORDED_STREAMS) {
       const ran = await answer(name);
       expect(ran.error, name).toBeUndefined();

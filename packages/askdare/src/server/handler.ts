@@ -26,6 +26,7 @@ import type {
   TurnFiles,
   UiReader,
 } from '../gateway';
+import { LIVE_CHANNEL_NAME, type LiveChannel } from '../handoff/live';
 import type { ChatHandoffReport } from '../handoff/report';
 import { canonicalLocale } from '../i18n/texts';
 import type { Limits } from '../limits/limits';
@@ -34,7 +35,12 @@ import type { FeedbackHandle } from '../protocol/events';
 import type { HistoryForm } from '../protocol/forms';
 import type { HistoryMessage } from '../protocol/history';
 import { HISTORY_CURSOR_MAX } from '../protocol/history';
-import { approvalAnswerSchema, formRequestSchema, handoffRequestSchema } from '../protocol/schemas';
+import {
+  approvalAnswerSchema,
+  formRequestSchema,
+  handoffRequestSchema,
+  liveRequestSchema,
+} from '../protocol/schemas';
 import { turnKey } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
 import { HUMAN_TOKEN_MAX_LENGTH } from '../security/human-verifier';
@@ -91,6 +97,7 @@ import {
   readJson,
 } from './http';
 import { loaderWithLook } from './launcher';
+import { createLiveChats, isActive, type LiveChats, personMessage } from './live';
 import { publicConfig } from './public-config';
 import { resumeStream } from './resume-stream';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
@@ -131,6 +138,11 @@ export interface HandlerConfig {
    * failed delivery. Required when a bot turns handoff on.
    */
   readonly onHandoff?: ((report: ChatHandoffReport) => void | Promise<void>) | undefined;
+  /**
+   * Where live chats happen (ADR-0044): required by a bot with `handoff.live`. Bots without it
+   * use `onHandoff` when it is set, and the channel's one-way post otherwise.
+   */
+  readonly liveChannel?: LiveChannel | undefined;
   /**
    * Receives sent forms (ADR-0031), after the response; a throw goes to `onError` by name.
    * Required when a bot offers forms to the model.
@@ -377,8 +389,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     }
   }
   for (const bot of config.bots) {
+    // A live chat nobody can join would leave the bot silent until it is missed (ADR-0044).
+    if (bot.handoff?.live && !config.liveChannel) {
+      throw new TypeError(
+        `[askdare] Bot "${bot.id}" turns live chat on (handoff.live), but createChatHandler has no liveChannel. Pass one, such as slackHandoff().`,
+      );
+    }
     // A request nobody receives would tell the visitor it was sent (ADR-0030, ADR-0031).
-    if (bot.handoff && !config.onHandoff) {
+    if (bot.handoff && !config.onHandoff && !config.liveChannel) {
       throw new TypeError(
         `[askdare] Bot "${bot.id}" turns handoff on, but createChatHandler has no onHandoff. Pass one, such as webhookHandoff() or emailHandoff().`,
       );
@@ -392,6 +410,25 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   const report =
     config.onError ??
     ((error: AskdareError) => console.error(`[askdare] ${error.code}`, forLog(error.cause)));
+  if (config.liveChannel && !LIVE_CHANNEL_NAME.test(config.liveChannel.name)) {
+    throw new TypeError(
+      `[askdare] liveChannel.name must match [a-z0-9-]{1,32}: it is the route segment of ${config.basePath}/handoff/<name>.`,
+    );
+  }
+  const live: LiveChats | undefined = config.liveChannel
+    ? createLiveChats({
+        channel: config.liveChannel,
+        conversations: config.conversations,
+        limits: config.limits,
+        tokens: config.tokens,
+        bots,
+        onError: report,
+        waitUntil: config.waitUntil,
+      })
+    : undefined;
+  /** The live state of a conversation of a bot with live chat, timeouts applied (ADR-0044). */
+  const liveStatus = async (bot: Bot, conversationId: string, signal?: AbortSignal) =>
+    bot.handoff?.live && live ? (await live.status(bot, conversationId, signal)).record : undefined;
 
   /** Each bot's view of the file store, with its own cap (ADR-0037). */
   const filesOf = new Map<string, TurnFiles>();
@@ -642,6 +679,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     limits: config.limits,
     conversations: config.conversations,
     onHandoff: config.onHandoff,
+    live,
     onLead: config.onLead,
     onError: report,
     waitUntil: config.waitUntil,
@@ -815,6 +853,16 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       }
     }
     const conversationId = grant?.conversationId;
+    // While a person is asked or writing, the bot is silent: the message goes through POST /live
+    // (ADR-0044, decision 6). Limited like those reads, since this one costs a store read too.
+    if (grant && bot.handoff?.live && live) {
+      await config.limits.checkLive(bot, visitorId);
+      const info = await config.conversations.info(grant.conversationId, request.signal);
+      if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
+      if (isActive((await liveStatus(bot, grant.conversationId, request.signal))?.state)) {
+        throw new AskdareError('live_chat');
+      }
+    }
     // An answer to a card (ADR-0038, decision 4) acts on the call the conversation stored, which
     // the sealed handle names with the hash of its arguments; nothing else comes from the request.
     let approval: { readonly call: ApprovalCall; readonly approve: boolean } | undefined;
@@ -965,8 +1013,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 clientIp: config.clientIp(request),
                 version,
               };
+              const handoff = await handoffs.forTurn(tokens, bot, visitor, id);
               return {
-                handoff: await handoffs.forTurn(tokens, bot, visitor, id),
+                handoff,
+                afterTurn: handoff?.afterTurn,
                 showForm: offersForms(bot)
                   ? (name, callId) => handoffs.showForm(tokens, bot, visitor, id, name, callId)
                   : undefined,
@@ -1219,11 +1269,19 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       }
       before = { before: cursor.before, skip: cursor.skip };
     }
+    // A live chat's timeouts first, so the page shows the state they leave (ADR-0044): only once
+    // the store's record says the conversation is this visitor's, since they may append.
+    const liveBot = bot.handoff?.live !== undefined && live !== undefined;
+    const owned = liveBot
+      ? await config.conversations.info(conversationId, request.signal)
+      : undefined;
+    if (liveBot && !ownsConversation(owned, bot.id, grant)) throw conversationGone();
+    const current = liveBot ? await liveStatus(bot, conversationId, request.signal) : undefined;
     // A provider store reads its own items; an item store's are read as stored.
     const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
     // Side by side: the store's record decides whether the history read is returned at all.
     const [info, history] = await Promise.all([
-      config.conversations.info(conversationId, request.signal),
+      owned ?? config.conversations.info(conversationId, request.signal),
       read(conversationId, {
         signal: request.signal,
         before,
@@ -1232,6 +1290,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         checked: checksOutput(bot.guardrails),
         knowledge: bot.knowledge?.index,
         approval: approvalReader(bot),
+        names: bot.handoff?.live?.names === true,
+        // Without a live chat noted, the page's own notes decide.
+        live: current?.state,
       }),
     ]);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
@@ -1439,6 +1500,61 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         return { ...message, forms };
       }),
     );
+
+  /**
+   * `POST /live` (ADR-0044, decisions 4 and 6): the live state and the person's messages after
+   * the cursor, and the visitor's message to the person. Only the resume token's conversation;
+   * the target comes from the conversation's own notes, never from the request.
+   */
+  const readLive = async (request: Request): Promise<Response> => {
+    const { body, bot, conversationId, grant, owner } = await ownedConversation(
+      request,
+      liveRequestSchema,
+      async (bot, visitorId) => {
+        if (!bot.handoff?.live || !live) throw new AskdareError('not_found');
+        await config.limits.checkLive(bot, visitorId);
+      },
+    );
+    if (!live) throw new AskdareError('not_found');
+    const info = await config.conversations.info(conversationId, request.signal);
+    if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
+    const names = bot.handoff?.live?.names === true;
+    let { record } = await live.status(bot, conversationId, request.signal);
+    if (body.text !== undefined) {
+      if (!record || !isActive(record.state)) {
+        throw new AskdareError('live_chat', {
+          message: 'This chat with the team has ended.',
+        });
+      }
+      const text = body.text.trim();
+      if (text.length === 0 || text.length > bot.limits.maxInputChars) {
+        throw new AskdareError('invalid_input', {
+          message: `Messages must be between 1 and ${bot.limits.maxInputChars} characters.`,
+          key: 'error.messageLength',
+          params: { max: bot.limits.maxInputChars },
+        });
+      }
+      await live.write(bot, conversationId, record, {
+        text,
+        subject: owner.key ?? owner.visitorId,
+        clientIp: config.clientIp(request),
+      });
+    }
+    const found = await live.scan(conversationId, { after: body.after, signal: request.signal });
+    const settled = await live.settle(bot, conversationId, found);
+    record = settled.record;
+    return jsonResponse({
+      state: record?.state ?? 'ended',
+      messages: found.messages.map((message) => personMessage(message, names)),
+      ...(found.newest ? { after: found.newest } : {}),
+    });
+  };
+
+  /** `POST <basePath>/handoff/<name>`: the live channel's vendor, verified by `receive` only. */
+  const receiveLive = async (request: Request): Promise<Response> => {
+    if (!live) throw new AskdareError('not_found');
+    return live.inbound(request, config.clientIp(request));
+  };
 
   /**
    * "Talk to a person" (ADR-0030, decision 2): the steps of a handoff without a model call. A
@@ -1657,7 +1773,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
             ? [
                 {
                   status: 'ok' as const,
-                  title: 'Handoff is on, and onHandoff receives the requests.',
+                  title: bot.handoff.live
+                    ? `Live chat is on, through the live channel "${config.liveChannel?.name}".`
+                    : config.onHandoff
+                      ? 'Handoff is on, and onHandoff receives the requests.'
+                      : `Handoff is on, and the live channel "${config.liveChannel?.name}" receives the requests.`,
                 },
               ]
             : []),
@@ -1729,7 +1849,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           playgroundHandoffs: (preview) =>
             createHandoffs({
               ...handoffSetup,
-              onHandoff: config.onHandoff && preview,
+              // Never a live chat: the playground's requests reach the preview only.
+              onHandoff: config.onHandoff || config.liveChannel ? preview : undefined,
+              live: undefined,
               onLead: undefined,
               source: 'console',
             }),
@@ -1768,6 +1890,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       if (path === '/resume') return resumeAnswer(request);
       if (path === '/feedback') return submitFeedback(request);
       if (path === '/handoff') return requestHandoff(request);
+      if (path === '/live') return readLive(request);
+      if (live && path === `/handoff/${live.channel.name}`) return receiveLive(request);
       if (path === '/forms') return submitForm(request);
       if (path === '/attachments') return uploadAttachment(request);
       if (path === '/transcriptions') return transcribe(request);

@@ -24,6 +24,7 @@ import {
   WIDGET_JS,
   WIDGET_JS_FILE,
 } from '../generated/assets';
+import type { LiveChannel } from '../handoff/live';
 import type { ChatHandoffReport } from '../handoff/report';
 import { getClientIp, type TrustProxy } from '../limits/client-ip';
 import { createLimits } from '../limits/limits';
@@ -118,6 +119,13 @@ export interface ChatHandlerOptions {
    * bot turns `handoff` on. The report carries contact details: treat it as personal data.
    */
   readonly onHandoff?: (report: ChatHandoffReport) => void | Promise<void>;
+  /**
+   * Where live chats happen (ADR-0044), such as `slackHandoff()` from `@boldare/askdare-slack`.
+   * Required when a bot sets `handoff.live`. Its vendor calls `POST <basePath>/handoff/<name>`,
+   * which only the channel's `receive` authenticates. Bots without `live` use `onHandoff` when
+   * it is set, and this channel's one-way post otherwise.
+   */
+  readonly liveChannel?: LiveChannel;
   /**
    * Receives each sent form (ADR-0031) after the response, with the visitor's validated values.
    * askdare stores none of them: keep them here. Required when a bot offers forms to the model. A
@@ -452,6 +460,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     onTranscript: options.onTranscript,
     // Neither: a failure is a state the visitor sees, and goes to onError by name.
     onHandoff: options.onHandoff,
+    liveChannel: options.liveChannel,
     onLead: options.onLead,
     assets: {
       loaderJs: LOADER_JS,

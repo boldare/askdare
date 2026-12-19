@@ -208,6 +208,10 @@ The extra call counts against `maxSteps` and the budgets like a tool round: askd
 - **The `handoff` and `show_form` tools' definitions are input on every model call** of a bot that offers them to the model, like `suggest_replies`: a few hundred tokens each, more for `show_form` with many forms and long descriptions. They sit in the stable part of the prompt, so on models with prompt caching they are mostly billed as cached input after the first message.
 - **The visitor's "Talk to a person" button and sending a form run no model call.**
 - **A model that hands over or shows a form before answering** takes one more call, like any tool round. See [Handoff to a person](handoff.md#costs) and [Forms and leads](forms.md#costs).
+- **Live chat runs no model call** while a person is asked or writing: the visitor's messages go to your team, not to the model, and count against `handoff.live.limits`, not the token budgets.
+- **Polling `POST /live`** costs one store read about every 3 seconds per open chat while it's waiting or live and the page is visible, 15 seconds after a quiet minute: one indexed query (Postgres), a map lookup (memory) or one `GET` with no tokens (OpenAI Conversations), plus a function invocation on serverless hosts.
+- **After a live chat,** the model reads what the person and the visitor wrote as context, at normal input cost, so long live chats grow each later turn's input. Item stores compact it as any long conversation ([Long conversations and compaction](#long-conversations-and-compaction)).
+- **Suggest `handoff.limits.perConversation: 2` for live bots,** so a visitor whose chat was missed can ask again later; each request costs a person's attention, not tokens.
 
 ## Knowledge base
 

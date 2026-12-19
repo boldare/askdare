@@ -10,6 +10,7 @@ export type { EvalCase, EvalExpect, EvalFile } from '../eval/format';
 export type { ChatLeadReport } from '../forms/lead-report';
 export type { EmailHandoffOptions, HandoffEmail } from '../handoff/email';
 export { emailHandoff } from '../handoff/email';
+export type { LiveChannel, LiveEndReason, LiveEvent } from '../handoff/live';
 export type { ChatHandoffMessage, ChatHandoffReport } from '../handoff/report';
 export type { WebhookHandoffOptions } from '../handoff/webhook';
 export { webhookHandoff } from '../handoff/webhook';

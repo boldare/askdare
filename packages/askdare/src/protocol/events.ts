@@ -1,7 +1,12 @@
 import type { FormPurpose } from './forms';
 import type { HandoffState } from './handoff';
 
-/** Stable error codes sent to clients. The accompanying message never contains internals. */
+/**
+ * Stable error codes sent to clients. The accompanying message never contains internals.
+ * `live_chat` (409): the live chat's state doesn't allow the request (ADR-0044). On
+ * `POST /messages`, a person is asked or writing, so the bot doesn't answer and the message goes
+ * through `POST /live`; on `POST /live` with `text`, the live chat has ended.
+ */
 export const ERROR_CODES = [
   'invalid_input',
   'unauthorized',
@@ -14,6 +19,7 @@ export const ERROR_CODES = [
   'timeout',
   'upstream_error',
   'internal_error',
+  'live_chat',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

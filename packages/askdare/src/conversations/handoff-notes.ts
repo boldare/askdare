@@ -1,5 +1,6 @@
+import { LIVE_TARGET, personName } from '../handoff/live';
 import type { FormPurpose } from '../protocol/forms';
-import { HANDOFF_STATES, type HandoffState } from '../protocol/handoff';
+import { HANDOFF_STATES, type HandoffState, type LiveHandoffState } from '../protocol/handoff';
 import { newItemId } from './items';
 import type { StoredItem } from './port';
 
@@ -19,7 +20,31 @@ const HANDOFF_SENTENCES: Readonly<Record<HandoffState, string>> = {
   unavailable: 'The visitor asked for a person, but nobody from the team is available right now.',
   failed: 'The visitor’s request for a person could not reach the team.',
   limited: 'The visitor asked for a person again; one was already asked in this conversation.',
+  waiting:
+    'The visitor’s request for a person reached the team’s live chat; a person may join this conversation.',
+  live: 'A person from the team joined the chat.',
+  ended: 'The chat with the person from the team has ended.',
+  missed: 'Nobody from the team joined the chat in time.',
 };
+
+/** The states a live chat's notes record (ADR-0044, decision 3). */
+export type LiveState = LiveHandoffState;
+const LIVE_STATES: readonly LiveState[] = ['waiting', 'live', 'ended', 'missed'];
+
+const LIVE_SENTENCES: Readonly<Record<LiveState | 'person' | 'visitor', string>> = {
+  waiting:
+    'The visitor asked for a person, and the request reached the team’s live chat. Until a person joins or the wait ends, the visitor’s messages go to the team and you do not answer.',
+  live: 'A person from the team joined the chat. The assistant messages after [askdare:live] person notes are theirs, not yours.',
+  ended:
+    'The person from the team finished the chat; you answer again. Do not repeat what they said.',
+  missed:
+    'Nobody from the team joined in time; you answer again. The team still has the request and will get back to the visitor if they left a way to reach them.',
+  person: 'The next assistant message was written by a person from the team, not by you.',
+  visitor: 'The visitor wrote the next message to the person from the team while you were silent.',
+};
+
+/** The marker of a live chat's notes (ADR-0044, decision 3). */
+const LIVE_MARKER = '[askdare:live]';
 
 const FORM_SENT =
   'The visitor sent the form. You do not see what it holds unless it follows as [askdare:form-values]; do not ask for the same details again.';
@@ -34,6 +59,8 @@ const HANDOFF_LINE = /^\[askdare:handoff\] ([a-z]+)(?: ([A-Za-z0-9_-]{1,128}))?$
 const FORM_LINE =
   /^\[askdare:form\] ([a-z0-9_]{1,32}) (shown|sent) ([A-Za-z0-9_-]{1,128})(?: (lead|handoff|message)(?: ([A-Za-z0-9-]{1,35}))?)?$/;
 const LOCALE = /^[A-Za-z0-9-]{1,35}$/;
+const LIVE_LINE =
+  /^\[askdare:live\] (waiting|live|ended|missed|person|visitor) (\d{1,15})(?: (.+))?$/;
 
 const developer = (text: string): StoredItem => ({
   id: newItemId(),
@@ -49,6 +76,73 @@ const developer = (text: string): StoredItem => ({
 export function handoffNote(state: HandoffState, callId?: string): StoredItem {
   const id = callId !== undefined && CALL.test(callId) ? ` ${callId}` : '';
   return developer(`[askdare:handoff] ${state}${id}\n${HANDOFF_SENTENCES[state]}`);
+}
+
+/**
+ * A live chat's state (ADR-0044, decision 3): `at` is when it changed, in epoch milliseconds,
+ * which drives the timeouts, since some stores keep no times; `target` is the live channel's.
+ */
+export function liveStateNote(state: LiveState, at: number, target: string): StoredItem {
+  const where = LIVE_TARGET.test(target) ? ` ${target}` : '';
+  return developer(`${LIVE_MARKER} ${state} ${Math.floor(at)}${where}\n${LIVE_SENTENCES[state]}`);
+}
+
+/**
+ * A person's message in a live chat: the note, then their words as an `assistant` message, so they
+ * carry neither developer authority nor the visitor's voice. Appended together.
+ */
+export function personItems(text: string, at: number, name?: string): StoredItem[] {
+  const shown = name === undefined ? undefined : personName(name);
+  return [
+    developer(
+      `${LIVE_MARKER} person ${Math.floor(at)}${shown ? ` ${shown}` : ''}\n${LIVE_SENTENCES.person}`,
+    ),
+    { id: newItemId(), type: 'message', role: 'assistant', parts: [{ type: 'text', text }] },
+  ];
+}
+
+/** The visitor's message while the bot is silent: the note, then their `user` message. */
+export function visitorItems(text: string, at: number): StoredItem[] {
+  return [
+    developer(`${LIVE_MARKER} visitor ${Math.floor(at)}\n${LIVE_SENTENCES.visitor}`),
+    { id: newItemId(), type: 'message', role: 'user', parts: [{ type: 'text', text }] },
+  ];
+}
+
+/** What a live chat's note records. */
+export type LiveNote =
+  | {
+      readonly kind: 'state';
+      readonly state: LiveState;
+      readonly at: number;
+      readonly target?: string | undefined;
+    }
+  | { readonly kind: 'person'; readonly at: number; readonly name?: string | undefined }
+  | { readonly kind: 'visitor'; readonly at: number };
+
+/** What a stored developer note of a live chat records, if it is one. */
+export function storedLiveNote(item: StoredItem): LiveNote | undefined {
+  if (item.type !== 'message' || item.role !== 'developer') return undefined;
+  const [line] = (textOf(item) ?? '').split('\n', 1);
+  const match = line === undefined ? null : LIVE_LINE.exec(line);
+  if (!match?.[1] || match[2] === undefined) return undefined;
+  const at = Number(match[2]);
+  if (!Number.isSafeInteger(at)) return undefined;
+  const rest = match[3];
+  switch (match[1]) {
+    case 'visitor':
+      return rest === undefined ? { kind: 'visitor', at } : undefined;
+    case 'person': {
+      if (rest === undefined) return { kind: 'person', at };
+      return personName(rest) === rest ? { kind: 'person', at, name: rest } : undefined;
+    }
+    default: {
+      const state = match[1] as LiveState;
+      if (!LIVE_STATES.includes(state)) return undefined;
+      if (rest === undefined) return { kind: 'state', state, at };
+      return LIVE_TARGET.test(rest) ? { kind: 'state', state, at, target: rest } : undefined;
+    }
+  }
 }
 
 /** A form the server showed outside a model call: the one a visitor's handoff asks for. */

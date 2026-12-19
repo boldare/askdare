@@ -1,0 +1,613 @@
+/**
+ * Live chat on the server (ADR-0044): the live state read from the conversation's notes, its
+ * timeouts, the visitor's messages to the person, and the live channel's inbound events. Nothing
+ * here logs a message's text, a person's name or a target: failures are reported by their error's
+ * class name only, since a channel's error may quote what it was sending.
+ */
+import type { Bot } from '../bot/define-bot';
+import {
+  isFormValues,
+  type LiveState,
+  liveStateNote,
+  personItems,
+  storedLiveNote,
+  visitorItems,
+} from '../conversations/handoff-notes';
+import {
+  type ConversationStore,
+  type PositionedItem,
+  type StoredItem,
+  VersionConflictError,
+} from '../conversations/port';
+import { AskdareError } from '../errors';
+import {
+  checkedLiveEvent,
+  LIVE_TARGET,
+  type LiveChannel,
+  type LiveEndReason,
+  type LiveEvent,
+  MAX_LIVE_EVENTS,
+} from '../handoff/live';
+import { type ChatHandoffReport, HANDOFF_DEADLINE_MS } from '../handoff/report';
+import type { Limits } from '../limits/limits';
+import type { HistoryMessage } from '../protocol/history';
+import type { TokenService } from '../security/tokens';
+import { readBytes } from './http';
+import { hookError } from './stream-turn';
+
+/** The largest inbound request a live channel's route reads (ADR-0044, decision 5). */
+const INBOUND_MAX_BYTES = 64 * 1024;
+/** How long an inbound event keeps trying to reach a busy or not yet noted conversation. */
+const INBOUND_RETRY_MS = 20_000;
+/** How long the visitor's message keeps trying to be stored after it reached the person. */
+const VISITOR_RETRY_MS = 5_000;
+/** How long a channel's `receive` has. */
+const RECEIVE_TIMEOUT_MS = 10_000;
+/** Items the first read takes: a poll usually needs only the newest few. */
+const FIRST_PAGE = 50;
+const NEXT_PAGE = 100;
+/** Items a scan reads at most, back to the live chat's latest state note. */
+const MAX_SCAN = 1_000;
+/** A person's messages one answer returns at most. */
+const MAX_MESSAGES = 100;
+/** Conversations whose live state an instance remembers, newest first. */
+const MAX_KNOWN = 5_000;
+
+interface Known {
+  readonly record: LiveRecord;
+  readonly activity: number;
+  /** The newest item when it was read. */
+  readonly upTo: string;
+}
+
+/** The states in which a person is asked or writing and the bot is silent. */
+export function isActive(state: LiveState | undefined): state is 'waiting' | 'live' {
+  return state === 'waiting' || state === 'live';
+}
+
+/** A live chat's latest state, from its newest state note. */
+export interface LiveRecord {
+  readonly state: LiveState;
+  /** When it changed, in epoch milliseconds. */
+  readonly at: number;
+  /** The live channel's target; absent only in a note written without one. */
+  readonly target?: string | undefined;
+}
+
+/** What one read of the conversation's newest items found. */
+export interface LiveScan {
+  /** The newest state note, when the read reached one before anything the bot wrote. */
+  readonly record?: LiveRecord | undefined;
+  /** The newest time of any live note since that state note: the chat's latest activity. */
+  readonly activity: number;
+  /** The person's messages after the cursor, or since the live chat's latest state note. */
+  readonly messages: readonly PersonMessage[];
+  /** The newest item's ID, as the `after` cursor. */
+  readonly newest?: string | undefined;
+}
+
+export interface PersonMessage {
+  readonly id: string;
+  readonly text: string;
+  readonly name?: string | undefined;
+}
+
+/** Where the live chat stands once its timeouts were applied. */
+export interface LiveStatus {
+  readonly record: LiveRecord | undefined;
+  /** True when this read moved it to `ended` or `missed` and told the channel. */
+  readonly expired: boolean;
+}
+
+export interface LiveConfig {
+  readonly channel: LiveChannel;
+  readonly conversations: ConversationStore;
+  readonly limits: Limits;
+  readonly tokens: () => Promise<TokenService>;
+  readonly bots: ReadonlyMap<string, Bot>;
+  readonly onError: (error: AskdareError) => void;
+  readonly waitUntil?: ((work: Promise<unknown>) => void) | undefined;
+  /** Clock in ms, for tests. */
+  readonly now?: (() => number) | undefined;
+  /** Waits between retries, for tests. */
+  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+}
+
+export interface LiveChats {
+  readonly channel: LiveChannel;
+  /** Reads the newest items back to the live chat's latest state note. */
+  scan(
+    conversationId: string,
+    options?: {
+      readonly after?: string | undefined;
+      /** False when only the state is needed. */
+      readonly messages?: boolean | undefined;
+      readonly signal?: AbortSignal | undefined;
+    },
+  ): Promise<LiveScan>;
+  /**
+   * Applies the timeouts to a scan (ADR-0044, decision 1): a `waiting` chat past `waitMinutes`
+   * is `missed`, a `live` one quiet for `idleMinutes` is `ended`; the note is appended and the
+   * channel told, once across requests.
+   */
+  settle(bot: Bot, conversationId: string, scan: LiveScan): Promise<LiveStatus>;
+  /** `scan` then `settle`: the live state as every endpoint reads it. */
+  status(bot: Bot, conversationId: string, signal?: AbortSignal): Promise<LiveStatus>;
+  /**
+   * Opens a live chat for a handoff: the sealed reference, then the channel's `open()` within
+   * ADR-0030's ten seconds. Undefined when it failed; `onError` hears the error's name.
+   */
+  open(
+    bot: Bot,
+    report: ChatHandoffReport,
+  ): Promise<{ readonly target: string; readonly at: number } | undefined>;
+  /** The channel's one-way post, for a bot without live chat and an app without `onHandoff`. */
+  post(report: ChatHandoffReport): Promise<void>;
+  /** The visitor's message to the person: limits, then `send()`, then the conversation. */
+  write(
+    bot: Bot,
+    conversationId: string,
+    record: LiveRecord,
+    message: { readonly text: string; readonly subject: string; readonly clientIp: string },
+  ): Promise<void>;
+  /** `POST <basePath>/handoff/<name>`: verified by the channel, applied after the response. */
+  inbound(request: Request, clientIp: string): Promise<Response>;
+}
+
+/** Runs `work` with a signal that aborts after `ms`; rejects then even if `work` ignores it. */
+async function withDeadline<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const reason = new DOMException('The live channel took too long.', 'TimeoutError');
+      controller.abort(reason);
+      reject(reason);
+    }, ms);
+  });
+  try {
+    return await Promise.race([work(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Retries `work` while it fails for a reason that may pass, until `deadline` (epoch ms). */
+async function retrying<T>(
+  work: () => Promise<T>,
+  deadline: number,
+  now: () => number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<T> {
+  for (let wait = 250; ; wait = Math.min(wait * 2, 4_000)) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!retryable(error) || now() + wait > deadline) throw error;
+    }
+    await sleep(wait);
+  }
+}
+
+/**
+ * Failures that may pass: another writer came first (an item store's version), or the provider
+ * refused the append for now, as OpenAI does while a response holds the conversation (a `400`,
+ * which askdare reports as `upstream_error`), or a timeout or rate limit on the way.
+ */
+function retryable(error: unknown): boolean {
+  if (error instanceof VersionConflictError || error instanceof NotNoted) return true;
+  return (
+    error instanceof AskdareError &&
+    (error.code === 'upstream_error' || error.code === 'timeout' || error.code === 'rate_limited')
+  );
+}
+
+/** The conversation doesn't note the event's live chat yet: its turn may still be running. */
+class NotNoted extends Error {
+  override readonly name = 'NotNoted';
+}
+
+const textOf = (item: StoredItem): string => {
+  if (item.type !== 'message') return '';
+  let text = '';
+  for (const part of item.parts) if (part.type === 'text') text += part.text;
+  return text;
+};
+
+const isMessage = (item: StoredItem, role: 'user' | 'assistant'): boolean =>
+  item.type === 'message' && item.role === role;
+
+export function createLiveChats(config: LiveConfig): LiveChats {
+  const { channel, conversations, limits } = config;
+  const now = config.now ?? Date.now;
+  const sleep =
+    config.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const liveBots = [...config.bots.values()].filter((bot) => bot.handoff?.live).map((b) => b.id);
+
+  const report = (what: string, error: unknown): void => {
+    config.onError(
+      new AskdareError('internal_error', {
+        message: `The live channel "${channel.name}" failed to ${what}: ${hookError(error)}.`,
+      }),
+    );
+  };
+
+  /**
+   * What this instance last learned of each conversation: its newest state note, and the newest
+   * item read then. A later scan that reaches that item without a newer state note knows the
+   * state without reading further back, so a long chat costs a poll one page, not a deep read.
+   * The store stays the truth: a newer state note, from any instance, is met first.
+   */
+  const known = new Map<string, Known>();
+  const remember = (conversationId: string, entry: Known): void => {
+    known.delete(conversationId);
+    known.set(conversationId, entry);
+    if (known.size > MAX_KNOWN) {
+      const oldest = known.keys().next().value;
+      if (oldest !== undefined) known.delete(oldest);
+    }
+  };
+
+  const scan: LiveChats['scan'] = async (conversationId, options = {}) => {
+    const { after, signal } = options;
+    // Without a cursor and with messages, they are read back to the chat's state note itself.
+    const cached =
+      after !== undefined || options.messages === false ? known.get(conversationId) : undefined;
+    let record: LiveRecord | undefined;
+    let activity = 0;
+    let newest: string | undefined;
+    // Newest first, as they were read.
+    const found: PersonMessage[] = [];
+    let collecting = true;
+    let cursorFound = after === undefined;
+    // A message seen before the note older than it, which says whose it is.
+    let held: PositionedItem | undefined;
+    let before: string | undefined;
+    let read = 0;
+    let done = false;
+    const consider = (item: PositionedItem): void => {
+      const note = storedLiveNote(item);
+      const owner = held;
+      held = undefined;
+      if (owner) {
+        const theirs =
+          (note?.kind === 'person' && isMessage(owner, 'assistant')) ||
+          (note?.kind === 'visitor' && isMessage(owner, 'user'));
+        if (!theirs) {
+          // Something the bot answered, newer than any live state: no chat is going on.
+          done = true;
+          return;
+        }
+        if (note?.kind === 'person' && collecting && found.length < MAX_MESSAGES) {
+          const text = textOf(owner);
+          if (text !== '') {
+            found.push(
+              note.name ? { id: owner.id, text, name: note.name } : { id: owner.id, text },
+            );
+          }
+        }
+      }
+      if (item.id === after) {
+        cursorFound = true;
+        collecting = false;
+      }
+      if (record === undefined && cached && item.id === cached.upTo) {
+        // Nothing changed the state since this instance last read it.
+        record = cached.record;
+        activity = Math.max(activity, cached.activity);
+        if (cursorFound) {
+          done = true;
+          return;
+        }
+      }
+      if (note) {
+        if (record === undefined) activity = Math.max(activity, note.at);
+        if (note.kind === 'state' && record === undefined) {
+          record = { state: note.state, at: note.at, target: note.target };
+          // Without a cursor, the person's messages of this chat are the ones after its state.
+          if (after === undefined) collecting = false;
+        }
+        if (record !== undefined && cursorFound) done = true;
+        return;
+      }
+      // Other notes, and a form's values after its note (a form sent during the chat), say nothing.
+      if (item.type === 'message' && item.role === 'developer') return;
+      if (isFormValues(item)) return;
+      if (isMessage(item, 'user') || isMessage(item, 'assistant')) {
+        // Whose it is shows in the next, older item.
+        if (item.id === after) return;
+        held = item;
+        return;
+      }
+      // A tool call, its output or provider state: a turn ran here.
+      done = true;
+    };
+    while (!done && read < MAX_SCAN) {
+      const limit = read === 0 ? FIRST_PAGE : NEXT_PAGE;
+      const page = await conversations.page(conversationId, { before, limit, signal });
+      const items = page.items.toReversed();
+      if (read === 0) newest = items[0]?.id;
+      read += items.length;
+      for (const item of items) {
+        consider(item);
+        if (done) break;
+      }
+      if (page.before === undefined || items.length === 0) break;
+      before = page.before;
+    }
+    const latest = record ? Math.max(activity, record.at) : activity;
+    if (record && newest) remember(conversationId, { record, activity: latest, upTo: newest });
+    else known.delete(conversationId);
+    return {
+      ...(record ? { record } : {}),
+      activity: latest,
+      messages: found.toReversed(),
+      ...(newest ? { newest } : {}),
+    };
+  };
+
+  /** Whether any state note names this target: a chat that was noted once, and is over now. */
+  const noted = async (conversationId: string, target: string): Promise<boolean> => {
+    let before: string | undefined;
+    for (let read = 0; read < MAX_SCAN; ) {
+      const page = await conversations.page(conversationId, { before, limit: NEXT_PAGE });
+      for (const item of page.items) {
+        const note = storedLiveNote(item);
+        if (note?.kind === 'state' && note.target === target) return true;
+      }
+      read += page.items.length;
+      if (page.before === undefined || page.items.length === 0) return false;
+      before = page.before;
+    }
+    return false;
+  };
+
+  /** Tells the channel a chat ended; a failure is reported, never thrown. */
+  const close = async (target: string, reason: LiveEndReason): Promise<void> => {
+    try {
+      await withDeadline(HANDOFF_DEADLINE_MS, (signal) => channel.close(target, reason, signal));
+    } catch (error) {
+      report('close a live chat', error);
+    }
+  };
+
+  /** Tells the channel once that a chat is over for the visitor: deleted, or ended before. */
+  const gone = async (target: string): Promise<void> => {
+    const claim = await limits.claimLiveEnd(
+      await (await config.tokens()).pseudonym(`live-gone:${channel.name}:${target}`),
+    );
+    if (claim) await close(target, 'gone');
+  };
+
+  /** Appends a chat's end and tells the channel, once across requests. */
+  const end = async (
+    conversationId: string,
+    record: LiveRecord,
+    state: 'ended' | 'missed',
+    reason: LiveEndReason,
+    options: { readonly expect?: number | undefined } = {},
+  ): Promise<boolean> => {
+    const target = record.target;
+    const key = await (await config.tokens()).pseudonym(
+      `live-end:${conversationId}:${target ?? ''}:${record.at}`,
+    );
+    const claim = await limits.claimLiveEnd(key);
+    // Another request is ending it right now: the chat is over all the same.
+    if (!claim) return false;
+    try {
+      await conversations.append(
+        conversationId,
+        [liveStateNote(state, now(), target ?? '')],
+        options.expect === undefined ? {} : { expect: options.expect },
+      );
+    } catch (error) {
+      await claim.release().catch(() => undefined);
+      throw error;
+    }
+    if (target) await close(target, reason);
+    return true;
+  };
+
+  const settle: LiveChats['settle'] = async (bot, conversationId, found) => {
+    const { record } = found;
+    const live = bot.handoff?.live;
+    if (!record || !live || !isActive(record.state)) return { record, expired: false };
+    const time = now();
+    if (record.state === 'waiting' && time - record.at >= live.waitMinutes * 60_000) {
+      await end(conversationId, record, 'missed', 'missed');
+      return { record: { ...record, state: 'missed', at: time }, expired: true };
+    }
+    if (record.state === 'live' && time - found.activity >= live.idleMinutes * 60_000) {
+      await end(conversationId, record, 'ended', 'idle');
+      return { record: { ...record, state: 'ended', at: time }, expired: true };
+    }
+    return { record, expired: false };
+  };
+
+  const status: LiveChats['status'] = async (bot, conversationId, signal) =>
+    settle(bot, conversationId, await scan(conversationId, { messages: false, signal }));
+
+  const appendWithin = async (
+    conversationId: string,
+    items: readonly StoredItem[],
+    ms: number,
+  ): Promise<void> => {
+    await retrying(
+      () => conversations.append(conversationId, items).then(() => undefined),
+      now() + ms,
+      now,
+      sleep,
+    );
+  };
+
+  /** Applies one inbound event, retrying while the conversation is busy or not noted yet. */
+  const apply = async (event: LiveEvent): Promise<void> => {
+    const tokens = await config.tokens();
+    const claim = await limits.claimLiveEvent(
+      await tokens.pseudonym(`live-event:${channel.name}:${event.id}`),
+    );
+    if (!claim) return;
+    const reference = await tokens.openLiveReference(event.ref, liveBots);
+    const bot = reference && config.bots.get(reference.botId);
+    if (!reference || !bot?.handoff?.live) {
+      await gone(event.target);
+      return;
+    }
+    const live = bot.handoff.live;
+    const { conversationId } = reference;
+    const deadline = now() + INBOUND_RETRY_MS;
+    try {
+      await retrying(
+        async () => {
+          const info = await conversations.info(conversationId);
+          if (!info || info.botId !== bot.id) throw new Gone();
+          const found = await scan(conversationId, { messages: false });
+          const { record, expired } = await settle(bot, conversationId, found);
+          if (expired) return;
+          if (record === undefined || record.target !== event.target) {
+            // Another chat is going on here, or none: this one is over, unless it was opened
+            // moments ago by a model's call in a turn that hasn't noted it yet.
+            if (record && isActive(record.state)) throw new Gone();
+            const young = now() - (reference.issuedAt ?? 0) < bot.limits.turnTimeoutMs + 60_000;
+            if (!young || (await noted(conversationId, event.target))) throw new Gone();
+            throw new NotNoted();
+          }
+          if (!isActive(record.state)) {
+            if (event.kind === 'message') throw new Gone();
+            return;
+          }
+          const time = now();
+          if (event.kind === 'end') {
+            await end(conversationId, record, 'ended', 'person', { expect: info.version });
+            return;
+          }
+          // The first message of a person moves `waiting` to `live`, in the same append.
+          const items = [
+            ...(record.state === 'waiting' ? [liveStateNote('live', time, event.target)] : []),
+            ...personItems(event.text, time, live.names ? event.name : undefined),
+          ];
+          await conversations.append(conversationId, items, { expect: info.version });
+        },
+        deadline,
+        now,
+        sleep,
+      );
+    } catch (error) {
+      if (error instanceof Gone || error instanceof NotNoted) {
+        await gone(event.target);
+        return;
+      }
+      if (error instanceof AskdareError && error.code === 'not_found') {
+        await gone(event.target);
+        return;
+      }
+      // Not applied: the vendor's retry of this event may try again.
+      await claim.release().catch(() => undefined);
+      report('apply an inbound event', error);
+    }
+  };
+
+  return {
+    channel,
+    scan,
+    settle,
+    status,
+
+    async open(bot, report_) {
+      const tokens = await config.tokens();
+      const ref = await tokens.sealLiveReference({
+        botId: bot.id,
+        conversationId: report_.conversationId,
+        handoffId: report_.id,
+      });
+      try {
+        const target = await withDeadline(HANDOFF_DEADLINE_MS, (signal) =>
+          channel.open(report_, { ref, signal }),
+        );
+        if (typeof target !== 'string' || !LIVE_TARGET.test(target)) {
+          throw new TypeError('open() resolved to a target outside [A-Za-z0-9._:-]{1,128}');
+        }
+        return { target, at: now() };
+      } catch (error) {
+        report('open a live chat', error);
+        return undefined;
+      }
+    },
+
+    async post(report_) {
+      await withDeadline(HANDOFF_DEADLINE_MS, () => channel.open(report_));
+    },
+
+    async write(bot, conversationId, record, message) {
+      const target = record.target;
+      if (!target) throw new AskdareError('internal_error');
+      await limits.takeLiveMessage(bot, {
+        subject: message.subject,
+        clientIp: message.clientIp,
+        conversationId,
+      });
+      const at = now();
+      try {
+        await withDeadline(HANDOFF_DEADLINE_MS, (signal) =>
+          channel.send(target, { text: message.text, at }, signal),
+        );
+      } catch (error) {
+        report('send a visitor’s message', error);
+        throw new AskdareError('upstream_error', {
+          message: 'Your message could not reach the team. Please try again.',
+        });
+      }
+      await appendWithin(conversationId, visitorItems(message.text, at), VISITOR_RETRY_MS);
+    },
+
+    async inbound(request, clientIp) {
+      await limits.checkInbound(clientIp);
+      const bytes = await readBytes(request, INBOUND_MAX_BYTES, {
+        message: 'Request body is too large.',
+      });
+      const copy = new Request(request.url, {
+        method: 'POST',
+        headers: request.headers,
+        body: bytes,
+      });
+      let receipt: Awaited<ReturnType<LiveChannel['receive']>>;
+      try {
+        receipt = await withDeadline(RECEIVE_TIMEOUT_MS, () => channel.receive(copy));
+      } catch {
+        // Not the vendor's, or not readable: nothing is applied, and nothing says why.
+        throw new AskdareError('unauthorized');
+      }
+      if (!(receipt?.response instanceof Response)) throw new AskdareError('unauthorized');
+      const events = (Array.isArray(receipt.events) ? receipt.events : [])
+        .slice(0, MAX_LIVE_EVENTS)
+        .flatMap((event) => checkedLiveEvent(event) ?? []);
+      if (events.length > 0) {
+        // After the response, within the vendor's deadline; one by one, in the vendor's order.
+        const work = (async () => {
+          for (const event of events) {
+            await apply(event).catch((error: unknown) => report('apply an inbound event', error));
+          }
+        })();
+        config.waitUntil?.(work);
+      }
+      return receipt.response;
+    },
+  };
+}
+
+class Gone extends Error {
+  override readonly name = 'Gone';
+}
+
+/** A person's message as `POST /live` and the history return it. */
+export function personMessage(message: PersonMessage, names: boolean): HistoryMessage {
+  return {
+    id: message.id,
+    role: 'assistant',
+    text: message.text,
+    citations: [],
+    attachments: 0,
+    author: 'person',
+    ...(names && message.name ? { name: message.name } : {}),
+  };
+}

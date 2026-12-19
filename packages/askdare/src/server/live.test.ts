@@ -1,0 +1,897 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { memoryAdminStore } from '../admin/memory';
+import type { AdminCountEvent } from '../admin/port';
+import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
+import { storedLiveNote } from '../conversations/handoff-notes';
+import { newItemId, visitorItem } from '../conversations/items';
+import { memoryConversations } from '../conversations/memory';
+import { type ConversationStore, VersionConflictError } from '../conversations/port';
+import { AskdareError } from '../errors';
+import { defineForm } from '../forms/define-form';
+import type { ModelGateway, TurnRequest } from '../gateway';
+import { checkedLiveEvent, personName } from '../handoff/live';
+import type { ChatHandoffReport } from '../handoff/report';
+import { createLimits } from '../limits/limits';
+import { memoryStore } from '../limits/store';
+import type { ProtocolEvent } from '../protocol/events';
+import type { HistoryResponse } from '../protocol/history';
+import type { LiveResponse } from '../protocol/live';
+import { historyResponseSchema, liveResponseSchema } from '../protocol/schemas';
+import { decodeEvent, SseParser } from '../protocol/sse';
+import { createTokenService, type TokenService } from '../security/tokens';
+import { type MemoryLiveChannel, memoryLiveChannel } from '../testing/memory-live-channel';
+import { handoffOutput } from '../tools/handoff';
+import { adminWriter } from './admin-records';
+import type { EmbedAssets } from './embed-page';
+import { createRequestHandler, type HandlerConfig, type RequestHandler } from './handler';
+
+// Live chat on the server (ADR-0044) through the handler, with the in-memory live channel. The
+// gateway is a fake that does what the model would, as in handoff.test.ts.
+
+const APP = 'https://app.example.com';
+const BASE = `${APP}/api/chat`;
+const INBOUND = `${BASE}/handoff/memory`;
+/** Values that must never reach a log line or an error report. */
+const VISITOR_TEXT = 'visitor-private-words-42';
+const PERSON_TEXT = 'person-private-reply-77';
+const PERSON_NAME = 'Anna Kowalska';
+
+const assets: EmbedAssets = {
+  loaderJs: '',
+  widgetJs: '',
+  widgetCss: '',
+  widgetJsFile: 'widget.a.js',
+  widgetCssFile: 'widget.b.css',
+  fontsCss: '',
+  fontsCssFile: 'fonts.c.css',
+  fontFiles: {},
+  skinCss: '',
+  skinCssFile: 'skin.d.css',
+};
+
+const usage = {
+  inputTokens: 1,
+  cachedInputTokens: 0,
+  cacheWriteTokens: 0,
+  outputTokens: 1,
+  reasoningTokens: 0,
+};
+
+let script: (request: TurnRequest) => Promise<void>;
+const turns: TurnRequest[] = [];
+
+const gateway: ModelGateway = {
+  deleteFiles: async () => {},
+  transcribe: async () => ({ text: '', seconds: 0 }),
+  uploadFile: async () => 'file-1',
+  diagnose: async () => [],
+  runTurn: async (request) => {
+    turns.push(request);
+    const store = request.conversations;
+    await store.append(request.conversationId, [visitorItem(request)]);
+    await script(request);
+    await store.append(request.conversationId, [
+      {
+        id: newItemId(),
+        type: 'message',
+        role: 'assistant',
+        phase: 'final_answer',
+        parts: [{ type: 'text', text: 'Answer.' }],
+      },
+    ]);
+    request.emit({ type: 'text.delta', messageId: request.messageId, delta: 'Answer.' });
+    return { reason: 'completed', usage };
+  },
+};
+
+let tokens: TokenService;
+let conversations: ConversationStore;
+let channel: MemoryLiveChannel;
+let handoffs: ChatHandoffReport[];
+let counts: AdminCountEvent[];
+let errors: string[];
+let pending: Promise<unknown>[];
+let logged: string[];
+let clock: number;
+
+function makeHandler(bots: readonly Bot[], extra: Partial<HandlerConfig> = {}): RequestHandler {
+  const writer = adminWriter(memoryAdminStore(), {
+    transcripts: false,
+    retentionDays: 30,
+    onError: () => {},
+  });
+  return createRequestHandler({
+    bots,
+    basePath: '/api/chat',
+    assets,
+    gateway: () => gateway,
+    conversations,
+    tokens: async () => tokens,
+    limits: createLimits({ store: memoryStore() }),
+    clientIp: (request) => request.headers.get('x-test-ip') ?? 'test',
+    onError: (error) => errors.push(`${error.code}: ${error.message}`),
+    liveChannel: channel,
+    waitUntil: (work) => pending.push(work),
+    admin: {
+      retentionDays: 30,
+      writer: {
+        ...writer,
+        count: async (event) => {
+          counts.push(event);
+        },
+      },
+    },
+    ...extra,
+  });
+}
+
+const define = (definition: Partial<BotDefinition> = {}): Bot =>
+  createBot({
+    id: 'support',
+    model: 'test-model',
+    instructions: 'Help.',
+    handoff: { live: true },
+    ...definition,
+  });
+
+beforeEach(async () => {
+  clock = Date.UTC(2026, 11, 19, 10);
+  vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  tokens = await createTokenService({ secret: 'bGl2ZS10ZXN0cy1zZWNyZXQtMTIzNDU2Nzg5MGFiY2Rl' });
+  conversations = memoryConversations();
+  channel = memoryLiveChannel({ secret: 'memory-signing-secret' });
+  handoffs = [];
+  counts = [];
+  errors = [];
+  pending = [];
+  turns.length = 0;
+  script = async () => {};
+  logged = [];
+  for (const method of ['error', 'warn', 'log', 'info'] as const) {
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(' '));
+    });
+  }
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function post(path: string, body: unknown, headers: Record<string, string> = {}): Request {
+  return new Request(`${BASE}${path}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: APP,
+      host: 'app.example.com',
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function streamed(response: Response): Promise<ProtocolEvent[]> {
+  return new SseParser().push(await response.text()).flatMap((raw) => {
+    const result = decodeEvent(raw);
+    return result.ok ? [result.event] : [];
+  });
+}
+
+interface Visitor {
+  readonly auth: Record<string, string>;
+  readonly resumeToken: string;
+  readonly conversationId: string;
+}
+
+/** Lets the work after a response (the inbound events) finish. */
+async function settled(): Promise<void> {
+  while (pending.length > 0) await Promise.all(pending.splice(0));
+}
+
+async function converse(handler: RequestHandler, ip?: string): Promise<Visitor> {
+  const headers = ip ? { 'x-test-ip': ip } : {};
+  const session = (await (
+    await handler(post('/session', { botId: 'support' }, headers))
+  ).json()) as {
+    accessToken: string;
+  };
+  const auth = { authorization: `Bearer ${session.accessToken}`, ...headers };
+  const events = await streamed(
+    await handler(post('/messages', { botId: 'support', text: 'Hi' }, auth)),
+  );
+  const created = events.find((event) => event.type === 'conversation.created');
+  if (created?.type !== 'conversation.created') throw new Error(JSON.stringify(events));
+  await settled();
+  const grant = await tokens.verifyResume(created.resumeToken, 'support');
+  return { auth, resumeToken: created.resumeToken, conversationId: grant.conversationId };
+}
+
+const message = (handler: RequestHandler, visitor: Visitor, text = 'More') =>
+  handler(
+    post('/messages', { botId: 'support', text, resumeToken: visitor.resumeToken }, visitor.auth),
+  );
+
+const askForPerson = (handler: RequestHandler, visitor: Visitor) =>
+  handler(post('/handoff', { botId: 'support', resumeToken: visitor.resumeToken }, visitor.auth));
+
+async function live(
+  handler: RequestHandler,
+  visitor: Visitor,
+  fields: { readonly after?: string; readonly text?: string } = {},
+): Promise<Response> {
+  return handler(
+    post('/live', { botId: 'support', resumeToken: visitor.resumeToken, ...fields }, visitor.auth),
+  );
+}
+
+async function read(
+  handler: RequestHandler,
+  visitor: Visitor,
+  fields: { readonly after?: string } = {},
+): Promise<LiveResponse> {
+  const response = await live(handler, visitor, fields);
+  expect(response.status).toBe(200);
+  return liveResponseSchema.parse(await response.json()) as LiveResponse;
+}
+
+async function history(handler: RequestHandler, visitor: Visitor): Promise<HistoryResponse> {
+  const response = await handler(
+    post('/history', { botId: 'support', resumeToken: visitor.resumeToken }, visitor.auth),
+  );
+  expect(response.status).toBe(200);
+  return historyResponseSchema.parse(await response.json()) as HistoryResponse;
+}
+
+/** Sends inbound events as the vendor would, and lets them apply. */
+async function inbound(
+  handler: RequestHandler,
+  events: Parameters<MemoryLiveChannel['inbound']>[1],
+  signing?: Parameters<MemoryLiveChannel['inbound']>[2],
+): Promise<Response> {
+  const response = await handler(await channel.inbound(INBOUND, events, signing));
+  await settled();
+  return response;
+}
+
+/** A visitor whose conversation waits for a person, through the "Talk to a person" button. */
+async function waiting(
+  handler: RequestHandler,
+): Promise<Visitor & { ref: string; target: string }> {
+  const visitor = await converse(handler);
+  const response = await askForPerson(handler, visitor);
+  expect(await response.json()).toEqual({ state: 'waiting' });
+  const target = channel.latestTarget();
+  const ref = target && channel.refOf(target);
+  if (!target || !ref) throw new Error('no live chat opened');
+  return { ...visitor, ref, target };
+}
+
+const closes = () => channel.calls.filter((call) => call.kind === 'close');
+
+function expectNoValues(...values: string[]): void {
+  for (const value of values) {
+    for (const line of [...logged, ...errors]) expect(line).not.toContain(value);
+  }
+}
+
+describe('handoff.live in defineBot and the handler', () => {
+  it('resolves its defaults and validates its ranges at startup', () => {
+    expect(define().handoff?.live).toEqual({
+      waitMinutes: 10,
+      idleMinutes: 30,
+      names: false,
+      limits: { perMinute: 10, perConversation: 200 },
+    });
+    expect(
+      define({
+        handoff: { live: { waitMinutes: 120, idleMinutes: 240, limits: { perConversation: 2 } } },
+      }).handoff?.live,
+    ).toMatchObject({ waitMinutes: 120, idleMinutes: 240, limits: { perMinute: 10 } });
+    expect(define({ handoff: { live: false } }).handoff?.live).toBeUndefined();
+    expect(() => define({ handoff: { live: { waitMinutes: 0 } } })).toThrow();
+    expect(() => define({ handoff: { live: { waitMinutes: 121 } } })).toThrow();
+    expect(() => define({ handoff: { live: { idleMinutes: 241 } } })).toThrow();
+    expect(() => define({ handoff: { live: { extra: 1 } as never } })).toThrow();
+  });
+
+  it('refuses to start a live bot without a live channel, or a channel with a bad name', () => {
+    expect(() => makeHandler([define()], { liveChannel: undefined })).toThrow(/liveChannel/);
+    expect(() =>
+      makeHandler([define()], { liveChannel: memoryLiveChannel({ name: 'Bad/Name' }) }),
+    ).toThrow(/\[a-z0-9-\]\{1,32\}/);
+    // A one-way bot needs onHandoff or the channel; the channel alone covers it.
+    expect(() => makeHandler([define({ handoff: true })])).not.toThrow();
+    expect(() => makeHandler([define({ handoff: true })], { liveChannel: undefined })).toThrow(
+      /onHandoff/,
+    );
+  });
+
+  it("posts a one-way bot's request through the channel when there is no onHandoff", async () => {
+    const handler = makeHandler([define({ handoff: true })]);
+    const visitor = await converse(handler);
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'sent' });
+    expect(channel.calls).toEqual([expect.objectContaining({ kind: 'open', target: 'memory:1' })]);
+    expect(channel.calls[0]).not.toHaveProperty('ref');
+    // No live chat: the bot answers, and POST /live is not there for it.
+    expect((await message(handler, visitor)).status).toBe(200);
+    expect((await live(handler, visitor)).status).toBe(404);
+  });
+
+  it('prefers onHandoff for a bot without live chat', async () => {
+    const handler = makeHandler([define({ handoff: true })], {
+      onHandoff: (report) => {
+        handoffs.push(report);
+      },
+    });
+    const visitor = await converse(handler);
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'sent' });
+    expect(handoffs).toHaveLength(1);
+    expect(channel.calls).toEqual([]);
+  });
+});
+
+describe('a live chat', () => {
+  it('opens on the button with a sealed reference, and keeps the bot silent while waiting', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const [open] = channel.calls;
+    expect(open).toMatchObject({ kind: 'open', target: 'memory:1' });
+    // The reference is opaque: the conversation ID never reaches the channel in clear.
+    expect(visitor.ref).not.toContain(visitor.conversationId);
+    expect(open?.kind === 'open' && open.report.conversationId).toBe(visitor.conversationId);
+    // Counted once, as delivered.
+    expect(counts.filter((count) => count.kind === 'handoff')).toEqual([
+      expect.objectContaining({ state: 'sent' }),
+    ]);
+
+    const before = turns.length;
+    const refused = await message(handler, visitor, VISITOR_TEXT);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: 'live_chat' } });
+    expect(turns.length).toBe(before);
+
+    // The button asks nobody else while the chat waits.
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'waiting' });
+    expect(channel.calls.filter((call) => call.kind === 'open')).toHaveLength(1);
+
+    const state = await read(handler, visitor);
+    expect(state.state).toBe('waiting');
+    expect(state.messages).toEqual([]);
+    expect(state.after).toBeTypeOf('string');
+    expect((await history(handler, visitor)).messages.at(-1)?.handoff).toEqual({
+      state: 'waiting',
+    });
+  });
+
+  it("sends the visitor's messages to the person and stores them, with no turn", async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const before = turns.length;
+    const response = await live(handler, visitor, { text: `  ${VISITOR_TEXT}  ` });
+    expect(response.status).toBe(200);
+    expect(channel.calls.at(-1)).toEqual({
+      kind: 'send',
+      target: visitor.target,
+      text: VISITOR_TEXT,
+      at: clock,
+    });
+    expect(turns.length).toBe(before);
+    const { messages } = await history(handler, visitor);
+    expect(messages.at(-1)).toMatchObject({ role: 'user', text: VISITOR_TEXT });
+    expect(messages.at(-1)).not.toHaveProperty('author');
+    expectNoValues(VISITOR_TEXT);
+  });
+
+  it("shows a person's messages after the cursor, and moves waiting to live", async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const first = await read(handler, visitor);
+    const response = await inbound(handler, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev1', text: PERSON_TEXT, name: PERSON_NAME },
+    ]);
+    expect(response.status).toBe(200);
+    const next = await read(handler, visitor, { after: first.after ?? '' });
+    expect(next.state).toBe('live');
+    // Names are off by default: the label shows instead.
+    expect(next.messages).toEqual([
+      {
+        id: expect.any(String),
+        role: 'assistant',
+        text: PERSON_TEXT,
+        citations: [],
+        attachments: 0,
+        author: 'person',
+      },
+    ]);
+    // Nothing new after its own cursor.
+    expect((await read(handler, visitor, { after: next.after ?? '' })).messages).toEqual([]);
+    // Without a cursor: the messages of the current chat.
+    expect((await read(handler, visitor)).messages).toHaveLength(1);
+    expectNoValues(PERSON_TEXT, PERSON_NAME);
+  });
+
+  it("shows the person's name only with names on, cleaned to plain text", async () => {
+    const handler = makeHandler([define({ handoff: { live: { names: true } } })]);
+    const visitor = await waiting(handler);
+    await inbound(handler, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Hi', name: 'Anna <b>K</b>\n' },
+    ]);
+    const { messages } = await read(handler, visitor);
+    expect(messages[0]?.name).toBe('Anna b K b');
+    expect((await history(handler, visitor)).messages.at(-1)).toMatchObject({
+      author: 'person',
+      name: 'Anna b K b',
+    });
+  });
+
+  it('rebuilds the state and the messages from the store after a reload', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await live(handler, visitor, { text: 'Is anyone there?' });
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Yes, hello.' }]);
+    await live(handler, visitor, { text: 'Great.' });
+    // A new handler reads the same store, as another instance would.
+    const other = makeHandler([define()]);
+    const { messages } = await history(other, visitor);
+    expect(messages.map(({ role, text, author }) => ({ role, text, author }))).toEqual([
+      { role: 'user', text: 'Hi', author: undefined },
+      { role: 'assistant', text: 'Answer.', author: undefined },
+      { role: 'user', text: 'Is anyone there?', author: undefined },
+      { role: 'assistant', text: 'Yes, hello.', author: 'person' },
+      { role: 'user', text: 'Great.', author: undefined },
+    ]);
+    expect(messages[1]?.handoff).toEqual({ state: 'live' });
+    // A person's message is not rated and offers nothing.
+    expect(messages[3]).not.toHaveProperty('feedback');
+    expect(messages[3]).not.toHaveProperty('replies');
+    expect((await read(other, visitor)).state).toBe('live');
+  });
+
+  it('ends when the person ends it, and the bot answers again', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Hello' }]);
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev2' }]);
+    expect(closes()).toEqual([{ kind: 'close', target: visitor.target, reason: 'person' }]);
+    expect((await read(handler, visitor)).state).toBe('ended');
+    const refused = await live(handler, visitor, { text: 'Still there?' });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: 'live_chat' } });
+    expect((await message(handler, visitor)).status).toBe(200);
+    expect((await history(handler, visitor)).messages[1]?.handoff).toEqual({ state: 'ended' });
+    // A person writing into an ended chat learns it, once.
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev3', text: 'Late' }]);
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev4', text: 'Later' }]);
+    expect(closes().filter((call) => call.reason === 'gone')).toHaveLength(1);
+  });
+
+  it('is missed when nobody joins within waitMinutes, told to the channel once', async () => {
+    const handler = makeHandler([define({ handoff: { live: { waitMinutes: 2 } } })]);
+    const visitor = await waiting(handler);
+    clock += 60_000;
+    expect((await read(handler, visitor)).state).toBe('waiting');
+    clock += 60_000;
+    // Readers at once: one note, one close.
+    const [a, b, c] = await Promise.all([
+      read(handler, visitor),
+      read(handler, visitor),
+      history(handler, visitor),
+    ]);
+    expect([a.state, b.state]).toEqual(['missed', 'missed']);
+    expect(c.messages.at(-1)?.handoff).toEqual({ state: 'missed' });
+    expect(closes()).toEqual([{ kind: 'close', target: visitor.target, reason: 'missed' }]);
+    const items = await conversations.page(visitor.conversationId, {});
+    expect(
+      items.items.filter((item) => storedLiveNote(item)?.kind === 'state').map(storedLiveNote),
+    ).toEqual([
+      expect.objectContaining({ state: 'waiting' }),
+      expect.objectContaining({ state: 'missed' }),
+    ]);
+    expect((await message(handler, visitor)).status).toBe(200);
+  });
+
+  it('ends after idleMinutes without a message from either side', async () => {
+    const handler = makeHandler([define({ handoff: { live: { idleMinutes: 3 } } })]);
+    const visitor = await waiting(handler);
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Hello' }]);
+    clock += 2 * 60_000;
+    // The visitor's message keeps it going.
+    await live(handler, visitor, { text: 'Thinking…' });
+    clock += 2 * 60_000;
+    expect((await read(handler, visitor)).state).toBe('live');
+    clock += 60_000;
+    // The timeout is found on POST /messages too, which then runs a turn.
+    expect((await message(handler, visitor)).status).toBe(200);
+    expect(closes()).toEqual([{ kind: 'close', target: visitor.target, reason: 'idle' }]);
+    expect((await read(handler, visitor)).state).toBe('ended');
+  });
+
+  it('applies a timeout found by an inbound event before the event', async () => {
+    const handler = makeHandler([define({ handoff: { live: { waitMinutes: 1 } } })]);
+    const visitor = await waiting(handler);
+    clock += 2 * 60_000;
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Too late' }]);
+    // The person hears it was missed, once, and their late message isn't shown.
+    expect(closes()).toEqual([{ kind: 'close', target: visitor.target, reason: 'missed' }]);
+    expect((await read(handler, visitor)).messages).toEqual([]);
+  });
+
+  it('opens through the handoff form, and through the model', async () => {
+    const contact = defineForm({
+      name: 'contact',
+      model: false,
+      title: 'Contact',
+      fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+    });
+    const handler = makeHandler([
+      define({ handoff: { live: true, form: 'contact' }, forms: [contact] }),
+    ]);
+    const visitor = await converse(handler);
+    const asked = (await (await askForPerson(handler, visitor)).json()) as {
+      state: string;
+      form: { handle: string };
+    };
+    expect(asked.state).toBe('requested');
+    const sent = await handler(
+      post(
+        '/forms',
+        {
+          botId: 'support',
+          resumeToken: visitor.resumeToken,
+          form: asked.form.handle,
+          values: { email: 'a@example.com' },
+        },
+        visitor.auth,
+      ),
+    );
+    expect(await sent.json()).toEqual({ state: 'sent', handoff: 'waiting' });
+    expect((await read(handler, visitor)).state).toBe('waiting');
+
+    // The model's call: `waiting` in its output, noted once the turn's items are stored.
+    const modelBot = makeHandler([define()]);
+    script = async (request) => {
+      const callId = 'call_live';
+      const result = await request.handoff?.run({
+        callId,
+        arguments: JSON.stringify({ reason: 'visitor_asked', summary: 'Wants a person.' }),
+      });
+      if (!result) throw new Error('no handoff');
+      expect(result.state).toBe('waiting');
+      await request.conversations.append(request.conversationId, [
+        { id: newItemId(), type: 'call', callId, name: 'handoff', arguments: '{}' },
+        { id: newItemId(), type: 'call_output', callId, output: handoffOutput(result.state) },
+      ]);
+    };
+    const asking = await converse(modelBot);
+    expect((await read(modelBot, asking)).state).toBe('waiting');
+    expect((await history(modelBot, asking)).messages.at(-1)?.handoff).toEqual({
+      state: 'waiting',
+    });
+    expect((await message(modelBot, asking)).status).toBe(409);
+  });
+
+  it("applies a person's reply that arrives before the model's turn noted the chat", async () => {
+    const handler = makeHandler([define()]);
+    let early: Promise<Response> | undefined;
+    script = async (request) => {
+      const callId = 'call_fast';
+      const result = await request.handoff?.run({
+        callId,
+        arguments: JSON.stringify({ reason: 'visitor_asked' }),
+      });
+      await request.conversations.append(request.conversationId, [
+        { id: newItemId(), type: 'call', callId, name: 'handoff', arguments: '{}' },
+        {
+          id: newItemId(),
+          type: 'call_output',
+          callId,
+          output: handoffOutput(result?.state ?? 'failed'),
+        },
+      ]);
+      const target = channel.latestTarget() ?? '';
+      // The person replies while the turn still writes its answer.
+      early = channel
+        .inbound(INBOUND, [
+          { kind: 'message', ref: channel.refOf(target) ?? '', id: 'Ev1', text: 'Fast' },
+        ])
+        .then((each) => handler(each));
+      expect((await early).status).toBe(200);
+    };
+    const visitor = await converse(handler);
+    await early;
+    await settled();
+    const state = await read(handler, visitor);
+    expect(state.state).toBe('live');
+    expect(state.messages.map((each) => each.text)).toEqual(['Fast']);
+    expect(closes()).toEqual([]);
+  });
+
+  it('fails like a one-way handoff when the channel cannot open it', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await converse(handler);
+    channel.failNext('open');
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'failed' });
+    expect(errors.some((error) => error.includes('Error'))).toBe(true);
+    expect((await read(handler, visitor)).state).toBe('ended');
+    expect((await message(handler, visitor)).status).toBe(200);
+  });
+
+  it("answers 502 when the visitor's message can't reach the channel, and stores nothing", async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    channel.failNext('send');
+    const response = await live(handler, visitor, { text: VISITOR_TEXT });
+    expect(response.status).toBe(502);
+    const { messages } = await history(handler, visitor);
+    expect(messages.some((each) => each.text === VISITOR_TEXT)).toBe(false);
+    expectNoValues(VISITOR_TEXT);
+  });
+});
+
+describe('POST /live', () => {
+  it('answers 404 for a bot without live chat, and needs the conversation of the token', async () => {
+    const plain = makeHandler([define({ handoff: true })]);
+    const visitor = await converse(plain);
+    expect((await live(plain, visitor)).status).toBe(404);
+
+    const handler = makeHandler([define()]);
+    const someone = await converse(handler);
+    const other = await converse(handler);
+    // Another visitor's resume token: refused, as on every endpoint.
+    const stolen = await handler(
+      post('/live', { botId: 'support', resumeToken: someone.resumeToken }, other.auth),
+    );
+    expect(stolen.status).toBe(404);
+    // Same-origin, as on every endpoint.
+    const foreign = await handler(
+      post(
+        '/live',
+        { botId: 'support', resumeToken: someone.resumeToken },
+        { ...someone.auth, origin: 'https://evil.example' },
+      ),
+    );
+    expect(foreign.status).toBe(401);
+  });
+
+  it('answers ended with no messages for a conversation without a live chat', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await converse(handler);
+    const state = await read(handler, visitor);
+    expect(state).toMatchObject({ state: 'ended', messages: [] });
+    const refused = await live(handler, visitor, { text: 'Hello?' });
+    expect(refused.status).toBe(409);
+    expect(channel.calls.filter((call) => call.kind === 'send')).toEqual([]);
+  });
+
+  it("limits the visitor's messages per minute, per IP and per conversation", async () => {
+    const handler = makeHandler([
+      define({ handoff: { live: { limits: { perMinute: 2, perConversation: 3 } } } }),
+    ]);
+    const visitor = await waiting(handler);
+    expect((await live(handler, visitor, { text: 'one' })).status).toBe(200);
+    expect((await live(handler, visitor, { text: 'two' })).status).toBe(200);
+    expect((await live(handler, visitor, { text: 'three' })).status).toBe(429);
+    clock += 61_000;
+    expect((await live(handler, visitor, { text: 'three' })).status).toBe(200);
+    clock += 61_000;
+    // The conversation's own limit, whatever the minute.
+    expect((await live(handler, visitor, { text: 'four' })).status).toBe(429);
+    expect(channel.calls.filter((call) => call.kind === 'send')).toHaveLength(3);
+  });
+
+  it("limits a visitor's messages by IP across visitors", async () => {
+    const handler = makeHandler([define({ handoff: { live: { limits: { perMinute: 1 } } } })]);
+    const first = await waiting(handler);
+    const second = await waiting(handler);
+    expect((await live(handler, first, { text: 'one' })).status).toBe(200);
+    // Same IP (`test`), another visitor and conversation.
+    expect((await live(handler, second, { text: 'two' })).status).toBe(429);
+  });
+
+  it("checks the message's length against maxInputChars", async () => {
+    const handler = makeHandler([define({ limits: { maxInputChars: 10 } })]);
+    const visitor = await waiting(handler);
+    const long = await live(handler, visitor, { text: 'x'.repeat(11) });
+    expect(long.status).toBe(400);
+    expect(await long.json()).toMatchObject({ error: { key: 'error.messageLength' } });
+    expect((await live(handler, visitor, { text: '   ' })).status).toBe(400);
+  });
+
+  it('has a burst limit on reads', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    let status = 200;
+    for (let index = 0; index < 70 && status === 200; index += 1) {
+      status = (await live(handler, visitor)).status;
+    }
+    expect(status).toBe(429);
+  });
+});
+
+describe('the inbound route', () => {
+  it('needs no origin or access token, only the channel signature', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const request = await channel.inbound(INBOUND, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Hello' },
+    ]);
+    expect(request.headers.get('origin')).toBeNull();
+    expect((await handler(request)).status).toBe(200);
+    await settled();
+    expect((await read(handler, visitor)).state).toBe('live');
+  });
+
+  it('refuses a forged signature and applies nothing', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const response = await inbound(
+      handler,
+      [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Forged' }],
+      { secret: 'not-the-secret' },
+    );
+    expect(response.status).toBe(401);
+    const body = (await response.json()) as { error: { message: string } };
+    expect(body.error.message).not.toMatch(/signature/i);
+    expect((await read(handler, visitor)).state).toBe('waiting');
+  });
+
+  it('refuses a request outside the timestamp window, a replay of an old one', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const response = await inbound(
+      handler,
+      [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Old' }],
+      { at: clock - 6 * 60_000 },
+    );
+    expect(response.status).toBe(401);
+    expect((await read(handler, visitor)).messages).toEqual([]);
+  });
+
+  it('applies an event ID once, across requests and handlers', async () => {
+    const limitsStore = memoryStore();
+    const handler = makeHandler([define()], {
+      limits: createLimits({ store: limitsStore }),
+    });
+    const other = makeHandler([define()], { limits: createLimits({ store: limitsStore }) });
+    const visitor = await waiting(handler);
+    const event = { kind: 'message' as const, ref: visitor.ref, id: 'Ev1', text: 'Once' };
+    await inbound(handler, [event]);
+    await inbound(other, [event]);
+    await inbound(handler, [event, event]);
+    expect((await read(handler, visitor)).messages).toHaveLength(1);
+  });
+
+  it('closes a chat whose reference does not open, once', async () => {
+    const handler = makeHandler([define()]);
+    await waiting(handler);
+    const forged = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..AAAA.BBBB.CCCC';
+    await inbound(handler, [
+      { kind: 'message', ref: forged, id: 'Ev1', target: 'C1:111.222', text: 'Hi' },
+    ]);
+    await inbound(handler, [
+      { kind: 'message', ref: forged, id: 'Ev2', target: 'C1:111.222', text: 'Hi' },
+    ]);
+    expect(closes()).toEqual([{ kind: 'close', target: 'C1:111.222', reason: 'gone' }]);
+  });
+
+  it("refuses a reference sealed for another bot or another bot's handler", async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    // A reference for a bot this handler doesn't have.
+    const foreign = await tokens.sealLiveReference({
+      botId: 'sales',
+      conversationId: visitor.conversationId,
+      handoffId: 'ho_1',
+    });
+    await inbound(handler, [
+      { kind: 'message', ref: foreign, id: 'Ev1', target: visitor.target, text: 'Hijack' },
+    ]);
+    expect((await read(handler, visitor)).messages).toEqual([]);
+    // Another token type sealed with the same secret is no reference either.
+    const resume = visitor.resumeToken;
+    await inbound(handler, [
+      { kind: 'message', ref: resume, id: 'Ev2', target: visitor.target, text: 'Hijack' },
+    ]);
+    expect((await read(handler, visitor)).messages).toEqual([]);
+  });
+
+  it("applies an event only to its own chat's target", async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await inbound(handler, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev1', target: 'other:thread', text: 'Wrong' },
+    ]);
+    expect((await read(handler, visitor)).messages).toEqual([]);
+    expect(closes()).toEqual([{ kind: 'close', target: 'other:thread', reason: 'gone' }]);
+  });
+
+  it('closes the chat of a deleted conversation as gone', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await conversations.delete(visitor.conversationId);
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Hello?' }]);
+    expect(closes()).toEqual([{ kind: 'close', target: visitor.target, reason: 'gone' }]);
+  });
+
+  it('caps the body at 64 KB and limits requests per IP', async () => {
+    const handler = makeHandler([define()]);
+    const big = new Request(INBOUND, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'x'.repeat(64 * 1024 + 1),
+    });
+    expect((await handler(big)).status).toBe(400);
+    let status = 401;
+    for (let index = 0; index < 601 && status === 401; index += 1) {
+      status = (
+        await handler(
+          new Request(INBOUND, {
+            method: 'POST',
+            headers: { 'x-test-ip': '203.0.113.9' },
+            body: '{}',
+          }),
+        )
+      ).status;
+    }
+    expect(status).toBe(429);
+  });
+
+  it('answers 404 at another name, and without a channel', async () => {
+    const handler = makeHandler([define()]);
+    const response = await handler(
+      await memoryLiveChannel({ name: 'other' }).inbound(`${BASE}/handoff/other`, []),
+    );
+    expect(response.status).toBe(404);
+    const none = makeHandler([define({ handoff: true })], {
+      liveChannel: undefined,
+      onHandoff: () => {},
+    });
+    expect((await none(await channel.inbound(INBOUND, []))).status).toBe(404);
+  });
+
+  it('retries the append while the conversation is busy, then applies it', async () => {
+    let refusals = 2;
+    const busy: ConversationStore = {
+      ...conversations,
+      append: async (id, items, options) => {
+        if (items.some((item) => item.type === 'message' && item.role === 'assistant')) {
+          if (refusals === 2) {
+            refusals -= 1;
+            // OpenAI refuses an append while a response holds the conversation (a 400).
+            throw new AskdareError('upstream_error');
+          }
+          if (refusals === 1) {
+            refusals -= 1;
+            throw new VersionConflictError(0, 1);
+          }
+        }
+        return conversations.append(id, items, options);
+      },
+    };
+    vi.mocked(Date.now).mockRestore();
+    const handler = makeHandler([define()], { conversations: busy });
+    const visitor = await waiting(handler);
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Retried' }]);
+    expect(refusals).toBe(0);
+    expect((await read(handler, visitor)).messages.map((each) => each.text)).toEqual(['Retried']);
+  });
+});
+
+describe('the port helpers', () => {
+  it('keep names plain and drop events that break the shape', () => {
+    expect(personName('  Anna‮ Kowalska ')).toBe('Anna Kowalska');
+    expect(personName('x'.repeat(100))).toHaveLength(64);
+    expect(personName('<>')).toBeUndefined();
+    expect(checkedLiveEvent({ kind: 'message', ref: 'a.b', id: 'e', target: 't', text: '' })).toBe(
+      undefined,
+    );
+    expect(
+      checkedLiveEvent({ kind: 'message', ref: 'a.b', id: 'e', target: 'bad target', text: 'x' }),
+    ).toBeUndefined();
+    expect(checkedLiveEvent({ kind: 'nope', ref: 'a', id: 'e', target: 't' })).toBeUndefined();
+    expect(
+      checkedLiveEvent({ kind: 'message', ref: 'a', id: 'e', target: 't', text: 'y'.repeat(5000) }),
+    ).toMatchObject({ text: 'y'.repeat(4000) });
+  });
+});

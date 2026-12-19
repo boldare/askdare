@@ -7,7 +7,7 @@ import {
   firstAfterCompaction,
   floorTooHigh,
 } from '../conversations/compaction';
-import { isFormValues, storedHandoffNote } from '../conversations/handoff-notes';
+import { isFormValues, storedHandoffNote, storedLiveNote } from '../conversations/handoff-notes';
 import { contextWindow, newItemId, visitorItem } from '../conversations/items';
 import { conversationBusy, conversationGone, storeFailure } from '../conversations/owner';
 import {
@@ -361,7 +361,7 @@ const MAX_NOTES = 8;
 
 /**
  * The items appended since the turn's last write, when every one is a handoff or form note
- * (ADR-0030, ADR-0031) or the form values that follow one, and the version they leave. Undefined
+ * (ADR-0030, ADR-0031), a live chat's state note (ADR-0044) or the form values that follow one, and the version they leave. Undefined
  * when anything else landed: a visitor's message, another turn's step, or more than `MAX_NOTES`.
  * Notes are only ever appended whole and on their own, so they never split a call from its output.
  */
@@ -389,7 +389,9 @@ async function notesSince(
     const followsSent = afterSent;
     const note = storedHandoffNote(item);
     afterSent = note?.kind === 'form' && note.state === 'sent';
-    if (!note && !(followsSent && isFormValues(item))) return undefined;
+    // A live chat's state note too (ADR-0044); never a person's or the visitor's message.
+    const live = storedLiveNote(item)?.kind === 'state';
+    if (!note && !live && !(followsSent && isFormValues(item))) return undefined;
   }
   return { items, version: conflict.actual };
 }

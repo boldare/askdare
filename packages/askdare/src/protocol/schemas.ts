@@ -30,7 +30,14 @@ import {
   MIN_FORM_OPTIONS,
 } from './forms';
 import { HANDOFF_STATES, type HandoffRequest, type HandoffResponse } from './handoff';
-import { HISTORY_CURSOR_MAX, type HistoryResponse } from './history';
+import { HISTORY_CURSOR_MAX, type HistoryMessage, type HistoryResponse } from './history';
+import {
+  isPersonName,
+  LIVE_CURSOR_MAX,
+  type LiveRequest,
+  type LiveResponse,
+  MAX_LIVE_TEXT,
+} from './live';
 import { isReplyList } from './replies';
 import { isToolUi, isToolUiList, TOOL_NAME } from './tool-ui';
 
@@ -212,51 +219,94 @@ export const protocolEventSchema: z.ZodType<ProtocolEvent> = z.discriminatedUnio
   }),
 ]);
 
+/** One history message, as the server promises it. */
+const historyMessageSchema: z.ZodType<HistoryMessage> = z
+  .object({
+    id: z.string().min(1).max(256),
+    role: z.enum(['user', 'assistant']),
+    text: z.string(),
+    citations: z.array(
+      z.object({
+        index: z.number().int().min(1),
+        title: z.string().min(1),
+        url: z.url({ protocol: /^https?$/ }).optional(),
+      }),
+    ),
+    attachments: z.number().int().min(0),
+    feedback,
+    replies: replies.optional(),
+    ui: z.array(toolUi).refine(isToolUiList, 'one to four payloads, no call twice').optional(),
+    handoff: z.object({ state: handoffState }).optional(),
+    forms: z
+      .array(
+        z.object({
+          callId,
+          name: formName,
+          purpose: formPurpose,
+          state: z.enum(FORM_STATES),
+          handle: formHandle.optional(),
+        }),
+      )
+      .min(1)
+      .max(MAX_MESSAGE_FORMS)
+      .refine(distinct('callId'), 'no call twice')
+      .optional(),
+    approval: z
+      .object({
+        callId,
+        name: z.string().regex(TOOL_NAME),
+        summary: approvalSummary,
+        state: z.enum(APPROVAL_STATES),
+        handle: approvalHandle.optional(),
+      })
+      .optional(),
+    // A person's message in a live chat (ADR-0044): an `assistant` message and nothing more.
+    author: z.literal('person').optional(),
+    name: z.string().refine(isPersonName, 'plain text on one line, 1 to 64 characters').optional(),
+  })
+  .refine(
+    (message) =>
+      message.author === undefined ||
+      (message.role === 'assistant' &&
+        message.citations.length === 0 &&
+        message.attachments === 0 &&
+        message.feedback === undefined &&
+        message.replies === undefined &&
+        message.ui === undefined &&
+        message.handoff === undefined &&
+        message.forms === undefined &&
+        message.approval === undefined),
+    "a person's message is an assistant message with text only",
+  )
+  .refine((message) => message.name === undefined || message.author === 'person', {
+    message: "a name only on a person's message",
+  });
+
 /** The history response, as the server promises it. */
 export const historyResponseSchema: z.ZodType<HistoryResponse> = z.object({
-  messages: z.array(
-    z.object({
-      id: z.string().min(1).max(256),
-      role: z.enum(['user', 'assistant']),
-      text: z.string(),
-      citations: z.array(
-        z.object({
-          index: z.number().int().min(1),
-          title: z.string().min(1),
-          url: z.url({ protocol: /^https?$/ }).optional(),
-        }),
-      ),
-      attachments: z.number().int().min(0),
-      feedback,
-      replies: replies.optional(),
-      ui: z.array(toolUi).refine(isToolUiList, 'one to four payloads, no call twice').optional(),
-      handoff: z.object({ state: handoffState }).optional(),
-      forms: z
-        .array(
-          z.object({
-            callId,
-            name: formName,
-            purpose: formPurpose,
-            state: z.enum(FORM_STATES),
-            handle: formHandle.optional(),
-          }),
-        )
-        .min(1)
-        .max(MAX_MESSAGE_FORMS)
-        .refine(distinct('callId'), 'no call twice')
-        .optional(),
-      approval: z
-        .object({
-          callId,
-          name: z.string().regex(TOOL_NAME),
-          summary: approvalSummary,
-          state: z.enum(APPROVAL_STATES),
-          handle: approvalHandle.optional(),
-        })
-        .optional(),
-    }),
-  ),
+  messages: z.array(historyMessageSchema),
   before: z.string().min(1).max(HISTORY_CURSOR_MAX).optional(),
+});
+
+/** The body of `POST /live` (ADR-0044). */
+export const liveRequestSchema: z.ZodType<LiveRequest> = z.object({
+  botId: z.string().max(64),
+  resumeToken: z.string().min(1).max(4096),
+  after: z.string().min(1).max(LIVE_CURSOR_MAX).optional(),
+  // Checked against the bot's `maxInputChars` once trimmed; this only bounds the body.
+  text: z.string().max(100_000).optional(),
+});
+
+/** The answer of `POST /live`: only a person's messages, with text up to 4,000 characters. */
+export const liveResponseSchema: z.ZodType<LiveResponse> = z.object({
+  state: handoffState,
+  messages: z.array(
+    historyMessageSchema.refine(
+      (message) => message.author === 'person' && message.text.length <= MAX_LIVE_TEXT,
+      "only a person's messages",
+    ),
+  ),
+  after: z.string().min(1).max(LIVE_CURSOR_MAX).optional(),
 });
 
 /** The body of `POST /handoff` (ADR-0030). */

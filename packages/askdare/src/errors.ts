@@ -13,6 +13,7 @@ const HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   upstream_error: 502,
   bot_unavailable: 503,
   timeout: 504,
+  live_chat: 409,
 };
 
 const DEFAULT_MESSAGES: Readonly<Record<ErrorCode, string>> = {
@@ -27,6 +28,7 @@ const DEFAULT_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   upstream_error: 'The assistant is temporarily unavailable. Please try again.',
   bot_unavailable: 'The assistant is currently unavailable.',
   timeout: 'The assistant took too long to respond. Please try again.',
+  live_chat: 'A person from the team is handling this chat. Your message goes to them.',
 };
 
 export interface AskdareErrorOptions {
@@ -57,7 +59,10 @@ export class AskdareError extends Error {
     this.code = code;
     this.status = HTTP_STATUS[code];
     this.retryAfterMs = options.retryAfterMs;
-    this.key = options.key ?? (options.message === undefined ? `error.${code}` : undefined);
+    // `live_chat` has no text of its own yet: the chat shows its live state instead (ADR-0044).
+    this.key =
+      options.key ??
+      (options.message === undefined && code !== 'live_chat' ? `error.${code}` : undefined);
     this.params = options.params;
   }
 }

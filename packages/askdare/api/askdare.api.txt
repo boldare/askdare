@@ -1,5 +1,5 @@
 // ==== define-bot.d.ts ====
-import { P as AdminStore, h as KnowledgeIndex } from "./turn-log.js";
+import { F as AdminStore, g as KnowledgeIndex, l as VisitorIdentity } from "./turn-log.js";
 import { z } from "zod";
 /**
  * A console user's role (ADR-0034), each including the one before: `viewer` sees the dashboard's
@@ -308,15 +308,6 @@ interface HumanVerifier {
    * as a missing secret or an outage: the session is refused and `onError` hears about it.
    */
   verify(token: string, context: HumanCheckContext): Promise<boolean>;
-}
-/** A signed-in user, as the site's backend vouched for it (ADR-0009). */
-interface VisitorIdentity {
-  /** The site's own user ID: the JWT's `sub`. */
-  readonly id: string;
-  readonly name?: string | undefined;
-  readonly email?: string | undefined;
-  /** Other string, number or boolean claims of the token, such as a plan or a role. */
-  readonly claims: Readonly<Record<string, string | number | boolean>>;
 }
 declare const PRESET_NAMES: readonly ["halo", "aura", "sage", "care"];
 type PresetName = (typeof PRESET_NAMES)[number];
@@ -808,6 +799,26 @@ interface HandoffLimits {
   /** For the whole bot per UTC day; `onError` hears once when it runs out. Default 100. */
   readonly perBotPerDay?: number;
 }
+/** The visitor's live messages (ADR-0044, decision 2): each costs a person's attention. */
+interface LiveChatLimits {
+  /** Per visitor or signed-in user a minute, and the same per IP. Default 10. */
+  readonly perMinute?: number;
+  /** For the whole live chat of one conversation. Default 200. */
+  readonly perConversation?: number;
+}
+/**
+ * Live chat after a handoff (ADR-0044): the request opens a chat in `createChatHandler`'s
+ * `liveChannel`, and the bot is silent while a person is asked or writing.
+ */
+interface LiveChatConfig {
+  /** Minutes a request waits for a person, 1 to 120; then it is `missed`. Default 10. */
+  readonly waitMinutes?: number;
+  /** Minutes without a message from either side, 1 to 240; then it is `ended`. Default 30. */
+  readonly idleMinutes?: number;
+  /** Show the person's display name instead of the label `handoff.person`. Default `false`. */
+  readonly names?: boolean;
+  readonly limits?: LiveChatLimits;
+}
 /**
  * Handoff to a person (ADR-0030): the model may call the `handoff` tool and the chat shows a "Talk
  * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, which is then required.
@@ -834,6 +845,11 @@ interface HandoffConfig {
    */
   readonly content?: "none" | "summary" | "transcript";
   readonly limits?: HandoffLimits;
+  /**
+   * Live chat after the handoff (ADR-0044); `true` for the defaults. Needs `liveChannel` in
+   * `createChatHandler`. Off when absent: the request goes one way, as in ADR-0030.
+   */
+  readonly live?: boolean | LiveChatConfig;
 }
 interface VoiceConfig {
   /** OpenAI transcription model, for example `gpt-transcribe`. Required: the library never assumes a model. */
@@ -1029,7 +1045,7 @@ interface BotHandle {
  * visitor's message.
  */
 declare function defineBot(definition: BotDefinition): BotHandle;
-export { AdminDashboard as $, ToolApproval as A, PresetName as B, GuardHook as C, Jsonified as D, ModerationConfig as E, ToolLoadContext as F, HumanCheckContext as G, ThemeVariants as H, defineTool as I, FormDefinition as J, HumanVerifier as K, ColorScheme as L, ToolContext as M, ToolDefinition as N, LoadedTool as O, ToolKind as P, FormText as Q, ThemeDefinition as R, GuardContext as S, GuardrailOptions as T, VisitorIdentity as U, ThemeTokens as V, HumanChallenge as W, FormFieldType as X, FormField as Y, defineForm as Z, WebSearchConfig as _, BotHandle as a, ReasoningEffort as b, BotVersion as c, HandoffLimits as d, AdminDashboardHandler as et, KnowledgeConfig as f, defineBot as g, WidgetConfig as h, BotExperiment as i, ToolCheck as j, Tool as k, HandoffAvailabilityContext as l, VoiceConfig as m, BotContext as n, AdminRole as nt, BotLimits as o, RemoteCallLimits as p, Form as q, BotDefinition as r, BotSecurity as s, AttachmentConfig as t, AdminDashboardRequest as tt, HandoffConfig as u, WebSearchLimits as v, GuardVerdict as w, Verbosity as x, BotModel as y, defineTheme as z };
+export { FormText as $, LoadedTool as A, ThemeDefinition as B, Verbosity as C, GuardrailOptions as D, GuardVerdict as E, ToolDefinition as F, HumanChallenge as G, PresetName as H, ToolKind as I, Form as J, HumanCheckContext as K, ToolLoadContext as L, ToolApproval as M, ToolCheck as N, ModerationConfig as O, ToolContext as P, defineForm as Q, defineTool as R, ReasoningEffort as S, GuardHook as T, ThemeTokens as U, defineTheme as V, ThemeVariants as W, FormField as X, FormDefinition as Y, FormFieldType as Z, WidgetConfig as _, BotHandle as a, WebSearchLimits as b, BotVersion as c, HandoffLimits as d, AdminDashboard as et, KnowledgeConfig as f, VoiceConfig as g, RemoteCallLimits as h, BotExperiment as i, Tool as j, Jsonified as k, HandoffAvailabilityContext as l, LiveChatLimits as m, BotContext as n, AdminDashboardRequest as nt, BotLimits as o, LiveChatConfig as p, HumanVerifier as q, BotDefinition as r, AdminRole as rt, BotSecurity as s, AttachmentConfig as t, AdminDashboardHandler as tt, HandoffConfig as u, defineBot as v, GuardContext as w, BotModel as x, WebSearchConfig as y, ColorScheme as z };
 
 // ==== embed.d.ts ====
 import { f as EmbedChatConfig, i as ToolRenderers } from "./tool-results.js";
@@ -1052,8 +1068,8 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { $ as AdminDashboard, A as ToolApproval, B as PresetName, C as GuardHook, D as Jsonified, E as ModerationConfig, F as ToolLoadContext, G as HumanCheckContext, H as ThemeVariants, I as defineTool, J as FormDefinition, K as HumanVerifier, L as ColorScheme, M as ToolContext, N as ToolDefinition, O as LoadedTool, P as ToolKind, Q as FormText, R as ThemeDefinition, S as GuardContext, T as GuardrailOptions, U as VisitorIdentity, V as ThemeTokens, W as HumanChallenge, X as FormFieldType, Y as FormField, Z as defineForm, _ as WebSearchConfig, a as BotHandle, b as ReasoningEffort, c as BotVersion, d as HandoffLimits, et as AdminDashboardHandler, f as KnowledgeConfig, g as defineBot, h as WidgetConfig, i as BotExperiment, j as ToolCheck, k as Tool, l as HandoffAvailabilityContext, m as VoiceConfig, n as BotContext, nt as AdminRole, o as BotLimits, p as RemoteCallLimits, q as Form, r as BotDefinition, s as BotSecurity, t as AttachmentConfig, tt as AdminDashboardRequest, u as HandoffConfig, v as WebSearchLimits, w as GuardVerdict, x as Verbosity, y as BotModel, z as defineTheme } from "./define-bot.js";
-import { $ as ConversationPage, A as AdminRatingQuery, B as AdminWriteOptions, C as AdminCountEvent, D as AdminHandoffState, E as AdminHandoffCounts, F as AdminStoredRating, G as ERROR_CODES, I as AdminSweepOptions, K as ErrorCode, L as AdminTranscriptCitation, M as AdminRecordKey, N as AdminSource, O as AdminPage, P as AdminStore, Q as ConversationOwner, R as AdminTranscriptRecord, S as AdminConversationSummary, T as AdminDays, X as ConversationContext, Y as CompactionModel, Z as ConversationInfo, _ as SearchOptions, a as FileStore, at as StoredPart, b as AdminCheckOutcome, c as StoredFileInput, d as KnowledgeCallOptions, et as ConversationStore, f as KnowledgeCheck, g as Passage, h as KnowledgeIndex, i as RateLimitStore, it as StoredItem, j as AdminRatingRecord, k as AdminRange, l as Embedder, m as KnowledgeDocument, n as TurnEventLog, nt as PositionedItem, o as FileStoreCheck, ot as VersionConflictError, p as KnowledgeChunk, r as CounterHit, rt as StoredCitation, s as StoredFile, t as TurnEvent, tt as ConversationStoreCheck, u as Embeddings, v as SyncReport, w as AdminDayRow, x as AdminConversationQuery, y as AdminBotDayRow, z as AdminTurnRecord } from "./turn-log.js";
+import { $ as FormText, A as LoadedTool, B as ThemeDefinition, C as Verbosity, D as GuardrailOptions, E as GuardVerdict, F as ToolDefinition, G as HumanChallenge, H as PresetName, I as ToolKind, J as Form, K as HumanCheckContext, L as ToolLoadContext, M as ToolApproval, N as ToolCheck, O as ModerationConfig, P as ToolContext, Q as defineForm, R as defineTool, S as ReasoningEffort, T as GuardHook, U as ThemeTokens, V as defineTheme, W as ThemeVariants, X as FormField, Y as FormDefinition, Z as FormFieldType, _ as WidgetConfig, a as BotHandle, b as WebSearchLimits, c as BotVersion, d as HandoffLimits, et as AdminDashboard, f as KnowledgeConfig, g as VoiceConfig, h as RemoteCallLimits, i as BotExperiment, j as Tool, k as Jsonified, l as HandoffAvailabilityContext, m as LiveChatLimits, n as BotContext, nt as AdminDashboardRequest, o as BotLimits, p as LiveChatConfig, q as HumanVerifier, r as BotDefinition, rt as AdminRole, s as BotSecurity, t as AttachmentConfig, tt as AdminDashboardHandler, u as HandoffConfig, v as defineBot, w as GuardContext, x as BotModel, y as WebSearchConfig, z as ColorScheme } from "./define-bot.js";
+import { $ as ConversationOwner, A as AdminRange, B as AdminTurnRecord, C as AdminConversationSummary, D as AdminHandoffCounts, E as AdminDays, F as AdminStore, I as AdminStoredRating, K as ERROR_CODES, L as AdminSweepOptions, M as AdminRatingRecord, N as AdminRecordKey, O as AdminHandoffState, P as AdminSource, Q as ConversationInfo, R as AdminTranscriptCitation, S as AdminConversationQuery, T as AdminDayRow, V as AdminWriteOptions, X as CompactionModel, Z as ConversationContext, _ as Passage, a as FileStore, at as StoredItem, b as AdminBotDayRow, c as StoredFileInput, d as Embeddings, et as ConversationPage, f as KnowledgeCallOptions, g as KnowledgeIndex, h as KnowledgeDocument, i as RateLimitStore, it as StoredCitation, j as AdminRatingQuery, k as AdminPage, l as VisitorIdentity, m as KnowledgeChunk, n as TurnEventLog, nt as ConversationStoreCheck, o as FileStoreCheck, ot as StoredPart, p as KnowledgeCheck, q as ErrorCode, r as CounterHit, rt as PositionedItem, s as StoredFile, st as VersionConflictError, t as TurnEvent, tt as ConversationStore, u as Embedder, v as SearchOptions, w as AdminCountEvent, x as AdminCheckOutcome, y as SyncReport, z as AdminTranscriptRecord } from "./turn-log.js";
 import { z } from "zod";
 /**
  * Admin records in this process's memory, for tests and local development. Every instance has its
@@ -1242,12 +1258,127 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
  * counts against `limits.remoteCalls`.
  */
 export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
-export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
+export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
+
+// ==== live.d.ts ====
+import { l as VisitorIdentity } from "./turn-log.js";
+/** One visible message of the conversation, in a report with `content: 'transcript'`. */
+interface ChatHandoffMessage {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+}
+/**
+ * One request for a person, as `onHandoff` receives it (ADR-0030). Contact details are always
+ * included; conversation content only as the bot's `content` option allows. Treat it as
+ * personal data.
+ */
+interface ChatHandoffReport {
+  /** A random ID for this handoff, the same on every retry: drop duplicates by it. */
+  readonly id: string;
+  readonly bot: string;
+  /** The conversation's prompt version (ADR-0039), as `onUsage` reports it. */
+  readonly version: string;
+  readonly locale: string;
+  /** When the handoff was accepted, in epoch milliseconds. */
+  readonly createdAt: number;
+  /** `model` when the bot called the `handoff` tool, `visitor` for the "Talk to a person" button. */
+  readonly trigger: "model" | "visitor";
+  /** Why: the `handoff` tool's enum. A visitor's button is always `visitor_asked`. */
+  readonly reason: "visitor_asked" | "cannot_help" | "complaint" | "sensitive" | "sales";
+  /**
+   * A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's: the same value
+   * `onUsage`, `onFeedback` and `onTranscript` report.
+   */
+  readonly visitor: string;
+  /** The signed-in user, verified (ADR-0009); absent for anonymous visitors. */
+  readonly identity?: VisitorIdentity | undefined;
+  /** The conversation in your conversation store, as `onFeedback` gets it. Never sent to the browser. */
+  readonly conversationId: string;
+  /**
+   * `false` for a message left while nobody was available, which reaches `onHandoff` only when
+   * the app set no `onLead`.
+   */
+  readonly available: boolean;
+  /**
+   * The validated values of the bot's handoff form, or `{ email }` from a signed-in visitor's
+   * identity. Absent when there was neither.
+   */
+  readonly contact?: Readonly<Record<string, string | boolean>> | undefined;
+  /** The model's short note for the person, with `content: 'summary'` or `'transcript'`. */
+  readonly summary?: string | undefined;
+  /**
+   * The visible messages of the conversation's latest history page, oldest first, with
+   * `content: 'transcript'` only.
+   */
+  readonly transcript?: readonly ChatHandoffMessage[] | undefined;
+}
+/** Why a live chat ended, as the channel is told: so the person learns it in their own tool. */
+type LiveEndReason = "person" | "idle" | "missed" | "gone";
+/**
+ * One inbound event, as `receive` parsed it from the vendor's verified request. Nothing in it is
+ * trusted beyond what `receive` verified: the conversation is found only through `ref`.
+ */
+type LiveEvent = {
+  readonly kind: "message";
+  /** The sealed reference `open()` got, handed back. Opaque. */
+  readonly ref: string;
+  /** The vendor's own event ID, claimed once for 10 minutes so a retry is applied once. */
+  readonly id: string;
+  /** The channel's target the event came from, as `open()` returned it (Slack: the thread). */
+  readonly target: string;
+  /** Plain Markdown: the adapter turns its vendor's markup into it. Cut at 4,000 characters. */
+  readonly text: string;
+  /** The person's display name; shown only when the bot sets `handoff.live.names`. */
+  readonly name?: string | undefined;
+} | {
+  readonly kind: "end";
+  readonly ref: string;
+  readonly id: string;
+  readonly target: string;
+};
+/**
+ * Where live chats happen (ADR-0044, decision 5), passed as `createChatHandler({ liveChannel })`.
+ * One per handler; the adapter routes bots to its own places, such as a Slack channel per bot.
+ * Every method may be given at most 10 seconds through its `signal`.
+ */
+interface LiveChannel {
+  /** The route segment: `POST <basePath>/handoff/<name>`. `[a-z0-9-]{1,32}`. */
+  readonly name: string;
+  /**
+   * Posts the request. With `live`, it opens a live chat and must carry `live.ref` so that every
+   * inbound event about it hands it back. Without it, a one-way post, for a bot without live chat
+   * and without `onHandoff`. Resolves to the channel's own target for later `send` and `close`
+   * calls (Slack: channel and thread), `[A-Za-z0-9._:-]{1,128}`. Throws on failure.
+   */
+  open(report: ChatHandoffReport, live?: {
+    readonly ref: string;
+    readonly signal: AbortSignal;
+  }): Promise<string>;
+  /** Posts the visitor's message to the target. Throws on failure, and the visitor can resend. */
+  send(target: string, message: {
+    readonly text: string;
+    readonly at: number;
+  }, signal: AbortSignal): Promise<void>;
+  /** Tells the person the live chat ended, and why. */
+  close(target: string, reason: LiveEndReason, signal: AbortSignal): Promise<void>;
+  /**
+   * Verifies an inbound request (the vendor's signature and timestamp) and parses it. Throws when
+   * the request isn't the vendor's: the route then answers `401` and applies nothing.
+   */
+  receive(request: Request): Promise<{
+    /** Sent back as it is, within the vendor's deadline (Slack: an acknowledgement or a challenge). */
+    readonly response: Response;
+    /** Applied after the response, in this order; at most 20. */
+    readonly events: readonly LiveEvent[];
+  }>;
+}
+export { ChatHandoffReport as a, ChatHandoffMessage as i, LiveEndReason as n, LiveEvent as r, LiveChannel as t };
 
 // ==== next.d.ts ====
-import { H as ChatTokenUsage, J as ChatForm, K as ErrorCode, P as AdminStore, U as ChatToolCallReport, V as ChatCompactionReport, W as ChatUsageReport, a as FileStore, et as ConversationStore, i as RateLimitStore, n as TurnEventLog, q as MessageEndReason } from "./turn-log.js";
-import { $ as AdminDashboard, B as PresetName, H as ThemeVariants, U as VisitorIdentity, a as BotHandle, nt as AdminRole, y as BotModel } from "./define-bot.js";
+import { F as AdminStore, G as ChatUsageReport, H as ChatCompactionReport, J as MessageEndReason, U as ChatTokenUsage, W as ChatToolCallReport, Y as ChatForm, a as FileStore, i as RateLimitStore, l as VisitorIdentity, n as TurnEventLog, q as ErrorCode, tt as ConversationStore } from "./turn-log.js";
+import { H as PresetName, W as ThemeVariants, a as BotHandle, et as AdminDashboard, rt as AdminRole, x as BotModel } from "./define-bot.js";
 import "zod";
+import { a as ChatHandoffReport, i as ChatHandoffMessage, n as LiveEndReason, r as LiveEvent, t as LiveChannel } from "./live.js";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
   readonly images: boolean;
@@ -1438,56 +1569,6 @@ interface ChatLeadReport {
     readonly delivered: false;
     readonly why: "unavailable" | "failed";
   };
-}
-/** One visible message of the conversation, in a report with `content: 'transcript'`. */
-interface ChatHandoffMessage {
-  readonly role: "user" | "assistant";
-  readonly text: string;
-}
-/**
- * One request for a person, as `onHandoff` receives it (ADR-0030). Contact details are always
- * included; conversation content only as the bot's `content` option allows. Treat it as
- * personal data.
- */
-interface ChatHandoffReport {
-  /** A random ID for this handoff, the same on every retry: drop duplicates by it. */
-  readonly id: string;
-  readonly bot: string;
-  /** The conversation's prompt version (ADR-0039), as `onUsage` reports it. */
-  readonly version: string;
-  readonly locale: string;
-  /** When the handoff was accepted, in epoch milliseconds. */
-  readonly createdAt: number;
-  /** `model` when the bot called the `handoff` tool, `visitor` for the "Talk to a person" button. */
-  readonly trigger: "model" | "visitor";
-  /** Why: the `handoff` tool's enum. A visitor's button is always `visitor_asked`. */
-  readonly reason: "visitor_asked" | "cannot_help" | "complaint" | "sensitive" | "sales";
-  /**
-   * A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's: the same value
-   * `onUsage`, `onFeedback` and `onTranscript` report.
-   */
-  readonly visitor: string;
-  /** The signed-in user, verified (ADR-0009); absent for anonymous visitors. */
-  readonly identity?: VisitorIdentity | undefined;
-  /** The conversation in your conversation store, as `onFeedback` gets it. Never sent to the browser. */
-  readonly conversationId: string;
-  /**
-   * `false` for a message left while nobody was available, which reaches `onHandoff` only when
-   * the app set no `onLead`.
-   */
-  readonly available: boolean;
-  /**
-   * The validated values of the bot's handoff form, or `{ email }` from a signed-in visitor's
-   * identity. Absent when there was neither.
-   */
-  readonly contact?: Readonly<Record<string, string | boolean>> | undefined;
-  /** The model's short note for the person, with `content: 'summary'` or `'transcript'`. */
-  readonly summary?: string | undefined;
-  /**
-   * The visible messages of the conversation's latest history page, oldest first, with
-   * `content: 'transcript'` only.
-   */
-  readonly transcript?: readonly ChatHandoffMessage[] | undefined;
 }
 /** The email `emailHandoff` asks your `send` function to deliver: plain text only. */
 interface HandoffEmail {
@@ -1769,6 +1850,13 @@ interface ChatHandlerOptions {
    */
   readonly onHandoff?: (report: ChatHandoffReport) => void | Promise<void>;
   /**
+   * Where live chats happen (ADR-0044), such as `slackHandoff()` from `@boldare/askdare-slack`.
+   * Required when a bot sets `handoff.live`. Its vendor calls `POST <basePath>/handoff/<name>`,
+   * which only the channel's `receive` authenticates. Bots without `live` use `onHandoff` when
+   * it is set, and this channel's one-way post otherwise.
+   */
+  readonly liveChannel?: LiveChannel;
+  /**
    * Receives each sent form (ADR-0031) after the response, with the visitor's validated values.
    * askdare stores none of them: keep them here. Required when a bot offers forms to the model. A
    * throw goes to `onError` by the error's name only. Treat the report as personal data.
@@ -1971,18 +2059,23 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffEmail, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffEmail, LiveChannel, LiveEndReason, LiveEvent, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { _ as ChatFormOption, a as ToolResults, b as FormPurpose, c as ChatConfig, d as ChatWidget, g as ChatFormField, h as ChatForm, i as ToolRenderers, l as ChatHumanCheck, m as ThemeVariants, n as LinkProps, o as ToolResultsProps, p as PresetName, r as ToolRendererProps, s as ChatAttachments, t as Link, u as ChatStyles, v as FormFieldErrors, y as FormFieldType } from "./tool-results.js";
 import { ComponentProps, ComponentType, NamedExoticComponent, ReactElement, ReactNode, Ref } from "react";
 /**
- * Where a handoff stands. `requested` while it runs or while its form waits; the others are final:
- * `sent` (delivered), `saved` (the form's values went to `onLead` instead), `unavailable` (nobody
- * was available and there was no form), `failed` (the delivery failed and nothing saved it) and
- * `limited` (a handoff limit refused it).
+ * Where a handoff stands. `requested` while it runs or while its form waits; the next six are
+ * final: `sent` (delivered), `saved` (the form's values went to `onLead` instead), `unavailable`
+ * (nobody was available and there was no form), `failed` (the delivery failed and nothing saved
+ * it) and `limited` (a handoff limit refused it).
+ *
+ * A live chat (ADR-0044) goes on from `requested`: `waiting` (the request reached the live channel
+ * and nobody has joined yet), `live` (a person has written), then `ended` (the person ended it, or
+ * nobody wrote for a while) or `missed` (nobody joined in time). The bot is silent from `waiting`
+ * until `ended` or `missed`.
  */
-declare const HANDOFF_STATES: readonly ["requested", "sent", "saved", "unavailable", "failed", "limited"];
+declare const HANDOFF_STATES: readonly ["requested", "sent", "saved", "unavailable", "failed", "limited", "waiting", "live", "ended", "missed"];
 type HandoffState = (typeof HANDOFF_STATES)[number];
 /** One tool call's payload, as the `tool.ui` event and the history carry it. */
 interface ToolUi {
@@ -2032,8 +2125,13 @@ interface DefaultChatProps extends DefaultPanelProps {
  * It loads its stylesheets from the chat route, so there is nothing to import or configure.
  */
 export declare function DefaultChat({ className, colorScheme, ...panel }: DefaultChatProps): ReactElement;
-/** Stable error codes sent to clients. The accompanying message never contains internals. */
-declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error"];
+/**
+ * Stable error codes sent to clients. The accompanying message never contains internals.
+ * `live_chat` (409): the live chat's state doesn't allow the request (ADR-0044). On
+ * `POST /messages`, a person is asked or writing, so the bot doesn't answer and the message goes
+ * through `POST /live`; on `POST /live` with `text`, the live chat has ended.
+ */
+declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error", "live_chat"];
 type ErrorCode = (typeof ERROR_CODES)[number];
 /** What the client needs to rate one answer (ADR-0012). */
 interface FeedbackHandle {
@@ -2679,7 +2777,8 @@ export declare function Root({ config, identity, context, greeting, starters, on
 export { type ApprovalState, type AttachButtonProps, type Chat, type ChatActions, type ChatAttachments, type ChatBot, type ChatConfig, type ChatEvent, type ChatEventListener, type ChatEventType, type ChatForm, type ChatFormField, type ChatFormOption, type ChatHumanCheck, type ChatMessage, type ChatPhase, type ChatState, type ChatStyles, type ChatWidget, type Citation, type CitationsProps, type ComposerProps, type DefaultChatComponents, type DefaultChatProps, type DictateButtonProps, type Dictation, type DisclosureProps, type Earlier, type ErrorMessageProps, type FeedbackButtonProps, type FilesProps, type FormFieldType, type FormProps, type FormPurpose, type Frame, type HandoffButtonProps, type HandoffState, type HandoffStatusProps, type HumanCheckProps, type InputProps, Link, type LinkProps, type LoadEarlierProps, type MarkdownProps, type MessageApproval, type MessageFilesProps, type MessageForm, type MessageListProps, type MessageProps, type MessageTextProps, type MessagesProps, type PanelProps, type PendingFile, type QuickRepliesProps, type Rating, type RecorderProps, type RootProps, type SendProps, type SentFile, type StatusProps, type ThemeProps, type ToolApprovalProps, type ToolRendererProps, type ToolRenderers, ToolResults, type ToolResultsProps, type ToolUi, type Translate };
 
 // ==== testing.d.ts ====
-import { P as AdminStore, a as FileStore, et as ConversationStore, h as KnowledgeIndex, i as RateLimitStore, l as Embedder, m as KnowledgeDocument, n as TurnEventLog } from "./turn-log.js";
+import { F as AdminStore, a as FileStore, g as KnowledgeIndex, h as KnowledgeDocument, i as RateLimitStore, n as TurnEventLog, tt as ConversationStore, u as Embedder } from "./turn-log.js";
+import { a as ChatHandoffReport, n as LiveEndReason, r as LiveEvent, t as LiveChannel } from "./live.js";
 /**
  * The parts of a test runner the contract suites use. Vitest's and Jest's `describe`, `it` and
  * `expect` fit, so `@boldare/askdare/testing` depends on no runner.
@@ -2857,6 +2956,67 @@ interface FileStoreContractOptions extends ContractRunner {
  * cutoff, so run the suite against a bucket or prefix of its own, with its tests one at a time.
  */
 export declare function fileStoreContract(name: string, createStore: () => FileStore, options: FileStoreContractOptions): void;
+/** One call askdare made to a {@link memoryLiveChannel}, in order. */
+type MemoryLiveCall = {
+  readonly kind: "open";
+  readonly report: ChatHandoffReport;
+  /** The sealed reference of a live chat; absent for a one-way post. */
+  readonly ref?: string | undefined;
+  readonly target: string;
+} | {
+  readonly kind: "send";
+  readonly target: string;
+  readonly text: string;
+  readonly at: number;
+} | {
+  readonly kind: "close";
+  readonly target: string;
+  readonly reason: LiveEndReason;
+};
+interface MemoryLiveChannelOptions {
+  /** The route segment. Default `memory`. */
+  readonly name?: string;
+  /** Signs inbound requests, as a vendor's signing secret would. Default: a random one. */
+  readonly secret?: string;
+  /** Clock in milliseconds, for the 5-minute timestamp window. Default `Date.now`. */
+  readonly now?: () => number;
+}
+/** An inbound event as a test writes it: `target` defaults to the one its `ref` was opened with. */
+type MemoryLiveEvent = (Omit<Extract<LiveEvent, {
+  kind: "message";
+}>, "target"> & {
+  readonly target?: string;
+}) | (Omit<Extract<LiveEvent, {
+  kind: "end";
+}>, "target"> & {
+  readonly target?: string;
+});
+/** A live channel kept in memory, for tests: see {@link memoryLiveChannel}. */
+interface MemoryLiveChannel extends LiveChannel {
+  /** Every call askdare made, oldest first. */
+  readonly calls: readonly MemoryLiveCall[];
+  /** The sealed reference a live chat was opened with, by its target. */
+  refOf(target: string): string | undefined;
+  /** The newest target opened, if any. */
+  latestTarget(): string | undefined;
+  /** Makes the next call of `method` throw, as a vendor's outage would. */
+  failNext(method: "open" | "send" | "close"): void;
+  /**
+   * A signed inbound request for `POST <basePath>/handoff/<name>` at `url`, as the vendor would
+   * send it. `at` signs it at another time (epoch ms), to test the timestamp window; `secret`
+   * signs it with another secret, to test a forged request.
+   */
+  inbound(url: string, events: readonly MemoryLiveEvent[], options?: {
+    readonly at?: number;
+    readonly secret?: string;
+  }): Promise<Request>;
+}
+/**
+ * A live channel kept in memory (ADR-0044), for an app's tests and askdare's own: it records what
+ * askdare asked of it and builds signed inbound requests, verified by `receive` as a vendor's
+ * adapter would (an HMAC-SHA256 of the timestamp and the body, in a 5-minute window).
+ */
+export declare function memoryLiveChannel(options?: MemoryLiveChannelOptions): MemoryLiveChannel;
 /**
  * The behaviour every `RateLimitStore` must have, so the in-memory store and add-ons such as
  * `@boldare/askdare-upstash` stay interchangeable. Run it with your runner's `describe`, `it` and
@@ -2870,7 +3030,7 @@ export declare function fileStoreContract(name: string, createStore: () => FileS
  * ```
  */
 export declare function rateLimitStoreContract(name: string, create: () => RateLimitStore, runner: ContractRunner): void;
-export type { AdminStoreContractOptions, ContractExpect, ContractRunner, ConversationStoreContractOptions, FakeEmbedderOptions, FileStoreContractOptions, KnowledgeDocumentInput, KnowledgeIndexContractOptions, OpenKnowledgeIndex, TurnEventLogContractOptions };
+export type { AdminStoreContractOptions, ContractExpect, ContractRunner, ConversationStoreContractOptions, FakeEmbedderOptions, FileStoreContractOptions, KnowledgeDocumentInput, KnowledgeIndexContractOptions, MemoryLiveCall, MemoryLiveChannel, MemoryLiveChannelOptions, MemoryLiveEvent, OpenKnowledgeIndex, TurnEventLogContractOptions };
 
 // ==== tool-results.d.ts ====
 import { ComponentProps, ComponentType, ReactElement } from "react";
@@ -3276,12 +3436,17 @@ interface ConversationStore {
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
 }
 /**
- * Where a handoff stands. `requested` while it runs or while its form waits; the others are final:
- * `sent` (delivered), `saved` (the form's values went to `onLead` instead), `unavailable` (nobody
- * was available and there was no form), `failed` (the delivery failed and nothing saved it) and
- * `limited` (a handoff limit refused it).
+ * Where a handoff stands. `requested` while it runs or while its form waits; the next six are
+ * final: `sent` (delivered), `saved` (the form's values went to `onLead` instead), `unavailable`
+ * (nobody was available and there was no form), `failed` (the delivery failed and nothing saved
+ * it) and `limited` (a handoff limit refused it).
+ *
+ * A live chat (ADR-0044) goes on from `requested`: `waiting` (the request reached the live channel
+ * and nobody has joined yet), `live` (a person has written), then `ended` (the person ended it, or
+ * nobody wrote for a while) or `missed` (nobody joined in time). The bot is silent from `waiting`
+ * until `ended` or `missed`.
  */
-declare const HANDOFF_STATES: readonly ["requested", "sent", "saved", "unavailable", "failed", "limited"];
+declare const HANDOFF_STATES: readonly ["requested", "sent", "saved", "unavailable", "failed", "limited", "waiting", "live", "ended", "missed"];
 type HandoffState = (typeof HANDOFF_STATES)[number];
 /** The closed set of field types (ADR-0031, point 1). */
 declare const FORM_FIELD_TYPES: readonly ["text", "email", "phone", "select", "textarea", "consent"];
@@ -3323,8 +3488,13 @@ interface ChatForm {
   /** Shown in place of the form once it is sent. Absent: the chat's own `form.done` text. */
   readonly done?: string | undefined;
 }
-/** Stable error codes sent to clients. The accompanying message never contains internals. */
-declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error"];
+/**
+ * Stable error codes sent to clients. The accompanying message never contains internals.
+ * `live_chat` (409): the live chat's state doesn't allow the request (ADR-0044). On
+ * `POST /messages`, a person is asked or writing, so the bot doesn't answer and the message goes
+ * through `POST /live`; on `POST /live` with `text`, the live chat has ended.
+ */
+declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error", "live_chat"];
 type ErrorCode = (typeof ERROR_CODES)[number];
 declare const MESSAGE_END_REASONS: readonly ["completed", "max_steps", "max_output_tokens", "timeout", "content_filter", "aborted"];
 type MessageEndReason = (typeof MESSAGE_END_REASONS)[number];
@@ -3965,6 +4135,15 @@ interface Embedder {
   readonly dimensions: number;
   embed(texts: readonly string[], options?: KnowledgeCallOptions): Promise<Embeddings>;
 }
+/** A signed-in user, as the site's backend vouched for it (ADR-0009). */
+interface VisitorIdentity {
+  /** The site's own user ID: the JWT's `sub`. */
+  readonly id: string;
+  readonly name?: string | undefined;
+  readonly email?: string | undefined;
+  /** Other string, number or boolean claims of the token, such as a plan or a role. */
+  readonly claims: Readonly<Record<string, string | number | boolean>>;
+}
 /** One file to store: a visitor's image or PDF, already checked by askdare. */
 interface StoredFileInput {
   /** The file's bytes, exactly as they must come back. */
@@ -4075,4 +4254,4 @@ interface TurnEventLog {
   /** True for logs that are shared across server instances. */
   readonly shared: boolean;
 }
-export { ConversationPage as $, AdminRatingQuery as A, AdminWriteOptions as B, AdminCountEvent as C, AdminHandoffState as D, AdminHandoffCounts as E, AdminStoredRating as F, ERROR_CODES as G, ChatTokenUsage as H, AdminSweepOptions as I, ChatForm as J, ErrorCode as K, AdminTranscriptCitation as L, AdminRecordKey as M, AdminSource as N, AdminPage as O, AdminStore as P, ConversationOwner as Q, AdminTranscriptRecord as R, AdminConversationSummary as S, AdminDays as T, ChatToolCallReport as U, ChatCompactionReport as V, ChatUsageReport as W, ConversationContext as X, CompactionModel as Y, ConversationInfo as Z, SearchOptions as _, FileStore as a, StoredPart as at, AdminCheckOutcome as b, StoredFileInput as c, KnowledgeCallOptions as d, ConversationStore as et, KnowledgeCheck as f, Passage as g, KnowledgeIndex as h, RateLimitStore as i, StoredItem as it, AdminRatingRecord as j, AdminRange as k, Embedder as l, KnowledgeDocument as m, TurnEventLog as n, PositionedItem as nt, FileStoreCheck as o, VersionConflictError as ot, KnowledgeChunk as p, MessageEndReason as q, CounterHit as r, StoredCitation as rt, StoredFile as s, TurnEvent as t, ConversationStoreCheck as tt, Embeddings as u, SyncReport as v, AdminDayRow as w, AdminConversationQuery as x, AdminBotDayRow as y, AdminTurnRecord as z };
+export { ConversationOwner as $, AdminRange as A, AdminTurnRecord as B, AdminConversationSummary as C, AdminHandoffCounts as D, AdminDays as E, AdminStore as F, ChatUsageReport as G, ChatCompactionReport as H, AdminStoredRating as I, MessageEndReason as J, ERROR_CODES as K, AdminSweepOptions as L, AdminRatingRecord as M, AdminRecordKey as N, AdminHandoffState as O, AdminSource as P, ConversationInfo as Q, AdminTranscriptCitation as R, AdminConversationQuery as S, AdminDayRow as T, ChatTokenUsage as U, AdminWriteOptions as V, ChatToolCallReport as W, CompactionModel as X, ChatForm as Y, ConversationContext as Z, Passage as _, FileStore as a, StoredItem as at, AdminBotDayRow as b, StoredFileInput as c, Embeddings as d, ConversationPage as et, KnowledgeCallOptions as f, KnowledgeIndex as g, KnowledgeDocument as h, RateLimitStore as i, StoredCitation as it, AdminRatingQuery as j, AdminPage as k, VisitorIdentity as l, KnowledgeChunk as m, TurnEventLog as n, ConversationStoreCheck as nt, FileStoreCheck as o, StoredPart as ot, KnowledgeCheck as p, ErrorCode as q, CounterHit as r, PositionedItem as rt, StoredFile as s, VersionConflictError as st, TurnEvent as t, ConversationStore as tt, Embedder as u, SearchOptions as v, AdminCountEvent as w, AdminCheckOutcome as x, SyncReport as y, AdminTranscriptRecord as z };

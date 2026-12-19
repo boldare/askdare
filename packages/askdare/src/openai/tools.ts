@@ -29,7 +29,12 @@ import {
   type ToolContext,
   ToolUiLimitError,
 } from '../tools/define-tool';
-import { HANDOFF, HANDOFF_DESCRIPTION, handoffParameters } from '../tools/handoff';
+import {
+  HANDOFF,
+  HANDOFF_DESCRIPTION,
+  handoffParameters,
+  LIVE_HANDOFF_DESCRIPTION,
+} from '../tools/handoff';
 import { HTTP_CALL, type HttpCallResult, isHttpTool } from '../tools/http-tool';
 import { loadedParameters } from '../tools/load';
 import { APPROVAL_OUTPUTS, FAILURES, httpFailure, wrapToolOutput } from '../tools/outputs';
@@ -96,7 +101,7 @@ export function responseTools(bot: Bot): ResponseTool[] {
       tools.push({
         type: 'function',
         name: HANDOFF,
-        description: HANDOFF_DESCRIPTION,
+        description: bot.handoff.live ? LIVE_HANDOFF_DESCRIPTION : HANDOFF_DESCRIPTION,
         parameters: handoffParameters(bot.handoff.content !== 'none'),
         strict: true,
       });
