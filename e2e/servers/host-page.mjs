@@ -1,6 +1,7 @@
 // Serves the same third-party page on two origins: one in the bot's allowlist, one not.
 // ?variant= shows the host-page JavaScript API: custom (own button), inline, configure,
-// follow-lang (the chat follows the page's language), trusted-types (the default page, sent with a
+// follow-lang (the chat follows the page's language), dark-mode (the page's own dark-mode switch
+// drives the widget's color scheme), trusted-types (the default page, sent with a
 // CSP that enforces Trusted Types), greeting-off (data-greeting="off").
 // ?lang= sets the page language, which a bot with locale 'auto' follows.
 // ?bot=space embeds Mission Control, whose iframe shows the site's own page (embedPath, ADR-0018).
@@ -63,6 +64,15 @@ const VARIANTS = {
       window.askdare('on', '*', (event) => window.events.push(event));
     </script>
     <script src="${SRC}" data-follow-lang async></script>`,
+  // The site's own dark-mode switch drives the widget's color scheme (ADR-0041).
+  'dark-mode': `<button id="dark" type="button">Dark mode</button>
+    <script src="${SRC}" async></script>
+    <script>
+      document.getElementById('dark').addEventListener('click', () => {
+        const dark = document.documentElement.classList.toggle('dark');
+        window.askdare('configure', { colorScheme: dark ? 'dark' : 'light' });
+      });
+    </script>`,
   configure: `<script id="loader" src="${SRC}" async></script>
     <script>
       document.getElementById('loader').addEventListener('load', () => {

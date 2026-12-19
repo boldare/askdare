@@ -495,3 +495,175 @@ describe('the unread badge (ADR-0033)', () => {
     expect(launcher().getAttribute('aria-label')).toBe('Zapytaj nas, Otwórz czat, nowe wiadomości');
   });
 });
+
+describe('askdare("configure", { theme, colorScheme }) (ADR-0041)', () => {
+  const looking = createBot({
+    id: 'support',
+    model: 'm',
+    instructions: 'x',
+    widget: {
+      locale: 'auto',
+      title: 'Brightloop assistant',
+      theme: 'aura',
+      themes: { sage: 'sage', plain: defineTheme({ variants: { launcher: 'circle' } }) },
+    },
+  });
+  const host = (): HTMLElement => document.querySelector('[data-askdare]') as HTMLElement;
+  /** What the loader sent the chat about its look, over every port. */
+  const themes = (): unknown[] =>
+    handshakes.flat().filter((message) => (message as { type: string }).type === 'theme');
+
+  it('repaints the launcher at once, before the chat is opened, between orb, pill and circle', () => {
+    const api = load(looking);
+    expect(launcher().className).toBe('orb');
+    expect(launcher().querySelector('.ob')).not.toBeNull();
+    expect(host().style.getPropertyValue('--a')).toBe('#6b52e0');
+    expect(host().dataset['askdareScheme']).toBe('auto');
+
+    api('configure', { theme: 'sage' });
+    expect(launcher().className).toBe('pill');
+    expect(launcher().querySelector('.ob')).toBeNull();
+    expect(launcher().querySelector('.av')?.textContent).toBe('BA');
+    expect(launcher().querySelector('[part=launcher-label]')?.textContent).toBe('Ask us');
+    expect(launcher().querySelector('svg')).toBeNull();
+    expect(launcher().getAttribute('aria-label')).toBe('Ask us, Open chat');
+    expect(host().style.getPropertyValue('--a')).toBe('#111311');
+
+    api('configure', { theme: 'plain' });
+    expect(launcher().className).toBe('circle');
+    expect(launcher().querySelector('.av, .lb')).toBeNull();
+    expect(launcher().querySelectorAll('svg')).toHaveLength(1);
+    expect(launcher().getAttribute('aria-label')).toBe('Open chat');
+
+    api('configure', { colorScheme: 'dark' });
+    expect(host().dataset['askdareScheme']).toBe('dark');
+    expect(launcher().className).toBe('circle');
+
+    api('configure', { theme: 'default' });
+    expect(launcher().className).toBe('orb');
+    expect(host().style.getPropertyValue('--a')).toBe('#6b52e0');
+    expect(host().dataset['askdareScheme']).toBe('dark');
+    // Nothing was loaded for it.
+    expect(document.createElement).not.toHaveBeenCalledWith('iframe');
+  });
+
+  it('keeps the close icon and the unread count of the launcher through a switch', () => {
+    const api = load(looking);
+    openChat(api);
+    api('configure', { theme: 'plain' });
+    expect(launcher().querySelector('svg')?.getAttribute('width')).toBe('22');
+    expect(launcher().getAttribute('aria-label')).toBe('Close chat');
+    api('close');
+    lastPort().onmessage?.({
+      data: { v: 1, type: 'event', event: { type: 'message.received', outcome: 'completed' } },
+    } as MessageEvent);
+    api('configure', { theme: 'sage' });
+    expect(launcher().dataset['unread']).toBe('1');
+    expect(launcher().getAttribute('aria-label')).toBe('Ask us, Open chat, new messages');
+  });
+
+  it('opens a chat after a switch in that look and scheme', () => {
+    const api = load(looking);
+    api('configure', { theme: 'sage', colorScheme: 'dark' });
+    openChat(api);
+    expect(frame.src).toBe(`${APP}/api/chat/embed/support?lang=en&theme=sage&scheme=dark`);
+    expect(reloads).toEqual([]);
+  });
+
+  it('asks a connected chat to switch in place, and sends the look with every handshake', () => {
+    const api = load(looking);
+    openChat(api);
+    expect(frame.src).toBe(`${APP}/api/chat/embed/support?lang=en`);
+    api('configure', { theme: 'sage' });
+    expect(handshakes.at(-1)?.at(-1)).toEqual({ v: 1, type: 'theme', theme: 'sage' });
+    api('configure', { colorScheme: 'light' });
+    expect(handshakes.at(-1)?.at(-1)).toEqual({
+      v: 1,
+      type: 'theme',
+      theme: 'sage',
+      scheme: 'light',
+    });
+    expect(reloads).toEqual([]);
+    // The same again isn't a switch.
+    api('configure', { theme: 'sage', colorScheme: 'light' });
+    expect(themes()).toHaveLength(2);
+    // A chat that reloaded itself, for a language say, connects again and gets the look.
+    frame.dispatchEvent(new Event('load'));
+    expect(handshakes.at(-1)).toEqual([{ v: 1, type: 'theme', theme: 'sage', scheme: 'light' }]);
+  });
+
+  it('reloads a chat that hasn’t connected yet, through the language switch’s path', () => {
+    const api = load(looking);
+    api('open');
+    api('configure', { theme: 'sage' });
+    expect(reloads).toEqual([`${APP}/api/chat/embed/support?lang=en&theme=sage`]);
+    expect(launcher().dataset['ready']).toBeUndefined();
+    expect(themes()).toEqual([]);
+    frame.dispatchEvent(new Event('load'));
+    api('configure', { colorScheme: 'dark' });
+    expect(reloads).toHaveLength(1);
+    expect(handshakes.at(-1)?.at(-1)).toEqual({
+      v: 1,
+      type: 'theme',
+      theme: 'sage',
+      scheme: 'dark',
+    });
+  });
+
+  it('warns about a look or scheme the bot doesn’t have, naming it, and changes nothing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const api = load(looking);
+    openChat(api);
+    for (const options of [
+      { theme: 'bldr' },
+      { theme: 'constructor' },
+      { theme: 42 },
+      { colorScheme: 'sepia' },
+      { theme: 'sage', colorScheme: 'sepia' },
+    ]) {
+      api('configure', options);
+    }
+    expect(warn).toHaveBeenCalledTimes(5);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"support"'));
+    expect(themes()).toEqual([]);
+    expect(launcher().className).toBe('orb');
+    expect(host().dataset['askdareScheme']).toBe('auto');
+    api('close');
+    api('configure', { theme: 'sage' });
+    frame.dispatchEvent(new Event('load'));
+    expect(reloads).toEqual([]);
+    // A bot with one look has only its own.
+    warn.mockClear();
+    document.body.replaceChildren();
+    delete window.askdare;
+    const plain = load(auto);
+    plain('configure', { theme: 'sage' });
+    plain('configure', { theme: 'default', colorScheme: 'light' });
+    expect(warn).toHaveBeenCalledOnce();
+    expect(host().dataset['askdareScheme']).toBe('light');
+  });
+
+  it('keeps the page options set before for a call with only the look', () => {
+    const api = load(looking);
+    api('configure', { greeting: 'Hello from pricing', context: 'Pricing' });
+    openChat(api);
+    api('configure', { theme: 'sage' });
+    api('configure', { colorScheme: 'dark' });
+    frame.dispatchEvent(new Event('load'));
+    expect(handshakes.at(-1)).toEqual([
+      { v: 1, type: 'configure', greeting: 'Hello from pricing', context: 'Pricing' },
+      { v: 1, type: 'theme', theme: 'sage', scheme: 'dark' },
+    ]);
+    // The look is the loader's: it never reaches the chat as a page option.
+    const configures = handshakes
+      .flat()
+      .filter((message) => (message as { type: string }).type === 'configure');
+    expect(JSON.stringify(configures)).not.toMatch(/sage|dark/);
+    // With page options, the call sets them as before.
+    api('configure', { theme: 'default', greeting: 'Hi' });
+    expect(handshakes.at(-1)?.slice(-2)).toEqual([
+      { v: 1, type: 'theme', theme: 'default', scheme: 'dark' },
+      { v: 1, type: 'configure', greeting: 'Hi' },
+    ]);
+  });
+});
