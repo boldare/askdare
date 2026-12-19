@@ -46,6 +46,11 @@ const countryName = (code: string | null): string | null => {
   }
 };
 
+/*
+ * Not an `httpTool`: that sends its one request on every call, while this answers from the shared
+ * cache, falls back to an older copy and asks a second endpoint for the country (docs/tools.md,
+ * "Before and after").
+ */
 export const issPosition = defineTool({
   name: 'get_iss_position',
   description:
