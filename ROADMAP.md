@@ -55,7 +55,7 @@ Planned 2026-12-01. The demo shows Brightloop's FAQ, and the docs' tool examples
 - `d1` (done, 2026-12-02): the public APIs' terms, keys, limits and credits checked and written down in [`site/README.md`](site/README.md#third-party-apis-of-the-examples), with the maintainer;
 - `d2` (done, 2026-12-04): Mission Control, a space bot on wheretheiss.at, Launch Library 2 and NASA's picture of the day, with cards, reply options, attachments and a lead form, on [`/examples/space`](site/examples/space/), in place of the `own-page` bot;
 - `d3` (done, 2026-12-04): an [Examples](docs/examples.md) section in the docs, a recipe per use case (order status for a signed-in customer, booking, a product page, handoff to Slack and leads to a CRM, analytics, a travel desk with MET Norway's weather and OpenHolidays), with code the site's build compiles;
-- [`d5`](tasks/0.9-d5-mission-control-example.md): `examples/mission-control` to clone with `create-next-app --example`;
+- `d5` (done, 2026-12-19): [`examples/mission-control`](examples/mission-control/) to clone with `create-next-app --example`;
 - 0.8's tools on Mission Control and the docs bot: [`d6`](tasks/0.9-d6-http-tool-example.md) a tool rewritten with `httpTool`, before and after; [`d7`](tasks/0.9-d7-approval-example.md) approving a launch watchlist; [`d8`](tasks/0.9-d8-mcp-example.md) the docs bot reading askdare's code through DeepWiki's public MCP server, which 0.8's live checks already used.
 
 They touch only `site/`, `docs/` and `examples/`, use released features and land on `main`:

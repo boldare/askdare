@@ -19,6 +19,8 @@ export const metadata: Metadata = {
 };
 
 const SOURCE = `${GITHUB_URL}/tree/main/site/examples/space`;
+/** The same bot as an app to clone (examples/mission-control). */
+const EXAMPLE = `${GITHUB_URL}/tree/main/examples/mission-control`;
 
 type Search = Promise<Record<string, string | string[] | undefined>>;
 
@@ -98,7 +100,8 @@ export default async function SpacePage({ searchParams }: { readonly searchParam
             <p className="space-code">
               The tools, the cache and the cards are a few files of TypeScript:{' '}
               <a href={SOURCE}>the source on GitHub</a>, and <a href="/docs/tools">Tools</a> in the
-              docs.
+              docs. To run it on your machine with your own OpenAI key, clone{' '}
+              <a href={EXAMPLE}>the Mission Control example</a>.
             </p>
             <p className="space-credits">
               Data: <a href="https://wheretheiss.at/">wheretheiss.at</a>,{' '}
