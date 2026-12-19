@@ -301,6 +301,37 @@ describe('the AG-UI table (ADR-0043, decision 4)', () => {
     expect(limited.agent.messages).toEqual([{ id: 'user-1', role: 'user', content: 'Hi' }]);
   });
 
+  it('live_chat: a JSON 409 before any stream, as the server refuses a message while a person is asked or writing', async () => {
+    const { agent } = setup(
+      fakeServer({
+        answer: () =>
+          Response.json(
+            {
+              error: {
+                code: 'live_chat',
+                message: 'A person from the team is handling this chat. Your message goes to them.',
+              },
+            },
+            { status: 409 },
+          ),
+      }),
+    );
+    const ran = await say(agent, 'Hi', 'user-1');
+    expect(ran.events.at(-1)).toMatchObject({
+      type: EventType.RUN_ERROR,
+      code: 'live_chat',
+      message: 'A person from the team is handling this chat. Your message goes to them.',
+    });
+    // In the rarer race, the stream's only event (askdare-client's error-live-chat.sse).
+    expect(recordedEvents(errorStream('live_chat'))).toEqual([
+      {
+        type: 'error',
+        code: 'live_chat',
+        message: 'A person from the team is handling this chat. Your message goes to them.',
+      },
+    ]);
+  });
+
   it('shows an error in the visitor’s language when the bot has a text for its key', async () => {
     const { agent } = setup(recordedServer(errorStream('rate_limited')), {
       widget: {

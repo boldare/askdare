@@ -6,7 +6,7 @@ import type { HistoryMessage } from './history';
  * handoff is `waiting` or `live`, and through which the visitor writes to the person.
  */
 
-/** The longest text of one live message, either way. */
+/** The longest text of a person's message, in UTF-16 code units (`length`). */
 export const MAX_LIVE_TEXT = 4000;
 /** The longest display name of a person (`handoff.live.names`), in characters. */
 export const MAX_PERSON_NAME = 64;

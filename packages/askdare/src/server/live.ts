@@ -37,8 +37,13 @@ import { hookError } from './stream-turn';
 
 /** The largest inbound request a live channel's route reads (ADR-0044, decision 5). */
 const INBOUND_MAX_BYTES = 64 * 1024;
-/** How long an inbound event keeps trying to reach a busy or not yet noted conversation. */
+/**
+ * How long an inbound event keeps trying to reach a busy conversation. A reply to a chat the
+ * model's turn opened keeps trying until that turn can have noted it: see `apply`.
+ */
 const INBOUND_RETRY_MS = 20_000;
+/** How long past a turn's deadline a chat opened in it may still be unnoted. */
+const NOTE_GRACE_MS = 60_000;
 /** How long the visitor's message keeps trying to be stored after it reached the person. */
 const VISITOR_RETRY_MS = 5_000;
 /** How long a channel's `receive` has. */
@@ -46,8 +51,16 @@ const RECEIVE_TIMEOUT_MS = 10_000;
 /** Items the first read takes: a poll usually needs only the newest few. */
 const FIRST_PAGE = 50;
 const NEXT_PAGE = 100;
-/** Items a scan reads at most, back to the live chat's latest state note. */
+/**
+ * Items a scan reads at most, back to the live chat's latest state note. Writes copy that note
+ * forward once it is `REFRESH_DEPTH` items back, so a chat's state stays within reach however long
+ * it runs; a scan that reads this many without finding it fails closed (`LiveScan.capped`).
+ */
 const MAX_SCAN = 1_000;
+/** How far back the state note may be before a write copies it forward. */
+const REFRESH_DEPTH = 200;
+/** How often `status` and `read` scan again when a timeout's note met a newer write. */
+const SETTLE_ATTEMPTS = 3;
 /** A person's messages one answer returns at most. */
 const MAX_MESSAGES = 100;
 /** Conversations whose live state an instance remembers, newest first. */
@@ -58,6 +71,8 @@ interface Known {
   readonly activity: number;
   /** The newest item when it was read. */
   readonly upTo: string;
+  /** Items newer than the state note, counted from `upTo`. */
+  readonly depth: number;
 }
 
 /** The states in which a person is asked or writing and the bot is silent. */
@@ -84,6 +99,13 @@ export interface LiveScan {
   readonly messages: readonly PersonMessage[];
   /** The newest item's ID, as the `after` cursor. */
   readonly newest?: string | undefined;
+  /** Items newer than the record's note: a write copies the note forward past `REFRESH_DEPTH`. */
+  readonly depth: number;
+  /**
+   * True when the scan read `MAX_SCAN` items of a live chat without reaching its state note or
+   * anything the bot wrote: a chat may be going on, so the bot stays silent (fail closed).
+   */
+  readonly capped: boolean;
 }
 
 export interface PersonMessage {
@@ -97,6 +119,14 @@ export interface LiveStatus {
   readonly record: LiveRecord | undefined;
   /** True when this read moved it to `ended` or `missed` and told the channel. */
   readonly expired: boolean;
+  /**
+   * True when the scan was capped (`LiveScan.capped`): no record, but a chat may be going on. The
+   * bot stays silent and the button opens no other chat, until a person's message notes the chat
+   * again or `idleMinutes` pass without a live message.
+   */
+  readonly unknown: boolean;
+  /** As `LiveScan.depth`. */
+  readonly depth: number;
 }
 
 export interface LiveConfig {
@@ -128,11 +158,31 @@ export interface LiveChats {
   /**
    * Applies the timeouts to a scan (ADR-0044, decision 1): a `waiting` chat past `waitMinutes`
    * is `missed`, a `live` one quiet for `idleMinutes` is `ended`; the note is appended and the
-   * channel told, once across requests.
+   * channel told, once across requests. With `expect`, the version the scan read: a write that
+   * landed since makes the note throw `VersionConflictError`, so a person who just joined isn't
+   * ended by a stale read. OpenAI's store keeps no versions, so there the race stays open.
    */
-  settle(bot: Bot, conversationId: string, scan: LiveScan): Promise<LiveStatus>;
-  /** `scan` then `settle`: the live state as every endpoint reads it. */
+  settle(
+    bot: Bot,
+    conversationId: string,
+    scan: LiveScan,
+    options?: { readonly expect?: number | undefined },
+  ): Promise<LiveStatus>;
+  /** `read` without the person's messages: the live state as every endpoint reads it. */
   status(bot: Bot, conversationId: string, signal?: AbortSignal): Promise<LiveStatus>;
+  /**
+   * The store's version, `scan` and `settle` against that version, again on a conflict: the
+   * person's messages after `after` and the state the timeouts leave.
+   */
+  read(
+    bot: Bot,
+    conversationId: string,
+    options?: {
+      readonly after?: string | undefined;
+      readonly messages?: boolean | undefined;
+      readonly signal?: AbortSignal | undefined;
+    },
+  ): Promise<{ readonly found: LiveScan; readonly status: LiveStatus }>;
   /**
    * Opens a live chat for a handoff: the sealed reference, then the channel's `open()` within
    * ADR-0030's ten seconds. Undefined when it failed; `onError` hears the error's name.
@@ -147,7 +197,7 @@ export interface LiveChats {
   write(
     bot: Bot,
     conversationId: string,
-    record: LiveRecord,
+    status: LiveStatus & { readonly record: LiveRecord },
     message: { readonly text: string; readonly subject: string; readonly clientIp: string },
   ): Promise<void>;
   /** `POST <basePath>/handoff/<name>`: verified by the channel, applied after the response. */
@@ -265,7 +315,13 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     let before: string | undefined;
     let read = 0;
     let done = false;
+    // Whether the read reached the conversation's first item.
+    let exhausted = false;
+    // Items considered, newest first, and how many were newer than the record's note.
+    let considered = 0;
+    let depth = 0;
     const consider = (item: PositionedItem): void => {
+      considered += 1;
       const note = storedLiveNote(item);
       const owner = held;
       held = undefined;
@@ -295,6 +351,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         // Nothing changed the state since this instance last read it.
         record = cached.record;
         activity = Math.max(activity, cached.activity);
+        depth = considered - 1 + cached.depth;
         if (cursorFound) {
           done = true;
           return;
@@ -304,6 +361,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         if (record === undefined) activity = Math.max(activity, note.at);
         if (note.kind === 'state' && record === undefined) {
           record = { state: note.state, at: note.at, target: note.target };
+          depth = considered - 1;
           // Without a cursor, the person's messages of this chat are the ones after its state.
           if (after === undefined) collecting = false;
         }
@@ -332,17 +390,25 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         consider(item);
         if (done) break;
       }
-      if (page.before === undefined || items.length === 0) break;
+      if (page.before === undefined || items.length === 0) {
+        exhausted = true;
+        break;
+      }
       before = page.before;
     }
     const latest = record ? Math.max(activity, record.at) : activity;
-    if (record && newest) remember(conversationId, { record, activity: latest, upTo: newest });
-    else known.delete(conversationId);
+    if (record && newest) {
+      remember(conversationId, { record, activity: latest, upTo: newest, depth });
+    } else {
+      known.delete(conversationId);
+    }
     return {
       ...(record ? { record } : {}),
       activity: latest,
       messages: found.toReversed(),
       ...(newest ? { newest } : {}),
+      depth: record ? depth : considered,
+      capped: record === undefined && !done && !exhausted,
     };
   };
 
@@ -408,24 +474,54 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     return true;
   };
 
-  const settle: LiveChats['settle'] = async (bot, conversationId, found) => {
-    const { record } = found;
+  const settle: LiveChats['settle'] = async (bot, conversationId, found, options = {}) => {
+    const { record, depth } = found;
     const live = bot.handoff?.live;
-    if (!record || !live || !isActive(record.state)) return { record, expired: false };
+    const unknown = record === undefined && found.capped && live !== undefined;
+    const as = (next: LiveRecord | undefined, expired: boolean): LiveStatus => ({
+      record: next,
+      expired,
+      unknown: unknown && next === undefined,
+      depth,
+    });
     const time = now();
+    if (unknown) {
+      // No state within reach, so no target to tell: quiet for `idleMinutes`, it is over.
+      if (time - found.activity < live.idleMinutes * 60_000) return as(undefined, false);
+      const lost: LiveRecord = { state: 'live', at: found.activity };
+      await end(conversationId, lost, 'ended', 'idle', options);
+      return as({ state: 'ended', at: time }, true);
+    }
+    if (!record || !live || !isActive(record.state)) return as(record, false);
     if (record.state === 'waiting' && time - record.at >= live.waitMinutes * 60_000) {
-      await end(conversationId, record, 'missed', 'missed');
-      return { record: { ...record, state: 'missed', at: time }, expired: true };
+      await end(conversationId, record, 'missed', 'missed', options);
+      return as({ ...record, state: 'missed', at: time }, true);
     }
     if (record.state === 'live' && time - found.activity >= live.idleMinutes * 60_000) {
-      await end(conversationId, record, 'ended', 'idle');
-      return { record: { ...record, state: 'ended', at: time }, expired: true };
+      await end(conversationId, record, 'ended', 'idle', options);
+      return as({ ...record, state: 'ended', at: time }, true);
     }
-    return { record, expired: false };
+    return as(record, false);
+  };
+
+  const read: LiveChats['read'] = async (bot, conversationId, options = {}) => {
+    for (let attempt = 1; ; attempt += 1) {
+      const info = await conversations.info(conversationId, options.signal);
+      const found = await scan(conversationId, options);
+      try {
+        return {
+          found,
+          status: await settle(bot, conversationId, found, { expect: info?.version }),
+        };
+      } catch (error) {
+        // Something landed between the read and the timeout's note: read it again.
+        if (!(error instanceof VersionConflictError) || attempt >= SETTLE_ATTEMPTS) throw error;
+      }
+    }
   };
 
   const status: LiveChats['status'] = async (bot, conversationId, signal) =>
-    settle(bot, conversationId, await scan(conversationId, { messages: false, signal }));
+    (await read(bot, conversationId, { messages: false, signal })).status;
 
   const appendWithin = async (
     conversationId: string,
@@ -455,20 +551,42 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     }
     const live = bot.handoff.live;
     const { conversationId } = reference;
-    const deadline = now() + INBOUND_RETRY_MS;
+    // A reply to a chat the model opened can arrive before its turn ends and notes the chat; the
+    // turn may run up to `turnTimeoutMs`, so the event waits that long (`young` below).
+    const noteBy = (reference.issuedAt ?? 0) + bot.limits.turnTimeoutMs + NOTE_GRACE_MS;
+    const deadline = Math.max(now() + INBOUND_RETRY_MS, noteBy);
     try {
       await retrying(
         async () => {
           const info = await conversations.info(conversationId);
           if (!info || info.botId !== bot.id) throw new Gone();
           const found = await scan(conversationId, { messages: false });
-          const { record, expired } = await settle(bot, conversationId, found);
+          const { record, expired, unknown } = await settle(bot, conversationId, found, {
+            expect: info.version,
+          });
           if (expired) return;
+          const time = now();
+          if (unknown) {
+            // A long chat whose state is out of reach: the sealed reference is this
+            // conversation's, so the person's event notes the chat again, with its target.
+            const restated = liveStateNote(
+              event.kind === 'end' ? 'ended' : 'live',
+              time,
+              event.target,
+            );
+            const items =
+              event.kind === 'end'
+                ? [restated]
+                : [restated, ...personItems(event.text, time, live.names ? event.name : undefined)];
+            await conversations.append(conversationId, items, { expect: info.version });
+            if (event.kind === 'end') await close(event.target, 'person');
+            return;
+          }
           if (record === undefined || record.target !== event.target) {
             // Another chat is going on here, or none: this one is over, unless it was opened
             // moments ago by a model's call in a turn that hasn't noted it yet.
             if (record && isActive(record.state)) throw new Gone();
-            const young = now() - (reference.issuedAt ?? 0) < bot.limits.turnTimeoutMs + 60_000;
+            const young = now() < noteBy;
             if (!young || (await noted(conversationId, event.target))) throw new Gone();
             throw new NotNoted();
           }
@@ -476,14 +594,18 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             if (event.kind === 'message') throw new Gone();
             return;
           }
-          const time = now();
           if (event.kind === 'end') {
             await end(conversationId, record, 'ended', 'person', { expect: info.version });
             return;
           }
-          // The first message of a person moves `waiting` to `live`, in the same append.
+          // The first message of a person moves `waiting` to `live`, in the same append; in a
+          // long chat, the state note comes forward with it, so it stays within a scan's reach.
           const items = [
-            ...(record.state === 'waiting' ? [liveStateNote('live', time, event.target)] : []),
+            ...(record.state === 'waiting'
+              ? [liveStateNote('live', time, event.target)]
+              : found.depth >= REFRESH_DEPTH
+                ? [liveStateNote(record.state, record.at, event.target)]
+                : []),
             ...personItems(event.text, time, live.names ? event.name : undefined),
           ];
           await conversations.append(conversationId, items, { expect: info.version });
@@ -512,6 +634,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     scan,
     settle,
     status,
+    read,
 
     async open(bot, report_) {
       const tokens = await config.tokens();
@@ -538,7 +661,8 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       await withDeadline(HANDOFF_DEADLINE_MS, () => channel.open(report_));
     },
 
-    async write(bot, conversationId, record, message) {
+    async write(bot, conversationId, current, message) {
+      const { record } = current;
       const target = record.target;
       if (!target) throw new AskdareError('internal_error');
       await limits.takeLiveMessage(bot, {
@@ -557,7 +681,14 @@ export function createLiveChats(config: LiveConfig): LiveChats {
           message: 'Your message could not reach the team. Please try again.',
         });
       }
-      await appendWithin(conversationId, visitorItems(message.text, at), VISITOR_RETRY_MS);
+      // In a long chat, the state note comes forward with the message (see `MAX_SCAN`).
+      const restated =
+        current.depth >= REFRESH_DEPTH ? [liveStateNote(record.state, record.at, target)] : [];
+      await appendWithin(
+        conversationId,
+        [...restated, ...visitorItems(message.text, at)],
+        VISITOR_RETRY_MS,
+      );
     },
 
     async inbound(request, clientIp) {

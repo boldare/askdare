@@ -31,7 +31,10 @@ export type LiveEvent =
       readonly id: string;
       /** The channel's target the event came from, as `open()` returned it (Slack: the thread). */
       readonly target: string;
-      /** Plain Markdown: the adapter turns its vendor's markup into it. Cut at 4,000 characters. */
+      /**
+       * Plain Markdown: the adapter turns its vendor's markup into it. Cut at 4,000 UTF-16 code
+       * units (`length`).
+       */
       readonly text: string;
       /** The person's display name; shown only when the bot sets `handoff.live.names`. */
       readonly name?: string | undefined;
@@ -61,7 +64,15 @@ export interface LiveChannel {
     report: ChatHandoffReport,
     live?: { readonly ref: string; readonly signal: AbortSignal },
   ): Promise<string>;
-  /** Posts the visitor's message to the target. Throws on failure, and the visitor can resend. */
+  /**
+   * Posts the visitor's message to the target. Throws on failure, and the visitor can resend.
+   *
+   * `text` is the visitor's raw text, trimmed and nothing more: askdare doesn't know the vendor's
+   * markup. The adapter must escape it before posting, so the visitor can't mention, link or
+   * format as the vendor reads it (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which
+   * defuses `<!channel>`, `<@U123>` and `<https://example.com|label>`). The same goes for the
+   * report's texts in `open`.
+   */
   send(
     target: string,
     message: { readonly text: string; readonly at: number },
@@ -111,8 +122,9 @@ export function personName(value: unknown): string | undefined {
 
 /**
  * A person's message text as it is stored: no NUL or other control characters but newlines and
- * tabs, line endings made `\n`, trimmed and cut at 4,000 characters. The chat renders it through
- * the answers' Markdown sanitizer (ADR-0044, decision 7). Undefined when nothing is left.
+ * tabs, line endings made `\n`, trimmed and cut at 4,000 UTF-16 code units (JavaScript's
+ * `length`, as the protocol's schemas count), never inside a surrogate pair. The chat renders it
+ * through the answers' Markdown sanitizer (ADR-0044, decision 7). Undefined when nothing is left.
  */
 export function liveText(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -121,7 +133,11 @@ export function liveText(value: unknown): string | undefined {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it drops
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
     .trim();
-  const cut = [...cleaned].slice(0, MAX_LIVE_TEXT).join('').trim();
+  let end = Math.min(cleaned.length, MAX_LIVE_TEXT);
+  // A high surrogate at the cut would leave half a character.
+  const last = cleaned.charCodeAt(end - 1);
+  if (end < cleaned.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+  const cut = cleaned.slice(0, end).trim();
   return cut === '' ? undefined : cut;
 }
 

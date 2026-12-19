@@ -1,17 +1,28 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminCountEvent } from '../admin/port';
 import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
-import { storedLiveNote } from '../conversations/handoff-notes';
+import {
+  liveStateNote,
+  personItems,
+  storedLiveNote,
+  visitorItems,
+} from '../conversations/handoff-notes';
 import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
-import { type ConversationStore, VersionConflictError } from '../conversations/port';
+import {
+  type ConversationStore,
+  type StoredItem,
+  VersionConflictError,
+} from '../conversations/port';
 import { AskdareError } from '../errors';
 import { defineForm } from '../forms/define-form';
 import type { ModelGateway, TurnRequest } from '../gateway';
-import { checkedLiveEvent, personName } from '../handoff/live';
+import { checkedLiveEvent, liveText, personName } from '../handoff/live';
 import type { ChatHandoffReport } from '../handoff/report';
-import { createLimits } from '../limits/limits';
+import { createLimits, type Limits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
 import type { ProtocolEvent } from '../protocol/events';
 import type { HistoryResponse } from '../protocol/history';
@@ -235,9 +246,17 @@ async function read(
   return liveResponseSchema.parse(await response.json()) as LiveResponse;
 }
 
-async function history(handler: RequestHandler, visitor: Visitor): Promise<HistoryResponse> {
+async function history(
+  handler: RequestHandler,
+  visitor: Visitor,
+  before?: string,
+): Promise<HistoryResponse> {
   const response = await handler(
-    post('/history', { botId: 'support', resumeToken: visitor.resumeToken }, visitor.auth),
+    post(
+      '/history',
+      { botId: 'support', resumeToken: visitor.resumeToken, ...(before ? { before } : {}) },
+      visitor.auth,
+    ),
   );
   expect(response.status).toBe(200);
   return historyResponseSchema.parse(await response.json()) as HistoryResponse;
@@ -331,7 +350,56 @@ describe('handoff.live in defineBot and the handler', () => {
   });
 });
 
-describe('a live chat', () => {
+/**
+ * The stores the live state machine runs on: memory always, and Postgres with
+ * ASKDARE_POSTGRES_TEST_URL set, from the add-on's source (test-only: the core never imports it).
+ */
+type StoreSetup = {
+  readonly store: () => ConversationStore;
+  readonly done: () => Promise<void>;
+};
+const STORES: [string, () => Promise<StoreSetup>][] = [
+  ['memory', async () => ({ store: memoryConversations, done: async () => {} })],
+];
+if (process.env['ASKDARE_POSTGRES_TEST_URL']) {
+  STORES.push([
+    'postgres',
+    async () => {
+      const source = (path: string): string =>
+        fileURLToPath(new URL(`../../../askdare-postgres/src/${path}`, import.meta.url));
+      const [database, schemaParts, store] = await Promise.all([
+        import(/* @vite-ignore */ source('testing/database.ts')),
+        import(/* @vite-ignore */ source('schema/migrate.ts')),
+        import(/* @vite-ignore */ source('conversations/store.ts')),
+      ]);
+      const schema = await database.createTestSchema();
+      await schemaParts.migrate({ pool: schema.pool });
+      return {
+        store: () => store.postgresConversations({ pool: schema.pool }) as ConversationStore,
+        done: () => schema.drop(),
+      };
+    },
+  ]);
+}
+
+/** Runs a describe's tests on each store of `STORES`. */
+function onEachStore(title: string, tests: () => void): void {
+  describe.each(STORES)(`${title} (%s)`, (_name, setup) => {
+    let stores: StoreSetup | undefined;
+    beforeAll(async () => {
+      stores = await setup();
+    }, 30_000);
+    afterAll(async () => {
+      await stores?.done();
+    });
+    beforeEach(() => {
+      if (stores) conversations = stores.store();
+    });
+    tests();
+  });
+}
+
+onEachStore('a live chat', () => {
   it('opens on the button with a sealed reference, and keeps the bot silent while waiting', async () => {
     const handler = makeHandler([define()]);
     const visitor = await waiting(handler);
@@ -629,6 +697,333 @@ describe('a live chat', () => {
   });
 });
 
+/** A gate a fake model's turn waits at, opened by the test. */
+function gate(): { readonly wait: Promise<void>; readonly open: () => void } {
+  let open = () => {};
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
+}
+
+const realSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wraps the store so that `before` runs once, right before the first append `when` matches. */
+function interjecting(
+  store: ConversationStore,
+  when: (items: readonly StoredItem[]) => boolean,
+  before: () => Promise<void>,
+): ConversationStore {
+  let pending: (() => Promise<void>) | undefined = before;
+  return {
+    ...store,
+    append: async (id, items, options) => {
+      const hook = pending;
+      if (hook && when(items)) {
+        pending = undefined;
+        await hook();
+      }
+      return store.append(id, items, options);
+    },
+  };
+}
+
+/** Every item of a conversation, oldest first. */
+async function everything(conversationId: string): Promise<StoredItem[]> {
+  const items: StoredItem[] = [];
+  let before: string | undefined;
+  for (;;) {
+    const page = await conversations.page(conversationId, { before, limit: 100 });
+    items.unshift(...page.items);
+    if (page.before === undefined || page.items.length === 0) return items;
+    before = page.before;
+  }
+}
+
+const states = (items: readonly StoredItem[]) =>
+  items.flatMap((item) => {
+    const note = storedLiveNote(item);
+    return note?.kind === 'state' ? [note.state] : [];
+  });
+
+/** `count` messages of a person, sent as the vendor would, 20 a request. */
+async function personWrites(
+  handler: RequestHandler,
+  ref: string,
+  count: number,
+  prefix: string,
+): Promise<void> {
+  for (let sent = 0; sent < count; sent += 20) {
+    const events = Array.from({ length: Math.min(20, count - sent) }, (_, index) => ({
+      kind: 'message' as const,
+      ref,
+      id: `${prefix}-${sent + index}`,
+      text: `Reply ${sent + index}`,
+    }));
+    expect((await inbound(handler, events)).status).toBe(200);
+  }
+}
+
+onEachStore('a live chat beside turns and timeouts', () => {
+  it("doesn't open on the button or the form while a turn runs, so a chat is never lost", async () => {
+    const contact = defineForm({
+      name: 'contact',
+      model: false,
+      title: 'Contact',
+      fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+    });
+    const handler = makeHandler([define()]);
+    const visitor = await converse(handler);
+    const running = gate();
+    const started = gate();
+    script = async () => {
+      started.open();
+      await running.wait;
+    };
+    const turn = message(handler, visitor).then((response) => response.text());
+    await started.wait;
+    // The button while the turn runs: refused, nothing opened, nothing noted.
+    const pressed = await askForPerson(handler, visitor);
+    expect(pressed.status).toBe(429);
+    expect(await pressed.json()).toMatchObject({ error: { code: 'rate_limited' } });
+    expect(channel.calls).toEqual([]);
+    running.open();
+    await turn;
+    await settled();
+    script = async () => {};
+    // Once the turn is over, it opens, and the chat holds: the bot is silent, /live waits.
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'waiting' });
+    expect((await read(handler, visitor)).state).toBe('waiting');
+    expect((await message(handler, visitor)).status).toBe(409);
+
+    // The handoff form: the same, while a turn runs.
+    const formBot = makeHandler([
+      define({ handoff: { live: true, form: 'contact' }, forms: [contact] }),
+    ]);
+    const other = await converse(formBot);
+    const asked = (await (await askForPerson(formBot, other)).json()) as {
+      form: { handle: string };
+    };
+    const busy = gate();
+    const inTurn = gate();
+    script = async () => {
+      inTurn.open();
+      await busy.wait;
+    };
+    const turning = message(formBot, other).then((response) => response.text());
+    await inTurn.wait;
+    const submit = () =>
+      formBot(
+        post(
+          '/forms',
+          {
+            botId: 'support',
+            resumeToken: other.resumeToken,
+            form: asked.form.handle,
+            values: { email: 'a@example.com' },
+          },
+          other.auth,
+        ),
+      );
+    expect((await submit()).status).toBe(429);
+    expect(channel.calls.filter((call) => call.kind === 'open')).toHaveLength(1);
+    busy.open();
+    await turning;
+    await settled();
+    script = async () => {};
+    // The refused submission left the form open: sent again, it opens the chat.
+    expect(await (await submit()).json()).toEqual({ state: 'sent', handoff: 'waiting' });
+    expect((await read(formBot, other)).state).toBe('waiting');
+  });
+
+  it('checks the state again once a turn holds the conversation, and answers live_chat in the stream', async () => {
+    const limits = createLimits({ store: memoryStore() });
+    let opened = false;
+    let visitor: Visitor | undefined;
+    // Another instance opens a chat between the check before the stream and the turn's hold.
+    const racing: Limits = {
+      ...limits,
+      lockConversation: async (bot, conversationId) => {
+        if (visitor && !opened) {
+          opened = true;
+          await conversations.append(conversationId, [
+            liveStateNote('waiting', Date.now(), 'memory:9'),
+          ]);
+        }
+        return limits.lockConversation(bot, conversationId);
+      },
+    };
+    const handler = makeHandler([define()], { limits: racing });
+    visitor = await converse(handler);
+    const before = turns.length;
+    const raw = await (await message(handler, visitor, VISITOR_TEXT)).text();
+    // As askdare-client's recorded stream has it, for the adapters' tests.
+    expect(raw).toBe(
+      readFileSync(
+        new URL('../../../askdare-client/streams/error-live-chat.sse', import.meta.url),
+        'utf8',
+      ),
+    );
+    expect(
+      new SseParser().push(raw).flatMap((each) => {
+        const result = decodeEvent(each);
+        return result.ok ? [result.event] : [];
+      }),
+    ).toEqual([{ type: 'error', code: 'live_chat', message: expect.any(String) }]);
+    expect(turns.length).toBe(before);
+    expect((await read(handler, visitor)).state).toBe('waiting');
+    // The hold was released: the button answers at once, with the chat that waits.
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'waiting' });
+  });
+
+  it("waits for the model's turn to note its chat, however long the turn takes", async () => {
+    const handler = makeHandler([define()]);
+    script = async (request) => {
+      const callId = 'call_slow';
+      const result = await request.handoff?.run({
+        callId,
+        arguments: JSON.stringify({ reason: 'visitor_asked' }),
+      });
+      await request.conversations.append(request.conversationId, [
+        { id: newItemId(), type: 'call', callId, name: 'handoff', arguments: '{}' },
+        {
+          id: newItemId(),
+          type: 'call_output',
+          callId,
+          output: handoffOutput(result?.state ?? 'failed'),
+        },
+      ]);
+      const target = channel.latestTarget() ?? '';
+      const early = await handler(
+        await channel.inbound(INBOUND, [
+          { kind: 'message', ref: channel.refOf(target) ?? '', id: 'Ev1', text: 'Early' },
+        ]),
+      );
+      expect(early.status).toBe(200);
+      // The turn runs on for longer than an inbound event used to wait (20 seconds).
+      await realSleep(50);
+      clock += 45_000;
+      await realSleep(900);
+    };
+    const visitor = await converse(handler);
+    await settled();
+    const state = await read(handler, visitor);
+    expect(state.state).toBe('live');
+    expect(state.messages.map((each) => each.text)).toEqual(['Early']);
+    expect(closes()).toEqual([]);
+  }, 20_000);
+
+  it("doesn't end a chat a person joined after the timeout's read", async () => {
+    const handler = makeHandler([define({ handoff: { live: { waitMinutes: 2 } } })]);
+    const visitor = await waiting(handler);
+    clock += 3 * 60_000;
+    const base = conversations;
+    // The person's first message lands between the read and the `missed` note.
+    conversations = interjecting(
+      base,
+      (items) => states(items).includes('missed'),
+      async () => {
+        await base.append(visitor.conversationId, [
+          liveStateNote('live', Date.now(), visitor.target),
+          ...personItems('Just joined', Date.now()),
+        ]);
+      },
+    );
+    const other = makeHandler([define({ handoff: { live: { waitMinutes: 2 } } })]);
+    const state = await read(other, visitor);
+    expect(state.state).toBe('live');
+    expect(state.messages.map((each) => each.text)).toEqual(['Just joined']);
+    expect(closes()).toEqual([]);
+    expect(states(await everything(visitor.conversationId))).toEqual(['waiting', 'live']);
+  });
+
+  it('shows a chat on an older history page as ended once the bot answers again', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Hello' }]);
+    await live(handler, visitor, { text: 'Thanks' });
+    // Enough of the person's messages to push the chat's start to an older page.
+    await personWrites(handler, visitor.ref, 60, 'Page');
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    expect((await message(handler, visitor)).status).toBe(200);
+    const latest = await history(handler, visitor);
+    expect(latest.before).toBeTypeOf('string');
+    const older = await history(handler, visitor, latest.before);
+    expect(older.messages[0]?.text).toBe('Hi');
+    expect(older.messages[1]?.handoff).toEqual({ state: 'ended' });
+    expect(
+      [...latest.messages, ...older.messages].filter(
+        (each) => each.handoff?.state === 'live' || each.handoff?.state === 'waiting',
+      ),
+    ).toEqual([]);
+  });
+});
+
+onEachStore('a long live chat', () => {
+  it('keeps its state within reach on a cold instance, however many messages it has', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    // 600 of the person's messages: 1,200 items, past what one scan reads.
+    await personWrites(handler, visitor.ref, 600, 'Long');
+    await live(handler, visitor, { text: 'Still here.' });
+    const items = await everything(visitor.conversationId);
+    // The state note came forward as the chat grew.
+    expect(states(items).filter((state) => state === 'live').length).toBeGreaterThan(2);
+    // Another instance, with nothing remembered, reads it as going on.
+    const cold = makeHandler([define()]);
+    expect((await read(cold, visitor)).state).toBe('live');
+    expect((await message(cold, visitor)).status).toBe(409);
+    await inbound(cold, [{ kind: 'message', ref: visitor.ref, id: 'Ev-last', text: 'Last' }]);
+    expect(closes()).toEqual([]);
+  }, 60_000);
+
+  it('fails closed when its state is out of reach, until the person writes or it goes quiet', async () => {
+    const handler = makeHandler([define({ handoff: { live: { idleMinutes: 5 } } })]);
+    const visitor = await waiting(handler);
+    // A chat whose state note is further back than a scan reads, as a store might hold one
+    // written before the note came forward.
+    const at = Date.now();
+    const filler: StoredItem[] = [];
+    for (let index = 0; index < 300; index += 1) {
+      filler.push(...personItems(`Old ${index}`, at), ...visitorItems(`Mine ${index}`, at));
+    }
+    for (let index = 0; index < filler.length; index += 200) {
+      await conversations.append(visitor.conversationId, filler.slice(index, index + 200));
+    }
+    const cold = () => makeHandler([define({ handoff: { live: { idleMinutes: 5 } } })]);
+    // The bot stays silent, the button opens nothing, and /live says a chat goes on.
+    expect((await message(cold(), visitor)).status).toBe(409);
+    expect(await (await askForPerson(cold(), visitor)).json()).toEqual({ state: 'live' });
+    expect(channel.calls.filter((call) => call.kind === 'open')).toHaveLength(1);
+    expect((await read(cold(), visitor)).state).toBe('live');
+    // Without the target, the visitor's message can't be sent: they may try again.
+    expect((await live(cold(), visitor, { text: 'Hello?' })).status).toBe(502);
+    // The person's message notes the chat again, with its target.
+    await inbound(cold(), [{ kind: 'message', ref: visitor.ref, id: 'Ev-back', text: 'Back' }]);
+    const back = await read(cold(), visitor);
+    expect(back.state).toBe('live');
+    expect(back.messages.map((each) => each.text)).toEqual(['Back']);
+    expect((await live(cold(), visitor, { text: 'Hello!' })).status).toBe(200);
+    expect(channel.calls.at(-1)).toMatchObject({ kind: 'send', target: visitor.target });
+  }, 60_000);
+
+  it('ends a chat out of reach once it goes quiet for idleMinutes', async () => {
+    const handler = makeHandler([define({ handoff: { live: { idleMinutes: 5 } } })]);
+    const visitor = await waiting(handler);
+    const at = Date.now();
+    const filler: StoredItem[] = [];
+    for (let index = 0; index < 600; index += 1) filler.push(...personItems(`Old ${index}`, at));
+    for (let index = 0; index < filler.length; index += 200) {
+      await conversations.append(visitor.conversationId, filler.slice(index, index + 200));
+    }
+    const cold = () => makeHandler([define({ handoff: { live: { idleMinutes: 5 } } })]);
+    expect((await message(cold(), visitor)).status).toBe(409);
+    clock += 5 * 60_000;
+    expect((await read(cold(), visitor)).state).toBe('ended');
+    expect((await message(cold(), visitor)).status).toBe(200);
+  }, 60_000);
+});
+
 describe('POST /live', () => {
   it('answers 404 for a bot without live chat, and needs the conversation of the token', async () => {
     const plain = makeHandler([define({ handoff: true })]);
@@ -879,6 +1274,25 @@ describe('the inbound route', () => {
 });
 
 describe('the port helpers', () => {
+  it("cut a person's text where the protocol counts, never inside a character", () => {
+    const text = `${'a'.repeat(3000)}${'😀'.repeat(600)}`;
+    const cut = liveText(text) ?? '';
+    expect(cut.length).toBeLessThanOrEqual(4000);
+    expect(cut.length).toBeGreaterThanOrEqual(3999);
+    expect(cut.endsWith('😀')).toBe(true);
+    // No lone surrogate: the cut kept whole characters.
+    expect(cut).toBe(`${'a'.repeat(3000)}${'😀'.repeat(500)}`);
+    const message = {
+      id: 'msg_1',
+      role: 'assistant',
+      text: cut,
+      citations: [],
+      attachments: 0,
+      author: 'person',
+    };
+    expect(liveResponseSchema.safeParse({ state: 'live', messages: [message] }).success).toBe(true);
+  });
+
   it('keep names plain and drop events that break the shape', () => {
     expect(personName('  Anna‮ Kowalska ')).toBe('Anna Kowalska');
     expect(personName('x'.repeat(100))).toHaveLength(64);

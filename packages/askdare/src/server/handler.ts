@@ -97,7 +97,7 @@ import {
   readJson,
 } from './http';
 import { loaderWithLook } from './launcher';
-import { createLiveChats, isActive, type LiveChats, personMessage } from './live';
+import { createLiveChats, isActive, type LiveChats, type LiveStatus, personMessage } from './live';
 import { publicConfig } from './public-config';
 import { resumeStream } from './resume-stream';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
@@ -428,7 +428,27 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     : undefined;
   /** The live state of a conversation of a bot with live chat, timeouts applied (ADR-0044). */
   const liveStatus = async (bot: Bot, conversationId: string, signal?: AbortSignal) =>
-    bot.handoff?.live && live ? (await live.status(bot, conversationId, signal)).record : undefined;
+    bot.handoff?.live && live ? live.status(bot, conversationId, signal) : undefined;
+  /** Whether the bot must stay silent: a person is asked or writing, or may be (`unknown`). */
+  const liveSilent = (status: LiveStatus | undefined): boolean =>
+    status !== undefined && (isActive(status.record?.state) || status.unknown);
+  /**
+   * A turn's hold on its conversation. For a bot with live chat, every turn takes it, as the
+   * button and the handoff form do while they open a chat, so a chat can't open while a turn
+   * runs; once held, the live state is read again, since a chat may have opened since the check
+   * before the stream (ADR-0044).
+   */
+  const lockTurn = async (bot: Bot, conversationId: string, existing: boolean) => {
+    const release = await config.limits.lockConversation(bot, conversationId);
+    if (!existing || !bot.handoff?.live || !live) return release;
+    try {
+      if (liveSilent(await live.status(bot, conversationId))) throw new AskdareError('live_chat');
+    } catch (error) {
+      await release().catch(() => undefined);
+      throw error;
+    }
+    return release;
+  };
 
   /** Each bot's view of the file store, with its own cap (ADR-0037). */
   const filesOf = new Map<string, TurnFiles>();
@@ -859,7 +879,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       await config.limits.checkLive(bot, visitorId);
       const info = await config.conversations.info(grant.conversationId, request.signal);
       if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
-      if (isActive((await liveStatus(bot, grant.conversationId, request.signal))?.state)) {
+      if (liveSilent(await liveStatus(bot, grant.conversationId, request.signal))) {
         throw new AskdareError('live_chat');
       }
     }
@@ -1042,9 +1062,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       // One turn at a time: with output checks, so turns can't settle each other's answers
       // (ADR-0022); with approval tools, so a message can't close a call that an answer is running
       // (ADR-0038).
+      // With live chat (ADR-0044), so a chat can't open while a turn runs, nor a turn start in one.
       lockConversation:
-        checksOutput(bot.guardrails) || approvalReader(bot)
-          ? (id) => config.limits.lockConversation(bot, id)
+        checksOutput(bot.guardrails) || approvalReader(bot) || (bot.handoff?.live && live)
+          ? (id) => lockTurn(bot, id, conversationId !== undefined)
           : undefined,
       onError: report,
       explain: config.explain,
@@ -1291,8 +1312,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         knowledge: bot.knowledge?.index,
         approval: approvalReader(bot),
         names: bot.handoff?.live?.names === true,
-        // Without a live chat noted, the page's own notes decide.
-        live: current?.state,
+        // The chat's state as read: an older page's chat that shows as going on takes it, or
+        // `ended` when no chat is going on. Only out of reach (`unknown`) do the page's notes decide.
+        live: current?.record?.state ?? (current && !current.unknown ? 'ended' : undefined),
       }),
     ]);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
@@ -1519,8 +1541,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const info = await config.conversations.info(conversationId, request.signal);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
     const names = bot.handoff?.live?.names === true;
-    let { record } = await live.status(bot, conversationId, request.signal);
     if (body.text !== undefined) {
+      const current = await live.status(bot, conversationId, request.signal);
+      const { record } = current;
+      if (current.unknown) {
+        // A chat whose state is out of reach has no target to send to, until the person writes.
+        throw new AskdareError('upstream_error', {
+          message: 'Your message could not reach the team. Please try again.',
+        });
+      }
       if (!record || !isActive(record.state)) {
         throw new AskdareError('live_chat', {
           message: 'This chat with the team has ended.',
@@ -1534,17 +1563,24 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           params: { max: bot.limits.maxInputChars },
         });
       }
-      await live.write(bot, conversationId, record, {
-        text,
-        subject: owner.key ?? owner.visitorId,
-        clientIp: config.clientIp(request),
-      });
+      await live.write(
+        bot,
+        conversationId,
+        { ...current, record },
+        {
+          text,
+          subject: owner.key ?? owner.visitorId,
+          clientIp: config.clientIp(request),
+        },
+      );
     }
-    const found = await live.scan(conversationId, { after: body.after, signal: request.signal });
-    const settled = await live.settle(bot, conversationId, found);
-    record = settled.record;
+    const { found, status } = await live.read(bot, conversationId, {
+      after: body.after,
+      signal: request.signal,
+    });
     return jsonResponse({
-      state: record?.state ?? 'ended',
+      // Out of reach, the chat is taken as going on: the bot is silent meanwhile.
+      state: status.record?.state ?? (status.unknown ? 'live' : 'ended'),
       messages: found.messages.map((message) => personMessage(message, names)),
       ...(found.newest ? { after: found.newest } : {}),
     });

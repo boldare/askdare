@@ -223,14 +223,35 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
 
   const countSource = config.source ?? 'chat';
 
-  /** The live chat's state while a person is asked or writing; undefined otherwise. */
+  /**
+   * The live chat's state while a person is asked or writing; undefined otherwise. A chat whose
+   * state is out of a scan's reach may be going on, so it counts as `live` (fail closed).
+   */
   const liveState = async (
     bot: Bot,
     conversationId: string,
   ): Promise<'waiting' | 'live' | undefined> => {
     if (!bot.handoff?.live || !config.live) return undefined;
-    const { record } = await config.live.status(bot, conversationId);
+    const { record, unknown } = await config.live.status(bot, conversationId);
+    if (unknown) return 'live';
     return record && isActive(record.state) ? record.state : undefined;
+  };
+
+  /**
+   * Runs `work` holding the conversation, as a turn of a bot with live chat does (ADR-0044): a
+   * chat the button or the form opens is noted before any turn can append, and none opens while
+   * a turn runs. Throws `rate_limited` while a turn holds it; the visitor asks again after it.
+   */
+  const holding = async <T>(bot: Bot, conversationId: string, work: () => Promise<T>) => {
+    if (!bot.handoff?.live || !config.live) return work();
+    const release = await config.limits.lockConversation(bot, conversationId);
+    try {
+      return await work();
+    } finally {
+      await release().catch((error: unknown) => {
+        console.error(`[askdare] could not release the conversation: ${hookError(error)}`);
+      });
+    }
   };
 
   const subjectOf = (visitor: HandoffVisitor): string =>
@@ -273,10 +294,10 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
   };
 
   /** A live chat's first note: without it, nobody's replies reach the visitor. */
-  const noteLive = async (conversationId: string, item: StoredItem): Promise<void> => {
+  const noteLive = async (conversationId: string, items: readonly StoredItem[]): Promise<void> => {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        await config.conversations.append(conversationId, [item]);
+        await config.conversations.append(conversationId, items);
         return;
       } catch (error) {
         if (attempt >= 3) {
@@ -487,7 +508,9 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           const chat = opened;
           opened = undefined;
           // Retried for a while: the note is the live chat, and an append may meet a busy store.
-          if (chat) await noteLive(conversationId, liveStateNote('waiting', chat.at, chat.target));
+          if (chat) {
+            await noteLive(conversationId, [liveStateNote('waiting', chat.at, chat.target)]);
+          }
         },
       };
     },
@@ -502,34 +525,34 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       };
     },
 
-    async fromVisitor(tokens, bot, visitor, conversationId) {
-      // A person is already asked or writing: the button asks nobody else (ADR-0044).
-      const current = await liveState(bot, conversationId);
-      if (current) return { state: current };
-      const callId = `hv_${crypto.randomUUID().replaceAll('-', '')}`;
-      const result = await start(tokens, bot, visitor, conversationId, {
-        trigger: 'visitor',
-        reason: 'visitor_asked',
-        callId,
-      });
-      if (result.live) {
-        await noteLive(
-          conversationId,
-          liveStateNote('waiting', result.live.at, result.live.target),
-        );
-      } else {
-        await note(
-          conversationId,
-          result.form
-            ? [
-                formShownNote(result.form.name, callId, result.form.purpose, visitor.locale),
-                handoffNote('requested', callId),
-              ]
-            : [handoffNote(result.state)],
-        );
-      }
-      return result.form ? { state: result.state, form: result.form } : { state: result.state };
-    },
+    fromVisitor: (tokens, bot, visitor, conversationId) =>
+      holding(bot, conversationId, async () => {
+        // A person is already asked or writing: the button asks nobody else (ADR-0044).
+        const current = await liveState(bot, conversationId);
+        if (current) return { state: current };
+        const callId = `hv_${crypto.randomUUID().replaceAll('-', '')}`;
+        const result = await start(tokens, bot, visitor, conversationId, {
+          trigger: 'visitor',
+          reason: 'visitor_asked',
+          callId,
+        });
+        if (result.live) {
+          await noteLive(conversationId, [
+            liveStateNote('waiting', result.live.at, result.live.target),
+          ]);
+        } else {
+          await note(
+            conversationId,
+            result.form
+              ? [
+                  formShownNote(result.form.name, callId, result.form.purpose, visitor.locale),
+                  handoffNote('requested', callId),
+                ]
+              : [handoffNote(result.state)],
+          );
+        }
+        return result.form ? { state: result.state, form: result.form } : { state: result.state };
+      }),
 
     async reissue(tokens, bot, visitor, conversationId, form, origin) {
       if (!bot.forms.some((each) => each.name === form.name)) return undefined;
@@ -599,55 +622,61 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
         const unavailable = grant.purpose === 'message';
         let state: FinalState;
         let opened: HandoffResult['live'];
-        // A person is already asked or writing: the form's details are noted, nobody else asked.
-        const current = await liveState(bot, conversationId);
-        if (current) {
-          await note(conversationId, [...sent, ...values]);
-          return { kind: 'sent', handoff: current };
-        }
-        const saved = async (why: 'unavailable' | 'failed'): Promise<boolean> =>
-          lead(
-            await leadReport({
-              kind: 'handoff',
-              reason: handoff.reason,
-              trigger: handoff.trigger,
-              delivered: false,
-              why,
-            }),
-          );
-        const report = (availableNow: boolean) =>
-          handoffReport(tokens, bot, reporter, conversationId, handoff, {
-            available: availableNow,
-            contact: checked.values,
-          });
-        const live = bot.handoff?.live ? config.live : undefined;
-        if (!unavailable && live) {
-          opened = await live.open(bot, await report(true));
-          state = opened
-            ? 'waiting'
-            : config.onLead && (await saved('failed'))
-              ? 'saved'
-              : 'failed';
-        } else if (!unavailable) {
-          state = (await deliver(await report(true)))
-            ? 'sent'
-            : config.onLead && (await saved('failed'))
-              ? 'saved'
-              : 'failed';
-        } else if (config.onLead) {
-          state = (await saved('unavailable')) ? 'saved' : 'failed';
-        } else {
-          state = (await deliver(await report(false))) ? 'saved' : 'failed';
-        }
-        count(bot, visitor, state);
-        // The values right after the sent note, which is where the history looks for them.
-        await note(conversationId, [
-          ...sent,
-          ...values,
-          handoffNote(state, callId),
-          ...(opened ? [liveStateNote('waiting', opened.at, opened.target)] : []),
-        ]);
-        return { kind: 'sent', handoff: state };
+        return await holding(bot, conversationId, async (): Promise<FormSubmission> => {
+          // A person is already asked or writing: the form's details are noted, nobody else asked.
+          const current = await liveState(bot, conversationId);
+          if (current) {
+            await note(conversationId, [...sent, ...values]);
+            return { kind: 'sent', handoff: current };
+          }
+          const saved = async (why: 'unavailable' | 'failed'): Promise<boolean> =>
+            lead(
+              await leadReport({
+                kind: 'handoff',
+                reason: handoff.reason,
+                trigger: handoff.trigger,
+                delivered: false,
+                why,
+              }),
+            );
+          const report = (availableNow: boolean) =>
+            handoffReport(tokens, bot, reporter, conversationId, handoff, {
+              available: availableNow,
+              contact: checked.values,
+            });
+          const live = bot.handoff?.live ? config.live : undefined;
+          if (!unavailable && live) {
+            opened = await live.open(bot, await report(true));
+            state = opened
+              ? 'waiting'
+              : config.onLead && (await saved('failed'))
+                ? 'saved'
+                : 'failed';
+          } else if (!unavailable) {
+            state = (await deliver(await report(true)))
+              ? 'sent'
+              : config.onLead && (await saved('failed'))
+                ? 'saved'
+                : 'failed';
+          } else if (config.onLead) {
+            state = (await saved('unavailable')) ? 'saved' : 'failed';
+          } else {
+            state = (await deliver(await report(false))) ? 'saved' : 'failed';
+          }
+          count(bot, visitor, state);
+          // The values right after the sent note, which is where the history looks for them.
+          const items = [...sent, ...values, handoffNote(state, callId)];
+          // An opened chat's note is retried: without it, nobody's replies reach the visitor.
+          if (opened) {
+            await noteLive(conversationId, [
+              ...items,
+              liveStateNote('waiting', opened.at, opened.target),
+            ]);
+          } else {
+            await note(conversationId, items);
+          }
+          return { kind: 'sent', handoff: state };
+        });
       } catch (error) {
         await claim.release().catch(() => undefined);
         throw error;

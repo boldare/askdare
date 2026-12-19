@@ -206,7 +206,7 @@ A live handoff ends `waiting` where a one-way one ends `sent`: the model's call,
 Takes `{ "botId", "resumeToken", "after"?, "text"? }` with the `Bearer` token, and the same-origin check of every endpoint. It answers `200` with `{ "state", "messages", "after"? }`:
 
 - **`state`** is the conversation's live state, the timeouts applied: `waiting`, `live`, `ended` or `missed`. A conversation without a live chat answers `ended`.
-- **`messages`** are the person's messages after `after`, oldest first, as history messages with `author: "person"`: `{ "id", "role": "assistant", "text", "citations": [], "attachments": 0, "author": "person", "name"? }`. Without `after`, those of the current live chat. The visitor's own messages aren't echoed back. `text` is untrusted Markdown of at most 4,000 characters, rendered through the answers' sanitizer; `name` is plain text on one line, 1 to 64 characters, sent only when the bot shows names.
+- **`messages`** are the person's messages after `after`, oldest first, as history messages with `author: "person"`: `{ "id", "role": "assistant", "text", "citations": [], "attachments": 0, "author": "person", "name"? }`. Without `after`, those of the current live chat. The visitor's own messages aren't echoed back. `text` is untrusted Markdown of at most 4,000 UTF-16 code units (JavaScript's `length`), rendered through the answers' sanitizer; `name` is plain text on one line, 1 to 64 characters, sent only when the bot shows names.
 - **`after`** is the newest item's ID: send it back as `after` on the next read. Opaque, at most 256 characters; absent while the conversation is empty.
 - **`text`** is the visitor's message to the person, sent to the team's tool and stored, answered without a turn. Trimmed, it must have 1 to the bot's `maxInputChars` characters (`400`, key `error.messageLength`). Outside `waiting` and `live` it is refused with `409` and the code `live_chat`. When the team's tool refuses it, the answer is `502` with `upstream_error` and nothing is stored: send it again.
 
@@ -218,7 +218,9 @@ A bot without live chat answers `404`. Reads and messages have their own limits:
 
 ### `POST /messages` while a person is asked or writing
 
-Answers `409` with the code `live_chat` and no stream: the message goes through `POST /live`. The bot runs no model call until the chat is `ended` or `missed`.
+Answers `409` with the code `live_chat` and no stream: the message goes through `POST /live`. The bot runs no model call until the chat is `ended` or `missed`. In a rare race, a chat that opens between that check and the turn's start ends the stream with a single `error` event with `live_chat` instead.
+
+For a bot with live chat, one writer holds a conversation at a time: `POST /handoff` and `POST /forms` answer `429` with `rate_limited` while an answer is still on its way, and open nothing; ask again once it has ended.
 
 ### The inbound route
 

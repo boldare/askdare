@@ -451,6 +451,8 @@ If the channel can't open the chat, the request ends as `saved` (with `onLead` a
 - **A person's messages** are stored in the conversation as assistant messages after a note, `[askdare:live] person <time>`, so history, reloads, the console and the model after the chat all see them. History marks them `author: 'person'`; they have no rating, sources or options. With `names: true` they carry the person's display name, kept as plain text of up to 64 characters.
 - **The chat reads them** by polling `POST /live` every few seconds while the page is visible ([Protocol](protocol.md#post-live)). Each read is one page of your conversation store, so every shared store works across instances; the in-memory store serves one instance only. Use a shared limits store too (Upstash), so an inbound event is applied once across instances.
 - **After the chat,** the model reads what was said, between the notes, and is told not to repeat it.
+- **One at a time:** for a bot with live chat, each answer holds its conversation, and so do the button and the handoff form while they open a chat, so a chat never opens under an answer that is still on its way. Pressed meanwhile, they answer `429` with `rate_limited`; the visitor asks again once the answer has ended.
+- **Long chats:** every 200 items or so, a message carries a copy of the chat's state note, so the server finds the state in one read however long the chat runs. If it ever can't (1,000 items back with no state note), it takes the chat as going on: the bot stays silent until the person writes again or the chat is quiet for `idleMinutes`.
 
 ### Your own live channel
 
@@ -479,9 +481,10 @@ const channel: LiveChannel = {
 };
 ```
 
+- **Escape the visitor's text.** `send` gets it raw, trimmed and nothing more, and so do the report's texts in `open`: askdare doesn't know your vendor's markup. Escape it before posting, or the visitor can mention, link or format as your vendor reads it (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which defuses `<!channel>`, `<@U123>` and `<https://example.com|label>`).
 - **`open`, `send` and `close`** have 10 seconds each; a throw or the deadline is a failure, reported to `onError` by the error's class name. A failed `open` fails the handoff; a failed `send` answers the visitor's message with an error and stores nothing, so they can send it again.
 - **`receive`** gets every request to `POST <basePath>/handoff/<name>`, which has none of the chat's checks: it is the only thing that authenticates the vendor. The body is at most 64 KB, and requests are limited per IP. Return the vendor's response at once; askdare applies the events after it (`after()` on Next.js), at most 20 a request.
-- **An event** is `{ kind: 'message', ref, id, target, text, name? }` or `{ kind: 'end', ref, id, target }`. `ref` is the sealed reference `open()` got, `target` the one `open()` returned, and `id` the vendor's event ID: each is applied once in 10 minutes, so retries are safe. `text` is plain Markdown of at most 4,000 characters.
+- **An event** is `{ kind: 'message', ref, id, target, text, name? }` or `{ kind: 'end', ref, id, target }`. `ref` is the sealed reference `open()` got, `target` the one `open()` returned, and `id` the vendor's event ID: each is applied once in 10 minutes, so retries are safe. `text` is plain Markdown, cut at 4,000 UTF-16 code units (JavaScript's `length`).
 - **An event for a chat that is over,** or whose conversation was deleted, gets `close(target, 'gone')` once, so the person learns the visitor has gone.
 - **The target** must match `[A-Za-z0-9._:-]{1,128}`: it is stored in the conversation's notes.
 

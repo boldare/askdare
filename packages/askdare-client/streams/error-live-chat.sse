@@ -1,14 +1,6 @@
 : ok
 
 id: 1
-event: conversation.created
-data: {"type":"conversation.created","resumeToken":"resume-1"}
-
-id: 2
-event: user.ack
-data: {"type":"user.ack","messageId":"msg-1"}
-
-id: 3
 event: error
 data: {"type":"error","code":"live_chat","message":"A person from the team is handling this chat. Your message goes to them."}
 
