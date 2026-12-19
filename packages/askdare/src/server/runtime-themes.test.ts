@@ -8,7 +8,7 @@ import { getChatConfig } from '../next/get-chat-config';
 import { getEmbedConfig } from '../next/get-embed-config';
 import { defineTheme } from '../theme/theme';
 import { consoleBotView } from './admin-console';
-import { type EmbedAssets, embedConfig, lookConfigs } from './embed-page';
+import { type EmbedAssets, embedConfig } from './embed-page';
 import { createRequestHandler } from './handler';
 import { launcherLook, loaderWithLook } from './launcher';
 import { publicConfig } from './public-config';
