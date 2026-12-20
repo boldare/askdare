@@ -434,6 +434,11 @@ export function createChatStore(
         loaded = true;
         before = page.before;
         set({ messages: page.messages.map(fromHistory), earlier: before ? 'more' : 'none' });
+        // A long live chat can push the answer that asked for a person off the latest page, and
+        // its state with it: read it once (ADR-0044).
+        if (config.handoff && before && !page.messages.some((message) => message.handoff)) {
+          void talk();
+        }
       })
       .catch((error: unknown) => {
         // A refused session says why (explained in development); anything else is generic.

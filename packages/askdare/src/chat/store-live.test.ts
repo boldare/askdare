@@ -430,6 +430,51 @@ describe('a live chat', () => {
     expect(reads()).toHaveLength(2);
   });
 
+  it('reads once on load when the answer that asked for a person is on an older page', async () => {
+    const handoff = testConfig({ handoff: true });
+    const visit = (live: () => LiveResponse | Response, before?: string) =>
+      ready(
+        {
+          historyPage: () => ({
+            messages: [
+              person('p1', 'Earlier'),
+              { ...handedOff('live')[0], id: 'u9' } as HistoryMessage,
+            ],
+            ...(before ? { before } : {}),
+          }),
+          live,
+        },
+        handoff,
+      );
+    // Still live: the state goes on the latest message, and reads go on.
+    const going = await visit(
+      () => ({ state: 'live', messages: [person('p2', 'Still here')] }),
+      'older',
+    );
+    await settle();
+    expect(going.reads()).toHaveLength(1);
+    expect(going.store.getSnapshot().messages.map(({ id, handoff: state }) => [id, state])).toEqual(
+      [
+        ['p1', undefined],
+        ['u9', 'live'],
+        ['p2', undefined],
+      ],
+    );
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(going.reads()).toHaveLength(2);
+    going.store.stop();
+    // Over, or never live: nothing changes, and no more reads.
+    const over = await visit(() => ({ state: 'ended', messages: [] }), 'older');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(over.reads()).toHaveLength(1);
+    expect(over.store.getSnapshot().messages.every((message) => !message.handoff)).toBe(true);
+    over.store.stop();
+    // The whole conversation shown: nothing to read.
+    const whole = await visit(() => ({ state: 'ended', messages: [] }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(whole.reads()).toHaveLength(0);
+  });
+
   it("doesn't ask for a person again while one is asked or writing", async () => {
     const { store, server } = await ready({
       history: handedOff('waiting'),

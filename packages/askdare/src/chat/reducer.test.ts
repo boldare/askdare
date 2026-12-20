@@ -239,9 +239,13 @@ describe('a live chat (ADR-0044)', () => {
     expect(after.map(({ id }) => id)).toEqual(['u1', 'a1', 'u2', 'p2', 'p3']);
   });
 
-  it('puts the state on the latest message when no answer asked for a person', () => {
-    const after = applyLive([message('u1', { role: 'user' })], { state: 'ended', messages: [] });
-    expect(after[0]?.handoff).toBe('ended');
+  it('puts a live state on the latest message when no answer asked for a person', () => {
+    const visited = [message('u1', { role: 'user' })];
+    expect(applyLive(visited, { state: 'live', messages: [] })[0]?.handoff).toBe('live');
+    // A chat that is over, or that never was, shows nothing.
+    for (const state of ['ended', 'missed'] as const) {
+      expect(applyLive(visited, { state, messages: [] })[0]).toBe(visited[0]);
+    }
   });
 
   it("knows a live chat by the latest handoff's state", () => {

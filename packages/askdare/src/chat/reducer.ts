@@ -27,16 +27,18 @@ export const fromHistory = (message: HistoryMessage): ChatMessage => ({
 
 /**
  * The messages after an answer of `POST /live` (ADR-0044): the live chat's state on the message
- * that carries the latest handoff, or on the latest message when the chat didn't know of one
- * (another tab opened it, or its request is on an older page), then the person's new messages.
- * The answer has the person's messages after the cursor, or all of the chat's without one, oldest
- * first: those up to the last one shown are shown already, or older than the page shown.
+ * that carries the latest handoff, then the person's new messages. When the chat knew of no
+ * handoff (another tab opened it, or its request is on an older page), a person asked or writing
+ * goes on the latest message, and a chat that is over changes nothing. The answer has the person's
+ * messages after the cursor, or all of the chat's without one, oldest first: those up to the last
+ * one shown are shown already, or older than the page shown.
  */
 export function applyLive(
   messages: readonly ChatMessage[],
   { state, messages: replies }: LiveResponse,
 ): readonly ChatMessage[] {
-  const answer = messages.findLast((message) => message.handoff) ?? messages.at(-1);
+  const asked = messages.findLast((message) => message.handoff);
+  const answer = asked ?? (state === 'waiting' || state === 'live' ? messages.at(-1) : undefined);
   return [
     // A new object only for a change, so a quiet read doesn't render the message again.
     ...messages.map((message) =>
