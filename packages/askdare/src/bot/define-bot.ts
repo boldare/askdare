@@ -85,6 +85,14 @@ export interface BotLimits {
   readonly uploadsPerIpPerHour?: number;
   /** File uploads per UTC day across all visitors; bounds storage, since unsent files cost no tokens. Default 500. */
   readonly uploadsPerDay?: number;
+  /** Form submissions per visitor per minute, when the bot has forms. Default 5. */
+  readonly formsPerVisitorPerMinute?: number;
+  /** Form submissions per client IP per minute, across visitors. Default 5. */
+  readonly formsPerIpPerMinute?: number;
+  /** Form submissions per visitor per UTC day. Default 20. */
+  readonly formsPerVisitorPerDay?: number;
+  /** Form submissions per client IP per UTC day, across visitors. Default 20. */
+  readonly formsPerIpPerDay?: number;
   /** Dictations per visitor per hour, when voice input is on. Default 30. */
   readonly transcriptionsPerVisitorPerHour?: number;
   /** Seconds of speech transcribed per UTC day across all visitors (billed by duration). Default 3600. */
@@ -587,6 +595,10 @@ const DEFAULT_LIMITS: ResolvedLimits = {
   uploadsPerVisitorPerHour: 20,
   uploadsPerIpPerHour: 60,
   uploadsPerDay: 500,
+  formsPerVisitorPerMinute: 5,
+  formsPerIpPerMinute: 5,
+  formsPerVisitorPerDay: 20,
+  formsPerIpPerDay: 20,
   transcriptionsPerVisitorPerHour: 30,
   voiceSecondsPerDay: 3_600,
   voiceSecondsPerIpPerDay: 600,
@@ -730,6 +742,10 @@ const definitionShape = z.object({
       uploadsPerVisitorPerHour: z.number().int().min(1).max(1_000).optional(),
       uploadsPerIpPerHour: z.number().int().min(1).max(10_000).optional(),
       uploadsPerDay: z.number().int().min(1).max(1_000_000).optional(),
+      formsPerVisitorPerMinute: z.number().int().min(1).max(1_000).optional(),
+      formsPerIpPerMinute: z.number().int().min(1).max(10_000).optional(),
+      formsPerVisitorPerDay: z.number().int().min(1).max(10_000).optional(),
+      formsPerIpPerDay: z.number().int().min(1).max(100_000).optional(),
       transcriptionsPerVisitorPerHour: z.number().int().min(1).max(1_000).optional(),
       voiceSecondsPerDay: z.number().int().min(60).optional(),
       voiceSecondsPerIpPerDay: z.number().int().min(60).optional(),

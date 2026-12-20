@@ -308,7 +308,7 @@ After a reload, `POST /history` returns them as `forms: [{ "callId", "name", "pu
 
 - **Already sent:** `409` with `invalid_input` and the key `error.form.sent`.
 - **Not this visitor's:** `404` with `not_found` for a handle of another visitor or bot, or a forged one.
-- **Too many:** `429` with `rate_limited`, over 5 submissions a minute or 20 a day per visitor.
+- **Too many:** `429` with `rate_limited`, over the bot's form limits: by default 5 submissions a minute or 20 a day per visitor, and the same per IP.
 
 Older clients ignore the event and the history field and never call the endpoint, so forms are additive in protocol version 1.
 

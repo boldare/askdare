@@ -698,6 +698,14 @@ interface BotLimits {
   readonly uploadsPerIpPerHour?: number;
   /** File uploads per UTC day across all visitors; bounds storage, since unsent files cost no tokens. Default 500. */
   readonly uploadsPerDay?: number;
+  /** Form submissions per visitor per minute, when the bot has forms. Default 5. */
+  readonly formsPerVisitorPerMinute?: number;
+  /** Form submissions per client IP per minute, across visitors. Default 5. */
+  readonly formsPerIpPerMinute?: number;
+  /** Form submissions per visitor per UTC day. Default 20. */
+  readonly formsPerVisitorPerDay?: number;
+  /** Form submissions per client IP per UTC day, across visitors. Default 20. */
+  readonly formsPerIpPerDay?: number;
   /** Dictations per visitor per hour, when voice input is on. Default 30. */
   readonly transcriptionsPerVisitorPerHour?: number;
   /** Seconds of speech transcribed per UTC day across all visitors (billed by duration). Default 3600. */
@@ -1061,8 +1069,9 @@ interface EmbedRootProps {
  * `Root` for your own page in the widget's iframe (ADR-0018): the page at a bot's `embedPath`.
  * It connects to the loader on the embedding site exactly as askdare's own iframe does: the
  * visitor's identity, `askdare('configure')`, the events for `askdare('on')`, hiding and closing
- * the panel, and language switches. Put `DefaultChat`, an ejected copy of it or your own markup
- * inside; `DefaultChat` then owns the document and shows a close button. Render one per page.
+ * the panel, and switches of language and look. Put `DefaultChat`, an ejected copy of it or your
+ * own markup inside; `DefaultChat` then owns the document and shows a close button. Render one
+ * per page.
  */
 export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRootProps): ReactElement;
 export type { EmbedChatConfig, EmbedRootProps };
@@ -2119,23 +2128,31 @@ interface DefaultPanelProps {
 interface ThemeProps extends ComponentProps<"div"> {
   /** Overrides the bot's color scheme, for example to follow your site's dark mode switch. */
   readonly colorScheme?: "auto" | "light" | "dark" | undefined;
+  /**
+   * One of the bot's looks by name (`widget.themes`), or `default` for its own. Switching keeps
+   * the conversation, the draft and an answer under way; a name the bot doesn't list shows its
+   * own look.
+   */
+  readonly theme?: string | undefined;
 }
 /**
  * The theme root of a chat inside a page: sets the bot's tokens (`--ask-*`) and variant attributes
  * for everything inside it, and loads the bot's theme and fonts from the chat route. Size it with
  * `className` or `style`; the chat fills it.
  */
-export declare function Theme({ colorScheme, children, ...props }: ThemeProps): ReactElement;
+export declare function Theme({ colorScheme, theme, children, ...props }: ThemeProps): ReactElement;
 interface DefaultChatProps extends DefaultPanelProps {
   /** On the element that holds the chat. Give it a height: the chat fills it. */
   readonly className?: string | undefined;
   readonly colorScheme?: ThemeProps["colorScheme"];
+  /** One of the bot's looks by name, or `default`; see `Theme`. */
+  readonly theme?: ThemeProps["theme"];
 }
 /**
  * The widget's look inside your page: `<Root config={config}><DefaultChat className="…" /></Root>`.
  * It loads its stylesheets from the chat route, so there is nothing to import or configure.
  */
-export declare function DefaultChat({ className, colorScheme, ...panel }: DefaultChatProps): ReactElement;
+export declare function DefaultChat({ className, colorScheme, theme, ...panel }: DefaultChatProps): ReactElement;
 /**
  * Stable error codes sent to clients. The accompanying message never contains internals.
  * `live_chat` (409): the live chat's state doesn't allow the request (ADR-0044). On
@@ -2574,6 +2591,7 @@ interface ChatBot {
   readonly disclosure: false | {
     readonly privacyUrl: string | undefined;
   };
+  /** The preset and variants of the look on screen, which `Theme`'s `theme` switches (ADR-0041). */
   readonly preset: PresetName;
   readonly variants: ThemeVariants;
   /** What visitors may attach; undefined when attachments are off. */

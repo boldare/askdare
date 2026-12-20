@@ -67,6 +67,8 @@ const assistant = {
           sessionsPerIpPerHour: 1000,
           conversationsPerIpPerHour: 1000,
           messagesPerIpPerMinute: 1000,
+          formsPerIpPerMinute: 1000,
+          formsPerIpPerDay: 1000,
         }
       : {}),
   },

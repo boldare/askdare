@@ -7,7 +7,8 @@ import {
   useMemo,
   useSyncExternalStore,
 } from 'react';
-import type { ChatAttachments, ChatConfig } from '../chat/config';
+import type { ChatAttachments, ChatConfig, ChatLook } from '../chat/config';
+import type { PageLook } from '../chat/host-bridge';
 import type { Translate } from '../chat/reducer';
 import type { ChatMessage, ChatState } from '../chat/state';
 import type { ChatActions, ChatStore } from '../chat/store';
@@ -28,6 +29,7 @@ export interface ChatBot {
   readonly locale: string;
   /** The AI notice under the message field, with an optional privacy policy link; false when off. */
   readonly disclosure: false | { readonly privacyUrl: string | undefined };
+  /** The preset and variants of the look on screen, which `Theme`'s `theme` switches (ADR-0041). */
   readonly preset: PresetName;
   readonly variants: ThemeVariants;
   /** What visitors may attach; undefined when attachments are off. */
@@ -72,6 +74,17 @@ export function useFrame(): Frame | null {
 }
 const MessageContext = createContext<ChatMessage | null>(null);
 
+/**
+ * The look for the chat below (ADR-0041): the one `Theme` shows, or above it the one the embedding
+ * page asked for, from `EmbedRoot` and the iframe. Internal; `useChat().bot` reads it.
+ */
+export const LookContext: Context<PageLook> = createContext<PageLook>({});
+
+/** One of the bot's looks by name; undefined for a name it doesn't list or a bot with one look. */
+export function chatLook({ themes }: ChatConfig, name = ''): ChatLook | undefined {
+  return themes && Object.hasOwn(themes, name) ? themes[name] : undefined;
+}
+
 /** Provides a chat store made outside `Root`, as `EmbedRoot` and the iframe make theirs. */
 export function ChatProvider({
   store,
@@ -113,6 +126,8 @@ export function useChat(): Chat {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
   const { config } = store;
   const { page } = state;
+  // The look on screen: `bot.variants` decide the markup, such as where reply options go.
+  const look = chatLook(config, useContext(LookContext).theme) ?? config.widget;
   const bot = useMemo<ChatBot>(
     () => ({
       id: config.botId,
@@ -124,14 +139,14 @@ export function useChat(): Chat {
       avatar: config.widget.avatar,
       locale: config.widget.locale,
       disclosure: config.widget.disclosure,
-      preset: config.widget.preset,
-      variants: config.widget.variants,
+      preset: look.preset,
+      variants: look.variants,
       attachments: config.attachments,
       maxDictationSeconds: config.voice?.maxSeconds,
       texts: config.widget.texts,
       forms: config.forms ?? [],
     }),
-    [config, page],
+    [config, page, look],
   );
   return { state, actions: store.actions, bot, t: store.t };
 }
