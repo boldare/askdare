@@ -8,6 +8,6 @@ New package `@boldare/askdare-slack`: a live channel for handoff and live chat i
 - Your team replies in the thread, and a ✅ on the request ends the chat. Slack calls `POST <basePath>/handoff/slack`: every request is verified by its signature (HMAC-SHA256 over the raw body, in constant time) and a five-minute window, and a reply counts only in a thread whose request this app posted. Slack's retries are applied once.
 - The visitor's text is escaped and posted with `parse: 'none'`, `mrkdwn: false`, no `link_names` and no unfurling, so a typed `<!channel>` notifies nobody. A person's reply reaches the chat as Markdown (links for http(s) and mailto, mentions as plain text), through the chat's sanitizer. Files get an answer in the thread and aren't forwarded.
 - With `names: true` and the `users:read` scope, each person's display name is read once an hour and shown for bots with `handoff.live.names`.
-- A `429` gets one retry after `Retry-After` within the call's ten seconds. It logs nothing, and its errors carry no token, secret or message text. It has no dependencies.
+- A `429` gets one retry after `Retry-After` within the call's ten seconds. It logs only a setup mistake that makes replies do nothing, such as a missing scope, once per Slack error code; its warning and errors carry no token, secret, channel or message text. It has no dependencies.
 
 See [Handoff to a person](https://askdare.vercel.app/docs/handoff#slack).

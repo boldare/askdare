@@ -188,6 +188,29 @@ export function createSlackHandoff(
   /** `<channel>:<ts>` of a top-level message → its reference, or null when it isn't a request. */
   const parents = new Bounded<string | null>();
   const people = new Bounded<{ readonly name: string | undefined; readonly at: number }>();
+  /** Events whose files notice this instance posted, so Slack's retries don't post it again. */
+  const notified = new Bounded<true>();
+  /** Slack's error codes already warned about, once per instance. */
+  const warned = new Set<string>();
+
+  /**
+   * A refusal for good, such as `missing_scope` or `not_in_channel`, makes replies and ✅ do
+   * nothing: say so once per error code. The warning holds the method, Slack's error code and a
+   * hint, never a token, a channel, a message's text or a person.
+   */
+  function warnOnce(error: unknown): void {
+    const code = error instanceof SlackHandoffError ? (error.code ?? error.message) : 'unknown';
+    if (warned.has(code)) return;
+    warned.add(code);
+    const reason = error instanceof SlackHandoffError ? error.message : 'Slack could not be read.';
+    const scopes =
+      code === 'missing_scope'
+        ? ' Reading a request needs channels:history, or groups:history for a private channel.'
+        : '';
+    console.warn(
+      `${PREFIX} replies and ✅ in Slack are ignored until this is fixed: ${reason}${scopes}`,
+    );
+  }
 
   const context = (
     signal: AbortSignal | undefined,
@@ -249,7 +272,9 @@ export function createSlackHandoff(
         call,
       );
     } catch (error) {
-      return error instanceof SlackHandoffError && error.transient ? 'failed' : 'none';
+      if (error instanceof SlackHandoffError && error.transient) return 'failed';
+      warnOnce(error);
+      return 'none';
     }
     const messages = answer['messages'];
     const message = Array.isArray(messages) && isObject(messages[0]) ? messages[0] : undefined;
@@ -372,8 +397,6 @@ export function createSlackHandoff(
       if (envelope['type'] !== 'event_callback' || !id || !appId || !event) {
         return { response: ack(), events: [] };
       }
-      // A retry means Slack didn't see the first answer in time: its notice may be posted already.
-      const retry = request.headers.has('x-slack-retry-num');
       const call = context(undefined, timings.receiveBudgetMs, false);
       const failed = { response: new Response(null, { status: 503 }), events: [] };
 
@@ -428,7 +451,10 @@ export function createSlackHandoff(
       if (found === 'failed') return failed;
       if (found === 'none') return { response: ack(), events: [] };
       if (hasFiles) {
-        if (!retry) {
+        // Once per event: Slack's retry of an event this instance answered (its answer was slow)
+        // doesn't post it again, and a retry after a `503` (nothing posted yet) does.
+        if (!notified.has(id)) {
+          notified.set(id, true);
           await post({ channel, thread_ts: threadTs, text: FILES_NOTICE }, call).catch(
             () => undefined,
           );
@@ -457,7 +483,8 @@ export function createSlackHandoff(
  * channel, and with live chat it opens a thread there. The team answers the visitor in the thread
  * and ends the chat with a ✅ reaction on the request. Slack calls
  * `POST <basePath>/handoff/slack`, verified by the app's signing secret. Uses `fetch` and
- * `node:crypto`, with no Slack SDK, and logs nothing.
+ * `node:crypto`, with no Slack SDK. It logs only a setup mistake that makes replies do nothing,
+ * once per Slack error code, with no token, channel, text or person in it.
  */
 export function slackHandoff(options: SlackHandoffOptions): LiveChannel {
   return createSlackHandoff(options, TIMINGS);

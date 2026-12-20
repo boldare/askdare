@@ -87,6 +87,18 @@ const reply = (threadTs: string, fields: Record<string, unknown> = {}) =>
     ...fields,
   });
 
+/** A ✅ (or another reaction) on a message, as Slack's `reaction_added` event. */
+const reaction = (ts: string, fields: Record<string, unknown> = {}) =>
+  envelope({
+    type: 'reaction_added',
+    user: 'U0PERSON01',
+    reaction: 'white_check_mark',
+    item_user: 'U0BOTUSER1',
+    item: { type: 'message', channel: CHANNEL, ts },
+    event_ts: '1790000600.000100',
+    ...fields,
+  });
+
 const receive = (payload: unknown, extra: Parameters<typeof signedRequest>[2] = {}) =>
   channel.receive(signedRequest(URL_, payload, extra));
 
@@ -474,6 +486,25 @@ describe('receive: replies', () => {
     expect(slack.callsOf('chat.postMessage')).toHaveLength(3);
   });
 
+  it('answers a file once even when the first delivery failed and Slack retries it', async () => {
+    const { ts } = await opened();
+    const file = reply(ts, { subtype: 'file_share', files: [{ id: 'F0123' }] });
+    const notices = () =>
+      slack.callsOf('chat.postMessage').filter((call) => call.params['text'] === FILES_NOTICE);
+    // The lookup is limited: 503, nothing posted, so Slack sends the event again.
+    slack.script('conversations.history', { status: 429, headers: { 'retry-after': '1' } });
+    expect((await receive(file)).response.status).toBe(503);
+    expect(notices()).toHaveLength(0);
+    // Slack's retry (after an http_error) posts the notice, and a later retry doesn't repeat it.
+    expect((await receive(file, { retryNum: 1 })).response.status).toBe(200);
+    expect(notices()).toHaveLength(1);
+    await receive(file, { retryNum: 2 });
+    expect(notices()).toHaveLength(1);
+    // Another file, another event: its own notice.
+    await receive(reply(ts, { subtype: 'file_share', files: [{ id: 'F0456' }] }));
+    expect(notices()).toHaveLength(2);
+  });
+
   it('asks Slack to retry when the parent lookup fails for a while, and caches nothing', async () => {
     const { ts } = await opened();
     slack.script('conversations.history', { status: 500 });
@@ -489,15 +520,42 @@ describe('receive: replies', () => {
     expect((await receive(reply(ts))).events).toHaveLength(1);
   });
 
-  it('drops a reply when the lookup is refused for good, such as a missing scope', async () => {
+  it('drops a reply when the lookup is refused for good, and warns once per error code', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { ts } = await opened();
-    slack.script('conversations.history', {
-      status: 200,
-      body: { ok: false, error: 'missing_scope' },
-    });
+    const refusal = (error: string) => ({ status: 200, body: { ok: false, error } }) as const;
+    slack.script('conversations.history', refusal('missing_scope'), refusal('missing_scope'));
     const { response, events } = await receive(reply(ts));
     expect(response.status).toBe(200);
     expect(events).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [line] = warn.mock.calls[0] ?? [];
+    expect(line).toBe(
+      "[askdare] slackHandoff: replies and ✅ in Slack are ignored until this is fixed: Slack refused conversations.history (missing_scope). Add the scope to the app's manifest and reinstall it (see the README). Reading a request needs channels:history, or groups:history for a private channel.",
+    );
+
+    // The same code again: no second warning. Another code: one more.
+    await receive(reply(ts, { ts: '1790000501.000100' }));
+    expect(warn).toHaveBeenCalledTimes(1);
+    slack.script('conversations.history', refusal('not_in_channel'));
+    await receive(reaction(ts));
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[1]?.[0])).toMatch(/\(not_in_channel\)\. Invite the app/);
+    for (const [logged] of warn.mock.calls) {
+      for (const value of [
+        BOT_TOKEN,
+        SIGNING_SECRET,
+        PERSON_TEXT,
+        REF,
+        CHANNEL,
+        ts,
+        'U0PERSON01',
+      ]) {
+        expect(String(logged)).not.toContain(value);
+      }
+    }
+    // Nothing was cached: once the setup is fixed, the reply goes.
+    expect((await receive(reply(ts, { ts: '1790000502.000100' }))).events).toHaveLength(1);
   });
 
   it("reads the person's display name with names on, once per person", async () => {
@@ -534,17 +592,6 @@ describe('receive: replies', () => {
 });
 
 describe('receive: ending by reaction', () => {
-  const reaction = (ts: string, fields: Record<string, unknown> = {}) =>
-    envelope({
-      type: 'reaction_added',
-      user: 'U0PERSON01',
-      reaction: 'white_check_mark',
-      item_user: 'U0BOTUSER1',
-      item: { type: 'message', channel: CHANNEL, ts },
-      event_ts: '1790000600.000100',
-      ...fields,
-    });
-
   it('ends the chat on ✅ on the request message', async () => {
     const { target, ts } = await opened();
     const payload = reaction(ts);

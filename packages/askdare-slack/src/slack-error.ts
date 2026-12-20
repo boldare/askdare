@@ -7,12 +7,19 @@ export class SlackHandoffError extends Error {
   override readonly name: 'SlackHandoffError' = 'SlackHandoffError';
   /** True when a later attempt may succeed: a network error, a timeout, a `429` or a `5xx`. */
   readonly transient: boolean;
+  /** Slack's error code, such as `missing_scope`, when Slack answered `ok: false` with one. */
+  readonly code: string | undefined;
 
   constructor(
     message: string,
-    options: { readonly transient?: boolean; readonly cause?: unknown } = {},
+    options: {
+      readonly transient?: boolean;
+      readonly code?: string | undefined;
+      readonly cause?: unknown;
+    } = {},
   ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.transient = options.transient ?? false;
+    this.code = options.code;
   }
 }
