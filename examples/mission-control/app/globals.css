@@ -1,0 +1,28 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 3rem 1.5rem;
+}
+
+/* The chat fills the element it is given. */
+.space-chat {
+  height: min(680px, 80vh);
+  overflow: hidden;
+  border: 1px solid #d9dce3;
+  border-radius: 12px;
+}
+
+.credits {
+  color: #5b6170;
+  font-size: 0.8rem;
+}
