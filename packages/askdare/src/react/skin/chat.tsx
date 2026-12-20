@@ -12,13 +12,20 @@ export interface DefaultChatProps extends DefaultPanelProps {
   /** On the element that holds the chat. Give it a height: the chat fills it. */
   readonly className?: string | undefined;
   readonly colorScheme?: ThemeProps['colorScheme'];
+  /** One of the bot's looks by name, or `default`; see `Theme`. */
+  readonly theme?: ThemeProps['theme'];
 }
 
 /** The chat with this folder's look: `<Root config={config}><DefaultChat className="…" /></Root>`. */
-export function DefaultChat({ className, colorScheme, ...panel }: DefaultChatProps): ReactElement {
+export function DefaultChat({
+  className,
+  colorScheme,
+  theme,
+  ...panel
+}: DefaultChatProps): ReactElement {
   return (
     // data-ask-skin: the skin's rules reach only inside this element, never a headless chat.
-    <Theme className={className} colorScheme={colorScheme} data-ask-skin="">
+    <Theme className={className} colorScheme={colorScheme} theme={theme} data-ask-skin="">
       <DefaultPanel {...panel} />
     </Theme>
   );

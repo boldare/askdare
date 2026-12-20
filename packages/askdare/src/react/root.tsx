@@ -55,7 +55,8 @@ export function checkConfig(config: ChatConfig): void {
     );
   }
   // The stylesheets come from the same route: a config must not point them anywhere else.
-  for (const href of Object.values(config.styles ?? {})) {
+  const looks = Object.values(config.themes ?? {}).map((look) => look.href);
+  for (const href of [...Object.values(config.styles ?? {}), ...looks]) {
     if (!href.startsWith(`${config.basePath}/`) || href.includes('//') || href.includes('\\')) {
       throw new TypeError(`[askdare] The chat's stylesheets must come from ${config.basePath}.`);
     }

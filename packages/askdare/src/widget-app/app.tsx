@@ -1,8 +1,9 @@
-import { type ReactElement, useEffect, useMemo } from 'react';
-import type { HostBridge } from '../chat/host-bridge';
+import { type ReactElement, useEffect, useMemo, useState } from 'react';
+import type { HostBridge, PageLook } from '../chat/host-bridge';
 import type { ChatStore } from '../chat/store';
-import { ChatProvider } from '../react/context';
+import { ChatProvider, LookContext } from '../react/context';
 import { DefaultPanel } from '../react/skin';
+import { switchLook } from './look';
 
 export interface AppProps {
   readonly store: ChatStore;
@@ -27,9 +28,17 @@ export function App({ store, bridge, inline = false }: AppProps): ReactElement {
         : undefined,
     [bridge, inline, store],
   );
+  // The look the page switches to in place (ADR-0041); until then, the one the page opened in.
+  const [look, setLook] = useState<PageLook>({});
+  useEffect(
+    () => bridge.onTheme((asked) => switchLook(store.config, asked, setLook)),
+    [bridge, store],
+  );
   return (
     <ChatProvider store={store}>
-      <DefaultPanel headingLevel={1} onClose={onClose} ownsDocument />
+      <LookContext.Provider value={look}>
+        <DefaultPanel headingLevel={1} onClose={onClose} ownsDocument />
+      </LookContext.Provider>
     </ChatProvider>
   );
 }
