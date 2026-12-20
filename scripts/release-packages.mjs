@@ -23,6 +23,7 @@ const PACKAGES = [
   'packages/askdare-s3',
   'packages/askdare-mcp',
   'packages/askdare-hubspot',
+  'packages/askdare-slack',
   'packages/askdare-ai-sdk',
   'packages/askdare-ag-ui',
 ];

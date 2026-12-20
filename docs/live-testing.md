@@ -124,8 +124,62 @@ Before a release that changes `@boldare/askdare-zendesk`, run its smoke test aga
 
 A run sends one report with a transcript twice, with a new requester under `example.com`, and one report without a contact. It then reads the tickets back by `external_id` and checks one ticket per handoff, the requester, the tags, the group when it is set and a private first comment. Both notes hold a Markdown link and image from the visitor. It checks that neither note renders them: the note with a requester goes as typed, and the one without is escaped. It also checks that a token's `expires_in` is in seconds (1790 to 1800 for 1800), and prints how long a cold handoff took. The run leaves two tickets and one end user in the trial. If the new requester fails with a `403`, `tickets:write` alone can't create users: record that. Record the date and the result in the pull request.
 
+### The Slack live channel in a free workspace
+
+Before a release that changes `@boldare/askdare-slack`, test it against a real Slack workspace. The unit and integration tests use a fake Slack written from Slack's docs; this run checks the real answers, in two parts: a smoke test that needs no public URL, and a round trip through a tunnel, with Slack calling a local app. Neither needs a paid plan.
+
+1. **A free workspace, only for this.** Create one at [slack.com/get-started](https://slack.com/get-started) (the free plan is enough), and in it a channel such as `#askdare-smoke`.
+2. **The app.** At [api.slack.com/apps](https://api.slack.com/apps), **Create New App**, **From a manifest**, in that workspace, with the manifest from the [add-on's README](../packages/askdare-slack/README.md#set-up-slack). Add `users:read` to its scopes (the test reads a name), and for now leave out the whole `event_subscriptions` block: Slack can verify a Request URL only once the app runs (step 6). **Install App**, then invite it in the channel: `/invite @Website chat`.
+3. **The variables** in `.env.smoke.local`, the same way as the OpenAI key (from the clipboard, not typed into the shell):
+
+   ```bash
+   SMOKE_SLACK_TOKEN=…            # Install App: Bot User OAuth Token, xoxb-…
+   SMOKE_SLACK_SIGNING_SECRET=…   # Basic Information: App Credentials, Signing Secret
+   SMOKE_SLACK_APP_ID=…           # Basic Information: App ID, A…
+   SMOKE_SLACK_CHANNEL=…          # the channel's details, at the bottom: C…
+   SMOKE_SLACK_USER_ID=…          # optional: your profile, ⋯, Copy member ID, U…
+   ```
+
+   Without the first four, the test is skipped.
+4. **The smoke test:**
+
+   ```bash
+   pnpm smoke packages/askdare-slack
+   ```
+
+   It posts a one-way request and a live one, and signs two events with the real signing secret: a reply, which makes the add-on read the request's metadata back through `conversations.history` and check it was posted by this app, and a ✅. It then sends a visitor's `<!channel>`, closes the chat, and reads the thread with `conversations.replies` (the test only; the add-on never calls it) to check the text arrived escaped and in order. Nobody in the channel should get an `@channel` notification. The run leaves two requests and their threads in the channel.
+5. **An app with the live channel,** in a throwaway worktree of the branch, so nothing of it is committed: `git worktree add ../askdare-slack-live`, then `pnpm install` and `pnpm build` there. In its `examples/starter`:
+   - `pnpm add @boldare/askdare-slack@workspace:*`;
+   - in `askdare.config.ts`, give the bot `handoff: { live: { names: true }, content: 'summary' }`;
+   - in `app/api/chat/[...path]/route.ts`, pass `liveChannel: slackHandoff({ token: process.env.SLACK_BOT_TOKEN ?? '', signingSecret: process.env.SLACK_SIGNING_SECRET ?? '', channel: process.env.SLACK_HANDOFF_CHANNEL ?? '', names: true })` to `createChatHandler`;
+   - in its `.env.local`, `OPENAI_API_KEY`, `ASKDARE_MODEL` and `CHAT_SECRET` as usual, and `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and `SLACK_HANDOFF_CHANNEL` with the values above;
+   - `pnpm dev`, on port 3000.
+6. **A public URL for Slack.** Run a tunnel of your choice to port 3000, such as `ngrok http 3000` or `cloudflared tunnel --url http://localhost:3000`, installed your usual way. In the app's settings, **Event Subscriptions**: turn them on, set the Request URL to `https://<tunnel host>/api/chat/handoff/slack` (it must show **Verified**), subscribe to the bot events `message.channels` and `reaction_added`, and save. Slack may ask to reinstall the app.
+7. **The round trip.** The chat's live view comes with 0.9-h2; until it lands, drive the visitor's side with `curl` (the bot is the starter's `support`):
+
+   ```bash
+   B=http://localhost:3000/api/chat; J=(-H 'content-type: application/json' -H 'origin: http://localhost:3000')
+   T=$(curl -s "${J[@]}" -d '{"botId":"support"}' $B/session | jq -r .accessToken)
+   R=$(curl -sN "${J[@]}" -H "authorization: Bearer $T" -d '{"botId":"support","text":"Hi"}' $B/messages | grep -o '"resumeToken":"[^"]*"' | head -1 | cut -d'"' -f4)
+   live() { curl -s "${J[@]}" -H "authorization: Bearer $T" -d "{\"botId\":\"support\",\"resumeToken\":\"$R\"$1}" $B/$2; echo; }
+   live '' handoff                                   # {"state":"waiting"}: the request is in the channel
+   live ',"text":"<!channel> hello & <b>bye</b>"' live # in the thread, as typed: no @channel, no bold
+   live '' live                                      # read the person's replies
+   ```
+
+   Check, and record each in the pull request:
+   - the request in the channel, with the instructions in its thread, and no conversation ID in it;
+   - the visitor's text in the thread as typed, with no notification;
+   - a reply in the thread, with a link added through Slack's link button and an `@mention`: `live '' live` returns it within seconds as `author: "person"`, with your display name, the link as `[label](url)` and the mention as plain text;
+   - a file uploaded in the thread: the thread answers that files don't reach the visitor, and `live '' live` shows nothing new; an edited reply changes nothing;
+   - restart `pnpm dev` and reply again: the first reply after a cold start still arrives (one `conversations.history` read within Slack's three seconds; Slack's **Event Subscriptions** page lists no failed deliveries);
+   - ✅ on the request: `live '' live` answers `"state":"ended"`, and the thread says the chat has ended; one more reply in the thread gets the sentence that the visitor's conversation is gone;
+   - a new chat left alone for the bot's `waitMinutes` (set it to 1 to wait less): the next `live '' live` answers `"missed"`, and the thread says nobody joined in time.
+8. **Clean up:** stop the tunnel, remove the worktree, and in the app's settings remove the Request URL or delete the app.
+
 ## 4. Afterwards
 
 - Revoke or rotate the key when you no longer need it, and the S3, R2 and HubSpot keys too.
 - Delete the Zendesk test client (Admin Center, Apps and integrations, APIs, OAuth clients).
+- Delete the Slack test app (api.slack.com/apps, Basic Information, Delete App), which revokes its token.
 - Check the project's usage page. A full S1 run uses a few tens of thousands of tokens.

@@ -1,6 +1,6 @@
 # ADR-0044: Live chat after a handoff, and the vendor adapters
 
-- **Status:** Accepted on 2026-12-04 by the maintainer, with every recommendation (see "Settled with the maintainer"). Built by tasks 0.9-h1 to h5, after 0.9-b1 makes room. Decision 9 is amended for HubSpot below ("As built in 0.9-h4").
+- **Status:** Accepted on 2026-12-04 by the maintainer, with every recommendation (see "Settled with the maintainer"). Built by tasks 0.9-h1 to h5, after 0.9-b1 makes room. Decision 9 is amended for HubSpot below ("As built in 0.9-h4"), and decision 8 for Slack ("As built in 0.9-h3").
 - **Date:** 2026-12-04
 - **Amends:** [ADR-0030](0030-handoff.md) (decision 8: the bot stops while a person writes; new handoff states; a live channel next to `onHandoff`), [ADR-0033](0033-greeting-and-loader-budget.md) (decision 4: a person's reply reaches the page as `message.received`) and [ADR-0013](0013-browser-events.md) (`message.received` gains `from`).
 - **Related:** [ADR-0004](0004-threat-model.md), [ADR-0006](0006-support-matrix-and-versioning.md), [ADR-0022](0022-guardrails-implementation.md) (developer notes), [ADR-0024](0024-conversation-store.md), [ADR-0027](0027-stream-resume.md), [ADR-0028](0028-react-budget-34-kb.md), [ADR-0031](0031-forms-and-leads.md), [ADR-0032](0032-admin-store.md), [ADR-0041](0041-runtime-themes.md) (it takes React room first).
@@ -351,6 +351,19 @@ Amended on 2026-12-19 (task h1, live chat on the server), where the code differs
 - **History:** a page shows only one chat as going on, the newest; an older one shown as `waiting` or `live` is shown `ended`, and the newest takes the state the server read, or `ended` when no chat is going on, so a chat whose notes are on a newer page than its request still shows right. A long chat can push its request off the latest page; the client then learns the state from `POST /live`.
 - **Decision 6.1 does not hold for 0.8 clients:** their validator refuses a whole history page with an unknown `handoff.state`, and `POST /handoff`'s and `POST /forms`'s answers with one, rather than showing the state as nothing. `protocol-0.9.test.ts` pins it and `docs/protocol.md` says so. Only clients older than the server see it: a cached widget during a deploy, or an app on an older `@boldare/askdare-client`.
 - **The admin console** shows a person's messages labelled "Team" (with the name when it was kept) and the new states under the answer; in a review from transcript records, a person's messages follow the record of the answer before them. The visitor's live messages show only in a review from the conversation store's history.
+
+## As built in 0.9-h3
+
+Amended on 2026-12-20 (task h3, `@boldare/askdare-slack`), where the code differs from or adds to decision 8. Slack's docs were checked again that day and match it; no live run yet (see the task's pull request):
+- **A request counts only if this app posted it.** Any app can post message metadata, and any member can read a reference. So a reply or a ✅ applies only when the thread's top-level message, read with `conversations.history`, has exactly the thread's `ts`, the event type `askdare_handoff`, and the `app_id` (or `bot_profile.app_id`) that the event names as `api_app_id`. The lookup is kept per instance for that thread, and a thread that isn't a request is remembered as such, so other threads in the channel cost one read each.
+- **A failed lookup asks Slack to retry.** A network error, a timeout, a `429` or a `5xx` from `conversations.history` makes the route answer `503` with no events, so Slack sends the event again (its retries carry the same `event_id`). A refusal for good, such as `missing_scope`, is acknowledged and dropped. `receive` gives Slack's calls about 2.2 seconds in all, within Slack's three.
+- **Only files get an answer in the thread.** Edits, deletions and other subtypes are dropped silently: `message_changed` also comes for Slack's own changes, and answering it could loop. A `thread_broadcast` (a reply also sent to the channel) counts as a reply. The instructions say edits and deletions don't reach the visitor. A retry of a file's event (`X-Slack-Retry-Num`) doesn't answer again.
+- **No unfurling:** every post also sends `unfurl_links: false` and `unfurl_media: false`, so Slack fetches no address a visitor typed. `link_names` is never sent.
+- **The request holds no conversation ID,** only the sealed reference in its metadata, and keeps within 4,000 characters so Slack never splits it: a transcript's oldest messages are left out first. A one-way post ends with a line saying replies there don't reach the visitor.
+- **Only a bot token.** A user token's posts carry no `bot_id`, so they would come back as a person's replies; `slackHandoff` refuses a token that doesn't start with `xoxb-`.
+- **Mentions without a label** become `@someone`, `#channel` or `@group`; with one, its text. A link becomes `[label](url)` only for http(s) and mailto; another scheme leaves its label.
+- **Names:** `profile.display_name`, else `profile.real_name`, else `real_name`, kept per instance for an hour; a failed `users.info` sends the message without a name.
+- **A `429`** gets one retry after `Retry-After` in `open`, `send` and `close` alike, when the wait and half a second more fit in the call's nine seconds. If the instructions fail after the request was posted, `open` still resolves: the thread works without them.
 
 ## Consequences
 
