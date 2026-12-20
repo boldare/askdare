@@ -302,6 +302,10 @@ Limits bound what visitors can cost ([ADR-0004](adr/0004-threat-model.md)). Ever
 | `uploadsPerVisitorPerHour` | `20` | File uploads per visitor per hour | 1–1,000 |
 | `uploadsPerIpPerHour` | `60` | File uploads per client IP per hour, across visitors | 1–10,000 |
 | `uploadsPerDay` | `500` | File uploads per UTC day, across all visitors | 1–1,000,000 |
+| `formsPerVisitorPerMinute` | `5` | [Form](forms.md) submissions per visitor per minute | 1–1,000 |
+| `formsPerIpPerMinute` | `5` | Form submissions per client IP per minute, across visitors | 1–10,000 |
+| `formsPerVisitorPerDay` | `20` | Form submissions per visitor per UTC day | 1–10,000 |
+| `formsPerIpPerDay` | `20` | Form submissions per client IP per UTC day, across visitors | 1–100,000 |
 | `transcriptionsPerVisitorPerHour` | `30` | Dictations per visitor per hour | 1–1,000 |
 | `voiceSecondsPerDay` | `3600` | Seconds of speech transcribed per UTC day, across all visitors | 60 or more |
 | `voiceSecondsPerIpPerDay` | `600` | Seconds of speech transcribed per client IP per UTC day | 60 or more |

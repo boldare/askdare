@@ -173,7 +173,7 @@ export interface Limits {
   webSearches(bot: Bot, keys: RemoteCallKeys): TurnWebSearch;
   /** `POST /handoff` itself: a few requests a minute per visitor, then `rate_limited`. */
   checkHandoffRequest(bot: Bot, visitorId: string): Promise<void>;
-  /** Form submissions (ADR-0031): 5 a minute and 20 a day per visitor, and the same per IP. */
+  /** Form submissions (ADR-0031): the bot's `limits.forms*`, per visitor and per IP, a minute and a day. */
   checkFormSubmission(bot: Bot, keys: UploadLimitKeys): Promise<void>;
   /**
    * Claims a form's one submission under `key`; undefined when it was claimed already. Release it
@@ -584,10 +584,19 @@ export function createLimits(options: LimitsOptions): Limits {
     },
     async checkFormSubmission(bot, keys) {
       assertEnabled();
-      await enforce(`ask:fv:${bot.id}:${keys.visitorId}`, MINUTE, 5);
-      await enforce(`ask:fi:${bot.id}:${keys.clientIp}`, MINUTE, 5);
-      await enforce(`ask:fvd:${bot.id}:${keys.visitorId}:${day()}`, 2 * DAY, 20);
-      await enforce(`ask:fid:${bot.id}:${keys.clientIp}:${day()}`, 2 * DAY, 20);
+      const { limits } = bot;
+      await enforce(`ask:fv:${bot.id}:${keys.visitorId}`, MINUTE, limits.formsPerVisitorPerMinute);
+      await enforce(`ask:fi:${bot.id}:${keys.clientIp}`, MINUTE, limits.formsPerIpPerMinute);
+      await enforce(
+        `ask:fvd:${bot.id}:${keys.visitorId}:${day()}`,
+        2 * DAY,
+        limits.formsPerVisitorPerDay,
+      );
+      await enforce(
+        `ask:fid:${bot.id}:${keys.clientIp}:${day()}`,
+        2 * DAY,
+        limits.formsPerIpPerDay,
+      );
     },
     claimForm: (key) => claimOnce(`ask:fs:${key}`, FORM_CLAIM_WINDOW),
     async openApproval(key) {
