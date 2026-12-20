@@ -65,7 +65,7 @@ Every event has `type` and `bot`, the bot's ID. The other fields depend on the t
 | `greeting.shown` | | The [greeting next to the launcher](embedding.md#a-greeting-and-an-unread-badge) appeared. Script tag only. |
 | `greeting.dismissed` | | The visitor dismissed the greeting with × or Escape. Clicking the greeting opens the chat and fires `open` instead. Script tag only. |
 | `message.sent` | `length`, `attachments`, `source` | The visitor sent a message. |
-| `message.received` | `outcome`, `durationMs`, `citations` | An answer ended. |
+| `message.received` | `outcome`, `durationMs`, `citations`, `from`? | An answer ended, or a person's reply arrived in a [live chat](handoff.md#live-chat). |
 | `feedback` | `rating`, `commented` | The server accepted a rating. |
 | `error` | `code` | A turn failed. |
 | `conversation.reset` | | The visitor started a new conversation. |
@@ -78,6 +78,7 @@ Every event has `type` and `bot`, the bot's ID. The other fields depend on the t
 | `outcome` | `'completed'`, `'failed'` or `'stopped'` | `stopped` when the chat was taken down mid-answer, as when a React `Root` unmounts or the chat has to reload in another language. |
 | `durationMs` | number | From sending the message to the end of the answer. |
 | `citations` | number | How many sources the answer cites. |
+| `from` | `'person'` | Only on a person's reply in a live chat, which comes with `outcome: 'completed'`, `durationMs: 0` and `citations: 0`. Absent on the bot's answers. |
 | `rating` | `'up'`, `'down'` or `null` | `null` when the visitor took their rating back. |
 | `commented` | boolean | A 👎 came with a comment. |
 | `code` | string | One of the [error codes](troubleshooting.md#error-codes), such as `rate_limited` or `timeout`. |
@@ -85,6 +86,7 @@ Every event has `type` and `bot`, the bot's ID. The other fields depend on the t
 ### Good to know
 
 - **Events come in order for each message.** A `message.sent` is followed by exactly one `message.received`, with an `error` just before it when the turn failed.
+- **In a live chat the person answers, not the bot** ([ADR-0044](adr/0044-live-chat.md)). The visitor's messages to them fire `message.sent` with no `message.received` after it, and each of the person's replies fires one `message.received` with `from: 'person'`, whenever it arrives, also while the panel is closed: the launcher's badge counts it. When the server says a live chat runs that the chat didn't know of yet (one opened in another tab), the message's turn fails with an `error` of code `live_chat` and its `message.received` (`failed`), and the message then goes to the person.
 - **A resumed answer is still one answer.** When the connection drops mid-answer and the chat picks it up again, or takes it from the history, `message.received` fires once, as `completed`. It is `failed`, after an `error` with `upstream_error` or `timeout`, only when the answer couldn't be recovered.
 - **Closing the panel doesn't stop an answer.** The answer finishes in the background, so `message.received` still arrives after `close`.
 - **A 👎 with a comment fires `feedback` twice:** first for the 👎 (`commented: false`), then once the comment is sent (`commented: true`).

@@ -192,6 +192,11 @@ declare const EN: {
   readonly "handoff.unavailableTitle": "Nobody is available right now. Leave a message and we’ll reply by email.";
   readonly "handoff.failed": "We couldn’t reach the team right now. Please try again later.";
   readonly "handoff.limited": "You’ve already asked for a person. They’ll get back to you.";
+  readonly "handoff.waiting": "Waiting for a person to join. You can write to them here.";
+  readonly "handoff.live": "You’re chatting with a person from our team.";
+  readonly "handoff.ended": "The chat with our team has ended. I’m back to help.";
+  readonly "handoff.missed": "Nobody could join right now. The team has your request and will get back to you if you left a way to reach you.";
+  readonly "handoff.person": "Team";
   readonly "form.submit": "Send";
   readonly "form.done": "Thanks! We’ve received your details.";
   readonly "form.optional": "(optional)";
@@ -2227,6 +2232,13 @@ interface ChatMessage {
   readonly forms?: readonly MessageForm[] | undefined;
   /** A tool call this answer asks the visitor to approve before it runs (ADR-0038). */
   readonly approval?: MessageApproval | undefined;
+  /**
+   * `person` on a message a person from the team wrote in a live chat (ADR-0044): an `assistant`
+   * message with text only, rendered as answers are, labelled with `name` or `handoff.person`.
+   */
+  readonly author?: "person" | undefined;
+  /** The person's display name, when the bot shows names (`handoff.live.names`). Plain text. */
+  readonly name?: string | undefined;
 }
 /**
  * A card under an answer (ADR-0038): `summary` is what the visitor approves, as plain text.
@@ -2334,6 +2346,7 @@ type ChatEvent = {
   readonly outcome: "completed" | "stopped" | "failed";
   readonly durationMs: number;
   readonly citations: number;
+  readonly from?: "person";
 } | {
   readonly type: "feedback";
   readonly bot: string;
@@ -2395,6 +2408,11 @@ declare const EN: {
   readonly "handoff.unavailableTitle": "Nobody is available right now. Leave a message and we’ll reply by email.";
   readonly "handoff.failed": "We couldn’t reach the team right now. Please try again later.";
   readonly "handoff.limited": "You’ve already asked for a person. They’ll get back to you.";
+  readonly "handoff.waiting": "Waiting for a person to join. You can write to them here.";
+  readonly "handoff.live": "You’re chatting with a person from our team.";
+  readonly "handoff.ended": "The chat with our team has ended. I’m back to help.";
+  readonly "handoff.missed": "Nobody could join right now. The team has your request and will get back to you if you left a way to reach you.";
+  readonly "handoff.person": "Team";
   readonly "form.submit": "Send";
   readonly "form.done": "Thanks! We’ve received your details.";
   readonly "form.optional": "(optional)";
@@ -2667,17 +2685,19 @@ type HandoffButtonProps = ComponentProps<"button">;
 /**
  * "Talk to a person" (ADR-0030): asks for a person for the latest answer, through the chat's own
  * endpoint, with no model call. Its text is `handoff.button` unless you pass children. Renders
- * nothing for a bot without the button and before the first answer, so every handoff belongs to a
- * conversation. `aria-disabled` while a turn runs and while a handoff is under way, so it keeps
- * focus; the outcome shows under that answer (`HandoffStatus`, or the handoff's form).
+ * nothing for a bot without the button, before the first answer, so every handoff belongs to a
+ * conversation, and while a person is asked or writing in a live chat (ADR-0044). `aria-disabled`
+ * while a turn runs and while a handoff is under way, so it keeps focus; the outcome shows under
+ * that answer (`HandoffStatus`, or the handoff's form).
  */
 export declare function HandoffButton({ children, onClick, disabled, ...props }: HandoffButtonProps): ReactElement | null;
 type HandoffStatusProps = ComponentProps<"p">;
 /**
  * Where a handoff for this answer stands, as plain text in the visitor's language: "Connecting
- * you…" while it runs, then its outcome (`data-state` has the state). Announced to screen readers.
- * When the handoff has a form, the form says it instead, so this renders nothing. Use it inside
- * `MessageList`.
+ * you…" while it runs, then its outcome (`data-state` has the state), and a live chat's state
+ * (ADR-0044) as it changes: waiting for a person, chatting with one, ended or missed. Announced to
+ * screen readers. When the handoff has a form, the form says its outcome instead, so this renders
+ * nothing then, but for a live chat's states. Use it inside `MessageList`.
  */
 export declare function HandoffStatus(props: HandoffStatusProps): ReactElement | null;
 type HumanCheckProps = Omit<ComponentProps<"div">, "children">;
@@ -2722,10 +2742,18 @@ type LoadEarlierProps = ComponentProps<"button">;
 export declare function LoadEarlier({ ref, children, onClick, ...props }: LoadEarlierProps): ReactElement | null;
 type MessageProps = ComponentProps<"div">;
 /**
- * One message, with `data-role` and `data-status`. The message primitives read only their own
- * message, so a streaming answer doesn't re-render the earlier ones.
+ * One message, with `data-role`, `data-status` and, on a person's message in a live chat,
+ * `data-author="person"`. The message primitives read only their own message, so a streaming answer
+ * doesn't re-render the earlier ones.
  */
 export declare function Message(props: MessageProps): ReactElement;
+type MessageAuthorProps = ComponentProps<"span">;
+/**
+ * Who wrote a person's message in a live chat (ADR-0044): their display name when the bot shows
+ * names, else the `handoff.person` text ("Team"), as plain text. Renders nothing on the bot's
+ * answers and the visitor's messages.
+ */
+export declare function MessageAuthor(props: MessageAuthorProps): ReactElement | null;
 type MessageTextProps = ComponentProps<"div">;
 /**
  * The message's bubble: the visitor's text as typed, an answer as Markdown, and typing dots while
@@ -2803,7 +2831,7 @@ interface RootProps {
  * take what `askdare('identify')` and `askdare('configure')` take, checked the same way.
  */
 export declare function Root({ config, identity, context, greeting, starters, onEvent, toolRenderers, children }: RootProps): ReactElement;
-export { type ApprovalState, type AttachButtonProps, type Chat, type ChatActions, type ChatAttachments, type ChatBot, type ChatConfig, type ChatEvent, type ChatEventListener, type ChatEventType, type ChatForm, type ChatFormField, type ChatFormOption, type ChatHumanCheck, type ChatMessage, type ChatPhase, type ChatState, type ChatStyles, type ChatWidget, type Citation, type CitationsProps, type ComposerProps, type DefaultChatComponents, type DefaultChatProps, type DictateButtonProps, type Dictation, type DisclosureProps, type Earlier, type ErrorMessageProps, type FeedbackButtonProps, type FilesProps, type FormFieldType, type FormProps, type FormPurpose, type Frame, type HandoffButtonProps, type HandoffState, type HandoffStatusProps, type HumanCheckProps, type InputProps, Link, type LinkProps, type LoadEarlierProps, type MarkdownProps, type MessageApproval, type MessageFilesProps, type MessageForm, type MessageListProps, type MessageProps, type MessageTextProps, type MessagesProps, type PanelProps, type PendingFile, type QuickRepliesProps, type Rating, type RecorderProps, type RootProps, type SendProps, type SentFile, type StatusProps, type ThemeProps, type ToolApprovalProps, type ToolRendererProps, type ToolRenderers, ToolResults, type ToolResultsProps, type ToolUi, type Translate };
+export { type ApprovalState, type AttachButtonProps, type Chat, type ChatActions, type ChatAttachments, type ChatBot, type ChatConfig, type ChatEvent, type ChatEventListener, type ChatEventType, type ChatForm, type ChatFormField, type ChatFormOption, type ChatHumanCheck, type ChatMessage, type ChatPhase, type ChatState, type ChatStyles, type ChatWidget, type Citation, type CitationsProps, type ComposerProps, type DefaultChatComponents, type DefaultChatProps, type DictateButtonProps, type Dictation, type DisclosureProps, type Earlier, type ErrorMessageProps, type FeedbackButtonProps, type FilesProps, type FormFieldType, type FormProps, type FormPurpose, type Frame, type HandoffButtonProps, type HandoffState, type HandoffStatusProps, type HumanCheckProps, type InputProps, Link, type LinkProps, type LoadEarlierProps, type MarkdownProps, type MessageApproval, type MessageAuthorProps, type MessageFilesProps, type MessageForm, type MessageListProps, type MessageProps, type MessageTextProps, type MessagesProps, type PanelProps, type PendingFile, type QuickRepliesProps, type Rating, type RecorderProps, type RootProps, type SendProps, type SentFile, type StatusProps, type ThemeProps, type ToolApprovalProps, type ToolRendererProps, type ToolRenderers, ToolResults, type ToolResultsProps, type ToolUi, type Translate };
 
 // ==== testing.d.ts ====
 import { F as AdminStore, a as FileStore, g as KnowledgeIndex, h as KnowledgeDocument, i as RateLimitStore, n as TurnEventLog, tt as ConversationStore, u as Embedder } from "./turn-log.js";

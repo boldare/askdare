@@ -435,12 +435,14 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 ### The states
 
-| State | What happened | The bot |
-| --- | --- | --- |
-| `waiting` | The request reached the live channel; nobody has written yet. Counted once as a delivered handoff. | Silent |
-| `live` | A person wrote in the conversation. | Silent |
-| `ended` | The person ended it in their tool, or nobody wrote for `idleMinutes`. | Answers again |
-| `missed` | Nobody wrote within `waitMinutes`. The request stays in the team's tool, as a one-way request would. | Answers again |
+| State | What happened | The bot | Default text |
+| --- | --- | --- | --- |
+| `waiting` | The request reached the live channel; nobody has written yet. Counted once as a delivered handoff. | Silent | "Waiting for a person to join. You can write to them here." (`handoff.waiting`) |
+| `live` | A person wrote in the conversation. | Silent | "You’re chatting with a person from our team." (`handoff.live`) |
+| `ended` | The person ended it in their tool, or nobody wrote for `idleMinutes`. | Answers again | "The chat with our team has ended. I’m back to help." (`handoff.ended`) |
+| `missed` | Nobody wrote within `waitMinutes`. The request stays in the team's tool, as a one-way request would. | Answers again | "Nobody could join right now. The team has your request and will get back to you if you left a way to reach you." (`handoff.missed`) |
+
+The chat shows the state under the answer that asked for a person, as it does a one-way request's outcome, also when that answer has a handoff form, and screen readers hear each change once.
 
 If the channel can't open the chat, the request ends as `saved` (with `onLead` and a form) or `failed`, as a one-way handoff does. The timeouts need no scheduler: the server checks them whenever it reads the state, on `POST /live`, `POST /messages`, `POST /history` and every inbound event, and then tells the channel why the chat ended. A visitor ends a chat by starting a new conversation; the old one ends at its idle timeout.
 
@@ -449,7 +451,9 @@ If the channel can't open the chat, the request ends as `saved` (with `onLead` a
 - **The visitor's messages** go to the team through `POST /live`, with no model call: they cost no tokens and no bot budget. They have their own limits: `limits.perMinute` per visitor or signed-in user and the same per IP, `limits.perConversation` for the whole chat, and the bot's `maxInputChars`. Over a limit, the chat shows the usual "Too many messages" error.
 - **`POST /messages`** answers `409` with the code `live_chat`, so an old client gets an error instead of a model answer.
 - **A person's messages** are stored in the conversation as assistant messages after a note, `[askdare:live] person <time>`, so history, reloads, the console and the model after the chat all see them. History marks them `author: 'person'`; they have no rating, sources or options. With `names: true` they carry the person's display name, kept as plain text of up to 64 characters.
-- **The chat reads them** by polling `POST /live` every few seconds while the page is visible ([Protocol](protocol.md#post-live)). Each read is one page of your conversation store, so every shared store works across instances; the in-memory store serves one instance only. Use a shared limits store too (Upstash), so an inbound event is applied once across instances.
+- **The chat reads them** by polling `POST /live` while the page is visible ([Protocol](protocol.md#post-live)): every 3 seconds, and every 15 seconds after 20 reads in a row brought nothing. It pauses while the page is hidden, reads at once when it shows again, and stops when the chat ends, when the visitor starts a new conversation or when the chat unmounts. Each read is one page of your conversation store, so every shared store works across instances; the in-memory store serves one instance only. Use a shared limits store too (Upstash), so an inbound event is applied once across instances.
+- **In the chat window:** the message field says `handoff.waiting` while nobody has joined, and "Talk to a person" is hidden. Each of the person's replies shows once, after a reload too, with their name (`names: true`) or `handoff.person` ("Team") over it and no avatar in the default look. It goes through the same Markdown renderer and sanitizer as the bot's answers. Screen readers hear each reply once, with who wrote it, and focus never moves. Files the visitor attached stay in the message field for the bot: a person gets text only.
+- **On the page,** each reply is a `message.received` event with `from: 'person'` ([Events](events.md)), and the launcher's badge counts it while the chat is closed.
 - **After the chat,** the model reads what was said, between the notes, and is told not to repeat it.
 - **One at a time:** for a bot with live chat, each answer holds its conversation, and so do the button and the handoff form while they open a chat, so a chat never opens under an answer that is still on its way. Pressed meanwhile, they answer `429` with `rate_limited`; the visitor asks again once the answer has ended.
 - **Long chats:** every 200 items or so, a message carries a copy of the chat's state note, so the server finds the state in one read however long the chat runs. If it ever can't (1,000 items back with no state note), it takes the chat as going on: the bot stays silent until the person writes again or the chat is quiet for `idleMinutes`.
@@ -492,9 +496,9 @@ const channel: LiveChannel = {
 
 ## Texts and styling
 
-- **Texts:** `handoff.button`, `handoff.connecting`, `handoff.sent`, `handoff.sentTo`, `handoff.saved`, `handoff.unavailable`, `handoff.unavailableTitle`, `handoff.failed` and `handoff.limited`, in every built-in language. Override them with `widget.texts` ([Texts](texts.md)).
-- **Parts:** `handoff` (the button) and `handoff-status` (with `data-state`), plus the [form's parts](forms.md#texts-and-styling) ([Styling](styling.md)).
-- **In your own markup:** `HandoffButton` and `HandoffStatus` from `@boldare/askdare/react`, and `actions.handoff()` ([React](react.md#handoff-and-forms)).
+- **Texts:** `handoff.button`, `handoff.connecting`, `handoff.sent`, `handoff.sentTo`, `handoff.saved`, `handoff.unavailable`, `handoff.unavailableTitle`, `handoff.failed` and `handoff.limited`, and for live chat `handoff.waiting`, `handoff.live`, `handoff.ended`, `handoff.missed` and `handoff.person`, in every built-in language. Override them with `widget.texts` ([Texts](texts.md)).
+- **Parts:** `handoff` (the button) and `handoff-status` (with `data-state`), plus the [form's parts](forms.md#texts-and-styling). A person's message has `data-author="person"` on its `message` part, and `author` for the label over it ([Styling](styling.md)).
+- **In your own markup:** `HandoffButton`, `HandoffStatus` and `MessageAuthor` from `@boldare/askdare/react`, and `actions.handoff()` ([React](react.md#handoff-and-forms)). `useMessage()` has `author` and `name` on a person's message.
 
 ## Check it
 

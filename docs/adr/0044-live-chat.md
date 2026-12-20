@@ -352,6 +352,15 @@ Amended on 2026-12-19 (task h1, live chat on the server), where the code differs
 - **Decision 6.1 does not hold for 0.8 clients:** their validator refuses a whole history page with an unknown `handoff.state`, and `POST /handoff`'s and `POST /forms`'s answers with one, rather than showing the state as nothing. `protocol-0.9.test.ts` pins it and `docs/protocol.md` says so. Only clients older than the server see it: a cached widget during a deploy, or an app on an older `@boldare/askdare-client`.
 - **The admin console** shows a person's messages labelled "Team" (with the name when it was kept) and the new states under the answer; in a review from transcript records, a person's messages follow the record of the answer before them. The visitor's live messages show only in a review from the conversation store's history.
 
+## As built in 0.9-h2
+
+Amended on 2026-12-20 (task h2, live chat in the chat), where the code differs from or adds to the decisions above:
+- **Decision 7, the bytes:** with ADR-0049's budgets, h2 added 856 B to the React entry, 624 B to the headless case and 645 B to the embed case, more than the +420 and +350 B estimated. Besides the prototype's minimum it aborts its `/live` reads on `stop()` and on a new conversation, announces every reply of a read, reads a long chat's state on load and checks that a person's message carries text only, as the server's schema does.
+- **Reading on load:** when the latest history page has no handoff state and older pages exist, a chat whose bot shows "Talk to a person" reads `POST /live` once. A live state then goes on the latest message; `ended` or `missed` with no handoff shown changes nothing. A bot with live chat and `button: false` gets the state with the visitor's next message (the `409` below).
+- **A `409` with `live_chat` on `POST /messages`** sends the same message through `POST /live`. The turn's `error` and `message.received` (`failed`) still fire before it, as for any refused turn.
+- **Files** stay in the message field while a person is asked or writing, and a message of files alone can't be sent then (decision 13).
+- **Screen readers** hear each reply once, as "name: text" from the rendered Markdown, all the replies of one read together; the same words as the previous reply are announced again. Checked by tests of the live region, not with VoiceOver by hand.
+
 ## Consequences
 
 - **New public API (ADR-0006, listed by z1):**
