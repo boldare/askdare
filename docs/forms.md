@@ -226,7 +226,7 @@ A `consent` field is a checkbox with your own wording, linked to your privacy po
 
 ## Limits
 
-- **Per visitor:** 5 forms a minute and 20 a day, and the same per IP address. Above that, the chat shows an error and the values stay to try again.
+- **Per visitor:** 5 forms a minute and 20 a day, and the same per IP address, by default; set them with `limits.formsPerVisitorPerMinute`, `formsPerIpPerMinute`, `formsPerVisitorPerDay` and `formsPerIpPerDay` ([Configuration](configuration.md#limits)). Above that, the chat shows an error and the values stay to try again.
 - **Once per form shown:** a form can be sent only once. A second submission answers `409`.
 - **The form's handle** is bound to the bot, the conversation and the visitor or signed-in user, and works for 24 hours. A reload issues a fresh one.
 - The same-origin, token and human checks apply as to every request.

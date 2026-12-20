@@ -707,6 +707,14 @@ interface BotLimits {
   readonly uploadsPerIpPerHour?: number;
   /** File uploads per UTC day across all visitors; bounds storage, since unsent files cost no tokens. Default 500. */
   readonly uploadsPerDay?: number;
+  /** Form submissions per visitor per minute, when the bot has forms. Default 5. */
+  readonly formsPerVisitorPerMinute?: number;
+  /** Form submissions per client IP per minute, across visitors. Default 5. */
+  readonly formsPerIpPerMinute?: number;
+  /** Form submissions per visitor per UTC day. Default 20. */
+  readonly formsPerVisitorPerDay?: number;
+  /** Form submissions per client IP per UTC day, across visitors. Default 20. */
+  readonly formsPerIpPerDay?: number;
   /** Dictations per visitor per hour, when voice input is on. Default 30. */
   readonly transcriptionsPerVisitorPerHour?: number;
   /** Seconds of speech transcribed per UTC day across all visitors (billed by duration). Default 3600. */
