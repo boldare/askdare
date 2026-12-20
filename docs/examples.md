@@ -12,9 +12,15 @@ Each guide explains one feature. These recipes put several together for a real u
 | [Answers from your code, through MCP](recipe-mcp.md) | Teams with an MCP server (a CRM, a ticket system, docs) | [`mcpTools`](tools.md#tools-from-an-mcp-server) with one allowed tool and a pinned fingerprint, remote call limits, `doctor` in CI |
 | [Travel desk](recipe-travel-desk.md) | Hotels, travel agencies, venues | The weather from MET Norway summarized per day and public holidays from OpenHolidays, both real APIs with a cache and a credit, the time and the exchange rate, and a table booking with the free times as reply options and a form |
 
-Coming in 0.9:
+## Mission Control: an app to clone
 
-- **[Mission Control](https://askdare.vercel.app/examples/space)** (anyone who wants to see tools at work): a live bot on this site with tool cards and reply options on real data from NASA, The Space Devs and wheretheiss.at. Its source is in [`site/examples/space/`](../site/examples/space).
+[Mission Control](https://askdare.vercel.app/examples/space) is a live bot on this site, for anyone who wants to see tools at work: where the ISS is, the next rocket launches and NASA's picture of the day, as cards with reply options, on real data from wheretheiss.at, The Space Devs and NASA. [`examples/mission-control`](../examples/mission-control) is the same bot as an app of your own, with your OpenAI key and no other key, so you can change a tool and see its card change:
+
+```bash
+npx create-next-app --example https://github.com/boldare/askdare/tree/main/examples/mission-control my-mission-control
+```
+
+Its README covers the variables, the APIs' terms, limits and credits, the cache in memory and what to use instead when you deploy, and a first exercise.
 
 ## Before you copy
 
