@@ -171,6 +171,8 @@ If the console says "Load the widget as widget.js?bot=<bot id>.", the script tag
 | `uploadsPerVisitorPerHour` | 20 | visitor |
 | `uploadsPerIpPerHour` | 60 | IP |
 | `uploadsPerDay` | 500 | bot |
+| `formsPerVisitorPerMinute` | 5 | visitor |
+| `formsPerIpPerMinute` | 5 | IP |
 | `transcriptionsPerVisitorPerHour` | 30 | visitor |
 | `maxTurns` | 50 | conversation |
 

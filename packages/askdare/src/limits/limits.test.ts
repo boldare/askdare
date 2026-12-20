@@ -425,6 +425,45 @@ describe('attachments', () => {
       limits.checkUpload(uploadBot, { clientIp: 'ip-3', visitorId: 'v5' }),
     ).rejects.toMatchObject({ code: 'rate_limited' });
   });
+
+  it('caps form submissions with the defaults, per visitor and per IP', async () => {
+    const { limits } = setup();
+    const formBot = createBot({ id: 'support', model: 'm', instructions: 'x' });
+    for (let index = 0; index < 5; index += 1) {
+      await limits.checkFormSubmission(formBot, { clientIp: 'ip', visitorId: `v${index}` });
+    }
+    await expect(
+      limits.checkFormSubmission(formBot, { clientIp: 'ip', visitorId: 'v9' }),
+    ).rejects.toMatchObject({ code: 'rate_limited' });
+  });
+
+  it("caps form submissions with the bot's own limits, a minute and a day", async () => {
+    const { limits, advance } = setup();
+    const formBot = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: {
+        formsPerVisitorPerMinute: 2,
+        formsPerIpPerMinute: 8,
+        formsPerVisitorPerDay: 3,
+        formsPerIpPerDay: 4,
+      },
+    });
+    const send = (visitorId: string, clientIp = 'ip') =>
+      limits.checkFormSubmission(formBot, { clientIp, visitorId });
+    await send('v1');
+    await send('v1');
+    await expect(send('v1')).rejects.toMatchObject({ code: 'rate_limited' });
+    advance(60 * 1000);
+    // The visitor's minute is over, but not their day.
+    await send('v1');
+    await expect(send('v1')).rejects.toMatchObject({ code: 'rate_limited' });
+    // The IP's day: v1 sent 3, so one more from another visitor, then none.
+    await send('v2');
+    await expect(send('v3')).rejects.toMatchObject({ code: 'rate_limited' });
+    await send('v3', 'ip-2');
+  });
 });
 
 describe('voice', () => {
