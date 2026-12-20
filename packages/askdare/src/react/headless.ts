@@ -64,6 +64,7 @@ export { Markdown } from './markdown';
 export type {
   CitationsProps,
   LoadEarlierProps,
+  MessageAuthorProps,
   MessageFilesProps,
   MessageListProps,
   MessageProps,
@@ -74,6 +75,7 @@ export {
   Citations,
   LoadEarlier,
   Message,
+  MessageAuthor,
   MessageFiles,
   MessageList,
   Messages,
