@@ -47,6 +47,13 @@ const conversation: readonly ChatMessage[] = [
   ),
 ];
 
+/** The conversation after the visitor asked for a person, who is now asked or writing. */
+const asked = (handoff: 'waiting' | 'live'): readonly ChatMessage[] => [
+  ...conversation,
+  message('u3', 'user', 'I’d rather talk to someone about the contract.'),
+  message('a3', 'assistant', 'Of course. I’ve asked our team to join this chat.', { handoff }),
+];
+
 const offering: readonly ChatMessage[] = conversation.map((item) =>
   item.id === 'a2'
     ? { ...item, replies: ['Start the free trial', 'Compare the plans', 'Talk to sales'] }
@@ -172,6 +179,27 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
       message('u3', 'user', 'I’d rather talk to someone about the contract.'),
       message('a3', 'assistant', 'Of course. I’ve passed your request on to our team.', {
         handoff: 'sent',
+      }),
+    ],
+    config: { handoff: true },
+  },
+  // A live chat after a handoff (ADR-0044): waiting for a person, with the message field's hint,
+  // then a person writing, their name over each reply.
+  'live-waiting': {
+    messages: asked('waiting'),
+    config: { handoff: true },
+  },
+  live: {
+    messages: [
+      ...asked('live'),
+      message('p1', 'assistant', 'Hi, I’m **Anna** from sales. Which plan are you on now?', {
+        author: 'person',
+        name: 'Anna',
+      }),
+      message('u4', 'user', 'The Team plan, for 40 people.'),
+      message('p2', 'assistant', 'Thanks! I’ll prepare an offer for 40 seats and send it today.', {
+        author: 'person',
+        name: 'Anna',
       }),
     ],
     config: { handoff: true },
