@@ -37,6 +37,10 @@ test('the page explains the cards and links to the docs and the source', async (
     'href',
     'https://github.com/boldare/askdare/tree/main/site/examples/space',
   );
+  await expect(page.getByRole('link', { name: 'the Mission Control example' })).toHaveAttribute(
+    'href',
+    'https://github.com/boldare/askdare/tree/main/examples/mission-control',
+  );
   await expect(page.getByRole('link', { name: 'Tools', exact: true }).first()).toHaveAttribute(
     'href',
     /^\/docs\/tools/,

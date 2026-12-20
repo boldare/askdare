@@ -86,7 +86,8 @@ jobs:
       - run: pnpm check
       - uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          # changeset version, then the lockfile, since the starter's range moves with the version.
+          # changeset version, then the lockfile, since the examples' ranges (examples/*) move with
+          # the version.
           # The action runs it without a shell, hence a package script.
           version-script: pnpm version-packages
           publish-script: node scripts/release-packages.mjs
