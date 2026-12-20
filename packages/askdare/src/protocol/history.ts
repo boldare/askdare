@@ -30,6 +30,17 @@ export interface HistoryMessage {
    * stored call, with a fresh handle while it is `pending`.
    */
   readonly approval?: HistoryApproval | undefined;
+  /**
+   * `person` on a message a person from the team wrote in a live chat (ADR-0044), which is an
+   * `assistant` message with no feedback, citations, options, cards or forms. Absent on the bot's
+   * answers and on the visitor's messages.
+   */
+  readonly author?: 'person' | undefined;
+  /**
+   * The person's display name, with `author: 'person'`, when the bot shows names
+   * (`handoff.live.names`): plain text, 1 to 64 characters.
+   */
+  readonly name?: string | undefined;
 }
 
 export interface HistoryCitation {

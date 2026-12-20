@@ -594,3 +594,49 @@ describe('approval handles (ADR-0038)', () => {
 });
 
 const SECRET_FOR_APPROVALS = 'YXBwcm92YWwtaGFuZGxlLXNlY3JldC0xMjM0NTY3ODkw';
+
+describe('live chat references (ADR-0044, decision 5)', () => {
+  const grant = {
+    botId: 'support',
+    conversationId: 'conv_68a1b2c3',
+    handoffId: `ho_${'a'.repeat(32)}`,
+  };
+
+  it('seals the conversation for one bot, opaque to the channel, for 30 days', async () => {
+    let now = 1_000_000;
+    const service = await createTokenService({ secret: SECRET, now: () => now });
+    const ref = await service.sealLiveReference(grant);
+    expect(ref).not.toContain(grant.conversationId);
+    expect(ref).not.toContain(grant.handoffId);
+    expect(await service.openLiveReference(ref, ['sales', 'support'])).toEqual({
+      ...grant,
+      issuedAt: now * 1000,
+    });
+    // Another bot's handler, or no live bot at all, can't open it.
+    expect(await service.openLiveReference(ref, ['sales'])).toBeUndefined();
+    expect(await service.openLiveReference(ref, [])).toBeUndefined();
+    now += 30 * 24 * 60 * 60 + 1;
+    expect(await service.openLiveReference(ref, ['support'])).toBeUndefined();
+  });
+
+  it('opens only its own type, sealed with a key askdare derived', async () => {
+    const service = await createTokenService({ secret: SECRET });
+    const resume = await service.issueResume('support', {
+      visitorId: VISITOR,
+      conversationId: grant.conversationId,
+    });
+    expect(await service.openLiveReference(resume.token, ['support'])).toBeUndefined();
+    const forged = await forge('askdare-live+jwt', undefined, { hid: grant.handoffId });
+    expect(await service.openLiveReference(forged, ['support'])).toBeUndefined();
+    expect(await service.openLiveReference('not-a-token', ['support'])).toBeUndefined();
+  });
+
+  it('opens a reference of the previous secret during rotation', async () => {
+    const old = await createTokenService({ secret: OLD_SECRET });
+    const ref = await old.sealLiveReference(grant);
+    const rotated = await createTokenService({ secret: SECRET, previousSecrets: [OLD_SECRET] });
+    expect(await rotated.openLiveReference(ref, ['support'])).toMatchObject(grant);
+    const retired = await createTokenService({ secret: SECRET });
+    expect(await retired.openLiveReference(ref, ['support'])).toBeUndefined();
+  });
+});

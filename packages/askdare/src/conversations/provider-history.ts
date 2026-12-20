@@ -1,6 +1,7 @@
 import type { RepliesReader, UiReader } from '../gateway';
 import type { KnowledgeIndex } from '../knowledge/port';
 import type { HistoryMessage } from '../protocol/history';
+import type { LiveState } from './handoff-notes';
 import type { FormOrigin } from './history';
 import type { ConversationStore } from './port';
 
@@ -59,6 +60,13 @@ export interface HistoryRequest {
   readonly knowledge?: KnowledgeIndex | undefined;
   /** Rebuilds each answer's approval card from its stored call (ADR-0038). */
   readonly approval?: ApprovalReader | undefined;
+  /** A person's display name goes with their messages (`handoff.live.names`, ADR-0044). */
+  readonly names?: boolean | undefined;
+  /**
+   * The conversation's live state as the server read it (ADR-0044): a live chat whose notes are
+   * on a newer page than its request shows it, rather than the state its own page knows.
+   */
+  readonly live?: LiveState | undefined;
 }
 
 /** Reads one page of a conversation's visible messages, oldest first. */

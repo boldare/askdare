@@ -16,5 +16,12 @@ export type { ConversationStoreContractOptions } from './conversation-store-cont
 export { conversationStoreContract } from './conversation-store-contract';
 export type { FileStoreContractOptions } from './file-store-contract';
 export { fileStoreContract } from './file-store-contract';
+export type {
+  MemoryLiveCall,
+  MemoryLiveChannel,
+  MemoryLiveChannelOptions,
+  MemoryLiveEvent,
+} from './memory-live-channel';
+export { memoryLiveChannel } from './memory-live-channel';
 export { rateLimitStoreContract } from './rate-limit-store-contract';
 export type { ContractExpect, ContractRunner } from './runner';

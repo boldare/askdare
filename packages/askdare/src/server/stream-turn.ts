@@ -141,9 +141,15 @@ export interface StreamTurnOptions {
    * known. Absent for a bot with neither.
    */
   readonly actions?:
-    | ((
-        conversationId: string,
-      ) => Promise<Pick<TurnRequest, 'handoff' | 'showForm' | 'requestApproval'>>)
+    | ((conversationId: string) => Promise<
+        Pick<TurnRequest, 'handoff' | 'showForm' | 'requestApproval'> & {
+          /**
+           * Runs once the turn has ended, however it ended, after the conversation was released:
+           * a live chat's `waiting` note (ADR-0044). Whatever it throws is reported by name.
+           */
+          readonly afterTurn?: (() => Promise<void>) | undefined;
+        }
+      >)
     | undefined;
   /**
    * The console's playground only (ADR-0032, "As built"): called once with a writer for frames
@@ -354,6 +360,15 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       let outcome: ChatUsageReport['outcome'] = 'completed';
       let errorCode: ErrorCode | undefined;
       let release: (() => Promise<void>) | undefined;
+      /** What the turn's actions note once it has ended (ADR-0044). */
+      let afterTurn: (() => Promise<void>) | undefined;
+      const runAfterTurn = async (): Promise<void> => {
+        const once = afterTurn;
+        afterTurn = undefined;
+        await once?.().catch((error: unknown) => {
+          console.error(`[askdare] could not note the live chat: ${hookError(error)}`);
+        });
+      };
       // Whether the turn answered the card's call, after which its claim stays taken.
       let answeredCall = false;
       // What the visitor sent, after `onInput`, and what the checks did with the answer.
@@ -459,7 +474,8 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         // From here the client can resume, so the turn is in the log at once, not 100 ms later.
         void logged?.flush();
         safetyIdentifier = await options.pseudonym(subject);
-        const actions = await options.actions?.(conversationId);
+        const { afterTurn: after, ...actions } = (await options.actions?.(conversationId)) ?? {};
+        afterTurn = after;
         // Tools read at runtime (an MCP server's) for this turn; one that can't be read sits out.
         turnBot = await loadTurnTools(bot, { signal: deadline, report: reportTool });
         ran = true;
@@ -519,6 +535,9 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           lastInput !== undefined &&
           lastInput >= compactAt;
         const replies = released === 'allowed' ? proposed : undefined;
+        // The live chat's note, once the turn's items are stored and before the client hears the
+        // turn ended, so its first read of POST /live finds the chat (ADR-0044).
+        await runAfterTurn();
         // A resumed conversation gets a fresh handle: its 30 days count from the last message.
         // Best effort: the old handle stays valid until it expires.
         const resumeToken = options.conversationId
@@ -798,6 +817,9 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
                 })
               : undefined,
           ]);
+          // After the release: the turn's items are stored, and OpenAI holds the conversation no more.
+          // Again when the turn failed before it: a chat the channel opened is noted all the same.
+          await runAfterTurn();
         })
         // The usage report waits for the compaction, which it reports; the transcript doesn't.
         .then(() => Promise.all([compact().then(sendReport), sendTranscript()]))

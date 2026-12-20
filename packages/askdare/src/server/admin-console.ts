@@ -173,6 +173,8 @@ export function consoleHandoffFrame(report: ChatHandoffReport): ConsoleHandoffFr
 /** Where a handoff or a form happened under an answer, without the handles that would act on it. */
 function reviewMarkers(message: HistoryMessage): Record<string, unknown> {
   return {
+    ...(message.author ? { author: message.author } : {}),
+    ...(message.author && message.name ? { name: message.name } : {}),
     ...(message.handoff ? { handoff: message.handoff.state } : {}),
     ...(message.forms?.length
       ? { forms: message.forms.map(({ name, purpose, state }) => ({ name, purpose, state })) }
@@ -983,6 +985,8 @@ export function createAdminConsole(
       signal,
       checked: checksOutput(bot.guardrails),
       knowledge: bot.knowledge?.index,
+      // A reviewer sees the names kept, which only a bot with `handoff.live.names` keeps.
+      names: true,
     });
     return { messages: history.messages, console: info.owner?.startsWith('admin:') === true };
   };
@@ -1029,6 +1033,20 @@ export function createAdminConsole(
           (message) => [message.id, reviewMarkers(message)] as const,
         ),
       );
+      // A live chat's messages from people have no record: each goes after the answer before it.
+      const people = new Map<string, { text: string; name?: string }[]>();
+      const recorded = new Set(records.flatMap((record) => (record.itemId ? [record.itemId] : [])));
+      let after: string | undefined;
+      for (const message of read.history?.messages ?? []) {
+        if (recorded.has(message.id)) after = message.id;
+        else if (message.author === 'person' && after !== undefined) {
+          const list = people.get(after) ?? [];
+          list.push(
+            message.name ? { text: message.text, name: message.name } : { text: message.text },
+          );
+          people.set(after, list);
+        }
+      }
       const first = records[0];
       const rated = await ratedAnswers(store, id, request.signal, {
         bot: first?.bot ?? '',
@@ -1043,6 +1061,9 @@ export function createAdminConsole(
           ...record,
           ...(record.itemId ? marked.get(record.itemId) : {}),
           ...(record.itemId ? rated.marks.get(record.itemId) : {}),
+          ...(record.itemId && people.has(record.itemId)
+            ? { people: people.get(record.itemId) }
+            : {}),
         })),
         ...(rated.signedIn ? { signedIn: true } : {}),
       });
@@ -1065,7 +1086,7 @@ export function createAdminConsole(
         attachments: message.attachments,
         citations: message.citations,
         ...reviewMarkers(message),
-        ...(message.role === 'assistant' ? rated.marks.get(message.id) : {}),
+        ...(message.role === 'assistant' && !message.author ? rated.marks.get(message.id) : {}),
       })),
       ...(rated.signedIn ? { signedIn: true } : {}),
     });

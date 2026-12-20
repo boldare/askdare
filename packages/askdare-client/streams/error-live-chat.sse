@@ -1,0 +1,6 @@
+: ok
+
+id: 1
+event: error
+data: {"type":"error","code":"live_chat","message":"A person from the team is handling this chat. Your message goes to them."}
+

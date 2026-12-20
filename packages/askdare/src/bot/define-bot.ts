@@ -222,6 +222,36 @@ export interface HandoffLimits {
   readonly perBotPerDay?: number;
 }
 
+/** The visitor's live messages (ADR-0044, decision 2): each costs a person's attention. */
+export interface LiveChatLimits {
+  /** Per visitor or signed-in user a minute, and the same per IP. Default 10. */
+  readonly perMinute?: number;
+  /** For the whole live chat of one conversation. Default 200. */
+  readonly perConversation?: number;
+}
+
+/**
+ * Live chat after a handoff (ADR-0044): the request opens a chat in `createChatHandler`'s
+ * `liveChannel`, and the bot is silent while a person is asked or writing.
+ */
+export interface LiveChatConfig {
+  /** Minutes a request waits for a person, 1 to 120; then it is `missed`. Default 10. */
+  readonly waitMinutes?: number;
+  /** Minutes without a message from either side, 1 to 240; then it is `ended`. Default 30. */
+  readonly idleMinutes?: number;
+  /** Show the person's display name instead of the label `handoff.person`. Default `false`. */
+  readonly names?: boolean;
+  readonly limits?: LiveChatLimits;
+}
+
+/** A bot's live chat settings, resolved. Internal. */
+export interface ResolvedLiveChat {
+  readonly waitMinutes: number;
+  readonly idleMinutes: number;
+  readonly names: boolean;
+  readonly limits: Required<LiveChatLimits>;
+}
+
 /**
  * Handoff to a person (ADR-0030): the model may call the `handoff` tool and the chat shows a "Talk
  * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, which is then required.
@@ -248,6 +278,11 @@ export interface HandoffConfig {
    */
   readonly content?: 'none' | 'summary' | 'transcript';
   readonly limits?: HandoffLimits;
+  /**
+   * Live chat after the handoff (ADR-0044); `true` for the defaults. Needs `liveChannel` in
+   * `createChatHandler`. Off when absent: the request goes one way, as in ADR-0030.
+   */
+  readonly live?: boolean | LiveChatConfig;
 }
 
 /** A bot's handoff settings, resolved. Internal. */
@@ -258,6 +293,8 @@ export interface ResolvedHandoff {
   readonly available: HandoffConfig['available'];
   readonly content: 'none' | 'summary' | 'transcript';
   readonly limits: Required<HandoffLimits>;
+  /** Off when undefined. */
+  readonly live: ResolvedLiveChat | undefined;
 }
 
 export interface VoiceConfig {
@@ -535,6 +572,8 @@ export interface Bot extends BotHandle {
   readonly forms: readonly Form[];
 }
 
+const DEFAULT_LIVE_LIMITS: Required<LiveChatLimits> = { perMinute: 10, perConversation: 200 };
+
 const DEFAULT_HANDOFF_LIMITS: Required<HandoffLimits> = {
   perConversation: 1,
   perVisitorPerDay: 3,
@@ -772,6 +811,25 @@ const definitionShape = z.object({
             })
             .strict()
             .optional(),
+          live: z
+            .union([
+              z.boolean(),
+              z
+                .object({
+                  waitMinutes: z.number().int().min(1).max(120).optional(),
+                  idleMinutes: z.number().int().min(1).max(240).optional(),
+                  names: z.boolean().optional(),
+                  limits: z
+                    .object({
+                      perMinute: z.number().int().min(1).max(60).optional(),
+                      perConversation: z.number().int().min(1).max(10_000).optional(),
+                    })
+                    .strict()
+                    .optional(),
+                })
+                .strict(),
+            ])
+            .optional(),
         })
         .strict()
         .refine(
@@ -1002,6 +1060,18 @@ function resolveHandoff(definition: BotDefinition): ResolvedHandoff | undefined 
     available: options.available,
     content: options.content ?? 'none',
     limits: Object.freeze({ ...DEFAULT_HANDOFF_LIMITS, ...options.limits }),
+    live: resolveLive(options.live),
+  });
+}
+
+function resolveLive(live: HandoffConfig['live']): ResolvedLiveChat | undefined {
+  if (live === undefined || live === false) return undefined;
+  const options: LiveChatConfig = live === true ? {} : live;
+  return Object.freeze({
+    waitMinutes: options.waitMinutes ?? 10,
+    idleMinutes: options.idleMinutes ?? 30,
+    names: options.names ?? false,
+    limits: Object.freeze({ ...DEFAULT_LIVE_LIMITS, ...options.limits }),
   });
 }
 

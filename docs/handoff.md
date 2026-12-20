@@ -1,6 +1,6 @@
 # Handoff to a person
 
-A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare has no inbox: it hands each request to your `onHandoff` function, which sends it where your team works, by email, to a webhook, to HubSpot or as a Zendesk ticket, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). Live chat between an agent and the visitor in the same window isn't part of 0.7.
+A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare has no inbox: it hands each request to your `onHandoff` function, which sends it where your team works, by email, to a webhook, to HubSpot or as a Zendesk ticket, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). From 0.9, a bot can also hand the chat itself to a person, who writes to the visitor in the same window from your team's tool: see [Live chat](#live-chat).
 
 | | |
 | --- | --- |
@@ -399,6 +399,97 @@ See [Privacy](privacy.md#handoffs-and-leads) for the list to put in your notice.
 - **The `handoff` tool's definition is input on every model call** of a bot with `model: true`: a few hundred tokens, in the stable part of the prompt, so mostly billed as cached input after the first message.
 - **A model's handoff** costs one more model call when the model writes its answer after the tool's result, as for any tool.
 
+## Live chat
+
+With `handoff.live`, the request opens a live chat in your team's tool, such as a Slack thread, and a person can answer the visitor in the same window ([ADR-0044](adr/0044-live-chat.md)). The bot is silent from the moment the request reaches the team until the chat ends: two voices in one chat confuse visitors.
+
+```ts
+// askdare.config.ts
+defineBot({
+  id: 'support',
+  // …
+  handoff: {
+    form: 'handoff',
+    content: 'summary', // what the person sees when the thread opens
+    limits: { perConversation: 2 }, // so a visitor whose chat was missed can ask again later
+    live: {
+      waitMinutes: 10, // 1–120: nobody joined → missed
+      idleMinutes: 30, // 1–240: nobody wrote → ended
+      names: false, // true shows the person's display name instead of "Team"
+      limits: { perMinute: 10, perConversation: 200 }, // the visitor's live messages
+    },
+  },
+});
+```
+
+```ts
+// app/api/chat/[...path]/route.ts
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  // A LiveChannel: Slack's comes with @boldare/askdare-slack, or write your own (below).
+  liveChannel: helpdeskChannel,
+});
+```
+
+`live: true` takes the defaults. A bot with `live` and a handler without `liveChannel` stops the route from loading, as a bot with handoff and no `onHandoff` does. One live channel serves every bot of the handler; a bot without `live` keeps using `onHandoff` when it is set, and the live channel's one-way post otherwise, so `liveChannel` alone covers one-way bots too.
+
+### The states
+
+| State | What happened | The bot |
+| --- | --- | --- |
+| `waiting` | The request reached the live channel; nobody has written yet. Counted once as a delivered handoff. | Silent |
+| `live` | A person wrote in the conversation. | Silent |
+| `ended` | The person ended it in their tool, or nobody wrote for `idleMinutes`. | Answers again |
+| `missed` | Nobody wrote within `waitMinutes`. The request stays in the team's tool, as a one-way request would. | Answers again |
+
+If the channel can't open the chat, the request ends as `saved` (with `onLead` and a form) or `failed`, as a one-way handoff does. The timeouts need no scheduler: the server checks them whenever it reads the state, on `POST /live`, `POST /messages`, `POST /history` and every inbound event, and then tells the channel why the chat ended. A visitor ends a chat by starting a new conversation; the old one ends at its idle timeout.
+
+### While a person is asked or writing
+
+- **The visitor's messages** go to the team through `POST /live`, with no model call: they cost no tokens and no bot budget. They have their own limits: `limits.perMinute` per visitor or signed-in user and the same per IP, `limits.perConversation` for the whole chat, and the bot's `maxInputChars`. Over a limit, the chat shows the usual "Too many messages" error.
+- **`POST /messages`** answers `409` with the code `live_chat`, so an old client gets an error instead of a model answer.
+- **A person's messages** are stored in the conversation as assistant messages after a note, `[askdare:live] person <time>`, so history, reloads, the console and the model after the chat all see them. History marks them `author: 'person'`; they have no rating, sources or options. With `names: true` they carry the person's display name, kept as plain text of up to 64 characters.
+- **The chat reads them** by polling `POST /live` every few seconds while the page is visible ([Protocol](protocol.md#post-live)). Each read is one page of your conversation store, so every shared store works across instances; the in-memory store serves one instance only. Use a shared limits store too (Upstash), so an inbound event is applied once across instances.
+- **After the chat,** the model reads what was said, between the notes, and is told not to repeat it.
+- **One at a time:** for a bot with live chat, each answer holds its conversation, and so do the button and the handoff form while they open a chat, so a chat never opens under an answer that is still on its way. Pressed meanwhile, they answer `429` with `rate_limited`; the visitor asks again once the answer has ended.
+- **Long chats:** every 200 items or so, a message carries a copy of the chat's state note, so the server finds the state in one read however long the chat runs. If it ever can't (1,000 items back with no state note), it takes the chat as going on: the bot stays silent until the person writes again or the chat is quiet for `idleMinutes`.
+
+### Your own live channel
+
+A live channel implements `LiveChannel` from `@boldare/askdare/next`:
+
+```ts
+import type { LiveChannel } from '@boldare/askdare/next';
+
+const channel: LiveChannel = {
+  name: 'helpdesk', // the route: POST /api/chat/handoff/helpdesk
+  async open(report, live) {
+    // Post the request. With `live`, store `live.ref` where the vendor hands it back with every
+    // event of the chat; return your target for later calls, such as `channel:thread`.
+    return 'C0123:1700000000.000100';
+  },
+  async send(target, { text, at }, signal) {
+    // Post the visitor's message. Escape your vendor's markup and mentions.
+  },
+  async close(target, reason, signal) {
+    // Tell the person it ended: 'person', 'idle', 'missed' or 'gone'.
+  },
+  async receive(request) {
+    // Verify the vendor's signature and timestamp; throw when they don't match.
+    return { response: new Response(null, { status: 200 }), events: [] };
+  },
+};
+```
+
+- **Escape the visitor's text.** `send` gets it raw, trimmed and nothing more, and so do the report's texts in `open`: askdare doesn't know your vendor's markup. Escape it before posting, or the visitor can mention, link or format as your vendor reads it (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which defuses `<!channel>`, `<@U123>` and `<https://example.com|label>`).
+- **`open`, `send` and `close`** have 10 seconds each; a throw or the deadline is a failure, reported to `onError` by the error's class name. A failed `open` fails the handoff; a failed `send` answers the visitor's message with an error and stores nothing, so they can send it again.
+- **`receive`** gets every request to `POST <basePath>/handoff/<name>`, which has none of the chat's checks: it is the only thing that authenticates the vendor. The body is at most 64 KB, and requests are limited per IP. Return the vendor's response at once; askdare applies the events after it (`after()` on Next.js), at most 20 a request.
+- **An event** is `{ kind: 'message', ref, id, target, text, name? }` or `{ kind: 'end', ref, id, target }`. `ref` is the sealed reference `open()` got, `target` the one `open()` returned, and `id` the vendor's event ID: each is applied once in 10 minutes, so retries are safe. `text` is plain Markdown, cut at 4,000 UTF-16 code units (JavaScript's `length`).
+- **An event for a chat that is over,** or whose conversation was deleted, gets `close(target, 'gone')` once, so the person learns the visitor has gone.
+- **The target** must match `[A-Za-z0-9._:-]{1,128}`: it is stored in the conversation's notes.
+
+`memoryLiveChannel()` from `@boldare/askdare/testing` records askdare's calls and builds signed inbound requests, for your tests.
+
 ## Texts and styling
 
 - **Texts:** `handoff.button`, `handoff.connecting`, `handoff.sent`, `handoff.sentTo`, `handoff.saved`, `handoff.unavailable`, `handoff.unavailableTitle`, `handoff.failed` and `handoff.limited`, in every built-in language. Override them with `widget.texts` ([Texts](texts.md)).
@@ -407,7 +498,7 @@ See [Privacy](privacy.md#handoffs-and-leads) for the list to put in your notice.
 
 ## Check it
 
-- Run the app and `npx @boldare/askdare doctor`: each bot with handoff lists "Handoff is on, and onHandoff receives the requests."
+- Run the app and `npx @boldare/askdare doctor`: each bot with handoff lists "Handoff is on, and onHandoff receives the requests.", or, with live chat, "Live chat is on, through the live channel …"
 - Press the headset button (**Talk to a person**) and send the form. Your receiver or inbox gets the request, and the chat says "Done…".
 - To see the other states, make `available` return `false` (a message to leave), or point `url` at a receiver that answers `500` (`saved` with `onLead`, otherwise `failed`).
 - `onError` receives every failed delivery, by the error's class name.

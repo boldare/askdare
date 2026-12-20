@@ -192,6 +192,27 @@ describe('the AI SDK table (ADR-0043, decision 4)', () => {
       message: 'The assistant is unavailable for the rest of the day.',
     });
 
+    // While a person is asked or writing (ADR-0044): a JSON 409 before any stream.
+    const live = setup(
+      fakeServer({
+        answer: () =>
+          Response.json(
+            {
+              error: {
+                code: 'live_chat',
+                message: 'A person from the team is handling this chat. Your message goes to them.',
+              },
+            },
+            { status: 409 },
+          ),
+      }),
+    );
+    expect((await collect(await send(live.transport, [user('Hi')]))).error).toMatchObject({
+      name: 'AskdareError',
+      code: 'live_chat',
+      message: 'A person from the team is handling this chat. Your message goes to them.',
+    });
+
     // Cut before the answer started: nothing to resume, so the answer is lost.
     const cut = recordedStream('text').split('id: 3')[0] ?? '';
     const lost = setup(fakeServer({ answer: () => streamResponse(cut) }));

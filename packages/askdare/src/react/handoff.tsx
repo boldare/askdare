@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactElement } from 'react';
+import { isLiveHandoff } from '../protocol/handoff';
 import { useChatConfig, useChatState, useMessage, useStore, useTexts } from './context';
 
 export type HandoffButtonProps = ComponentProps<'button'>;
@@ -55,7 +56,10 @@ export type HandoffStatusProps = ComponentProps<'p'>;
 export function HandoffStatus(props: HandoffStatusProps): ReactElement | null {
   const { handoff, forms } = useMessage();
   const t = useTexts();
-  if (!handoff || forms?.some((form) => form.purpose !== 'lead')) return null;
+  // A live chat's states get their texts with the live chat in the chat (0.9-h2).
+  if (!handoff || isLiveHandoff(handoff) || forms?.some((form) => form.purpose !== 'lead')) {
+    return null;
+  }
   return (
     <p data-ask-part="handoff-status" data-state={handoff} role="status" {...props}>
       {t(handoff === 'requested' ? 'handoff.connecting' : `handoff.${handoff}`)}

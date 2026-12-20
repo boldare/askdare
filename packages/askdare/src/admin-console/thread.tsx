@@ -40,6 +40,10 @@ const HANDOFF: Readonly<Record<string, string>> = {
   unavailable: 'unavailable',
   failed: 'failed',
   limited: 'refused by a limit',
+  waiting: 'in live chat, waiting for a person',
+  live: 'in live chat with a person',
+  ended: 'live chat ended',
+  missed: 'missed: nobody joined the live chat',
 };
 const PURPOSE: Readonly<Record<string, string>> = {
   lead: 'Lead form',
@@ -215,7 +219,11 @@ export function Thread(props: {
           // biome-ignore lint/suspicious/noArrayIndexKey: a thread only ever grows or is replaced
           <li key={index} class={`ac-msg ac-msg-${message.role}`}>
             <p class="ac-meta">
-              {user ? 'Visitor' : 'Bot'}
+              {user
+                ? 'Visitor'
+                : message.author === 'person'
+                  ? `Team${message.name ? ` · ${message.name}` : ''}`
+                  : 'Bot'}
               {message.at !== undefined && <time> · {formatDate(message.at)}</time>}
             </p>
             {user ? (

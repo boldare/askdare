@@ -13,6 +13,12 @@ const FORM_CLAIM_WINDOW = DAY + HOUR;
 /** An approval handle lives 10 minutes (ADR-0038); its claim a little longer. */
 const APPROVAL_WINDOW = 10 * MINUTE;
 const APPROVAL_CLAIM_WINDOW = APPROVAL_WINDOW + MINUTE;
+/** A live channel's event is applied once within 10 minutes (ADR-0044, decision 5). */
+const LIVE_EVENT_WINDOW = 10 * MINUTE;
+/** `POST /live` a minute per visitor: a read every 3 seconds, the visitor's messages and room. */
+const LIVE_READS_PER_MINUTE = 60;
+/** Inbound requests a minute per IP: a vendor sends from a few addresses, a busy team often. */
+const INBOUND_PER_IP_PER_MINUTE = 600;
 /** Dictations transcribing at once, per IP and per bot, which bounds how far parallel requests can overshoot. */
 const TRANSCRIPTIONS_IN_FLIGHT_PER_IP = 2;
 const TRANSCRIPTIONS_IN_FLIGHT_PER_BOT = 10;
@@ -82,6 +88,14 @@ export interface RemoteCallKeys {
   /** The signed-in user's key, else the visitor's ID. */
   readonly subject?: string | undefined;
   readonly clientIp?: string | undefined;
+}
+
+/** Who sends a live message (ADR-0044, decision 2). */
+export interface LiveMessageKeys {
+  /** The signed-in user's key, else the visitor's ID. */
+  readonly subject: string;
+  readonly clientIp: string;
+  readonly conversationId: string;
 }
 
 export interface UploadLimitKeys {
@@ -192,6 +206,26 @@ export interface Limits {
    * it when the answer fails before the call is answered, so the visitor can try again.
    */
   claimApproval(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /** `POST /live` itself (ADR-0044): reads every few seconds, then `rate_limited`. */
+  checkLive(bot: Bot, visitorId: string): Promise<void>;
+  /**
+   * One visitor message in a live chat (ADR-0044, decision 2): `handoff.live.limits.perMinute` per
+   * visitor or user and per IP, and `perConversation` for the conversation. No tokens.
+   */
+  takeLiveMessage(bot: Bot, keys: LiveMessageKeys): Promise<void>;
+  /** The inbound route of a live channel, per IP, before its signature is checked. */
+  checkInbound(clientIp: string): Promise<void>;
+  /**
+   * Claims an inbound event's one use for 10 minutes; undefined when it was claimed already.
+   * Release it when the event couldn't be applied, so the vendor's retry can.
+   */
+  claimLiveEvent(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /**
+   * Claims telling the live channel once that a chat ended (a timeout found by several requests
+   * at once, or `gone`); undefined when it was claimed already. Release it when the end couldn't
+   * be recorded, so a later request tries again.
+   */
+  claimLiveEnd(key: string): Promise<{ release(): Promise<void> } | undefined>;
   /** File uploads: no tokens until sent (then reserved with the turn), but they use storage. */
   checkUpload(bot: Bot, keys: UploadLimitKeys): Promise<void>;
   /** Dictations: rate per visitor, then the longest allowed duration reserved against daily speech budgets. */
@@ -607,6 +641,23 @@ export function createLimits(options: LimitsOptions): Limits {
       return count > 0 ? Math.max(0, resetMs) : 0;
     },
     claimApproval: (key) => claimOnce(`ask:ac:${key}`, APPROVAL_CLAIM_WINDOW),
+    async checkLive(bot, visitorId) {
+      assertEnabled();
+      await enforce(`ask:lr:${bot.id}:${visitorId}`, MINUTE, LIVE_READS_PER_MINUTE);
+    },
+    async takeLiveMessage(bot, keys) {
+      assertEnabled();
+      const limits = bot.handoff?.live?.limits;
+      if (!limits) throw new AskdareError('not_found');
+      await enforce(`ask:lv:${bot.id}:${keys.subject}`, MINUTE, limits.perMinute);
+      await enforce(`ask:li:${bot.id}:${keys.clientIp}`, MINUTE, limits.perMinute);
+      await enforce(`ask:lc:${keys.conversationId}`, CONVERSATION_TTL, limits.perConversation);
+    },
+    async checkInbound(clientIp) {
+      await enforce(`ask:ib:${clientIp}`, MINUTE, INBOUND_PER_IP_PER_MINUTE);
+    },
+    claimLiveEvent: (key) => claimOnce(`ask:le:${key}`, LIVE_EVENT_WINDOW),
+    claimLiveEnd: (key) => claimOnce(`ask:ln:${key}`, CONVERSATION_TTL),
     async checkUpload(bot, keys) {
       assertEnabled();
       await enforce(

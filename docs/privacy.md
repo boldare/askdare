@@ -132,6 +132,16 @@ A bot with [handoff](handoff.md) sends each request for a person to your `onHand
 - **What askdare keeps:** none of the requests or values. The conversation gets a short fixed note per handoff and per sent form, without content; it is deleted with the conversation. The limits count handoffs and forms per visitor and per IP address, like every [rate limit](#ip-addresses). An [admin store](#admin-store) counts leads and handoffs per bot and day, without values.
 - **When delivery fails,** `onError` receives the error's class name, never its message. The visitor is told, or their message is saved through `onLead`.
 
+### Live chat
+
+A bot with [`handoff.live`](handoff.md#live-chat) hands the chat itself to a person in your team's tool, such as Slack.
+
+- **What the live channel receives:** the same report as `onHandoff`, a sealed reference to the conversation (encrypted with `CHAT_SECRET`, so the conversation's ID never reaches the vendor in clear), every message the visitor writes while the chat is waiting or live, and why it ended. It stays in that tool under its retention: name it in your notice. The adapter's README lists what it sends.
+- **What the conversation keeps:** the person's messages and the visitor's, each after a note with its time; with `names: true`, the person's display name (plain text, at most 64 characters); and a note for each state, with the time and the channel's target, such as a Slack channel and thread. They live wherever the conversation does, are read by the model after the chat, and are deleted with it.
+- **What the visitor is told:** the chat shows that a person from your team reads and writes in it while it is waiting or live (0.9-h2).
+- **What askdare logs:** nothing of the messages, names, references or targets. A channel's failure reaches `onError` by the error's class name only.
+- **Limits** count the visitor's live messages per visitor and per IP address, like every [rate limit](#ip-addresses), and inbound events by the vendor's event ID for 10 minutes.
+
 ### Admin store
 
 With `admin.store` in `createChatHandler` ([Admin console](admin.md)), askdare keeps records of its own, in the database you choose: Postgres with `postgresAdminStore()`, Upstash with `upstashAdminStore()`. Without it, none of this exists.

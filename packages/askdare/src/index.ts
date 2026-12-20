@@ -42,6 +42,8 @@ export type {
   HandoffConfig,
   HandoffLimits,
   KnowledgeConfig,
+  LiveChatConfig,
+  LiveChatLimits,
   RemoteCallLimits,
   VoiceConfig,
   WidgetConfig,
