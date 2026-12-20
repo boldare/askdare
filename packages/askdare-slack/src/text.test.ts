@@ -47,6 +47,7 @@ describe('out of Slack', () => {
     expect(fromSlack('<https://example.com/a_(b)|x] (y)>')).toBe(
       '[x\\] (y)](https://example.com/a_%28b%29)',
     );
+    expect(fromSlack('<mailto:a@example.com\\|mail>')).toBe('[mail](mailto:a@example.com%5C)');
     expect(fromSlack('<https://example.com|a\n[b]\\>')).toBe(
       '[a \\[b\\]\\\\](https://example.com/)',
     );

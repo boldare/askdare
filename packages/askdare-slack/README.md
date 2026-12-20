@@ -128,7 +128,7 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
 - **The app's own posts are skipped** (`bot_id`), as are other bots'.
 - **Escaped both ways,** as above: the visitor can't mention, link or format in Slack, and a person's text reaches the chat as sanitized Markdown.
 - **Nothing logged:** the add-on logs nothing, and its errors carry a method, a status and Slack's error code at most, never the token, the secret or a message's text. The token goes in the `Authorization` header only.
-- **What's left:** anyone in the workspace can read a request's metadata. With the signing secret too, they could write into that conversation as the team (`THREAT_MODEL.md`, T46). Keep the secret in your environment only. A leaked bot token can post wherever the app is a member.
+- **What's left:** anyone in the workspace can read a request's metadata. With the signing secret too, they could write into that conversation as the team (`THREAT_MODEL.md`, T46). Keep the secret in your environment only. A leaked bot token can post wherever the app is a member. Everyone who can reply in the channel speaks to the visitor as your team, so use a channel that isn't shared with other organizations (Slack Connect).
 
 ## Limits and timing
 

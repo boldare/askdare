@@ -54,7 +54,10 @@ const markdownLabel = (label: string): string =>
     .trim()
     .replace(/[\\[\]]/g, (character) => `\\${character}`);
 
-/** A link's address for `[label](url)`: only http(s) and mailto, with nothing that ends it early. */
+/**
+ * A link's address for `[label](url)`: only http(s) and mailto, with nothing that ends it early
+ * (parentheses, angle brackets, a backslash that would escape the closing parenthesis, spaces).
+ */
 function markdownUrl(url: string): string | undefined {
   let parsed: URL;
   try {
@@ -64,7 +67,7 @@ function markdownUrl(url: string): string | undefined {
   }
   if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) return undefined;
   return parsed.href.replace(
-    /[()<>\s]/g,
+    /[()<>\\\s]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`,
   );
 }
