@@ -1053,8 +1053,9 @@ interface EmbedRootProps {
  * `Root` for your own page in the widget's iframe (ADR-0018): the page at a bot's `embedPath`.
  * It connects to the loader on the embedding site exactly as askdare's own iframe does: the
  * visitor's identity, `askdare('configure')`, the events for `askdare('on')`, hiding and closing
- * the panel, and language switches. Put `DefaultChat`, an ejected copy of it or your own markup
- * inside; `DefaultChat` then owns the document and shows a close button. Render one per page.
+ * the panel, and switches of language and look. Put `DefaultChat`, an ejected copy of it or your
+ * own markup inside; `DefaultChat` then owns the document and shows a close button. Render one
+ * per page.
  */
 export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRootProps): ReactElement;
 export type { EmbedChatConfig, EmbedRootProps };
@@ -2023,23 +2024,31 @@ interface DefaultPanelProps {
 interface ThemeProps extends ComponentProps<"div"> {
   /** Overrides the bot's color scheme, for example to follow your site's dark mode switch. */
   readonly colorScheme?: "auto" | "light" | "dark" | undefined;
+  /**
+   * One of the bot's looks by name (`widget.themes`), or `default` for its own. Switching keeps
+   * the conversation, the draft and an answer under way; a name the bot doesn't list shows its
+   * own look.
+   */
+  readonly theme?: string | undefined;
 }
 /**
  * The theme root of a chat inside a page: sets the bot's tokens (`--ask-*`) and variant attributes
  * for everything inside it, and loads the bot's theme and fonts from the chat route. Size it with
  * `className` or `style`; the chat fills it.
  */
-export declare function Theme({ colorScheme, children, ...props }: ThemeProps): ReactElement;
+export declare function Theme({ colorScheme, theme, children, ...props }: ThemeProps): ReactElement;
 interface DefaultChatProps extends DefaultPanelProps {
   /** On the element that holds the chat. Give it a height: the chat fills it. */
   readonly className?: string | undefined;
   readonly colorScheme?: ThemeProps["colorScheme"];
+  /** One of the bot's looks by name, or `default`; see `Theme`. */
+  readonly theme?: ThemeProps["theme"];
 }
 /**
  * The widget's look inside your page: `<Root config={config}><DefaultChat className="…" /></Root>`.
  * It loads its stylesheets from the chat route, so there is nothing to import or configure.
  */
-export declare function DefaultChat({ className, colorScheme, ...panel }: DefaultChatProps): ReactElement;
+export declare function DefaultChat({ className, colorScheme, theme, ...panel }: DefaultChatProps): ReactElement;
 /** Stable error codes sent to clients. The accompanying message never contains internals. */
 declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error"];
 type ErrorCode = (typeof ERROR_CODES)[number];
@@ -2473,6 +2482,7 @@ interface ChatBot {
   readonly disclosure: false | {
     readonly privacyUrl: string | undefined;
   };
+  /** The preset and variants of the look on screen, which `Theme`'s `theme` switches (ADR-0041). */
   readonly preset: PresetName;
   readonly variants: ThemeVariants;
   /** What visitors may attach; undefined when attachments are off. */

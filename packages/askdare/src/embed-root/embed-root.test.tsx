@@ -4,7 +4,10 @@ import { type ReactElement, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EmbedChatConfig } from '../chat/config';
 import { echo, fakeServer, testConfig } from '../chat/testing/fake-server';
+import { holdStylesheets } from '../chat/testing/stylesheets';
+import { encodeComment, encodeEvent } from '../protocol/sse';
 import type { ToolRendererProps } from '../react/tool-results';
+import { PRESETS } from '../theme/presets';
 
 const LOADER = 'https://www.example.com';
 
@@ -132,6 +135,121 @@ describe('EmbedRoot', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Close chat' }));
     await waitFor(() => expect(loader.received).toContainEqual({ v: 1, type: 'close' }));
+  });
+
+  it('switches look and scheme in place while an answer streams, and the answer completes', async () => {
+    const server = fakeServer();
+    // The answer's second half arrives only after the switch.
+    const encoder = new TextEncoder();
+    let rest = (): void => {};
+    let messages = 0;
+    vi.stubGlobal('fetch', (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/messages')) return server.fetch(input, init);
+      messages += 1;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const send = (event: Parameters<typeof encodeEvent>[0], id: number) =>
+            controller.enqueue(encoder.encode(encodeEvent(event, id)));
+          controller.enqueue(encoder.encode(encodeComment('ok')));
+          send({ type: 'conversation.created', resumeToken: 'resume-1' }, 1);
+          send({ type: 'message.start', messageId: 'msg_1' }, 2);
+          send({ type: 'text.delta', messageId: 'msg_1', delta: 'First half, ' }, 3);
+          rest = () => {
+            send({ type: 'text.delta', messageId: 'msg_1', delta: 'second half.' }, 4);
+            send({ type: 'message.end', messageId: 'msg_1', reason: 'completed' }, 5);
+            controller.close();
+          };
+        },
+      });
+      return new Response(stream, {
+        headers: { 'content-type': 'text/event-stream', 'x-askdare-protocol': '1' },
+      });
+    }) as typeof fetch);
+    const loader = framed();
+    const origin = 'https://look.example';
+    const { EmbedRoot, DefaultChat } = await load();
+    const loaded = holdStylesheets();
+    const themes = {
+      default: {
+        preset: 'aura',
+        variants: PRESETS.aura.variants,
+        href: '/api/chat/theme/support.css?scope=inline&v=1',
+      },
+      care: {
+        preset: 'care',
+        variants: { ...PRESETS.aura.variants, welcome: 'intro', replies: 'composer' },
+        href: '/api/chat/theme/support.css?scope=inline&theme=care&v=2',
+      },
+    } as const;
+    const { container } = render(
+      <EmbedRoot
+        config={config({
+          allowedOrigins: [origin],
+          themes,
+          styles: {
+            theme: themes.default.href,
+            skin: '/api/chat/assets/skin.css',
+            fonts: '/api/chat/assets/fonts.css',
+          },
+        })}
+      >
+        <DefaultChat />
+      </EmbedRoot>,
+    );
+    // The first look's stylesheets load; React shows the chat once they have.
+    const first = await waitFor(() => {
+      const links = document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]');
+      expect(links).toHaveLength(3);
+      return links;
+    });
+    act(() => first.forEach(loaded));
+    act(() => loader.init(origin));
+    await waitFor(() => expect(loader.received).toContainEqual({ v: 1, type: 'ready' }));
+    const field = await screen.findByRole('textbox');
+    fireEvent.change(field, { target: { value: 'Hi' } });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Send' }).hasAttribute('disabled')).toBe(false),
+    );
+    fireEvent.keyDown(field, { key: 'Enter' });
+    // The answer has started and its stream is still open.
+    await screen.findAllByText('First half,', { exact: false });
+    const received = () =>
+      loader.received.filter(
+        (message) =>
+          message['type'] === 'event' &&
+          (message['event'] as { type: string }).type === 'message.received',
+      );
+    expect(received()).toHaveLength(0);
+    const root = () => container.querySelector('[data-askdare-root]') as HTMLElement;
+    expect(root().dataset['askTheme']).toBe('default');
+
+    act(() => loader.send({ type: 'theme', theme: 'care', scheme: 'dark' }));
+    // The scheme is in every look's stylesheet, so it switches at once.
+    await waitFor(() => expect(root().dataset['askScheme']).toBe('dark'));
+    // The new look's stylesheet is on its way; until it loads, the old look stays.
+    const sheets = () =>
+      document.querySelectorAll<HTMLLinkElement>(`link[href="${themes.care.href}"]`);
+    await waitFor(() => expect(sheets().length).toBeGreaterThan(0));
+    expect(root().dataset['askTheme']).toBe('default');
+    act(() => rest());
+    // Meanwhile the answer goes on rendering, in the old look.
+    await waitFor(() => expect(document.body.textContent).toContain('second half.'));
+    expect(root().dataset['askTheme']).toBe('default');
+    expect(root().dataset['askReplies']).toBe('answer');
+    // React preloads the stylesheet, then links it: the look switches once both have loaded.
+    await waitFor(() => {
+      act(() => sheets().forEach(loaded));
+      expect(root().dataset['askTheme']).toBe('care');
+    });
+    expect(root().dataset['askPreset']).toBe('care');
+    expect(root().dataset['askReplies']).toBe('composer');
+
+    // Still the same turn: the rest of the answer arrived in the new look.
+    await waitFor(() => expect(received()[0]?.['event']).toMatchObject({ outcome: 'completed' }));
+    expect(screen.getAllByText('First half, second half.').length).toBeGreaterThan(0);
+    // One turn, one stream: nothing was reloaded or sent again.
+    expect(messages).toBe(1);
+    expect(server.requests.filter((request) => request.path === '/session')).toHaveLength(1);
   });
 
   it('keeps a handshake that came before the page hydrated, and connects once in Strict Mode', async () => {

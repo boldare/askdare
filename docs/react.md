@@ -88,6 +88,7 @@ The widget's look: header, conversation, message field, attachments, dictation a
 | `className` | | On the element that holds the chat. Give it a height. |
 | `headingLevel` | `2` | The level of the chat's title; the welcome heading is one below. Pick what fits your page's outline. |
 | `colorScheme` | the bot's | `'light'`, `'dark'` or `'auto'`, for example to follow your site's dark mode switch. |
+| `theme` | `'default'` | One of the bot's [looks](themes.md#several-looks-for-one-bot) by name. See [Switching looks](#switching-looks). |
 | `onClose` | | Shows a close button. Escape, pressed in the chat, calls it too. |
 | `components` | | Replaces `Header`, `Welcome`, `Message` or `Footer`. |
 
@@ -113,6 +114,25 @@ export function HelpChat() {
   return <DefaultChat className="help-chat" components={{ Header }} />;
 }
 ```
+
+### Switching looks
+
+A bot with [several looks](themes.md#several-looks-for-one-bot) switches between them with the `theme` prop of `DefaultChat` or `Theme`, in place: the conversation, the draft and an answer under way go on, and nothing is sent again.
+
+```tsx
+'use client';
+import { DefaultChat } from '@boldare/askdare/react';
+
+export function HelpChat({ dark, brand }: { dark: boolean; brand: 'default' | 'partner' }) {
+  return <DefaultChat className="help-chat" theme={brand} colorScheme={dark ? 'dark' : 'light'} />;
+}
+```
+
+- **A color scheme switches at once.** Every look's stylesheet carries both schemes.
+- **A look switches once its stylesheet has loaded.** The chat loads it from the chat route the first time a page asks for it; until then the old look stays on screen and an answer under way keeps rendering in it.
+- **A name the bot doesn't list** shows the bot's own look, `default`, and warns in development.
+- **`useChat().bot.preset` and `bot.variants` follow the look on screen,** so the default look's markup (the welcome layout, where an answer's options go) and your own components follow it too.
+- **Inside `EmbedRoot`,** on your own page in the widget's iframe, the chat follows the look and scheme the embedding site asks for with `askdare('configure', { theme, colorScheme })`. A `theme` or `colorScheme` prop of your own wins over it.
 
 The chat doesn't take focus or scroll to itself when the page loads. When an answer or a transcript arrives, it returns focus to the message field only if focus was in the chat or nowhere, never from your page's own fields, and without scrolling. `actions.focus()` always moves it. Escape pressed outside the chat is left to your page.
 
@@ -178,7 +198,7 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 
 | Primitive | Element | What it does |
 | --- | --- | --- |
-| `Theme` | `div` | Sets the bot's tokens (`--ask-*`) and theme variants for everything inside, and loads the theme and its fonts. Takes `colorScheme`. |
+| `Theme` | `div` | Sets the bot's tokens (`--ask-*`) and theme variants for everything inside, and loads the theme and its fonts. Takes `colorScheme` and `theme` ([Switching looks](#switching-looks)). |
 | `Panel` | `section` | The chat's frame, a region named after the bot. Files dropped on it are attached. |
 | `Messages` | `div` | The conversation, a `log` that follows the latest message. Next to it, a visually hidden `status` (`data-ask-part="announcement"`) announces each finished answer once to screen readers. When older messages load above, it keeps what the visitor was reading in place and announces them. |
 | `LoadEarlier` | `button` | Loads the older messages of a long conversation, a page at a time, at the top of `Messages`. It shows while there are any (`state.earlier`) and also loads them when the visitor scrolls up to it. While a page loads it says so, keeps focus and has `aria-disabled` and `data-loading`. Focus stays on it, in view, with the older messages under it; when the start is reached and it goes away, the oldest message takes focus. Children replace its label. See [Long conversations](#long-conversations). |
@@ -380,13 +400,13 @@ function Earlier() {
 | `approve(handle, approve)` | Answers a `pending` approval card: `true` approves the call, `false` declines it. The card shows the answer at once, and the bot writes its next answer. Does nothing while a turn runs; a card the server no longer takes becomes `'expired'`. |
 | `focus()` | Moves keyboard focus to the message field. |
 
-`bot` holds the bot's public settings in the visitor's language (`title`, `greeting`, `starters`, `placeholder`, `avatar`, `disclosure`, what may be attached, and the descriptions of its `forms`). `t(key)` returns any of the chat's [texts](texts.md).
+`bot` holds the bot's public settings in the visitor's language (`title`, `greeting`, `starters`, `placeholder`, `avatar`, `disclosure`, what may be attached, and the descriptions of its `forms`), and the `preset` and `variants` of the look inside the nearest `Theme`, else the bot's own. `t(key)` returns any of the chat's [texts](texts.md).
 
 ## Styling
 
 The same tokens and parts as the widget ([Styling](styling.md), [Themes](themes.md)), with three differences inside a page:
 
-- **The theme root is an element, not the document.** `Theme` (inside `DefaultChat`) renders `<div data-askdare-root data-ask-bot="support" …>` with the variant attributes. Where the widget's docs say `:root` or `<html>`, read that element.
+- **The theme root is an element, not the document.** `Theme` (inside `DefaultChat`) renders `<div data-askdare-root data-ask-bot="support" …>` with the variant attributes, and `data-ask-theme="<name>"` for a bot with several looks. Where the widget's docs say `:root` or `<html>`, read that element.
 - **Your site's CSS reaches the chat.** The chat's styles are in `@layer askdare` and never reach outside the chat. Your own unlayered CSS wins over them, on purpose: `[data-ask-part="bubble"] { border-radius: 6px; }` in your stylesheet just works. A broad rule of your site, such as `button { text-transform: uppercase; }`, applies to the chat's buttons too.
 - **The bot's `widget.css` still applies, scoped to that bot's chat.** `:root` in it means the theme root.
 
