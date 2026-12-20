@@ -515,6 +515,11 @@ describe('receive: replies', () => {
     expect(slack.callsOf('users.info')).toHaveLength(1);
     expect(slack.callsOf('users.info')[0]?.params).toEqual({ user: 'U0PERSON01' });
 
+    // Nobody's profile is read for a thread that isn't a live chat.
+    const mine = slack.add({ channel: CHANNEL, text: 'question' });
+    await receive(reply(mine.ts, { user: 'U0OTHER001' }));
+    expect(slack.callsOf('users.info')).toHaveLength(1);
+
     // Without a name, or with users.info refused, the message still goes.
     const unknown = (await receive(reply(ts, { user: 'U0NOBODY01' }))).events[0];
     expect(unknown).toMatchObject({ kind: 'message' });

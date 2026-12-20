@@ -167,7 +167,7 @@ export async function slackCall(
       typeof answer['error'] === 'string' && ERROR_CODE.test(answer['error'])
         ? answer['error']
         : undefined;
-    const hint = code === undefined ? undefined : HINTS[code];
+    const hint = code !== undefined && Object.hasOwn(HINTS, code) ? HINTS[code] : undefined;
     throw new SlackHandoffError(
       `Slack refused ${method}${code === undefined ? '' : ` (${code})`}.${hint ? ` ${hint}` : ''}`,
       { transient: code === 'ratelimited' || code === 'internal_error' || code === 'fatal_error' },

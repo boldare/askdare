@@ -424,10 +424,7 @@ export function createSlackHandoff(
       if (!hasFiles && subtype !== undefined && subtype !== 'thread_broadcast') {
         return { response: ack(), events: [] };
       }
-      const [found, name] = await Promise.all([
-        parent(channel, threadTs, appId, call),
-        names && !hasFiles ? nameOf(user, call) : undefined,
-      ]);
+      const found = await parent(channel, threadTs, appId, call);
       if (found === 'failed') return failed;
       if (found === 'none') return { response: ack(), events: [] };
       if (hasFiles) {
@@ -440,6 +437,8 @@ export function createSlackHandoff(
       }
       const message = fromSlack(event['text']);
       if (message === undefined) return { response: ack(), events: [] };
+      // Only for a reply in a live chat: nobody else's profile is read.
+      const name = names ? await nameOf(user, call) : undefined;
       const reply: LiveEvent = {
         kind: 'message',
         ref: found.ref,
