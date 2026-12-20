@@ -272,6 +272,31 @@ The rules:
 
 The card is the `ToolApproval` primitive ([React](react.md#approving-a-tool-call)) in the default look, in the script-tag widget too, with its texts in [`approval.*`](texts.md).
 
+### Try it: a launch watchlist
+
+On [Mission Control](https://askdare.vercel.app/examples/space), ask "Remind me about the next Falcon 9 launch". The bot finds the launch and asks you to approve a sentence like "Add Falcon 9 Block 5 | Starlink Group 12-4 to your watchlist?" before anything is written. Approve, and the list shows as a card; decline, and the bot says it didn't add it. The tool ([the source](../site/examples/space/tools.ts)):
+
+```ts
+export const addToWatchlist = defineTool({
+  name: 'add_to_watchlist',
+  description: "Adds an upcoming launch to the visitor's watchlist when they ask to be reminded of it…",
+  input: z.object({ launch: z.string().min(3).max(120) }),
+  approval: { summary: ({ launch }) => `Add ${launch} to your watchlist?` },
+  execute: async ({ launch }, { visitorId, locale }) => {
+    const answer = await upcomingLaunches();
+    if ('error' in answer) return unavailable('The launch schedule');
+    const found = findLaunch(answer.value, launch);
+    if (!found) return { error: `No single upcoming launch is called "${launch}". …` };
+    const result = await spaceWatchlist().add(visitorId, { name: found.name /* … */ });
+    // …
+  },
+});
+```
+
+- **Whose list it is comes from the context:** `visitorId`, the pseudonymous ID askdare gives the chat. The arguments name only the launch, so a visitor can't talk the model into writing to someone else's list.
+- **What is written is checked again:** the launch must be on the schedule the tool reads itself, so the model's text never lands in the list as it is.
+- **It's a demo, and fictional:** nothing is sent to anyone, a list holds five launches and lasts a day from its first one, and nothing about the visitor is kept but that ID.
+
 ## Tools from an MCP server
 
 A bot can use the tools of a remote [MCP](https://modelcontextprotocol.io) server your site already runs or buys (a CRM, a booking system, a docs server) with the add-on [`@boldare/askdare-mcp`](../packages/askdare-mcp). askdare is the MCP client: it lists the server's tools, checks each call and calls the server itself, so the timeout, the output cap, the untrusted wrapper, the remote call limits and the visitor's approval all apply ([ADR-0038](adr/0038-tools.md), decision 1). It never uses OpenAI's hosted MCP tool. For a working example, see [Answers from your code, through MCP](recipe-mcp.md): this site's docs bot asks DeepWiki's public MCP server about askdare's source.

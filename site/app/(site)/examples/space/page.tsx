@@ -45,6 +45,12 @@ const CARDS = [
     href: '/docs/tools',
   },
   {
+    title: 'A launch watchlist',
+    text: 'Ask to be reminded of a launch: add_to_watchlist waits for you to approve it in the chat before it writes anything. It’s a demo: no reminder is ever sent, and the list holds five launches for a day under your chat’s pseudonymous id, with nothing else about you.',
+    feature: 'Approving a call',
+    href: '/docs/tools#approving-a-call',
+  },
+  {
     title: 'Your own night sky',
     text: 'Attach a photo and ask what’s in it. Ask for launch alerts and the bot shows a form; ask for a person and it hands the chat off. Both go to the site’s log here, never to anyone.',
     feature: 'Attachments, forms and handoff',

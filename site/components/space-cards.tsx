@@ -3,7 +3,13 @@
 import * as Chat from '@boldare/askdare/react';
 import { type ReactElement, type ReactNode, useEffect, useState } from 'react';
 // Types only: the tools run on the server and never reach this bundle.
-import type { issPosition, nextLaunches, spacePicture } from '@/examples/space/tools';
+import type {
+  addToWatchlist,
+  issPosition,
+  nextLaunches,
+  spacePicture,
+  watchlist,
+} from '@/examples/space/tools';
 import { LAND_PATH, MAP_VIEW_BOX, mapPoint } from './world-map';
 
 /*
@@ -35,6 +41,9 @@ const TEXTS = {
     credit: 'Credit',
     apod: 'Astronomy Picture of the Day, NASA',
     stale: (time: string) => `Data from ${time}: the source isn’t answering.`,
+    watchlist: 'Your watchlist',
+    watchlistEmpty: 'No launches on your watchlist yet.',
+    watchlistDemo: 'A demo: the list lasts a day, and no reminder is sent.',
   },
   pl: {
     iss: 'Międzynarodowa Stacja Kosmiczna',
@@ -56,6 +65,9 @@ const TEXTS = {
     credit: 'Autorzy',
     apod: 'Astronomy Picture of the Day, NASA',
     stale: (time: string) => `Dane z ${time}: źródło nie odpowiada.`,
+    watchlist: 'Twoja lista obserwowanych',
+    watchlistEmpty: 'Na liście nie ma jeszcze startów.',
+    watchlistDemo: 'To demo: lista znika po dobie i nie wysyłamy przypomnień.',
   },
 } as const;
 
@@ -291,8 +303,44 @@ function PictureCard({ data }: Chat.ToolRendererProps<typeof spacePicture>): Rea
   );
 }
 
+/** The visitor's watchlist (0.9-d7): a demo list of launches, kept for a day. */
+function WatchlistCard({
+  data,
+}:
+  | Chat.ToolRendererProps<typeof addToWatchlist>
+  | Chat.ToolRendererProps<typeof watchlist>): ReactElement {
+  const t = TEXTS[data.lang];
+  return (
+    <figure className="tool-card space-card" data-space-card="watchlist">
+      <figcaption>{t.watchlist}</figcaption>
+      {data.launches.length === 0 ? (
+        <p className="space-launch-where">{t.watchlistEmpty}</p>
+      ) : (
+        <ol className="space-more space-watchlist">
+          {data.launches.map((launch) => (
+            <li key={`${launch.name}-${launch.net}`}>
+              <span>{launch.name}</span>
+              <time dateTime={launch.net}>
+                {new Intl.DateTimeFormat(localeOf(data.lang), {
+                  day: 'numeric',
+                  month: 'short',
+                  timeZone: 'UTC',
+                }).format(new Date(launch.net))}
+              </time>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="space-source">{t.watchlistDemo}</p>
+    </figure>
+  );
+}
+
 export const spaceRenderers = {
   get_iss_position: IssCard,
   get_next_launches: LaunchCard,
   get_space_picture: PictureCard,
+  // Both watchlist tools' `ui` give the list.
+  add_to_watchlist: WatchlistCard,
+  get_watchlist: WatchlistCard,
 };

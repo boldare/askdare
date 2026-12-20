@@ -82,14 +82,15 @@ const callsClock = (body, text) =>
 
 /**
  * Mission Control's tools (site/examples/space/tools.ts) for "[space:iss]", "[space:launches]",
- * "[space:apod]" and "[space:apod-down]" (a day whose API answers 500), as "[card]" calls the
- * clock. They reach e2e/servers/space-apis.mjs, never the real APIs.
+ * "[space:apod]", "[space:apod-down]" (a day whose API answers 500) and "[space:watchlist]", as
+ * "[card]" calls the clock. They reach e2e/servers/space-apis.mjs, never the real APIs.
  */
 const SPACE_CALLS = {
   iss: ['get_iss_position', {}],
   launches: ['get_next_launches', { provider: null, pad: null, count: null }],
   apod: ['get_space_picture', { date: null }],
   'apod-down': ['get_space_picture', { date: '2000-01-01' }],
+  watchlist: ['get_watchlist', {}],
 };
 const SPACE_TOOLS = new Set(Object.values(SPACE_CALLS).map(([name]) => name));
 /** What the model says when a space tool returns `{ error }`, as the bot's instructions ask. */
@@ -163,6 +164,33 @@ const bookCall = (body, text, id) =>
         status: 'completed',
       }
     : undefined;
+
+/**
+ * Mission Control's `add_to_watchlist` (0.9-d7) under the answer to a message with "[space:watch]":
+ * the next launch of the recorded schedule, after a sentence, waiting for the visitor's approval
+ * as `book_call` does.
+ */
+const WATCH_TEXT = 'I can add it to your watchlist. Please approve it below.';
+const WATCHED_LAUNCH = 'Falcon 9 Block 5 | NROL-132';
+const watchCall = (body, text, id) =>
+  text.includes('[space:watch]') && offers(body, 'add_to_watchlist')
+    ? {
+        id: `fc_${id}`,
+        type: 'function_call',
+        call_id: `call_${id}`,
+        name: 'add_to_watchlist',
+        arguments: JSON.stringify({ launch: WATCHED_LAUNCH }),
+        status: 'completed',
+      }
+    : undefined;
+
+/** What the model writes once an `add_to_watchlist` has its output. */
+const afterWatch = (output) =>
+  output === '{"status":"declined"}'
+    ? 'All right, I didn’t add it to your watchlist.'
+    : output === '{"status":"not_approved"}'
+      ? undefined
+      : 'Added to your watchlist. This is a demo: no reminder will be sent.';
 
 /**
  * The docs bot's question to DeepWiki's MCP server (site/deepwiki.ts) for a message with
@@ -437,6 +465,7 @@ createServer(async (request, response) => {
         SPACE_TOOLS.has(booking?.name) && String(input[0].output).includes('"error"');
       const reply =
         (booking?.name === 'book_call' ? afterBooking(input[0].output) : undefined) ??
+        (booking?.name === 'add_to_watchlist' ? afterWatch(input[0].output) : undefined) ??
         (booking?.name === DEEPWIKI_TOOL ? afterDeepwiki(input[0].output) : undefined) ??
         (spaceFailed ? SPACE_UNAVAILABLE : undefined) ??
         `You said: ${text} (in ${body.conversation})`;
@@ -506,12 +535,18 @@ createServer(async (request, response) => {
           status: 'completed',
         }
       : (formCall(body, userText, items.length, Boolean(scripted?.form)) ??
-        bookCall(body, userText, items.length));
+        bookCall(body, userText, items.length) ??
+        watchCall(body, userText, items.length));
     if (call && userText.includes('[options-first]')) {
       items.push(call);
       return streamResponse(response, '', undefined, call);
     }
-    const answer = call?.name === 'book_call' ? BOOK_TEXT : reply;
+    const answer =
+      call?.name === 'book_call'
+        ? BOOK_TEXT
+        : call?.name === 'add_to_watchlist'
+          ? WATCH_TEXT
+          : reply;
     items.push({
       id: `msg_${items.length}`,
       type: 'message',

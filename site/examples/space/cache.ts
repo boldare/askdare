@@ -142,10 +142,16 @@ export function upstashSharedStore(redis: Redis): SharedStore {
   };
 }
 
-function sharedFromEnv(): SharedStore | undefined {
+/** The site's Upstash database when one is connected, as the chat route finds it. */
+export function siteRedis(): Redis | undefined {
   const url = process.env['UPSTASH_REDIS_REST_URL'] || process.env['KV_REST_API_URL'];
   const token = process.env['UPSTASH_REDIS_REST_TOKEN'] || process.env['KV_REST_API_TOKEN'];
-  return url && token ? upstashSharedStore(new Redis({ url, token })) : undefined;
+  return url && token ? new Redis({ url, token }) : undefined;
+}
+
+function sharedFromEnv(): SharedStore | undefined {
+  const redis = siteRedis();
+  return redis ? upstashSharedStore(redis) : undefined;
 }
 
 let site: Cache | undefined;
