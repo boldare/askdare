@@ -17,21 +17,37 @@ describe('themeStylesheet', () => {
     for (const [key, variable] of Object.entries(TOKEN_VARIABLES)) {
       expect(css).toContain(`${variable}:${theme.light[key as keyof typeof theme.light]}`);
     }
-    expect(css).toMatch(/^@layer askdare\{:root\{.*;color-scheme:light\}\}$/);
+    expect(css).toMatch(
+      /^@layer askdare\{:root\{.*;color-scheme:light\}:root\[data-ask-scheme="dark"\]\{/,
+    );
   });
 
-  it('uses only the dark tokens for a dark-only theme', () => {
+  it('carries both schemes, chosen by data-ask-scheme on the document (ADR-0041)', () => {
     const theme = resolveTheme('aura', 'dark');
     const css = themeStylesheet(theme);
-    expect(css).toContain(`--ask-color-background:${theme.dark.background}`);
-    expect(css).toContain('color-scheme:dark');
-    expect(css).not.toContain('color-scheme:light');
+    expect(css).toContain(`:root[data-ask-scheme="dark"]{--ask-color-accent:${theme.dark.accent}`);
+    expect(css).toContain(
+      `@media (prefers-color-scheme: dark){:root[data-ask-scheme="auto"]{--ask-color-accent:${theme.dark.accent}`,
+    );
+    expect(css).toContain(`:root{--ask-color-accent:${theme.light.accent}`);
+    // The scheme is the document's attribute, not the stylesheet's: one stylesheet for all three.
+    expect(themeStylesheet(resolveTheme('aura', 'light'))).toBe(css);
+    expect(themeStylesheet(resolveTheme('aura', 'auto'))).toBe(css);
   });
 });
 
 describe('inlineThemeStylesheet', () => {
   const theme = resolveTheme('aura', 'auto');
   const css = inlineThemeStylesheet(theme, 'support');
+
+  it('keys every rule by the look for a bot with several looks', () => {
+    const keyed = inlineThemeStylesheet(theme, 'support', 'bldr');
+    const root = `${ROOT}[data-ask-theme="bldr"]`;
+    expect(keyed).toContain(`${root}{--ask-color-accent:`);
+    expect(keyed).toContain(`${root}[data-ask-scheme="dark"]{`);
+    expect(keyed).toContain(`${root}[data-ask-scheme="auto"]{`);
+    expect(keyed.replaceAll(`${root}`, ROOT)).toBe(css);
+  });
 
   it("scopes both schemes to the bot's theme root, never the page", () => {
     expect(css.startsWith(`@layer askdare{${ROOT}{--ask-color-accent:${theme.light.accent}`)).toBe(
@@ -52,6 +68,12 @@ describe('inlineThemeStylesheet', () => {
 });
 
 describe('inlineCustomCss', () => {
+  it("scopes a look's own CSS to that look's root", () => {
+    expect(inlineCustomCss(':root { --ask-radius: 0 }', 'support', 'bldr')).toBe(
+      `@scope (${ROOT}[data-ask-theme="bldr"]){:scope { --ask-radius: 0 }}`,
+    );
+  });
+
   it('keeps every rule inside the scope when the CSS has unbalanced braces or quotes', () => {
     // A stray `}` used to close @scope early, so `body` reached the host page.
     expect(inlineCustomCss('a { color: red } } body { display: none }', 'support')).toBe(

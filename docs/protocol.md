@@ -11,9 +11,9 @@ Every path sits under the route's base path: `/api/chat` by default, or `basePat
 | Method and path | Token | Purpose |
 | --- | --- | --- |
 | `GET /widget.js` | None | The loader script for your pages. `?bot=<id>` adds that bot's launcher look |
-| `GET /embed/<bot>` | None | The chat document in the iframe. `?lang=<tag>` carries the embedding page's language for `locale: 'auto'`, and `?mode=inline` marks a chat inside the page |
+| `GET /embed/<bot>` | None | The chat document in the iframe. `?lang=<tag>` carries the embedding page's language for `locale: 'auto'`, `?mode=inline` marks a chat inside the page, and `?theme=<name>` and `?scheme=<auto\|light\|dark>` pick one of the bot's looks and the color scheme ([Themes](themes.md#several-looks-for-one-bot)); an unknown look shows the bot's own. A bot's `embedPath` gets the same parameters, only as the bot lists them |
 | `GET /config/<bot>` | None | The bot's public configuration in one language, for switching the chat's language in place. `?lang=<tag>` picks the language for `locale: 'auto'` |
-| `GET /theme/<bot>.css` | None | The bot's theme and `widget.css`, with a content hash in `?v=` |
+| `GET /theme/<bot>.css` | None | The bot's theme and `widget.css`, with a content hash in `?v=`. `?theme=<name>` serves one of its looks, `404` for a name it doesn't list; `?scope=inline` the stylesheet for a chat inside a page |
 | `GET /assets/<file>` | None | The chat's script and stylesheet, and the preset fonts |
 | `POST /session` | None | Starts or renews a visitor's session and answers an access token ([Identity](#identity)) |
 | `POST /messages` | Access token | Sends a message and answers with the event stream ([Events](#events)) |

@@ -375,6 +375,7 @@ Everything in `widget` is sent to browsers. Never put secrets in it. [Styling](s
 | `theme` | `PresetName \| ThemeDefinition` | `'aura'` | `'halo'`, `'aura'`, `'sage'`, `'care'`, or a theme from `defineTheme`. |
 | `colorScheme` | `'auto' \| 'light' \| 'dark'` | `'auto'` | `'auto'` follows the visitor's system setting. |
 | `css` | `string` | none | Your own CSS, up to 50,000 characters. It loads after the theme. |
+| `themes` | `Record<string, PresetName \| ThemeDefinition \| { theme, css? }>` | none | Up to 8 more looks a page can switch to, keeping the conversation. Names are 1–32 characters of `a-z`, `0-9` and `-`; `default` is reserved for the bot's own look. A look's `css` (up to 50,000 characters) replaces `css`. See [Themes](themes.md#several-looks-for-one-bot). |
 
 The text defaults come from the built-in dictionary of the configured language. The table shows the English ones, which `'auto'` also uses. Texts ship in English, Czech, German, Spanish, French, Italian and Polish.
 

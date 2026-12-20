@@ -1,10 +1,10 @@
 import { isBasePath } from '../base-path';
-import { type BotHandle, botOf } from '../bot/define-bot';
+import { type BotHandle, botOf, DEFAULT_LOOK_NAME } from '../bot/define-bot';
 import type { ChatConfig } from '../chat/config';
 // Names only: the stylesheets themselves stay out of the page's server bundle.
 import { FONTS_CSS_FILE, SKIN_CSS_FILE } from '../generated/asset-names';
 import { canonicalLocale } from '../i18n/texts';
-import { themeAsset } from '../server/embed-page';
+import { lookConfigs, lookHref } from '../server/embed-page';
 import { publicConfig } from '../server/public-config';
 
 export interface ChatConfigOptions {
@@ -43,11 +43,13 @@ export function getChatConfig(options: ChatConfigOptions): ChatConfig {
     bot.widget.locale === 'auto'
       ? ((options.locale ? canonicalLocale(options.locale) : undefined) ?? 'en')
       : bot.widget.locale;
-  const { hash } = themeAsset(bot.widget.theme, bot.widget.css, bot.id);
+  const own = { theme: bot.widget.theme, css: bot.widget.css };
+  const themes = lookConfigs(bot, basePath, 'inline');
   return {
     ...publicConfig(bot, basePath, { locale }),
+    ...(themes ? { themes } : {}),
     styles: {
-      theme: `${basePath}/theme/${bot.id}.css?scope=inline&v=${hash}`,
+      theme: lookHref(bot, basePath, DEFAULT_LOOK_NAME, own, 'inline'),
       skin: `${basePath}/assets/${SKIN_CSS_FILE}`,
       fonts: `${basePath}/assets/${FONTS_CSS_FILE}`,
     },

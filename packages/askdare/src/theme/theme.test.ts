@@ -65,13 +65,15 @@ describe('theme stylesheet', () => {
     const theme = resolveTheme('care', 'auto');
     const css = themeStylesheet(theme);
     expect(css.startsWith('@layer askdare{:root{--ask-color-accent:#3730a3')).toBe(true);
-    expect(css).toContain('@media (prefers-color-scheme: dark){:root{--ask-color-accent:#c9d0ff');
+    expect(css).toContain(
+      '@media (prefers-color-scheme: dark){:root[data-ask-scheme="auto"]{--ask-color-accent:#c9d0ff',
+    );
     expect(themeAttributes(theme)).toMatchObject({
       'data-ask-preset': 'care',
       'data-ask-welcome': 'intro',
       'data-ask-avatar': 'icon',
     });
-    expect(themeStylesheet(resolveTheme('care', 'dark'))).not.toContain('@media');
+    expect(themeStylesheet(resolveTheme('care', 'dark'))).toBe(css);
   });
 });
 

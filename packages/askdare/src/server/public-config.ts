@@ -27,6 +27,8 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
     textsByLocale: _textsByLocale,
     feedback,
     replies: _replies,
+    // Each look's CSS stays on the server; its stylesheet's URL goes in `themes` (ADR-0041).
+    looks: _looks,
     ...widget
   } = bot.widget;
   const resolved = view.theme ?? theme;

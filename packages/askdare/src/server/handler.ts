@@ -7,7 +7,7 @@ import {
   PDF_PAGE_TOKENS,
 } from '../attachments/files';
 import { isInside } from '../base-path';
-import { type Bot, offersForms } from '../bot/define-bot';
+import { type Bot, DEFAULT_LOOK_NAME, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
 import { assignVersion, instructionsFor } from '../bot/versions';
 import { type FormOrigin, itemHistory } from '../conversations/history';
@@ -73,6 +73,8 @@ import {
   embedPermissionsPolicy,
   GALLERY_STATES,
   type GalleryState,
+  lookAsset,
+  lookOf,
   renderEmbedPage,
   themeAsset,
 } from './embed-page';
@@ -448,44 +450,64 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     return 'en';
   };
 
-  /** The bot's theme, or in gallery mode the preset and scheme asked for in the query. */
+  /**
+   * The look a page asked for (`?theme=`, ADR-0041): one the bot lists, else undefined. Only
+   * names from the bot's code go further, into a URL, an attribute or a selector.
+   */
+  const requestedLook = (bot: Bot, query: URLSearchParams): string | undefined => {
+    const name = query.get('theme');
+    return name !== null && lookOf(bot, name) ? name : undefined;
+  };
+
+  /** `?scheme=`, when it is one of the three. */
+  const requestedScheme = (query: URLSearchParams): ColorScheme | undefined => {
+    const scheme = query.get('scheme');
+    return (['auto', 'light', 'dark'] as const).find((value) => value === scheme);
+  };
+
+  /**
+   * The look and color scheme asked for in the query (ADR-0041); an unknown look shows the
+   * default one. In gallery mode, `preset` also renders any built-in preset.
+   */
   const viewFor = (bot: Bot, query: URLSearchParams, request: Request): EmbedView => {
-    let theme: ResolvedTheme = bot.widget.theme;
+    const name = requestedLook(bot, query) ?? DEFAULT_LOOK_NAME;
+    const look = lookOf(bot, name) ?? { theme: bot.widget.theme, css: bot.widget.css };
+    const colorScheme = requestedScheme(query) ?? look.theme.colorScheme;
+    let theme: ResolvedTheme =
+      colorScheme === look.theme.colorScheme ? look.theme : { ...look.theme, colorScheme };
     let gallery: GalleryState | undefined;
-    const overrides = new URLSearchParams();
+    const href = new URLSearchParams();
+    if (name !== DEFAULT_LOOK_NAME) href.set('theme', name);
     if (config.gallery) {
       const state = query.get('gallery');
       if (GALLERY_STATES.includes(state as GalleryState)) gallery = state as GalleryState;
       const preset = query.get('preset');
-      const scheme = query.get('scheme');
-      const colorScheme = (['auto', 'light', 'dark'] as const).includes(scheme as ColorScheme)
-        ? (scheme as ColorScheme)
-        : theme.colorScheme;
       if (PRESET_NAMES.includes(preset as PresetName)) {
         theme = resolveTheme(preset as PresetName, colorScheme);
-        overrides.set('preset', preset as string);
-      } else if (colorScheme !== theme.colorScheme) {
-        theme = { ...theme, colorScheme };
+        href.set('preset', preset as string);
       }
-      if (colorScheme !== bot.widget.theme.colorScheme) overrides.set('scheme', colorScheme);
     }
-    overrides.set('v', themeAsset(theme, bot.widget.css).hash);
+    // The stylesheet carries both schemes: the scheme is the document's attribute alone.
+    href.set('v', themeAsset(theme, look.css).hash);
     return {
       locale: localeFor(bot, query, request),
       theme,
       gallery,
-      themeHref: `${config.basePath}/theme/${bot.id}.css?${overrides}`,
+      themeHref: `${config.basePath}/theme/${bot.id}.css?${href}`,
       feedback: feedbackOn(bot),
     };
   };
 
   const serveTheme = (botId: string, query: URLSearchParams, request: Request): Response => {
     const bot = findBot(botId);
-    // `scope=inline`: the bot's own theme for a chat inside a page (ADR-0011).
+    const name = query.get('theme') ?? DEFAULT_LOOK_NAME;
+    const look = lookOf(bot, name);
+    if (!look) throw new AskdareError('not_found');
+    // `scope=inline`: the look for a chat inside a page (ADR-0011).
     const { css, hash } =
       query.get('scope') === 'inline'
-        ? themeAsset(bot.widget.theme, bot.widget.css, bot.id)
-        : themeAsset(viewFor(bot, query, request).theme, bot.widget.css);
+        ? lookAsset(bot, name, look, 'inline')
+        : themeAsset(viewFor(bot, query, request).theme, look.css);
     return new Response(css, {
       headers: {
         'Content-Type': 'text/css; charset=utf-8',
@@ -525,12 +547,17 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
 
   const serveEmbed = (botId: string, query: URLSearchParams, request: Request): Response => {
     const bot = findBot(botId);
-    // The site's own page (ADR-0018), with the visitor's language and the mode, nothing else. The
-    // gallery keeps askdare's page, whose fixtures it renders.
+    // The site's own page (ADR-0018), with the visitor's language, the mode, the look and the
+    // color scheme, nothing else. The gallery keeps askdare's page, whose fixtures it renders.
     if (bot.embedPath !== undefined && !(config.gallery && query.has('gallery'))) {
       const forward = new URLSearchParams();
       if (bot.widget.locale === 'auto') forward.set('lang', localeFor(bot, query, request));
       if (query.get('mode') === 'inline') forward.set('mode', 'inline');
+      // The look and scheme the loader asked for (ADR-0041), only as the bot lists them.
+      const look = requestedLook(bot, query);
+      if (look !== undefined && look !== DEFAULT_LOOK_NAME) forward.set('theme', look);
+      const scheme = requestedScheme(query);
+      if (scheme !== undefined) forward.set('scheme', scheme);
       const search = forward.toString();
       return new Response(null, {
         status: 302,
