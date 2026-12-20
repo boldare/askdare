@@ -288,6 +288,11 @@ export function createChatStore(
   let localId = 0;
   const nextLocalId = (): string => `local_${++localId}`;
 
+  /** How a request to `POST /live` went: `ended` is a `409`, the chat over before it arrived. */
+  type LiveOutcome =
+    | { readonly kind: 'sent' | 'ended' | 'dropped' }
+    | { readonly kind: 'failed'; readonly error: string };
+
   /** The current run between start() and stop(); async work of an earlier run stops there. */
   let run: object | undefined;
   /** Signed in (or anonymous) for good: requests may go out. */
@@ -320,22 +325,30 @@ export function createChatStore(
   };
   /**
    * One request to `POST /live`: a read, or with `text` the visitor's message to the person. Puts
-   * in the state and the person's new messages, each a `message.received` for the page. Resolves
-   * to what to show when the message didn't go out.
+   * in the state and the person's new messages, each a `message.received` for the page. `loaded`
+   * is the read of a conversation that just loaded without its live chat's request in view: it
+   * takes the state and the cursor, and replies only where they go on from the page shown, since
+   * the others are older than the page. Resolves to how the request went.
    */
-  const talk = async (text?: string): Promise<string | undefined> => {
+  const talk = async (text?: string, loaded = false): Promise<LiveOutcome> => {
     const { signal } = live;
     const { status, body, error } = await client.post('/live', { after: cursor, text }, signal);
     // Stopped, or another conversation shows: the answer isn't for this one.
-    if (signal.aborted) return undefined;
+    if (signal.aborted) return { kind: 'dropped' };
     const reply = error ? undefined : parseLive(body);
     if (!reply) {
       // A read that failed counts as a quiet one, so a chat that can't be read backs off too.
       quiet += 1;
-      // 409: the chat ended meanwhile; the next read shows how.
-      return status === 409 ? t('handoff.ended') : error;
+      if (status === 409) return { kind: 'ended' };
+      return { kind: 'failed', error: error ?? t('error.connection') };
     }
-    const messages = applyLive(state.messages, reply);
+    const shown = (id: string): boolean => state.messages.some((message) => message.id === id);
+    const messages = applyLive(
+      state.messages,
+      loaded && !reply.messages.some((message) => shown(message.id))
+        ? { ...reply, messages: [] }
+        : reply,
+    );
     const fresh = messages.length - state.messages.length;
     quiet = fresh > 0 || text !== undefined ? 0 : quiet + 1;
     cursor = reply.after ?? cursor;
@@ -350,7 +363,7 @@ export function createChatStore(
         from: 'person',
       });
     }
-    return undefined;
+    return { kind: 'sent' };
   };
   const poll = async (): Promise<void> => {
     reader = undefined;
@@ -437,7 +450,7 @@ export function createChatStore(
         // A long live chat can push the answer that asked for a person off the latest page, and
         // its state with it: read it once (ADR-0044).
         if (config.handoff && before && !page.messages.some((message) => message.handoff)) {
-          void talk();
+          void talk(undefined, true);
         }
       })
       .catch((error: unknown) => {
@@ -558,9 +571,15 @@ export function createChatStore(
     const begun = Date.now();
     let failed: { readonly code: ErrorCode; readonly key?: string | undefined } | undefined;
     let answer: string | undefined;
+    /**
+     * The server refused the turn because a person is asked or writing in a live chat this tab
+     * didn't know of (ADR-0044): the message goes to them instead, so the turn didn't fail.
+     */
+    const handedOver = (): boolean => failed?.code === 'live_chat' && answer === undefined;
     const end = (outcome: 'completed' | 'stopped' | 'failed'): void => {
       if (endTurn !== end) return;
       endTurn = undefined;
+      if (handedOver()) return;
       const received = state.messages.find((item) => item.id === answer);
       events.emit({
         type: 'message.received',
@@ -577,6 +596,7 @@ export function createChatStore(
       readonly key?: string | undefined;
     }): void => {
       failed = problem;
+      if (handedOver()) return;
       events.emit({ type: 'error', bot, code: problem.code });
       set({ error: problem.message, messages: failStreaming(state.messages) });
     };
@@ -649,6 +669,7 @@ export function createChatStore(
             : 'starter';
       if (picked === undefined && !person)
         revokePreviews(state.files.filter((file) => file.status !== 'ready'));
+      const id = nextLocalId();
       set({
         ...(picked === undefined ? { draft: '', ...(person ? {} : { files: [] }) } : {}),
         error: undefined,
@@ -656,7 +677,7 @@ export function createChatStore(
         messages: [
           ...state.messages,
           {
-            id: nextLocalId(),
+            id,
             role: 'user',
             text,
             citations: [],
@@ -673,20 +694,37 @@ export function createChatStore(
         attachments: files.length,
         source,
       });
+      const toBot = (attachments: readonly string[]) =>
+        converse({
+          text,
+          attachments,
+          context: config.pageContext ? state.page.context : undefined,
+        });
+      /** Nothing was stored: the message leaves the list and goes back to the field. */
+      const takeBack = (error: string): void =>
+        set({
+          error,
+          messages: state.messages.filter((message) => message.id !== id),
+          draft: state.draft === '' ? text : state.draft,
+        });
+      if (person) {
+        const outcome = await talk(text);
+        if (outcome.kind === 'failed') takeBack(outcome.error);
+        if (outcome.kind !== 'ended') return;
+        // The chat ended before the message reached the person: the chat shows how, and the bot
+        // answers the message instead.
+        await talk();
+        set({ busy: true });
+        await toBot([]);
+        return;
+      }
       // The server knows of a live chat the chat didn't (another tab opened it, or its request is
       // on an older page): the message goes to the person after all.
-      if (
-        person ||
-        (
-          await converse({
-            text,
-            attachments: handles,
-            context: config.pageContext ? state.page.context : undefined,
-          })
-        )?.code === 'live_chat'
-      ) {
-        set({ error: await talk(text) });
-      }
+      if ((await toBot(handles))?.code !== 'live_chat') return;
+      const outcome = await talk(text);
+      if (outcome.kind === 'failed') takeBack(outcome.error);
+      // It ended again in between: the visitor sends it once more, to the bot.
+      if (outcome.kind === 'ended') takeBack(t('handoff.ended'));
     },
 
     setDraft(text) {

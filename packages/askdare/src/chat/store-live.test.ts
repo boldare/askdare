@@ -375,34 +375,98 @@ describe('a live chat', () => {
     expect(store.getSnapshot().messages.at(-1)?.files ?? []).toEqual([]);
   });
 
-  it('says the chat ended when the person left before the message went out', async () => {
-    const { store } = await ready({
+  it('sends the message to the bot when the chat ended before it reached the person', async () => {
+    const { store, server, reads, seen } = await ready({
       history: handedOff('live'),
-      live: () =>
-        Response.json(
-          { error: { code: 'live_chat', message: 'This chat with the team has ended.' } },
-          { status: 409 },
-        ),
+      live: (body) =>
+        body['text'] === undefined
+          ? { state: 'ended', messages: [], after: 'c9' }
+          : Response.json(
+              { error: { code: 'live_chat', message: 'This chat with the team has ended.' } },
+              { status: 409 },
+            ),
     });
-    await store.actions.send('Are you there?');
-    expect(store.getSnapshot().error).toBe('The chat with our team has ended. I’m back to help.');
+    store.actions.setDraft('Are you there?');
+    await store.actions.send();
+    expect(reads().map((read) => read.body['text'])).toEqual(['Are you there?', undefined]);
+    expect(server.requests.filter((request) => request.path === '/messages')).toHaveLength(1);
+    const state = store.getSnapshot();
+    expect(state.error).toBeUndefined();
+    expect(state.busy).toBe(false);
+    expect(state.draft).toBe('');
+    expect(
+      state.messages.map(({ id, text, handoff }) => [
+        id.startsWith('local_') ? 'local' : id,
+        text,
+        handoff,
+      ]),
+    ).toEqual([
+      ['h1', 'I want a person', undefined],
+      ['h2', 'I asked the team.', 'ended'],
+      ['local', 'Are you there?', undefined],
+      ['msg_1', 'You said: Are you there?', undefined],
+    ]);
+    expect(seen.map((event) => event.type)).toEqual(['ready', 'message.sent', 'message.received']);
+    // Over: no more reads.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads()).toHaveLength(2);
   });
 
-  it('shows why a message to the person failed', async () => {
+  it('puts the message back in the field when it didn’t reach the person', async () => {
+    let refuse = true;
     const { store } = await ready({
       history: handedOff('live'),
       live: () =>
-        Response.json(
-          { error: { code: 'upstream_error', message: 'Your message could not reach the team.' } },
-          { status: 502 },
-        ),
+        refuse
+          ? Response.json(
+              {
+                error: {
+                  code: 'upstream_error',
+                  message: 'Your message could not reach the team.',
+                },
+              },
+              { status: 502 },
+            )
+          : { state: 'live', messages: [] },
     });
-    await store.actions.send('Hello?');
-    expect(store.getSnapshot().error).toBe('Your message could not reach the team.');
+    store.actions.setDraft('Hello?');
+    await store.actions.send();
+    const state = store.getSnapshot();
+    expect(state.error).toBe('Your message could not reach the team.');
+    expect(state.draft).toBe('Hello?');
+    expect(state.messages.map((message) => message.id)).toEqual(['h1', 'h2']);
+    // Sent again, it goes.
+    refuse = false;
+    await store.actions.send();
+    expect(store.getSnapshot().messages.at(-1)).toMatchObject({ role: 'user', text: 'Hello?' });
+    expect(store.getSnapshot().error).toBeUndefined();
+  });
+
+  it('keeps what the visitor typed meanwhile when a message comes back after a lost connection', async () => {
+    let fail = (): void => {};
+    const { store } = await ready({
+      history: handedOff('live'),
+      live: (body) =>
+        body['text'] === undefined
+          ? { state: 'live', messages: [] }
+          : new Promise((_, reject) => {
+              fail = () => reject(new TypeError('Failed to fetch'));
+            }),
+    });
+    const sending = store.actions.send('First');
+    await settle();
+    store.actions.setDraft('Second, half-typed');
+    fail();
+    await sending;
+    const state = store.getSnapshot();
+    expect(state.error).toBe('Connection problem. Please try again.');
+    expect(state.draft).toBe('Second, half-typed');
+    expect(state.messages.some((message) => message.text === 'First')).toBe(false);
   });
 
   it('sends the message to the person when the server says a live chat runs that the chat missed', async () => {
-    const { store, reads } = await ready({
+    const { store, reads, seen } = await ready({
+      history: [{ id: 'a0', role: 'assistant', text: 'Hi!', citations: [], attachments: 0 }],
       answer: () =>
         Response.json(
           {
@@ -420,10 +484,17 @@ describe('a live chat', () => {
     const state = store.getSnapshot();
     expect(state.error).toBeUndefined();
     expect(state.busy).toBe(false);
-    // No answer asked for a person here: the state goes on the latest message.
+    // No answer asked for a person here: the state goes on the latest answer or reply.
     expect(state.messages.map(({ role, text, handoff }) => ({ role, text, handoff }))).toEqual([
-      { role: 'user', text: 'Hello', handoff: 'live' },
-      { role: 'assistant', text: 'Here', handoff: undefined },
+      { role: 'assistant', text: 'Hi!', handoff: undefined },
+      { role: 'user', text: 'Hello', handoff: undefined },
+      { role: 'assistant', text: 'Here', handoff: 'live' },
+    ]);
+    // Not a failed turn: the message went to the person, and their reply arrived.
+    expect(seen.map((event) => [event.type, 'from' in event ? event.from : undefined])).toEqual([
+      ['ready', undefined],
+      ['message.sent', undefined],
+      ['message.received', 'person'],
     ]);
     // And reading starts.
     await vi.advanceTimersByTimeAsync(3_000);
@@ -432,45 +503,78 @@ describe('a live chat', () => {
 
   it('reads once on load when the answer that asked for a person is on an older page', async () => {
     const handoff = testConfig({ handoff: true });
-    const visit = (live: () => LiveResponse | Response, before?: string) =>
+    const answer = (id: string): HistoryMessage => ({
+      id,
+      role: 'assistant',
+      text: 'An answer',
+      citations: [],
+      attachments: 0,
+    });
+    const visitor = (id: string): HistoryMessage => ({
+      id,
+      role: 'user',
+      text: 'More',
+      citations: [],
+      attachments: 0,
+    });
+    const visit = (
+      page: HistoryMessage[],
+      live: (body: Record<string, unknown>) => LiveResponse,
+      before?: string,
+    ) =>
       ready(
-        {
-          historyPage: () => ({
-            messages: [
-              person('p1', 'Earlier'),
-              { ...handedOff('live')[0], id: 'u9' } as HistoryMessage,
-            ],
-            ...(before ? { before } : {}),
-          }),
-          live,
-        },
+        { historyPage: () => ({ messages: page, ...(before ? { before } : {}) }), live },
         handoff,
       );
-    // Still live: the state goes on the latest message, and reads go on.
-    const going = await visit(
-      () => ({ state: 'live', messages: [person('p2', 'Still here')] }),
+
+    // Neither the request nor a reply on the page: the read brings the state and the cursor, and
+    // its replies, older than the page, stay there.
+    const older = await visit(
+      [answer('a8'), visitor('u9')],
+      (body) =>
+        body['after'] === undefined
+          ? { state: 'live', messages: [person('p0', 'Old'), person('p1', 'Older')], after: 'c1' }
+          : { state: 'live', messages: [person('p2', 'New')], after: 'c2' },
       'older',
     );
     await settle();
-    expect(going.reads()).toHaveLength(1);
+    expect(older.reads()).toHaveLength(1);
+    expect(older.store.getSnapshot().messages.map(({ id, handoff: state }) => [id, state])).toEqual(
+      [
+        ['a8', 'live'],
+        ['u9', undefined],
+      ],
+    );
+    expect(older.seen.filter((event) => event.type === 'message.received')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(older.reads()[1]?.body).toMatchObject({ after: 'c1' });
+    expect(older.store.getSnapshot().messages.map(({ id }) => id)).toEqual(['a8', 'u9', 'p2']);
+    older.store.stop();
+
+    // The page has a reply: the read's replies after it are new.
+    const going = await visit(
+      [person('p1', 'Earlier'), visitor('u9')],
+      () => ({ state: 'live', messages: [person('p1', 'Earlier'), person('p2', 'Still here')] }),
+      'older',
+    );
+    await settle();
     expect(going.store.getSnapshot().messages.map(({ id, handoff: state }) => [id, state])).toEqual(
       [
         ['p1', undefined],
-        ['u9', 'live'],
-        ['p2', undefined],
+        ['u9', undefined],
+        ['p2', 'live'],
       ],
     );
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(going.reads()).toHaveLength(2);
     going.store.stop();
+
     // Over, or never live: nothing changes, and no more reads.
-    const over = await visit(() => ({ state: 'ended', messages: [] }), 'older');
+    const over = await visit([answer('a8')], () => ({ state: 'ended', messages: [] }), 'older');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(over.reads()).toHaveLength(1);
     expect(over.store.getSnapshot().messages.every((message) => !message.handoff)).toBe(true);
     over.store.stop();
     // The whole conversation shown: nothing to read.
-    const whole = await visit(() => ({ state: 'ended', messages: [] }));
+    const whole = await visit([answer('a8')], () => ({ state: 'ended', messages: [] }));
     await vi.advanceTimersByTimeAsync(10_000);
     expect(whole.reads()).toHaveLength(0);
   });

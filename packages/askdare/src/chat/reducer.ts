@@ -29,7 +29,8 @@ export const fromHistory = (message: HistoryMessage): ChatMessage => ({
  * The messages after an answer of `POST /live` (ADR-0044): the live chat's state on the message
  * that carries the latest handoff, then the person's new messages. When the chat knew of no
  * handoff (another tab opened it, or its request is on an older page), a person asked or writing
- * goes on the latest message, and a chat that is over changes nothing. The answer has the person's
+ * goes on the latest answer or reply, never on the visitor's own message, and a chat that is over
+ * changes nothing. The answer has the person's
  * messages after the cursor, or all of the chat's without one, oldest first: those up to the last
  * one shown are shown already, or older than the page shown.
  */
@@ -37,17 +38,21 @@ export function applyLive(
   messages: readonly ChatMessage[],
   { state, messages: replies }: LiveResponse,
 ): readonly ChatMessage[] {
-  const asked = messages.findLast((message) => message.handoff);
-  const answer = asked ?? (state === 'waiting' || state === 'live' ? messages.at(-1) : undefined);
-  return [
-    // A new object only for a change, so a quiet read doesn't render the message again.
-    ...messages.map((message) =>
-      message === answer && message.handoff !== state ? { ...message, handoff: state } : message,
-    ),
+  const all = [
+    ...messages,
     ...replies
       .slice(replies.findLastIndex((reply) => messages.some(({ id }) => id === reply.id)) + 1)
       .map(fromHistory),
   ];
+  const answer =
+    messages.findLast((message) => message.handoff) ??
+    (state === 'waiting' || state === 'live'
+      ? all.findLast((message) => message.role === 'assistant')
+      : undefined);
+  // A new object only for a change, so a quiet read doesn't render the message again.
+  return all.map((message) =>
+    message === answer && message.handoff !== state ? { ...message, handoff: state } : message,
+  );
 }
 
 /** Changes the form with this handle. */
