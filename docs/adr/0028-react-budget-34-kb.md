@@ -1,6 +1,6 @@
 # ADR-0028: A 34 KB budget for the React entry, for Markdown fixes
 
-- **Status:** Accepted
+- **Status:** Accepted (decision 3, room first, superseded by [ADR-0049](0049-size-budgets.md))
 - **Date:** 2026-11-23
 - **Supersedes in part:** [ADR-0023](0023-human-check-and-react-budget.md), decision 5 (the 33 KB budget of `@boldare/askdare/react`). The rest of ADR-0023 stands.
 

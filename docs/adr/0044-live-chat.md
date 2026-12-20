@@ -1,6 +1,6 @@
 # ADR-0044: Live chat after a handoff, and the vendor adapters
 
-- **Status:** Accepted on 2026-12-04 by the maintainer, with every recommendation (see "Settled with the maintainer"). Built by tasks 0.9-h1 to h5, after 0.9-b1 makes room. Decision 9 is amended for HubSpot below ("As built in 0.9-h4").
+- **Status:** Accepted on 2026-12-04 by the maintainer, with every recommendation (see "Settled with the maintainer"). Built by tasks 0.9-h1 to h5, after 0.9-b1 makes room. Decision 9 is amended for HubSpot below ("As built in 0.9-h4"). Decision 7's budget is amended by [ADR-0049](0049-size-budgets.md): budgets other than the loader's are raised in the pull request that needs them, so h2 makes no room first.
 - **Date:** 2026-12-04
 - **Amends:** [ADR-0030](0030-handoff.md) (decision 8: the bot stops while a person writes; new handoff states; a live channel next to `onHandoff`), [ADR-0033](0033-greeting-and-loader-budget.md) (decision 4: a person's reply reaches the page as `message.received`) and [ADR-0013](0013-browser-events.md) (`message.received` gains `from`).
 - **Related:** [ADR-0004](0004-threat-model.md), [ADR-0006](0006-support-matrix-and-versioning.md), [ADR-0022](0022-guardrails-implementation.md) (developer notes), [ADR-0024](0024-conversation-store.md), [ADR-0027](0027-stream-resume.md), [ADR-0028](0028-react-budget-34-kb.md), [ADR-0031](0031-forms-and-leads.md), [ADR-0032](0032-admin-store.md), [ADR-0041](0041-runtime-themes.md) (it takes React room first).

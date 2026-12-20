@@ -1,0 +1,33 @@
+# Size budgets
+
+`pnpm check` checks the gzipped size of every bundle askdare ships. The rule is [ADR-0049](docs/adr/0049-size-budgets.md):
+- **The loader's budget is hard.** Every page of a site loads it before the visitor does anything, so raising it needs an ADR ([ADR-0033](docs/adr/0033-greeting-and-loader-budget.md)). A feature that is optional for a bot comes as a second script, not in the loader.
+- **Every other budget is the size plus 1 KiB of headroom, rounded up to a whole KiB** (2 KiB of headroom over 40 KiB). A pull request that goes over raises the budget itself and adds a line below. A pull request that adds more than 1 KiB to the React entry, the headless case or the embed case needs the maintainer's explicit yes.
+- **Each release's z1 task resets** every budget with headroom to that value, up or down, and adds a line here.
+- **Bytes are never bought with behavior,** accessibility, security, translations or readable code.
+
+The checks print each bundle's size, budget, room and the value a reset would set. In CI they also write that table to the job's summary.
+
+| Bundle | Check | Kind | Budget (B, gzipped) |
+| --- | --- | --- | --: |
+| Loader | `packages/askdare/scripts/inline-assets.mjs` | hard | 5,632 |
+| Chat app (iframe) | the same | headroom | 48,128 |
+| Chat styles, skin styles | the same | headroom | 9,216 each |
+| Admin console | the same | headroom | 29,696 |
+| Admin console Markdown | the same | headroom | 15,360 |
+| Admin console chunks on use | the same | headroom | 4,096 each |
+| React entry (`@boldare/askdare/react`) | `packages/askdare/scripts/react-size.mjs` | headroom | 36,864 |
+| Headless (`Root`, `useChat`) | the same | headroom | 13,312 |
+| Embed (`EmbedRoot`, `useChat`) | the same | headroom | 14,336 |
+| Admin dashboard script | `packages/askdare-admin/scripts/inline-assets.mjs` | headroom | 11,264 |
+| Admin dashboard styles | the same | headroom | 3,072 |
+| Fonts of a preset | `packages/askdare/scripts/inline-assets.mjs` | [ADR-0008](docs/adr/0008-ui-customization-and-themes.md) | 83,968 |
+
+## Changes
+
+Newest first. One line per change: the date, the task or pull request, the bundle, its budget before and after, and what the bytes buy.
+
+- **2026-12-20, ADR-0049:** the first reset, measured on `release/0.9` at f523b6be.
+  - Raised: the React entry 35,840 → 36,864, the headless case 12,288 → 13,312 and the chat and skin styles 8,192 → 9,216.
+  - Lowered: the chat app 51,200 → 48,128, the admin console 30,720 → 29,696, its chunks on use 6,144 → 4,096, the dashboard script 12,288 → 11,264 and its styles 4,096 → 3,072.
+  - Unchanged: the embed case, the console's Markdown and the loader.

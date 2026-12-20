@@ -6,6 +6,7 @@ For maintainers: everything to check before and after a release, in order. Copy 
 
 - [ ] Every change is on `main` (or the integration branch, such as `release/0.2`), merged with `--no-ff`. No unmerged branches belong to this release.
 - [ ] Every change to a published package has a changeset (`.changeset/*.md`), with the right bump (ADR-0006: minor for features and anything breaking before 1.0, patch for fixes only) and a summary written for users.
+- [ ] The size budgets are reset to the size plus 1 KiB, up or down, with a line in `BUDGETS.md` (ADR-0049); the loader's stays as it is.
 - [ ] A changed public API is on purpose: the snapshot (`packages/askdare/api/askdare.api.txt`) is updated, and ADR-0006 lists every new export.
 - [ ] Security-relevant work had `/security-review` and `/code-review`, and their findings are fixed or written down.
 - [ ] CI is green on that commit: `pnpm check` on Node 22, 24 and 26 (it type-checks the starter too), end-to-end in three browsers and on a phone (Chromium on Android, WebKit on an iPhone), the visual baselines on Linux, the starter's build, published types on every TypeScript version, CodeQL and the secret scan.
