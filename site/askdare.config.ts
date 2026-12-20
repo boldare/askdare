@@ -284,7 +284,22 @@ export const bots = [
     // Its own share of the route's globalDailyTokens (chat.ts), which every bot draws from: a
     // turn with tools makes two or three model calls, so a busy day here leaves the Brightloop
     // demo the rest.
-    limits: { ...assistant.limits, dailyTokens: 300_000, dailyTokensPerIp: 30_000 },
+    limits: {
+      ...assistant.limits,
+      dailyTokens: 300_000,
+      dailyTokensPerIp: 30_000,
+      // Every call of the space tools counts, answered from the cache or not. The cache keeps
+      // wheretheiss.at (350 requests per 5 minutes) and Launch Library 2 (15 an hour) under their
+      // limits whatever the count, so these bound what a visitor can add to it: each older APOD
+      // day asked is a request to NASA, which publishes no limit. Three a turn is each tool
+      // once; 30 a visitor and 300 for the bot are about what their token budgets allow.
+      // The e2e tests make all their calls from one address.
+      remoteCalls: {
+        perTurn: 3,
+        perBotPerDay: 300,
+        perVisitorPerDay: process.env.ASKDARE_E2E_LIMITS === '1' ? 1000 : 30,
+      },
+    },
     widget: {
       // The language of the page that embeds the chat; the cards and options speak English and
       // Polish, the answers any language.
