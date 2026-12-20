@@ -76,6 +76,28 @@ test('the page sets the greeting, suggestions and its context, and nothing else'
   expect(JSON.stringify(ours)).not.toContain('not-allowed');
 });
 
+test('the launcher follows the page’s dark-mode switch before the chat is opened', async ({
+  page,
+}) => {
+  await page.goto(`${HOST}?variant=dark-mode`);
+  const launcher = page.locator('[part="launcher"]');
+  await expect(launcher).toBeVisible();
+  // The demo's bot is light, with the orb launcher on the panel's background.
+  const background = () =>
+    launcher.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const light = await background();
+  await page.getByRole('button', { name: 'Dark mode' }).click();
+  await expect(page.locator('[data-askdare]')).toHaveAttribute('data-askdare-scheme', 'dark');
+  await expect.poll(background).not.toBe(light);
+  await expect(page.locator('iframe[title="Chat"]')).toHaveCount(0);
+  // A chat opened now loads in the dark scheme.
+  await launcher.click();
+  await expect(page.locator('iframe[title="Chat"]')).toHaveAttribute('src', /[?&]scheme=dark/);
+  const chat = page.frameLocator('iframe[title="Chat"]');
+  await expect(chat.locator('html')).toHaveAttribute('data-ask-scheme', 'dark');
+  await expect(chat.getByRole('textbox')).toBeVisible();
+});
+
 for (const [variant, signedIn] of [
   ['identity', true],
   ['forged', false],

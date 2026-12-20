@@ -154,10 +154,10 @@ Every preset sets both font tokens, so set both. You can also set them as the `f
 | --- | --- |
 | `askdare('open')`, `askdare('close')`, `askdare('toggle')` | Shows or hides the chat. Closing returns focus to whatever opened it. |
 | `askdare('identify', token)` | Signs the visitor in with a token from your backend, or out with `null`; see [Signed-in visitors](identity.md). |
-| `askdare('configure', { greeting, starters, context, locale })` | Per-page greeting and suggestions, `context`: a short description of the page (up to 1000 characters) for the assistant, and `locale`: the chat's language, for a bot with `locale: 'auto'`. |
+| `askdare('configure', { greeting, starters, context, locale, theme, colorScheme })` | Per-page greeting and suggestions, `context`: a short description of the page (up to 1000 characters) for the assistant, `locale`: the chat's language, for a bot with `locale: 'auto'`, `theme`: one of the bot's looks, and `colorScheme`: `'auto'`, `'light'` or `'dark'`. |
 | `askdare('on', type, listener)`, `askdare('off', type, listener)` | Listens to what happens in the chat, such as a message sent or an answer rated, for analytics. Metadata only; see [Chat events](events.md). |
 
-`configure` accepts only those four fields: never the model, instructions or tools. The context is off unless the bot opts in with `pageContext: true` in `defineBot`. It then travels with the visitor's message, as a marked part of their own turn: anyone can set it from their browser, so it gets no more trust than what the visitor types, and it never becomes part of the bot's instructions. It is sent again only when it changes, and the visitor's history doesn't show it. Define the small queue first, then call it any time:
+`configure` accepts only those six fields: never the model, instructions or tools. The context is off unless the bot opts in with `pageContext: true` in `defineBot`. It then travels with the visitor's message, as a marked part of their own turn: anyone can set it from their browser, so it gets no more trust than what the visitor types, and it never becomes part of the bot's instructions. It is sent again only when it changes, and the visitor's history doesn't show it. Define the small queue first, then call it any time:
 
 ```html
 <script>
@@ -175,6 +175,8 @@ Every preset sets both font tokens, so set both. You can also set them as the `f
 ```
 
 `locale` is a BCP 47 tag, such as `'pl'`, and the server checks it against the bot like any language. It switches the chat to that language in place and keeps the conversation; a call with only `locale` leaves the greeting, suggestions and context as they were. To follow your page's `<html lang>` instead, add `data-follow-lang` to the script tag. See [Texts](texts.md#switching-the-language-on-the-page).
+
+`theme` picks one of the bot's looks by name, among those in `widget.themes`, or `'default'` for its own ([Themes](themes.md#several-looks-for-one-bot)); `colorScheme` overrides the bot's color scheme, for example from your site's dark-mode switch. The launcher repaints at once, an open chat switches in place and keeps the conversation, and a call with only these two keeps the greeting, suggestions and context. A name the bot doesn't list keeps the current look, with a console warning. See [Embedding](embedding.md#following-your-sites-dark-mode).
 
 An inline chat loads with the page without taking focus or scrolling to itself.
 

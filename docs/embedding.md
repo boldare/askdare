@@ -394,4 +394,22 @@ ASKDARE_ALLOWED_ORIGINS=http://127.0.0.1:4000
 
 ## Page JavaScript
 
-The page can open and close the chat, sign the visitor in, and set a greeting, suggestions, page context and the language per page: `askdare('open')`, `askdare('close')`, `askdare('toggle')`, `askdare('identify', token)` and `askdare('configure', { … })`. See [Styling](styling.md#3-page-javascript) and [Signed-in visitors](identity.md). To hear what happens in the chat, for analytics, use `askdare('on', type, listener)`: see [Chat events](events.md).
+The page can open and close the chat, sign the visitor in, and set a greeting, suggestions, page context, the language, the look and the color scheme per page: `askdare('open')`, `askdare('close')`, `askdare('toggle')`, `askdare('identify', token)` and `askdare('configure', { … })`. See [Styling](styling.md#3-page-javascript) and [Signed-in visitors](identity.md). To hear what happens in the chat, for analytics, use `askdare('on', type, listener)`: see [Chat events](events.md).
+
+### Following your site's dark mode
+
+`colorScheme: 'auto'` follows the visitor's system. A site with its own dark-mode switch calls `configure` from it instead:
+
+```js
+themeToggle.addEventListener('click', () => {
+  const dark = document.documentElement.classList.toggle('dark');
+  askdare('configure', { colorScheme: dark ? 'dark' : 'light' });
+});
+```
+
+- **`colorScheme`** is `'auto'`, `'light'` or `'dark'`. **`theme`** is one of the bot's looks from `widget.themes`, or `'default'` for its own ([Themes](themes.md#several-looks-for-one-bot)).
+- **The launcher repaints at once,** its greeting included, even if the chat was never opened. An open chat switches in place: the conversation and an answer under way go on. A chat opened later loads in that look.
+- **Each is applied on its own:** a call with only `colorScheme` keeps the look, and the greeting, suggestions and context set before.
+- **A name the bot doesn't list,** or another scheme, keeps the current look and logs a console warning that names the bot.
+- **Nothing is stored.** Call `configure` again on every page load with the visitor's choice, before or after the script loads; calls made through the [stub](styling.md#3-page-javascript) wait for it.
+- The look is visual only. It never reaches the model, the reports or the console's records.
