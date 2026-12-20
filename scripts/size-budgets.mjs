@@ -6,7 +6,7 @@ import { appendFileSync } from 'node:fs';
 const KIB = 1024;
 
 /**
- * The budget a reset sets (ADR-0049, decision 3): the measured size plus the headroom, rounded up
+ * The budget a reset sets (ADR-0049, decision 2): the measured size plus the headroom, rounded up
  * to a whole KiB. The headroom is 1 KiB, or 2 KiB for a bundle over 40 KiB.
  */
 export const resetBudget = (size) =>
