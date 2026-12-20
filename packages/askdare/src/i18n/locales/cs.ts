@@ -47,6 +47,12 @@ export const CS: Dictionary = {
     'Právě teď není nikdo k dispozici. Zanechte zprávu a odpovíme vám e-mailem.',
   'handoff.failed': 'Tým se teď nepodařilo zastihnout. Zkuste to prosím později.',
   'handoff.limited': 'O spojení s člověkem jste už požádali. Ozveme se vám.',
+  'handoff.waiting': 'Čekáme, až se připojí někdo z našeho týmu. Už mu můžete psát tady.',
+  'handoff.live': 'Píšete si s člověkem z našeho týmu.',
+  'handoff.ended': 'Chat s naším týmem skončil. Jsem tu zase pro vás.',
+  'handoff.missed':
+    'Teď se nikdo nemohl připojit. Tým má vaši žádost a ozve se vám, pokud jste nechali kontakt.',
+  'handoff.person': 'Tým',
   'form.submit': 'Odeslat',
   'form.done': 'Děkujeme! Vaše údaje jsme obdrželi.',
   'form.optional': '(nepovinné)',

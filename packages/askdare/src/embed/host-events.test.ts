@@ -44,6 +44,19 @@ describe('hostEvent', () => {
     });
   });
 
+  it("keeps a person's reply in a live chat as one, with no text (ADR-0044)", () => {
+    const event = {
+      type: 'message.received',
+      bot: 'support',
+      outcome: 'completed',
+      durationMs: 0,
+      citations: 0,
+      from: 'person',
+    };
+    expect(hostEvent({ ...event, text: 'Hi, I am Anna', name: 'Anna' }, 'support')).toEqual(event);
+    expect(hostEvent({ ...event, from: 'Anna' }, 'support')).toBeUndefined();
+  });
+
   it('refuses unknown types and fields that could carry text', () => {
     expect(hostEvent({ type: 'message.text', text: 'Hi' }, 'support')).toBeUndefined();
     expect(hostEvent({ type: 'toString' }, 'support')).toBeUndefined();

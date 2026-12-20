@@ -49,6 +49,13 @@ export interface ChatMessage {
   readonly forms?: readonly MessageForm[] | undefined;
   /** A tool call this answer asks the visitor to approve before it runs (ADR-0038). */
   readonly approval?: MessageApproval | undefined;
+  /**
+   * `person` on a message a person from the team wrote in a live chat (ADR-0044): an `assistant`
+   * message with text only, rendered as answers are, labelled with `name` or `handoff.person`.
+   */
+  readonly author?: 'person' | undefined;
+  /** The person's display name, when the bot shows names (`handoff.live.names`). Plain text. */
+  readonly name?: string | undefined;
 }
 
 /**
@@ -145,12 +152,24 @@ export interface ChatState {
   readonly humanCheck: boolean;
 }
 
+/**
+ * Whether a person is asked or writing in a live chat (ADR-0044): the state of the conversation's
+ * latest handoff when it is `waiting` or `live`. The bot is silent then, and the visitor's messages
+ * go to the person.
+ */
+export function liveChat(messages: readonly ChatMessage[]): 'waiting' | 'live' | undefined {
+  const state = messages.findLast((message) => message.handoff)?.handoff;
+  return state === 'waiting' || state === 'live' ? state : undefined;
+}
+
 /** Whether the draft, or the files ready to go, can be sent now. */
 export function canSend(state: ChatState): boolean {
   return (
     state.phase === 'ready' &&
     !state.busy &&
     !state.files.some((file) => file.status === 'uploading') &&
-    (state.draft.trim() !== '' || state.files.some((file) => file.status === 'ready'))
+    // Files don't go to a person in a live chat (ADR-0044, decision 13).
+    (state.draft.trim() !== '' ||
+      (!liveChat(state.messages) && state.files.some((file) => file.status === 'ready')))
   );
 }

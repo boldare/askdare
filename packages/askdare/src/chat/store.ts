@@ -3,7 +3,7 @@ import type { ApprovalState } from '../protocol/approval';
 import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { FormFieldErrors } from '../protocol/forms';
 import type { HandoffState } from '../protocol/handoff';
-import { parseEvent } from '../protocol/validate';
+import { parseEvent, parseLive } from '../protocol/validate';
 import { ChatClient, type OutgoingMessage, SessionRefused } from './chat-client';
 import type { ChatConfig } from './config';
 import { type ChatEvent, type ChatEventListener, eventListeners } from './events';
@@ -13,6 +13,7 @@ import { canRecord, MicrophoneError, type Recording, startRecording } from './re
 import {
   activityFor,
   applyEvent,
+  applyLive,
   changeForm,
   failStreaming,
   fromHistory,
@@ -22,6 +23,7 @@ import {
 import {
   type ChatState,
   canSend,
+  liveChat,
   type MessageForm,
   type PendingFile,
   type Rating,
@@ -98,7 +100,10 @@ export interface ChatStore {
   getServerSnapshot(): ChatState;
   /** Connects the chat: reads storage, signs in, loads the stored conversation. Idempotent. */
   start(options?: StartOptions): void;
-  /** Stops anything live: the turn being answered, uploads and a dictation. `start()` may run again. */
+  /**
+   * Stops anything live: the turn being answered, uploads, a dictation and a live chat's reads.
+   * `start()` may run again.
+   */
   stop(): void;
   /** Signs the visitor in with a token from the site's backend, or out with null (ADR-0009). */
   identify(token: string | null): void;
@@ -265,6 +270,7 @@ export function createChatStore(
   const set = (change: Partial<ChatState>): void => {
     state = { ...state, ...change };
     for (const listener of listeners) listener();
+    sync();
   };
   const events = eventListeners<ChatEvent>();
   const bot = config.botId;
@@ -294,11 +300,88 @@ export function createChatStore(
   let older: AbortController | undefined;
   /** The server's cursor to the page before the oldest shown; opaque, never in the state. */
   let before: string | undefined;
-  /** Another conversation shows: its older pages are not this one's. */
+  /*
+   * A live chat (ADR-0044) is read through `POST /live` while its state is `waiting` or `live` and
+   * the page is visible: every 3 s, every 15 s after 20 reads in a row that brought nothing.
+   */
+  /** The next read's timer, while one is planned. */
+  let reader: ReturnType<typeof setTimeout> | undefined;
+  /** A read is under way: the next one is planned when it ends. */
+  let reading = false;
+  /** Reads in a row that brought nothing. */
+  let quiet = 0;
+  /** The server's cursor: the newest item the last read saw. Opaque, never in the state. */
+  let cursor: string | undefined;
+  /** Aborted, and replaced, when the chat stops or shows another conversation. */
+  let live = new AbortController();
+  const endLive = (): void => {
+    live.abort();
+    live = new AbortController();
+  };
+  /**
+   * One request to `POST /live`: a read, or with `text` the visitor's message to the person. Puts
+   * in the state and the person's new messages, each a `message.received` for the page. Resolves
+   * to what to show when the message didn't go out.
+   */
+  const talk = async (text?: string): Promise<string | undefined> => {
+    const { signal } = live;
+    const { status, body, error } = await client.post('/live', { after: cursor, text }, signal);
+    // Stopped, or another conversation shows: the answer isn't for this one.
+    if (signal.aborted) return undefined;
+    const reply = error ? undefined : parseLive(body);
+    if (!reply) {
+      // A read that failed counts as a quiet one, so a chat that can't be read backs off too.
+      quiet += 1;
+      // 409: the chat ended meanwhile; the next read shows how.
+      return status === 409 ? t('handoff.ended') : error;
+    }
+    const messages = applyLive(state.messages, reply);
+    const fresh = messages.length - state.messages.length;
+    quiet = fresh > 0 || text !== undefined ? 0 : quiet + 1;
+    cursor = reply.after ?? cursor;
+    set({ messages });
+    for (let index = 0; index < fresh; index += 1) {
+      events.emit({
+        type: 'message.received',
+        bot,
+        outcome: 'completed',
+        durationMs: 0,
+        citations: 0,
+        from: 'person',
+      });
+    }
+    return undefined;
+  };
+  const poll = async (): Promise<void> => {
+    reader = undefined;
+    reading = true;
+    await talk();
+    reading = false;
+    sync();
+  };
+  /**
+   * Starts or stops the reads as the chat changes, one at a time. `now` reads at once, for a page
+   * that shows again.
+   */
+  function sync(now = false): void {
+    const on = run !== undefined && liveChat(state.messages) !== undefined && !document.hidden;
+    if (!on || now) {
+      clearTimeout(reader);
+      reader = undefined;
+    }
+    if (!on) {
+      quiet = 0;
+      return;
+    }
+    if (!reading) reader ??= setTimeout(poll, now ? 0 : quiet < 20 ? 3_000 : 15_000);
+  }
+  /** Another conversation shows: its older pages, and its live chat's cursor, are not this one's. */
   const forgetEarlier = (): void => {
     older?.abort();
     older = undefined;
     before = undefined;
+    endLive();
+    cursor = undefined;
   };
   /** The turn being answered, aborted when the chat stops. */
   let turn: AbortController | undefined;
@@ -407,6 +490,8 @@ export function createChatStore(
   const onVisibility = (): void => {
     // Never keep the microphone on in a chat the visitor can't see.
     if (document.visibilityState === 'hidden') discardRecording();
+    // A live chat isn't read while the page is hidden, and is read at once when it shows again.
+    sync(true);
   };
 
   const cancelUploads = (keys: Iterable<string>): void => {
@@ -538,9 +623,14 @@ export function createChatStore(
       ) {
         return;
       }
+      // While a person is asked or writing, the message goes to them, with no turn (ADR-0044).
+      const person = liveChat(state.messages);
       // A picked text goes on its own: the files and the draft wait for the visitor's own message.
+      // Files never go to a person: they stay for the bot.
       const ready =
-        picked === undefined ? state.files.filter((file) => file.status === 'ready') : [];
+        picked === undefined && !person
+          ? state.files.filter((file) => file.status === 'ready')
+          : [];
       const files: SentFile[] = ready.flatMap(({ name, kind, previewUrl }) =>
         kind ? [{ name, kind, previewUrl }] : [],
       );
@@ -552,12 +642,12 @@ export function createChatStore(
           : latest?.role === 'assistant' && latest.replies?.includes(text)
             ? 'reply'
             : 'starter';
-      if (picked === undefined)
+      if (picked === undefined && !person)
         revokePreviews(state.files.filter((file) => file.status !== 'ready'));
       set({
-        ...(picked === undefined ? { files: [], draft: '' } : {}),
+        ...(picked === undefined ? { draft: '', ...(person ? {} : { files: [] }) } : {}),
         error: undefined,
-        busy: true,
+        busy: !person,
         messages: [
           ...state.messages,
           {
@@ -578,11 +668,20 @@ export function createChatStore(
         attachments: files.length,
         source,
       });
-      await converse({
-        text,
-        attachments: handles,
-        context: config.pageContext ? state.page.context : undefined,
-      });
+      // The server knows of a live chat the chat didn't (another tab opened it, or its request is
+      // on an older page): the message goes to the person after all.
+      if (
+        person ||
+        (
+          await converse({
+            text,
+            attachments: handles,
+            context: config.pageContext ? state.page.context : undefined,
+          })
+        )?.code === 'live_chat'
+      ) {
+        set({ error: await talk(text) });
+      }
     },
 
     setDraft(text) {
@@ -768,8 +867,15 @@ export function createChatStore(
 
     async handoff() {
       const answer = state.messages.findLast((message) => message.role === 'assistant');
-      // Not while one runs, or while its form waits.
-      if (state.phase !== 'ready' || !answer || answer.handoff === 'requested') return;
+      // Not while one runs, while its form waits, or while a person is asked or writing.
+      if (
+        state.phase !== 'ready' ||
+        !answer ||
+        answer.handoff === 'requested' ||
+        liveChat(state.messages)
+      ) {
+        return;
+      }
       const messageId = answer.id;
       apply({ type: 'handoff', messageId, state: 'requested' });
       set({ error: undefined });
@@ -923,6 +1029,8 @@ export function createChatStore(
       endTurn?.('stopped');
       turn?.abort();
       turn = undefined;
+      endLive();
+      sync();
       discardRecording();
       // A session waiting for the human check gives up; the next request asks again.
       answerHumanCheck(null);

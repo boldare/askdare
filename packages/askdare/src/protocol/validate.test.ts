@@ -8,6 +8,7 @@ import {
   handoffRequestSchema,
   handoffResponseSchema,
   historyResponseSchema,
+  liveResponseSchema,
   protocolEventSchema,
 } from './schemas';
 import {
@@ -17,6 +18,7 @@ import {
   parseForms,
   parseHandoffResponse,
   parseHistory,
+  parseLive,
 } from './validate';
 
 const VALID_EVENTS: readonly Record<string, unknown>[] = [
@@ -551,5 +553,93 @@ describe('approving a call on the wire (ADR-0038)', () => {
     ]) {
       expect(approvalAnswerSchema.safeParse(value).success).toBe(false);
     }
+  });
+});
+
+describe('a live chat on the wire (ADR-0044)', () => {
+  const PERSON = {
+    id: 'p1',
+    role: 'assistant',
+    text: 'Hi, I am Anna from the team.',
+    citations: [],
+    attachments: 0,
+    author: 'person',
+    name: 'Anna',
+  };
+  const NAMES = [
+    'Anna',
+    'Anna Nowak-Kowalska',
+    'Zoë',
+    'x'.repeat(64),
+    'x'.repeat(65),
+    '😀'.repeat(64),
+    '',
+    ' Anna',
+    'Anna ',
+    'An\nna',
+    'An\u0007na',
+    'An\u2028na',
+    42,
+    null,
+  ];
+  /** A person's message with everything else a message may carry, one field at a time. */
+  const MORE = [
+    { role: 'user' },
+    { citations: [{ index: 1, title: 'Pricing' }] },
+    { attachments: 1 },
+    { feedback: { handle: 'h', key: 'a1b2c3d4e5f60718' } },
+    { replies: ['Yes'] },
+    { handoff: { state: 'live' } },
+    { forms: [{ callId: 'c1', name: 'contact', purpose: 'lead', state: 'open', handle: 'h' }] },
+    { author: undefined },
+    { author: 'bot' },
+  ];
+  const messages = [
+    ...mutations([PERSON]),
+    ...NAMES.map((name) => ({ ...PERSON, name })),
+    ...MORE.map((more) => ({ ...PERSON, ...more })),
+    // A name only on a person's message.
+    { ...MESSAGE, name: 'Anna' },
+    { ...MESSAGE, citations: [], name: 'Anna' },
+  ];
+
+  it("reads a person's message in history no more leniently than zod", () => {
+    for (const message of messages) {
+      const value = { messages: [message] };
+      expectNoMoreLenient(parseHistory(value), historyResponseSchema.safeParse(value), value);
+    }
+    const page = { messages: [MESSAGE, PERSON, { ...PERSON, id: 'p2', name: undefined }] };
+    expect(parseHistory(page)).toEqual(historyResponseSchema.parse(page));
+    expect(parseHistory({ messages: [{ ...MESSAGE, citations: [], name: 'Anna' }] })).toBe(
+      undefined,
+    );
+    expect(parseHistory({ messages: [{ ...PERSON, role: 'user' }] })).toBe(undefined);
+  });
+
+  it('reads the answer of POST /live no more leniently than zod', () => {
+    const values = [
+      ...messages.map((message) => ({ state: 'live', messages: [message], after: 'c1' })),
+      ...['waiting', 'live', 'ended', 'missed', 'sent', 'gone', 7].map((state) => ({
+        state,
+        messages: [],
+      })),
+      { state: 'live', messages: [MESSAGE] },
+      { state: 'live', messages: [{ ...PERSON, text: 'x'.repeat(4000) }] },
+      { state: 'live', messages: [{ ...PERSON, text: 'x'.repeat(4001) }] },
+      { state: 'live', messages: [], after: '' },
+      { state: 'live', messages: [], after: 'x'.repeat(256) },
+      { state: 'live', messages: [], after: 'x'.repeat(257) },
+      { state: 'live' },
+      { messages: [] },
+      null,
+    ];
+    for (const value of values) {
+      expectNoMoreLenient(parseLive(value), liveResponseSchema.safeParse(value), value);
+    }
+    const answer = { state: 'live', messages: [PERSON], after: 'c1' };
+    expect(parseLive(answer)).toEqual(liveResponseSchema.parse(answer));
+    expect(parseLive({ state: 'ended', messages: [] })).toEqual({ state: 'ended', messages: [] });
+    // Only a person's messages: an answer of the bot breaks the protocol.
+    expect(parseLive({ state: 'live', messages: [{ ...MESSAGE, citations: [] }] })).toBe(undefined);
   });
 });
