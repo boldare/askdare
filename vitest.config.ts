@@ -1,11 +1,11 @@
 import { configDefaults, defineConfig } from 'vitest/config';
-import { askdare, askdareReact, askdareTesting } from './vitest.aliases.ts';
+import { askdare, askdareNext, askdareReact, askdareTesting } from './vitest.aliases.ts';
 
 export default defineConfig({
   test: {
     projects: [
       {
-        resolve: { alias: [askdareReact, askdareTesting, askdare] },
+        resolve: { alias: [askdareReact, askdareTesting, askdareNext, askdare] },
         test: {
           name: 'unit',
           include: ['packages/*/src/**/*.test.{ts,tsx}'],
