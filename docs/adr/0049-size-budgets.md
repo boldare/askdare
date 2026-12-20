@@ -1,6 +1,6 @@
 # ADR-0049: Size budgets with headroom, and a hard budget for the loader
 
-- **Status:** Proposed
+- **Status:** Accepted on 2026-12-20 by the maintainer
 - **Date:** 2026-12-20
 - **Supersedes in part:** [ADR-0028](0028-react-budget-34-kb.md), decision 3 (a feature that grows the React entry makes room first), and the rule of [ADR-0017](0017-tool-renderers.md) and [ADR-0023](0023-human-check-and-react-budget.md) that it restated.
 - **Amends:** [ADR-0044](0044-live-chat.md), decision 7 (a budget raise only by its own ADR).

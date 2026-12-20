@@ -48,7 +48,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0043](0043-ai-sdk-and-ag-ui-adapters.md) | AI SDK UI and AG-UI on askdare's backend: adapters in the browser | Accepted (task 0.9-x3, spike s13; built in 0.9 by i1 and i2) |
 | [0044](0044-live-chat.md) | Live chat after a handoff, and the vendor adapters | Accepted (task 0.9-x4; decision 7's budget amended by ADR-0049) |
 | [0048](0048-agents-as-visitors.md) | Agents as visitors: the bot as an MCP server, and WebMCP from the loader | Proposed (for 0.15; waits on spike s14) |
-| [0049](0049-size-budgets.md) | Size budgets with headroom, and a hard budget for the loader | Proposed |
+| [0049](0049-size-budgets.md) | Size budgets with headroom, and a hard budget for the loader | Accepted |
 
 ## Template
 
