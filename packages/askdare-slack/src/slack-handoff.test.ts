@@ -589,6 +589,60 @@ describe('receive: replies', () => {
     expect((await receive(reply(ts))).events[0]).not.toHaveProperty('name');
     expect(slack.callsOf('users.info')).toEqual([]);
   });
+
+  it("reads the person's small picture with avatars on, only from Slack's own servers", async () => {
+    const PICTURE = 'https://avatars.slack-edge.com/2026-12-01/1234_abcdef_72.png';
+    const pictured = createSlackHandoff({ ...options, avatars: true }, FAST);
+    channel = pictured;
+    // The chat may load pictures from there, and nowhere else.
+    expect(pictured.avatarOrigins).toEqual(['https://*.slack-edge.com']);
+    slack.users.set('U0PERSON01', {
+      id: 'U0PERSON01',
+      profile: { display_name: 'Anna K', image_72: PICTURE, image_512: `${PICTURE}?big` },
+    });
+    slack.users.set('U0GRAVATAR', {
+      id: 'U0GRAVATAR',
+      profile: { image_72: 'https://secure.gravatar.com/avatar/abc.jpg?s=72' },
+    });
+    slack.users.set('U0LOOKALIK', {
+      id: 'U0LOOKALIK',
+      profile: { image_72: 'https://avatars.slack-edge.com.evil.example/a.png' },
+    });
+    const { ts } = await opened();
+    const event = (await receive(reply(ts))).events[0];
+    expect(event).toMatchObject({ avatar: PICTURE });
+    // Names stay off: the picture alone.
+    expect(event).not.toHaveProperty('name');
+    await receive(reply(ts));
+    expect(slack.callsOf('users.info')).toHaveLength(1);
+    // A default picture from Gravatar, or another host, is left out: the chat shows initials.
+    for (const user of ['U0GRAVATAR', 'U0LOOKALIK', 'U0NOBODY01']) {
+      const other = (await receive(reply(ts, { user }))).events[0];
+      expect(other).toMatchObject({ kind: 'message' });
+      expect(other).not.toHaveProperty('avatar');
+    }
+    // Both on: one call gives both.
+    channel = createSlackHandoff({ ...options, names: true, avatars: true }, FAST);
+    const both = await opened();
+    expect((await receive(reply(both.ts))).events[0]).toMatchObject({
+      name: 'Anna K',
+      avatar: PICTURE,
+    });
+  });
+
+  it('reads no pictures by default, and lets the chat load none', async () => {
+    channel = createSlackHandoff({ ...options, names: true }, FAST);
+    slack.users.set('U0PERSON01', {
+      id: 'U0PERSON01',
+      profile: {
+        display_name: 'Anna K',
+        image_72: 'https://avatars.slack-edge.com/2026-12-01/1234_abcdef_72.png',
+      },
+    });
+    expect(channel.avatarOrigins).toBeUndefined();
+    const { ts } = await opened();
+    expect((await receive(reply(ts))).events[0]).not.toHaveProperty('avatar');
+  });
 });
 
 describe('receive: ending by reaction', () => {

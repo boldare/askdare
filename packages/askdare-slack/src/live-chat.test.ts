@@ -134,7 +134,7 @@ interface LiveAnswer {
   readonly messages: readonly { readonly text: string; readonly author?: string }[];
 }
 
-function setup(names = false) {
+function setup(names = false, avatars = false) {
   const errors: string[] = [];
   const { POST } = createChatHandler({
     bots: [
@@ -151,6 +151,7 @@ function setup(names = false) {
       signingSecret: SIGNING_SECRET,
       channel: CHANNEL,
       names,
+      avatars,
     }),
     onError: (error) => {
       errors.push(`${error.code} ${error.message}`);
@@ -291,6 +292,24 @@ describe('slackHandoff on the live chat path', () => {
     await vi.waitFor(async () => {
       expect((await chat.read()).messages).toEqual([
         expect.objectContaining({ name: 'Anna K', text: PERSON_TEXT }),
+      ]);
+    });
+  });
+
+  it("shows the person's Slack picture with avatars on, and lets the embed page load it", async () => {
+    const PICTURE = 'https://avatars.slack-edge.com/2026-12-01/1234_abcdef_72.png';
+    slack.users.set('U0PERSON01', {
+      id: 'U0PERSON01',
+      profile: { display_name: 'Anna K', image_72: PICTURE },
+    });
+    const { handle, visitor } = setup(true, true);
+    const chat = await visitor();
+    await chat.askForPerson();
+    const ts = slack.messages[0]?.ts ?? '';
+    await handle(signedRequest(INBOUND, reply(ts)));
+    await vi.waitFor(async () => {
+      expect((await chat.read()).messages).toEqual([
+        expect.objectContaining({ name: 'Anna K', avatar: PICTURE }),
       ]);
     });
   });
