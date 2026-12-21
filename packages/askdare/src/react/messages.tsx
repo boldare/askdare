@@ -18,6 +18,7 @@ import {
   useStore,
   useTexts,
 } from './context';
+import { noticeText } from './handoff';
 import { Markdown, safeUrl } from './markdown';
 import { useMergedRef } from './refs';
 
@@ -54,8 +55,11 @@ const hidden = {
 export function Messages({ ref, ...props }: MessagesProps): ReactElement {
   const own = useRef<HTMLDivElement>(null);
   const streaming = useRef<string>(undefined);
-  /** The latest message at the last look: people's messages after it are new in this visit. */
-  const previous = useRef<string>(undefined);
+  /**
+   * The latest message at the last look, and how many notices it had: people's messages and live
+   * chat notices after them are new in this visit.
+   */
+  const previous = useRef<readonly [string | undefined, number]>([undefined, 0]);
   const [finished, setFinished] = useState('');
   /** Words to announce again, once the announcement was emptied. */
   const [again, setAgain] = useState<string>();
@@ -93,35 +97,45 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
   // biome-ignore lint/correctness/useExhaustiveDependencies: commenting changes what is below the latest message
   useEffect(() => {
     const log = own.current;
-    const before = previous.current;
-    previous.current = latest?.id;
+    const [before, noticed] = previous.current;
+    previous.current = [latest?.id, latest?.notices?.length ?? 0];
     if (!log || !latest) return;
     log.scrollTop = log.scrollHeight;
-    if (latest.role !== 'assistant') return;
-    if (latest.author) {
-      // People's replies in a live chat (ADR-0044) arrive whole, after what was shown: each one
-      // read once, with who wrote it as its label shows it. Not those of a conversation that
-      // loads, where the message seen last isn't there.
-      const seen = messages.findIndex((message) => message.id === before);
-      if (seen < 0 || before === latest.id) return;
+    // A live chat (ADR-0044): people's replies arrive whole, after what was shown, and so do the
+    // lines of its state changes. Each read once, in order, a reply with who wrote it as its label
+    // shows it. Not those of a conversation that loads, where the message seen last isn't there.
+    const seen = messages.findIndex((message) => message.id === before);
+    if (seen >= 0) {
       const replies = messages.slice(seen + 1).filter((message) => message.author);
       // The rendered replies, so Markdown syntax is not read out.
       const bubbles = log.querySelectorAll('[data-author="person"] [data-ask-part="bubble"]');
-      const offset = bubbles.length - replies.length;
-      const said = replies
-        .map(
-          (reply, index) =>
-            `${reply.name ?? t('handoff.person')}: ${bubbles[offset + index]?.textContent || reply.text}`,
-        )
+      let reply = bubbles.length - replies.length;
+      const said = messages
+        .slice(seen)
+        .flatMap((message, index) => [
+          ...(index > 0 && message.author
+            ? [
+                `${message.name ?? t('handoff.person')}: ${bubbles[reply++]?.textContent || message.text}`,
+              ]
+            : []),
+          ...(message.notices ?? [])
+            .slice(index > 0 ? 0 : noticed)
+            .map((notice) => noticeText(t, notice)),
+        ])
         .join('\n');
-      // The same words as the last reply are read only after a change, so empty it first.
-      if (said === finished) {
-        setFinished('');
-        setAgain(said);
-      } else {
-        setFinished(said);
+      if (said !== '') {
+        // The same words as the last ones are read only after a change, so empty it first.
+        if (said === finished) {
+          setFinished('');
+          setAgain(said);
+        } else {
+          setFinished(said);
+        }
+        return;
       }
-    } else if (latest.status === 'streaming') {
+    }
+    if (latest.role !== 'assistant' || latest.author) return;
+    if (latest.status === 'streaming') {
       if (streaming.current !== latest.id) setFinished('');
       streaming.current = latest.id;
     } else if (streaming.current === latest.id) {

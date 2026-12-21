@@ -49,7 +49,11 @@ export const CS: Dictionary = {
   'handoff.limited': 'O spojení s člověkem jste už požádali. Ozveme se vám.',
   'handoff.waiting': 'Čekáme, až se připojí někdo z našeho týmu. Už mu můžete psát tady.',
   'handoff.live': 'Píšete si s člověkem z našeho týmu.',
-  'handoff.ended': 'Chat s naším týmem skončil. Jsem tu zase pro vás.',
+  'handoff.asked': 'Požádali jste o rozhovor s člověkem z našeho týmu.',
+  'handoff.joined': 'Do chatu se připojil člověk z našeho týmu.',
+  'handoff.joinedName': '{name} se připojuje k chatu.',
+  'handoff.ended': 'Chat s naším týmem skončil. Znovu odpovídá asistent.',
+  'handoff.endedName': '{name} opouští chat. Znovu odpovídá asistent.',
   'handoff.missed':
     'Teď se nikdo nemohl připojit. Tým má vaši žádost a ozve se vám, pokud jste nechali kontakt.',
   'handoff.person': 'Tým',

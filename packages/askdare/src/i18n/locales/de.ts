@@ -47,7 +47,11 @@ export const DE: Dictionary = {
   'handoff.limited': 'Du hast schon nach einem Menschen gefragt. Wir melden uns bei dir.',
   'handoff.waiting': 'Wir warten auf jemanden aus unserem Team. Du kannst hier schon schreiben.',
   'handoff.live': 'Du chattest mit einer Person aus unserem Team.',
-  'handoff.ended': 'Der Chat mit unserem Team ist beendet. Ich bin wieder für dich da.',
+  'handoff.asked': 'Du hast um ein Gespräch mit einer Person aus unserem Team gebeten.',
+  'handoff.joined': 'Eine Person aus unserem Team ist dem Chat beigetreten.',
+  'handoff.joinedName': '{name} ist dem Chat beigetreten.',
+  'handoff.ended': 'Der Chat mit unserem Team ist beendet. Der Assistent ist wieder da.',
+  'handoff.endedName': '{name} hat den Chat verlassen. Der Assistent ist wieder da.',
   'handoff.missed':
     'Gerade konnte niemand dazukommen. Das Team hat deine Anfrage und meldet sich, wenn du einen Kontakt hinterlassen hast.',
   'handoff.person': 'Team',

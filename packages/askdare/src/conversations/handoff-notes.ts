@@ -1,6 +1,7 @@
 import { LIVE_TARGET, personName } from '../handoff/live';
 import type { FormPurpose } from '../protocol/forms';
 import { HANDOFF_STATES, type HandoffState, type LiveHandoffState } from '../protocol/handoff';
+import { isAvatarUrl } from '../protocol/live';
 import { newItemId } from './items';
 import type { StoredItem } from './port';
 
@@ -89,13 +90,20 @@ export function liveStateNote(state: LiveState, at: number, target: string): Sto
 
 /**
  * A person's message in a live chat: the note, then their words as an `assistant` message, so they
- * carry neither developer authority nor the visitor's voice. Appended together.
+ * carry neither developer authority nor the visitor's voice. Appended together. The note's first
+ * line has the time, then the picture's URL (which a name can't start with), then the name.
  */
-export function personItems(text: string, at: number, name?: string): StoredItem[] {
+export function personItems(
+  text: string,
+  at: number,
+  name?: string,
+  avatar?: string,
+): StoredItem[] {
   const shown = name === undefined ? undefined : personName(name);
+  const picture = isAvatarUrl(avatar) ? ` ${avatar}` : '';
   return [
     developer(
-      `${LIVE_MARKER} person ${Math.floor(at)}${shown ? ` ${shown}` : ''}\n${LIVE_SENTENCES.person}`,
+      `${LIVE_MARKER} person ${Math.floor(at)}${picture}${shown ? ` ${shown}` : ''}\n${LIVE_SENTENCES.person}`,
     ),
     { id: newItemId(), type: 'message', role: 'assistant', parts: [{ type: 'text', text }] },
   ];
@@ -117,7 +125,12 @@ export type LiveNote =
       readonly at: number;
       readonly target?: string | undefined;
     }
-  | { readonly kind: 'person'; readonly at: number; readonly name?: string | undefined }
+  | {
+      readonly kind: 'person';
+      readonly at: number;
+      readonly name?: string | undefined;
+      readonly avatar?: string | undefined;
+    }
   | { readonly kind: 'visitor'; readonly at: number };
 
 /** What a stored developer note of a live chat records, if it is one. */
@@ -134,7 +147,18 @@ export function storedLiveNote(item: StoredItem): LiveNote | undefined {
       return rest === undefined ? { kind: 'visitor', at } : undefined;
     case 'person': {
       if (rest === undefined) return { kind: 'person', at };
-      return personName(rest) === rest ? { kind: 'person', at, name: rest } : undefined;
+      // A name can't start with `https:`, so a picture's URL is told from it.
+      const [first = '', ...others] = rest.split(' ');
+      const avatar = first.startsWith('https:') ? first : undefined;
+      const name = avatar === undefined ? rest : others.join(' ');
+      if (avatar !== undefined && !isAvatarUrl(avatar)) return undefined;
+      if (name !== '' && personName(name) !== name) return undefined;
+      return {
+        kind: 'person',
+        at,
+        ...(name === '' ? {} : { name }),
+        ...(avatar === undefined ? {} : { avatar }),
+      };
     }
     default: {
       const state = match[1] as LiveState;

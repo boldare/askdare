@@ -96,3 +96,11 @@ export const HeadsetIcon = (): ReactElement => (
     <path d="M19 19c0 1.5-1.5 2.5-4 2.5h-2" />
   </Icon>
 );
+
+/** A person's head and shoulders: someone from the team without a name. */
+export const PersonIcon = (): ReactElement => (
+  <Icon size={16}>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
+  </Icon>
+);

@@ -56,6 +56,26 @@ export interface ChatMessage {
   readonly author?: 'person' | undefined;
   /** The person's display name, when the bot shows names (`handoff.live.names`). Plain text. */
   readonly name?: string | undefined;
+  /**
+   * The person's picture, with `name`, when the live channel has one: an `https:` URL. Load it
+   * with `referrerPolicy="no-referrer"`, and show their initials when it fails.
+   */
+  readonly avatar?: string | undefined;
+  /** What happened in a live chat right after this message, oldest first (ADR-0044). */
+  readonly notices?: readonly ChatNotice[] | undefined;
+}
+
+/**
+ * A line in the conversation for a live chat's new state (ADR-0044), after the message it
+ * followed: `waiting` when the request reached the team, `live` when a person joined, then
+ * `ended` or `missed`. Shown by `MessageNotices`.
+ */
+export interface ChatNotice {
+  readonly state: 'waiting' | 'live' | 'ended' | 'missed';
+  /** When, in epoch milliseconds. */
+  readonly at: number;
+  /** Who joined (`live`), or who wrote last (`ended`), when the bot shows names. Plain text. */
+  readonly name?: string | undefined;
 }
 
 /**

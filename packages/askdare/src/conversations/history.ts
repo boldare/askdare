@@ -5,7 +5,12 @@ import { citationKey } from '../knowledge/passages';
 import type { ApprovalState } from '../protocol/approval';
 import type { FormPurpose, HistoryForm } from '../protocol/forms';
 import type { HandoffState } from '../protocol/handoff';
-import type { HistoryCitation, HistoryMessage } from '../protocol/history';
+import {
+  type HistoryCitation,
+  type HistoryMessage,
+  type LiveNotice,
+  MAX_NOTICES,
+} from '../protocol/history';
 import { normalizeReplies } from '../protocol/replies';
 import { isToolUiList, MAX_TOOL_UI, type ToolUi } from '../protocol/tool-ui';
 import { HANDOFF, handoffArguments, readHandoffOutput } from '../tools/handoff';
@@ -20,6 +25,7 @@ import { storedGuardNote } from './guard-notes';
 import {
   type HandoffNote,
   isFormValues,
+  type LiveNote,
   type LiveState,
   storedHandoffNote,
   storedLiveNote,
@@ -240,7 +246,9 @@ function readTurns(
   const outputs = new Map<string, string>();
   const newTurn = (): Turn => ({ calls: [], answer: undefined, plain: true, notes: [], live: [] });
   // A person's message follows its note (ADR-0044): theirs, not an answer of the turn.
-  let person: { readonly name?: string | undefined } | undefined;
+  let person:
+    | { readonly name?: string | undefined; readonly avatar?: string | undefined }
+    | undefined;
   // A form's values follow its sent note; anywhere else, the same text is a visitor's message.
   let afterSentNote = false;
   let turn = newTurn();
@@ -294,7 +302,7 @@ function readTurns(
     const live = storedLiveNote(item);
     if (live) {
       if (live.kind === 'state') turn.live.push(live.state);
-      else if (live.kind === 'person') person = live.name ? { name: live.name } : {};
+      else if (live.kind === 'person') person = live;
       continue;
     }
     if (author && item.type === 'message' && item.role === 'assistant') {
@@ -307,6 +315,7 @@ function readTurns(
           attachments: 0,
           author: 'person',
           ...(names && author.name ? { name: author.name } : {}),
+          ...(names && author.avatar ? { avatar: author.avatar } : {}),
         });
       }
       continue;
@@ -492,6 +501,63 @@ function readHandoffs(
   return { states, forms, origins };
 }
 
+/**
+ * A live chat's state changes on the page (ADR-0044), each after the visible message before its
+ * note, by that message's ID. A long chat copies its state note forward with a message, unchanged
+ * (`server/live.ts`): a copy changed nothing, so it shows nothing. It has the time of the note it
+ * copies: the same as a state note before it on the page, or older than the live notes before it,
+ * or, for `live`, not the time of the message's note it comes with (a person's first message
+ * comes with the `live` note, at the same time). With `names`, a person joining has the name of their first message, and an end the name
+ * of the last one.
+ */
+function liveNotices(
+  oldestFirst: readonly StoredItem[],
+  shown: ReadonlySet<string>,
+  names: boolean,
+): Map<string, LiveNotice[]> {
+  const notices = new Map<string, LiveNotice[]>();
+  let after: string | undefined;
+  /** The page's latest state note, the newest time of any live note, and who wrote last. */
+  let previous: LiveNote | undefined;
+  let latest = 0;
+  let last: string | undefined;
+  oldestFirst.forEach((item, index) => {
+    if (shown.has(item.id)) after = item.id;
+    const note = storedLiveNote(item);
+    if (!note) return;
+    const newest = latest;
+    latest = Math.max(latest, note.at);
+    if (note.kind === 'person') last = note.name;
+    if (note.kind !== 'state') return;
+    const before = previous;
+    previous = note;
+    const next = oldestFirst[index + 1];
+    const along = next && storedLiveNote(next);
+    const copy =
+      (before?.kind === 'state' && before.state === note.state && before.at === note.at) ||
+      (note.state === 'waiting' && note.at < newest) ||
+      (note.state === 'live' &&
+        along !== undefined &&
+        along.kind !== 'state' &&
+        along.at !== note.at);
+    if (note.state === 'waiting') last = undefined;
+    if (copy || after === undefined) return;
+    const name = !names
+      ? undefined
+      : note.state === 'live'
+        ? along?.kind === 'person'
+          ? along.name
+          : undefined
+        : note.state === 'ended'
+          ? last
+          : undefined;
+    const list = notices.get(after) ?? [];
+    list.push({ state: note.state, at: note.at, ...(name ? { name } : {}) });
+    notices.set(after, list.slice(-MAX_NOTICES));
+  });
+  return notices;
+}
+
 /** The payloads a turn's calls define, within the limits; none when the reader fails. */
 function turnUi(reader: UiReader, calls: readonly StoredCall[]): readonly ToolUi[] | undefined {
   if (calls.length === 0) return undefined;
@@ -556,6 +622,12 @@ export function historyPageFromItems(
       ...(state === undefined ? {} : { handoff: { state } }),
       ...(forms.length > 0 ? { forms } : {}),
     };
+  });
+  // What happened in a live chat, after the message it followed (ADR-0044).
+  const notices = liveNotices(oldestFirst, new Set(messages.map(({ id }) => id)), names);
+  messages.forEach((message, index) => {
+    const list = notices.get(message.id);
+    if (list) messages[index] = { ...message, notices: list };
   });
   // Each card under the answer that asked; a waiting one's arguments, for its fresh handle.
   const waiting = new Map<string, string>();
