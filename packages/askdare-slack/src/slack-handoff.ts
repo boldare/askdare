@@ -1,0 +1,491 @@
+import type {
+  ChatHandoffReport,
+  LiveChannel,
+  LiveEndReason,
+  LiveEvent,
+} from '@boldare/askdare/next';
+import { type CallContext, slackCall } from './api';
+import { INSTRUCTIONS, reportText } from './report-text';
+import { verifySlackSignature } from './signature';
+import { SlackHandoffError } from './slack-error';
+import { fromSlack, slackText } from './text';
+
+export interface SlackHandoffOptions {
+  /** The app's bot token (`xoxb-…`), from your app's environment. */
+  readonly token: string;
+  /** The app's signing secret, from your app's environment: it verifies Slack's requests. */
+  readonly signingSecret: string;
+  /**
+   * The channel the requests go to: a channel ID such as `C0123456789` (not its name), or a
+   * function of the bot's ID, for a channel per bot. Invite the app to each channel.
+   */
+  readonly channel: string | ((bot: string) => string);
+  /**
+   * Read each person's display name with `users.info`, which needs the `users:read` scope. The
+   * chat shows it only for a bot with `handoff.live.names`. Default `false`.
+   */
+  readonly names?: boolean | undefined;
+}
+
+/** How long the adapter's calls may take. Tests pass smaller values. */
+export interface SlackTimings {
+  /** `open`, `send` or `close`, a retry included, within core's ten seconds. */
+  readonly budgetMs: number;
+  /** One request. */
+  readonly timeoutMs: number;
+  /** The time a `429`'s retry needs after its wait. */
+  readonly minRetryMs: number;
+  /** Everything `receive` asks Slack, so it answers within Slack's three seconds. */
+  readonly receiveBudgetMs: number;
+}
+
+const TIMINGS: SlackTimings = {
+  budgetMs: 9000,
+  timeoutMs: 4000,
+  minRetryMs: 500,
+  receiveBudgetMs: 2200,
+};
+
+const PREFIX = '[askdare] slackHandoff:';
+/** The route segment: `POST <basePath>/handoff/slack`. */
+const NAME = 'slack';
+/** The metadata's event type, and how a request message is told from other messages. */
+const EVENT_TYPE = 'askdare_handoff';
+/** The largest request `receive` reads, as core's route caps it. */
+const MAX_BODY_BYTES = 64 * 1024;
+/** Threads and people an instance remembers. */
+const MAX_CACHED = 2000;
+/** How long a display name is kept. */
+const NAME_TTL_MS = 60 * 60 * 1000;
+
+/** A public or private channel's ID. */
+const CHANNEL = /^[CG][A-Z0-9]{6,20}$/;
+const TS = /^\d{1,12}\.\d{1,9}$/;
+const USER = /^[UW][A-Z0-9]{2,20}$/;
+const APP = /^A[A-Z0-9]{2,20}$/;
+const EVENT_ID = /^[A-Za-z0-9]{1,128}$/;
+const REFERENCE = /^[A-Za-z0-9_.-]{1,4096}$/;
+const TARGET = /^([CG][A-Z0-9]{6,20}):(\d{1,12}\.\d{1,9})$/;
+const CHALLENGE = /^[\x21-\x7e]{1,512}$/;
+
+/** What the person reads in the thread when the chat ends, by reason. */
+export const CLOSING: Readonly<Record<LiveEndReason, string>> = {
+  person:
+    'The chat has ended, and the visitor is back with the bot. Replies here no longer reach them.',
+  idle: 'The chat ended because nobody wrote for a while. Replies here no longer reach the visitor.',
+  missed:
+    'Nobody joined in time, so the visitor was told the team will get back to them if they left a way to reach them. Replies here no longer reach the visitor.',
+  gone: 'This chat is over, or the visitor’s conversation was deleted. Replies here no longer reach the visitor.',
+};
+/** The answer to a file in a live chat's thread. */
+export const FILES_NOTICE =
+  'Files don’t reach the visitor. Write your answer as text in this thread.';
+
+/** The fields every post sends: plain text, nothing parsed, linked or unfurled. */
+const PLAIN = {
+  parse: 'none',
+  mrkdwn: false,
+  unfurl_links: false,
+  unfurl_media: false,
+} as const;
+
+type Json = Readonly<Record<string, unknown>>;
+
+const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null;
+const text = (value: unknown, pattern: RegExp): string | undefined =>
+  typeof value === 'string' && pattern.test(value) ? value : undefined;
+
+function parseCredential(name: string, value: unknown): string {
+  if (typeof value !== 'string' || value === '' || /[\s\p{Zl}\p{Zp}]/u.test(value)) {
+    throw new TypeError(`${PREFIX} \`${name}\` must be a non-empty string with no spaces.`);
+  }
+  return value;
+}
+
+function parseToken(value: unknown): string {
+  const token = parseCredential('token', value);
+  // A user token would post as a person: its posts would come back as a person's replies.
+  if (!token.startsWith('xoxb-')) {
+    throw new TypeError(`${PREFIX} \`token\` takes the app's bot token, which starts with xoxb-.`);
+  }
+  return token;
+}
+
+function parseChannel(value: unknown): string | ((bot: string) => string) {
+  if (typeof value === 'function') return value as (bot: string) => string;
+  if (typeof value === 'string' && CHANNEL.test(value)) return value;
+  throw new TypeError(
+    `${PREFIX} \`channel\` takes a channel ID such as C0123456789 (not its name), or a function of the bot's ID.`,
+  );
+}
+
+/** A small map that forgets its oldest entries past `MAX_CACHED`. */
+class Bounded<V> {
+  readonly #map = new Map<string, V>();
+  get(key: string): V | undefined {
+    return this.#map.get(key);
+  }
+  has(key: string): boolean {
+    return this.#map.has(key);
+  }
+  set(key: string, value: V): void {
+    this.#map.delete(key);
+    this.#map.set(key, value);
+    if (this.#map.size > MAX_CACHED) {
+      const oldest = this.#map.keys().next();
+      if (!oldest.done) this.#map.delete(oldest.value);
+    }
+  }
+}
+
+/** Reads at most `MAX_BODY_BYTES` of the body, as bytes. */
+async function rawBody(request: Request): Promise<Uint8Array> {
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (declared > MAX_BODY_BYTES) throw new SlackHandoffError('The request is too large.');
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new SlackHandoffError('The request is too large.');
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+}
+
+function parseTarget(target: string): { readonly channel: string; readonly ts: string } {
+  const match = TARGET.exec(target);
+  if (!match?.[1] || !match[2]) {
+    throw new SlackHandoffError('The target is not a Slack thread (<channel>:<ts>).');
+  }
+  return { channel: match[1], ts: match[2] };
+}
+
+/** What the parent lookup found: the sealed reference, nothing (not ours), or a failure. */
+type Parent = { readonly ref: string } | 'none' | 'failed';
+
+/** `slackHandoff` with its timings as a parameter, for the tests. */
+export function createSlackHandoff(
+  options: SlackHandoffOptions,
+  timings: SlackTimings,
+): LiveChannel {
+  const token = parseToken(options.token);
+  const signingSecret = parseCredential('signingSecret', options.signingSecret);
+  const channelOption = parseChannel(options.channel);
+  const names = options.names === true;
+  /** `<channel>:<ts>` of a top-level message → its reference, or null when it isn't a request. */
+  const parents = new Bounded<string | null>();
+  const people = new Bounded<{ readonly name: string | undefined; readonly at: number }>();
+  /** Events whose files notice this instance posted, so Slack's retries don't post it again. */
+  const notified = new Bounded<true>();
+  /** Slack's error codes already warned about, once per instance. */
+  const warned = new Set<string>();
+
+  /**
+   * A refusal for good, such as `missing_scope` or `not_in_channel`, makes replies and ✅ do
+   * nothing: say so once per error code. The warning holds the method, Slack's error code and a
+   * hint, never a token, a channel, a message's text or a person.
+   */
+  function warnOnce(error: unknown): void {
+    const code = error instanceof SlackHandoffError ? (error.code ?? error.message) : 'unknown';
+    if (warned.has(code)) return;
+    warned.add(code);
+    const reason = error instanceof SlackHandoffError ? error.message : 'Slack could not be read.';
+    const scopes =
+      code === 'missing_scope'
+        ? ' Reading a request needs channels:history, or groups:history for a private channel.'
+        : '';
+    console.warn(
+      `${PREFIX} replies and ✅ in Slack are ignored until this is fixed: ${reason}${scopes}`,
+    );
+  }
+
+  const context = (
+    signal: AbortSignal | undefined,
+    budgetMs: number,
+    retry: boolean,
+  ): CallContext => ({
+    token,
+    signal,
+    deadline: Date.now() + budgetMs,
+    timeoutMs: timings.timeoutMs,
+    retry,
+    minRetryMs: timings.minRetryMs,
+  });
+
+  function channelFor(bot: string): string {
+    const channel = typeof channelOption === 'function' ? channelOption(bot) : channelOption;
+    if (typeof channel !== 'string' || !CHANNEL.test(channel)) {
+      throw new SlackHandoffError(
+        `\`channel\` gave no channel ID for the bot ${JSON.stringify(bot)}: it takes an ID such as C0123456789.`,
+      );
+    }
+    return channel;
+  }
+
+  /** Posts plain text; resolves to the message's channel and `ts`. */
+  async function post(
+    fields: Json,
+    call: CallContext,
+  ): Promise<{ readonly channel: string; readonly ts: string }> {
+    const answer = await slackCall('chat.postMessage', { ...fields, ...PLAIN }, call);
+    const ts = text(answer['ts'], TS);
+    const channel = text(answer['channel'], CHANNEL) ?? (fields['channel'] as string);
+    if (ts === undefined) {
+      throw new SlackHandoffError("Slack's answer to chat.postMessage had no message timestamp.");
+    }
+    return { channel, ts };
+  }
+
+  /**
+   * The request message at `<channel>:<ts>`, read once with `conversations.history` and kept: its
+   * sealed reference when it is a request this app posted, `none` otherwise.
+   */
+  async function parent(
+    channel: string,
+    ts: string,
+    appId: string,
+    call: CallContext,
+  ): Promise<Parent> {
+    const key = `${channel}:${ts}`;
+    if (parents.has(key)) {
+      const ref = parents.get(key);
+      return typeof ref === 'string' ? { ref } : 'none';
+    }
+    let answer: Json;
+    try {
+      answer = await slackCall(
+        'conversations.history',
+        { channel, latest: ts, inclusive: true, limit: 1, include_all_metadata: true },
+        call,
+      );
+    } catch (error) {
+      if (error instanceof SlackHandoffError && error.transient) return 'failed';
+      warnOnce(error);
+      return 'none';
+    }
+    const messages = answer['messages'];
+    const message = Array.isArray(messages) && isObject(messages[0]) ? messages[0] : undefined;
+    // `latest` with `inclusive` returns the message at `ts`, or an older one when `ts` is a reply
+    // or gone: only the message itself counts.
+    let ref: string | null = null;
+    if (message && message['ts'] === ts) {
+      const metadata = isObject(message['metadata']) ? message['metadata'] : undefined;
+      const payload = isObject(metadata?.['event_payload']) ? metadata['event_payload'] : undefined;
+      const profile = isObject(message['bot_profile']) ? message['bot_profile'] : undefined;
+      const poster = text(message['app_id'], APP) ?? text(profile?.['app_id'], APP);
+      // Any app in the workspace can post metadata; only this app's requests count.
+      if (metadata?.['event_type'] === EVENT_TYPE && poster === appId) {
+        ref = text(payload?.['ref'], REFERENCE) ?? null;
+      }
+    }
+    parents.set(key, ref);
+    return ref === null ? 'none' : { ref };
+  }
+
+  /** The person's display name, read with `users.info` and kept for an hour. */
+  async function nameOf(user: string, call: CallContext): Promise<string | undefined> {
+    const known = people.get(user);
+    if (known && Date.now() - known.at < NAME_TTL_MS) return known.name;
+    try {
+      const answer = await slackCall('users.info', { user }, call);
+      const found = isObject(answer['user']) ? answer['user'] : {};
+      const profile = isObject(found['profile']) ? found['profile'] : {};
+      const name = [profile['display_name'], profile['real_name'], found['real_name']]
+        .map((value) => (typeof value === 'string' ? value.trim() : ''))
+        .find((value) => value !== '');
+      people.set(user, { name, at: Date.now() });
+      return name;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const ack = (): Response => new Response(null, { status: 200 });
+
+  return {
+    name: NAME,
+
+    async open(report: ChatHandoffReport, live) {
+      const call = context(live?.signal, timings.budgetMs, true);
+      const channel = channelFor(report.bot);
+      const request = await post(
+        {
+          channel,
+          text: reportText(report, live !== undefined),
+          ...(live
+            ? { metadata: { event_type: EVENT_TYPE, event_payload: { ref: live.ref } } }
+            : {}),
+        },
+        call,
+      );
+      if (live) {
+        // The chat is open even if this fails: the team can still reply in the thread.
+        await post(
+          { channel: request.channel, thread_ts: request.ts, text: INSTRUCTIONS },
+          call,
+        ).catch(() => undefined);
+      }
+      return `${request.channel}:${request.ts}`;
+    },
+
+    async send(target, message, signal) {
+      const thread = parseTarget(target);
+      await post(
+        { channel: thread.channel, thread_ts: thread.ts, text: slackText(message.text) },
+        context(signal, timings.budgetMs, true),
+      );
+    },
+
+    async close(target, reason, signal) {
+      const thread = parseTarget(target);
+      await post(
+        { channel: thread.channel, thread_ts: thread.ts, text: CLOSING[reason] },
+        context(signal, timings.budgetMs, true),
+      );
+    },
+
+    async receive(request) {
+      const body = await rawBody(request);
+      const verified = verifySlackSignature(
+        signingSecret,
+        request.headers.get('x-slack-request-timestamp'),
+        request.headers.get('x-slack-signature'),
+        body,
+        Date.now(),
+      );
+      if (!verified)
+        throw new SlackHandoffError('The request is not signed by Slack, or is too old.');
+      let envelope: unknown;
+      try {
+        envelope = JSON.parse(new TextDecoder().decode(body));
+      } catch {
+        throw new SlackHandoffError('The request is not JSON.');
+      }
+      if (!isObject(envelope)) throw new SlackHandoffError('The request is not an object.');
+
+      if (envelope['type'] === 'url_verification') {
+        const challenge = text(envelope['challenge'], CHALLENGE);
+        if (challenge === undefined) throw new SlackHandoffError('The challenge is not readable.');
+        return {
+          response: new Response(challenge, {
+            status: 200,
+            headers: {
+              'content-type': 'text/plain; charset=utf-8',
+              'x-content-type-options': 'nosniff',
+            },
+          }),
+          events: [],
+        };
+      }
+
+      const id = text(envelope['event_id'], EVENT_ID);
+      const appId = text(envelope['api_app_id'], APP);
+      const event = isObject(envelope['event']) ? envelope['event'] : undefined;
+      if (envelope['type'] !== 'event_callback' || !id || !appId || !event) {
+        return { response: ack(), events: [] };
+      }
+      const call = context(undefined, timings.receiveBudgetMs, false);
+      const failed = { response: new Response(null, { status: 503 }), events: [] };
+
+      if (event['type'] === 'reaction_added') {
+        const item = isObject(event['item']) ? event['item'] : {};
+        const channel = text(item['channel'], CHANNEL);
+        const ts = text(item['ts'], TS);
+        if (
+          event['reaction'] !== 'white_check_mark' ||
+          item['type'] !== 'message' ||
+          !text(event['user'], USER) ||
+          !channel ||
+          !ts
+        ) {
+          return { response: ack(), events: [] };
+        }
+        const found = await parent(channel, ts, appId, call);
+        if (found === 'failed') return failed;
+        if (found === 'none') return { response: ack(), events: [] };
+        const end: LiveEvent = { kind: 'end', ref: found.ref, id, target: `${channel}:${ts}` };
+        return { response: ack(), events: [end] };
+      }
+
+      if (event['type'] !== 'message') return { response: ack(), events: [] };
+      const channel = text(event['channel'], CHANNEL);
+      const ts = text(event['ts'], TS);
+      const threadTs = text(event['thread_ts'], TS);
+      const user = text(event['user'], USER);
+      const subtype = event['subtype'];
+      // The adapter's own posts and every other app's carry `bot_id`; a top-level message isn't a
+      // reply; hidden ones are Slack's bookkeeping.
+      if (
+        !channel ||
+        !ts ||
+        !threadTs ||
+        threadTs === ts ||
+        !user ||
+        event['bot_id'] !== undefined ||
+        subtype === 'bot_message' ||
+        event['hidden'] === true
+      ) {
+        return { response: ack(), events: [] };
+      }
+      const hasFiles =
+        subtype === 'file_share' || (Array.isArray(event['files']) && event['files'].length > 0);
+      // Edits, deletions and other subtypes don't reach the visitor; a reply also sent to the
+      // channel (`thread_broadcast`) is a person's reply like any other.
+      if (!hasFiles && subtype !== undefined && subtype !== 'thread_broadcast') {
+        return { response: ack(), events: [] };
+      }
+      const found = await parent(channel, threadTs, appId, call);
+      if (found === 'failed') return failed;
+      if (found === 'none') return { response: ack(), events: [] };
+      if (hasFiles) {
+        // Once per event: Slack's retry of an event this instance answered (its answer was slow)
+        // doesn't post it again, and a retry after a `503` (nothing posted yet) does.
+        if (!notified.has(id)) {
+          notified.set(id, true);
+          await post({ channel, thread_ts: threadTs, text: FILES_NOTICE }, call).catch(
+            () => undefined,
+          );
+        }
+        return { response: ack(), events: [] };
+      }
+      const message = fromSlack(event['text']);
+      if (message === undefined) return { response: ack(), events: [] };
+      // Only for a reply in a live chat: nobody else's profile is read.
+      const name = names ? await nameOf(user, call) : undefined;
+      const reply: LiveEvent = {
+        kind: 'message',
+        ref: found.ref,
+        id,
+        target: `${channel}:${threadTs}`,
+        text: message,
+        ...(name === undefined ? {} : { name }),
+      };
+      return { response: ack(), events: [reply] };
+    },
+  };
+}
+
+/**
+ * A live channel in Slack (ADR-0044, decision 8): each request for a person is posted to a
+ * channel, and with live chat it opens a thread there. The team answers the visitor in the thread
+ * and ends the chat with a ✅ reaction on the request. Slack calls
+ * `POST <basePath>/handoff/slack`, verified by the app's signing secret. Uses `fetch` and
+ * `node:crypto`, with no Slack SDK. It logs only a setup mistake that makes replies do nothing,
+ * once per Slack error code, with no token, channel, text or person in it.
+ */
+export function slackHandoff(options: SlackHandoffOptions): LiveChannel {
+  return createSlackHandoff(options, TIMINGS);
+}

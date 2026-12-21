@@ -13,13 +13,14 @@ For maintainers: everything to check before and after a release, in order. Copy 
 - [ ] The last nightly canary (`.github/workflows/canary.yml`) is green: tomorrow's Next.js and today's OpenAI SDK in three browsers, and `pnpm verify:packs` (the packed packages in a fresh `create-next-app`, `init`, `doctor`, both bundlers and a chat against the mock). Red, or older than the release commit? Run it from the Actions tab (Run workflow).
 - [ ] The live smoke of `@boldare/askdare-s3` against AWS S3 and R2 (`pnpm smoke packages/askdare-s3`, [Live testing](docs/live-testing.md#the-s3-file-store-against-aws-s3-and-r2)) passed, when the add-on changed since the last release.
 - [ ] The live smoke of `@boldare/askdare-hubspot` against a HubSpot developer test account (`pnpm smoke packages/askdare-hubspot`, [Live testing](docs/live-testing.md#the-hubspot-handoff-against-a-test-account)) passed, when the add-on changed since the last release.
+- [ ] The live run of `@boldare/askdare-slack` in a free Slack workspace (`pnpm smoke packages/askdare-slack` and the round trip through a tunnel, [Live testing](docs/live-testing.md#the-slack-live-channel-in-a-free-workspace)) passed, when the add-on changed since the last release.
 - [ ] Locally, only what CI can't see: `pnpm test:visual` on macOS (CI compares the `-linux` baselines; after a change to the look, refresh both with `pnpm test:visual:update` and `scripts/visual-linux.sh`).
 - [ ] The dry run gives the versions you expect: in a throwaway worktree, `pnpm changeset version`, then read the `version` of each `packages/*/package.json`.
 
 ## 2. Documentation
 
 - [ ] `README.md`: the install command fits the release (`@rc` during release candidates, plain once it is `latest`), and the features, documentation list and packages table cover what is new.
-- [ ] Each package's `README.md` (`packages/askdare`, `packages/askdare-upstash`, `packages/askdare-otel`, `packages/askdare-postgres`, `packages/askdare-admin`, `packages/askdare-s3`, `packages/askdare-mcp`, `packages/askdare-hubspot`, `packages/askdare-ai-sdk`, `packages/askdare-ag-ui`).
+- [ ] Each package's `README.md` (`packages/askdare`, `packages/askdare-upstash`, `packages/askdare-otel`, `packages/askdare-postgres`, `packages/askdare-admin`, `packages/askdare-s3`, `packages/askdare-mcp`, `packages/askdare-hubspot`, `packages/askdare-slack`, `packages/askdare-ai-sdk`, `packages/askdare-ag-ui`).
 - [ ] `docs/`: every new feature has a guide or a section, `configuration.md` lists every new option, `cli.md` every command, `styling.md` every new part, `texts.md` every new text key, and `privacy.md` everything new the chat stores or sends.
 - [ ] Nothing describes features of a later version as available, and nothing says "to come".
 - [ ] `llms.txt` and `skills/askdare/SKILL.md` know the new features.

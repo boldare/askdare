@@ -5,7 +5,7 @@ A visitor can ask for a person, and the bot can decide on its own that a person 
 | | |
 | --- | --- |
 | Who can ask | The visitor, with "Talk to a person" in the chat's header, and the model, through a built-in `handoff` tool. Each can be turned off. |
-| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot`, `zendeskHandoff()` from `@boldare/askdare-zendesk` or a function of your own |
+| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot`, `zendeskHandoff()` from `@boldare/askdare-zendesk` or a function of your own; with live chat, a live channel such as `slackHandoff()` from `@boldare/askdare-slack` |
 | What a request carries | The reason, the bot, the language, the visitor's contact details from a form, and, only if you turn it on, a summary or the conversation's messages |
 | What askdare keeps | Nothing of the request. The conversation gets a short note with the outcome and no content |
 
@@ -426,7 +426,7 @@ defineBot({
 // app/api/chat/[...path]/route.ts
 export const { GET, POST, DELETE } = createChatHandler({
   bots,
-  // A LiveChannel: Slack's comes with @boldare/askdare-slack, or write your own (below).
+  // A LiveChannel: slackHandoff() from @boldare/askdare-slack (below), or your own.
   liveChannel: helpdeskChannel,
 });
 ```
@@ -457,6 +457,45 @@ If the channel can't open the chat, the request ends as `saved` (with `onLead` a
 - **After the chat,** the model reads what was said, between the notes, and is told not to repeat it.
 - **One at a time:** for a bot with live chat, each answer holds its conversation, and so do the button and the handoff form while they open a chat, so a chat never opens under an answer that is still on its way. Pressed meanwhile, they answer `429` with `rate_limited`; the visitor asks again once the answer has ended.
 - **Long chats:** every 200 items or so, a message carries a copy of the chat's state note, so the server finds the state in one read however long the chat runs. If it ever can't (1,000 items back with no state note), it takes the chat as going on: the bot stays silent until the person writes again or the chat is quiet for `idleMinutes`.
+
+### Slack
+
+`slackHandoff({ token, signingSecret, channel, names? })` from the add-on [`@boldare/askdare-slack`](../packages/askdare-slack/README.md) is the live channel for a team on Slack. Each request opens a thread in a channel, your team replies to the visitor in the thread, and a ✅ reaction on the request ends the chat ([ADR-0044](adr/0044-live-chat.md), decision 8). It has no dependencies and no Slack SDK.
+
+```bash
+npm install @boldare/askdare-slack
+```
+
+```ts
+// app/api/chat/[...path]/route.ts
+import { createChatHandler } from '@boldare/askdare/next';
+import { slackHandoff } from '@boldare/askdare-slack';
+import { bots } from '@/askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  liveChannel: slackHandoff({
+    token: process.env.SLACK_BOT_TOKEN ?? '', // the bot token, xoxb-…
+    signingSecret: process.env.SLACK_SIGNING_SECRET ?? '',
+    channel: process.env.SLACK_HANDOFF_CHANNEL ?? '', // a channel ID, or (bot) => channel ID
+  }),
+});
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `token` | required | The Slack app's bot token (`xoxb-…`). |
+| `signingSecret` | required | The app's signing secret, which verifies Slack's requests. |
+| `channel` | required | A channel ID such as `C0123456789`, or a function of the bot's ID for a channel per bot. Invite the app to it. |
+| `names` | `false` | Reads people's display names with `users:read`, shown for a bot with `handoff.live.names`. |
+
+- **Your own Slack app,** created from the manifest in the [add-on's README](../packages/askdare-slack/README.md#set-up-slack): the scopes `chat:write`, `channels:history` (or `groups:history` for a private channel) and `reactions:read`, the events `message.channels` (or `message.groups`) and `reaction_added`, the Request URL `<basePath>/handoff/slack`, verified in the app's settings once the deployment has the signing secret, and Socket Mode off.
+- **The request** is plain text with the report's fields and the content the bot allows, without the conversation's ID; its metadata carries the encrypted reference. The instructions follow in the thread. A bot without `live` gets the same post, one-way, with a line saying replies there don't reach the visitor.
+- **Both ways, escaped:** the visitor's text goes with `&`, `<` and `>` escaped, `parse: 'none'`, `mrkdwn: false` and no unfurling, so a typed `<!channel>` notifies nobody. A person's reply becomes Markdown (`<url|label>` a link, mentions plain text) for the chat's sanitizer. Files get an answer in the thread and aren't forwarded; edits and deletions are ignored.
+- **Verified:** Slack's signature (HMAC-SHA256 over the raw body, constant-time) and a five-minute window on every request; a reply counts only in a thread whose request this app posted. The add-on logs only a setup mistake that makes replies do nothing, such as a missing scope, once per Slack error code and with no message text.
+- **Within Slack's limits:** one `conversations.history` read per thread and instance to find a reply's chat, and one retry of a `429` within the ten seconds. See the README for [timing and limits](../packages/askdare-slack/README.md#limits-and-timing).
 
 ### Your own live channel
 
