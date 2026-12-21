@@ -51,6 +51,7 @@ export const GALLERY_STATES = [
   'approval-answered',
   'live-waiting',
   'live',
+  'live-ended',
 ] as const;
 export type GalleryState = (typeof GALLERY_STATES)[number];
 
@@ -123,9 +124,14 @@ export function embedPermissionsPolicy(bot: Bot): string {
 /**
  * Content Security Policy for the iframe document: same-origin resources only, no inline script,
  * and `frame-ancestors` limited to the app itself plus the bot's allowlist (ADR-0005). A bot with
- * a human check also allows its provider's script and frame, and only that (ADR-0019).
+ * a human check also allows its provider's script and frame, and only that (ADR-0019). A bot that
+ * shows who writes in a live chat (`handoff.live.names`) also allows the pictures of the live
+ * channel's `avatarOrigins`, and only those (ADR-0044).
  */
-export function embedContentSecurityPolicy(bot: Bot): string {
+export function embedContentSecurityPolicy(
+  bot: Bot,
+  avatarOrigins: readonly string[] = [],
+): string {
   const verifier = bot.security.humanVerifier;
   const challenge = verifier ? CHALLENGE_ORIGINS[verifier.challenge.provider] : undefined;
   return [
@@ -135,7 +141,7 @@ export function embedContentSecurityPolicy(bot: Bot): string {
     "style-src 'self'",
     "connect-src 'self'",
     // blob: previews the visitor's own files before they are sent.
-    "img-src 'self' data: blob:",
+    ["img-src 'self' data: blob:", ...(bot.handoff?.live?.names ? avatarOrigins : [])].join(' '),
     "font-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",

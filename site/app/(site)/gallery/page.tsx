@@ -19,6 +19,7 @@ const STATES = [
   'approval-answered',
   'live-waiting',
   'live',
+  'live-ended',
 ];
 const WIDTHS = { panel: 400, mobile: 360 } as const;
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { textsFor } from '../i18n/texts';
 import type { HistoryMessage } from '../protocol/history';
 import {
@@ -262,6 +262,79 @@ describe('a live chat (ADR-0044)', () => {
     // An older handoff doesn't count once a newer one ended.
     expect(liveChat([...asked, message('a2', { handoff: 'missed' })])).toBeUndefined();
     expect(liveChat([])).toBeUndefined();
+  });
+
+  describe('the lines of its changes', () => {
+    const NOW = Date.UTC(2026, 11, 21, 10, 0);
+    beforeEach(() => {
+      vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const lines = (messages: readonly ChatMessage[]) =>
+      messages.flatMap(({ id, notices }) =>
+        (notices ?? []).map(({ state, name }) => `${id}:${state}${name ? `:${name}` : ''}`),
+      );
+
+    it('says the request reached the team after the latest message, once', () => {
+      const before = [message('u1', { role: 'user' }), message('a1', { handoff: 'requested' })];
+      const waiting = applyEvent(before, { type: 'handoff', messageId: 'a1', state: 'waiting' });
+      expect(lines(waiting)).toEqual(['a1:waiting']);
+      expect(waiting[1]?.notices).toEqual([{ state: 'waiting', at: NOW }]);
+      // The same state again, or a one-way outcome, says nothing more.
+      expect(
+        lines(applyEvent(waiting, { type: 'handoff', messageId: 'a1', state: 'waiting' })),
+      ).toEqual(['a1:waiting']);
+      expect(
+        lines(applyEvent(before, { type: 'handoff', messageId: 'a1', state: 'sent' })),
+      ).toEqual([]);
+    });
+
+    it('puts a person joining before their first reply, and the end after their last', () => {
+      const joined = applyLive(asked, { state: 'live', messages: [person('p1', 'Anna')] });
+      expect(lines(joined)).toEqual(['u2:live:Anna']);
+      const more = applyLive(joined, { state: 'live', messages: [person('p2', 'Anna')] });
+      expect(lines(more)).toEqual(['u2:live:Anna']);
+      const ended = applyLive(more, { state: 'ended', messages: [person('p3', 'Ola')] });
+      expect(lines(ended)).toEqual(['u2:live:Anna', 'p3:ended:Ola']);
+      // A read that changes nothing adds nothing, and keeps every message as it was.
+      const again = applyLive(ended, { state: 'ended', messages: [] });
+      for (const [index, item] of again.entries()) expect(item).toBe(ended[index]);
+    });
+
+    it('puts both lines around the replies when a person joined and ended between two reads', () => {
+      const after = applyLive(asked, {
+        state: 'ended',
+        messages: [person('p1', 'Anna'), person('p2', 'Anna')],
+      });
+      expect(lines(after)).toEqual(['u2:live:Anna', 'p2:ended:Anna']);
+    });
+
+    it('names nobody from an earlier chat, and nobody when names are off', () => {
+      const earlier = [
+        message('a0', { handoff: 'ended' }),
+        fromHistory(person('p0', 'Anna')),
+        ...asked,
+      ];
+      expect(lines(applyLive(earlier, { state: 'ended', messages: [] }))).toEqual(['u2:ended']);
+      expect(lines(applyLive(asked, { state: 'live', messages: [person('p1')] }))).toEqual([
+        'u2:live',
+      ]);
+    });
+
+    it('says nobody joined when the wait ran out', () => {
+      expect(lines(applyLive(asked, { state: 'missed', messages: [] }))).toEqual(['u2:missed']);
+    });
+
+    it('says nothing of a chat it knew of no change in: one read on load, or another tab’s', () => {
+      const visited = [message('a0'), message('u1', { role: 'user' })];
+      for (const state of ['waiting', 'live', 'ended', 'missed'] as const) {
+        expect(lines(applyLive(visited, { state, messages: [person('p1', 'Anna')] }))).toEqual([]);
+      }
+      const over = [message('a0', { handoff: 'ended' }), message('u1', { role: 'user' })];
+      expect(lines(applyLive(over, { state: 'live', messages: [] }))).toEqual([]);
+    });
   });
 
   it('sends files only to the bot: with a person, only a draft can go', () => {

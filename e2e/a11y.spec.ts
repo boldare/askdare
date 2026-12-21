@@ -25,6 +25,7 @@ const STATES = [
   'approval-answered',
   'live-waiting',
   'live',
+  'live-ended',
 ];
 
 /** axe violations as readable lines, optionally only inside one element. */
