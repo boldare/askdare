@@ -188,6 +188,10 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - leads to HubSpot through its Forms API in `@boldare/askdare-hubspot`, beside 0.9's tickets. Whether the visitor's consent and HubSpot's tracking cookie are sent is a setting; by default the cookie goes only after consent;
   - a confirmation e-mail to the visitor after a lead, off by default, with its text and its limits per mailbox, conversation and day as settings, and e-mail adapters (Microsoft Graph, Resend, Postmark) that `emailHandoff` uses too (from Later);
   - business hours and an offline mode;
+  - three live chat settings, each off by default, suggested after the first Slack test on 2026-12-21:
+    - the whole conversation for the person when a live chat starts, from its first message. Today the request keeps within 4,000 characters and leaves the oldest messages out (ADR-0044); with this setting, the rest follows in the thread. It sends more personal data to Slack, so the bot's content level still applies;
+    - a thread for every conversation, opened when it starts and kept in step with the chat, where a person takes the conversation over by writing in it: a handoff the visitor didn't ask for, after which the bot is silent and the chat shows that a person joined. It needs an ADR, since it sends every conversation to Slack, adds Slack calls per message and changes ADR-0044's rule that only a request counts;
+    - live chat offered only while chosen people are available in Slack (`users.getPresence`, with the `users:read` scope that names already need, cached briefly). When no one is, the chat offers what it offers without live chat (the form or e-mail), as the offline mode does;
   - notes and a status per conversation;
   - a record of who opened which transcript.
 
