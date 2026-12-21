@@ -53,6 +53,7 @@ pnpm changeset
   - The rollout driver squash-merges the pull request after the maintainer's approval, so a task's pull request lands as one commit. This replaces `--no-ff` for those pull requests only.
   - Commit subjects are one line with no body, which a hook enforces. Slash commands and MCP servers aren't available: read the project skills as files in `.claude/skills/`.
 - **Changesets:** changes to published packages need a changeset. See the `release` skill.
+- **Size budgets** ([ADR-0049](docs/adr/0049-size-budgets.md)): `pnpm check` checks every bundle's gzipped size. Over a budget other than the loader's, raise it in the same pull request with a line in `BUDGETS.md`; never trade behavior, accessibility or readable code for bytes.
 - **ADRs:** decisions that are expensive to reverse get an ADR. See the `adr` skill.
 
 ## Skills and tools
