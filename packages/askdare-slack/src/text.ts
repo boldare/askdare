@@ -100,7 +100,21 @@ function readReference(inner: string): Reference {
   if (url === undefined || label === undefined || label === address) {
     return { text: label ?? address, url, bare: true };
   }
+  // A label that reads as another address would hide where the link goes: show the address.
+  if (hostOf(label) !== undefined && hostOf(label) !== hostOf(url)) {
+    return { text: address, url, bare: true };
+  }
   return { text: label, url };
+}
+
+/** The host of text that reads as a web address (`https://…`, `http://…` or `www.…`), if any. */
+function hostOf(text: string): string | undefined {
+  if (!/^(https?:\/\/|www\.)\S+$/i.test(text)) return undefined;
+  try {
+    return new URL(/^www\./i.test(text) ? `https://${text}` : text).hostname;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Slack's markup as the plain text it shows, for code, where nothing is formatted. */
@@ -209,7 +223,11 @@ function inlineMarkdown(line: string): string {
       const atom = atoms[index];
       if (atom === undefined) continue;
       if (typeof atom !== 'string') {
-        out += markdownText(run) + atom.markdown;
+        // `!` right before a link's `[` would make it an image, which loads a remote picture.
+        const before = atom.markdown.startsWith('[')
+          ? markdownText(run).replace(/!$/, '\\!')
+          : markdownText(run);
+        out += before + atom.markdown;
         run = '';
         continue;
       }

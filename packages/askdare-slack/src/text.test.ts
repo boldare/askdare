@@ -205,6 +205,29 @@ describe('out of Slack: links and mentions', () => {
     );
   });
 
+  it('shows the address when a label reads as another address', () => {
+    expect(rendered(fromSlack('<https://evil.example/x|https://bank.example>'))).toBe(
+      '<p><a href="https://evil.example/x">https://evil.example/x</a></p>',
+    );
+    expect(fromSlack('<https://evil.example|www.bank.example>')).toBe('<https://evil.example/>');
+    expect(fromSlack('<https://bank.example/pay|https://bank.example>')).toBe(
+      '[https\\://bank.example](https://bank.example/pay)',
+    );
+    expect(fromSlack('<https://example.com|our pricing>')).toBe(
+      '[our pricing](https://example.com/)',
+    );
+  });
+
+  it('never makes a link an image', () => {
+    expect(fromSlack('!<https://example.com/p.png|x>')).toBe('\\![x](https://example.com/p.png)');
+    expect(rendered(fromSlack('Look!<https://example.com/p.png|x>'))).toBe(
+      '<p>Look!<a href="https://example.com/p.png">x</a></p>',
+    );
+    expect(fromSlack('Done! See <https://example.com|this>')).toBe(
+      'Done! See [this](https://example.com/)',
+    );
+  });
+
   it("keeps a label's brackets and an address's parentheses from ending the link early", () => {
     expect(fromSlack('<https://example.com/a_(b)|x] (y)>')).toBe(
       '[x\\] (y)](https://example.com/a_%28b%29)',
