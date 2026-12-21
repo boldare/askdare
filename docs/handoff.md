@@ -460,7 +460,7 @@ If the channel can't open the chat, the request ends as `saved` (with `onLead` a
 
 ### Slack
 
-`slackHandoff({ token, signingSecret, channel, names? })` from the add-on [`@boldare/askdare-slack`](../packages/askdare-slack/README.md) is the live channel for a team on Slack. Each request opens a thread in a channel, your team replies to the visitor in the thread, and a ✅ reaction on the request ends the chat ([ADR-0044](adr/0044-live-chat.md), decision 8). It has no dependencies and no Slack SDK.
+`slackHandoff({ token, signingSecret, channel, names? })` from the add-on [`@boldare/askdare-slack`](../packages/askdare-slack/README.md) is the live channel for a team on Slack. Each request opens a thread in a channel, your team replies to the visitor in the thread, and a ✅ reaction on any message of the thread ends the chat ([ADR-0044](adr/0044-live-chat.md), decision 8). It has no dependencies and no Slack SDK.
 
 ```bash
 npm install @boldare/askdare-slack
