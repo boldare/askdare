@@ -181,7 +181,7 @@ Vercel's Hobby plan is free but meant for non-commercial use. For a company proj
 With `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and `SLACK_HANDOFF_CHANNEL`, the support bot's handoffs become live chats ([ADR-0044](../docs/adr/0044-live-chat.md), [`@boldare/askdare-slack`](../packages/askdare-slack/README.md)):
 - each "Talk to a person" opens a thread in the channel;
 - the team answers the visitor from the thread, and the replies show with the person's name;
-- a ✅ on the request ends the chat, and the bot answers again.
+- a ✅ on any message of the thread ends the chat, and the bot answers again.
 
 To set it up:
 1. **Create the app.** In api.slack.com/apps, use Create New App → From a manifest, with [the add-on's manifest](../packages/askdare-slack/README.md#set-up-slack). Keep `users:read`, since the demo shows names. Set the Request URL to `https://<host>/api/chat/handoff/slack`.
