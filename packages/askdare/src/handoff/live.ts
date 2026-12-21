@@ -1,4 +1,4 @@
-import { isPersonName, MAX_LIVE_TEXT, MAX_PERSON_NAME } from '../protocol/live';
+import { isAvatarUrl, isPersonName, MAX_LIVE_TEXT, MAX_PERSON_NAME } from '../protocol/live';
 import type { ChatHandoffReport } from './report';
 
 /*
@@ -38,6 +38,12 @@ export type LiveEvent =
       readonly text: string;
       /** The person's display name; shown only when the bot sets `handoff.live.names`. */
       readonly name?: string | undefined;
+      /**
+       * The person's picture: an `https:` URL on one of the channel's `avatarOrigins`, at most
+       * 512 characters. Dropped otherwise. Shown, as the name is, only for a bot with
+       * `handoff.live.names`; loading it tells the image's host the visitor's IP address.
+       */
+      readonly avatar?: string | undefined;
     }
   | {
       readonly kind: 'end';
@@ -54,6 +60,13 @@ export type LiveEvent =
 export interface LiveChannel {
   /** The route segment: `POST <basePath>/handoff/<name>`. `[a-z0-9-]{1,32}`. */
   readonly name: string;
+  /**
+   * Where people's pictures (`LiveEvent.avatar`) come from: `https://host`, or `https://*.domain`
+   * for its subdomains. A picture from anywhere else is dropped. The chat's iframe allows them in
+   * its `img-src`, for a bot with `handoff.live.names` only. Omit it for a channel without
+   * pictures.
+   */
+  readonly avatarOrigins?: readonly string[] | undefined;
   /**
    * Posts the request. With `live`, it opens a live chat and must carry `live.ref` so that every
    * inbound event about it hands it back. Without it, a one-way post, for a bot without live chat
@@ -98,6 +111,8 @@ export const LIVE_CHANNEL_NAME: RegExp = /^[a-z0-9-]{1,32}$/;
 export const LIVE_TARGET: RegExp = /^[A-Za-z0-9._:-]{1,128}$/;
 /** An event's ID from the vendor. */
 const EVENT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+/** An `avatarOrigins` entry: `https://` and a lowercase host, maybe `*.` before a domain. */
+export const AVATAR_ORIGIN: RegExp = /^https:\/\/(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 /** A sealed reference: a compact JWE, which is base64url parts and dots. */
 const REFERENCE = /^[A-Za-z0-9_.-]{1,4096}$/;
 /** The most events one inbound request applies. */
@@ -141,8 +156,28 @@ export function liveText(value: unknown): string | undefined {
   return cut === '' ? undefined : cut;
 }
 
+/**
+ * A person's picture when it is an `https:` URL as `isAvatarUrl` reads it, on a host that one of
+ * `origins` names (`*.domain` for any of its subdomains). Undefined otherwise.
+ */
+export function avatarUrl(value: unknown, origins: readonly string[]): string | undefined {
+  if (!isAvatarUrl(value)) return undefined;
+  const host = value.slice(8, value.indexOf('/', 8));
+  return origins.some((origin) =>
+    origin.startsWith('https://*.')
+      ? host.endsWith(origin.slice(9)) && host.length > origin.length - 9
+      : origin === `https://${host}`,
+  )
+    ? value
+    : undefined;
+}
+
 /** An event from `receive`, checked again: one that breaks the port's shape is dropped. */
-export function checkedLiveEvent(value: unknown): LiveEvent | undefined {
+export function checkedLiveEvent(
+  value: unknown,
+  /** The channel's `avatarOrigins`: a picture from anywhere else is dropped. */
+  origins: readonly string[] = [],
+): LiveEvent | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const event = value as Record<string, unknown>;
   const { kind, ref, id, target } = event;
@@ -161,7 +196,14 @@ export function checkedLiveEvent(value: unknown): LiveEvent | undefined {
   const text = liveText(event['text']);
   if (text === undefined) return undefined;
   const name = personName(event['name']);
-  return name === undefined
-    ? { kind, ref, id, target, text }
-    : { kind, ref, id, target, text, name };
+  const avatar = avatarUrl(event['avatar'], origins);
+  return {
+    kind,
+    ref,
+    id,
+    target,
+    text,
+    ...(name === undefined ? {} : { name }),
+    ...(avatar === undefined ? {} : { avatar }),
+  };
 }

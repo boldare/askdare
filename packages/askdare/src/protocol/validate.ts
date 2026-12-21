@@ -22,8 +22,19 @@ import {
   MIN_FORM_OPTIONS,
 } from './forms';
 import { HANDOFF_STATES, type HandoffResponse, type HandoffState } from './handoff';
-import { HISTORY_CURSOR_MAX, type HistoryMessage, type HistoryResponse } from './history';
-import { isPersonName, LIVE_CURSOR_MAX, type LiveResponse, MAX_LIVE_TEXT } from './live';
+import {
+  HISTORY_CURSOR_MAX,
+  type HistoryMessage,
+  type HistoryResponse,
+  MAX_NOTICES,
+} from './history';
+import {
+  isAvatarUrl,
+  isPersonName,
+  LIVE_CURSOR_MAX,
+  type LiveResponse,
+  MAX_LIVE_TEXT,
+} from './live';
 import { isReplyList } from './replies';
 import { isToolUiData, MAX_TOOL_UI, TOOL_NAME } from './tool-ui';
 
@@ -332,14 +343,25 @@ const HISTORY_MESSAGE = object({
     'callId',
   ),
   'approval?': object({ ...APPROVAL, state: among(APPROVAL_STATES), 'handle?': approvalHandle }),
-  // A person's message in a live chat (ADR-0044).
+  // A person's message in a live chat (ADR-0044), and what happened in the chat after a message.
   'author?': among(['person']),
   'name?': is(isPersonName),
+  'avatar?': is(isAvatarUrl),
+  'notices?': list(
+    object({
+      state: among(['waiting', 'live', 'ended', 'missed']),
+      at: is((value) => integer(value, 0)),
+      'name?': is(isPersonName),
+    }),
+    1,
+    MAX_NOTICES,
+  ),
 });
 
 /**
- * One history message. A person's is an answer with text only, and only it may have a name: the
- * fields kept are the five every message has, `author` and maybe `name`.
+ * One history message. A person's is an answer with text only, and only it may have a name and a
+ * picture: the fields kept are the five every message has, `author`, maybe `name` and `avatar`,
+ * and the notices any message may have.
  */
 const historyMessage: Parse = (value) => {
   const message = HISTORY_MESSAGE(value) as HistoryMessage | undefined;
@@ -347,8 +369,10 @@ const historyMessage: Parse = (value) => {
     (message.author
       ? message.role === 'assistant' &&
         message.citations.length + message.attachments === 0 &&
-        Object.keys(message).length === ('name' in message ? 7 : 6)
-      : !('name' in message))
+        Object.keys(message).every((key) =>
+          /^(id|role|text|citations|attachments|author|name|avatar|notices)$/.test(key),
+        )
+      : !('name' in message || 'avatar' in message))
     ? message
     : undefined;
 };

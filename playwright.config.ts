@@ -106,7 +106,8 @@ export default defineConfig({
       // rendering, so baselines are kept per platform (the file name ends in -darwin or -linux).
       name: 'visual',
       testMatch: /visual\.spec\.ts/,
-      use: { ...devices['Desktop Chrome'], deviceScaleFactor: 1 },
+      // UTC: a live chat's lines show times, which would follow the machine's time zone.
+      use: { ...devices['Desktop Chrome'], deviceScaleFactor: 1, timezoneId: 'UTC' },
       expect: { toHaveScreenshot: { maxDiffPixels: 250, animations: 'disabled' } },
     },
   ],

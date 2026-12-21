@@ -21,7 +21,8 @@ import { parseEvent, parseFormResponse, parseHandoffResponse, parseHistory } fro
 
 /*
  * Live chat after a handoff is additive in protocol version 1 (ADR-0044, decision 6): four handoff
- * states, a person's messages in the history (`author`, `name`), `POST /live`, and the error code
+ * states, a person's messages in the history (`author`, `name`, `avatar`), the lines of a live
+ * chat's changes after a message (`notices`), `POST /live`, and the error code
  * `live_chat`. A 0.8 client, whose validator ./fixtures/0.8 keeps as released, is pinned here as it
  * really behaves: it drops what it doesn't know, and a history page with a new state is refused
  * whole (docs/protocol.md says so). Today's client reads a 0.8 server's answers as before.
@@ -102,6 +103,49 @@ describe('the 0.9 server', () => {
     }
   });
 
+  it("sends what happened in a live chat after a message, and a person's picture", () => {
+    const AVATAR = 'https://avatars.slack-edge.com/2026-12-01/1_ab-c_72.png';
+    const page = {
+      messages: [
+        { ...ANSWER, handoff: { state: 'ended' }, notices: [{ state: 'waiting', at: 1 }] },
+        { ...PERSON, avatar: AVATAR, notices: [{ state: 'ended', at: 3, name: 'Anna' }] },
+        {
+          id: 'u2',
+          role: 'user',
+          text: 'Thanks',
+          citations: [],
+          attachments: 0,
+          notices: [
+            { state: 'live', at: 2, name: 'Anna' },
+            { state: 'missed', at: 4 },
+          ],
+        },
+      ],
+    };
+    expect(historyResponseSchema.parse(page)).toEqual(page);
+    expect(parseHistory(page)).toEqual(page);
+    const live = { state: 'live', messages: [{ ...PERSON, avatar: AVATAR }] };
+    expect(liveResponseSchema.parse(live)).toEqual(live);
+    const refused = [
+      { ...PERSON, avatar: 'http://avatars.slack-edge.com/a.png' },
+      { ...PERSON, avatar: 'https://avatars.slack-edge.com/a b.png' },
+      { ...PERSON, avatar: 'javascript:alert(1)' },
+      { ...PERSON, avatar: `https://a.example.com/${'x'.repeat(500)}` },
+      { ...ANSWER, avatar: AVATAR },
+      { ...ANSWER, notices: [] },
+      { ...ANSWER, notices: [{ state: 'sent', at: 1 }] },
+      { ...ANSWER, notices: [{ state: 'live', at: -1 }] },
+      { ...ANSWER, notices: [{ state: 'live', at: 1.5 }] },
+      { ...ANSWER, notices: [{ state: 'live', at: 1, name: 'Anna\nK' }] },
+      { ...ANSWER, notices: Array.from({ length: 9 }, (_, at) => ({ state: 'ended', at })) },
+    ];
+    for (const message of refused) {
+      const label = JSON.stringify(message).slice(-80);
+      expect(historyResponseSchema.safeParse({ messages: [message] }).success, label).toBe(false);
+      expect(parseHistory({ messages: [message] }), label).toBeUndefined();
+    }
+  });
+
   it('answers POST /live with the state, the person’s messages and a cursor', () => {
     expect(
       liveRequestSchema.parse({ botId: 'support', resumeToken: 'r.e.s', after: 'item_1' }),
@@ -159,6 +203,19 @@ describe('a 0.8 client', () => {
   it('reads a person’s message as an answer, without its author or name', () => {
     const page = { messages: [{ ...ANSWER, handoff: { state: 'sent' } }, PERSON] };
     expect(historyResponseSchema.parse(page)).toEqual(page);
+    const { author: _author, name: _name, ...asAnswer } = PERSON;
+    expect(parseHistory08(page)).toEqual({
+      messages: [{ ...ANSWER, handoff: { state: 'sent' } }, asAnswer],
+    });
+  });
+
+  it("reads a history page without a live chat's lines and a person's picture", () => {
+    const page = {
+      messages: [
+        { ...ANSWER, handoff: { state: 'sent' }, notices: [{ state: 'waiting', at: 1 }] },
+        { ...PERSON, avatar: 'https://avatars.slack-edge.com/a.png' },
+      ],
+    };
     const { author: _author, name: _name, ...asAnswer } = PERSON;
     expect(parseHistory08(page)).toEqual({
       messages: [{ ...ANSWER, handoff: { state: 'sent' } }, asAnswer],

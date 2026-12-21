@@ -22,6 +22,7 @@ const STATES = [
   'approval-answered',
   'live-waiting',
   'live',
+  'live-ended',
 ];
 
 async function render(page: Page, query: Record<string, string>): Promise<void> {

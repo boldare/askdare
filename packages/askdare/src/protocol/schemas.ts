@@ -30,8 +30,14 @@ import {
   MIN_FORM_OPTIONS,
 } from './forms';
 import { HANDOFF_STATES, type HandoffRequest, type HandoffResponse } from './handoff';
-import { HISTORY_CURSOR_MAX, type HistoryMessage, type HistoryResponse } from './history';
 import {
+  HISTORY_CURSOR_MAX,
+  type HistoryMessage,
+  type HistoryResponse,
+  MAX_NOTICES,
+} from './history';
+import {
+  isAvatarUrl,
   isPersonName,
   LIVE_CURSOR_MAX,
   type LiveRequest,
@@ -219,6 +225,8 @@ export const protocolEventSchema: z.ZodType<ProtocolEvent> = z.discriminatedUnio
   }),
 ]);
 
+const personName = z.string().refine(isPersonName, 'plain text on one line, 1 to 64 characters');
+
 /** One history message, as the server promises it. */
 const historyMessageSchema: z.ZodType<HistoryMessage> = z
   .object({
@@ -262,7 +270,20 @@ const historyMessageSchema: z.ZodType<HistoryMessage> = z
       .optional(),
     // A person's message in a live chat (ADR-0044): an `assistant` message and nothing more.
     author: z.literal('person').optional(),
-    name: z.string().refine(isPersonName, 'plain text on one line, 1 to 64 characters').optional(),
+    name: personName.optional(),
+    avatar: z.string().refine(isAvatarUrl, 'an https: URL of at most 512 characters').optional(),
+    // What happened in a live chat right after this message (ADR-0044), on any message.
+    notices: z
+      .array(
+        z.object({
+          state: z.enum(['waiting', 'live', 'ended', 'missed']),
+          at: z.number().int().min(0),
+          name: personName.optional(),
+        }),
+      )
+      .min(1)
+      .max(MAX_NOTICES)
+      .optional(),
   })
   .refine(
     (message) =>
@@ -278,9 +299,11 @@ const historyMessageSchema: z.ZodType<HistoryMessage> = z
         message.approval === undefined),
     "a person's message is an assistant message with text only",
   )
-  .refine((message) => message.name === undefined || message.author === 'person', {
-    message: "a name only on a person's message",
-  });
+  .refine(
+    (message) =>
+      (message.name === undefined && message.avatar === undefined) || message.author === 'person',
+    { message: "a name and a picture only on a person's message" },
+  );
 
 /** The history response, as the server promises it. */
 export const historyResponseSchema: z.ZodType<HistoryResponse> = z.object({

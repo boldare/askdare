@@ -26,7 +26,7 @@ import type {
   TurnFiles,
   UiReader,
 } from '../gateway';
-import { LIVE_CHANNEL_NAME, type LiveChannel } from '../handoff/live';
+import { AVATAR_ORIGIN, LIVE_CHANNEL_NAME, type LiveChannel } from '../handoff/live';
 import type { ChatHandoffReport } from '../handoff/report';
 import { canonicalLocale } from '../i18n/texts';
 import type { Limits } from '../limits/limits';
@@ -415,6 +415,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       `[askdare] liveChannel.name must match [a-z0-9-]{1,32}: it is the route segment of ${config.basePath}/handoff/<name>.`,
     );
   }
+  // They go into the iframe's Content Security Policy as they are (ADR-0044).
+  for (const origin of config.liveChannel?.avatarOrigins ?? []) {
+    if (!AVATAR_ORIGIN.test(origin)) {
+      throw new TypeError(
+        `[askdare] liveChannel.avatarOrigins: "${origin}" must be https:// and a lowercase host, or https://*. and a domain.`,
+      );
+    }
+  }
   const live: LiveChats | undefined = config.liveChannel
     ? createLiveChats({
         channel: config.liveChannel,
@@ -629,7 +637,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     return new Response(page, {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Content-Security-Policy': embedContentSecurityPolicy(bot),
+        'Content-Security-Policy': embedContentSecurityPolicy(
+          bot,
+          config.liveChannel?.avatarOrigins,
+        ),
         'Permissions-Policy': embedPermissionsPolicy(bot),
         'Referrer-Policy': 'strict-origin',
         'Cross-Origin-Opener-Policy': 'same-origin',

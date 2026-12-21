@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactElement } from 'react';
-import { liveChat } from '../chat/state';
+import type { Translate } from '../chat/reducer';
+import { type ChatNotice, liveChat } from '../chat/state';
 import { isLiveHandoff } from '../protocol/handoff';
 import { useChatConfig, useChatState, useMessage, useStore, useTexts } from './context';
 
@@ -51,21 +52,69 @@ export type HandoffStatusProps = ComponentProps<'p'>;
 
 /**
  * Where a handoff for this answer stands, as plain text in the visitor's language: "Connecting
- * you…" while it runs, then its outcome (`data-state` has the state), and a live chat's state
- * (ADR-0044) as it changes: waiting for a person, chatting with one, ended or missed. Announced to
- * screen readers. When the handoff has a form, the form says its outcome instead, so this renders
- * nothing then, but for a live chat's states. Use it inside `MessageList`.
+ * you…" while it runs, then its outcome (`data-state` has the state). Announced to screen readers.
+ * When the handoff has a form, the form says its outcome instead, so this renders nothing then.
+ * A live chat's states (ADR-0044) aren't here, under the answer that asked, but in the
+ * conversation where they happened: see `MessageNotices`. Use it inside `MessageList`.
  */
 export function HandoffStatus(props: HandoffStatusProps): ReactElement | null {
   const { handoff, forms } = useMessage();
   const t = useTexts();
-  // A handoff's form says its outcome, but a live chat's states show here, under the form.
-  if (!handoff || (!isLiveHandoff(handoff) && forms?.some((form) => form.purpose !== 'lead'))) {
+  if (!handoff || isLiveHandoff(handoff) || forms?.some((form) => form.purpose !== 'lead')) {
     return null;
   }
   return (
     <p data-ask-part="handoff-status" data-state={handoff} role="status" {...props}>
       {t(handoff === 'requested' ? 'handoff.connecting' : `handoff.${handoff}`)}
     </p>
+  );
+}
+
+/** A notice's words in the visitor's language: who joined, or how the chat ended. */
+export const noticeText = (t: Translate, { state, name }: ChatNotice): string =>
+  state === 'live'
+    ? name
+      ? t('handoff.joinedName', { name })
+      : t('handoff.joined')
+    : state === 'ended'
+      ? name
+        ? t('handoff.endedName', { name })
+        : t('handoff.ended')
+      : t(state === 'waiting' ? 'handoff.asked' : 'handoff.missed');
+
+export type MessageNoticesProps = Omit<ComponentProps<'p'>, 'children'>;
+
+/**
+ * What happened in a live chat (ADR-0044) right after this message, each a line of plain text with
+ * its time, as chat apps show it: the request reaching the team, a person joining (with their name
+ * when the bot shows names), the chat ending or nobody joining. Part `notice`, with `data-state`
+ * (`waiting`, `live`, `ended` or `missed`), and `notice-time`. `Messages` announces new ones once,
+ * with the replies they come with; they never take focus. Renders nothing for a message without
+ * any. Use it inside `MessageList`, after `Message`, so a line runs across the conversation.
+ */
+export function MessageNotices(props: MessageNoticesProps): ReactElement | null {
+  const { notices } = useMessage();
+  const { locale } = useChatConfig().widget;
+  const t = useTexts();
+  if (!notices) return null;
+  return (
+    <>
+      {notices.map((notice) => (
+        <p
+          key={notice.state + notice.at}
+          data-ask-part="notice"
+          data-state={notice.state}
+          {...props}
+        >
+          {/* One flex item between the hairlines, so the time follows the text when it wraps. */}
+          <span>
+            {noticeText(t, notice)}{' '}
+            <time data-ask-part="notice-time" dateTime={new Date(notice.at).toISOString()}>
+              {new Date(notice.at).toLocaleTimeString(locale, { timeStyle: 'short' })}
+            </time>
+          </span>
+        </p>
+      ))}
+    </>
   );
 }

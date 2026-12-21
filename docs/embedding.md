@@ -142,7 +142,7 @@ The chat page, `/api/chat/embed/<bot>`, answers with these headers:
 
 | Header | Value |
 | --- | --- |
-| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' <allowedOrigins>` |
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: <avatarOrigins>; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' <allowedOrigins>`. `<avatarOrigins>` are the live channel's picture hosts, only for a bot with `handoff.live.names` ([Live chat](handoff.md#live-chat)), such as `https://*.slack-edge.com` with Slack's `avatars: true`. |
 | `Permissions-Policy` | `camera=(), geolocation=(), microphone=()`, or `microphone=(self)` for a bot with `voice` |
 | `Referrer-Policy` | `strict-origin` |
 | `Cross-Origin-Opener-Policy` | `same-origin` |

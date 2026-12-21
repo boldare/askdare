@@ -326,6 +326,38 @@ describe('handoff.live in defineBot and the handler', () => {
     );
   });
 
+  it("allows the channel's pictures in the iframe only for a bot that shows names", async () => {
+    const pictures = memoryLiveChannel({
+      avatarOrigins: ['https://*.slack-edge.com', 'https://pics.example.com'],
+    });
+    const imgSrc = async (bot: Bot): Promise<string | undefined> => {
+      const handler = makeHandler([bot], { liveChannel: pictures });
+      const response = await handler(new Request(`${BASE}/embed/support`));
+      return (response.headers.get('content-security-policy') ?? '')
+        .split('; ')
+        .find((directive) => directive.startsWith('img-src'));
+    };
+    expect(await imgSrc(define({ handoff: { live: { names: true } } }))).toBe(
+      "img-src 'self' data: blob: https://*.slack-edge.com https://pics.example.com",
+    );
+    expect(await imgSrc(define())).toBe("img-src 'self' data: blob:");
+    expect(await imgSrc(define({ handoff: true }))).toBe("img-src 'self' data: blob:");
+    for (const origin of [
+      'http://pics.example.com',
+      'https://pics.example.com/',
+      'https://*',
+      'https://Pics.example.com',
+      'https://pics.example.com; script-src *',
+      "'unsafe-inline'",
+    ]) {
+      expect(
+        () =>
+          makeHandler([define()], { liveChannel: memoryLiveChannel({ avatarOrigins: [origin] }) }),
+        origin,
+      ).toThrow(/avatarOrigins/);
+    }
+  });
+
   it("posts a one-way bot's request through the channel when there is no onHandoff", async () => {
     const handler = makeHandler([define({ handoff: true })]);
     const visitor = await converse(handler);
@@ -491,6 +523,152 @@ onEachStore('a live chat', () => {
       author: 'person',
       name: 'Anna b K b',
     });
+  });
+
+  it("keeps the person's picture only from the channel's origins, with names on, out of logs", async () => {
+    channel = memoryLiveChannel({
+      secret: 'memory-signing-secret',
+      avatarOrigins: ['https://*.slack-edge.com', 'https://pics.example.com'],
+    });
+    const PICTURE = 'https://avatars.slack-edge.com/2026-12-01/123_abc_72.png';
+    const handler = makeHandler([define({ handoff: { live: { names: true } } })]);
+    const visitor = await waiting(handler);
+    await inbound(handler, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'One', name: 'Anna', avatar: PICTURE },
+      // Another host, plain http, and a lookalike domain are dropped; the message stays.
+      {
+        kind: 'message',
+        ref: visitor.ref,
+        id: 'Ev2',
+        text: 'Two',
+        name: 'Anna',
+        avatar: 'https://evil.example.com/a.png',
+      },
+      {
+        kind: 'message',
+        ref: visitor.ref,
+        id: 'Ev3',
+        text: 'Three',
+        avatar: 'http://pics.example.com/a.png',
+      },
+      {
+        kind: 'message',
+        ref: visitor.ref,
+        id: 'Ev4',
+        text: 'Four',
+        avatar: 'https://notslack-edge.com/a.png',
+      },
+      {
+        kind: 'message',
+        ref: visitor.ref,
+        id: 'Ev5',
+        text: 'Five',
+        avatar: 'https://pics.example.com/b c.png',
+      },
+      {
+        kind: 'message',
+        ref: visitor.ref,
+        id: 'Ev6',
+        text: 'Six',
+        avatar: 'https://pics.example.com/f.png',
+      },
+    ]);
+    const pictures = (messages: readonly { readonly avatar?: string | undefined }[]) =>
+      messages.map((item) => item.avatar);
+    const expected = [
+      PICTURE,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'https://pics.example.com/f.png',
+    ];
+    expect(pictures((await read(handler, visitor)).messages)).toEqual(expected);
+    // After a reload too, from the person's note.
+    expect(pictures((await history(handler, visitor)).messages.slice(2))).toEqual(expected);
+    expectNoValues(PICTURE, 'Anna');
+    // Without names, nobody's picture is kept.
+    const plain = makeHandler([define()]);
+    const other = await waiting(plain);
+    await inbound(plain, [
+      { kind: 'message', ref: other.ref, id: 'Ev7', text: 'Hi', name: 'Anna', avatar: PICTURE },
+    ]);
+    expect((await read(plain, other)).messages[0]).not.toHaveProperty('avatar');
+    expect((await history(plain, other)).messages.at(-1)).not.toHaveProperty('avatar');
+  });
+
+  it('puts each change of the chat after the message it followed, the same after a reload', async () => {
+    const handler = makeHandler([define({ handoff: { live: { names: true } } })]);
+    const visitor = await waiting(handler);
+    const asked = clock;
+    clock += 1000;
+    await live(handler, visitor, { text: 'Anyone?' });
+    clock += 1000;
+    const joined = clock;
+    await inbound(handler, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Hello, Anna here.', name: 'Anna' },
+    ]);
+    clock += 1000;
+    await live(handler, visitor, { text: 'Thanks' });
+    clock += 1000;
+    await inbound(handler, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev2', text: 'Bye', name: 'Ola' },
+    ]);
+    clock += 1000;
+    const ended = clock;
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev3' }]);
+    expect((await message(handler, visitor, 'Back to the bot')).status).toBe(200);
+    await settled();
+    const timeline = (messages: HistoryResponse['messages']) =>
+      messages.map(({ text, notices }) => [text, notices ?? []]);
+    const expected = [
+      ['Hi', []],
+      ['Answer.', [{ state: 'waiting', at: asked }]],
+      ['Anyone?', [{ state: 'live', at: joined, name: 'Anna' }]],
+      ['Hello, Anna here.', []],
+      ['Thanks', []],
+      ['Bye', [{ state: 'ended', at: ended, name: 'Ola' }]],
+      ['Back to the bot', []],
+      ['Answer.', []],
+    ];
+    expect(timeline((await history(handler, visitor)).messages)).toEqual(expected);
+    // Another instance reads the same lines from the store: no more, in the same places.
+    expect(
+      timeline(
+        (await history(makeHandler([define({ handoff: { live: { names: true } } })]), visitor))
+          .messages,
+      ),
+    ).toEqual(expected);
+    // Names off: the same lines, without names.
+    const unnamed = (await history(makeHandler([define()]), visitor)).messages;
+    expect(unnamed.flatMap(({ notices }) => notices ?? []).some((item) => 'name' in item)).toBe(
+      false,
+    );
+  });
+
+  it('shows no line for the state note a long chat copies forward', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await inbound(handler, [{ kind: 'message', ref: visitor.ref, id: 'Ev1', text: 'Hello' }]);
+    const before = (await history(handler, visitor)).messages;
+    const record = before.flatMap(({ notices }) => notices ?? []);
+    expect(record.map(({ state }) => state)).toEqual(['waiting', 'live']);
+    const live_ = record[1];
+    if (!live_) throw new Error('no live line');
+    // As `write` and `apply` do past 200 items: the same note again, with a message.
+    clock += 60_000;
+    await conversations.append(visitor.conversationId, [
+      liveStateNote('live', live_.at, visitor.target),
+      ...visitorItems('Still here', clock),
+    ]);
+    clock += 1000;
+    await conversations.append(visitor.conversationId, [
+      liveStateNote('live', live_.at, visitor.target),
+      ...personItems('Me too', clock),
+    ]);
+    const after = (await history(handler, visitor)).messages;
+    expect(after.flatMap(({ notices }) => notices ?? [])).toEqual(record);
+    expect(after.map(({ text }) => text).slice(-2)).toEqual(['Still here', 'Me too']);
   });
 
   it('rebuilds the state and the messages from the store after a reload', async () => {
