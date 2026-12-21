@@ -34,6 +34,7 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
    | `ASKDARE_GALLERY` | Optional: `1` to serve `/gallery` |
    | `ASKDARE_EVAL_GRADER_MODEL`, `ASKDARE_EVAL_FLEX` | Optional: the grader model for `askdare eval`'s graded checks on the docs cases, and `1` to run eval on OpenAI's Flex tier. Without a grader, a run that reaches a case with graded checks stops |
    | `HANDOFF_WEBHOOK_URL`, `HANDOFF_WEBHOOK_SECRET` | Optional: a test webhook (https, Standard Webhooks `whsec_…`) that "Talk to a person" posts to; without them the log gets a line per request. Never a real support inbox: the demo promises nobody an answer |
+   | `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_HANDOFF_CHANNEL` | Optional, all three or none: the support bot's "Talk to a person" becomes a live chat in a Slack thread, and the other bots' requests are posted there one way. Store the token and the signing secret as **Secret**. See [Live chat in Slack](#live-chat-in-slack) |
    | `ADMIN_SECRET` | Optional: turns on the admin console at `/api/chat/admin` with the dashboard. 32+ random characters, different from `CHAT_SECRET`; store it as **Secret**. With the console on, the admin store keeps visitors' messages and answers (transcripts) for the conversation review, for 30 days |
    | `ADMIN_ALLOW`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_SESSION_SECRET`, `IDENTITY_SECRET` | Optional: the askdare team opens the console from `/admin` with Google, without `ADMIN_SECRET`. See [Console sign-in](#console-sign-in) |
    | `SPACEDEVS_API_KEY` | Optional: a Launch Library 2 key for Mission Control, only if the free 15 calls an hour per IP aren't enough on Vercel's shared addresses. Store it as **Secret**. See [Third-party APIs of the examples](#third-party-apis-of-the-examples); the other APIs there need no key |
@@ -174,3 +175,24 @@ To take someone's access away, remove their email from `ADMIN_ALLOW` and redeplo
 Importing the repository in Vercel (Git integration) works too, with Root Directory `site` and `ENABLE_EXPERIMENTAL_COREPACK=1`, but it needs the Vercel GitHub app on the `boldare` organization.
 
 Vercel's Hobby plan is free but meant for non-commercial use. For a company project, use a team plan or Vercel's open-source program. Before the site is public, work through `docs/going-public.md`.
+
+## Live chat in Slack
+
+With `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and `SLACK_HANDOFF_CHANNEL`, the support bot's handoffs become live chats ([ADR-0044](../docs/adr/0044-live-chat.md), [`@boldare/askdare-slack`](../packages/askdare-slack/README.md)):
+- each "Talk to a person" opens a thread in the channel;
+- the team answers the visitor from the thread, and the replies show with the person's name;
+- a ✅ on the request ends the chat, and the bot answers again.
+
+To set it up:
+1. **Create the app.** In api.slack.com/apps, use Create New App → From a manifest, with [the add-on's manifest](../packages/askdare-slack/README.md#set-up-slack). Keep `users:read`, since the demo shows names. Set the Request URL to `https://<host>/api/chat/handoff/slack`.
+2. **Install and invite.** Install the app to the workspace (an admin may have to approve it), then invite it to a channel of its own with `/invite @<app>`.
+3. **Set the variables.** Locally they go in `site/.env.local`; on Vercel they go in Production (see the table above). The values are:
+   - `SLACK_BOT_TOKEN`: the Bot User OAuth Token (`xoxb-…`) from OAuth & Permissions;
+   - `SLACK_SIGNING_SECRET`: from Basic Information;
+   - `SLACK_HANDOFF_CHANNEL`: the channel's ID, from its details (`C…`).
+
+   Never commit them.
+4. **Locally, open a tunnel to the site.** Slack has to reach the route, for example with `cloudflared tunnel --url http://localhost:3000`, with the port the site runs on. Put the tunnel's address in the Request URL until Slack shows Verified. On Vercel, use the deployment's address.
+
+A public demo lets anyone post to the channel, within the bot's handoff limits. Use a channel for the demo only, never a real support queue. With several Vercel instances, connect Upstash (step 4 of the deploy) so that the limits are shared.
+
