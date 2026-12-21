@@ -174,6 +174,7 @@ export function PlainChat({ config }: { config: Chat.ChatConfig }) {
           <Chat.LoadEarlier />
           <Chat.MessageList>
             <Bubble />
+            <Chat.MessageNotices />
           </Chat.MessageList>
           <Chat.Status />
         </Chat.Messages>
@@ -214,7 +215,8 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 | `Link` | `a` or `span` | A link for a URL from a tool's payload, checked as links in answers are: only `https`, `http` and `mailto`, opened in a new tab. Any other URL renders the text alone. |
 | `MessageFiles` | `ul` or `p` | The files sent with a message. |
 | `HandoffButton` | `button` | "Talk to a person" (`handoff.button`; children replace it): asks for a person for the latest answer. Renders nothing for a bot without handoff or with `button: false`, before the first answer, and while a person is asked or writing in a live chat. While a turn runs or a handoff is under way it has `aria-disabled`, so it keeps focus. See [Handoff and forms](#handoff-and-forms). |
-| `HandoffStatus` | `p` | Where a handoff for this answer stands, as plain text (`data-state`): "Connecting you…", then its outcome, and in a live chat its state as it changes (`waiting`, `live`, `ended`, `missed`). A polite `status`. Renders nothing when a one-way handoff has a form, which says it instead. |
+| `HandoffStatus` | `p` | Where a one-way handoff for this answer stands, as plain text (`data-state`): "Connecting you…", then its outcome. A polite `status`. Renders nothing when the handoff has a form, which says it instead, and for a live chat's states, which `MessageNotices` shows. |
+| `MessageNotices` | `p` each | The changes of a [live chat](handoff.md#live-chat) that came after this message: one line each (`notice`, with `data-state` `waiting`, `live`, `ended` or `missed`), such as "Anna joined the chat.", with its time in a `time` (`notice-time`). Place it inside `MessageList`, after the message, not inside it. Screen readers hear new lines through `Messages`' announcement, so the lines are plain paragraphs. Renders nothing on other messages. |
 | `Form` | `form` | One of the answer's forms (`useMessage().forms`), drawn from its description in the bot's configuration. See [Handoff and forms](#handoff-and-forms). |
 | `FeedbackButton` | `button` | Rates the answer; takes `rating="up"` or `"down"`. See [Answer ratings](feedback.md). |
 | `QuickReplies` | `div` | The options the latest answer offers, as a group of buttons (`reply`) that show their text as plain text. A click sends the option as the visitor's message. Inside `MessageList` it renders under the latest answer only; placed anywhere else, such as above the `Composer`, it shows the latest answer's options there. Either way they go away once the visitor sends anything. The default look follows the theme's `replies` variant ([Themes](themes.md#variants)). See [Reply options](reply-options.md#in-react). |
@@ -228,7 +230,7 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 | `Status` | `p` | What the assistant is doing before it writes, or that a conversation is loading. |
 | `ErrorMessage` | `p` | The latest problem, in the visitor's language. |
 | `HumanCheck` | `div` | The Cloudflare Turnstile challenge, while a new session waits for it. Renders nothing for a bot without `security.humanVerifier`; a chat whose bot has one must render it ([Configuration](configuration.md#human-check)). |
-| `Disclosure` | `p` | The AI notice (`disclosure.text`), with a link to `widget.disclosure.privacyUrl` when the bot has one. Children replace the text with your own wording. Renders nothing with `disclosure: false`. |
+| `Disclosure` | `p` | The AI notice (`disclosure.text`), with a link to `widget.disclosure.privacyUrl` when the bot has one. Children replace the text with your own wording. While a person writes in a live chat it says `handoff.live` instead, yours too, with `data-state="live"`, and turns back when the chat ends. Renders nothing with `disclosure: false`. |
 
 Primitives that have nothing to show render nothing, so you can place them without conditions.
 
@@ -279,13 +281,13 @@ export function Help({ config }: { config: Chat.ChatConfig }) {
 
 ### Handoff and forms
 
-A bot with `handoff` lets visitors ask for a person, and a bot with `forms` can show a form under an answer ([ADR-0030](adr/0030-handoff.md), [ADR-0031](adr/0031-forms-and-leads.md)). `DefaultChat` puts "Talk to a person" in its header and the forms and the handoff's status under the answer. In your own markup, place `HandoffButton` where visitors look for help, and `HandoffStatus` and one `Form` per form inside `MessageList`, as in the example above. With [live chat](handoff.md#live-chat), add `MessageAuthor` to each message: the chat reads the person's replies and sends the visitor's messages to them by itself, so `actions.send()` needs no change. `useMessage()` has `author: 'person'` and maybe `name` on their messages.
+A bot with `handoff` lets visitors ask for a person, and a bot with `forms` can show a form under an answer ([ADR-0030](adr/0030-handoff.md), [ADR-0031](adr/0031-forms-and-leads.md)). `DefaultChat` puts "Talk to a person" in its header and the forms and the handoff's status under the answer. In your own markup, place `HandoffButton` where visitors look for help, and `HandoffStatus` and one `Form` per form inside `MessageList`, as in the example above. With [live chat](handoff.md#live-chat), add `MessageAuthor` to each message and `MessageNotices` after it: the chat reads the person's replies and sends the visitor's messages to them by itself, so `actions.send()` needs no change. `useMessage()` has `author: 'person'` and maybe `name` and `avatar` (an `https:` URL) on their messages, and `notices` (`ChatNotice`: `state`, `at` in epoch milliseconds, maybe `name`) on the message a change came after. Show an `avatar` only as an `img` with `referrerPolicy="no-referrer"`, and fall back to initials when it fails to load, as the default look does.
 
 - **`Form`** renders a `form` named by its title, then a `form-field` per field with a visible `label`. Optional fields say so (`form.optional`). A `select` starts with `form.choose`; a `consent` field is a checkbox, followed by a link to the bot's privacy policy when `widget.disclosure` has one. Every text is plain text. Email and phone fields tell the browser what to fill in (`autocomplete`), and so do fields named `name`, `company` and `organization`.
 - **Errors.** Sending checks the values by hand first, as the server does (required, email, phone, length, option), then the server checks them again. Each error is a `form-error` tied to its field with `aria-describedby`, the field has `aria-invalid`, and the first field with an error gets focus. Typing into a field clears its error. A failure of the whole form, such as a lost connection, is a `form-error` with `role="alert"`, and the values stay to try again.
 - **Once sent,** the form becomes its `form-done` text, a `status`: the form's `done` (or `form.done`), or for a handoff's form the handoff's outcome, which names the email address the visitor gave (`handoff.sentTo`). A form whose handle is no longer valid says so (`form.expired`). If the visitor had just sent it, focus moves to that text, since the button it was on is gone.
 - **Purposes.** `form.purpose` is `lead`, `handoff` (contact details for a person) or `message` (a message left while nobody is available, titled `handoff.unavailableTitle`). `data-purpose` on the `form` has it, and `data-ask-form` the form's name.
-- **Parts:** `handoff` (the button), `handoff-status` (with `data-state`), `form`, `form-title`, `form-field` (with `data-type`), `form-optional`, `form-error`, `form-submit` (with `aria-disabled` while it sends) and `form-done` (with `data-state`).
+- **Parts:** `handoff` (the button), `handoff-status` (with `data-state`), `notice` (with `data-state`) and `notice-time`, `form`, `form-title`, `form-field` (with `data-type`), `form-optional`, `form-error`, `form-submit` (with `aria-disabled` while it sends) and `form-done` (with `data-state`).
 - **Your own form.** `useChat()` has everything `Form` uses: the forms under each message (`message.forms`: `callId`, `name`, `purpose`, `state`, `handle`, and the server's `errors` by field as text keys), their descriptions in `bot.forms`, and `actions.submitForm(handle, values)`. Look the error keys up with `t`; a key your chat doesn't know is a generic error (`error.form.invalid`).
 
 ```tsx
@@ -444,6 +446,7 @@ The widget brings its own policy inside the iframe. A chat inside your page live
 | `style-src 'self'` | The theme, skin and font stylesheets from the chat route. |
 | `font-src 'self'` | The built-in themes' fonts. |
 | `img-src 'self' blob: data:` | Previews of files the visitor attaches, and a `data:` avatar. |
+| `img-src` with the live channel's `avatarOrigins`, such as `https://*.slack-edge.com` | People's pictures in a [live chat](handoff.md#live-chat), if the channel sends them (Slack's `avatars: true`) and the bot has `names`. Without it the chat shows their initials. |
 | `Permissions-Policy: microphone=(self)` | Dictation, if the bot has voice input. |
 | `script-src https://challenges.cloudflare.com`, `frame-src https://challenges.cloudflare.com` | The human check, if the bot has `security.humanVerifier`. `DefaultChat` shows it; a headless chat renders `HumanCheck`. |
 

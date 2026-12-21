@@ -192,21 +192,27 @@ Older clients ignore the event, the history field and the endpoint (an old widge
 
 A bot with `handoff.live` hands the chat itself to a person, who writes to the visitor in the same window from the team's tool ([ADR-0044](adr/0044-live-chat.md)). It adds four states after `requested`, in the `handoff` event, in `POST /handoff`'s and `POST /forms`'s answers and in the history's `handoff.state`:
 
-| State | Meaning | Text |
+| State | Meaning | Line in the conversation |
 | --- | --- | --- |
-| `waiting` | The request reached the team's live chat and nobody has written yet; the bot is silent | `handoff.waiting` |
-| `live` | A person wrote in the conversation; the bot is silent | `handoff.live` |
-| `ended` | The person ended it, or nobody wrote for the bot's `idleMinutes`; the bot answers again | `handoff.ended` |
+| `waiting` | The request reached the team's live chat and nobody has written yet; the bot is silent | `handoff.asked` |
+| `live` | A person wrote in the conversation; the bot is silent | `handoff.joined`, or `handoff.joinedName` with a name |
+| `ended` | The person ended it, or nobody wrote for the bot's `idleMinutes`; the bot answers again | `handoff.ended`, or `handoff.endedName` with a name |
 | `missed` | Nobody wrote within the bot's `waitMinutes`; the bot answers again | `handoff.missed` |
 
 A live handoff ends `waiting` where a one-way one ends `sent`: the model's call, the button's answer and a form's `handoff`. While it is `waiting` or `live`, the history keeps the state on the answer it was asked under, and a later state replaces it there; a chat long enough to push that answer off the latest page leaves the page without a state, so a client of a bot with live chat reads `POST /live` once on load.
+
+**What happened, in the history.** Any history message may carry `notices`: the changes of a live chat that came after it and before the next message, oldest first, 1 to 8 of `{ "state", "at", "name"? }`. `state` is `waiting`, `live`, `ended` or `missed`, `at` the time it happened in epoch milliseconds, and `name` (plain text on one line, 1 to 64 characters, only when the bot shows names) the person who joined (`live`, the author of the first message after it) or who wrote last (`ended`). The server reads them from the conversation's state notes and leaves out the copies a long chat makes of them, so a reload gives the same lines on the same messages. `POST /live` answers carry none: a client adds a line when it sees the state change, with its own clock, and reads the stored ones on its next history load.
+
+```json
+{ "id": "item_7", "role": "assistant", "text": "Bye!", "citations": [], "attachments": 0, "author": "person", "name": "Anna", "notices": [{ "state": "ended", "at": 1797847260000, "name": "Anna" }] }
+```
 
 ### `POST /live`
 
 Takes `{ "botId", "resumeToken", "after"?, "text"? }` with the `Bearer` token, and the same-origin check of every endpoint. It answers `200` with `{ "state", "messages", "after"? }`:
 
 - **`state`** is the conversation's live state, the timeouts applied: `waiting`, `live`, `ended` or `missed`. A conversation without a live chat answers `ended`.
-- **`messages`** are the person's messages after `after`, oldest first, as history messages with `author: "person"`: `{ "id", "role": "assistant", "text", "citations": [], "attachments": 0, "author": "person", "name"? }`. Without `after`, those of the current live chat. The visitor's own messages aren't echoed back. `text` is untrusted Markdown of at most 4,000 UTF-16 code units (JavaScript's `length`), rendered through the answers' sanitizer; `name` is plain text on one line, 1 to 64 characters, sent only when the bot shows names.
+- **`messages`** are the person's messages after `after`, oldest first, as history messages with `author: "person"`: `{ "id", "role": "assistant", "text", "citations": [], "attachments": 0, "author": "person", "name"?, "avatar"? }`. Without `after`, those of the current live chat. The visitor's own messages aren't echoed back. `text` is untrusted Markdown of at most 4,000 UTF-16 code units (JavaScript's `length`), rendered through the answers' sanitizer; `name` is plain text on one line, 1 to 64 characters, sent only when the bot shows names. `avatar` is the person's picture, sent only when the bot shows names and the live channel sent one from its `avatarOrigins`: an `https:` URL of at most 512 characters, of letters, digits and `-._~/%?=&+:` after the host. Show it with no referrer, and only on a person's message; any other message with `name` or `avatar` is refused.
 - **`after`** is the newest item's ID: send it back as `after` on the next read. Opaque, at most 256 characters; absent while the conversation is empty.
 - **`text`** is the visitor's message to the person, sent to the team's tool and stored, answered without a turn. Trimmed, it must have 1 to the bot's `maxInputChars` characters (`400`, key `error.messageLength`). Outside `waiting` and `live` it is refused with `409` and the code `live_chat`. When the team's tool refuses it, the answer is `502` with `upstream_error` and nothing is stored: send it again.
 
@@ -230,7 +236,7 @@ For a bot with live chat, one writer holds a conversation at a time: `POST /hand
 
 These are additive in protocol version 1, with one exception that older clients show:
 
-- **A 0.8 client** drops a `handoff` event with a new state, and an `error` event or answer with the code `live_chat`, as unknown values. It refuses a whole history page that has a new state on any answer, and then shows the chat without its history, and refuses `POST /handoff`'s and `POST /forms`'s answers with one, as a failed request. It reads a person's message as an answer, without `author` and `name`.
+- **A 0.8 client** drops a `handoff` event with a new state, and an `error` event or answer with the code `live_chat`, as unknown values. It refuses a whole history page that has a new state on any answer, and then shows the chat without its history, and refuses `POST /handoff`'s and `POST /forms`'s answers with one, as a failed request. It reads a person's message as an answer, without `author`, `name` and `avatar`, and drops `notices`.
 - **Today's client on a 0.8 server** reads its turns and history as before: the server never sends the new states.
 
 Clients from 0.9 accept the new states and fields.
