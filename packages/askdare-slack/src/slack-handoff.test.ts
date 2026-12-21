@@ -558,7 +558,7 @@ describe('receive: replies', () => {
     expect((await receive(reply(ts, { ts: '1790000502.000100' }))).events).toHaveLength(1);
   });
 
-  it("reads the person's display name with names on, once per person", async () => {
+  it("reads the person's full name with names on, once per person", async () => {
     const named = createSlackHandoff({ ...options, names: true }, FAST);
     channel = named;
     slack.users.set('U0PERSON01', {
@@ -567,16 +567,21 @@ describe('receive: replies', () => {
       real_name: 'Anna Kowalska',
       profile: { display_name: 'Anna K', real_name: 'Anna Kowalska' },
     });
+    slack.users.set('U0HANDLE01', { id: 'U0HANDLE01', profile: { display_name: 'anna.k' } });
     const { ts } = await opened();
-    expect((await receive(reply(ts))).events[0]).toMatchObject({ name: 'Anna K' });
-    expect((await receive(reply(ts))).events[0]).toMatchObject({ name: 'Anna K' });
-    expect(slack.callsOf('users.info')).toHaveLength(1);
+    expect((await receive(reply(ts))).events[0]).toMatchObject({ name: 'Anna Kowalska' });
+    expect((await receive(reply(ts))).events[0]).toMatchObject({ name: 'Anna Kowalska' });
+    // Without a full name, the display name.
+    expect((await receive(reply(ts, { user: 'U0HANDLE01' }))).events[0]).toMatchObject({
+      name: 'anna.k',
+    });
+    expect(slack.callsOf('users.info')).toHaveLength(2);
     expect(slack.callsOf('users.info')[0]?.params).toEqual({ user: 'U0PERSON01' });
 
     // Nobody's profile is read for a thread that isn't a live chat.
     const mine = slack.add({ channel: CHANNEL, text: 'question' });
     await receive(reply(mine.ts, { user: 'U0OTHER001' }));
-    expect(slack.callsOf('users.info')).toHaveLength(1);
+    expect(slack.callsOf('users.info')).toHaveLength(2);
 
     // Without a name, or with users.info refused, the message still goes.
     const unknown = (await receive(reply(ts, { user: 'U0NOBODY01' }))).events[0];

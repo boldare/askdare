@@ -68,7 +68,7 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
 | `token` | required | The app's bot token, `xoxb-…`. A user token (`xoxp-…`) is refused: its posts would look like a person's and come back as replies. |
 | `signingSecret` | required | The app's signing secret. It is how the add-on knows a request comes from Slack. |
 | `channel` | required | A channel ID such as `C0123456789`, not the channel's name. Or a function of the bot's ID, for a channel per bot: `(bot) => (bot === 'sales' ? 'C0SALES' : 'C0SUPPORT')`. |
-| `names` | `false` | Reads each person's display name with `users.info`, which needs the `users:read` scope, and keeps it for an hour. The chat shows it only for a bot with `handoff.live.names`; otherwise it says "Team". |
+| `names` | `false` | Reads each person's full name (or, without one, their display name) with `users.info`, which needs the `users:read` scope, and keeps it for an hour. The chat shows it only for a bot with `handoff.live.names`; otherwise it says "Team". |
 | `avatars` | `false` | Reads each person's Slack picture (its 72 px size) with the same `users.info` call, scope and hour. The chat shows it only for a bot with `handoff.live.names`, in place of the person's initials. See [Pictures](#pictures). |
 
 ## Set up Slack

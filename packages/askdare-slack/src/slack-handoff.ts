@@ -320,7 +320,8 @@ export function createSlackHandoff(
       const answer = await slackCall('users.info', { user }, call);
       const found = isObject(answer['user']) ? answer['user'] : {};
       const profile = isObject(found['profile']) ? found['profile'] : {};
-      const name = [profile['display_name'], profile['real_name'], found['real_name']]
+      // The full name, as most workspaces show it; the display name is often a handle.
+      const name = [profile['real_name'], found['real_name'], profile['display_name']]
         .map((value) => (typeof value === 'string' ? value.trim() : ''))
         .find((value) => value !== '');
       // Slack's small size: the chat shows it at about 28 px, sharp on a dense screen.

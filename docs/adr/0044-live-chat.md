@@ -239,7 +239,7 @@ Checked in Slack's docs on 2026-12-04.
 - **Text, both ways:**
   - **Into Slack:** the visitor's text is escaped (`&`, `<`, `>` only, as Slack documents), which makes `<!channel>`, `<!here>` and `<@U…>` inert. It goes with `parse: 'none'`, `mrkdwn: false` and no `link_names`, and is cut at 4,000 characters ([formatting](https://docs.slack.dev/messaging/formatting-message-text)).
   - **Out of Slack:** `<url|label>` becomes `[label](url)` and `<url>` becomes the URL. User, channel and special mentions become plain text. Slack's `&amp;`, `&lt;` and `&gt;` are decoded. The rest goes to the chat's Markdown sanitizer, at most 4,000 characters.
-  - With `names: true`, the adapter reads the person's display name with `users.info`, which needs `users:read`, and caches it per instance.
+  - With `names: true`, the adapter reads the person's full name (`real_name`, else the display name) with `users.info`, which needs `users:read`, and caches it per instance.
 
 ### 9. HubSpot and Zendesk: one-way tickets
 
