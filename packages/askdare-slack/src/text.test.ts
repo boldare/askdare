@@ -124,6 +124,12 @@ describe('out of Slack: formatting', () => {
     expect(rendered(fromSlack(slack))).toBe(html);
   });
 
+  it('reads an unclosed backtick in one pass', () => {
+    const started = performance.now();
+    expect(fromSlack(`\`${'a'.repeat(40_000)}`)?.length).toBeLessThanOrEqual(4000);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
   it('keeps code as typed: no formatting, links as their text, entities decoded once', () => {
     expect(fromSlack('`*a* <https://example.com|x> &lt;b&gt; &amp;amp;`')).toBe(
       '`*a* x <b> &amp;`',

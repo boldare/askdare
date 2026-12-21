@@ -169,7 +169,9 @@ const isSpace = (atom: Atom | undefined): boolean => typeof atom === 'string' &&
 
 function atomsOf(line: string): Atom[] {
   const atoms: Atom[] = [];
-  const pattern = /<([^<>]*)>|&(amp|lt|gt);|`([^`]*[^`\s][^`]*)`/g;
+  // A code span holds something other than spaces. `\s*` before the first such character keeps
+  // the match linear: an unclosed backtick costs one pass, not one per split of the text.
+  const pattern = /<([^<>]*)>|&(amp|lt|gt);|`(\s*[^`\s][^`]*)`/g;
   let last = 0;
   for (const match of line.matchAll(pattern)) {
     atoms.push(...line.slice(last, match.index));
