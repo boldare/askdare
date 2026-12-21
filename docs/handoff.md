@@ -415,7 +415,7 @@ defineBot({
     live: {
       waitMinutes: 10, // 1–120: nobody joined → missed
       idleMinutes: 30, // 1–240: nobody wrote → ended
-      names: false, // true shows the person's display name instead of "Team"
+      names: false, // true shows the person's full name instead of "Team"
       limits: { perMinute: 10, perConversation: 200 }, // the visitor's live messages
     },
   },
@@ -450,7 +450,7 @@ If the channel can't open the chat, the request ends as `saved` (with `onLead` a
 
 - **The visitor's messages** go to the team through `POST /live`, with no model call: they cost no tokens and no bot budget. They have their own limits: `limits.perMinute` per visitor or signed-in user and the same per IP, `limits.perConversation` for the whole chat, and the bot's `maxInputChars`. Over a limit, the chat shows the usual "Too many messages" error.
 - **`POST /messages`** answers `409` with the code `live_chat`, so an old client gets an error instead of a model answer.
-- **A person's messages** are stored in the conversation as assistant messages after a note, `[askdare:live] person <time>`, so history, reloads, the console and the model after the chat all see them. History marks them `author: 'person'`; they have no rating, sources or options. With `names: true` they carry the person's display name, kept as plain text of up to 64 characters.
+- **A person's messages** are stored in the conversation as assistant messages after a note, `[askdare:live] person <time>`, so history, reloads, the console and the model after the chat all see them. History marks them `author: 'person'`; they have no rating, sources or options. With `names: true` they carry the person's full name (or their display name without one), kept as plain text of up to 64 characters.
 - **The chat reads them** by polling `POST /live` while the page is visible ([Protocol](protocol.md#post-live)): every 3 seconds, and every 15 seconds after 20 reads in a row brought nothing. It pauses while the page is hidden, reads at once when it shows again, and stops when the chat ends, when the visitor starts a new conversation or when the chat unmounts. Each read is one page of your conversation store, so every shared store works across instances; the in-memory store serves one instance only. Use a shared limits store too (Upstash), so an inbound event is applied once across instances.
 - **In the chat window:** the message field says `handoff.waiting` while nobody has joined, and "Talk to a person" is hidden. While a person writes, the notice under the message field says `handoff.live` in place of the AI notice (yours, if you set your own), keeps the privacy link, and turns back when the chat ends. Each of the person's replies shows once, after a reload too, with their name (`names: true`) or `handoff.person` ("Team") over it, and their face: their initials, a person icon without a name, or the picture the channel sends (below). In a look with `avatar: 'none'` neither the bot nor the person has one. It goes through the same Markdown renderer and sanitizer as the bot's answers. Screen readers hear each reply once, with who wrote it, and focus never moves. Files the visitor attached stay in the message field for the bot: a person gets text only. A message sent just after the chat ended (before the next read showed it) goes to the bot instead, and the bot answers it; a message that couldn't reach the person for another reason leaves the conversation and goes back to the message field, with the error over it.
 - **On the page,** each reply is a `message.received` event with `from: 'person'` ([Events](events.md)), and the launcher's badge counts it while the chat is closed.
@@ -490,7 +490,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `token` | required | The Slack app's bot token (`xoxb-…`). |
 | `signingSecret` | required | The app's signing secret, which verifies Slack's requests. |
 | `channel` | required | A channel ID such as `C0123456789`, or a function of the bot's ID for a channel per bot. Invite the app to it. |
-| `names` | `false` | Reads people's display names with `users:read`, shown for a bot with `handoff.live.names`. |
+| `names` | `false` | Reads people's full names (else display names) with `users:read`, shown for a bot with `handoff.live.names`. |
 | `avatars` | `false` | Reads people's Slack pictures with the same call, shown for a bot with `handoff.live.names` in place of their initials. Visitors' browsers then load them from Slack (`*.slack-edge.com`): see the [README](../packages/askdare-slack/README.md#pictures). |
 
 - **Your own Slack app,** created from the manifest in the [add-on's README](../packages/askdare-slack/README.md#set-up-slack): the scopes `chat:write`, `channels:history` (or `groups:history` for a private channel) and `reactions:read`, the events `message.channels` (or `message.groups`) and `reaction_added`, the Request URL `<basePath>/handoff/slack`, verified in the app's settings once the deployment has the signing secret, and Socket Mode off.
