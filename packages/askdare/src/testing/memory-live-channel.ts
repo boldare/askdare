@@ -20,6 +20,8 @@ export interface MemoryLiveChannelOptions {
   readonly secret?: string;
   /** Clock in milliseconds, for the 5-minute timestamp window. Default `Date.now`. */
   readonly now?: () => number;
+  /** Where people's pictures may come from, as `LiveChannel.avatarOrigins`. Default none. */
+  readonly avatarOrigins?: readonly string[];
 }
 
 /** An inbound event as a test writes it: `target` defaults to the one its `ref` was opened with. */
@@ -100,6 +102,7 @@ export function memoryLiveChannel(options: MemoryLiveChannelOptions = {}): Memor
 
   return {
     name,
+    ...(options.avatarOrigins ? { avatarOrigins: options.avatarOrigins } : {}),
     calls,
     refOf: (target) => refs.get(target),
     latestTarget: () => latest,

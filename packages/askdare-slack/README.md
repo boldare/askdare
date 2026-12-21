@@ -8,7 +8,7 @@ When a visitor asks for a person, or the bot hands over, a bot with live chat (`
 
 - **The request** is posted to your channel as plain text, with the reason, the contact details and the content the bot allows. Its thread is the chat.
 - **The visitor's messages** arrive in the thread while the bot stays silent.
-- **Your team replies in the thread**, and each reply shows in the visitor's chat within a few seconds, labelled "Team" (or the person's name with `names`), with Slack's formatting.
+- **Your team replies in the thread**, and each reply shows in the visitor's chat within a few seconds, labelled "Team" (or the person's name with `names`, and their Slack picture with `avatars`), with Slack's formatting.
 - **A ✅ reaction on any message in the thread** ends the chat, and the bot answers again.
 
 A bot without live chat gets the same post, one-way: the team then writes to the visitor by email.
@@ -68,7 +68,8 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
 | `token` | required | The app's bot token, `xoxb-…`. A user token (`xoxp-…`) is refused: its posts would look like a person's and come back as replies. |
 | `signingSecret` | required | The app's signing secret. It is how the add-on knows a request comes from Slack. |
 | `channel` | required | A channel ID such as `C0123456789`, not the channel's name. Or a function of the bot's ID, for a channel per bot: `(bot) => (bot === 'sales' ? 'C0SALES' : 'C0SUPPORT')`. |
-| `names` | `false` | Reads each person's display name with `users.info`, which needs the `users:read` scope, and keeps it for an hour. The chat shows it only for a bot with `handoff.live.names`; otherwise it says "Team". |
+| `names` | `false` | Reads each person's full name (or, without one, their display name) with `users.info`, which needs the `users:read` scope, and keeps it for an hour. The chat shows it only for a bot with `handoff.live.names`; otherwise it says "Team". |
+| `avatars` | `false` | Reads each person's Slack picture (its 72 px size) with the same `users.info` call, scope and hour. The chat shows it only for a bot with `handoff.live.names`, in place of the person's initials. See [Pictures](#pictures). |
 
 ## Set up Slack
 
@@ -89,7 +90,7 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
          - channels:history
          - reactions:read
          # - groups:history   # instead of channels:history, for a private channel
-         # - users:read       # only with names: true
+         # - users:read       # only with names or avatars: true
    settings:
      event_subscriptions:
        request_url: https://your-site.example/api/chat/handoff/slack
@@ -102,7 +103,7 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
      token_rotation_enabled: false
    ```
 
-   - **The fewest scopes:** `chat:write` posts the requests and the visitor's messages, `channels:history` (or `groups:history`) reads a request's metadata once per thread and finds the thread of a message that gets a ✅, and `reactions:read` hears the ✅. Add `users:read` only with `names: true`.
+   - **The fewest scopes:** `chat:write` posts the requests and the visitor's messages, `channels:history` (or `groups:history`) reads a request's metadata once per thread and finds the thread of a message that gets a ✅, and `reactions:read` hears the ✅. Add `users:read` only with `names: true` or `avatars: true`.
    - **Socket Mode stays off:** it needs a process that runs all the time, which serverless hosts don't have. Slack calls the Request URL instead.
    - **Token rotation stays off:** the add-on takes one long-lived bot token.
 2. **Install it** to the workspace (**Install App**), and copy the **Bot User OAuth Token** (`xoxb-…`) into your app's environment as `SLACK_BOT_TOKEN`. Copy the **Signing Secret** (**Basic Information**, App Credentials) as `SLACK_SIGNING_SECRET`. Never put either in code or in a client bundle.
@@ -167,9 +168,17 @@ What Slack sends for a reply (its `mrkdwn`) becomes Markdown for the chat:
 - **Nothing arrives at all:** check that the Request URL shows **Verified** in the app's **Event Subscriptions**, that it subscribes to `message.channels` (or `message.groups`) and `reaction_added`, and that the deployment has the right `SLACK_SIGNING_SECRET`: a request with a wrong signature gets a bare `401`, and Slack lists the failed deliveries there.
 - **A file in the thread** gets the answer that files don't reach the visitor, once per file, even when Slack sends the event again.
 
+## Pictures
+
+By default a person's message shows their initials (or a person icon without a name). With `avatars: true` and a bot with `handoff.live.names`, it shows their Slack picture instead:
+
+- **The visitor's browser loads the picture from Slack's servers** (`*.slack-edge.com`), so Slack sees the visitor's IP address and when they chatted. No referrer is sent. That is why it is off by default: turn it on when your privacy notice covers it.
+- **Only pictures people uploaded** show: Slack's default pictures come from Gravatar, and the add-on leaves them out, so those people keep their initials. A picture that doesn't load gives way to the initials too.
+- **The chat's iframe allows them:** with `avatars`, the channel lists `https://*.slack-edge.com` as its picture origin, and the embed page's `img-src` adds it for a bot with names. A chat you render yourself with `@boldare/askdare/react` on a page with its own Content Security Policy needs `img-src https://*.slack-edge.com` there.
+
 ## What leaves your app
 
-What Slack receives and keeps under your workspace's retention: each request with the report's fields and the content the bot allows, the encrypted reference in its metadata, every message the visitor writes during a live chat, and the closing sentences. What the add-on reads from Slack: the request message once per thread and instance, the thread's first message for a ✅ on a message whose thread it doesn't know, and, with `names`, each person's profile names. See [Privacy](https://askdare.vercel.app/docs/privacy#live-chat).
+What Slack receives and keeps under your workspace's retention: each request with the report's fields and the content the bot allows, the encrypted reference in its metadata, every message the visitor writes during a live chat, and the closing sentences. What the add-on reads from Slack: the request message once per thread and instance, the thread's first message for a ✅ on a message whose thread it doesn't know, and, with `names` or `avatars`, each person's profile names and picture address. With `avatars`, each visitor's browser loads the pictures from Slack. See [Privacy](https://askdare.vercel.app/docs/privacy#live-chat).
 
 ## Try it in a free workspace
 

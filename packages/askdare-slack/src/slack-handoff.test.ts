@@ -562,7 +562,7 @@ describe('receive: replies', () => {
     expect((await receive(reply(ts, { ts: '1790000502.000100' }))).events).toHaveLength(1);
   });
 
-  it("reads the person's display name with names on, once per person", async () => {
+  it("reads the person's full name with names on, once per person", async () => {
     const named = createSlackHandoff({ ...options, names: true }, FAST);
     channel = named;
     slack.users.set('U0PERSON01', {
@@ -571,16 +571,21 @@ describe('receive: replies', () => {
       real_name: 'Anna Kowalska',
       profile: { display_name: 'Anna K', real_name: 'Anna Kowalska' },
     });
+    slack.users.set('U0HANDLE01', { id: 'U0HANDLE01', profile: { display_name: 'anna.k' } });
     const { ts } = await opened();
-    expect((await receive(reply(ts))).events[0]).toMatchObject({ name: 'Anna K' });
-    expect((await receive(reply(ts))).events[0]).toMatchObject({ name: 'Anna K' });
-    expect(slack.callsOf('users.info')).toHaveLength(1);
+    expect((await receive(reply(ts))).events[0]).toMatchObject({ name: 'Anna Kowalska' });
+    expect((await receive(reply(ts))).events[0]).toMatchObject({ name: 'Anna Kowalska' });
+    // Without a full name, the display name.
+    expect((await receive(reply(ts, { user: 'U0HANDLE01' }))).events[0]).toMatchObject({
+      name: 'anna.k',
+    });
+    expect(slack.callsOf('users.info')).toHaveLength(2);
     expect(slack.callsOf('users.info')[0]?.params).toEqual({ user: 'U0PERSON01' });
 
     // Nobody's profile is read for a thread that isn't a live chat.
     const mine = slack.add({ channel: CHANNEL, text: 'question' });
     await receive(reply(mine.ts, { user: 'U0OTHER001' }));
-    expect(slack.callsOf('users.info')).toHaveLength(1);
+    expect(slack.callsOf('users.info')).toHaveLength(2);
 
     // Without a name, or with users.info refused, the message still goes.
     const unknown = (await receive(reply(ts, { user: 'U0NOBODY01' }))).events[0];
@@ -592,6 +597,60 @@ describe('receive: replies', () => {
     const { ts } = await opened();
     expect((await receive(reply(ts))).events[0]).not.toHaveProperty('name');
     expect(slack.callsOf('users.info')).toEqual([]);
+  });
+
+  it("reads the person's small picture with avatars on, only from Slack's own servers", async () => {
+    const PICTURE = 'https://avatars.slack-edge.com/2026-12-01/1234_abcdef_72.png';
+    const pictured = createSlackHandoff({ ...options, avatars: true }, FAST);
+    channel = pictured;
+    // The chat may load pictures from there, and nowhere else.
+    expect(pictured.avatarOrigins).toEqual(['https://*.slack-edge.com']);
+    slack.users.set('U0PERSON01', {
+      id: 'U0PERSON01',
+      profile: { display_name: 'Anna K', image_72: PICTURE, image_512: `${PICTURE}?big` },
+    });
+    slack.users.set('U0GRAVATAR', {
+      id: 'U0GRAVATAR',
+      profile: { image_72: 'https://secure.gravatar.com/avatar/abc.jpg?s=72' },
+    });
+    slack.users.set('U0LOOKALIK', {
+      id: 'U0LOOKALIK',
+      profile: { image_72: 'https://avatars.slack-edge.com.evil.example/a.png' },
+    });
+    const { ts } = await opened();
+    const event = (await receive(reply(ts))).events[0];
+    expect(event).toMatchObject({ avatar: PICTURE });
+    // Names stay off: the picture alone.
+    expect(event).not.toHaveProperty('name');
+    await receive(reply(ts));
+    expect(slack.callsOf('users.info')).toHaveLength(1);
+    // A default picture from Gravatar, or another host, is left out: the chat shows initials.
+    for (const user of ['U0GRAVATAR', 'U0LOOKALIK', 'U0NOBODY01']) {
+      const other = (await receive(reply(ts, { user }))).events[0];
+      expect(other).toMatchObject({ kind: 'message' });
+      expect(other).not.toHaveProperty('avatar');
+    }
+    // Both on: one call gives both.
+    channel = createSlackHandoff({ ...options, names: true, avatars: true }, FAST);
+    const both = await opened();
+    expect((await receive(reply(both.ts))).events[0]).toMatchObject({
+      name: 'Anna K',
+      avatar: PICTURE,
+    });
+  });
+
+  it('reads no pictures by default, and lets the chat load none', async () => {
+    channel = createSlackHandoff({ ...options, names: true }, FAST);
+    slack.users.set('U0PERSON01', {
+      id: 'U0PERSON01',
+      profile: {
+        display_name: 'Anna K',
+        image_72: 'https://avatars.slack-edge.com/2026-12-01/1234_abcdef_72.png',
+      },
+    });
+    expect(channel.avatarOrigins).toBeUndefined();
+    const { ts } = await opened();
+    expect((await receive(reply(ts))).events[0]).not.toHaveProperty('avatar');
   });
 });
 

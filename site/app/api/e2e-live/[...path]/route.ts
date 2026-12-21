@@ -17,7 +17,8 @@ let chat: { readonly handlers: ChatHandlers; readonly channel: MemoryLiveChannel
 function enabled(): typeof chat {
   if (!e2eLiveEnabled()) return undefined;
   if (!chat) {
-    const channel = memoryLiveChannel();
+    // People's pictures come from a host the tests answer for in the browser (page.route).
+    const channel = memoryLiveChannel({ avatarOrigins: ['https://avatars.e2e.test'] });
     const handlers = createChatHandler({
       basePath: E2E_LIVE_BASE_PATH,
       bots: [e2eLiveBot],
@@ -35,6 +36,7 @@ interface PersonRequest {
   /** What the person writes; without it, the person ends the chat. */
   readonly text?: unknown;
   readonly name?: unknown;
+  readonly avatar?: unknown;
 }
 
 /** The person writes in the live chat where the visitor sent `to`, or ends it. */
@@ -55,6 +57,7 @@ async function person(request: Request, live: NonNullable<typeof chat>): Promise
           target,
           text: body.text,
           ...(typeof body.name === 'string' ? { name: body.name } : {}),
+          ...(typeof body.avatar === 'string' ? { avatar: body.avatar } : {}),
         }
       : { kind: 'end' as const, ref, id, target };
   const inbound = await live.channel.inbound(

@@ -48,3 +48,13 @@ export function isPersonName(value: unknown): value is string {
   if (typeof value !== 'string' || value.trim() !== value || value === '') return false;
   return [...value].length <= MAX_PERSON_NAME && !NOT_IN_NAME.test(value);
 }
+
+/**
+ * A person's picture as the server stores and sends it: an `https:` URL of at most 512 characters,
+ * a lowercase host and a path in the characters a URL needs: no spaces, quotes or angle brackets,
+ * since it goes into a developer note's first line.
+ */
+export const isAvatarUrl = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length <= 512 &&
+  /^https:\/\/[a-z0-9.-]+\/[\w\-.~/%?=&+:]*$/.test(value);

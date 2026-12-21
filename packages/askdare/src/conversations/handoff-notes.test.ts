@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { liveStateNote, personItems, storedLiveNote, visitorItems } from './handoff-notes';
+import { historyFromItems } from './history';
+import { visitorItem } from './items';
 import type { StoredItem } from './port';
 
 const AT = Date.UTC(2026, 11, 19, 10);
@@ -59,5 +61,92 @@ describe("a live chat's notes (ADR-0044, decision 3)", () => {
     expect(storedLiveNote(developer('[askdare:live] waiting soon'))).toBeUndefined();
     expect(storedLiveNote(developer('[askdare:live] visitor 1 extra'))).toBeUndefined();
     expect(storedLiveNote(developer('[askdare:live] person 1 <b>'))).toBeUndefined();
+  });
+
+  it("keeps a person's picture before their name, and reads notes written without one", () => {
+    const PICTURE = 'https://avatars.slack-edge.com/2026/1_a-b.c_72.png?x=1&y=2';
+    const [note] = personItems('Hi', AT, 'Anna Nowak', PICTURE);
+    expect(textOf(note).split('\n')[0]).toBe(`[askdare:live] person ${AT} ${PICTURE} Anna Nowak`);
+    expect(storedLiveNote(note as StoredItem)).toEqual({
+      kind: 'person',
+      at: AT,
+      name: 'Anna Nowak',
+      avatar: PICTURE,
+    });
+    expect(storedLiveNote(personItems('Hi', AT, undefined, PICTURE)[0] as StoredItem)).toEqual({
+      kind: 'person',
+      at: AT,
+      avatar: PICTURE,
+    });
+    // A picture that could break the line, or isn't https:, is never written.
+    for (const bad of [
+      'http://a.example.com/x.png',
+      'https://a.example.com/x y.png',
+      'https://a.example.com/x\n',
+    ]) {
+      expect(storedLiveNote(personItems('Hi', AT, 'Anna', bad)[0] as StoredItem)).toEqual({
+        kind: 'person',
+        at: AT,
+        name: 'Anna',
+      });
+    }
+  });
+});
+
+describe("a live chat's lines in the history (ADR-0044)", () => {
+  const at = (minute: number): number => AT + minute * 60_000;
+  const visitor = (text: string): StoredItem => visitorItem({ text });
+  const answer = (text: string): StoredItem => ({
+    id: `itm_${text}`,
+    type: 'message',
+    role: 'assistant',
+    parts: [{ type: 'text', text }],
+  });
+  const lines = (items: readonly StoredItem[], names = true) =>
+    historyFromItems(items, { names }).flatMap(({ text, notices }) =>
+      (notices ?? []).map((notice) => [text, notice.state, notice.name]),
+    );
+
+  it("starts a page with a long chat's copied note and shows no line for it", () => {
+    // The page starts after the chat's own notes: only the copies, each with a message.
+    const items = [
+      visitor('Still there?'),
+      liveStateNote('live', at(1), 'C1:1.2'),
+      ...visitorItems('Hello?', at(30)),
+      liveStateNote('live', at(1), 'C1:1.2'),
+      ...personItems('Yes', at(31), 'Anna'),
+      liveStateNote('ended', at(40), 'C1:1.2'),
+    ];
+    expect(lines(items)).toEqual([['Yes', 'ended', 'Anna']]);
+  });
+
+  it('names who joined from their first message and who wrote last at the end, only with names', () => {
+    const items = [
+      visitor('Hi'),
+      answer('Answer'),
+      liveStateNote('waiting', at(0), 'C1:1.2'),
+      ...visitorItems('Hello?', at(1)),
+      liveStateNote('live', at(2), 'C1:1.2'),
+      ...personItems('Anna here', at(2), 'Anna'),
+      ...personItems('Ola here', at(3), 'Ola'),
+      liveStateNote('ended', at(9), 'C1:1.2'),
+      // A second chat, asked under the same answer: nobody joined.
+      liveStateNote('waiting', at(20), 'C1:3.4'),
+      liveStateNote('missed', at(30), 'C1:3.4'),
+    ];
+    expect(lines(items)).toEqual([
+      ['Answer', 'waiting', undefined],
+      ['Hello?', 'live', 'Anna'],
+      ['Ola here', 'ended', 'Ola'],
+      ['Ola here', 'waiting', undefined],
+      ['Ola here', 'missed', undefined],
+    ]);
+    expect(lines(items, false).map(([, , name]) => name)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 });

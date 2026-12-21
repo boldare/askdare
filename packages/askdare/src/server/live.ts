@@ -112,6 +112,8 @@ export interface PersonMessage {
   readonly id: string;
   readonly text: string;
   readonly name?: string | undefined;
+  /** The person's picture, an `https:` URL from the live channel's `avatarOrigins`. */
+  readonly avatar?: string | undefined;
 }
 
 /** Where the live chat stands once its timeouts were applied. */
@@ -273,6 +275,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
   const sleep =
     config.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const liveBots = [...config.bots.values()].filter((bot) => bot.handoff?.live).map((b) => b.id);
+  const avatarOrigins = channel.avatarOrigins ?? [];
 
   const report = (what: string, error: unknown): void => {
     config.onError(
@@ -337,9 +340,12 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         if (note?.kind === 'person' && collecting && found.length < MAX_MESSAGES) {
           const text = textOf(owner);
           if (text !== '') {
-            found.push(
-              note.name ? { id: owner.id, text, name: note.name } : { id: owner.id, text },
-            );
+            found.push({
+              id: owner.id,
+              text,
+              ...(note.name ? { name: note.name } : {}),
+              ...(note.avatar ? { avatar: note.avatar } : {}),
+            });
           }
         }
       }
@@ -550,6 +556,9 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       return;
     }
     const live = bot.handoff.live;
+    // Who the person is, name and picture, is kept only for a bot that shows it.
+    const identity = (event: LiveEvent): [name: string | undefined, avatar: string | undefined] =>
+      live.names && event.kind === 'message' ? [event.name, event.avatar] : [undefined, undefined];
     const { conversationId } = reference;
     // A reply to a chat the model opened can arrive before its turn ends and notes the chat; the
     // turn may run up to `turnTimeoutMs`, so the event waits that long (`young` below).
@@ -577,7 +586,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             const items =
               event.kind === 'end'
                 ? [restated]
-                : [restated, ...personItems(event.text, time, live.names ? event.name : undefined)];
+                : [restated, ...personItems(event.text, time, ...identity(event))];
             await conversations.append(conversationId, items, { expect: info.version });
             if (event.kind === 'end') await close(event.target, 'person');
             return;
@@ -606,7 +615,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
               : found.depth >= REFRESH_DEPTH
                 ? [liveStateNote(record.state, record.at, event.target)]
                 : []),
-            ...personItems(event.text, time, live.names ? event.name : undefined),
+            ...personItems(event.text, time, ...identity(event)),
           ];
           await conversations.append(conversationId, items, { expect: info.version });
         },
@@ -711,7 +720,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       if (!(receipt?.response instanceof Response)) throw new AskdareError('unauthorized');
       const events = (Array.isArray(receipt.events) ? receipt.events : [])
         .slice(0, MAX_LIVE_EVENTS)
-        .flatMap((event) => checkedLiveEvent(event) ?? []);
+        .flatMap((event) => checkedLiveEvent(event, avatarOrigins) ?? []);
       if (events.length > 0) {
         // After the response, within the vendor's deadline; one by one, in the vendor's order.
         const work = (async () => {
@@ -740,5 +749,6 @@ export function personMessage(message: PersonMessage, names: boolean): HistoryMe
     attachments: 0,
     author: 'person',
     ...(names && message.name ? { name: message.name } : {}),
+    ...(names && message.avatar ? { avatar: message.avatar } : {}),
   };
 }

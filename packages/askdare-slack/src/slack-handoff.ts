@@ -25,6 +25,12 @@ export interface SlackHandoffOptions {
    * chat shows it only for a bot with `handoff.live.names`. Default `false`.
    */
   readonly names?: boolean | undefined;
+  /**
+   * Show each person's Slack picture in the chat, read with `users.info` (`users:read`) as the
+   * names are, for a bot with `handoff.live.names`. The visitor's browser loads it from Slack's
+   * servers, which then see the visitor's IP address. Default `false`: initials instead.
+   */
+  readonly avatars?: boolean | undefined;
 }
 
 /** How long the adapter's calls may take. Tests pass smaller values. */
@@ -57,6 +63,9 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_CACHED = 2000;
 /** How long a display name is kept. */
 const NAME_TTL_MS = 60 * 60 * 1000;
+/** Where Slack serves the pictures people upload: the only pictures the chat may load. */
+const AVATAR_ORIGIN = 'https://*.slack-edge.com';
+const AVATAR_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.slack-edge\.com\/[\w\-.~/%]*$/;
 
 /** A public or private channel's ID. */
 const CHANNEL = /^[CG][A-Z0-9]{6,20}$/;
@@ -206,11 +215,16 @@ export function createSlackHandoff(
   const signingSecret = parseCredential('signingSecret', options.signingSecret);
   const channelOption = parseChannel(options.channel);
   const names = options.names === true;
+  const avatars = options.avatars === true;
   /** `<channel>:<ts>` of a top-level message → its reference, or null when it isn't a request. */
   const parents = new Bounded<string | null>();
   /** `<channel>:<ts>` of a message in a thread this instance posted or saw → the thread's `ts`. */
   const threads = new Bounded<string>();
-  const people = new Bounded<{ readonly name: string | undefined; readonly at: number }>();
+  const people = new Bounded<{
+    readonly name: string | undefined;
+    readonly avatar: string | undefined;
+    readonly at: number;
+  }>();
   /** Events whose files notice this instance posted, so Slack's retries don't post it again. */
   const notified = new Bounded<true>();
   /** Slack's error codes already warned about, once per instance. */
@@ -354,28 +368,48 @@ export function createSlackHandoff(
     threads.set(`${channel}:${ts}`, threadTs);
   };
 
-  /** The person's display name, read with `users.info` and kept for an hour. */
-  async function nameOf(user: string, call: CallContext): Promise<string | undefined> {
+  /** The person's display name and picture, read with `users.info` and kept for an hour. */
+  async function personOf(
+    user: string,
+    call: CallContext,
+  ): Promise<{ readonly name?: string; readonly avatar?: string }> {
     const known = people.get(user);
-    if (known && Date.now() - known.at < NAME_TTL_MS) return known.name;
+    if (known && Date.now() - known.at < NAME_TTL_MS) return shown(known);
     try {
       const answer = await slackCall('users.info', { user }, call);
       const found = isObject(answer['user']) ? answer['user'] : {};
       const profile = isObject(found['profile']) ? found['profile'] : {};
-      const name = [profile['display_name'], profile['real_name'], found['real_name']]
+      // The full name, as most workspaces show it; the display name is often a handle.
+      const name = [profile['real_name'], found['real_name'], profile['display_name']]
         .map((value) => (typeof value === 'string' ? value.trim() : ''))
         .find((value) => value !== '');
-      people.set(user, { name, at: Date.now() });
-      return name;
+      // Slack's small size: the chat shows it at about 28 px, sharp on a dense screen.
+      const image = profile['image_72'];
+      const avatar = typeof image === 'string' && AVATAR_URL.test(image) ? image : undefined;
+      const person = { name, avatar, at: Date.now() };
+      people.set(user, person);
+      return shown(person);
     } catch {
-      return undefined;
+      return {};
     }
+  }
+
+  /** What the options let the chat show of a person. */
+  function shown(person: {
+    readonly name: string | undefined;
+    readonly avatar: string | undefined;
+  }): { readonly name?: string; readonly avatar?: string } {
+    return {
+      ...(names && person.name !== undefined ? { name: person.name } : {}),
+      ...(avatars && person.avatar !== undefined ? { avatar: person.avatar } : {}),
+    };
   }
 
   const ack = (): Response => new Response(null, { status: 200 });
 
   return {
     name: NAME,
+    ...(avatars ? { avatarOrigins: [AVATAR_ORIGIN] } : {}),
 
     async open(report: ChatHandoffReport, live) {
       const call = context(live?.signal, timings.budgetMs, true);
@@ -530,14 +564,14 @@ export function createSlackHandoff(
       const message = fromSlack(event['text']);
       if (message === undefined) return { response: ack(), events: [] };
       // Only for a reply in a live chat: nobody else's profile is read.
-      const name = names ? await nameOf(user, call) : undefined;
+      const person = names || avatars ? await personOf(user, call) : {};
       const reply: LiveEvent = {
         kind: 'message',
         ref: found.ref,
         id,
         target: `${channel}:${threadTs}`,
         text: message,
-        ...(name === undefined ? {} : { name }),
+        ...person,
       };
       return { response: ack(), events: [reply] };
     },
