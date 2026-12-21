@@ -559,6 +559,9 @@ importers:
       '@boldare/askdare-postgres':
         specifier: workspace:*
         version: link:../packages/askdare-postgres
+      '@boldare/askdare-slack':
+        specifier: workspace:*
+        version: link:../packages/askdare-slack
       '@boldare/askdare-upstash':
         specifier: workspace:*
         version: link:../packages/askdare-upstash

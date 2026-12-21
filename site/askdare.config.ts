@@ -6,6 +6,12 @@ import { bookCall, currentTime, exchangeRate } from './tools';
 
 // Origins allowed to embed the widget, comma-separated (the app's own origin is always allowed).
 const vectorStoreId = process.env.KB_VECTOR_STORE_ID;
+// The same three variables that give the route its Slack channel (slack.ts).
+const slackLive = Boolean(
+  process.env.SLACK_BOT_TOKEN &&
+    process.env.SLACK_SIGNING_SECRET &&
+    process.env.SLACK_HANDOFF_CHANNEL,
+);
 const allowedOrigins = (process.env.ASKDARE_ALLOWED_ORIGINS ?? '')
   .split(',')
   .map((origin) => origin.trim())
@@ -45,6 +51,9 @@ const assistant = {
     form: 'handoff',
     // The end-to-end tests ask for a person a dozen times a run from one address (100 is the most).
     ...(process.env.ASKDARE_E2E_LIMITS === '1' ? { limits: { perVisitorPerDay: 100 } } : {}),
+    // Live chat in a Slack thread when the route has a Slack channel (slack.ts): the team's replies
+    // show with the person's name, and the bot stays silent until a ✅ ends the chat.
+    ...(slackLive ? { live: { names: true } } : {}),
   },
   // Pages may describe themselves with askdare('configure', { context }); see docs/styling.md.
   pageContext: true,
