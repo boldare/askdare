@@ -53,6 +53,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
     "@boldare/askdare": "workspace:^",
+    "marked": "18.4.1",
     "publint": "^0.3.25",
     "tsdown": "^0.23.10"
   }
