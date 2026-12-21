@@ -223,14 +223,14 @@ Checked in Slack's docs on 2026-12-04.
 - **Opening:** `chat.postMessage` posts the report to the bot's channel, as plain text with the report's content level. `metadata` is `{ event_type: 'askdare_handoff', event_payload: { ref } }`.
   - Slack says metadata is readable by any member of the workspace. `ref` is encrypted, and the payload holds nothing else.
   - The message's `ts` is the thread, and `target` is `<channel>:<ts>`.
-  - The adapter then posts the instructions in the thread: "Reply in this thread to chat with the visitor. React with ✅ to the first message to end it."
+  - The adapter then posts the instructions in the thread: "Reply in this thread to chat with the visitor. Only text reaches them: files, edits and deletions don't. React with ✅ to any message here to end the chat."
   - [`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage), [message metadata](https://docs.slack.dev/messaging/message-metadata)
 - **The visitor's messages** go to the thread with `chat.postMessage` (`thread_ts`), within Slack's limit of about 1 message per second per channel. A `429` gets one retry after its `Retry-After`, within the request's deadline; otherwise the visitor sees a delivery error and can resend.
 - **Replies:** `message` events in a thread (`thread_ts` ≠ `ts`).
   - Slack documents that `message_replied` events lack their `subtype`, so the adapter detects replies by `thread_ts`.
   - Events with `bot_id` are skipped, the adapter's own posts among them. So are edits, deletions and other subtypes, and files: a person's file isn't forwarded, and the adapter answers in the thread that files don't reach the visitor.
-- **Finding the `ref` for a reply:** a reply's event doesn't carry its parent's metadata. The adapter reads the parent once with `conversations.history` (`latest` = `thread_ts`, `inclusive`, `limit: 1`, `include_all_metadata`) and keeps `thread_ts → ref` in a small per-instance cache. This is one read per thread per instance, not polling. `conversations.replies` is never used.
-- **Ending:** a ✅ (`white_check_mark`) reaction on the thread's first message, from `reaction_added` (`item.ts` is the parent's).
+- **Finding the `ref` for a reply:** a reply's event doesn't carry its parent's metadata. The adapter reads the parent once with `conversations.history` (`latest` = `thread_ts`, `inclusive`, `limit: 1`, `include_all_metadata`) and keeps `thread_ts → ref` in a small per-instance cache. This is one read per thread per instance, not polling. `conversations.replies` is never used to poll; see Ending for its one use.
+- **Ending:** a ✅ (`white_check_mark`) reaction on any message of the thread, from `reaction_added`. That event carries no `thread_ts`, so for a message the instance hasn't seen the adapter reads its thread's parent once with `conversations.replies` (`limit: 1`, same `*:history` scope) and checks it as a request below. *Amended after the first Slack test: people reacted to the message they were answering, not to the request.*
   - Slash commands can't be run in threads and don't carry a `thread_ts` ([slash commands](https://docs.slack.dev/interactivity/implementing-slash-commands)), so they can't end a specific chat.
   - A keyword reply ("end") was rejected: it is easy to type by accident.
 - **Verification:** `X-Slack-Signature` is `v0=` plus HMAC-SHA256 with the signing secret over `v0:<timestamp>:<raw body>`, compared in constant time. Timestamps more than 5 minutes off are refused. The URL verification challenge is answered after the signature check.
