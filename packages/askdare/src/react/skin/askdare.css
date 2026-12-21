@@ -414,6 +414,14 @@
     align-items: flex-end;
   }
 
+  /* Who wrote a person's message in a live chat (ADR-0044), above its bubble. */
+  [data-ask-part="author"]:where([data-ask-skin] *) {
+    color: var(--ask-color-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
   [data-ask-part="bubble"]:where([data-ask-skin] *) {
     padding: calc(var(--ask-space) * 1.25) calc(var(--ask-space) * 1.75);
     border-radius: var(--ask-radius);
@@ -755,11 +763,19 @@
     [data-ask-part="handoff-status"]:is(
       [data-state="unavailable"],
       [data-state="failed"],
-      [data-state="limited"]
+      [data-state="limited"],
+      [data-state="ended"],
+      [data-state="missed"]
     ),
     [data-ask-part="form-done"][data-state="expired"]
   ):where([data-ask-skin] *)::before {
     background: var(--ask-color-muted);
+  }
+
+  /* A live chat (ADR-0044) pulses while it waits for a person. */
+  [data-ask-part="handoff-status"][data-state="waiting"]:where([data-ask-skin] *)::before {
+    background: var(--ask-color-accent);
+    animation: ask-pulse 1.2s ease-in-out infinite;
   }
 
   [data-ask-part="handoff-status"][data-state="requested"]:where([data-ask-skin] *)::before {

@@ -20,7 +20,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0014](0014-runtime-language.md) | Changing the chat's language at runtime | Accepted |
 | [0015](0015-reply-options.md) | Reply options and tool UI payloads | Accepted |
 | [0016](0016-admin.md) | Admin: a console first, then an add-on with storage | Accepted (`onTranscript` in 0.6; extended by ADR-0032 in 0.7) |
-| [0017](0017-tool-renderers.md) | Tool results as React components (`toolRenderers`) | Accepted |
+| [0017](0017-tool-renderers.md) | Tool results as React components (`toolRenderers`) | Accepted (the rule that an addition makes room first superseded by ADR-0049) |
 | [0018](0018-embed-path.md) | Your own page inside the widget's iframe (`embedPath`) | Accepted |
 | [0019](0019-compliance-and-guardrails.md) | Compliance by default, guardrails and bot protection | Accepted |
 | [0020](0020-public-api-cleanup-0-5.md) | Public API clean-up for 0.5 | Accepted (point 4 superseded by ADR-0021) |
@@ -31,7 +31,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0025](0025-knowledge-index.md) | Retrieval we own: the `KnowledgeIndex` port and the `search_knowledge` tool | Accepted (spike S8, rerun in k2) |
 | [0026](0026-provider-path.md) | The provider path: one turn loop, provider profiles, then native adapters | Accepted (spikes S6a, S6b; 0.6 part built) |
 | [0027](0027-stream-resume.md) | Resuming an answer after a dropped connection | Accepted (spike S7, r1 to r3b; checked on Vercel) |
-| [0028](0028-react-budget-34-kb.md) | A 34 KB budget for the React entry, for Markdown fixes | Accepted |
+| [0028](0028-react-budget-34-kb.md) | A 34 KB budget for the React entry, for Markdown fixes | Accepted (decision 3, room first, superseded by ADR-0049) |
 | [0029](0029-compaction-for-item-stores.md) | Compaction for conversations in our own store | Accepted (spike S9, task 4) |
 | [0030](0030-handoff.md) | Handoff to a human | Accepted (tasks p1, c1 to c4; amended as built) |
 | [0031](0031-forms-and-leads.md) | Forms in the chat and leads | Accepted (tasks p3, c1 to c4; amended as built) |
@@ -46,8 +46,9 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0040](0040-studio.md) | Bots managed in a database: `@boldare/askdare-studio` | Proposed (waits on spike s12) |
 | [0041](0041-runtime-themes.md) | Themes switched at runtime | Accepted (task 0.9-x1; built by r1a to r1c and r2) |
 | [0043](0043-ai-sdk-and-ag-ui-adapters.md) | AI SDK UI and AG-UI on askdare's backend: adapters in the browser | Accepted (task 0.9-x3, spike s13; built in 0.9 by i1 and i2) |
-| [0044](0044-live-chat.md) | Live chat after a handoff, and the vendor adapters | Accepted (task 0.9-x4) |
+| [0044](0044-live-chat.md) | Live chat after a handoff, and the vendor adapters | Accepted (task 0.9-x4; decision 7's budget amended by ADR-0049) |
 | [0048](0048-agents-as-visitors.md) | Agents as visitors: the bot as an MCP server, and WebMCP from the loader | Proposed (for 0.15; waits on spike s14) |
+| [0049](0049-size-budgets.md) | Size budgets with headroom, and a hard budget for the loader | Accepted |
 
 ## Template
 

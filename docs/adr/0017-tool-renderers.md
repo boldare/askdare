@@ -1,6 +1,6 @@
 # ADR-0017: Tool results as React components (`toolRenderers`)
 
-- **Status:** Accepted
+- **Status:** Accepted (the rule that the next addition to the React entry makes room first is superseded by [ADR-0049](0049-size-budgets.md))
 - **Date:** 2026-11-20
 
 ## Context

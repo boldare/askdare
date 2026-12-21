@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { textsFor } from '../i18n/texts';
+import type { HistoryMessage } from '../protocol/history';
 import {
   activityFor,
   applyEvent,
+  applyLive,
   changeForm,
   failStreaming,
   fromHistory,
   translator,
 } from './reducer';
-import type { ChatMessage } from './state';
+import { type ChatMessage, type ChatState, canSend, liveChat } from './state';
 
 const t = translator(textsFor('en'));
 
@@ -163,6 +165,116 @@ describe('handoff and forms', () => {
       handoff: 'saved',
       forms: [{ callId: 'c1', state: 'expired' }],
     });
+  });
+});
+
+describe('a live chat (ADR-0044)', () => {
+  const message = (id: string, change: Partial<ChatMessage> = {}): ChatMessage => ({
+    id,
+    role: 'assistant',
+    text: id,
+    citations: [],
+    attachments: 0,
+    status: 'done',
+    ...change,
+  });
+  const person = (id: string, name?: string): HistoryMessage => ({
+    id,
+    role: 'assistant',
+    text: `From ${id}`,
+    citations: [],
+    attachments: 0,
+    author: 'person',
+    ...(name ? { name } : {}),
+  });
+  const asked = [
+    message('u1', { role: 'user' }),
+    message('a1', { handoff: 'waiting' }),
+    message('u2', { role: 'user' }),
+  ];
+
+  it('puts the state on the answer that asked for a person, and appends the replies', () => {
+    const after = applyLive(asked, { state: 'live', messages: [person('p1', 'Anna')] });
+    expect(after.map(({ id, handoff }) => [id, handoff])).toEqual([
+      ['u1', undefined],
+      ['a1', 'live'],
+      ['u2', undefined],
+      ['p1', undefined],
+    ]);
+    expect(after.at(-1)).toEqual({
+      id: 'p1',
+      role: 'assistant',
+      text: 'From p1',
+      citations: [],
+      attachments: 0,
+      author: 'person',
+      name: 'Anna',
+      status: 'done',
+      handoff: undefined,
+    });
+  });
+
+  it('keeps every message as it was when nothing changed', () => {
+    const after = applyLive(asked, { state: 'waiting', messages: [] });
+    expect(after).toHaveLength(3);
+    for (const [index, item] of after.entries()) expect(item).toBe(asked[index]);
+  });
+
+  it('shows each reply once: those up to the last one shown are there already', () => {
+    const shown = applyLive(asked, { state: 'live', messages: [person('p1'), person('p2')] });
+    // A read without a cursor brings the whole live chat again, after a reload for example.
+    const again = applyLive(shown, {
+      state: 'live',
+      messages: [person('p1'), person('p2'), person('p3')],
+    });
+    expect(again.map(({ id }) => id)).toEqual(['u1', 'a1', 'u2', 'p1', 'p2', 'p3']);
+  });
+
+  it('leaves out replies older than the page shown', () => {
+    const page = [...asked, fromHistory(person('p2'))];
+    const after = applyLive(page, {
+      state: 'live',
+      messages: [person('p1'), person('p2'), person('p3')],
+    });
+    expect(after.map(({ id }) => id)).toEqual(['u1', 'a1', 'u2', 'p2', 'p3']);
+  });
+
+  it('puts a live state on the latest answer when none asked for a person, never on the visitor’s', () => {
+    const visited = [message('a0'), message('u1', { role: 'user' })];
+    expect(
+      applyLive(visited, { state: 'live', messages: [] }).map(({ handoff }) => handoff),
+    ).toEqual(['live', undefined]);
+    // With no answer at all, nothing to put it on.
+    const alone = [message('u1', { role: 'user' })];
+    expect(applyLive(alone, { state: 'live', messages: [] })[0]).toBe(alone[0]);
+    // A chat that is over, or that never was, shows nothing.
+    for (const state of ['ended', 'missed'] as const) {
+      expect(applyLive(visited, { state, messages: [] })[0]).toBe(visited[0]);
+    }
+  });
+
+  it("knows a live chat by the latest handoff's state", () => {
+    expect(liveChat(asked)).toBe('waiting');
+    expect(liveChat(applyLive(asked, { state: 'live', messages: [] }))).toBe('live');
+    for (const state of ['ended', 'missed', 'sent', 'requested'] as const) {
+      expect(liveChat(applyLive(asked, { state, messages: [] }))).toBeUndefined();
+    }
+    // An older handoff doesn't count once a newer one ended.
+    expect(liveChat([...asked, message('a2', { handoff: 'missed' })])).toBeUndefined();
+    expect(liveChat([])).toBeUndefined();
+  });
+
+  it('sends files only to the bot: with a person, only a draft can go', () => {
+    const state = {
+      phase: 'ready',
+      busy: false,
+      draft: '',
+      files: [{ key: 'f', name: 'a.pdf', status: 'ready' }],
+      messages: asked,
+    } as unknown as ChatState;
+    expect(canSend(state)).toBe(false);
+    expect(canSend({ ...state, draft: 'Hi' })).toBe(true);
+    expect(canSend({ ...state, messages: [] })).toBe(true);
   });
 });
 

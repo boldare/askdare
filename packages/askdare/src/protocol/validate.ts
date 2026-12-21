@@ -22,7 +22,8 @@ import {
   MIN_FORM_OPTIONS,
 } from './forms';
 import { HANDOFF_STATES, type HandoffResponse, type HandoffState } from './handoff';
-import { HISTORY_CURSOR_MAX, type HistoryResponse } from './history';
+import { HISTORY_CURSOR_MAX, type HistoryMessage, type HistoryResponse } from './history';
+import { isPersonName, LIVE_CURSOR_MAX, type LiveResponse, MAX_LIVE_TEXT } from './live';
 import { isReplyList } from './replies';
 import { isToolUiData, MAX_TOOL_UI, TOOL_NAME } from './tool-ui';
 
@@ -308,7 +309,7 @@ export function parseEvent(value: unknown): ProtocolEvent | undefined {
   return fields && ({ type, ...fields } as ProtocolEvent);
 }
 
-const historyMessage = object({
+const HISTORY_MESSAGE = object({
   id: string(1, 256),
   role: among(['user', 'assistant']),
   text: string(0),
@@ -331,7 +332,26 @@ const historyMessage = object({
     'callId',
   ),
   'approval?': object({ ...APPROVAL, state: among(APPROVAL_STATES), 'handle?': approvalHandle }),
+  // A person's message in a live chat (ADR-0044).
+  'author?': among(['person']),
+  'name?': is(isPersonName),
 });
+
+/**
+ * One history message. A person's is an answer with text only, and only it may have a name: the
+ * fields kept are the five every message has, `author` and maybe `name`.
+ */
+const historyMessage: Parse = (value) => {
+  const message = HISTORY_MESSAGE(value) as HistoryMessage | undefined;
+  return message &&
+    (message.author
+      ? message.role === 'assistant' &&
+        message.citations.length + message.attachments === 0 &&
+        Object.keys(message).length === ('name' in message ? 7 : 6)
+      : !('name' in message))
+    ? message
+    : undefined;
+};
 
 /** The answer of `POST /history`, or undefined when it breaks the protocol. */
 export function parseHistory(value: unknown): HistoryResponse | undefined {
@@ -339,4 +359,17 @@ export function parseHistory(value: unknown): HistoryResponse | undefined {
     messages: list(historyMessage, 0),
     'before?': string(1, HISTORY_CURSOR_MAX),
   }) as HistoryResponse | undefined;
+}
+
+/** The answer of `POST /live` (ADR-0044), or undefined when it breaks the protocol. */
+export function parseLive(value: unknown): LiveResponse | undefined {
+  return shape(value, {
+    state: handoff,
+    // Only a person's messages.
+    messages: list((message) => {
+      const parsed = historyMessage(message) as HistoryMessage | undefined;
+      return parsed?.author && parsed.text.length <= MAX_LIVE_TEXT ? parsed : undefined;
+    }, 0),
+    'after?': string(1, LIVE_CURSOR_MAX),
+  }) as LiveResponse | undefined;
 }

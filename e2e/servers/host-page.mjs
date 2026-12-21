@@ -5,13 +5,19 @@
 // CSP that enforces Trusted Types), greeting-off (data-greeting="off").
 // ?lang= sets the page language, which a bot with locale 'auto' follows.
 // ?bot=space embeds Mission Control, whose iframe shows the site's own page (embedPath, ADR-0018).
+// ?bot=live embeds the live chat bot of the e2e tests (site/e2e-live.ts), from its own route.
 import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 
 const APP_ORIGIN = process.env.APP_ORIGIN ?? 'http://localhost:3100';
 const PORTS = [Number(process.env.HOST_PORT ?? 4000), Number(process.env.FOREIGN_PORT ?? 4001)];
 const SRC = `${APP_ORIGIN}/api/chat/widget.js?bot=support`;
-const BOTS = ['support', 'space'];
+const BOTS = ['support', 'space', 'live'];
+/** The loader of a bot: the live chat bot has its own route. */
+const loader = (bot) =>
+  bot === 'live'
+    ? `${APP_ORIGIN}/api/e2e-live/widget.js?bot=live`
+    : `${APP_ORIGIN}/api/chat/widget.js?bot=${bot}`;
 
 const VARIANTS = {
   default: `<script src="${SRC}" async></script>`,
@@ -114,7 +120,7 @@ const body = (variant, bot) =>
   (variant === 'identity' || variant === 'forged'
     ? identityVariant(variant === 'forged', bot)
     : (VARIANTS[variant] ?? VARIANTS.default)
-  ).replaceAll(SRC, `${APP_ORIGIN}/api/chat/widget.js?bot=${bot}`);
+  ).replaceAll(SRC, loader(bot));
 
 const page = (port, variant, lang, bot) => `<!doctype html>
 <html${lang === 'none' ? '' : ` lang="${lang}"`}>

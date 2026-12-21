@@ -23,6 +23,8 @@ const STATES = [
   'form-errors',
   'approval',
   'approval-answered',
+  'live-waiting',
+  'live',
 ];
 
 /** axe violations as readable lines, optionally only inside one element. */
