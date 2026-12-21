@@ -1,6 +1,6 @@
 // A fake Slack for the tests, written from Slack's Web API and Events API docs (checked on
-// 2026-12-20): chat.postMessage, conversations.history with metadata, users.info, and signed event
-// requests. Not exported by the package.
+// 2026-12-20): chat.postMessage, conversations.history and conversations.replies with metadata,
+// users.info, and signed event requests. Not exported by the package.
 import { createHmac } from 'node:crypto';
 import { type HttpHandler, HttpResponse, http } from 'msw';
 
@@ -20,7 +20,11 @@ export type ScriptedAnswer =
   | 'hang'
   | 'network';
 
-export type FakeMethod = 'chat.postMessage' | 'conversations.history' | 'users.info';
+export type FakeMethod =
+  | 'chat.postMessage'
+  | 'conversations.history'
+  | 'conversations.replies'
+  | 'users.info';
 
 export interface RecordedCall {
   readonly method: FakeMethod;
@@ -156,6 +160,29 @@ export function fakeSlack(): FakeSlack {
           ...(metadata && message.metadata ? { metadata: message.metadata } : {}),
         }));
       return { ok: true, messages: found, has_more: false };
+    }),
+    handler('conversations.replies', (params) => {
+      const metadata = params['include_all_metadata'] === 'true';
+      const limit = Number(params['limit'] ?? 1000);
+      const inChannel = messages.filter((message) => message.channel === params['channel']);
+      const found = inChannel.find((message) => message.ts === params['ts']);
+      if (!found) return { ok: false, error: 'thread_not_found' };
+      // The thread of a parent or of any reply in it: the parent first, then its replies.
+      const root = found.threadTs ?? found.ts;
+      const thread = inChannel.filter((message) => (message.threadTs ?? message.ts) === root);
+      const replies = thread.length > 1;
+      return {
+        ok: true,
+        messages: thread.slice(0, limit).map((message) => ({
+          type: 'message',
+          ts: message.ts,
+          text: message.text,
+          ...(replies ? { thread_ts: root } : {}),
+          ...(message.appId ? { app_id: message.appId, bot_id: BOT_ID } : { user: 'U0PERSON01' }),
+          ...(metadata && message.metadata ? { metadata: message.metadata } : {}),
+        })),
+        has_more: thread.length > limit,
+      };
     }),
     handler('users.info', (params) => {
       const user = users.get(String(params['user']));

@@ -484,6 +484,9 @@ importers:
       '@boldare/askdare':
         specifier: workspace:^
         version: link:../askdare
+      marked:
+        specifier: 18.4.1
+        version: 18.4.1
       publint:
         specifier: ^0.3.25
         version: 0.3.25

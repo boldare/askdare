@@ -104,6 +104,23 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
 const text = (value: unknown, pattern: RegExp): string | undefined =>
   typeof value === 'string' && pattern.test(value) ? value : undefined;
 
+/** The first message of a `conversations.history` or `conversations.replies` answer. */
+function firstMessage(answer: Json): Json | undefined {
+  const messages = answer['messages'];
+  return Array.isArray(messages) && isObject(messages[0]) ? messages[0] : undefined;
+}
+
+/** The sealed reference of a request message this app posted, or null for any other message. */
+function requestRef(message: Json, appId: string): string | null {
+  const metadata = isObject(message['metadata']) ? message['metadata'] : undefined;
+  const payload = isObject(metadata?.['event_payload']) ? metadata['event_payload'] : undefined;
+  const profile = isObject(message['bot_profile']) ? message['bot_profile'] : undefined;
+  const poster = text(message['app_id'], APP) ?? text(profile?.['app_id'], APP);
+  // Any app in the workspace can post metadata; only this app's requests count.
+  if (metadata?.['event_type'] !== EVENT_TYPE || poster !== appId) return null;
+  return text(payload?.['ref'], REFERENCE) ?? null;
+}
+
 function parseCredential(name: string, value: unknown): string {
   if (typeof value !== 'string' || value === '' || /[\s\p{Zl}\p{Zp}]/u.test(value)) {
     throw new TypeError(`${PREFIX} \`${name}\` must be a non-empty string with no spaces.`);
@@ -184,6 +201,10 @@ function parseTarget(target: string): { readonly channel: string; readonly ts: s
 
 /** What the parent lookup found: the sealed reference, nothing (not ours), or a failure. */
 type Parent = { readonly ref: string } | 'none' | 'failed';
+/** The chat a message belongs to: its thread's reference and `ts`, nothing, or a failure. */
+type Thread = { readonly ref: string; readonly threadTs: string } | 'none' | 'failed';
+/** Slack's codes for a message that is gone: nothing to fix in the setup. */
+const GONE: ReadonlySet<string> = new Set(['thread_not_found', 'message_not_found']);
 
 /** `slackHandoff` with its timings as a parameter, for the tests. */
 export function createSlackHandoff(
@@ -197,6 +218,8 @@ export function createSlackHandoff(
   const avatars = options.avatars === true;
   /** `<channel>:<ts>` of a top-level message → its reference, or null when it isn't a request. */
   const parents = new Bounded<string | null>();
+  /** `<channel>:<ts>` of a message in a thread this instance posted or saw → the thread's `ts`. */
+  const threads = new Bounded<string>();
   const people = new Bounded<{
     readonly name: string | undefined;
     readonly avatar: string | undefined;
@@ -290,24 +313,60 @@ export function createSlackHandoff(
       warnOnce(error);
       return 'none';
     }
-    const messages = answer['messages'];
-    const message = Array.isArray(messages) && isObject(messages[0]) ? messages[0] : undefined;
+    const message = firstMessage(answer);
     // `latest` with `inclusive` returns the message at `ts`, or an older one when `ts` is a reply
     // or gone: only the message itself counts.
-    let ref: string | null = null;
-    if (message && message['ts'] === ts) {
-      const metadata = isObject(message['metadata']) ? message['metadata'] : undefined;
-      const payload = isObject(metadata?.['event_payload']) ? metadata['event_payload'] : undefined;
-      const profile = isObject(message['bot_profile']) ? message['bot_profile'] : undefined;
-      const poster = text(message['app_id'], APP) ?? text(profile?.['app_id'], APP);
-      // Any app in the workspace can post metadata; only this app's requests count.
-      if (metadata?.['event_type'] === EVENT_TYPE && poster === appId) {
-        ref = text(payload?.['ref'], REFERENCE) ?? null;
-      }
-    }
+    const ref = message && message['ts'] === ts ? requestRef(message, appId) : null;
     parents.set(key, ref);
     return ref === null ? 'none' : { ref };
   }
+
+  /**
+   * The live chat of the message at `<channel>:<ts>`, for a ✅ on it: the request itself, or any
+   * message in its thread. The thread is known from this instance's posts and the replies it has
+   * seen; otherwise `conversations.replies` (the same `channels:history` scope) reads it once,
+   * with the thread's parent first. The parent is then checked as for a reply.
+   */
+  async function chatOf(
+    channel: string,
+    ts: string,
+    appId: string,
+    call: CallContext,
+  ): Promise<Thread> {
+    const key = `${channel}:${ts}`;
+    let threadTs = parents.has(key) ? ts : threads.get(key);
+    if (threadTs === undefined) {
+      let answer: Json;
+      try {
+        answer = await slackCall(
+          'conversations.replies',
+          { channel, ts, limit: 1, include_all_metadata: true },
+          call,
+        );
+      } catch (error) {
+        if (error instanceof SlackHandoffError && error.transient) return 'failed';
+        if (!(error instanceof SlackHandoffError && GONE.has(error.code ?? ''))) warnOnce(error);
+        return 'none';
+      }
+      const first = firstMessage(answer);
+      const firstTs = text(first?.['ts'], TS);
+      // A message with no replies has no `thread_ts`: it is its own thread.
+      threadTs = text(first?.['thread_ts'], TS) ?? (firstTs === ts ? ts : undefined);
+      if (!first || threadTs === undefined) return 'none';
+      threads.set(key, threadTs);
+      const threadKey = `${channel}:${threadTs}`;
+      if (firstTs === threadTs && !parents.has(threadKey)) {
+        parents.set(threadKey, requestRef(first, appId));
+      }
+    }
+    const found = await parent(channel, threadTs, appId, call);
+    return typeof found === 'string' ? found : { ref: found.ref, threadTs };
+  }
+
+  /** Remembers the thread of a message this instance posted or saw, for a ✅ on it. */
+  const remember = (channel: string, ts: string, threadTs: string): void => {
+    threads.set(`${channel}:${ts}`, threadTs);
+  };
 
   /** The person's display name and picture, read with `users.info` and kept for an hour. */
   async function personOf(
@@ -367,20 +426,20 @@ export function createSlackHandoff(
       );
       if (live) {
         // The chat is open even if this fails: the team can still reply in the thread.
-        await post(
-          { channel: request.channel, thread_ts: request.ts, text: INSTRUCTIONS },
-          call,
-        ).catch(() => undefined);
+        await post({ channel: request.channel, thread_ts: request.ts, text: INSTRUCTIONS }, call)
+          .then((posted) => remember(posted.channel, posted.ts, request.ts))
+          .catch(() => undefined);
       }
       return `${request.channel}:${request.ts}`;
     },
 
     async send(target, message, signal) {
       const thread = parseTarget(target);
-      await post(
+      const posted = await post(
         { channel: thread.channel, thread_ts: thread.ts, text: slackText(message.text) },
         context(signal, timings.budgetMs, true),
       );
+      remember(posted.channel, posted.ts, thread.ts);
     },
 
     async close(target, reason, signal) {
@@ -447,10 +506,16 @@ export function createSlackHandoff(
         ) {
           return { response: ack(), events: [] };
         }
-        const found = await parent(channel, ts, appId, call);
+        // A ✅ on any message of a live chat's thread ends it, under the same checks as a reply.
+        const found = await chatOf(channel, ts, appId, call);
         if (found === 'failed') return failed;
         if (found === 'none') return { response: ack(), events: [] };
-        const end: LiveEvent = { kind: 'end', ref: found.ref, id, target: `${channel}:${ts}` };
+        const end: LiveEvent = {
+          kind: 'end',
+          ref: found.ref,
+          id,
+          target: `${channel}:${found.threadTs}`,
+        };
         return { response: ack(), events: [end] };
       }
 
@@ -484,6 +549,7 @@ export function createSlackHandoff(
       const found = await parent(channel, threadTs, appId, call);
       if (found === 'failed') return failed;
       if (found === 'none') return { response: ack(), events: [] };
+      remember(channel, ts, threadTs);
       if (hasFiles) {
         // Once per event: Slack's retry of an event this instance answered (its answer was slow)
         // doesn't post it again, and a retry after a `503` (nothing posted yet) does.
@@ -515,7 +581,7 @@ export function createSlackHandoff(
 /**
  * A live channel in Slack (ADR-0044, decision 8): each request for a person is posted to a
  * channel, and with live chat it opens a thread there. The team answers the visitor in the thread
- * and ends the chat with a ✅ reaction on the request. Slack calls
+ * and ends the chat with a ✅ reaction on the request or any message in its thread. Slack calls
  * `POST <basePath>/handoff/slack`, verified by the app's signing secret. Uses `fetch` and
  * `node:crypto`, with no Slack SDK. It logs only a setup mistake that makes replies do nothing,
  * once per Slack error code, with no token, channel, text or person in it.

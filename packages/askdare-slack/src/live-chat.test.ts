@@ -223,7 +223,7 @@ describe('slackHandoff on the live chat path', () => {
     });
 
     // A person replies in the thread: verified, acknowledged, applied after the response.
-    const first = reply(ts, { text: `${PERSON_TEXT} <https://example.com|docs>` });
+    const first = reply(ts, { text: `${PERSON_TEXT} *see* <https://example.com|docs>` });
     const acked = await handle(signedRequest(INBOUND, first));
     expect(acked.status).toBe(200);
     await vi.waitFor(async () => {
@@ -232,7 +232,7 @@ describe('slackHandoff on the live chat path', () => {
       expect(read.messages).toEqual([
         expect.objectContaining({
           author: 'person',
-          text: `${PERSON_TEXT} [docs](https://example.com/)`,
+          text: `${PERSON_TEXT} **see** [docs](https://example.com/)`,
         }),
       ]);
     });
@@ -248,8 +248,11 @@ describe('slackHandoff on the live chat path', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect((await chat.read()).messages).toHaveLength(1);
 
-    // ✅ on the request ends it, and the thread is told.
-    expect((await handle(signedRequest(INBOUND, reaction(ts)))).status).toBe(200);
+    // ✅ on any message of the thread, here the visitor's, ends it, and the thread is told.
+    const visitorMessage = slack.messages.find((message) => message.text.startsWith(VISITOR_TEXT));
+    expect(visitorMessage?.threadTs).toBe(ts);
+    const done = await handle(signedRequest(INBOUND, reaction(visitorMessage?.ts ?? '')));
+    expect(done.status).toBe(200);
     await vi.waitFor(async () => {
       expect((await chat.read()).state).toBe('ended');
     });
