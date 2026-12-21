@@ -49,6 +49,8 @@ export const GALLERY_STATES = [
   'form-errors',
   'approval',
   'approval-answered',
+  'live-waiting',
+  'live',
 ] as const;
 export type GalleryState = (typeof GALLERY_STATES)[number];
 

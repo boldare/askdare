@@ -55,6 +55,11 @@ export interface FakeServerOptions {
   readonly handoff?: (body: Record<string, unknown>) => unknown;
   /** Answers `POST /forms`: a body sent as JSON, or a `Response` as it is. Without it, 404. */
   readonly submitForm?: (body: Record<string, unknown>) => unknown;
+  /**
+   * Answers `POST /live` (ADR-0044): a body sent as JSON, or a `Response` as it is. It gets the
+   * request's signal too. Without it, 404.
+   */
+  readonly live?: (body: Record<string, unknown>, signal?: AbortSignal) => unknown;
 }
 
 export interface FakeServer {
@@ -174,6 +179,13 @@ export function fakeServer(options: FakeServerOptions = {}): FakeServer {
         const answer: unknown = await (path === '/handoff'
           ? options.handoff
           : options.submitForm)?.(body);
+        if (answer === undefined)
+          return Response.json({ error: { code: 'not_found' } }, { status: 404 });
+        return answer instanceof Response ? answer : Response.json(answer);
+      }
+      case '/live': {
+        const answer: unknown = await options.live?.(body, init?.signal ?? undefined);
+        if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         if (answer === undefined)
           return Response.json({ error: { code: 'not_found' } }, { status: 404 });
         return answer instanceof Response ? answer : Response.json(answer);

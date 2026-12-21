@@ -21,8 +21,9 @@ describe('dictionaries', () => {
   it.each(['cs', 'de', 'es', 'fr', 'it', 'pl'])('translate every key into %s', (locale) => {
     const english = textsFor('en');
     const own = textsFor(locale);
-    // Words that read the same in the language, such as "Online" or "Sources", may match English.
-    const same = new Set(['welcome.online', 'message.sources', 'header.title']);
+    // Words that read the same in the language, such as "Online", "Sources" or "Team", may match
+    // English.
+    const same = new Set(['welcome.online', 'message.sources', 'header.title', 'handoff.person']);
     const untranslated = Object.keys(english).filter(
       (key) => own[key] === english[key] && !same.has(key),
     );

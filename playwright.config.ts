@@ -59,9 +59,9 @@ export default defineConfig({
     },
     {
       // A phone (touch, a narrow viewport, the full-screen panel): the embedding, accessibility, the
-      // chat inside a page, forms, handoff and approving a call. Part of `pnpm e2e`.
+      // chat inside a page, forms, handoff, live chat and approving a call. Part of `pnpm e2e`.
       name: 'mobile',
-      testMatch: /(embed|a11y|inline|replies|space|forms|handoff|approval)\.spec\.ts/,
+      testMatch: /(embed|a11y|inline|replies|space|forms|handoff|live-chat|approval)\.spec\.ts/,
       use: {
         ...devices['Pixel 7'],
         // The fake microphone of the chromium project, for dictation.
@@ -199,6 +199,8 @@ export default defineConfig({
         ASKDARE_E2E_DATABASE_URL: E2E_DATABASE_URL ?? '',
         // Turns on the chat with its own file store (site/app/api/e2e-files) for e2e/files.spec.ts.
         ASKDARE_E2E_FILES: '1',
+        // Turns on the live chat bot (site/e2e-live.ts, site/app/api/e2e-live) for e2e/live-chat.spec.ts.
+        ASKDARE_E2E_LIVE: '1',
         // Handoffs go to the test webhook (e2e/servers/webhook.mjs), over HTTPS it trusts.
         HANDOFF_WEBHOOK_URL: WEBHOOK_URL,
         HANDOFF_WEBHOOK_SECRET: WEBHOOK_SECRET,

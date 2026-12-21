@@ -20,6 +20,8 @@ const STATES = [
   'form-errors',
   'approval',
   'approval-answered',
+  'live-waiting',
+  'live',
 ];
 
 async function render(page: Page, query: Record<string, string>): Promise<void> {

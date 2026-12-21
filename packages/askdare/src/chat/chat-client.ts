@@ -359,21 +359,27 @@ export class ChatClient {
   }
 
   /**
-   * Posts to `/handoff` (the visitor's button, ADR-0030) or `/forms` (a form's values, ADR-0031)
-   * with the conversation's resume token. Resolves to the status (0 when nothing came back) and the
-   * JSON body, with the message to show when the request failed. Never throws.
+   * Posts to `/handoff` (the visitor's button, ADR-0030), `/forms` (a form's values, ADR-0031) or
+   * `/live` (a live chat, ADR-0044) with the conversation's resume token. Resolves to the status
+   * (0 when nothing came back) and the JSON body, with the message to show when the request
+   * failed, `signal` aborting it included. Never throws.
    */
   async post(
-    path: '/handoff' | '/forms',
+    path: '/handoff' | '/forms' | '/live',
     values: Readonly<Record<string, unknown>> = {},
+    signal?: AbortSignal,
   ): Promise<{ readonly status: number; readonly body?: unknown; readonly error?: string }> {
     try {
-      const response = await this.#authorized('POST', path, () =>
-        json({
-          botId: this.#options.botId,
-          resumeToken: this.#options.storage.get(this.#resumeKey()),
-          ...values,
-        }),
+      const response = await this.#authorized(
+        'POST',
+        path,
+        () =>
+          json({
+            botId: this.#options.botId,
+            resumeToken: this.#options.storage.get(this.#resumeKey()),
+            ...values,
+          }),
+        signal,
       );
       const read = response.json().catch(() => undefined);
       return {

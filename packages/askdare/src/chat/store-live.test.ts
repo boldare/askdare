@@ -1,0 +1,605 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProtocolEvent } from '../protocol/events';
+import type { HistoryMessage } from '../protocol/history';
+import type { LiveResponse } from '../protocol/live';
+import type { ChatEvent } from './events';
+import type { ChatState } from './state';
+import { memoryStorage } from './storage';
+import { createChatStore } from './store';
+import {
+  echo,
+  type FakeServerOptions,
+  fakeServer,
+  testClient,
+  testConfig,
+} from './testing/fake-server';
+
+/*
+ * A live chat after a handoff (ADR-0044): the chat reads `POST /live` while a person is asked or
+ * writing, and the visitor's messages go to them there.
+ */
+
+type Page = EventTarget & { hidden: boolean; visibilityState: 'visible' | 'hidden' };
+let page: Page;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  page = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' as const });
+  vi.stubGlobal('document', page);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** Lets requests and their answers finish, without letting time pass. */
+async function until(store: { getSnapshot(): ChatState }, check: (state: ChatState) => boolean) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (check(store.getSnapshot())) return;
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  throw new Error(`State never matched: ${JSON.stringify(store.getSnapshot())}`);
+}
+
+const settle = async (): Promise<void> => {
+  for (let index = 0; index < 20; index += 1) await vi.advanceTimersByTimeAsync(0);
+};
+
+const setVisible = (visible: boolean): void => {
+  page.hidden = !visible;
+  page.visibilityState = visible ? 'visible' : 'hidden';
+  page.dispatchEvent(new Event('visibilitychange'));
+};
+
+const person = (id: string, text: string, name?: string): HistoryMessage => ({
+  id,
+  role: 'assistant',
+  text,
+  citations: [],
+  attachments: 0,
+  author: 'person',
+  ...(name ? { name } : {}),
+});
+
+/** A conversation whose answer asked for a person, who is now asked (`waiting`) or writing. */
+const handedOff = (state: 'waiting' | 'live'): HistoryMessage[] => [
+  { id: 'h1', role: 'user', text: 'I want a person', citations: [], attachments: 0 },
+  {
+    id: 'h2',
+    role: 'assistant',
+    text: 'I asked the team.',
+    citations: [],
+    attachments: 0,
+    handoff: { state },
+  },
+];
+
+async function ready(options: FakeServerOptions, config = testConfig()) {
+  const storage = memoryStorage();
+  storage.set('askdare:support:resume', 'resume-1');
+  const server = fakeServer(options);
+  const store = createChatStore(config, { client: testClient(server, storage) });
+  const seen: ChatEvent[] = [];
+  store.onEvent((event) => seen.push(event));
+  store.start();
+  await until(store, (state) => state.phase === 'ready');
+  const reads = () => server.requests.filter((request) => request.path === '/live');
+  return { server, store, seen, reads };
+}
+
+/** A `POST /live` that answers from a list, one answer per request, then the last one again. */
+function answers(...list: LiveResponse[]) {
+  let index = 0;
+  return (): LiveResponse => {
+    const answer = list[Math.min(index, list.length - 1)];
+    index += 1;
+    return answer as LiveResponse;
+  };
+}
+
+describe('a live chat', () => {
+  it('reads every 3 s while waiting, shows each reply once and stops when the chat ends', async () => {
+    const { store, seen, reads } = await ready({
+      history: handedOff('waiting'),
+      live: answers(
+        { state: 'waiting', messages: [], after: 'c1' },
+        { state: 'live', messages: [person('p1', 'Hi, I am **Anna**.', 'Anna')], after: 'c2' },
+        { state: 'live', messages: [], after: 'c2' },
+        { state: 'ended', messages: [person('p2', 'Bye!')], after: 'c3' },
+      ),
+    });
+    expect(reads()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toHaveLength(1);
+    // The first read has no cursor: it gets the whole live chat.
+    expect(reads()[0]?.body).toMatchObject({ botId: 'support', resumeToken: 'resume-1' });
+    expect(reads()[0]?.body).not.toHaveProperty('after');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()[1]?.body).toMatchObject({ after: 'c1' });
+    const state = store.getSnapshot();
+    expect(state.messages.at(-1)).toMatchObject({
+      id: 'p1',
+      role: 'assistant',
+      author: 'person',
+      name: 'Anna',
+      text: 'Hi, I am **Anna**.',
+      status: 'done',
+    });
+    // The state stays on the answer that asked for a person.
+    expect(state.messages.find((message) => message.id === 'h2')?.handoff).toBe('live');
+    expect(state.busy).toBe(false);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(reads()).toHaveLength(4);
+    const after = store.getSnapshot();
+    expect(after.messages.map((message) => message.id)).toEqual(['h1', 'h2', 'p1', 'p2']);
+    expect(after.messages.find((message) => message.id === 'h2')?.handoff).toBe('ended');
+    // Ended: no more reads.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads()).toHaveLength(4);
+    expect(seen.filter((event) => event.type === 'message.received')).toEqual([
+      {
+        type: 'message.received',
+        bot: 'support',
+        outcome: 'completed',
+        durationMs: 0,
+        citations: 0,
+        from: 'person',
+      },
+      {
+        type: 'message.received',
+        bot: 'support',
+        outcome: 'completed',
+        durationMs: 0,
+        citations: 0,
+        from: 'person',
+      },
+    ]);
+  });
+
+  it('reads every 15 s after 20 quiet reads, and every 3 s again after a reply', async () => {
+    let reply = false;
+    const { reads } = await ready({
+      history: handedOff('live'),
+      live: (body) =>
+        reply
+          ? {
+              state: 'live',
+              messages: [person(`p${String(body['after'])}`, 'Still here')],
+              after: 'x',
+            }
+          : { state: 'live', messages: [], after: 'c' },
+    });
+    await vi.advanceTimersByTimeAsync(20 * 3_000);
+    expect(reads()).toHaveLength(20);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(reads()).toHaveLength(20);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads()).toHaveLength(21);
+    reply = true;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(reads()).toHaveLength(22);
+    reply = false;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toHaveLength(23);
+  });
+
+  it('counts a failed read as a quiet one, and goes on reading', async () => {
+    const { reads, store } = await ready({
+      history: handedOff('live'),
+      live: () => Response.json({ error: { code: 'upstream_error' } }, { status: 502 }),
+    });
+    await vi.advanceTimersByTimeAsync(20 * 3_000 + 15_000);
+    expect(reads()).toHaveLength(21);
+    // A read's failure isn't the visitor's: nothing to show.
+    expect(store.getSnapshot().error).toBeUndefined();
+  });
+
+  it("doesn't read while the page is hidden, and reads at once when it shows again", async () => {
+    const { reads } = await ready({
+      history: handedOff('live'),
+      live: () => ({ state: 'live', messages: [], after: 'c' }),
+    });
+    setVisible(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads()).toHaveLength(0);
+    setVisible(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toHaveLength(2);
+  });
+
+  it('starts reading when a handoff turns live in the stream', async () => {
+    const { store, reads } = await ready({
+      answer: (text): readonly ProtocolEvent[] => [
+        ...echo(text).slice(0, 3),
+        { type: 'handoff', messageId: 'msg_1', state: 'waiting' },
+        { type: 'message.end', messageId: 'msg_1', reason: 'completed' },
+      ],
+      live: () => ({ state: 'waiting', messages: [] }),
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads()).toHaveLength(0);
+    await store.actions.send('A person, please');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toHaveLength(1);
+  });
+
+  it('stops reading on stop(), aborting a read under way, and reads again after start()', async () => {
+    let signal: AbortSignal | undefined;
+    let hold = true;
+    const { store, reads } = await ready({
+      history: handedOff('live'),
+      live: async (_body, requestSignal) => {
+        signal = requestSignal;
+        if (hold)
+          await new Promise<void>((resolve) =>
+            requestSignal?.addEventListener('abort', () => resolve()),
+          );
+        return { state: 'live', messages: [person('p1', 'Too late')] };
+      },
+    });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toHaveLength(1);
+    store.stop();
+    await settle();
+    expect(signal?.aborted).toBe(true);
+    expect(store.getSnapshot().messages.some((message) => message.id === 'p1')).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads()).toHaveLength(1);
+    hold = false;
+    store.start();
+    await until(store, (state) => state.phase === 'ready');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toHaveLength(2);
+  });
+
+  it('drops a read under way when a new conversation starts, and forgets the cursor', async () => {
+    let signal: AbortSignal | undefined;
+    const { store, reads } = await ready({
+      history: handedOff('live'),
+      live: async (_body, requestSignal) => {
+        signal = requestSignal;
+        await new Promise<void>((resolve) =>
+          requestSignal?.addEventListener('abort', () => resolve()),
+        );
+        return { state: 'live', messages: [person('p1', 'For the old conversation')] };
+      },
+    });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toHaveLength(1);
+    await store.actions.newConversation();
+    await settle();
+    expect(signal?.aborted).toBe(true);
+    expect(store.getSnapshot().messages).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads()).toHaveLength(1);
+  });
+
+  it("doesn't show a reply twice after a reload: the first read brings what the history has", async () => {
+    const { store, reads } = await ready({
+      history: [...handedOff('live'), person('p1', 'Hello from the team')],
+      live: answers(
+        { state: 'live', messages: [person('p1', 'Hello from the team')], after: 'c1' },
+        { state: 'live', messages: [person('p2', 'Anything else?')], after: 'c2' },
+      ),
+    });
+    expect(store.getSnapshot().messages.at(-1)).toMatchObject({ id: 'p1', author: 'person' });
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(reads()).toHaveLength(2);
+    expect(store.getSnapshot().messages.map((message) => message.id)).toEqual([
+      'h1',
+      'h2',
+      'p1',
+      'p2',
+    ]);
+  });
+
+  it("leaves out a person's replies older than the page shown", async () => {
+    const { store } = await ready({
+      history: [...handedOff('live'), person('p2', 'Second')],
+      live: () => ({
+        state: 'live',
+        messages: [
+          person('p1', 'First, on an older page'),
+          person('p2', 'Second'),
+          person('p3', 'Third'),
+        ],
+      }),
+    });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(store.getSnapshot().messages.map((message) => message.id)).toEqual([
+      'h1',
+      'h2',
+      'p2',
+      'p3',
+    ]);
+  });
+
+  it('sends the visitor’s message to the person through /live, with no turn and no busy', async () => {
+    const { store, server, reads, seen } = await ready({
+      history: handedOff('live'),
+      live: (body) => ({
+        state: 'live',
+        messages: body['text'] ? [person('p1', 'Got it')] : [],
+        after: 'c1',
+      }),
+    });
+    const busy: boolean[] = [];
+    store.subscribe(() => busy.push(store.getSnapshot().busy));
+    store.actions.setDraft('  My order is 1234  ');
+    await store.actions.send();
+    expect(server.requests.some((request) => request.path === '/messages')).toBe(false);
+    expect(reads()[0]?.body).toMatchObject({ text: 'My order is 1234' });
+    expect(busy).not.toContain(true);
+    const state = store.getSnapshot();
+    expect(state.draft).toBe('');
+    expect(state.error).toBeUndefined();
+    expect(state.messages.slice(-2)).toMatchObject([
+      { role: 'user', text: 'My order is 1234', status: 'done' },
+      { id: 'p1', author: 'person' },
+    ]);
+    expect(seen.find((event) => event.type === 'message.sent')).toMatchObject({
+      length: 16,
+      attachments: 0,
+    });
+    // The next read goes on after the cursor the message brought.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()[1]?.body).toMatchObject({ after: 'c1' });
+    expect(reads()[1]?.body).not.toHaveProperty('text');
+  });
+
+  it('keeps the files for the bot: they never go to a person', async () => {
+    const { store, reads } = await ready(
+      {
+        history: handedOff('waiting'),
+        live: () => ({ state: 'waiting', messages: [] }),
+      },
+      testConfig({
+        attachments: {
+          images: true,
+          pdf: true,
+          maxBytes: 1_000_000,
+          maxPerMessage: 2,
+          maxPdfPages: 50,
+        },
+      }),
+    );
+    store.actions.addFiles([new File(['%PDF-1.4'], 'offer.pdf', { type: 'application/pdf' })]);
+    await until(store, (state) => state.files.every((file) => file.status === 'ready'));
+    store.actions.setDraft('Here you go');
+    await store.actions.send();
+    expect(reads()[0]?.body).not.toHaveProperty('attachments');
+    expect(store.getSnapshot().files).toHaveLength(1);
+    expect(store.getSnapshot().messages.at(-1)?.files ?? []).toEqual([]);
+  });
+
+  it('sends the message to the bot when the chat ended before it reached the person', async () => {
+    const { store, server, reads, seen } = await ready({
+      history: handedOff('live'),
+      live: (body) =>
+        body['text'] === undefined
+          ? { state: 'ended', messages: [], after: 'c9' }
+          : Response.json(
+              { error: { code: 'live_chat', message: 'This chat with the team has ended.' } },
+              { status: 409 },
+            ),
+    });
+    store.actions.setDraft('Are you there?');
+    await store.actions.send();
+    expect(reads().map((read) => read.body['text'])).toEqual(['Are you there?', undefined]);
+    expect(server.requests.filter((request) => request.path === '/messages')).toHaveLength(1);
+    const state = store.getSnapshot();
+    expect(state.error).toBeUndefined();
+    expect(state.busy).toBe(false);
+    expect(state.draft).toBe('');
+    expect(
+      state.messages.map(({ id, text, handoff }) => [
+        id.startsWith('local_') ? 'local' : id,
+        text,
+        handoff,
+      ]),
+    ).toEqual([
+      ['h1', 'I want a person', undefined],
+      ['h2', 'I asked the team.', 'ended'],
+      ['local', 'Are you there?', undefined],
+      ['msg_1', 'You said: Are you there?', undefined],
+    ]);
+    expect(seen.map((event) => event.type)).toEqual(['ready', 'message.sent', 'message.received']);
+    // Over: no more reads.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads()).toHaveLength(2);
+  });
+
+  it('puts the message back in the field when it didn’t reach the person', async () => {
+    let refuse = true;
+    const { store } = await ready({
+      history: handedOff('live'),
+      live: () =>
+        refuse
+          ? Response.json(
+              {
+                error: {
+                  code: 'upstream_error',
+                  message: 'Your message could not reach the team.',
+                },
+              },
+              { status: 502 },
+            )
+          : { state: 'live', messages: [] },
+    });
+    store.actions.setDraft('Hello?');
+    await store.actions.send();
+    const state = store.getSnapshot();
+    expect(state.error).toBe('Your message could not reach the team.');
+    expect(state.draft).toBe('Hello?');
+    expect(state.messages.map((message) => message.id)).toEqual(['h1', 'h2']);
+    // Sent again, it goes.
+    refuse = false;
+    await store.actions.send();
+    expect(store.getSnapshot().messages.at(-1)).toMatchObject({ role: 'user', text: 'Hello?' });
+    expect(store.getSnapshot().error).toBeUndefined();
+  });
+
+  it('keeps what the visitor typed meanwhile when a message comes back after a lost connection', async () => {
+    let fail = (): void => {};
+    const { store } = await ready({
+      history: handedOff('live'),
+      live: (body) =>
+        body['text'] === undefined
+          ? { state: 'live', messages: [] }
+          : new Promise((_, reject) => {
+              fail = () => reject(new TypeError('Failed to fetch'));
+            }),
+    });
+    const sending = store.actions.send('First');
+    await settle();
+    store.actions.setDraft('Second, half-typed');
+    fail();
+    await sending;
+    const state = store.getSnapshot();
+    expect(state.error).toBe('Connection problem. Please try again.');
+    expect(state.draft).toBe('Second, half-typed');
+    expect(state.messages.some((message) => message.text === 'First')).toBe(false);
+  });
+
+  it('sends the message to the person when the server says a live chat runs that the chat missed', async () => {
+    const { store, reads, seen } = await ready({
+      history: [{ id: 'a0', role: 'assistant', text: 'Hi!', citations: [], attachments: 0 }],
+      answer: () =>
+        Response.json(
+          {
+            error: {
+              code: 'live_chat',
+              message: 'A person from the team is handling this chat. Your message goes to them.',
+            },
+          },
+          { status: 409 },
+        ),
+      live: () => ({ state: 'live', messages: [person('p1', 'Here')], after: 'c1' }),
+    });
+    await store.actions.send('Hello');
+    expect(reads()[0]?.body).toMatchObject({ text: 'Hello' });
+    const state = store.getSnapshot();
+    expect(state.error).toBeUndefined();
+    expect(state.busy).toBe(false);
+    // No answer asked for a person here: the state goes on the latest answer or reply.
+    expect(state.messages.map(({ role, text, handoff }) => ({ role, text, handoff }))).toEqual([
+      { role: 'assistant', text: 'Hi!', handoff: undefined },
+      { role: 'user', text: 'Hello', handoff: undefined },
+      { role: 'assistant', text: 'Here', handoff: 'live' },
+    ]);
+    // Not a failed turn: the message went to the person, and their reply arrived.
+    expect(seen.map((event) => [event.type, 'from' in event ? event.from : undefined])).toEqual([
+      ['ready', undefined],
+      ['message.sent', undefined],
+      ['message.received', 'person'],
+    ]);
+    // And reading starts.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toHaveLength(2);
+  });
+
+  it('reads once on load when the answer that asked for a person is on an older page', async () => {
+    const handoff = testConfig({ handoff: true });
+    const answer = (id: string): HistoryMessage => ({
+      id,
+      role: 'assistant',
+      text: 'An answer',
+      citations: [],
+      attachments: 0,
+    });
+    const visitor = (id: string): HistoryMessage => ({
+      id,
+      role: 'user',
+      text: 'More',
+      citations: [],
+      attachments: 0,
+    });
+    const visit = (
+      page: HistoryMessage[],
+      live: (body: Record<string, unknown>) => LiveResponse,
+      before?: string,
+    ) =>
+      ready(
+        { historyPage: () => ({ messages: page, ...(before ? { before } : {}) }), live },
+        handoff,
+      );
+
+    // Neither the request nor a reply on the page: the read brings the state and the cursor, and
+    // its replies, older than the page, stay there.
+    const older = await visit(
+      [answer('a8'), visitor('u9')],
+      (body) =>
+        body['after'] === undefined
+          ? { state: 'live', messages: [person('p0', 'Old'), person('p1', 'Older')], after: 'c1' }
+          : { state: 'live', messages: [person('p2', 'New')], after: 'c2' },
+      'older',
+    );
+    await settle();
+    expect(older.reads()).toHaveLength(1);
+    expect(older.store.getSnapshot().messages.map(({ id, handoff: state }) => [id, state])).toEqual(
+      [
+        ['a8', 'live'],
+        ['u9', undefined],
+      ],
+    );
+    expect(older.seen.filter((event) => event.type === 'message.received')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(older.reads()[1]?.body).toMatchObject({ after: 'c1' });
+    expect(older.store.getSnapshot().messages.map(({ id }) => id)).toEqual(['a8', 'u9', 'p2']);
+    older.store.stop();
+
+    // The page has a reply: the read's replies after it are new.
+    const going = await visit(
+      [person('p1', 'Earlier'), visitor('u9')],
+      () => ({ state: 'live', messages: [person('p1', 'Earlier'), person('p2', 'Still here')] }),
+      'older',
+    );
+    await settle();
+    expect(going.store.getSnapshot().messages.map(({ id, handoff: state }) => [id, state])).toEqual(
+      [
+        ['p1', undefined],
+        ['u9', undefined],
+        ['p2', 'live'],
+      ],
+    );
+    going.store.stop();
+
+    // Over, or never live: nothing changes, and no more reads.
+    const over = await visit([answer('a8')], () => ({ state: 'ended', messages: [] }), 'older');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(over.reads()).toHaveLength(1);
+    expect(over.store.getSnapshot().messages.every((message) => !message.handoff)).toBe(true);
+    over.store.stop();
+    // The whole conversation shown: nothing to read.
+    const whole = await visit([answer('a8')], () => ({ state: 'ended', messages: [] }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(whole.reads()).toHaveLength(0);
+  });
+
+  it("doesn't ask for a person again while one is asked or writing", async () => {
+    const { store, server } = await ready({
+      history: handedOff('waiting'),
+      handoff: () => ({ state: 'sent' }),
+      live: () => ({ state: 'waiting', messages: [] }),
+    });
+    await store.actions.handoff();
+    expect(server.requests.some((request) => request.path === '/handoff')).toBe(false);
+  });
+
+  it('reads nothing for a handoff that ended or was missed', async () => {
+    for (const state of ['ended', 'missed'] as const) {
+      const { reads } = await ready({
+        history: [
+          ...handedOff('live').slice(0, 1),
+          { ...handedOff('live')[1], handoff: { state } } as HistoryMessage,
+        ],
+        live: () => ({ state, messages: [] }),
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(reads()).toHaveLength(0);
+    }
+  });
+});

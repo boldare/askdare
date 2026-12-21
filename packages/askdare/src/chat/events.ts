@@ -27,7 +27,9 @@ export type ChatEvent =
   /**
    * The answer ended: in full, with an error, or stopped because the chat was taken down
    * mid-answer (a React `Root` unmounting, or the widget reloading in another language). Closing
-   * the widget's panel doesn't stop an answer.
+   * the widget's panel doesn't stop an answer. A person's reply in a live chat (ADR-0044) is one
+   * too, with `from: 'person'`, `outcome: 'completed'`, `durationMs: 0` and `citations: 0`; the
+   * bot's answers have no `from`.
    */
   | {
       readonly type: 'message.received';
@@ -35,6 +37,7 @@ export type ChatEvent =
       readonly outcome: 'completed' | 'stopped' | 'failed';
       readonly durationMs: number;
       readonly citations: number;
+      readonly from?: 'person';
     }
   /** The visitor rated an answer, or took the rating back (`null`). */
   | {

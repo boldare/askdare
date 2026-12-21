@@ -17,6 +17,8 @@ const STATES = [
   'form-errors',
   'approval',
   'approval-answered',
+  'live-waiting',
+  'live',
 ];
 const WIDTHS = { panel: 400, mobile: 360 } as const;
 

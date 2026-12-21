@@ -148,6 +148,7 @@ function Bubble() {
   const message = Chat.useMessage();
   return (
     <Chat.Message className={message.role === 'user' ? 'mine' : 'theirs'}>
+      <Chat.MessageAuthor />
       <Chat.MessageText />
       <Chat.ToolApproval />
       <Chat.ToolResults />
@@ -200,10 +201,11 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 | --- | --- | --- |
 | `Theme` | `div` | Sets the bot's tokens (`--ask-*`) and theme variants for everything inside, and loads the theme and its fonts. Takes `colorScheme` and `theme` ([Switching looks](#switching-looks)). |
 | `Panel` | `section` | The chat's frame, a region named after the bot. Files dropped on it are attached. |
-| `Messages` | `div` | The conversation, a `log` that follows the latest message. Next to it, a visually hidden `status` (`data-ask-part="announcement"`) announces each finished answer once to screen readers. When older messages load above, it keeps what the visitor was reading in place and announces them. |
+| `Messages` | `div` | The conversation, a `log` that follows the latest message. Next to it, a visually hidden `status` (`data-ask-part="announcement"`) announces each finished answer once to screen readers, and each reply of a person in a live chat with who wrote it. When older messages load above, it keeps what the visitor was reading in place and announces them. |
 | `LoadEarlier` | `button` | Loads the older messages of a long conversation, a page at a time, at the top of `Messages`. It shows while there are any (`state.earlier`) and also loads them when the visitor scrolls up to it. While a page loads it says so, keeps focus and has `aria-disabled` and `data-loading`. Focus stays on it, in view, with the older messages under it; when the start is reached and it goes away, the oldest message takes focus. Children replace its label. See [Long conversations](#long-conversations). |
 | `MessageList` | none | Renders its children once per message. |
-| `Message` | `div` | One message, with `data-role` and `data-status`. |
+| `Message` | `div` | One message, with `data-role` and `data-status`, and `data-author="person"` on a person's message in a live chat. |
+| `MessageAuthor` | `span` | Who wrote a person's message in a [live chat](handoff.md#live-chat) (`author`): their name when the bot shows names, else `handoff.person` ("Team"). Renders nothing on other messages. |
 | `MessageText` | `div` | The text: the visitor's as typed, an answer as Markdown, typing dots before the first word. |
 | `Markdown` | none | Renders a `text` as the chat renders answers. |
 | `Citations` | `ol` | The answer's sources. |
@@ -211,8 +213,8 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 | `ToolResults` | `div` | The answer's tool cards (`tool-result`, with `data-ask-tool`), each drawn by the component `Root`'s `toolRenderers` has for its tool, in call order. See [Tool cards](#tool-cards). |
 | `Link` | `a` or `span` | A link for a URL from a tool's payload, checked as links in answers are: only `https`, `http` and `mailto`, opened in a new tab. Any other URL renders the text alone. |
 | `MessageFiles` | `ul` or `p` | The files sent with a message. |
-| `HandoffButton` | `button` | "Talk to a person" (`handoff.button`; children replace it): asks for a person for the latest answer. Renders nothing for a bot without handoff or with `button: false`, and before the first answer. While a turn runs or a handoff is under way it has `aria-disabled`, so it keeps focus. See [Handoff and forms](#handoff-and-forms). |
-| `HandoffStatus` | `p` | Where a handoff for this answer stands, as plain text (`data-state`): "Connecting you…", then its outcome. A polite `status`. Renders nothing when the handoff has a form, which says it instead. |
+| `HandoffButton` | `button` | "Talk to a person" (`handoff.button`; children replace it): asks for a person for the latest answer. Renders nothing for a bot without handoff or with `button: false`, before the first answer, and while a person is asked or writing in a live chat. While a turn runs or a handoff is under way it has `aria-disabled`, so it keeps focus. See [Handoff and forms](#handoff-and-forms). |
+| `HandoffStatus` | `p` | Where a handoff for this answer stands, as plain text (`data-state`): "Connecting you…", then its outcome, and in a live chat its state as it changes (`waiting`, `live`, `ended`, `missed`). A polite `status`. Renders nothing when a one-way handoff has a form, which says it instead. |
 | `Form` | `form` | One of the answer's forms (`useMessage().forms`), drawn from its description in the bot's configuration. See [Handoff and forms](#handoff-and-forms). |
 | `FeedbackButton` | `button` | Rates the answer; takes `rating="up"` or `"down"`. See [Answer ratings](feedback.md). |
 | `QuickReplies` | `div` | The options the latest answer offers, as a group of buttons (`reply`) that show their text as plain text. A click sends the option as the visitor's message. Inside `MessageList` it renders under the latest answer only; placed anywhere else, such as above the `Composer`, it shows the latest answer's options there. Either way they go away once the visitor sends anything. The default look follows the theme's `replies` variant ([Themes](themes.md#variants)). See [Reply options](reply-options.md#in-react). |
@@ -277,7 +279,7 @@ export function Help({ config }: { config: Chat.ChatConfig }) {
 
 ### Handoff and forms
 
-A bot with `handoff` lets visitors ask for a person, and a bot with `forms` can show a form under an answer ([ADR-0030](adr/0030-handoff.md), [ADR-0031](adr/0031-forms-and-leads.md)). `DefaultChat` puts "Talk to a person" in its header and the forms and the handoff's status under the answer. In your own markup, place `HandoffButton` where visitors look for help, and `HandoffStatus` and one `Form` per form inside `MessageList`, as in the example above.
+A bot with `handoff` lets visitors ask for a person, and a bot with `forms` can show a form under an answer ([ADR-0030](adr/0030-handoff.md), [ADR-0031](adr/0031-forms-and-leads.md)). `DefaultChat` puts "Talk to a person" in its header and the forms and the handoff's status under the answer. In your own markup, place `HandoffButton` where visitors look for help, and `HandoffStatus` and one `Form` per form inside `MessageList`, as in the example above. With [live chat](handoff.md#live-chat), add `MessageAuthor` to each message: the chat reads the person's replies and sends the visitor's messages to them by itself, so `actions.send()` needs no change. `useMessage()` has `author: 'person'` and maybe `name` on their messages.
 
 - **`Form`** renders a `form` named by its title, then a `form-field` per field with a visible `label`. Optional fields say so (`form.optional`). A `select` starts with `form.choose`; a `consent` field is a checkbox, followed by a link to the bot's privacy policy when `widget.disclosure` has one. Every text is plain text. Email and phone fields tell the browser what to fill in (`autocomplete`), and so do fields named `name`, `company` and `organization`.
 - **Errors.** Sending checks the values by hand first, as the server does (required, email, phone, length, option), then the server checks them again. Each error is a `form-error` tied to its field with `aria-describedby`, the field has `aria-invalid`, and the first field with an error gets focus. Typing into a field clears its error. A failure of the whole form, such as a lost connection, is a `form-error` with `role="alert"`, and the values stay to try again.

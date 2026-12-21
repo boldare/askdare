@@ -7,7 +7,7 @@ import {
   useRef,
 } from 'react';
 import { acceptTypes } from '../chat/prepare-file';
-import { canSend } from '../chat/state';
+import { canSend, liveChat } from '../chat/state';
 import { useChat, useStore } from './context';
 import { FileList } from './messages';
 import { focusElement, useMergedRef } from './refs';
@@ -49,7 +49,7 @@ export type InputProps = Omit<ComponentProps<'textarea'>, 'value'>;
  */
 export function Input({ ref, onKeyDown, onPaste, onChange, ...props }: InputProps): ReactElement {
   const own = useRef<HTMLTextAreaElement>(null);
-  const { state, actions, bot } = useChat();
+  const { state, actions, bot, t } = useChat();
   const store = useStore();
   const { draft } = state;
 
@@ -76,7 +76,8 @@ export function Input({ ref, onKeyDown, onPaste, onChange, ...props }: InputProp
     <textarea
       data-ask-part="input"
       rows={1}
-      placeholder={bot.placeholder}
+      // While a live chat waits for a person, the visitor learns they can write to them (ADR-0044).
+      placeholder={liveChat(state.messages) === 'waiting' ? t('handoff.waiting') : bot.placeholder}
       aria-label={bot.placeholder}
       {...props}
       ref={useMergedRef(own, ref)}

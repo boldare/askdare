@@ -24,7 +24,7 @@ const FIELDS: Fields = {
   'greeting.shown': {},
   'greeting.dismissed': {},
   'message.sent': { length: 1, attachments: 1, source: 1 },
-  'message.received': { outcome: 1, durationMs: 1, citations: 1 },
+  'message.received': { outcome: 1, durationMs: 1, citations: 1, from: 1 },
   feedback: { rating: 1, commented: 1 },
   error: { code: 1 },
   'conversation.reset': {},

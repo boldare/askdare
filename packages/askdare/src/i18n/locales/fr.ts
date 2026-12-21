@@ -49,6 +49,13 @@ export const FR: Dictionary = {
   'handoff.failed':
     'Nous n’avons pas pu joindre l’équipe pour le moment. Veuillez réessayer plus tard.',
   'handoff.limited': 'Vous avez déjà demandé à parler à une personne. Elle vous recontactera.',
+  'handoff.waiting': 'En attente d’une personne de notre équipe. Vous pouvez lui écrire ici.',
+  'handoff.live': 'Vous discutez avec une personne de notre équipe.',
+  'handoff.ended':
+    'La discussion avec notre équipe est terminée. Je suis de nouveau là pour vous aider.',
+  'handoff.missed':
+    'Personne n’a pu se joindre à la discussion pour le moment. L’équipe a votre demande et vous recontactera si vous avez laissé un moyen de vous joindre.',
+  'handoff.person': 'Équipe',
   'form.submit': 'Envoyer',
   'form.done': 'Merci ! Nous avons bien reçu vos informations.',
   'form.optional': '(facultatif)',

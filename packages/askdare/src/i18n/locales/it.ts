@@ -44,6 +44,12 @@ export const IT: Dictionary = {
     'Al momento non è disponibile nessuno. Lascia un messaggio e ti risponderemo via email.',
   'handoff.failed': 'Non siamo riusciti a contattare il team. Riprova più tardi.',
   'handoff.limited': 'Hai già chiesto di parlare con una persona. Ti ricontatterà.',
+  'handoff.waiting': 'In attesa che si unisca una persona del team. Puoi scriverle qui.',
+  'handoff.live': 'Stai chattando con una persona del nostro team.',
+  'handoff.ended': 'La chat con il nostro team è terminata. Sono di nuovo qui per aiutarti.',
+  'handoff.missed':
+    'Al momento nessuno ha potuto unirsi. Il team ha la tua richiesta e ti ricontatterà se hai lasciato un recapito.',
+  'handoff.person': 'Team',
   'form.submit': 'Invia',
   'form.done': 'Grazie! Abbiamo ricevuto i tuoi dati.',
   'form.optional': '(facoltativo)',

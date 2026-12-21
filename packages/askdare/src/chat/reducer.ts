@@ -3,6 +3,7 @@ import type { TextKey } from '../i18n/texts';
 import type { ProtocolEvent } from '../protocol/events';
 import { MAX_MESSAGE_FORMS } from '../protocol/forms';
 import type { HistoryMessage } from '../protocol/history';
+import type { LiveResponse } from '../protocol/live';
 import { MAX_TOOL_UI } from '../protocol/tool-ui';
 import type { ChatMessage, MessageForm } from './state';
 
@@ -23,6 +24,36 @@ export const fromHistory = (message: HistoryMessage): ChatMessage => ({
   status: 'done',
   handoff: message.handoff?.state,
 });
+
+/**
+ * The messages after an answer of `POST /live` (ADR-0044): the live chat's state on the message
+ * that carries the latest handoff, then the person's new messages. When the chat knew of no
+ * handoff (another tab opened it, or its request is on an older page), a person asked or writing
+ * goes on the latest answer or reply, never on the visitor's own message, and a chat that is over
+ * changes nothing. The answer has the person's
+ * messages after the cursor, or all of the chat's without one, oldest first: those up to the last
+ * one shown are shown already, or older than the page shown.
+ */
+export function applyLive(
+  messages: readonly ChatMessage[],
+  { state, messages: replies }: LiveResponse,
+): readonly ChatMessage[] {
+  const all = [
+    ...messages,
+    ...replies
+      .slice(replies.findLastIndex((reply) => messages.some(({ id }) => id === reply.id)) + 1)
+      .map(fromHistory),
+  ];
+  const answer =
+    messages.findLast((message) => message.handoff) ??
+    (state === 'waiting' || state === 'live'
+      ? all.findLast((message) => message.role === 'assistant')
+      : undefined);
+  // A new object only for a change, so a quiet read doesn't render the message again.
+  return all.map((message) =>
+    message === answer && message.handoff !== state ? { ...message, handoff: state } : message,
+  );
+}
 
 /** Changes the form with this handle. */
 export const changeForm = (
