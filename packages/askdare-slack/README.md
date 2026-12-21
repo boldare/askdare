@@ -1,6 +1,6 @@
 # @boldare/askdare-slack
 
-A live channel for [`@boldare/askdare`](https://www.npmjs.com/package/@boldare/askdare): each request for a person opens a thread in a Slack channel, your team chats with the visitor from that thread, and a ✅ on the request ends the chat.
+A live channel for [`@boldare/askdare`](https://www.npmjs.com/package/@boldare/askdare): each request for a person opens a thread in a Slack channel, your team chats with the visitor from that thread, and a ✅ on any message in it ends the chat.
 
 **[askdare website and docs](https://askdare.vercel.app)** · [GitHub](https://github.com/boldare/askdare/tree/main/packages/askdare-slack)
 
@@ -8,8 +8,8 @@ When a visitor asks for a person, or the bot hands over, a bot with live chat (`
 
 - **The request** is posted to your channel as plain text, with the reason, the contact details and the content the bot allows. Its thread is the chat.
 - **The visitor's messages** arrive in the thread while the bot stays silent.
-- **Your team replies in the thread**, and each reply shows in the visitor's chat within a few seconds, labelled "Team" (or the person's name with `names`).
-- **A ✅ reaction on the request** ends the chat, and the bot answers again.
+- **Your team replies in the thread**, and each reply shows in the visitor's chat within a few seconds, labelled "Team" (or the person's name with `names`), with Slack's formatting.
+- **A ✅ reaction on any message in the thread** ends the chat, and the bot answers again.
 
 A bot without live chat gets the same post, one-way: the team then writes to the visitor by email.
 
@@ -102,7 +102,7 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
      token_rotation_enabled: false
    ```
 
-   - **The fewest scopes:** `chat:write` posts the requests and the visitor's messages, `channels:history` (or `groups:history`) reads a request's metadata once per thread, and `reactions:read` hears the ✅. Add `users:read` only with `names: true`.
+   - **The fewest scopes:** `chat:write` posts the requests and the visitor's messages, `channels:history` (or `groups:history`) reads a request's metadata once per thread and finds the thread of a message that gets a ✅, and `reactions:read` hears the ✅. Add `users:read` only with `names: true`.
    - **Socket Mode stays off:** it needs a process that runs all the time, which serverless hosts don't have. Slack calls the Request URL instead.
    - **Token rotation stays off:** the add-on takes one long-lived bot token.
 2. **Install it** to the workspace (**Install App**), and copy the **Bot User OAuth Token** (`xoxb-…`) into your app's environment as `SLACK_BOT_TOKEN`. Copy the **Signing Secret** (**Basic Information**, App Credentials) as `SLACK_SIGNING_SECRET`. Never put either in code or in a client bundle.
@@ -113,18 +113,42 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
 ## In the thread
 
 - **The request:** a plain-text message with the reason, who asked, the language and time, the handoff ID, the visitor's pseudonym, the signed-in user, the contact details, and the summary and messages when the bot's `content` adds them. The conversation's ID is not in it. A request longer than 4,000 characters leaves out the oldest messages first, so Slack never splits it. Its [message metadata](https://docs.slack.dev/messaging/message-metadata) holds `{ event_type: 'askdare_handoff', event_payload: { ref } }`: `ref` is a reference to the conversation, encrypted with your `CHAT_SECRET`.
-- **The instructions,** first in the thread: "Reply in this thread to chat with the visitor. Only text reaches them: files, edits and deletions don’t. React with ✅ to the request above to end the chat."
-- **The visitor's messages,** each as a reply, as typed. They are escaped, so `<!channel>`, `@here` or `<https://…|label>` typed by a visitor stays text: nobody is notified, nothing is linked or unfurled.
-- **Your replies** reach the visitor as text. Slack links (`<https://…|label>`) become links, mentions become plain text (`@someone`, `#channel`), and the chat renders the rest through its Markdown sanitizer, with its link allowlist. At most 4,000 characters each.
+- **The instructions,** first in the thread: "Reply in this thread to chat with the visitor. Only text reaches them: files, edits and deletions don’t. React with ✅ to any message here to end the chat."
+- **The visitor's messages,** each as a reply, as typed. They are escaped and posted with `mrkdwn: false`, so `<!channel>`, `@here` or `<https://…|label>` typed by a visitor stays text: nobody is notified, nothing is linked or unfurled, and `*`, `_`, `~` and backticks don't format.
+- **Your replies** reach the visitor with Slack's formatting, as the Markdown the chat renders (below). Mentions become plain text (`@someone`, `#channel`, `@here`), and anything else that Markdown or HTML would read shows as typed. The chat renders it through its Markdown sanitizer, with its link allowlist. At most 4,000 characters each; a longer reply is cut at a line's end when one is near.
 - **Files** don't reach the visitor: the add-on answers "Files don’t reach the visitor. Write your answer as text in this thread." Edits, deletions and other apps' posts are ignored. A reply also sent to the channel counts as a reply.
-- **The end:** a ✅ (`:white_check_mark:`) on the request, by anyone in the channel. When the chat ends, the thread says why: you ended it, nobody wrote for `idleMinutes`, nobody joined within `waitMinutes`, or the visitor's conversation is gone. After that, replies in the thread reach nobody, and the first one is answered with the last of these sentences.
+- **The end:** a ✅ (`:white_check_mark:`) on any message in the thread (the request, the instructions, the visitor's messages or your replies), by anyone in the channel. When the chat ends, the thread says why: you ended it, nobody wrote for `idleMinutes`, nobody joined within `waitMinutes`, or the visitor's conversation is gone. After that, replies in the thread reach nobody, and the first one is answered with the last of these sentences.
 - **A one-way request** (a bot without `live`) has no metadata and no instructions; its last line says replies there don't reach the visitor, with the visitor's email if they left one.
+
+### Formatting in replies
+
+What Slack sends for a reply (its `mrkdwn`) becomes Markdown for the chat:
+
+| In Slack | In the chat |
+| --- | --- |
+| `*bold*` | **bold** (`**bold**`) |
+| `_italic_` | *italic* (`_italic_`) |
+| `~strike~` | strikethrough (`~~strike~~`) |
+| `` `code` `` | inline code |
+| ```` ```code block``` ```` | a code block, on its own lines even when written mid-line |
+| `> quote` | a block quote; `>>>` quotes the rest of the message |
+| `• item`, nested `◦` and `▪` | a bulleted list, nested by indentation |
+| `1. item` | a numbered list, when it starts at 1 or follows a list item |
+| `<https://…\|label>` | a link, for http(s) and mailto only; any other address shows its label |
+| `<https://…>` | the address as a link |
+| `<@U…>`, `<#C…\|name>`, `<!here>` | `@name` or `@someone`, `#name` or `#channel`, `@here`, as plain text |
+| A line break | a line break |
+| `:emoji:` | as typed |
+
+- **Formatting counts where Slack formats it:** the opening mark not after a letter or digit and before something other than a space, the closing one after something other than a space and not before a letter or digit, on one line. So `snake_case` and `2*3*4` stay as typed. Nothing is formatted inside code.
+- **Everything else shows as typed:** characters that would be Markdown or HTML are escaped (`<b>`, `# heading`, `- item`, `[x](…)`, `|` tables, `&copy;`), a web address written as text isn't linked again, and leading spaces are dropped so nothing becomes a code block.
+- **Slack's own escaping** (`&amp;`, `&lt;`, `&gt;`) is decoded once, so `<b>` typed in Slack shows as `<b>`.
 
 ## Security
 
 - **Every request to the Request URL is verified:** the `X-Slack-Signature` HMAC-SHA256 over `v0:<timestamp>:<raw body>`, compared in constant time, and a timestamp within five minutes, before the body is parsed. Anything else gets a bare `401`, the URL challenge included. Bodies over 64 KB are refused.
 - **Slack's retries are applied once:** askdare claims each `event_id` for 10 minutes in the limits store (use Upstash with several instances).
-- **Only this app's requests count:** a reply is matched to a chat through the request message's metadata, read with `conversations.history` and kept per instance, and only when that message was posted by the app Slack names in the event (`api_app_id`). Another app that copies a reference into its own message gets nothing.
+- **Only this app's requests count:** a reply or a ✅ is matched to a chat through the request message's metadata, read with `conversations.history` and kept per instance, and only when that message was posted by the app Slack names in the event (`api_app_id`). Another app that copies a reference into its own message gets nothing. A ✅ event names only the message it is on, so for a message whose thread the instance doesn't know (it didn't post it or see it as a reply), `conversations.replies` reads that message's thread once, the request first, under the same scope and the same check.
 - **The app's own posts are skipped** (`bot_id`), as are other bots'.
 - **Escaped both ways,** as above: the visitor can't mention, link or format in Slack, and a person's text reaches the chat as sanitized Markdown.
 - **Nothing private logged:** the add-on logs only a setup mistake ([Troubleshooting](#troubleshooting)), once per Slack error code, and its warning and errors carry a method, a status and Slack's error code at most, never the token, the secret or a message's text. The token goes in the `Authorization` header only.
@@ -134,7 +158,7 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
 
 - **Slack's three seconds:** the route answers Slack's events at once. A reply in a thread the instance hasn't seen yet costs one `conversations.history` call first, within about two seconds; if Slack doesn't answer it in time, or limits it, the route answers `503` and Slack sends the event again.
 - **Rate limits:** `chat.postMessage` allows about one message per second per channel. A `429` gets one retry after its `Retry-After`, within the call's ten seconds; otherwise the visitor sees a delivery error and can send again. Internal apps keep Slack's Tier 3 for `conversations.history`; the 2025 limit of one request a minute applies only to commercially distributed apps outside the Marketplace.
-- **No polling of Slack:** replies arrive as events; `conversations.replies` is never called.
+- **No polling of Slack:** replies and ✅ arrive as events. `conversations.replies` is called only for a ✅ on a message whose thread the instance doesn't know, once per message and instance, with `limit: 1`; it has the same Tier 3 limit as `conversations.history` for internal apps.
 
 ## Troubleshooting
 
@@ -145,7 +169,7 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
 
 ## What leaves your app
 
-What Slack receives and keeps under your workspace's retention: each request with the report's fields and the content the bot allows, the encrypted reference in its metadata, every message the visitor writes during a live chat, and the closing sentences. What the add-on reads from Slack: the request message once per thread and instance, and, with `names`, each person's profile names. See [Privacy](https://askdare.vercel.app/docs/privacy#live-chat).
+What Slack receives and keeps under your workspace's retention: each request with the report's fields and the content the bot allows, the encrypted reference in its metadata, every message the visitor writes during a live chat, and the closing sentences. What the add-on reads from Slack: the request message once per thread and instance, the thread's first message for a ✅ on a message whose thread it doesn't know, and, with `names`, each person's profile names. See [Privacy](https://askdare.vercel.app/docs/privacy#live-chat).
 
 ## Try it in a free workspace
 

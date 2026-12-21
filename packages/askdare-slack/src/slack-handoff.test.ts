@@ -224,7 +224,10 @@ describe('send', () => {
     const { target, ts } = await opened();
     await channel.send(
       target,
-      { text: `${VISITOR_TEXT} <!here> <@U0BOSS> & <https://x.example|y>`, at: 1 },
+      {
+        text: `${VISITOR_TEXT} <!here> @here <@U0BOSS> & <https://x.example|y> *b* _i_ ~s~ \`c\` > q`,
+        at: 1,
+      },
       signal(),
     );
     const sent = slack.callsOf('chat.postMessage').at(-1);
@@ -235,7 +238,8 @@ describe('send', () => {
       mrkdwn: false,
       unfurl_links: false,
       unfurl_media: false,
-      text: `${VISITOR_TEXT} &lt;!here&gt; &lt;@U0BOSS&gt; &amp; &lt;https://x.example|y&gt;`,
+      // With `mrkdwn: false`, Slack shows `*`, `_`, `~` and backticks as typed.
+      text: `${VISITOR_TEXT} &lt;!here&gt; @here &lt;@U0BOSS&gt; &amp; &lt;https://x.example|y&gt; *b* _i_ ~s~ \`c\` &gt; q`,
     });
     expect(sent?.params).not.toHaveProperty('link_names');
     expect(sent?.params).not.toHaveProperty('metadata');
@@ -537,7 +541,7 @@ describe('receive: replies', () => {
     // The same code again: no second warning. Another code: one more.
     await receive(reply(ts, { ts: '1790000501.000100' }));
     expect(warn).toHaveBeenCalledTimes(1);
-    slack.script('conversations.history', refusal('not_in_channel'));
+    slack.script('conversations.replies', refusal('not_in_channel'));
     await receive(reaction(ts));
     expect(warn).toHaveBeenCalledTimes(2);
     expect(String(warn.mock.calls[1]?.[0])).toMatch(/\(not_in_channel\)\. Invite the app/);
@@ -592,25 +596,127 @@ describe('receive: replies', () => {
 });
 
 describe('receive: ending by reaction', () => {
-  it('ends the chat on ✅ on the request message', async () => {
-    const { target, ts } = await opened();
-    const payload = reaction(ts);
-    expect((await receive(payload)).events).toEqual([
-      { kind: 'end', ref: REF, id: payload['event_id'], target },
-    ]);
+  /** The same Slack, read by another instance that has seen nothing of the chat. */
+  const fresh = (): LiveChannel => {
+    channel = createSlackHandoff(options, FAST);
+    return channel;
+  };
+  const end = (payload: Record<string, unknown>, target: string) => ({
+    kind: 'end',
+    ref: REF,
+    id: payload['event_id'],
+    target,
   });
 
-  it('ignores other reactions, ✅ on a reply or on other messages', async () => {
+  it('ends the chat on ✅ on the request message', async () => {
+    const { target, ts } = await opened();
+    fresh();
+    const payload = reaction(ts);
+    expect((await receive(payload)).events).toEqual([end(payload, target)]);
+    // One read with conversations.replies, with the request first; kept after that.
+    expect(slack.callsOf('conversations.replies').map((call) => call.params)).toEqual([
+      { channel: CHANNEL, ts, limit: '1', include_all_metadata: 'true' },
+    ]);
+    await receive(reaction(ts));
+    expect(slack.calls.filter((call) => call.method !== 'chat.postMessage')).toHaveLength(1);
+  });
+
+  it("ends the chat on ✅ on any message in its thread, with the thread's target", async () => {
+    const { target, ts } = await opened();
+    await channel.send(target, { text: VISITOR_TEXT, at: 1 }, signal());
+    const [instructions, visitor] = slack.messages.filter((message) => message.threadTs === ts);
+    const teamReply = slack.add({ channel: CHANNEL, text: PERSON_TEXT, threadTs: ts });
+
+    // This instance posted the instructions and the visitor's message: it knows their thread, and
+    // reads the request once, as for a reply.
+    for (const message of [instructions, visitor]) {
+      const payload = reaction(message?.ts ?? '');
+      expect((await receive(payload)).events).toEqual([end(payload, target)]);
+    }
+    expect(slack.calls.filter((call) => call.method !== 'chat.postMessage')).toHaveLength(1);
+    expect(slack.callsOf('conversations.history')).toHaveLength(1);
+
+    // A reply this instance saw as an event: none either.
+    await receive(reply(ts, { ts: teamReply.ts }));
+    const seen = reaction(teamReply.ts);
+    expect((await receive(seen)).events).toEqual([end(seen, target)]);
+    expect(slack.callsOf('conversations.replies')).toEqual([]);
+
+    // Another instance reads each message's thread once with conversations.replies.
+    fresh();
+    for (const message of [instructions, visitor, teamReply]) {
+      const payload = reaction(message?.ts ?? '');
+      expect((await receive(payload)).events).toEqual([end(payload, target)]);
+    }
+    expect(slack.callsOf('conversations.replies')).toHaveLength(3);
+    expect(slack.callsOf('conversations.history')).toHaveLength(1);
+  });
+
+  it('falls back to the request lookup when the thread comes without its parent', async () => {
+    const { target, ts } = await opened();
+    const teamReply = slack.add({ channel: CHANNEL, text: PERSON_TEXT, threadTs: ts });
+    fresh();
+    slack.script('conversations.replies', {
+      status: 200,
+      body: { ok: true, messages: [{ type: 'message', ts: teamReply.ts, thread_ts: ts }] },
+    });
+    const payload = reaction(teamReply.ts);
+    expect((await receive(payload)).events).toEqual([end(payload, target)]);
+    expect(slack.callsOf('conversations.history')).toHaveLength(1);
+  });
+
+  it('ignores other reactions, and ✅ outside a live chat', async () => {
     const { ts } = await opened();
+    fresh();
     expect((await receive(reaction(ts, { reaction: 'thumbsup' }))).events).toEqual([]);
     expect((await receive(reaction(ts, { reaction: 'heavy_check_mark' }))).events).toEqual([]);
-    const instructions = slack.messages.find((message) => message.threadTs === ts);
-    expect((await receive(reaction(instructions?.ts ?? ''))).events).toEqual([]);
-    const mine = slack.add({ channel: CHANNEL, text: 'question' });
-    expect((await receive(reaction(mine.ts))).events).toEqual([]);
     expect((await receive(reaction(ts, { item: { type: 'file', file: 'F0123' } }))).events).toEqual(
       [],
     );
+    expect(slack.calls.filter((call) => call.method !== 'chat.postMessage')).toEqual([]);
+
+    // A person's own message and a reply in its thread.
+    const mine = slack.add({ channel: CHANNEL, text: 'question' });
+    const answer = slack.add({ channel: CHANNEL, text: 'answer', threadTs: mine.ts });
+    expect((await receive(reaction(mine.ts))).events).toEqual([]);
+    expect((await receive(reaction(answer.ts))).events).toEqual([]);
+    // A one-way request and a message in its thread.
+    const oneWay = (await channel.open(report)).split(':')[1] ?? '';
+    const underOneWay = slack.add({ channel: CHANNEL, text: 'hi', threadTs: oneWay });
+    expect((await receive(reaction(oneWay))).events).toEqual([]);
+    expect((await receive(reaction(underOneWay.ts))).events).toEqual([]);
+    // Another app's message with a copied reference, and a reply under it.
+    const forged = slack.add({
+      channel: CHANNEL,
+      text: 'fake',
+      appId: 'A0OTHERAPP',
+      metadata: { event_type: 'askdare_handoff', event_payload: { ref: REF } },
+    });
+    const underForged = slack.add({ channel: CHANNEL, text: 'hi', threadTs: forged.ts });
+    expect((await receive(reaction(forged.ts))).events).toEqual([]);
+    expect((await receive(reaction(underForged.ts))).events).toEqual([]);
+    // The same message in another channel, and a message that is gone: no warning for it.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(
+      (await receive(reaction(ts, { item: { type: 'message', channel: 'C0ELSEWHERE', ts } })))
+        .events,
+    ).toEqual([]);
+    expect((await receive(reaction('1790009999.000100'))).events).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('asks Slack to retry when the thread lookup fails for a while', async () => {
+    const { target, ts } = await opened();
+    const teamReply = slack.add({ channel: CHANNEL, text: PERSON_TEXT, threadTs: ts });
+    fresh();
+    slack.script('conversations.replies', { status: 500 });
+    const payload = reaction(teamReply.ts);
+    const failed = await receive(payload);
+    expect(failed.response.status).toBe(503);
+    expect(failed.events).toEqual([]);
+    slack.script('conversations.replies', { status: 429, headers: { 'retry-after': '1' } });
+    expect((await receive(payload, { retryNum: 1 })).response.status).toBe(503);
+    expect((await receive(payload, { retryNum: 2 })).events).toEqual([end(payload, target)]);
   });
 });
 
