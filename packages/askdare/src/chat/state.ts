@@ -68,7 +68,7 @@ export interface ChatMessage {
 /**
  * A line in the conversation for a live chat's new state (ADR-0044), after the message it
  * followed: `waiting` when the request reached the team, `live` when a person joined, then
- * `ended` or `missed`. Shown by `Notices`.
+ * `ended` or `missed`. Shown by `MessageNotices`.
  */
 export interface ChatNotice {
   readonly state: 'waiting' | 'live' | 'ended' | 'missed';

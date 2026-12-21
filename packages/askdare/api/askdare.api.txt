@@ -194,7 +194,11 @@ declare const EN: {
   readonly "handoff.limited": "You’ve already asked for a person. They’ll get back to you.";
   readonly "handoff.waiting": "Waiting for a person to join. You can write to them here.";
   readonly "handoff.live": "You’re chatting with a person from our team.";
-  readonly "handoff.ended": "The chat with our team has ended. I’m back to help.";
+  readonly "handoff.asked": "You asked to talk to a person from our team.";
+  readonly "handoff.joined": "A person from our team joined the chat.";
+  readonly "handoff.joinedName": "{name} joined the chat.";
+  readonly "handoff.ended": "The chat with our team has ended. The assistant is back.";
+  readonly "handoff.endedName": "{name} left the chat. The assistant is back.";
   readonly "handoff.missed": "Nobody could join right now. The team has your request and will get back to you if you left a way to reach you.";
   readonly "handoff.person": "Team";
   readonly "form.submit": "Send";
@@ -1347,6 +1351,12 @@ type LiveEvent = {
   readonly text: string;
   /** The person's display name; shown only when the bot sets `handoff.live.names`. */
   readonly name?: string | undefined;
+  /**
+   * The person's picture: an `https:` URL on one of the channel's `avatarOrigins`, at most
+   * 512 characters. Dropped otherwise. Shown, as the name is, only for a bot with
+   * `handoff.live.names`; loading it tells the image's host the visitor's IP address.
+   */
+  readonly avatar?: string | undefined;
 } | {
   readonly kind: "end";
   readonly ref: string;
@@ -1361,6 +1371,13 @@ type LiveEvent = {
 interface LiveChannel {
   /** The route segment: `POST <basePath>/handoff/<name>`. `[a-z0-9-]{1,32}`. */
   readonly name: string;
+  /**
+   * Where people's pictures (`LiveEvent.avatar`) come from: `https://host`, or `https://*.domain`
+   * for its subdomains. A picture from anywhere else is dropped. The chat's iframe allows them in
+   * its `img-src`, for a bot with `handoff.live.names` only. Omit it for a channel without
+   * pictures.
+   */
+  readonly avatarOrigins?: readonly string[] | undefined;
   /**
    * Posts the request. With `live`, it opens a live chat and must carry `live.ref` so that every
    * inbound event about it hands it back. Without it, a one-way post, for a bot without live chat
@@ -2239,6 +2256,25 @@ interface ChatMessage {
   readonly author?: "person" | undefined;
   /** The person's display name, when the bot shows names (`handoff.live.names`). Plain text. */
   readonly name?: string | undefined;
+  /**
+   * The person's picture, with `name`, when the live channel has one: an `https:` URL. Load it
+   * with `referrerPolicy="no-referrer"`, and show their initials when it fails.
+   */
+  readonly avatar?: string | undefined;
+  /** What happened in a live chat right after this message, oldest first (ADR-0044). */
+  readonly notices?: readonly ChatNotice[] | undefined;
+}
+/**
+ * A line in the conversation for a live chat's new state (ADR-0044), after the message it
+ * followed: `waiting` when the request reached the team, `live` when a person joined, then
+ * `ended` or `missed`. Shown by `MessageNotices`.
+ */
+interface ChatNotice {
+  readonly state: "waiting" | "live" | "ended" | "missed";
+  /** When, in epoch milliseconds. */
+  readonly at: number;
+  /** Who joined (`live`), or who wrote last (`ended`), when the bot shows names. Plain text. */
+  readonly name?: string | undefined;
 }
 /**
  * A card under an answer (ADR-0038): `summary` is what the visitor approves, as plain text.
@@ -2410,7 +2446,11 @@ declare const EN: {
   readonly "handoff.limited": "You’ve already asked for a person. They’ll get back to you.";
   readonly "handoff.waiting": "Waiting for a person to join. You can write to them here.";
   readonly "handoff.live": "You’re chatting with a person from our team.";
-  readonly "handoff.ended": "The chat with our team has ended. I’m back to help.";
+  readonly "handoff.asked": "You asked to talk to a person from our team.";
+  readonly "handoff.joined": "A person from our team joined the chat.";
+  readonly "handoff.joinedName": "{name} joined the chat.";
+  readonly "handoff.ended": "The chat with our team has ended. The assistant is back.";
+  readonly "handoff.endedName": "{name} left the chat. The assistant is back.";
   readonly "handoff.missed": "Nobody could join right now. The team has your request and will get back to you if you left a way to reach you.";
   readonly "handoff.person": "Team";
   readonly "form.submit": "Send";
@@ -2654,6 +2694,9 @@ type DisclosureProps = ComponentProps<"p">;
 /**
  * The AI notice (EU AI Act, art. 50): `disclosure.text`, with a link to the bot's
  * `widget.disclosure.privacyUrl` when it has one. Children replace the text with your own notice.
+ * While a person writes in a live chat (ADR-0044), it says so instead (`handoff.live`, with
+ * `data-state="live"`), in place of your children too, and the AI notice comes back when the
+ * chat ends.
  * Renders nothing when the bot sets `disclosure: false`.
  */
 export declare function Disclosure({ children, ...props }: DisclosureProps): ReactElement | null;
@@ -2694,12 +2737,22 @@ export declare function HandoffButton({ children, onClick, disabled, ...props }:
 type HandoffStatusProps = ComponentProps<"p">;
 /**
  * Where a handoff for this answer stands, as plain text in the visitor's language: "Connecting
- * you…" while it runs, then its outcome (`data-state` has the state), and a live chat's state
- * (ADR-0044) as it changes: waiting for a person, chatting with one, ended or missed. Announced to
- * screen readers. When the handoff has a form, the form says its outcome instead, so this renders
- * nothing then, but for a live chat's states. Use it inside `MessageList`.
+ * you…" while it runs, then its outcome (`data-state` has the state). Announced to screen readers.
+ * When the handoff has a form, the form says its outcome instead, so this renders nothing then.
+ * A live chat's states (ADR-0044) aren't here, under the answer that asked, but in the
+ * conversation where they happened: see `MessageNotices`. Use it inside `MessageList`.
  */
 export declare function HandoffStatus(props: HandoffStatusProps): ReactElement | null;
+type MessageNoticesProps = Omit<ComponentProps<"p">, "children">;
+/**
+ * What happened in a live chat (ADR-0044) right after this message, each a line of plain text with
+ * its time, as chat apps show it: the request reaching the team, a person joining (with their name
+ * when the bot shows names), the chat ending or nobody joining. Part `notice`, with `data-state`
+ * (`waiting`, `live`, `ended` or `missed`), and `notice-time`. `Messages` announces new ones once,
+ * with the replies they come with; they never take focus. Renders nothing for a message without
+ * any. Use it inside `MessageList`, after `Message`, so a line runs across the conversation.
+ */
+export declare function MessageNotices(props: MessageNoticesProps): ReactElement | null;
 type HumanCheckProps = Omit<ComponentProps<"div">, "children">;
 /**
  * The bot's human check (`security.humanVerifier`), shown while the chat waits for it before it
@@ -2831,7 +2884,7 @@ interface RootProps {
  * take what `askdare('identify')` and `askdare('configure')` take, checked the same way.
  */
 export declare function Root({ config, identity, context, greeting, starters, onEvent, toolRenderers, children }: RootProps): ReactElement;
-export { type ApprovalState, type AttachButtonProps, type Chat, type ChatActions, type ChatAttachments, type ChatBot, type ChatConfig, type ChatEvent, type ChatEventListener, type ChatEventType, type ChatForm, type ChatFormField, type ChatFormOption, type ChatHumanCheck, type ChatMessage, type ChatPhase, type ChatState, type ChatStyles, type ChatWidget, type Citation, type CitationsProps, type ComposerProps, type DefaultChatComponents, type DefaultChatProps, type DictateButtonProps, type Dictation, type DisclosureProps, type Earlier, type ErrorMessageProps, type FeedbackButtonProps, type FilesProps, type FormFieldType, type FormProps, type FormPurpose, type Frame, type HandoffButtonProps, type HandoffState, type HandoffStatusProps, type HumanCheckProps, type InputProps, Link, type LinkProps, type LoadEarlierProps, type MarkdownProps, type MessageApproval, type MessageAuthorProps, type MessageFilesProps, type MessageForm, type MessageListProps, type MessageProps, type MessageTextProps, type MessagesProps, type PanelProps, type PendingFile, type QuickRepliesProps, type Rating, type RecorderProps, type RootProps, type SendProps, type SentFile, type StatusProps, type ThemeProps, type ToolApprovalProps, type ToolRendererProps, type ToolRenderers, ToolResults, type ToolResultsProps, type ToolUi, type Translate };
+export { type ApprovalState, type AttachButtonProps, type Chat, type ChatActions, type ChatAttachments, type ChatBot, type ChatConfig, type ChatEvent, type ChatEventListener, type ChatEventType, type ChatForm, type ChatFormField, type ChatFormOption, type ChatHumanCheck, type ChatMessage, type ChatNotice, type ChatPhase, type ChatState, type ChatStyles, type ChatWidget, type Citation, type CitationsProps, type ComposerProps, type DefaultChatComponents, type DefaultChatProps, type DictateButtonProps, type Dictation, type DisclosureProps, type Earlier, type ErrorMessageProps, type FeedbackButtonProps, type FilesProps, type FormFieldType, type FormProps, type FormPurpose, type Frame, type HandoffButtonProps, type HandoffState, type HandoffStatusProps, type HumanCheckProps, type InputProps, Link, type LinkProps, type LoadEarlierProps, type MarkdownProps, type MessageApproval, type MessageAuthorProps, type MessageFilesProps, type MessageForm, type MessageListProps, type MessageNoticesProps, type MessageProps, type MessageTextProps, type MessagesProps, type PanelProps, type PendingFile, type QuickRepliesProps, type Rating, type RecorderProps, type RootProps, type SendProps, type SentFile, type StatusProps, type ThemeProps, type ToolApprovalProps, type ToolRendererProps, type ToolRenderers, ToolResults, type ToolResultsProps, type ToolUi, type Translate };
 
 // ==== testing.d.ts ====
 import { F as AdminStore, a as FileStore, g as KnowledgeIndex, h as KnowledgeDocument, i as RateLimitStore, n as TurnEventLog, tt as ConversationStore, u as Embedder } from "./turn-log.js";
@@ -3037,6 +3090,8 @@ interface MemoryLiveChannelOptions {
   readonly secret?: string;
   /** Clock in milliseconds, for the 5-minute timestamp window. Default `Date.now`. */
   readonly now?: () => number;
+  /** Where people's pictures may come from, as `LiveChannel.avatarOrigins`. Default none. */
+  readonly avatarOrigins?: readonly string[];
 }
 /** An inbound event as a test writes it: `target` defaults to the one its `ref` was opened with. */
 type MemoryLiveEvent = (Omit<Extract<LiveEvent, {

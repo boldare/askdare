@@ -424,7 +424,7 @@ describe('the lines of a live chat in the conversation', () => {
         </MessageList>
       </ChatProvider>,
     );
-    expect(lines().map((line) => line.firstChild?.textContent)).toEqual([
+    expect(lines().map((line) => line.firstChild?.firstChild?.textContent)).toEqual([
       'A person from our team joined the chat.',
       'The chat with our team has ended. The assistant is back.',
       'Nobody could join right now. The team has your request and will get back to you if you left a way to reach you.',
@@ -451,7 +451,7 @@ describe('the lines of a live chat in the conversation', () => {
         </MessageList>
       </ChatProvider>,
     );
-    expect(lines()[0]?.firstChild?.textContent).toBe('Ola is here.');
+    expect(lines()[0]?.firstChild?.firstChild?.textContent).toBe('Ola is here.');
   });
 });
 

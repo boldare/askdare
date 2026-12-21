@@ -106,10 +106,13 @@ export function MessageNotices(props: MessageNoticesProps): ReactElement | null 
           data-state={notice.state}
           {...props}
         >
-          {noticeText(t, notice)}{' '}
-          <time data-ask-part="notice-time" dateTime={new Date(notice.at).toISOString()}>
-            {new Date(notice.at).toLocaleTimeString(locale, { timeStyle: 'short' })}
-          </time>
+          {/* One flex item between the hairlines, so the time follows the text when it wraps. */}
+          <span>
+            {noticeText(t, notice)}{' '}
+            <time data-ask-part="notice-time" dateTime={new Date(notice.at).toISOString()}>
+              {new Date(notice.at).toLocaleTimeString(locale, { timeStyle: 'short' })}
+            </time>
+          </span>
         </p>
       ))}
     </>
