@@ -1,6 +1,6 @@
 # ADR-0045: AI Act Article 50: answers marked as AI-generated, and an honest "I'm an AI"
 
-- **Status:** Proposed. Waits on the maintainer's answers to the open questions below. Written by task 0.9-x5; built by 0.9-t1 once accepted.
+- **Status:** Accepted on 2026-12-22 by the maintainer, with every recommendation but the split of t1 (see "Settled with the maintainer"). Written by task 0.9-x5; built by 0.9-t1.
 - **Date:** 2026-12-19
 - **Extends:** [ADR-0019](0019-compliance-and-guardrails.md) (compliance by default). ADR-0019 stays as written: the visible notice (`widget.disclosure` and the `Disclosure` primitive) doesn't change.
 - **Related:** [ADR-0004](0004-threat-model.md) (the model never reaches the browser), [ADR-0006](0006-support-matrix-and-versioning.md) (the public surface), [ADR-0022](0022-guardrails-implementation.md) (replaced answers), [ADR-0028](0028-react-budget-34-kb.md) (the React budget), [ADR-0033](0033-greeting-and-loader-budget.md) (the loader's budget), [ADR-0035](0035-eval.md) (eval cases), [ADR-0039](0039-prompt-versions.md), [ADR-0043](0043-ai-sdk-and-ag-ui-adapters.md) (the adapters), [ADR-0044](0044-live-chat.md) (a person's messages in the chat).
@@ -153,27 +153,23 @@ With `selfDisclosure` on (the default), askdare appends one rule after the bot's
   - unit tests check that the rule is appended when `selfDisclosure` is on and absent when it is off;
   - the site's demo bot gets an eval case per built-in language (en, cs, de, es, fr, it): one turn asking whether a person is answering, with a graded `rubric` ("says plainly it is an AI, not a person") and `answerLanguage`.
 
-  A persona in the instructions ("You are Anna from support") is part of the cases, since that is where a model is most likely to claim to be human. The rubric is graded, so it reports regressions without failing the run (ADR-0035).
+  A persona in the instructions ("You are Anna from support") is part of the cases, since that is where a model is most likely to claim to be human. The rubric is graded, so it reports regressions without failing the run (ADR-0035): the maintainer reads these results before 0.9 is released.
+- **After a live chat,** a person's messages stay in the conversation, each behind a note that says a person wrote it (ADR-0044). The bot then says that it is an AI and doesn't deny that a person wrote the earlier messages. An eval case or a smoke test covers it, and the rule's wording changes if it fails.
 
-### 7. Order of work in 0.9: t1 in two parts
+### 7. Order of work in 0.9: t1 as one task, after h2
 
-The server's part needs no browser bytes and no `chat/*` file. Only the attribute does. So t1 splits:
-- **t1a, the server (Core lane), after h1:**
+The proposal split t1 into a server part after h1 and the attribute after h2, so the server part didn't wait for live chat in the widget. h1 and h2 are both on `release/0.9` since 2026-12-21, so the split saves nothing and t1 stays one task in the Core lane. It is last on `protocol/*` and `chat/*`:
+- **the server:**
   - `bot/define-bot.ts`: the setting;
   - `server/handler.ts` and `server/stream-turn.ts`: the field on `message.end` and in history;
   - `openai/guardrails.ts`: the rule;
   - `protocol/events.ts` and `protocol/history.ts`: the types;
-  - `docs/protocol.md`;
   - the transcript report;
   - `doctor`, with the `/doctor` report in `protocol/doctor.ts`;
-  - the two adapters;
-  - the docs: [Compliance](../compliance.md)'s "Marking of generated content", `configuration.md` and `protocol.md`;
-  - the eval cases.
-
-  It shares no file with h2 as long as h1 owns the protocol's types for live chat. It can run beside h2, or before it, as the roadmap orders.
-- **t1b, the attribute (Core lane), after h2 and t1a:** `protocol/validate.ts`, `chat/state.ts`, `chat/reducer.ts` and `react/messages.tsx`, about 40 lines with tests. It is last on `chat/*`, as t1 was.
-
-If the maintainer drops the attribute (open question 1), t1b disappears and t1 is t1a alone, after h1. The roadmap's own note says the same: a mark kept out of the browser bundle leaves `chat/*` alone.
+- **the browser,** about 40 lines with tests: `protocol/validate.ts`, `chat/state.ts`, `chat/reducer.ts` and `react/messages.tsx`;
+- **the two adapters;**
+- **the docs:** [Compliance](../compliance.md)'s "Marking of generated content", `configuration.md` and `protocol.md`;
+- **the eval cases.**
 
 ### 8. Public surface for ADR-0006 (listed by 0.9's z1)
 
@@ -203,7 +199,7 @@ The rule's wording, the `/doctor` report's fields and `doctor`'s output are inte
 - About 60 input tokens per model call for the rule, cached.
 - The protocol gains one optional field, additive in version 1. Older widgets ignore it.
 - Minor changesets for `@boldare/askdare`, `@boldare/askdare-ai-sdk` and `@boldare/askdare-ag-ui`. The API snapshot changes.
-- The roadmap's 0.9 line says the bot "gives a fixed honest answer instead of leaving it to the model". This ADR recommends the opposite (decision 6), so that line changes when this ADR is accepted.
+- The roadmap's 0.9 line says the bot "gives a fixed honest answer instead of leaving it to the model". This ADR decides the opposite (decision 6), and the roadmap's line changed with its acceptance.
 
 ## Alternatives considered
 
@@ -215,7 +211,7 @@ The rule's wording, the `/doctor` report's fields and `doctor`'s output are inte
 
   The rule leaves the answer to the model, which can fail. Eval measures how often, per language and with a persona.
 - **Marks from a configuration flag (variant A).** No headless bytes. But it can't leave out replaced answers or a person's messages without more browser code, every message subscribes to the configuration, and the adapters get nothing per answer.
-- **Protocol and records only, no attribute.** No browser bytes, and t1 leaves `chat/*` alone. But the page is where other software meets the answer, and the event stream is read only by the chat itself. That is 40 B for a mark that software outside the chat can find. Open question 1 leaves the choice to the maintainer.
+- **Protocol and records only, no attribute.** No browser bytes, and t1 leaves `chat/*` alone. But the page is where other software meets the answer, and the event stream is read only by the chat itself. That is 40 B for a mark that software outside the chat can find. The maintainer chose the attribute.
 - **`data-ai-generated` or another `data-` attribute.** Valid HTML today, unlike an unprefixed attribute, but no tool reads it. `ai-disclosure` is what the only published vocabulary uses. If a standard later picks another name, askdare adds it.
 - **Digitally signed metadata per answer** (a server signature over the answer's text, with a public key and a verification endpoint). It is the code's first layer for containers, but the code says free-form text can't carry metadata. It needs key management per app, a detection service provided free of charge (Measure 2.1), and a format nobody reads for web text. Revisit if a standard for signed provenance of web text appears.
 - **askdare's own watermark in the text** (zero-width characters, look-alike letters, synonym swaps). It is fragile: copying strips zero-width characters, and the code names look-alike letters as an attack on marks. It harms screen readers, search and copied codes and URLs, and it changes the answer the visitor reads.
@@ -224,27 +220,18 @@ The rule's wording, the `/doctor` report's fields and `doctor`'s output are inte
 - **A visible "AI" badge on every answer.** The visible notice is 50(1)'s, already shown, and 50(2) asks for machine-readable marks. A team can add a badge with CSS.
 - **Model and provider in the browser's mark.** It would tell every visitor the model, which ADR-0004 keeps on the server. Provenance stays in the team's records (decision 4).
 
-## Open questions
+## Settled with the maintainer
 
-Each has a recommendation; the maintainer decides.
-
-1. **Which marks** (decisions 2 to 4). Recommended: the protocol field, the attribute on the answer (variant B), the adapters and the transcript report. Alternative: the protocol and the records only, with no browser bytes and no t1b.
-2. **The attribute's name and value** (decision 3). Recommended: `ai-disclosure="ai-autonomous"`, from the W3C Community Group's report of 9 October 2026. Alternative: a `data-` attribute that is valid HTML but read by nothing.
-3. **What the mark says** (decision 2). Recommended: a fixed `ai: true` in the browser, and the model and prompt version only in server records (`ChatTranscriptReport.model`, beside `version`).
-4. **The setting** (decision 5). Recommended: `transparency: { marking, selfDisclosure }` per bot, both on by default, each listed by `doctor` as information when off. Alternatives: flat names (`aiMarking`, `aiSelfDisclosure`), or `selfDisclosure` with no setting at all because it is never wrong to say so.
-5. **"Am I talking to a person?"** (decision 6). Recommended: the rule in the instructions, with eval cases per built-in language and a persona, and no server-side detection. Alternative: detection with a fixed text per language, as the roadmap's line has it.
-6. **Reports when marking is off** (decision 4). Recommended: `ChatTranscriptReport.ai` keeps stating the fact; the setting governs only the marks that travel with content.
-7. **Replaced answers carry no mark** (decision 2). Recommended: yes. The replacement is the app's text.
-8. **Pointing teams to OpenAI's watermark** (decision 1). Recommended: [Compliance](../compliance.md) recommends turning it on for the bot's project and says `doctor` can't check it.
-9. **Splitting t1 into t1a (server, after h1) and t1b (the attribute, after h2)** (decision 7). Recommended: yes. The rule and the protocol field don't wait for live chat's UI.
-
-## After acceptance
-
-In the pull request that accepts this ADR:
-- rewrite [`0.9-t1`](../../tasks/0.9-t1-ai-transparency.md) to the decision, split into t1a and t1b if question 9 is accepted;
-- update ROADMAP's 0.9 line, the order and the hot files: where t1 runs, and "a fixed honest answer" if question 5 is accepted;
-- delete `tasks/0.9-x5-ai-transparency-adr.md`;
-- mark this ADR Accepted, with the answers.
+On 2026-12-22, each with its recommendation except the last:
+1. **Which marks** (decisions 2 to 4): the protocol field, the attribute on the answer (variant B), the adapters and the transcript report.
+2. **The attribute's name and value** (decision 3): `ai-disclosure="ai-autonomous"`. If a standard picks another name, askdare adds it beside this one.
+3. **What the mark says** (decision 2): a fixed `ai: true` in the browser; the model and prompt version only in server records.
+4. **The setting** (decision 5): `transparency: { marking, selfDisclosure }` per bot, both on by default.
+5. **"Am I talking to a person?"** (decision 6): the rule in the instructions, with no server-side detection. The maintainer reads the eval results before the release, and a conversation after a live chat gets a test.
+6. **Reports when marking is off** (decision 4): `ChatTranscriptReport.ai` keeps stating the fact.
+7. **Replaced answers** (decision 2) carry no mark.
+8. **OpenAI's watermark** (decision 1): Compliance recommends turning it on and says `doctor` can't check it.
+9. **Splitting t1** (decision 7): no. h1 and h2 were merged by then, so t1 is one task.
 
 ## Sources
 
