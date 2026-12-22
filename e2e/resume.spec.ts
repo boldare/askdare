@@ -66,12 +66,12 @@ async function frames(
 }
 
 test('resumes an answer after its stream dropped midway, without repeating an event', async () => {
-  const session = await post('/session', { botId: 'support' });
+  const session = await post('/session', { botId: 'demo' });
   const { accessToken } = (await session.json()) as { accessToken: string };
   const text = '[slow] resume after a tunnel';
 
   const drop = new AbortController();
-  const sent = await post('/messages', { botId: 'support', text }, accessToken, drop.signal);
+  const sent = await post('/messages', { botId: 'demo', text }, accessToken, drop.signal);
   const seen = await frames(sent, (frame) => frame.type === 'text.delta', drop);
   const resumeToken = seen.find((frame) => frame.type === 'conversation.created')?.data[
     'resumeToken'
@@ -82,7 +82,7 @@ test('resumes an answer after its stream dropped midway, without repeating an ev
   const after = seen.at(-1)?.id ?? 0;
 
   const resumed = await frames(
-    await post('/resume', { botId: 'support', resumeToken, messageId, after }, accessToken),
+    await post('/resume', { botId: 'demo', resumeToken, messageId, after }, accessToken),
   );
   const all = [...seen, ...resumed];
   expect(all.map((frame) => frame.id)).toEqual(all.map((_, index) => index + 1));
@@ -97,18 +97,18 @@ test('resumes an answer after its stream dropped midway, without repeating an ev
   const end = resumed.at(-1)?.id ?? 0;
   const done = await post(
     '/resume',
-    { botId: 'support', resumeToken, messageId, after: end },
+    { botId: 'demo', resumeToken, messageId, after: end },
     accessToken,
   );
   expect(await frames(done)).toEqual([]);
 
   // Another visitor can't reach it.
-  const other = (await (await post('/session', { botId: 'support' })).json()) as {
+  const other = (await (await post('/session', { botId: 'demo' })).json()) as {
     accessToken: string;
   };
   const stranger = await post(
     '/resume',
-    { botId: 'support', resumeToken, messageId, after: 0 },
+    { botId: 'demo', resumeToken, messageId, after: 0 },
     other.accessToken,
   );
   expect(stranger.status).toBe(404);
@@ -168,7 +168,7 @@ function requests(page: Page): string[] {
 }
 
 for (const [where, url, scope] of [
-  ['in the iframe widget', `${API}/embed/support`, 'body'],
+  ['in the iframe widget', `${API}/embed/demo`, 'body'],
   ['inside a page', `${APP}/inline`, '[data-askdare-root]'],
 ] as const) {
   test(`finishes an answer whose stream dropped midway ${where}`, async ({ page }) => {
@@ -212,7 +212,7 @@ test('takes a dropped answer from the history when it can no longer be resumed',
       json: { error: { code: 'not_found', message: 'Not found.' } },
     });
   });
-  await page.goto(`${API}/embed/support`);
+  await page.goto(`${API}/embed/demo`);
   const field = page.getByRole('textbox', { name: 'Type your message…' });
   const text = '[slow] then another server';
   await field.fill(text);

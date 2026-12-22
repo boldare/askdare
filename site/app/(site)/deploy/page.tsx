@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import { DEMO_BOTS } from '@/askdare.config';
 import { ChatScript } from '../chat-script';
 import { PREVIEW } from '../preview';
 import { SiteFooter, SiteHeader, VercelIcon } from '../site-chrome';
@@ -131,7 +130,7 @@ export default function Deploy() {
       </main>
 
       <SiteFooter />
-      <ChatScript bot={DEMO_BOTS.aura} />
+      <ChatScript bot="demo" />
     </div>
   );
 }

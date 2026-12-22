@@ -5,7 +5,7 @@ import { AXE_TAGS } from './support/axe';
 // axe with the WCAG 2.2 AA rules (target size among them) and best practices, on every preset,
 // scheme and gallery state, and on a host page with the launcher. The mobile project runs it on a
 // phone too.
-const APP = 'http://localhost:3100/api/chat/embed/support';
+const APP = 'http://localhost:3100/api/chat/embed/demo';
 const PRESETS = ['halo', 'aura', 'sage', 'care'] as const;
 const SCHEMES = ['light', 'dark'] as const;
 const STATES = [

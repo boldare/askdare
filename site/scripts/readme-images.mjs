@@ -32,19 +32,14 @@ const context = {
  * One state of the chat from the gallery, as a PNG data URI. `part` or `clip` takes a piece of it,
  * on a transparent background (the glow is the body's and the panel's).
  */
-async function chat({
-  bot = 'support',
-  state,
-  preset,
-  scheme = 'light',
-  height = 640,
-  top,
-  part,
-  clip,
-}) {
+async function chat({ state, preset, theme, scheme = 'light', height = 640, top, part, clip }) {
   const page = await browser.newPage({ ...context, viewport: { width: 400, height } });
-  const query = new URLSearchParams({ gallery: state, ...(preset ? { preset, scheme } : {}) });
-  await page.goto(`${origin}/api/chat/embed/${bot}?${query}`);
+  const query = new URLSearchParams({
+    gallery: state,
+    ...(preset ? { preset, scheme } : {}),
+    ...(theme ? { theme } : {}),
+  });
+  await page.goto(`${origin}/api/chat/embed/demo?${query}`);
   await page.locator('[data-ask-part="panel"]').waitFor();
   await page.evaluate(() => document.fonts.ready);
   if (top) {
@@ -202,7 +197,7 @@ const shots = {
       id: 'bldr',
       name: 'BLDR',
       note: 'your own',
-      src: await chat({ bot: 'bldr', state: 'welcome' }),
+      src: await chat({ state: 'welcome', theme: 'bldr' }),
     },
   ],
 };

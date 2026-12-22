@@ -5,9 +5,8 @@ import { type ReceivedHandoff, webhookLog } from './support/webhook';
 // Handoff to a person (ADR-0030) on the demo bot: the visitor's "Talk to a person" button and the
 // model's `handoff` call both ask for contact details with the bot's handoff form, then post the
 // request to the test webhook (e2e/servers/webhook.mjs), signed with Standard Webhooks.
-// A form submission is limited to 5 a minute per bot and address, and every test comes from one
-// address: the tests here, in forms.spec.ts, admin.spec.ts, ai-sdk.spec.ts and ag-ui.spec.ts share
-// the demo's bots so that none gets more than 5 in a minute.
+// Every test submits its forms to one bot from one address, so the site raises the limit on form
+// submissions for these runs (ASKDARE_E2E_LIMITS in site/askdare.config.ts).
 const APP = 'http://localhost:3100';
 
 async function ask(chat: Locator, text: string): Promise<Locator> {
@@ -44,7 +43,7 @@ const emailFor = (who: string): string => `${who}.${randomUUID().slice(0, 8)}@ex
 test('the visitor asks for a person: the form, then the request reaches the webhook', async ({
   page,
 }) => {
-  await page.goto(`${APP}/api/chat/embed/sage`);
+  await page.goto(`${APP}/api/chat/embed/demo`);
   const chat = page.locator('body');
   const talk = chat.getByRole('button', { name: 'Talk to a person' });
   // Only once a conversation exists, so every handoff belongs to one.
@@ -72,7 +71,7 @@ test('the visitor asks for a person: the form, then the request reaches the webh
 
   const report = await received(email);
   expect(report).toMatchObject({
-    bot: 'sage',
+    bot: 'demo',
     trigger: 'visitor',
     reason: 'visitor_asked',
     available: true,
@@ -107,7 +106,7 @@ test('the visitor asks for a person: the form, then the request reaches the webh
 test('the model hands off: the form under its answer, then the request reaches the webhook', async ({
   page,
 }) => {
-  await page.goto(`${APP}/api/chat/embed/bldr`);
+  await page.goto(`${APP}/api/chat/embed/demo`);
   const chat = page.locator('body');
   const reply = await ask(chat, 'I want to speak to someone [handoff]');
   // The model wrote on after the tool told it the state; the form waits under its answer.
@@ -121,7 +120,7 @@ test('the model hands off: the form under its answer, then the request reaches t
     `Done. A person from our team will get back to you at ${email}.`,
   );
   expect(await received(email)).toMatchObject({
-    bot: 'bldr',
+    bot: 'demo',
     trigger: 'model',
     reason: 'visitor_asked',
     available: true,
@@ -129,7 +128,7 @@ test('the model hands off: the form under its answer, then the request reaches t
 });
 
 test('a delivery that fails is saved as a message instead', async ({ page }) => {
-  await page.goto(`${APP}/api/chat/embed/care`);
+  await page.goto(`${APP}/api/chat/embed/demo`);
   const chat = page.locator('body');
   await ask(chat, 'Is there a free plan?');
   const before = (await webhookLog()).unreachable;

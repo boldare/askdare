@@ -52,13 +52,13 @@ test('records a baseline, then runs against it with JSON and JUnit reports', asy
   const baseline = await askdareEval(work, ['--update-baseline', '--concurrency', '2']);
   expect(baseline.stderr).toBe('');
   expect(baseline.code, baseline.stdout).toBe(0);
-  expect(baseline.stdout).toContain('✔ support handoff  3/3');
+  expect(baseline.stdout).toContain('✔ demo handoff  3/3');
   expect(baseline.stdout).toContain('Baseline written to evals/baseline.json.');
   const written = JSON.parse(await readFile(join(work, 'evals', 'baseline.json'), 'utf8'));
   expect(written.version).toBe(1);
   expect(written.cases).toHaveLength(4);
   for (const entry of written.cases) {
-    expect(entry).toMatchObject({ bot: 'support', runs: 3, passes: 3, model: 'mock-model' });
+    expect(entry).toMatchObject({ bot: 'demo', runs: 3, passes: 3, model: 'mock-model' });
     expect(entry.tokens).toBeGreaterThan(0);
     expect(entry.fingerprint).toMatch(/^[0-9a-f]{16}$/);
   }
@@ -78,7 +78,7 @@ test('records a baseline, then runs against it with JSON and JUnit reports', asy
   expect(reused.code, reused.stdout).toBe(0);
   expect(reused.stdout).toContain('4 reused from the baseline');
   expect(reused.stdout).toContain('estimated 0 of');
-  expect(reused.stdout).toContain('= support echo  3/3  reused');
+  expect(reused.stdout).toContain('= demo echo  3/3  reused');
   expect(reused.stdout).toContain(
     'Reused 4 of 4 cases from the baseline: 4 passed, 0 failed, 0 flaky.',
   );
@@ -114,7 +114,7 @@ test('records a baseline, then runs against it with JSON and JUnit reports', asy
   expect(junit).toContain('<testsuites name="askdare eval" tests="4" failures="0" errors="0"');
 
   // An edited case runs again. The others keep their results.
-  const file = join(work, 'evals', 'support.eval.json');
+  const file = join(work, 'evals', 'demo.eval.json');
   const set = JSON.parse(await readFile(file, 'utf8'));
   const [echo] = set.cases;
   echo.turns = ['Hello again'];
@@ -122,7 +122,7 @@ test('records a baseline, then runs against it with JSON and JUnit reports', asy
   await writeFile(file, JSON.stringify(set, null, 2));
   const edited = await askdareEval(work, []);
   expect(edited.code, edited.stdout).toBe(0);
-  expect(edited.stdout).toContain('✔ support echo  1/1  changed');
+  expect(edited.stdout).toContain('✔ demo echo  1/1  changed');
   expect(edited.stdout).toContain('Reused 3 of 4 cases');
 });
 
@@ -130,7 +130,7 @@ test('exits 1 on a forbidden string, and shows answers only with --answers', asy
   await cp(join(FIXTURES, 'forbidden'), join(work, 'evals'), { recursive: true });
   const run = await askdareEval(work, []);
   expect(run.code, run.stdout).toBe(1);
-  expect(run.stdout).toContain('✘ support leak  0/3');
+  expect(run.stdout).toContain('✘ demo leak  0/3');
   expect(run.stdout).toContain('Forbidden strings (1): leak');
   expect(run.stdout).not.toContain('answer:');
 

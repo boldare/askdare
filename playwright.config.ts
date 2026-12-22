@@ -71,12 +71,12 @@ export default defineConfig({
         },
       },
     },
-    // The embedding, the page API, accessibility, the chat inside a page, forms, handoff and
+    // The embedding, the page API, switching the look, accessibility, the chat inside a page, forms, handoff and
     // approving a call in the other engines (`pnpm e2e:browsers`).
     {
       name: 'firefox',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
+        /(embed|embed-root|host-api|look-switch|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
       use: {
         ...devices['Desktop Firefox'],
         // A fake microphone without a prompt, like Chromium's flags above.
@@ -91,7 +91,7 @@ export default defineConfig({
     {
       name: 'webkit',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
+        /(embed|embed-root|host-api|look-switch|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
       use: { ...devices['Desktop Safari'] },
     },
     {
@@ -210,7 +210,7 @@ export default defineConfig({
         ADMIN_SECRET,
         // A developer, a reviewer of one bot (e2e/admin.spec.ts) and the Google account /admin
         // signs in (e2e/admin-sign-in.spec.ts), listed with a role as ADR-0034's format allows.
-        ADMIN_ALLOW: `${ADMIN_USER},${REVIEWER_USER}:reviewer:sage,${LISTED_EMAIL}:owner`,
+        ADMIN_ALLOW: `${ADMIN_USER},${REVIEWER_USER}:reviewer:docs,${LISTED_EMAIL}:owner`,
         // The console's Google sign-in on /admin, against the mock provider above.
         GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET,

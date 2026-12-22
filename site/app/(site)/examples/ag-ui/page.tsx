@@ -43,13 +43,13 @@ const NOTES = [
 ] as const;
 
 /**
- * The `support` bot behind assistant-ui's AG-UI runtime (0.9-i2): askdare's server decides what it
+ * The `demo` bot behind assistant-ui's AG-UI runtime (0.9-i2): askdare's server decides what it
  * always does, and the page draws the chat with assistant-ui's unstyled primitives.
  */
 export default async function AgUiPage() {
   // The bot's settings come from the running server's environment, not the build's.
   await connection();
-  const config = getChatConfig({ bots, bot: 'support' });
+  const config = getChatConfig({ bots, bot: 'demo' });
   return (
     <div className="demo ag-ui-page" data-theme="aura">
       <SiteHeader

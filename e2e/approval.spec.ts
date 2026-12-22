@@ -23,7 +23,7 @@ async function lastAnswer(chat: Locator): Promise<Locator> {
 }
 
 for (const [where, url, scope] of [
-  ['in the iframe widget', `${APP}/api/chat/embed/halo`, 'body'],
+  ['in the iframe widget', `${APP}/api/chat/embed/demo?theme=halo`, 'body'],
   ['inside a page', `${APP}/inline`, '[data-askdare-root]'],
 ] as const) {
   test.describe(`a card ${where}`, () => {

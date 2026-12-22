@@ -4,9 +4,8 @@ import { expect, type Locator, type Page, type Request, test } from '@playwright
 import { AXE_TAGS } from './support/axe';
 
 // The AG-UI example (/examples/ag-ui, ADR-0043): assistant-ui's AG-UI runtime with AskdareAgent
-// from @boldare/askdare-ag-ui on the demo `support` bot, against the mock model. Each test is a new
-// visitor. The two form submissions here count against the support bot's 5 a minute per address,
-// with those of ai-sdk.spec.ts and the inline lead form test of forms.spec.ts.
+// from @boldare/askdare-ag-ui on the `demo` bot, against the mock model. Each test is a new
+// visitor.
 const PAGE = 'http://localhost:3100/examples/ag-ui';
 const CHAT = '.ag-ui-chat';
 const SUMMARY = 'Book a 30-minute call on Tuesday at 10:00 for ana@example.com';
