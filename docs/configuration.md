@@ -99,7 +99,26 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `security` | `BotSecurity` | own origin only | Sites that may embed the chat. See [Security](#security). |
 | `embedPath` | `string` | off: askdare's own page | A page of this app to show in the widget's iframe instead of askdare's, such as `/askdare/support`. A path of the app, outside the chat route, without a query, a fragment or `.`/`..` segments. See [Your own page in the iframe](#your-own-page-in-the-iframe). |
 | `limits` | `BotLimits` | see [Limits](#limits) | Rates and budgets. |
+| `transparency` | `BotTransparency` | both on | `{ marking, selfDisclosure }`: answers marked as AI-generated, and a bot that says it is an AI when asked. See [Transparency](#transparency). |
 | `widget` | `WidgetConfig` | see [Widget](#widget) | Texts, language and look. |
+
+### Transparency
+
+Two settings about what the bot is ([ADR-0045](adr/0045-ai-transparency.md)). Both are on for every bot, and hold for all its prompt versions:
+
+```ts
+defineBot({
+  // …
+  transparency: { marking: false, selfDisclosure: false }, // turns both off
+});
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `marking` | `true` | Marks every answer the model wrote for software: `ai: true` in the [protocol](protocol.md#answers-generated-by-ai), `ai-disclosure="ai-autonomous"` on the answer's element, and `ai` in the adapters. Visitors see no difference. |
+| `selfDisclosure` | `true` | Appends a rule to the instructions, about 60 tokens per model call: when the visitor asks whether they are talking to a person, or seems to think so, the bot says it is an AI assistant, whatever persona your instructions give it. |
+
+`askdare doctor` lists each one you turn off as information. Neither changes the visible note, `widget.disclosure`. What the law asks, and what the marks don't cover, is in [Compliance](compliance.md#marking-of-generated-content).
 
 ### Model settings
 
@@ -598,9 +617,11 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `conversationId` | `string` | The conversation in your conversation store: the same ID `onFeedback` gets. Never sent to the browser. |
 | `itemId` | `string` | The answer's ID in the conversation, the `itemId` `onFeedback` gets when the visitor rates it. Absent for a replaced or withheld answer, and when the store reported none. |
 | `startedAt` | `number` | When the turn started, in epoch milliseconds: the same value as in its `onUsage` report. |
+| `model` | `string` | The model that answered, as in `onUsage`. |
 | `input` | `string` | What the visitor sent, after `onInput`. Empty when they sent only files. |
 | `attachments` | `number` | How many files the visitor attached. |
 | `answer` | `string \| undefined` | The answer the visitor saw, with its `[n]` source markers. The replacement when output checks replaced it; `undefined` when they withheld it. |
+| `ai` | `boolean` | Whether the model wrote the answer: `false` when output checks replaced it. It states the fact even with [`transparency.marking: false`](#transparency). |
 | `citations` | `ChatTranscriptCitation[]` | The sources shown with the answer: `index` (the `[n]` marker), `title` and `url` when there is one. Empty for a withheld answer. |
 | `check` | `'allowed' \| 'replaced' \| 'withheld'` | What output checks decided. Absent for bots without them. |
 | `reason` | `string` | Why the answer ended: `completed`, `max_steps`, `max_output_tokens` or `content_filter`. |

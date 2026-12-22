@@ -103,7 +103,7 @@ Each run is one askdare turn: `RUN_STARTED`, then the answer's events, then `RUN
 | `tool.status` `error` | `TOOL_CALL_RESULT` | `{"status":"error"}`, never the server's details. |
 | `replies`, `handoff`, `form` | `CUSTOM` `askdare.replies`, `askdare.handoff`, `askdare.form` | The values below. |
 | `tool.approval` | `TOOL_CALL_START`, `TOOL_CALL_END`, then the interrupt in `RUN_FINISHED` | See [Approvals](#approvals-as-interrupts). |
-| `message.end` | `RUN_FINISHED` | `result: { reason, feedback? }`. |
+| `message.end` | `RUN_FINISHED` | `result: { reason, ai?, feedback? }`. |
 | `error`, a refused request, a lost answer | `RUN_ERROR` | See [Errors](#errors). |
 | a dropped connection | none | askdare resumes the answer inside the run ([ADR-0027](adr/0027-stream-resume.md)). No event repeats. |
 | an event type this version doesn't know | none | Ignored. |
@@ -121,7 +121,7 @@ Their values are askdare's protocol events without `type` ([Protocol](protocol.m
 
 ### `RUN_FINISHED.result`
 
-`{ reason, feedback? }`: why the answer ended (`completed`, `max_output_tokens`, `max_steps`, `content_filter`, `timeout` or `aborted`), and `{ handle, key }` when the visitor may rate it. Pass `handle` to `rate`. `key` stays the same after a reload. The agent keeps no record of ratings: to show one again after a reload, keep it in your app by `key`.
+`{ reason, ai?, feedback? }`: why the answer ended (`completed`, `max_output_tokens`, `max_steps`, `content_filter`, `timeout` or `aborted`); `ai: true` when the model wrote it, absent on an answer output checks replaced and for a bot with `transparency.marking: false`; and `{ handle, key }` when the visitor may rate it. Pass `handle` to `rate`. `key` stays the same after a reload. The agent keeps no record of ratings: to show one again after a reload, keep it in your app by `key`.
 
 ### Errors
 
@@ -177,7 +177,7 @@ The card's handle is good for 10 minutes. AG-UI refuses a `resolved` answer past
 Each stored message is a message of its own, with the ID its live run gave it. One case differs: live, the text after a tool call is a message of its own, `<messageId>:text-<n>`, and the snapshot merges it into the answer, `<messageId>`. The messages:
 
 - A user message: `{ id, role: 'user', content }`, with `metadata.askdare.attachments` when files went with it.
-- An answer: `{ id, role: 'assistant', content, toolCalls }`, with a tool call (`arguments: '{}'`) for each card and for an approval card. `metadata.askdare` holds what AG-UI's message has no place for: `citations`, `replies`, `handoff`, `forms`, `approval` and `feedback`, when there are any.
+- An answer: `{ id, role: 'assistant', content, toolCalls }`, with a tool call (`arguments: '{}'`) for each card and for an approval card. `metadata.askdare` holds what AG-UI's message has no place for: `citations`, `replies`, `handoff`, `forms`, `approval`, `feedback` and `ai`, when there are any. Your markup carries the mark on: put `ai-disclosure="ai-autonomous"` on the element of an answer whose `ai` is `true` ([Compliance](compliance.md#marking-of-generated-content)).
 - A tool message `<callId>:result` for each settled call: the card's data, or for an approval card the run's data or `null` when approved, `{"status":"declined"}` or `{"status":"expired"}`. A card that waits has none.
 
 The history keeps no reasoning and no tool without a card. assistant-ui puts `metadata.askdare` in `metadata.custom.askdare`.
