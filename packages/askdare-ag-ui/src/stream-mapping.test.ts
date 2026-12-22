@@ -77,9 +77,9 @@ describe('the AG-UI table (ADR-0043, decision 4)', () => {
       type: EventType.RUN_FINISHED,
       threadId: 'thread-1',
       runId: text.events[0]?.['runId'],
-      result: { reason: 'completed', feedback },
+      result: { reason: 'completed', ai: true, feedback },
     });
-    expect(text.result).toEqual({ reason: 'completed', feedback });
+    expect(text.result).toEqual({ reason: 'completed', ai: true, feedback });
   });
 
   it('reasoning: REASONING_START and REASONING_END without content, ended before the text', async () => {
@@ -176,7 +176,7 @@ describe('the AG-UI table (ADR-0043, decision 4)', () => {
         toolCallId: 'call_1',
         content: JSON.stringify({
           timeZone: 'Europe/Warsaw',
-          now: 'Tuesday, 15 December 2026 at 10:58:46 CET',
+          now: 'Tuesday, 22 December 2026 at 20:44:09 CET',
         }),
       },
     ]);

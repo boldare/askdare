@@ -11,6 +11,9 @@ export interface Message extends Markers {
   readonly role: 'user' | 'assistant' | 'error';
   readonly text: string;
   readonly at?: number | undefined;
+  /** A review's answer that the model wrote (ADR-0045), with the model when it is known. */
+  readonly ai?: boolean | undefined;
+  readonly model?: string | undefined;
   readonly citations?: readonly Citation[] | undefined;
   readonly attachments?: number | undefined;
   /** Tools the answer called, by name. */
@@ -224,6 +227,8 @@ export function Thread(props: {
                 : message.author === 'person'
                   ? `Team${message.name ? ` · ${message.name}` : ''}`
                   : 'Bot'}
+              {message.ai && ' · AI-generated'}
+              {message.model && ` · ${message.model}`}
               {message.at !== undefined && <time> · {formatDate(message.at)}</time>}
             </p>
             {user ? (

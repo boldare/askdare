@@ -488,9 +488,41 @@ describe('dashboard handlers', () => {
           input: 'Where is my order?',
           attachments: 0,
           answer: 'It shipped [1].',
+          ai: true,
+          model: 'model-a',
           citations: [{ index: 1, title: 'Shipping', url: 'https://example.com/shipping' }],
           reason: 'completed',
         },
+      ]);
+    });
+
+    it('marks what the model wrote, and names its model only when the day had one (ADR-0045)', async () => {
+      const record = {
+        bot: 'support',
+        conversationId: 'c1',
+        visitor: 'v1',
+        source: 'chat',
+        input: 'Hi',
+        attachments: 0,
+        citations: [],
+        reason: 'completed',
+      } as const;
+      const page = await call<WirePage<WireConversation>>('conversations', range);
+      const ref = page.items[0]?.ref;
+      await store.recordTranscript({ ...record, at: DAY1, answer: 'Mine.', check: 'allowed' });
+      await store.recordTranscript({ ...record, at: DAY2, answer: 'App text.', check: 'replaced' });
+      await store.recordTranscript({
+        ...record,
+        at: DAY2 + 1,
+        answer: undefined,
+        check: 'withheld',
+      });
+      await store.recordTurn(turn({ conversationId: 'c5', at: DAY2, model: 'model-b' }));
+      const { turns } = await call<WireTranscript>('transcript', { ref });
+      expect(turns.map(({ ai, model }) => [ai, model])).toEqual([
+        [true, 'model-a'],
+        [false, undefined],
+        [false, undefined],
       ]);
     });
 

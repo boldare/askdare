@@ -28,6 +28,7 @@ const LATEST: HistoryResponse = {
       ui: [{ callId: 'call_1', name: 'book_call', data: { booked: true } }],
       feedback: { handle: 'feedback-3', key: 'a3a3a3a3a3a3a3a3' },
       replies: ['Thanks'],
+      ai: true,
     }),
   ],
   before: 'cursor-1',
@@ -111,6 +112,7 @@ describe('loadHistory and the snapshot’s messages (ADR-0043, decision 4)', () 
           metadata: {
             askdare: {
               replies: ['Thanks'],
+              ai: true,
               feedback: { handle: 'feedback-3', key: 'a3a3a3a3a3a3a3a3' },
             },
           },

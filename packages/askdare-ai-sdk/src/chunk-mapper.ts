@@ -156,6 +156,7 @@ export class ChunkMapper {
             askdare: {
               reason: event.reason,
               ...(event.feedback ? { feedback: event.feedback } : {}),
+              ...(event.ai ? { ai: event.ai } : {}),
             },
           },
         });

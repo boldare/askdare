@@ -10,6 +10,7 @@ import { defineTool } from '../tools/define-tool';
 import { HANDOFF, handoffArguments } from '../tools/handoff';
 import { SHOW_FORM } from '../tools/show-form';
 import { createOpenAIGateway } from './gateway';
+import { SELF_DISCLOSURE_RULE } from './guardrails';
 import { testConversations } from './testing/conversations';
 import {
   type FixtureEvent,
@@ -53,6 +54,9 @@ const echo = defineTool({
   input: z.object({ word: z.string() }),
   execute: ({ word }) => word,
 });
+
+/** The bot's instructions as sent, with the rule every bot gets (ADR-0045). */
+const HELP = `Help.\n\n${SELF_DISCLOSURE_RULE}`;
 
 const bot = (definition: Partial<BotDefinition> = {}): Bot =>
   createBot({ id: 'support', model: 'm', instructions: 'Help.', ...definition });
@@ -226,7 +230,7 @@ describe('the last step', () => {
       tools: [{ type: 'file_search' }],
     });
     expect(served.bodies[0]?.['instructions']).toBe(
-      `Help.\n\n${LAST_STEP_RULE} ${LAST_STEP_SEARCH_RULE}`,
+      `${HELP}\n\n${LAST_STEP_RULE} ${LAST_STEP_SEARCH_RULE}`,
     );
   });
 
@@ -239,8 +243,8 @@ describe('the last step', () => {
       handoff: handoff({ state: 'sent' }),
     });
     expect(served.bodies.map((body) => body['instructions'])).toEqual([
-      'Help.',
-      `Help.\n\n${LAST_STEP_RULE}`,
+      HELP,
+      `${HELP}\n\n${LAST_STEP_RULE}`,
     ]);
     expect(served.bodies[1]?.['tool_choice']).toBe('none');
   });
@@ -251,7 +255,7 @@ describe('the last step', () => {
       handoff: handoff({ state: 'sent' }, false),
     });
     expect(served.bodies[0]?.['tool_choice']).toBe('none');
-    expect(served.bodies[0]?.['instructions']).toBe('Help.');
+    expect(served.bodies[0]?.['instructions']).toBe(HELP);
   });
 
   it('mentions searching only while a hosted search is left', () => {

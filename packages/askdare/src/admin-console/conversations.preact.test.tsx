@@ -22,9 +22,11 @@ const item = (reference: string) => ({
 let root: HTMLElement;
 let calls: { action: string; body: unknown }[];
 let answerDelete: () => Response;
+let transcript: readonly object[];
 
 beforeEach(() => {
   calls = [];
+  transcript = [{ input: 'Delete my data', answer: 'Sure.', at: 1 }];
   answerDelete = () => new Response(null, { status: 204 });
   // happy-dom's dialog may lack the modal methods: enough of them to open and close it.
   const proto = HTMLDialogElement.prototype as { showModal?: () => void; close?: () => void };
@@ -43,7 +45,7 @@ beforeEach(() => {
         return Response.json({ items: [item('ref-a'), item('ref-b')] });
       }
       if (action === 'conversation') {
-        return Response.json({ transcript: [{ input: 'Delete my data', answer: 'Sure.', at: 1 }] });
+        return Response.json({ transcript });
       }
       if (action === 'delete-conversation') return answerDelete();
       return Response.json(
@@ -82,6 +84,21 @@ async function click(element: HTMLElement | undefined): Promise<void> {
   await act(() => element?.click());
   await settle();
 }
+
+describe('the review of an answer', () => {
+  it('says which answers are AI-generated, and names the model when known (ADR-0045)', async () => {
+    transcript = [
+      { input: 'One', answer: 'Mine.', model: 'model-a', at: 1 },
+      { input: 'Two', answer: 'Replaced.', check: 'replaced', at: 2 },
+      { input: 'Three', answer: 'Unknown model.', at: 3 },
+    ];
+    await show(false);
+    await click(root.querySelectorAll<HTMLButtonElement>('tbody button')[0]);
+    const text = root.querySelector('section.ac-review')?.textContent ?? '';
+    expect(text).toContain('AI-generated · model-a');
+    expect(text.match(/AI-generated/g)).toHaveLength(2);
+  });
+});
 
 describe("the review's delete", () => {
   it('is not offered below owner', async () => {

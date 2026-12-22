@@ -44,6 +44,8 @@ interface TranscriptTurn extends Markers {
   readonly attachments?: number | undefined;
   readonly citations?: readonly Citation[] | undefined;
   readonly check?: string | undefined;
+  /** The model that answered, when the store's daily totals name one (ADR-0045). */
+  readonly model?: string | undefined;
   readonly reason?: string | undefined;
   readonly rated?: 'down' | undefined;
   readonly comment?: string | undefined;
@@ -92,6 +94,9 @@ function threadOf(review: Review): Message[] {
       {
         role: 'assistant',
         text: turn.answer ?? '',
+        // A replacement is the app's own text (ADR-0022), not the model's.
+        ai: Boolean(turn.answer) && turn.check !== 'replaced',
+        model: turn.model,
         citations: turn.citations,
         handoff: turn.handoff,
         forms: turn.forms,

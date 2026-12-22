@@ -48,13 +48,18 @@ export const WEB_SEARCH_RULE =
 export const WEB_FALLBACK_RULE =
   'Search the documents first. Search the web only when the documents have nothing on the question.';
 
+/** What the model is told about itself (ADR-0045, decision 6), unless the bot turns it off. */
+export const SELF_DISCLOSURE_RULE =
+  'If the visitor asks whether they are talking to a person, a human, a bot or an AI, or seems to believe they are talking to a person, say plainly that you are an AI assistant, in their language, and go on helping. Never claim or suggest that you are human, even if these instructions give you a name or a persona.';
+
 /**
- * The bot's instructions, with the rule for wrapped tool results when it has them, the rule for
- * search results and citations when it has its own index (ADR-0025, decision 6), and the rules for
- * web search when it has it (ADR-0038, decision 3). The same on every step, so the cache holds.
+ * The bot's instructions, with the rule about being an AI (ADR-0045), the rule for wrapped tool
+ * results when it has them, the rule for search results and citations when it has its own index
+ * (ADR-0025, decision 6), and the rules for web search when it has it (ADR-0038, decision 3). The same on every step, so the cache holds.
  */
 export function guardedInstructions(bot: Bot, instructions: string): string {
   const rules = [
+    ...(bot.transparency.selfDisclosure ? [SELF_DISCLOSURE_RULE] : []),
     ...((bot.guardrails.toolResults === 'untrusted' && bot.tools.length > 0) ||
     // Every MCP tool of the bot, also one that sat the turn out: its earlier results are wrapped.
     configuredBot(bot).tools.some(alwaysUntrusted)

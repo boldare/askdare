@@ -7,6 +7,7 @@ import { RETRIEVAL_RULE } from '../knowledge/tool';
 import { defineTool } from '../tools/define-tool';
 import { evalInputs } from './eval-inputs';
 import { createOpenAIGateway } from './gateway';
+import { SELF_DISCLOSURE_RULE } from './guardrails';
 import { responseTools } from './tools';
 
 const BASE: BotDefinition = {
@@ -30,9 +31,13 @@ describe('evalInputs', () => {
       knowledge: { index: memoryKnowledgeIndex({ embedder: fakeEmbedder() }) },
     });
     const own = evalInputs({ bot, version: bot.version, context: { locale: 'pl' } });
-    expect(own['instructions']).toBe(`Be brief. Answer in pl.\n\n${RETRIEVAL_RULE}`);
+    expect(own['instructions']).toBe(
+      `Be brief. Answer in pl.\n\n${SELF_DISCLOSURE_RULE}\n\n${RETRIEVAL_RULE}`,
+    );
     const shorter = evalInputs({ bot, version: 'shorter', context: { locale: 'en' } });
-    expect(shorter['instructions']).toBe(`Be very brief, in en.\n\n${RETRIEVAL_RULE}`);
+    expect(shorter['instructions']).toBe(
+      `Be very brief, in en.\n\n${SELF_DISCLOSURE_RULE}\n\n${RETRIEVAL_RULE}`,
+    );
   });
 
   it('holds the tools the steps send, the model, its settings and the output limit', () => {

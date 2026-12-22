@@ -31,7 +31,7 @@ And its own modules, with their tests:
 
 `streams/<feature>.sse` holds one raw SSE body per feature of ADR-0043, decision 7, as `ChatClient` reads it: the `: ok` comment, then each event with its `id:`. `src/streams.test.ts` checks that every one decodes without a dropped event and that its ids run 1, 2, 3 without gaps. Tokens and handles are placeholders (`resume-1`, `approval-1`, `form-1`, `feedback-1`), and message IDs are numbered (`msg-1`, `msg-2`).
 
-Recorded from the site against the e2e mock model (`e2e/servers/mock-openai.mjs`), with the `support` bot:
+Recorded from the site against the e2e mock model (`e2e/servers/mock-openai.mjs`), with the `demo` bot:
 
 | File | Message |
 | --- | --- |

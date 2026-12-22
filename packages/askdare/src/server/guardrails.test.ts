@@ -403,7 +403,9 @@ describe('onOutput', () => {
     expect(textOf(events)).toBe('Call me at [phone].');
     expect(events.filter((event) => event.type === 'text.delta')).toHaveLength(1);
     expect(events.some((event) => event.type === 'citation')).toBe(true);
-    expect(events.at(-1)?.type).toBe('message.end');
+    // `redact` is the only verdict that changes an answer, and it is stored as `replaced`: its text
+    // is the app's, so it carries no AI mark (ADR-0045, decision 2).
+    expect(events.at(-1)).toEqual({ type: 'message.end', messageId: 'id_2', reason: 'completed' });
     expect(gateway.settled).toEqual([{ action: 'replaced', text: 'Call me at [phone].' }]);
   });
 
@@ -684,6 +686,7 @@ describe('the transcript (onTranscript)', () => {
       {
         answer: 'Hello there.',
         citations: [{ index: 1, title: 'Doc' }],
+        ai: true,
         check: 'allowed',
         itemId: 'msg_answer',
         reason: 'completed',
@@ -699,6 +702,7 @@ describe('the transcript (onTranscript)', () => {
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({
       answer: 'Call me at [phone].',
+      ai: false,
       citations: [{ index: 1, title: 'Doc' }],
       check: 'replaced',
     });

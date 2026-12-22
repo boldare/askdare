@@ -22,7 +22,7 @@ data: {"type":"tool.status","messageId":"msg-2","callId":"call_1","name":"get_cu
 
 id: 6
 event: tool.ui
-data: {"type":"tool.ui","messageId":"msg-2","callId":"call_1","name":"get_current_time","data":{"timeZone":"Europe/Warsaw","now":"Tuesday, 15 December 2026 at 10:58:46 CET"}}
+data: {"type":"tool.ui","messageId":"msg-2","callId":"call_1","name":"get_current_time","data":{"timeZone":"Europe/Warsaw","now":"Tuesday, 22 December 2026 at 20:44:09 CET"}}
 
 id: 7
 event: text.delta
@@ -70,5 +70,5 @@ data: {"type":"text.delta","messageId":"msg-2","delta":"conv_3)"}
 
 id: 18
 event: message.end
-data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"d77e81559621b105632e50c8b4d10b8e"}}
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"d77e81559621b105632e50c8b4d10b8e"},"ai":true}
 

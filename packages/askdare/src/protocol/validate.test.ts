@@ -50,6 +50,7 @@ const VALID_EVENTS: readonly Record<string, unknown>[] = [
     reason: 'completed',
     feedback: { handle: 'h.a.n.d.le', key: '0123456789abcdef' },
   },
+  { type: 'message.end', messageId: 'm2', reason: 'completed', ai: true },
   { type: 'error', code: 'rate_limited', message: 'Slow down.', retryAfterMs: 1000 },
   {
     type: 'error',
@@ -144,6 +145,14 @@ function mutations(samples: readonly Record<string, unknown>[]): unknown[] {
   ]);
 }
 
+/** `value` without an `ai` other than `true`, which the browser drops alone (ADR-0045). */
+function withoutOddMark(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || !('ai' in value) || value.ai === true)
+    return value;
+  const { ai: _ai, ...rest } = value;
+  return rest;
+}
+
 /** The browser may refuse more than zod, never accept more, and never change what it accepts. */
 function expectNoMoreLenient(
   ours: unknown,
@@ -163,9 +172,22 @@ describe('the browser validator', () => {
 
   it('is never more lenient than the zod schemas', () => {
     for (const value of [...mutations(VALID_EVENTS), null, 'text', 42, []]) {
-      expectNoMoreLenient(parseEvent(value), protocolEventSchema.safeParse(value), value);
+      const zod = protocolEventSchema.safeParse(withoutOddMark(value));
+      expectNoMoreLenient(parseEvent(value), zod, value);
     }
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+  });
+
+  it('drops a malformed AI mark and keeps the event and the message (ADR-0045)', () => {
+    const end = { type: 'message.end', messageId: 'm1', reason: 'completed' };
+    expect(parseEvent({ ...end, ai: true })).toEqual({ ...end, ai: true });
+    expect(parseHistory({ messages: [{ ...MESSAGE, ai: true }] })?.messages[0]?.ai).toBe(true);
+    for (const ai of [false, null, 'true', 1, 'human', {}, []]) {
+      expect(parseEvent({ ...end, ai })).toStrictEqual(end);
+      expect(parseHistory({ messages: [{ ...MESSAGE, ai }] })).toStrictEqual({
+        messages: [MESSAGE],
+      });
+    }
   });
 
   it('is never more lenient than zod on reply options', () => {

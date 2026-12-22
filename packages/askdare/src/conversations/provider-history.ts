@@ -25,6 +25,11 @@ export interface HistoryPage {
    * (ADR-0022). Absent: none.
    */
   readonly rated?: readonly string[] | undefined;
+  /**
+   * The IDs of the answers whose text the model wrote (ADR-0045): not a person's messages, nor what
+   * output checks replaced an answer with. Absent: none.
+   */
+  readonly generated?: readonly string[] | undefined;
   /** Absent on the oldest page. */
   readonly next?: HistoryPosition | undefined;
   /** The handoff each handoff form on the page continues, by the form's call ID (ADR-0030). */

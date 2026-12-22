@@ -22,6 +22,10 @@ export interface DoctorReport {
     readonly turnTimeoutMs?: number | undefined;
     /** False when the bot hides the AI notice (`widget.disclosure: false`); absent from older apps. */
     readonly disclosure?: boolean | undefined;
+    /** False when answers carry no AI mark (`transparency.marking: false`, ADR-0045). */
+    readonly marking?: boolean | undefined;
+    /** False when the bot isn't told to say it is an AI (`transparency.selfDisclosure: false`). */
+    readonly selfDisclosure?: boolean | undefined;
     /** For a bot with `embedPath`: what its page must allow, for the CLI to check (ADR-0018). */
     readonly embed?: BotEmbed | undefined;
   }[];
@@ -51,6 +55,8 @@ export const doctorReportSchema: z.ZodType<DoctorReport> = z.object({
         checks: z.array(check).max(20),
         turnTimeoutMs: z.number().int().positive().optional(),
         disclosure: z.boolean().optional(),
+        marking: z.boolean().optional(),
+        selfDisclosure: z.boolean().optional(),
         embed: z
           .object({
             path: z.string().refine(isEmbedPath),

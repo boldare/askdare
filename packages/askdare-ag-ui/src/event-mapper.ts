@@ -136,6 +136,7 @@ export class EventMapper {
         const result = {
           reason: event.reason,
           ...(event.feedback ? { feedback: event.feedback } : {}),
+          ...(event.ai ? { ai: event.ai } : {}),
         };
         events.push({
           type: EventType.RUN_FINISHED,
