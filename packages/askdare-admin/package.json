@@ -52,11 +52,11 @@
     "provenance": true
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@boldare/askdare": "workspace:^",
     "preact": "11.3.0",
     "publint": "^0.3.25",
     "tsdown": "^0.23.10",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   }
 }

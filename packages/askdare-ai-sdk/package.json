@@ -53,7 +53,7 @@
     "provenance": true
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@boldare/askdare": "workspace:^",
     "@boldare/askdare-client": "workspace:*",
     "ai": "7.1.0",
