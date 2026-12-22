@@ -3,6 +3,7 @@
 - **Status:** Accepted (2026-11-21)
 - **Date:** 2026-11-21
 - **Extends:** [ADR-0004](0004-threat-model.md) (threat model). ADR-0004 stays as written; this ADR adds controls to it and takes up the `HumanVerifier` it deferred.
+- **Extended by:** [ADR-0045](0045-ai-transparency.md): answers marked as AI-generated (AI Act, art. 50(2)) and an honest answer when a visitor asks whether they talk to a person. The visible notice of decision 1 doesn't change.
 
 ## Context
 

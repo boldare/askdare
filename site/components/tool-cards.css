@@ -168,6 +168,12 @@
   justify-content: space-between;
 }
 
+/* The watchlist is the card's only list: no rule above it. */
+.space-watchlist {
+  border-top: 0;
+  padding-top: 0;
+}
+
 .space-more time {
   flex: none;
   color: var(--ask-color-muted);

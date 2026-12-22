@@ -56,9 +56,13 @@ export async function runTurn(turn: Turn): Promise<void> {
   const ids = { threadId: input.threadId, runId: input.runId };
   emit({ type: EventType.RUN_STARTED, ...ids });
   adoptThread(core, input.threadId);
-  // The app's bundler replaces `process.env.NODE_ENV`.
-  const env = process.env as { readonly NODE_ENV?: string };
-  if (input.tools.length > 0 && !core.warned && env.NODE_ENV !== 'production') {
+  // Once compiled, this is the literal `process.env.NODE_ENV`, the only form bundlers replace: a
+  // browser has no `process`.
+  if (
+    input.tools.length > 0 &&
+    !core.warned &&
+    (process.env as { readonly NODE_ENV?: string }).NODE_ENV !== 'production'
+  ) {
     core.warned = true;
     console.warn(
       '[askdare] AskdareAgent ignores the client’s tools: the bot’s tools are defined on the server (ADR-0004).',
