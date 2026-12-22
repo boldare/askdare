@@ -45,6 +45,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0039](0039-prompt-versions.md) | Prompt versions and A/B tests in `defineBot` | Accepted (task 0.8-x6; built in 0.8 by v1 to v4; amended as built) |
 | [0040](0040-studio.md) | Bots managed in a database: `@boldare/askdare-studio` | Proposed (waits on spike s12) |
 | [0041](0041-runtime-themes.md) | Themes switched at runtime | Accepted (task 0.9-x1; built by r1a to r1c and r2) |
+| [0042](0042-provider-profiles.md) | Provider profiles in the public API: `openRouter()`, and what a provider must pass to be listed | Proposed (task 0.9-x2; waits on the live run of spike S6b) |
 | [0043](0043-ai-sdk-and-ag-ui-adapters.md) | AI SDK UI and AG-UI on askdare's backend: adapters in the browser | Accepted (task 0.9-x3, spike s13; built in 0.9 by i1 and i2) |
 | [0044](0044-live-chat.md) | Live chat after a handoff, and the vendor adapters | Accepted (task 0.9-x4) |
 | [0045](0045-ai-transparency.md) | AI Act Article 50: answers marked as AI-generated, and an honest "I'm an AI" | Accepted |
