@@ -15,12 +15,27 @@
   | `ollama` | local Ollama 0.40.17 `http://localhost:11434/v1` | `qwen3:4b` |
   | `openai-terra` | OpenAI (baseline, same stateless request) | `gpt-6.1-terra` |
 
-- **Run:** `pnpm install --ignore-workspace`, keys in `.env` (see `.env.example`), then `pnpm start <endpoint|all> [experiment…]`. Experiments: `stream`, `tools`, `finalStep`, `strict`, `errors`, `overflow`, `conversation`. `probe-none.ts` is the follow-up on Claude's empty forced last step.
+- **Run:** `pnpm install --ignore-workspace`, keys in `.env` (see `.env.example`), then `pnpm start <endpoint|all> [experiment…]`. Experiments of this run: `stream`, `tools`, `finalStep`, `strict`, `errors`, `overflow`, `conversation`. `probe-none.ts` is the follow-up on Claude's empty forced last step.
 - **Cost:** about **0.066 USD** in total: OpenAI 0.032 USD (list prices × reported usage), OpenRouter 0.033 USD (its own `usage.cost`), Hugging Face and Ollama 0.
 - **What didn't run:**
   - Hugging Face: the token works, but every model call answered 402 "Purchase pre-paid credits", so only its request validation and error shapes are measured.
   - Ollama: `gpt-oss:20b` didn't fit in the 16 GB M1 (0.3 tokens/s; the server dropped the stream after 7.5 min). `qwen3:4b` ran only `stream` before the laptop froze and the user stopped it.
   - Rate limits (429) were not provoked.
+
+## Second run for ADR-0042 (task 0.9-x2): pending
+
+Prepared on 2026-12-22, **not run yet**: it needs an OpenRouter key and a helping.io key. Everything below this section is the November run and is unchanged. No number of the second run exists until `results-openrouter.json` and `results-helpingio.json` do.
+
+| Command | Endpoints | Models | Cap, all runs |
+|---|---|---|---|
+| `pnpm probe:openrouter` | OpenRouter, routed with `zdr: true` and `data_collection: 'deny'` | `anthropic/claude-haiku-5.5` and `anthropic/claude-sonnet-5.6` with top-level `cache_control`, `z-ai/glm-5.3` | 4.50 USD |
+| `pnpm probe:helpingio` | helping.io `/stateless/v1`, with `helpingio-memory: off` | `anthropic/claude-haiku-5-5` | 1.20 USD |
+
+- **Before:** `pnpm install --ignore-workspace` here, then `cp .env.example .env` and fill in the two keys. `pnpm start <endpoint,…> --plan` shows what would run and sends nothing. For GPT-6.1 Terra on helping.io, also run `pnpm start helpingio-terra`; it shares the cap.
+- **New experiments:** `replay` (encrypted reasoning with and without `include`), `grader` (the eval grader's strict schema), `settings` (`reasoning.effort`, `text.verbosity`), `routing` (who serves the request). `finalStep` now compares the library's own last-step note with no note, and detects a tool call written as text (issue #323). `overflow` sends about 1.15M tokens to Haiku only and runs last.
+- **The guard** (`guard.ts`) writes each request's worst case to `spend-<provider>.json` before sending it, and refuses the request if that passes the cap. The file covers all runs; delete it to start over.
+- **Checked without a key:** `pnpm test` runs every experiment against a local mock. Uncached and with made-up token counts, the mock run comes to 0.88 USD on OpenRouter and 0.03 USD on helping.io at list prices, so expect less. If an endpoint accepts the overflow request instead of refusing it, add about 0.72 USD for each.
+- **Not covered:** 402 and 429, which the probes don't provoke.
 
 ## Verdict: go, with conditions, for OpenRouter as the second-provider path. No-go for Hugging Face and local servers as supported targets in 0.6
 
@@ -169,6 +184,7 @@ The split along the module boundary is about conversation state, not the wire pr
 - `turn.ts`: the stateless copy of the library's turn, mapper, tools and error mapping; same bot as S6a.
 - `s6b.ts`: the experiments, conformance check and budget; `results.json` is its merged output.
 - `probe-none.ts`, `results-none.json`: Claude's empty forced last step and the fix.
+- `guard.ts`: the spend guard; `selftest.ts`: the tests that need no key (both for the second run).
 - `fixtures/`: raw stream events (`*-stream.json`, `*-tools.json`) and replayed histories (`*-conversation-history.json`). Encrypted reasoning and signatures are replaced with `<redacted>`; no keys or request headers were recorded. The texts are the spike's own test prompts.
 
 ## Sources
