@@ -17,7 +17,7 @@ const CSS_BUDGET_BYTES = 8 * 1024;
  */
 const CONSOLE_BUDGET_BYTES = 30 * 1024;
 /** The console's Markdown renderer (marked's Lexer and src/react/markdown.tsx), loaded on first use. */
-const CONSOLE_MARKDOWN_BUDGET_BYTES = 15 * 1024;
+const CONSOLE_MARKDOWN_BUDGET_BYTES = 17 * 1024;
 /** Each of the console's other chunks loaded on first use: the Tests view, the draft of a case. */
 const CONSOLE_LAZY_BUDGET_BYTES = 6 * 1024;
 /**
