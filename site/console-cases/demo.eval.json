@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@boldare/askdare/eval.schema.json",
   "version": 1,
-  "bot": "support",
+  "bot": "demo",
   "language": "en",
   "cases": [
     {

@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 
 // The greeting next to the closed launcher and the unread badge, drawn by the loader (ADR-0033).
-// The site's `support` bot greets after 4 seconds; the page's clock skips the wait.
+// The site's `demo` bot greets after 4 seconds; the page's clock skips the wait.
 const HOST = 'http://127.0.0.1:4100/';
 const DELAY = 4_000;
 const GREETING = 'Hi! I’m an AI assistant. Can I help you?';
@@ -58,7 +58,7 @@ test('× dismisses it, focuses the launcher, and it stays away for the session',
   await expect(greeting(page)).toHaveCount(0);
   await expect(page.locator('[part="launcher"]')).toBeFocused();
   expect(await events(page)).toEqual(['greeting.shown', 'greeting.dismissed']);
-  expect(await stored(page)).toBe('[["askdare:support:greeted","1"]]');
+  expect(await stored(page)).toBe('[["askdare:demo:greeted","1"]]');
 
   await page.reload();
   await expect(page.locator('[part="launcher"]')).toBeVisible();

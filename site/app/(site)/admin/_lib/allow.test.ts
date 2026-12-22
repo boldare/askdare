@@ -15,15 +15,15 @@ describe('parseAllow', () => {
   it('reads the email part of an entry with a role, and of one with a role and bots', () => {
     expect(parseAllow('ana@boldare.com:owner')).toEqual(['ana@boldare.com']);
     expect(
-      parseAllow(' ana@boldare.com:owner , bob@boldare.com:reviewer:support+sage,cy@boldare.com'),
+      parseAllow(' ana@boldare.com:owner , bob@boldare.com:reviewer:demo+space,cy@boldare.com'),
     ).toEqual(['ana@boldare.com', 'bob@boldare.com', 'cy@boldare.com']);
   });
 
   it('lists exactly the users chat.ts hands to the console', () => {
-    const raw = 'ana@boldare.com:owner,bob@boldare.com:reviewer:support+sage,cy@boldare.com';
+    const raw = 'ana@boldare.com:owner,bob@boldare.com:reviewer:demo+space,cy@boldare.com';
     expect(readAdminAllow(raw)).toEqual({
       'ana@boldare.com': { role: 'owner' },
-      'bob@boldare.com': { role: 'reviewer', bots: ['support', 'sage'] },
+      'bob@boldare.com': { role: 'reviewer', bots: ['demo', 'space'] },
       'cy@boldare.com': { role: 'developer' },
     });
     expect(parseAllow(raw)).toEqual(adminUsers(readAdminAllow(raw)));
@@ -64,12 +64,12 @@ describe('consoleSubject', () => {
   });
 
   it('matches an entry with a role, or with a role and bots, by its email', () => {
-    const withRoles = parseAllow('ana@boldare.com:owner,Bob@Boldare.com:reviewer:support+sage');
+    const withRoles = parseAllow('ana@boldare.com:owner,Bob@Boldare.com:reviewer:demo+space');
     expect(consoleSubject(withRoles, 'ana@boldare.com')).toBe('ana@boldare.com');
     expect(consoleSubject(withRoles, 'bob@boldare.com')).toBe('Bob@Boldare.com');
     expect(consoleSubject(withRoles, 'owner')).toBeUndefined();
     expect(consoleSubject(withRoles, 'ana@boldare.com:owner')).toBeUndefined();
-    expect(consoleSubject(withRoles, 'sage')).toBeUndefined();
+    expect(consoleSubject(withRoles, 'space')).toBeUndefined();
   });
 
   it('refuses whoever is not listed, and every email when the list is empty', () => {

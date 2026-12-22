@@ -77,9 +77,9 @@ test('the console page and its API refuse what has no session', async ({ page, r
 test('a wrong ADMIN_SECRET is refused; the right one opens the console and its dashboard', async ({
   page,
 }) => {
-  // Something for the dashboard to count: a turn and a handoff (on the bot handoff.spec.ts leaves
-  // room on, under the form submission limit).
-  await page.goto(`${APP}/api/chat/embed/sage`);
+  // Something for the dashboard to count: a turn and a handoff, on Mission Control, which few other
+  // tests chat with, so the conversation is easy to find below.
+  await page.goto(`${APP}/api/chat/embed/space`);
   await page.getByRole('textbox', { name: 'Type your message…' }).fill('Is there a free plan?');
   await page.getByRole('textbox', { name: 'Type your message…' }).press('Enter');
   await expect(
@@ -112,12 +112,12 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
   await signInWithSecret(page, ADMIN_SECRET);
   await expect(consoleHeader(page)).toBeVisible();
   // The resolved configuration, one bot at a time: the first, then another from the bot list.
-  await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
   await page
     .getByRole('navigation', { name: 'Bots' })
-    .getByRole('button', { name: /^sage/ })
+    .getByRole('button', { name: /^space/ })
     .click();
-  await expect(page.getByRole('heading', { name: 'sage', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'space', exact: true })).toBeVisible();
   const limits = page
     .locator('details')
     .filter({ has: page.locator('summary', { hasText: /^Limits/ }) });
@@ -144,15 +144,15 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
 
   // The playground renders answers as the chat does: Markdown, never HTML (the mock echoes).
   await view(page, 'Playground');
-  await page.getByLabel('Message to support').fill('Is **this** bold? <b>raw</b>');
-  await page.getByLabel('Message to support').press('Enter');
+  await page.getByLabel('Message to demo').fill('Is **this** bold? <b>raw</b>');
+  await page.getByLabel('Message to demo').press('Enter');
   const answer = page.locator('.ac-msg-assistant').last();
   await expect(answer.locator('strong')).toHaveText('this');
   await expect(answer).toContainText('raw');
   await expect(answer.locator('b')).toHaveCount(0);
   expect(await axe(page)).toEqual([]);
 
-  // The Tests view runs site/console-cases/support.eval.json through the eval path (0.8-q4). The mock
+  // The Tests view runs site/console-cases/demo.eval.json through the eval path (0.8-q4). The mock
   // echoes, so the first case passes and the second fails on its facts.
   await view(page, 'Tests');
   const cases = page.locator('.ac-case');
@@ -174,9 +174,9 @@ test('a wrong ADMIN_SECRET is refused; the right one opens the console and its d
 
   // The visitor's conversation above, with where the handoff happened.
   await view(page, 'Conversations');
-  const rows = page.getByRole('row').filter({ has: page.getByText('sage', { exact: true }) });
+  const rows = page.getByRole('row').filter({ has: page.getByText('space', { exact: true }) });
   await expect(rows.first()).toBeVisible();
-  const review = page.getByRole('region', { name: /Conversation with sage/ });
+  const review = page.getByRole('region', { name: /Conversation with space/ });
   for (let index = 0; index < (await rows.count()); index += 1) {
     await rows
       .nth(index)
@@ -232,8 +232,8 @@ test('an identity token signs in a listed user only, with their role and bots', 
   // The token leaves the address bar at once.
   expect(new URL(page.url()).hash).toBe('');
 
-  // A visitor rates a `sage` answer 👎, with personal data in their question and a comment.
-  await page.goto(`${APP}/api/chat/embed/sage`);
+  // A visitor rates a `docs` answer 👎, with personal data in their question and a comment.
+  await page.goto(`${APP}/api/chat/embed/docs`);
   const box = page.getByRole('textbox', { name: 'Type your message…' });
   await box.fill('I am eve.draft@example.com, order 12345678. Can I pay yearly?');
   await box.press('Enter');
@@ -245,7 +245,7 @@ test('an identity token signs in a listed user only, with their role and bots', 
   await page.getByRole('button', { name: 'Send feedback' }).click();
   expect((await rating).status()).toBe(204);
 
-  // A new page load: a change of the fragment alone isn't one. A reviewer limited to `sage`
+  // A new page load: a change of the fragment alone isn't one. A reviewer limited to `docs`
   // (ADR-0034): what only reads, of that bot only.
   await page.goto('about:blank');
   const config = page.waitForRequest(`${CONSOLE}/api/config`);
@@ -256,15 +256,15 @@ test('an identity token signs in a listed user only, with their role and bots', 
   await expect(views).toHaveText(['Bots', 'Conversations', 'Dashboard']);
   const bots = page.getByRole('navigation', { name: 'Bots' }).getByRole('button');
   await expect(bots).toHaveCount(1);
-  await expect(bots).toContainText('sage');
-  await expect(page.getByRole('heading', { name: 'sage', exact: true })).toBeVisible();
+  await expect(bots).toContainText('docs');
+  await expect(page.getByRole('heading', { name: 'docs', exact: true })).toBeVisible();
 
   // The server refuses what the page hides, as if the action didn't exist.
   const authorization = (await config).headers()['authorization'] ?? '';
   for (const action of ['doctor', 'message', 'delete-conversation']) {
     const refused = await request.post(`${CONSOLE}/api/${action}`, {
       headers: { origin: APP, 'content-type': 'application/json', authorization },
-      data: { botId: 'support', text: 'Hi' },
+      data: { botId: 'demo', text: 'Hi' },
     });
     expect(refused.status(), action).toBe(404);
   }
@@ -275,7 +275,7 @@ test('an identity token signs in a listed user only, with their role and bots', 
   await expect(table.or(empty)).toBeVisible();
   if (await table.isVisible()) {
     await expect(table.locator('tbody .ac-chip')).toHaveText(
-      new Array(await table.locator('tbody tr').count()).fill('sage'),
+      new Array(await table.locator('tbody tr').count()).fill('docs'),
     );
   }
   // One bot: nothing to pick.
@@ -293,7 +293,7 @@ test('an identity token signs in a listed user only, with their role and bots', 
       .first()
       .click();
     await opened;
-    await expect(page.getByRole('region', { name: /Conversation with sage/ })).toBeVisible();
+    await expect(page.getByRole('region', { name: /Conversation with docs/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
   }
 
@@ -309,7 +309,7 @@ test('an identity token signs in a listed user only, with their role and bots', 
     .first()
     .click();
   await loaded;
-  const reviewed = page.getByRole('region', { name: /Conversation with sage/ });
+  const reviewed = page.getByRole('region', { name: /Conversation with docs/ });
   await expect(reviewed.getByText('Rated 👎 by the visitor')).toBeVisible();
   await expect(reviewed).toContainText('It never said whether yearly billing exists.');
   const requests: string[] = [];
@@ -333,12 +333,12 @@ test('an identity token signs in a listed user only, with their role and bots', 
   const download = page.waitForEvent('download');
   await draft.getByRole('button', { name: 'Download' }).click();
   const file = await download;
-  expect(file.suggestedFilename()).toBe('sage-draft.eval.json');
+  expect(file.suggestedFilename()).toBe('docs-draft.eval.json');
   const saved = JSON.parse(await readFile((await file.path()) ?? '', 'utf8')) as {
     bot: string;
     cases: { turns: string[]; expect: object; draft: boolean }[];
   };
-  expect(saved.bot).toBe('sage');
+  expect(saved.bot).toBe('docs');
   expect(saved.cases[0]).toEqual(
     expect.objectContaining({
       turns: ['I am [email], order [number]. Can I pay yearly?'],
@@ -355,7 +355,7 @@ test('an identity token signs in a listed user only, with their role and bots', 
   const dashboard = page.locator('.askdare-dashboard');
   await expect(dashboard.locator('label', { hasText: /^Bot/ }).locator('option')).toHaveText([
     'All bots',
-    'sage',
+    'docs',
   ]);
   expect(await axe(page)).toEqual([]);
 });

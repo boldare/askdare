@@ -34,5 +34,10 @@ export const e2eLiveBot = defineBot({
       .map((origin) => origin.trim())
       .filter(Boolean),
   },
-  widget: { locale: 'en', title: 'Live chat', greeting: 'Ask for a person any time.' },
+  widget: {
+    locale: 'en',
+    title: 'Live chat',
+    greeting: 'Ask for a person any time.',
+    feedback: false,
+  },
 });

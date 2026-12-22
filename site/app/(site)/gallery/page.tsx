@@ -94,7 +94,7 @@ export default async function Gallery({ searchParams }: { readonly searchParams:
               <iframe
                 title={`${preset} ${scheme} ${state}`}
                 data-state={state}
-                src={`/api/chat/embed/support?${new URLSearchParams({ gallery: state, preset, scheme })}`}
+                src={`/api/chat/embed/demo?${new URLSearchParams({ gallery: state, preset, scheme })}`}
                 style={{
                   width: WIDTHS[width],
                   height: width === 'mobile' ? 720 : 640,

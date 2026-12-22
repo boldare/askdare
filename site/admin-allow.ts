@@ -7,7 +7,7 @@ export type AdminAllow = NonNullable<NonNullable<ChatHandlerAdminOptions['consol
 /**
  * `ADMIN_ALLOW`, read once for the console (`chat.ts`) and for the sign-in at `/admin`, so both
  * see the same users. Comma-separated, each entry trimmed and empty ones dropped; each user
- * optionally with a role and bots (ADR-0034): `a@x.com:owner,b@x.com:reviewer:support+sage`.
+ * optionally with a role and bots (ADR-0034): `a@x.com:owner,b@x.com:reviewer:demo+space`.
  * A plain list stays a list; once any entry has a role, a user without one is a `developer` on
  * every bot, as a plain list was before roles. The library checks the role and bots on the
  * console's first request.

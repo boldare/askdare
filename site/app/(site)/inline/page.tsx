@@ -20,7 +20,7 @@ const RESETS: Readonly<Record<string, string>> = {
 export default async function InlinePage({ searchParams }: { readonly searchParams: Search }) {
   const params = await searchParams;
   const reset = typeof params.reset === 'string' ? RESETS[params.reset] : undefined;
-  const config = getChatConfig({ bots, bot: 'support', locale: 'en' });
+  const config = getChatConfig({ bots, bot: 'demo', locale: 'en' });
   return (
     <main className="inline-page with-events">
       {/* Before the chat, as a site's own stylesheet would be. */}

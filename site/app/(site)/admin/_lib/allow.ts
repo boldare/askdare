@@ -3,7 +3,7 @@ import { adminUsers, readAdminAllow } from '../../../../admin-allow';
 /**
  * The users on `ADMIN_ALLOW`, read by the same code as the console's `admin.console.allow` in
  * `site/chat.ts`: an entry with a role and bots (`ana@boldare.com:owner`,
- * `bob@boldare.com:reviewer:support+sage`) is its email part here, exactly what askdare matches
+ * `bob@boldare.com:reviewer:demo+space`) is its email part here, exactly what askdare matches
  * the identity token's `sub` against. The role and bots stay the console's to check.
  */
 export function parseAllow(raw: string | undefined): readonly string[] {

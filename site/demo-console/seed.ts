@@ -16,7 +16,7 @@ import { DEMO_MODEL } from './bots';
 const DAY_MS = 86_400_000;
 const DAYS = 30;
 
-/** Sources the support bot cites: Brightloop's help pages, which don't exist either. */
+/** Sources the demo bot cites: Brightloop's help pages, which don't exist either. */
 const DOCS = {
   plans: { title: 'Plans and pricing', url: 'https://brightloop.example/help/plans' },
   import: { title: 'Importing from other tools', url: 'https://brightloop.example/help/import' },
@@ -52,7 +52,7 @@ interface Exchange {
 
 type Script = readonly Exchange[];
 
-const SUPPORT: readonly Script[] = [
+const DEMO: readonly Script[] = [
   [
     {
       input: 'What does the Business plan include?',
@@ -296,13 +296,13 @@ const POMOC: readonly Script[] = [
 ];
 
 const SCRIPTS: Readonly<Record<string, readonly Script[]>> = {
-  support: SUPPORT,
+  demo: DEMO,
   sales: SALES,
   pomoc: POMOC,
 };
 
 /** Conversations a day per bot, before the day's own swing. */
-const VOLUME: Readonly<Record<string, number>> = { support: 7, sales: 3, pomoc: 2 };
+const VOLUME: Readonly<Record<string, number>> = { demo: 7, sales: 3, pomoc: 2 };
 
 /** A small seeded generator (mulberry32): the same records on every instance and every run. */
 function random(seed: number): () => number {

@@ -24,6 +24,8 @@ function enabled(): typeof chat {
       bots: [e2eLiveBot],
       conversations: memoryConversations(),
       liveChannel: channel,
+      // Ratings are on in this route, and the bot turns them off (e2e/feedback.spec.ts).
+      onFeedback: () => {},
     });
     chat = { handlers, channel };
   }

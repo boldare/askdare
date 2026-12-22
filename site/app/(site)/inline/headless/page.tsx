@@ -5,7 +5,7 @@ import { PlainChat } from './plain-chat';
 
 /** The same chat with markup written on this page: only the hooks and primitives (ADR-0011). */
 export default function HeadlessPage() {
-  const config = getChatConfig({ bots, bot: 'support', locale: 'en' });
+  const config = getChatConfig({ bots, bot: 'demo', locale: 'en' });
   return (
     <main className="inline-page">
       <h1>Your own markup</h1>

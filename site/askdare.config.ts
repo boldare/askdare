@@ -17,7 +17,7 @@ const allowedOrigins = (process.env.ASKDARE_ALLOWED_ORIGINS ?? '')
   .map((origin) => origin.trim())
   .filter(Boolean);
 
-/** Everything but the look: the same assistant behind every theme of the demo page. */
+/** What the demo bot's settings are made of; Mission Control below borrows some of them. */
 const assistant = {
   // The library never assumes a model; pick a current one for your project. Low effort and
   // verbosity, as OpenAI recommends for chat assistants (ADR-0036, settled 7); run doctor when
@@ -64,11 +64,11 @@ const assistant = {
   // Dictation: speech is transcribed into the message field, up to 60 seconds.
   voice: { model: process.env.ASKDARE_TRANSCRIBE_MODEL ?? 'gpt-transcribe' },
   security: { allowedOrigins },
-  // Five bots share one OpenAI project: each gets a fifth of the default daily budgets, and
-  // the route caps them together (globalDailyTokens).
+  // Half of what the route allows all its bots together a day (globalDailyTokens in chat.ts), so
+  // Mission Control and the docs bot keep their share.
   limits: {
-    dailyTokens: 400_000,
-    dailyTokensPerIp: 40_000,
+    dailyTokens: 1_000_000,
+    dailyTokensPerIp: 80_000,
     // The end-to-end tests chat from one address: dozens of visitors and conversations a minute,
     // which the per-address defaults (for real visitors) would refuse.
     ...(process.env.ASKDARE_E2E_LIMITS === '1'
@@ -172,10 +172,27 @@ const docsInstructions = (locale: string, length: string): string =>
     `Reply in the language of the user's message; default to ${locale}.`,
   ].join(' ');
 
+/** The welcome greeting of every look but Care's. **Bold** gets Aura's heavier headline weight. */
+const DEMO_GREETING = 'Ask me about **Brightloop plans**, support or **security**';
+
+/**
+ * What the demo page asks the chat for with each of its themes: a look of the `demo` bot, and the
+ * greeting that goes with it. A look is visual only (ADR-0041), so the page sets the greeting:
+ * Care lays the starters out as a checklist, which its own one introduces.
+ */
+export const DEMO_LOOKS = {
+  aura: { theme: 'default', greeting: DEMO_GREETING },
+  sage: { theme: 'sage', greeting: DEMO_GREETING },
+  halo: { theme: 'halo', greeting: DEMO_GREETING },
+  care: { theme: 'care', greeting: 'Hello! I can help you with:' },
+  bldr: { theme: 'bldr', greeting: DEMO_GREETING },
+} as const;
+
 export const bots = [
+  // The demo's one assistant, in five looks the page switches in place (ADR-0041).
   defineBot({
     ...assistant,
-    id: 'support',
+    id: 'demo',
     // Models often leave the options out, even after asking the visitor to choose: ask for them.
     instructions: (context: BotContext) =>
       `${assistant.instructions(context)} After an answer about Brightloop, suggest replies: the likely answers when you asked the visitor something, otherwise the follow-up questions they would most likely ask next.`,
@@ -191,74 +208,19 @@ export const bots = [
       launcherGreeting: { delaySeconds: 4 },
       // The demo says what it is inside the chat, not on the page.
       subtitle: DEMO_NOTE,
-      // **Bold** words get the heavier weight of Aura's two-weight headline.
-      greeting: 'Ask me about **Brightloop plans**, support or **security**',
+      greeting: DEMO_GREETING,
       starters,
       // The model may offer a few replies under an answer, which visitors click instead of typing.
       replies: 'suggest',
-      // aura, halo, sage or care; the home page switches between the bots below.
       theme: 'aura',
-    },
-  }),
-  // The same assistant in the other themes, for the theme switch on the demo page.
-  defineBot({
-    ...assistant,
-    id: 'sage',
-    widget: {
-      locale: 'auto',
-      colorScheme: 'light',
-      title: 'Ola from Brightloop',
-      subtitle: DEMO_NOTE,
-      greeting: "I'm here whenever you need me. Let's find the right plan for your team.",
-      starters,
-      launcherLabel: 'Chat with Ola',
-      theme: 'sage',
-    },
-  }),
-  defineBot({
-    ...assistant,
-    id: 'halo',
-    widget: {
-      locale: 'auto',
-      colorScheme: 'light',
-      title: 'Brightloop AI',
-      launcherLabel: 'Ask Brightloop AI',
-      subtitle: DEMO_NOTE,
-      greeting: 'What can I help you with today?',
-      starters,
-      theme: 'halo',
-    },
-  }),
-  defineBot({
-    ...assistant,
-    id: 'care',
-    widget: {
-      locale: 'auto',
-      colorScheme: 'light',
-      title: 'Brightloop help',
-      subtitle: DEMO_NOTE,
-      greeting: 'Hello! I can help you with:',
-      starters,
-      theme: 'care',
-      // Answers of this bot can't be rated; the others get 👍 and 👎 (see the route's onFeedback).
-      feedback: false,
-    },
-  }),
-  // A custom theme in Boldare's style: a built-in preset adjusted with defineTheme, plus a few
-  // lines of widget.css. Nothing a site can't do with its own brand (docs/styling.md).
-  defineBot({
-    ...assistant,
-    id: 'bldr',
-    widget: {
-      locale: 'auto',
-      colorScheme: 'light',
-      title: 'Boldare AI',
-      subtitle: DEMO_NOTE,
-      greeting: 'Your **AI partner** for Brightloop questions',
-      starters,
-      launcherLabel: 'Ask Boldare',
-      theme: bldr,
-      css: BLDR_CSS,
+      themes: {
+        sage: 'sage',
+        halo: 'halo',
+        care: 'care',
+        // A custom theme in Boldare's style: a built-in preset adjusted with defineTheme, plus a
+        // few lines of CSS. Nothing a site can't do with its own brand (docs/styling.md).
+        bldr: { theme: bldr, css: BLDR_CSS },
+      },
     },
   }),
   // Mission Control (0.9-d2, /examples/space): tools on live public APIs, with cards, reply
@@ -359,12 +321,3 @@ export const bots = [
     },
   }),
 ];
-
-/** Bot behind each theme of the demo page. */
-export const DEMO_BOTS = {
-  aura: 'support',
-  sage: 'sage',
-  halo: 'halo',
-  care: 'care',
-  bldr: 'bldr',
-} as const;

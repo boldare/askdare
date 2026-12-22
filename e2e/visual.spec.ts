@@ -2,7 +2,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { ADMIN_SECRET } from './support/admin';
 
 // Every preset in both schemes and every state the gallery renders (ADR-0008).
-const APP = 'http://localhost:3100/api/chat/embed/support';
+const APP = 'http://localhost:3100/api/chat/embed/demo';
 const PRESETS = ['halo', 'aura', 'sage', 'care'] as const;
 const SCHEMES = ['light', 'dark'] as const;
 const STATES = [
@@ -150,7 +150,7 @@ test('the admin console views', async ({ page }) => {
   await page.goto('http://localhost:3100/api/chat/admin');
   await page.getByLabel('Admin secret').fill(ADMIN_SECRET);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   await expect(page).toHaveScreenshot('admin-console-bots.png');
 
@@ -182,7 +182,7 @@ test('the admin console views', async ({ page }) => {
 test('the demo console', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('http://localhost:3100/demo-console');
-  await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   await expect(page).toHaveScreenshot('demo-console-bots.png');
 

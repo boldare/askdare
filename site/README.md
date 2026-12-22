@@ -34,7 +34,7 @@ GitHub Actions builds the site and uploads the build (`.github/workflows/deploy-
    | `ASKDARE_GALLERY` | Optional: `1` to serve `/gallery` |
    | `ASKDARE_EVAL_GRADER_MODEL`, `ASKDARE_EVAL_FLEX` | Optional: the grader model for `askdare eval`'s graded checks on the docs cases, and `1` to run eval on OpenAI's Flex tier. Without a grader, a run that reaches a case with graded checks stops |
    | `HANDOFF_WEBHOOK_URL`, `HANDOFF_WEBHOOK_SECRET` | Optional: a test webhook (https, Standard Webhooks `whsec_…`) that "Talk to a person" posts to; without them the log gets a line per request. Never a real support inbox: the demo promises nobody an answer |
-   | `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_HANDOFF_CHANNEL` | Optional, all three or none: the support bot's "Talk to a person" becomes a live chat in a Slack thread, and the other bots' requests are posted there one way. Store the token and the signing secret as **Secret**. See [Live chat in Slack](#live-chat-in-slack) |
+   | `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_HANDOFF_CHANNEL` | Optional, all three or none: the demo bot's "Talk to a person" becomes a live chat in a Slack thread, and the other bots' requests are posted there one way. Store the token and the signing secret as **Secret**. See [Live chat in Slack](#live-chat-in-slack) |
    | `ADMIN_SECRET` | Optional: turns on the admin console at `/api/chat/admin` with the dashboard. 32+ random characters, different from `CHAT_SECRET`; store it as **Secret**. With the console on, the admin store keeps visitors' messages and answers (transcripts) for the conversation review, for 30 days |
    | `ADMIN_ALLOW`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_SESSION_SECRET`, `IDENTITY_SECRET` | Optional: the askdare team opens the console from `/admin` with Google, without `ADMIN_SECRET`. See [Console sign-in](#console-sign-in) |
    | `SPACEDEVS_API_KEY` | Optional: a Launch Library 2 key for Mission Control, only if the free 15 calls an hour per IP aren't enough on Vercel's shared addresses. Store it as **Secret**. See [Third-party APIs of the examples](#third-party-apis-of-the-examples); the other APIs there need no key |
@@ -137,7 +137,7 @@ A listed account goes straight on to the console right after Google. Opening the
 
 | Variable | Value |
 | --- | --- |
-| `ADMIN_ALLOW` | The team's Google emails, comma-separated, lowercase, each optionally with a role (`viewer`, `reviewer`, `developer` or `owner`) and the bots it may see, joined by `+`: `ana@boldare.com:owner,bob@boldare.com:reviewer:support+sage,cy@boldare.com`. An email without a role is a `developer` on every bot. A role askdare doesn't know is a setup error, reported at the console's first request; a bot no bot ID matches is only a warning in the log |
+| `ADMIN_ALLOW` | The team's Google emails, comma-separated, lowercase, each optionally with a role (`viewer`, `reviewer`, `developer` or `owner`) and the bots it may see, joined by `+`: `ana@boldare.com:owner,bob@boldare.com:reviewer:demo+space,cy@boldare.com`. An email without a role is a `developer` on every bot. A role askdare doesn't know is a setup error, reported at the console's first request; a bot no bot ID matches is only a warning in the log |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The OAuth client from step 1 below |
 | `ADMIN_SESSION_SECRET` | Encrypts the `/admin` cookie. A new secret, 32+ characters, different from every other |
 | `IDENTITY_SECRET` | Signs the console's identity token. A new secret, 32+ characters, different from every other. It also lets the chat verify visitors' identity tokens, but the site sends none, so nothing changes for visitors |
@@ -178,7 +178,7 @@ Vercel's Hobby plan is free but meant for non-commercial use. For a company proj
 
 ## Live chat in Slack
 
-With `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and `SLACK_HANDOFF_CHANNEL`, the support bot's handoffs become live chats ([ADR-0044](../docs/adr/0044-live-chat.md), [`@boldare/askdare-slack`](../packages/askdare-slack/README.md)):
+With `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and `SLACK_HANDOFF_CHANNEL`, the demo bot's handoffs become live chats ([ADR-0044](../docs/adr/0044-live-chat.md), [`@boldare/askdare-slack`](../packages/askdare-slack/README.md)):
 - each "Talk to a person" opens a thread in the channel;
 - the team answers the visitor from the thread, and the replies show with the person's name and Slack picture (the visitor's browser loads it from Slack);
 - a ✅ on any message of the thread ends the chat, and the bot answers again.

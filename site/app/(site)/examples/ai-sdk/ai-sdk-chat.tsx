@@ -28,7 +28,7 @@ const plain = (message: AskdareUIMessage | undefined): string =>
   message?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join(' ') ?? '';
 
 /**
- * The `support` bot through `useChat` and `@boldare/askdare-ai-sdk` (ADR-0043), with the site's
+ * The `demo` bot through `useChat` and `@boldare/askdare-ai-sdk` (ADR-0043), with the site's
  * components in AI Elements' shape. What askdare's own chat guarantees is the page's job here: the
  * AI notice, safe rendering, accessibility and the human check (decision 5).
  */

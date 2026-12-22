@@ -36,7 +36,7 @@ const HISTORY: ThreadHistoryAdapter = {
 type Custom = { readonly custom?: { readonly askdare?: Restored & { attachments?: number } } };
 
 /**
- * The `support` bot through assistant-ui's AG-UI runtime and `@boldare/askdare-ag-ui` (ADR-0043).
+ * The `demo` bot through assistant-ui's AG-UI runtime and `@boldare/askdare-ag-ui` (ADR-0043).
  * What askdare's own chat guarantees is the page's job here: the AI notice, safe rendering,
  * accessibility and the human check (decision 5).
  */

@@ -11,8 +11,8 @@ import { createServer } from 'node:http';
 
 const APP_ORIGIN = process.env.APP_ORIGIN ?? 'http://localhost:3100';
 const PORTS = [Number(process.env.HOST_PORT ?? 4000), Number(process.env.FOREIGN_PORT ?? 4001)];
-const SRC = `${APP_ORIGIN}/api/chat/widget.js?bot=support`;
-const BOTS = ['support', 'space', 'live'];
+const SRC = `${APP_ORIGIN}/api/chat/widget.js?bot=demo`;
+const BOTS = ['demo', 'space', 'live'];
 /** The loader of a bot: the live chat bot has its own route. */
 const loader = (bot) =>
   bot === 'live'
@@ -145,7 +145,7 @@ for (const port of PORTS) {
     // What goes into the page's HTML is checked or one of our own names, never the query's text.
     const asked = url.searchParams.get('lang') ?? '';
     const lang = /^([a-z]{2}(-[A-Z]{2})?|none)$/.test(asked) ? asked : 'en';
-    const bot = BOTS.find((name) => name === url.searchParams.get('bot')) ?? 'support';
+    const bot = BOTS.find((name) => name === url.searchParams.get('bot')) ?? 'demo';
     const variant =
       [...Object.keys(VARIANTS), 'identity', 'forged'].find(
         (name) => name === url.searchParams.get('variant'),

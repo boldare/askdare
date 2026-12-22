@@ -43,13 +43,13 @@ const NOTES = [
 ] as const;
 
 /**
- * The `support` bot behind the AI SDK's `useChat` (0.9-i1): askdare's server decides what it always
+ * The `demo` bot behind the AI SDK's `useChat` (0.9-i1): askdare's server decides what it always
  * does, and the page renders the chat with its own components in AI Elements' shape.
  */
 export default async function AiSdkPage() {
   // The bot's settings come from the running server's environment, not the build's.
   await connection();
-  const config = getChatConfig({ bots, bot: 'support' });
+  const config = getChatConfig({ bots, bot: 'demo' });
   return (
     <div className="demo ai-sdk-page" data-theme="aura">
       <SiteHeader

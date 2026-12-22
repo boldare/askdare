@@ -1,8 +1,8 @@
 import { getChatConfig } from '@boldare/askdare/next';
 import type { ReactNode } from 'react';
-import { bots, DEMO_BOTS } from '@/askdare.config';
-import { HeroShape } from './_shape/hero-shape';
+import { bots, DEMO_LOOKS } from '@/askdare.config';
 import { ChatScript } from './chat-script';
+import { DemoShape, DemoTheme, ModeLink, ThemeLink } from './demo-theme';
 import { VERCEL_DEPLOY_URL } from './deploy/clone-url';
 import { EventsDemo } from './events-demo';
 import { LoopVideo } from './loop-video';
@@ -14,7 +14,11 @@ type Search = Promise<Record<string, string | string[] | undefined>>;
 
 const THEMES = [
   { id: 'aura', name: 'Aura', note: 'Glossy and voice-first, around an iridescent bubble.' },
-  { id: 'sage', name: 'Sage', note: 'A calm companion with a face and a name.' },
+  {
+    id: 'sage',
+    name: 'Sage',
+    note: 'A calm companion that greets visitors with a card of its own.',
+  },
   { id: 'halo', name: 'Halo', note: 'Clean and bright: a frosted orb in rings of light.' },
   { id: 'care', name: 'Care', note: 'Trust first: hyperlegible type, AAA contrast.' },
   {
@@ -188,21 +192,19 @@ const pick = <T extends string>(value: unknown, options: readonly { readonly id:
   options.find((option) => option.id === value)?.id ?? (options[0] as { id: T }).id;
 
 /**
- * The demo and promo page: the same assistant in each theme, as a bubble or inside the page.
- * Switching reloads the page, so the chat starts with the new theme's script.
+ * The demo and promo page: one assistant in each theme, as a bubble or inside the page. The theme
+ * switches in place, and the conversation goes on (demo-theme.tsx); `?theme=` opens the page in
+ * one. Switching the mode reloads the page, since it changes the chat's script tag.
  */
 export default async function Home({ searchParams }: { readonly searchParams: Search }) {
   const params = await searchParams;
   const theme: Theme = pick(params['theme'], THEMES);
   const mode: Mode = pick(params['mode'], MODES);
-  const href = (change: { theme?: Theme; mode?: Mode }) =>
-    `/?${new URLSearchParams({ theme, mode, ...change })}`;
   const inline = mode === 'inline';
-  // The support bot is the one that lets the model suggest replies (askdare.config.ts).
-  const replies = getChatConfig({ bots, bot: 'support', locale: 'en' });
+  const replies = getChatConfig({ bots, bot: 'demo', locale: 'en' });
 
   return (
-    <div className="demo" data-theme={theme} data-mode={mode}>
+    <DemoTheme initial={theme} mode={mode} looks={DEMO_LOOKS}>
       <SiteHeader
         links={[
           { href: '#features', label: 'Features' },
@@ -240,7 +242,7 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
               <div id="askdare-demo" className="chat-frame" />
             ) : (
               <div className="shape-stage">
-                <HeroShape theme={theme} label="Open the chat" />
+                <DemoShape label="Open the chat" />
                 {/* A note above the shape, its hand-drawn arrow curving down onto it. */}
                 <p className="hint">
                   <span className="hint-label">
@@ -432,18 +434,9 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
                   <h3>{item.name}</h3>
                   <p>{item.note}</p>
                 </div>
-                <a
-                  href={href({ theme: item.id })}
-                  aria-current={item.id === theme ? 'true' : undefined}
-                >
-                  {item.id === theme ? (
-                    'You are looking at it'
-                  ) : (
-                    <>
-                      Try {item.name} <span className="arrow">→</span>
-                    </>
-                  )}
-                </a>
+                <ThemeLink theme={item.id} current="You are looking at it">
+                  Try {item.name} <span className="arrow">→</span>
+                </ThemeLink>
               </li>
             ))}
             {CUSTOM && (
@@ -456,18 +449,9 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
                   <p>{CUSTOM.note}</p>
                 </div>
                 <code>{"defineTheme({ extends: 'halo', tokens: { radius: '0px', … } })"}</code>
-                <a
-                  href={href({ theme: CUSTOM.id })}
-                  aria-current={theme === CUSTOM.id ? 'true' : undefined}
-                >
-                  {theme === CUSTOM.id ? (
-                    'You are looking at it'
-                  ) : (
-                    <>
-                      See your brand in it <span className="arrow">→</span>
-                    </>
-                  )}
-                </a>
+                <ThemeLink theme={CUSTOM.id} current="You are looking at it">
+                  See your brand in it <span className="arrow">→</span>
+                </ThemeLink>
               </li>
             )}
           </ul>
@@ -480,37 +464,36 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
       <div className="dock">
         <nav className="dock-themes" aria-label="Theme">
           {THEMES.map((item) => (
-            <a
+            <ThemeLink
               key={item.id}
               className="dock-theme"
-              href={href({ theme: item.id })}
-              aria-current={item.id === theme ? 'true' : undefined}
-              aria-label={item.id === 'bldr' ? `${item.name}, a custom theme` : item.name}
+              theme={item.id}
+              label={item.id === 'bldr' ? `${item.name}, a custom theme` : item.name}
             >
               <ShapeIcon theme={item.id} />
               <span className="tip" aria-hidden="true">
                 {item.name}
                 {item.id === 'bldr' && <em> custom</em>}
               </span>
-            </a>
+            </ThemeLink>
           ))}
         </nav>
         <span className="dock-divider" aria-hidden="true" />
         <nav className="segmented small" aria-label="Show the chat">
           {MODES.map((item) => (
-            <a
-              key={item.id}
-              href={href({ mode: item.id })}
-              aria-current={item.id === mode ? 'true' : undefined}
-            >
+            <ModeLink key={item.id} mode={item.id}>
               <span className="mode-name">{item.name}</span>
               <span className="mode-short">{item.short}</span>
-            </a>
+            </ModeLink>
           ))}
         </nav>
       </div>
 
-      <ChatScript bot={DEMO_BOTS[theme]} {...(inline ? { target: '#askdare-demo' } : {})} />
-    </div>
+      <ChatScript
+        bot="demo"
+        {...DEMO_LOOKS[theme]}
+        {...(inline ? { target: '#askdare-demo' } : {})}
+      />
+    </DemoTheme>
   );
 }
