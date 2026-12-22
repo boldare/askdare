@@ -17,13 +17,7 @@ export interface VerifiedIdentity {
 }
 
 export type IdentityFailure =
-  | 'malformed'
-  | 'signature'
-  | 'expired'
-  | 'audience'
-  | 'lifetime'
-  | 'claims'
-  | 'too_large';
+  'malformed' | 'signature' | 'expired' | 'audience' | 'lifetime' | 'claims' | 'too_large';
 
 export interface IdentityVerifier {
   /**

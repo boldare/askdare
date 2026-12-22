@@ -57,7 +57,7 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@boldare/askdare": "workspace:^",
     "@types/pg": "^8.23.1",
     "publint": "^0.3.25",
