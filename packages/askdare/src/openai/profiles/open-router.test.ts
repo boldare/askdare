@@ -112,8 +112,11 @@ describe('openRouter() options', () => {
   });
 
   it('claims nothing that has not been verified live', () => {
-    // Change these with the live run's evidence (ADR-0042, "Live results").
-    expect(OPENROUTER_CAPABILITIES).toEqual({ modelSettings: [], inlineFiles: false });
+    // Change these with a live run's evidence (ADR-0042, "What the run decided").
+    expect(OPENROUTER_CAPABILITIES).toEqual({
+      modelSettings: ['model.reasoning.effort'],
+      inlineFiles: false,
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { BotDefinition } from '../../bot/define-bot';
 import { createBot } from '../../bot/define-bot';
+import type { ModelSettings } from '../../bot/model-settings';
 import { memoryConversations } from '../../conversations/memory';
 import { withHistory } from '../../conversations/provider-history';
 import { fakeConversations } from '../../conversations/testing/fake-store';
@@ -32,7 +33,7 @@ function check(
   );
 }
 
-const grader = (model: string, settings: { reasoningEffort?: 'low' } = {}) => ({
+const grader = (model: string, settings: ModelSettings = {}) => ({
   eval: { grader: { model, settings }, serviceTier: undefined },
 });
 
@@ -73,12 +74,6 @@ describe('checkBotOnProvider', () => {
     ['attachments without a file store', { attachments: {} }, {}, /OpenAI Files/],
     ['attachments with one', { attachments: {} }, { files: true }, /hasn't verified images/],
     ['compaction', { limits: { compactAt: 50_000 } }, {}, /limits\.maxTurns/],
-    [
-      'a reasoning effort',
-      { model: { id: MODEL, reasoning: { effort: 'low' } } },
-      {},
-      /model\.reasoning\.effort/,
-    ],
     ['a verbosity', { model: { id: MODEL, verbosity: 'low' } }, {}, /model\.verbosity/],
     [
       'flex evals',
@@ -88,10 +83,10 @@ describe('checkBotOnProvider', () => {
     ],
     ['a grader without structured outputs', {}, grader(MODEL), /structuredOutputs: true/],
     [
-      'an effort for the grader',
+      'a verbosity for the grader',
       {},
-      grader('vendor/strict', { reasoningEffort: 'low' }),
-      /model\.reasoning\.effort.*eval\.grader/s,
+      grader('vendor/strict', { verbosity: 'low' }),
+      /model\.verbosity.*eval\.grader/s,
     ],
   ])('refuses %s, with what to do instead', (_, definition, setup, message) => {
     expect(() => check(definition, setup)).toThrow(TypeError);
@@ -131,6 +126,13 @@ describe('checkBotOnProvider', () => {
 
   it('refuses hosted web search', () => {
     expect(() => check({ webSearch: { when: 'always' } })).toThrow(/no hosted web search/);
+  });
+
+  it('accepts a reasoning effort, for the bot and the grader', () => {
+    const model = { id: MODEL, reasoning: { effort: 'low' } } as const;
+    expect(() =>
+      check({ model }, grader('vendor/strict', { reasoningEffort: 'low' })),
+    ).not.toThrow();
   });
 
   it('accepts a grader whose model is marked for structured outputs', () => {

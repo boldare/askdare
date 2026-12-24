@@ -22,20 +22,34 @@
   - Ollama: `gpt-oss:20b` didn't fit in the 16 GB M1 (0.3 tokens/s; the server dropped the stream after 7.5 min). `qwen3:4b` ran only `stream` before the laptop froze and the user stopped it.
   - Rate limits (429) were not provoked.
 
-## Second run for ADR-0042 (task 0.9-x2): pending
+## Second run for ADR-0042 (task 0.9-x2): OpenRouter, 2026-12-24
 
-Prepared on 2026-12-22, **not run yet**: it needs an OpenRouter key and a helping.io key. Everything below this section is the November run and is unchanged. No number of the second run exists until `results-openrouter.json` and `results-helpingio.json` do.
+The verified list and what follows for the library are in [ADR-0042](../../docs/adr/0042-provider-profiles.md#what-the-run-decided). This section keeps what the numbers rest on; everything below it is the November run, unchanged. helping.io wasn't run (no key).
 
-| Command | Endpoints | Models | Cap, all runs |
-|---|---|---|---|
-| `pnpm probe:openrouter` | OpenRouter, routed with `zdr: true` and `data_collection: 'deny'` | `anthropic/claude-haiku-5.5` and `anthropic/claude-sonnet-5.6` with top-level `cache_control`, `z-ai/glm-5.3` | 4.50 USD |
-| `pnpm probe:helpingio` | helping.io `/stateless/v1`, with `helpingio-memory: off` | `anthropic/claude-haiku-5-5` | 1.20 USD |
+- **Files:** `results-openrouter.json`, `fixtures/openrouter/`. `or-glm` is GLM 5.3 at its own default effort, `or-glm-low` the same with `reasoning.effort: 'low'`.
+- **Cost:** 0.55 USD by the key's own usage, with the repeats and the library's live tests. The guard's ledger counted more, since it keeps the worst case of a request that reports no cost.
+- **Routing:** `zdr: true` and `data_collection: 'deny'` on every request. Claude was served by Amazon Bedrock, Google and Claude Platform on AWS, GLM by many upstreams.
+- **`include` for encrypted reasoning:** Haiku's reasoning item had the same fields with and without it (`signature`, no `encrypted_content`), Sonnet returned none in either run, GLM only in the run with it. One conversation each, so this doesn't settle it.
+- **Settings, five runs each on Haiku and Sonnet** (the first is in the results file):
 
-- **Before:** `pnpm install --ignore-workspace` here, then `cp .env.example .env` and fill in the two keys. `pnpm start <endpoint,…> --plan` shows what would run and sends nothing. For GPT-6.1 Terra on helping.io, also run `pnpm start helpingio-terra`; it shares the cap.
-- **New experiments:** `replay` (encrypted reasoning with and without `include`), `grader` (the eval grader's strict schema), `settings` (`reasoning.effort`, `text.verbosity`), `routing` (who serves the request). `finalStep` now compares the library's own last-step note with no note, and detects a tool call written as text (issue #323). `overflow` sends about 1.15M tokens to Haiku only and runs last.
-- **The guard** (`guard.ts`) writes each request's worst case to `spend-<provider>.json` before sending it, and refuses the request if that passes the cap. The file covers all runs; delete it to start over.
-- **Checked without a key:** `pnpm test` runs every experiment against a local mock. Uncached and with made-up token counts, the mock run comes to 0.88 USD on OpenRouter and 0.03 USD on helping.io at list prices, so expect less. If an endpoint accepts the overflow request instead of refusing it, add about 0.72 USD for each.
-- **Not covered:** 402 and 429, which the probes don't provoke.
+  | Mean answer, characters | default | effort low | effort high | verbosity low | verbosity high |
+  |---|---|---|---|---|---|
+  | Haiku 5.5 | 2,363 | 2,195 | 2,150 | 2,119 | 2,059 |
+  | Sonnet 5.6 | 1,827 | 1,840 | 2,071 | 1,745 | 1,977 |
+  | Runs with reasoning tokens, of 10 | 1 | 0 | 10 | 1 | 10 |
+
+- **GLM 5.3 and the output limit,** the `settings` question sent directly:
+
+  | Limit | Effort | Finished | Empty answer |
+  |---|---|---|---|
+  | 1,024 | default | 0 of 4 | 4 |
+  | 1,500 | default | 0 of 8 | 6 |
+  | 4,000 | default | 7 of 8 | 0 |
+  | 1,024 | low | 8 of 8 | 0 |
+
+- **`tool_choice: 'required'`** is refused for Sonnet 5.6 (400, "does not support forced tool use"), on all five upstreams. askdare never sends it.
+- **Not covered:** 402 and 429, which the probes don't provoke, and the overflow on Sonnet and GLM (only on Haiku).
+- **To run it again:** `pnpm install --ignore-workspace` here, the key in `.env`, `pnpm preflight`, then `pnpm probe:openrouter` (about 0.40 USD). `pnpm start <endpoint,…> --plan` sends nothing. The guard (`guard.ts`) refuses a request before it can pass 4.50 USD; its ledger, `spend-openrouter.json`, covers all runs.
 
 ## Verdict: go, with conditions, for OpenRouter as the second-provider path. No-go for Hugging Face and local servers as supported targets in 0.6
 

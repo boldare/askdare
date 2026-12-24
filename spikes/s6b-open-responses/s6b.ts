@@ -139,6 +139,12 @@ const ENDPOINTS: Record<string, { provider: string; model: string; extra?: Recor
   'or-haiku': { provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', extra: { ...STRICT_ROUTING, ...CACHE } },
   'or-sonnet': { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.6', extra: { ...STRICT_ROUTING, ...CACHE } },
   'or-glm': { provider: 'openrouter', model: 'z-ai/glm-5.3', extra: { ...STRICT_ROUTING } },
+  // Without an effort, GLM can spend the whole output limit on reasoning (FINDINGS.md, second run).
+  'or-glm-low': {
+    provider: 'openrouter',
+    model: 'z-ai/glm-5.3',
+    extra: { ...STRICT_ROUTING, reasoning: { effort: 'low' } },
+  },
   'or-terra': { provider: 'openrouter', model: 'openai/gpt-6.1-terra', extra: { ...STRICT_ROUTING } },
   'or-oss': { provider: 'openrouter', model: 'openai/gpt-oss-120b', extra: { ...STRICT_ROUTING } },
   // The two entries of issue #323: https://github.com/boldare/askdare/issues/323
