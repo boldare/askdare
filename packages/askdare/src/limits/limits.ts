@@ -43,6 +43,12 @@ const CACHED_INPUT_DIVISOR = 10;
  */
 const COMPACTION_OUTPUT_TOKENS = 2_000;
 
+/** The input estimate for text, before the model has counted it: high for most languages. */
+const textTokens = (chars: number): number => Math.ceil(chars / 2);
+
+/** Remembers a conversation's size in tokens, for the next turn's reservation. */
+const historyKey = (conversationId: string): string => `ask:ci:${conversationId}`;
+
 /**
  * What a turn's usage costs the budgets: cached input at a tenth, rounded up, and everything else
  * (other input, cache writes, output) at full weight. A missing or impossible cached count counts
@@ -225,6 +231,12 @@ export interface Limits {
    * visitor or user and per IP, and `perConversation` for the conversation. No tokens.
    */
   takeLiveMessage(bot: Bot, keys: LiveMessageKeys): Promise<void>;
+  /**
+   * Adds text stored in a live chat, the visitor's or the person's, to the conversation's size: no
+   * turn settles it, and the next turn's model reads it. One atomic hit, so messages from both
+   * sides at once all count. It charges no budget by itself.
+   */
+  countLiveText(conversationId: string, chars: number): Promise<void>;
   /** The inbound route of a live channel, per IP, before its signature is checked. */
   checkInbound(clientIp: string): Promise<void>;
   /**
@@ -368,7 +380,7 @@ export function createLimits(options: LimitsOptions): Limits {
     const { limits } = bot;
     const perCall =
       historyTokens +
-      Math.ceil(keys.inputChars / 2) +
+      textTokens(keys.inputChars) +
       limits.maxOutputTokens +
       (keys.attachmentTokens ?? 0) +
       (bot.knowledge ? bot.knowledge.maxResults * SEARCH_RESULT_TOKENS : 0);
@@ -391,11 +403,12 @@ export function createLimits(options: LimitsOptions): Limits {
       },
       async settle(usage, conversationId, historyTokens = usage.inputTokens) {
         const actual = budgetTokens(usage);
+        // Read first: a live message counted from here on (`countLiveText`) stays in the sum.
+        const inputKey = historyKey(conversationId);
+        const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
         await Promise.all(list.map((budget) => store.hit(budget.key, 2 * DAY, actual - reserved)));
         // Remember the conversation's size so the next turn's estimate includes its history. The
         // estimate charges it at full weight, so it holds enough when the cache has gone cold.
-        const inputKey = `ask:ci:${conversationId}`;
-        const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
         await store.hit(inputKey, CONVERSATION_TTL, historyTokens - previous);
         if (!keys.conversationId) await store.hit(`ask:c:${conversationId}`, CONVERSATION_TTL, 1);
       },
@@ -667,6 +680,9 @@ export function createLimits(options: LimitsOptions): Limits {
       await enforce(`ask:li:${bot.id}:${keys.clientIp}`, MINUTE, limits.perMinute);
       await enforce(`ask:lc:${keys.conversationId}`, CONVERSATION_TTL, limits.perConversation);
     },
+    async countLiveText(conversationId, chars) {
+      await store.hit(historyKey(conversationId), CONVERSATION_TTL, textTokens(chars));
+    },
     async checkInbound(clientIp) {
       await enforce(`ask:ib:${clientIp}`, MINUTE, INBOUND_PER_IP_PER_MINUTE);
     },
@@ -783,7 +799,7 @@ export function createLimits(options: LimitsOptions): Limits {
           message: 'This conversation is too long. Please start a new one.',
           key: 'error.conversationTooLong',
         });
-        historyTokens = (await store.hit(`ask:ci:${keys.conversationId}`, CONVERSATION_TTL, 0))
+        historyTokens = (await store.hit(historyKey(keys.conversationId), CONVERSATION_TTL, 0))
           .count;
       } else {
         await enforce(`ask:cc:${bot.id}:${keys.clientIp}`, HOUR, limits.conversationsPerIpPerHour);
@@ -795,7 +811,7 @@ export function createLimits(options: LimitsOptions): Limits {
     async beginEvalTurn(bot, keys) {
       assertEnabled();
       const historyTokens = keys.conversationId
-        ? (await store.hit(`ask:ci:${keys.conversationId}`, CONVERSATION_TTL, 0)).count
+        ? (await store.hit(historyKey(keys.conversationId), CONVERSATION_TTL, 0)).count
         : 0;
       return startTurn(bot, budgets(bot, undefined), keys, historyTokens);
     },

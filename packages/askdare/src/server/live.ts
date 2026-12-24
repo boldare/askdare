@@ -568,6 +568,23 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     );
   };
 
+  /**
+   * Counts stored live messages, their notes included, toward the next turn's reservation. A
+   * failure is reported, never thrown: the message is stored and sent, and a retry would double it.
+   */
+  const count = async (conversationId: string, items: readonly StoredItem[]): Promise<void> => {
+    const chars = items.reduce((sum, item) => sum + textOf(item).length, 0);
+    try {
+      await limits.countLiveText(conversationId, chars);
+    } catch (error) {
+      config.onError(
+        new AskdareError('internal_error', {
+          message: `A live message could not be counted for the token budgets: ${hookError(error)}.`,
+        }),
+      );
+    }
+  };
+
   /** Applies one inbound event, retrying while the conversation is busy or not noted yet. */
   const apply = async (event: LiveEvent): Promise<void> => {
     const tokens = await config.tokens();
@@ -615,6 +632,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
                 : [restated, ...personItems(event.text, time, ...identity(event))];
             await conversations.append(conversationId, items, { expect: info.version });
             if (event.kind === 'end') await close(event.target, 'person');
+            else await count(conversationId, items);
             return;
           }
           if (record === undefined || record.target !== event.target) {
@@ -644,6 +662,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             ...personItems(event.text, time, ...identity(event)),
           ];
           await conversations.append(conversationId, items, { expect: info.version });
+          await count(conversationId, items);
         },
         deadline,
         now,
@@ -727,11 +746,9 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       // In a long chat, the state note comes forward with the message (see `MAX_SCAN`).
       const restated =
         current.depth >= REFRESH_DEPTH ? [liveStateNote(record.state, record.at, target)] : [];
-      await appendWithin(
-        conversationId,
-        [...restated, ...visitorItems(text, at)],
-        VISITOR_RETRY_MS,
-      );
+      const items = [...restated, ...visitorItems(text, at)];
+      await appendWithin(conversationId, items, VISITOR_RETRY_MS);
+      await count(conversationId, items);
     },
 
     async inbound(request, clientIp) {

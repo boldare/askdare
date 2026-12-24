@@ -225,6 +225,67 @@ describe('budgets', () => {
     expect(await spent()).toBe(140 + 300 + 110);
   });
 
+  // The port has one operation, so every store counts the same; a shared one answers later.
+  const memory = (): RateLimitStore => memoryStore();
+  const remote = (): RateLimitStore => {
+    const store = memoryStore();
+    return {
+      shared: true,
+      hit: async (key, windowMs, amount) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        const result = await store.hit(key, windowMs, amount);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return result;
+      },
+    };
+  };
+  it.each([
+    ['memory', memory],
+    ['a remote store', remote],
+  ])(
+    'reserves what a live chat wrote since the last turn, from both sides at once (%s)',
+    async (_, create) => {
+      const store = create();
+      const limits = createLimits({ store });
+      const roomy = createBot({ id: 'support', model: 'm', instructions: 'x' });
+      const held = async () => {
+        const key = `ask:t:support:${new Date().toISOString().slice(0, 10)}`;
+        return (await store.hit(key, 2 * DAY_MS, 0)).count;
+      };
+      const first = await limits.beginTurn(roomy, turn('ip', 'v'));
+      await first.settle(usage(40, 25), 'conv_1');
+      expect(await held()).toBe(65);
+      // 40 messages of 1,000 characters at once: 500 tokens each, and no budget charged for them.
+      await Promise.all(Array.from({ length: 40 }, () => limits.countLiveText('conv_1', 1_000)));
+      expect(await held()).toBe(65);
+      const next = await limits.beginTurn(roomy, turn('ip', 'v', 'conv_1'));
+      const reserved = 40 + 40 * 500 + 10 + roomy.limits.maxOutputTokens;
+      expect(await held()).toBe(65 + reserved);
+      // The turn's real usage replaces it all, and a message counted while it settles stays.
+      await Promise.all([
+        next.settle(usage(9_000, 50), 'conv_1'),
+        limits.countLiveText('conv_1', 200),
+      ]);
+      expect(await held()).toBe(65 + 9_050);
+      await limits.beginTurn(roomy, turn('ip', 'v', 'conv_1'));
+      const again = (await held()) - (65 + 9_050) - 10 - roomy.limits.maxOutputTokens;
+      // Counted before the turn's size was read, it is part of it; after, it is added.
+      expect([9_000, 9_100]).toContain(again);
+    },
+  );
+
+  it('refuses the turn after a live chat longer than the budget left', async () => {
+    const { limits, advance, spent } = setup();
+    const first = await limits.beginTurn(bot, turn('ip', 'v'));
+    await first.settle(usage(40, 25), 'conv_1');
+    await limits.countLiveText('conv_1', 1_000);
+    advance(61_000);
+    await expect(limits.beginTurn(bot, turn('ip', 'v', 'conv_1'))).rejects.toMatchObject({
+      code: 'budget_exceeded',
+    });
+    expect(await spent()).toBe(65);
+  });
+
   it('estimates the next turn from the last model call of a tool-using turn', async () => {
     const { limits, spent, advance } = setup();
     const first = await limits.beginTurn(bot, turn('ip', 'v'));

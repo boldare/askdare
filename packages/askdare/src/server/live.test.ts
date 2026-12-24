@@ -1363,6 +1363,83 @@ describe('POST /live', () => {
   });
 });
 
+describe('the token reservation after a live chat', () => {
+  it("counts the visitor's and the person's messages, once each, and never fails on it", async () => {
+    const store = memoryStore();
+    let broken = false;
+    const handler = makeHandler([define()], {
+      limits: createLimits({
+        store: {
+          shared: true,
+          hit: async (key, windowMs, amount) => {
+            if (broken && key.startsWith('ask:ci:')) throw new Error(`down ${VISITOR_TEXT}`);
+            return store.hit(key, windowMs, amount);
+          },
+        },
+      }),
+    });
+    const visitor = await waiting(handler);
+    const size = async () => (await store.hit(`ask:ci:${visitor.conversationId}`, 60_000, 0)).count;
+    const before = await size();
+    expect((await live(handler, visitor, { text: 'v'.repeat(2_000) })).status).toBe(200);
+    const visitors = (await size()) - before;
+    // The text at the estimate's 2 characters a token, and its short note.
+    expect(visitors).toBeGreaterThanOrEqual(1_000);
+    expect(visitors).toBeLessThan(1_200);
+    const event = {
+      kind: 'message' as const,
+      ref: visitor.ref,
+      id: 'Ev-long',
+      text: 'p'.repeat(3_000),
+    };
+    await inbound(handler, [event]);
+    const persons = (await size()) - before - visitors;
+    expect(persons).toBeGreaterThanOrEqual(1_500);
+    expect(persons).toBeLessThan(1_800);
+    // The vendor's retry, a read, and a message that wasn't stored add nothing.
+    const total = await size();
+    await inbound(handler, [event]);
+    await read(handler, visitor);
+    channel.failNext('send');
+    expect((await live(handler, visitor, { text: 'x'.repeat(2_000) })).status).toBe(502);
+    expect(await size()).toBe(total);
+
+    // A counter that fails doesn't fail the message, which would make the sender send it twice.
+    errors.length = 0;
+    broken = true;
+    expect((await live(handler, visitor, { text: VISITOR_TEXT })).status).toBe(200);
+    await inbound(handler, [{ ...event, id: 'Ev-again', text: 'Once' }]);
+    broken = false;
+    expect(errors).toHaveLength(2);
+    expectNoValues(VISITOR_TEXT);
+    const items = JSON.stringify(await everything(visitor.conversationId));
+    expect(items.split('Once')).toHaveLength(2);
+    // The bot's next turn reserves it, and settles it to what the model really read.
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    await streamed(await message(handler, visitor));
+    await settled();
+    expect(await size()).toBe(before);
+  });
+
+  it('counts the message that notes a chat out of reach again', async () => {
+    const store = memoryStore();
+    const handler = makeHandler([define()], { limits: createLimits({ store }) });
+    const visitor = await waiting(handler);
+    const filler: StoredItem[] = [];
+    for (let index = 0; index < 600; index += 1) filler.push(...personItems('Old', Date.now()));
+    for (let index = 0; index < filler.length; index += 200) {
+      await conversations.append(visitor.conversationId, filler.slice(index, index + 200));
+    }
+    const cold = makeHandler([define()], { limits: createLimits({ store }) });
+    const size = async () => (await store.hit(`ask:ci:${visitor.conversationId}`, 60_000, 0)).count;
+    const before = await size();
+    await inbound(cold, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev-back', text: 'b'.repeat(2_000) },
+    ]);
+    expect((await size()) - before).toBeGreaterThanOrEqual(1_000);
+  }, 60_000);
+});
+
 describe("the bot's input checks on the visitor's live messages", () => {
   const sent = () => channel.calls.flatMap((call) => (call.kind === 'send' ? [call.text] : []));
   const stored = async (visitor: Visitor): Promise<string> =>
