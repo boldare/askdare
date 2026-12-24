@@ -18,13 +18,13 @@ const CASES = [
   { name: 'react.js', budget: 38 * 1024, source: `export * from ${entry};` },
   {
     name: 'headless (Root and useChat)',
-    budget: 13 * 1024,
+    budget: 15 * 1024,
     source: `import { Root, useChat } from ${entry};\nexport { Root, useChat };`,
   },
   {
     // The page at a bot's embedPath (ADR-0018): EmbedRoot, its bridge to the loader, and the hooks.
     name: 'embed (EmbedRoot and useChat)',
-    budget: 14 * 1024,
+    budget: 16 * 1024,
     source: `import { EmbedRoot } from ${embed};\nimport { useChat } from ${entry};\nexport { EmbedRoot, useChat };`,
   },
 ];

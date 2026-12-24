@@ -17,8 +17,8 @@ The checks print each bundle's size, budget, room and the value a reset would se
 | Admin console Markdown | the same | headroom | 16,384 |
 | Admin console chunks on use | the same | headroom | 4,096 each |
 | React entry (`@boldare/askdare/react`) | `packages/askdare/scripts/react-size.mjs` | headroom | 38,912 |
-| Headless (`Root`, `useChat`) | the same | headroom | 13,312 |
-| Embed (`EmbedRoot`, `useChat`) | the same | headroom | 14,336 |
+| Headless (`Root`, `useChat`) | the same | headroom | 15,360 |
+| Embed (`EmbedRoot`, `useChat`) | the same | headroom | 16,384 |
 | Admin dashboard script | `packages/askdare-admin/scripts/inline-assets.mjs` | headroom | 11,264 |
 | Admin dashboard styles | the same | headroom | 3,072 |
 | Fonts of a preset | `packages/askdare/scripts/inline-assets.mjs` | [ADR-0008](docs/adr/0008-ui-customization-and-themes.md) | 83,968 |
@@ -27,6 +27,7 @@ The checks print each bundle's size, budget, room and the value a reset would se
 
 Newest first. One line per change: the date, the task or pull request, the bundle, its budget before and after, and what the bytes buy.
 
+- **2026-12-24, live chat hardening (`fix/live-chat-hardening`):** the headless case 13,312 → 15,360 (13,556 B now) and the embed case 14,336 → 16,384 (14,530 B). About 610 B in each: a message goes only to the person and the conversation it was written in, live messages keep their order and outlive the page, and a text that wasn't delivered comes back.
 - **2026-12-22, merging `main` into `release/0.9`:** marked 18.4.2 adds about 0.9 KB to every bundle that renders Markdown. The React entry 36,864 → 38,912 (37,481 B now), the chat app 48,128 → 51,200 (48,310 B) and the console's Markdown 15,360 → 16,384 (14,913 B).
 - **2026-12-20, ADR-0049:** the first reset, measured on `release/0.9` at f523b6be.
   - Raised: the React entry 35,840 → 36,864, the headless case 12,288 → 13,312 and the chat and skin styles 8,192 → 9,216.

@@ -331,19 +331,11 @@ export function createChatStore(
   let returned = '';
   /** The visitor's last message on its way, while there is one. */
   let sending: Promise<void> | undefined;
-  /** Lets the messages that wait for an earlier one go at once. */
-  let hurry = (): void => {};
-  let hurried = Promise.resolve();
-  const resetHurry = (): void => {
-    hurried = new Promise((resolve) => {
-      hurry = resolve;
-    });
-  };
-  resetHurry();
+  /** Per message on its way: lets the one that waits for it go. */
+  const nexts = new Set<() => void>();
   /** The page or the chat goes away: a message arriving out of order is better than none. */
   const onLeave = (): void => {
-    hurry();
-    resetHurry();
+    for (const next of nexts) next();
   };
   /**
    * Sends one message after the ones before it, delivered or not: the server's checks take
@@ -357,11 +349,13 @@ export function createChatStore(
       next = resolve;
     });
     sending = mine;
+    nexts.add(next);
     try {
-      if (earlier) await Promise.race([earlier, hurried]);
+      if (earlier) await earlier;
       await send(next);
     } finally {
       next();
+      nexts.delete(next);
       if (sending === mine) sending = undefined;
     }
   };
@@ -818,46 +812,40 @@ export function createChatStore(
         });
       };
       await inOrder(async (next) => {
-        let late = false;
-        /** A request that may never settle holds the others back for 15 s: most checks take less. */
-        const toPerson = async (): Promise<LiveOutcome> => {
-          const timer = setTimeout(() => {
-            late = true;
-            next();
-          }, 15_000);
-          const outcome = await talk(text, false, place);
-          clearTimeout(timer);
-          return outcome;
-        };
         if (mine !== conversation) {
           takeBack(t('error.connection'));
           return;
         }
-        if (person) {
-          const outcome = await toPerson();
-          if (outcome.kind === 'failed') takeBack(outcome.error);
-          if (outcome.kind !== 'ended') return;
-          // The chat ended before the message reached the person: the chat shows how, and the bot
-          // answers the message instead, unless nobody is there to read it or later messages went
-          // ahead.
-          if (run && mine === conversation) await talk();
-          if (late || !run || mine !== conversation) {
-            takeBack(t('handoff.ended'));
+        if (!person) {
+          // The bot may just have answered an earlier message whose live chat ended.
+          if (!state.busy) set({ busy: true });
+          // The server may know of a live chat the chat didn't (another tab opened it, or its
+          // request is on an older page): the message goes to the person after all.
+          if ((await toBot(handles))?.code !== 'live_chat' || mine !== conversation) return;
+        }
+        // A request that may never settle holds the others back for 15 s: most checks take less.
+        let late = false;
+        const timer = setTimeout(() => {
+          late = true;
+          next();
+        }, 15_000);
+        const outcome = await talk(text, false, place);
+        clearTimeout(timer);
+        if (outcome.kind === 'failed') takeBack(outcome.error);
+        if (outcome.kind !== 'ended') return;
+        // The chat ended before the message reached the person: the chat shows how, and the bot
+        // answers the message instead. Not when it was the bot that sent it here, nobody is there
+        // to read the answer, or later messages went ahead: the visitor sends it once more.
+        const here = (): boolean => run !== undefined && mine === conversation;
+        if (person && !late && here()) {
+          await talk();
+          if (here()) {
+            set({ busy: true });
+            await toBot([]);
             return;
           }
-          set({ busy: true });
-          await toBot([]);
-          return;
         }
-        // The bot may just have answered an earlier message whose live chat ended.
-        if (!state.busy) set({ busy: true });
-        // The server knows of a live chat the chat didn't (another tab opened it, or its request
-        // is on an older page): the message goes to the person after all.
-        if ((await toBot(handles))?.code !== 'live_chat' || mine !== conversation) return;
-        const outcome = await toPerson();
-        if (outcome.kind === 'failed') takeBack(outcome.error);
-        // It ended again in between: the visitor sends it once more, to the bot.
-        if (outcome.kind === 'ended') takeBack(t('handoff.ended'));
+        takeBack(t('handoff.ended'));
       });
     },
 
