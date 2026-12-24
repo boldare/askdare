@@ -217,7 +217,7 @@ describe('slackHandoff on the live chat path', () => {
     expect(sent.status).toBe(200);
     expect(slack.callsOf('chat.postMessage').at(-1)?.params).toMatchObject({
       thread_ts: ts,
-      text: `${VISITOR_TEXT} &lt;!channel&gt;`,
+      text: `Visitor: ${VISITOR_TEXT} &lt;!channel&gt;`,
       parse: 'none',
       mrkdwn: false,
     });
@@ -249,7 +249,7 @@ describe('slackHandoff on the live chat path', () => {
     expect((await chat.read()).messages).toHaveLength(1);
 
     // ✅ on any message of the thread, here the visitor's, ends it, and the thread is told.
-    const visitorMessage = slack.messages.find((message) => message.text.startsWith(VISITOR_TEXT));
+    const visitorMessage = slack.messages.find((message) => message.text.includes(VISITOR_TEXT));
     expect(visitorMessage?.threadTs).toBe(ts);
     const done = await handle(signedRequest(INBOUND, reaction(visitorMessage?.ts ?? '')));
     expect(done.status).toBe(200);

@@ -8,7 +8,7 @@ import { type CallContext, slackCall } from './api';
 import { INSTRUCTIONS, reportText } from './report-text';
 import { verifySlackSignature } from './signature';
 import { SlackHandoffError } from './slack-error';
-import { fromSlack, slackText } from './text';
+import { fromSlack, visitorMessage } from './text';
 
 export interface SlackHandoffOptions {
   /** The app's bot token (`xoxb-…`), from your app's environment. */
@@ -77,7 +77,10 @@ const REFERENCE = /^[A-Za-z0-9_.-]{1,4096}$/;
 const TARGET = /^([CG][A-Z0-9]{6,20}):(\d{1,12}\.\d{1,9})$/;
 const CHALLENGE = /^[\x21-\x7e]{1,512}$/;
 
-/** What the person reads in the thread when the chat ends, by reason. */
+/**
+ * What the person reads in the thread when the chat ends, by reason. A plain sentence, as the
+ * add-on's other posts are: only the visitor's words come as a quote (`visitorMessage`).
+ */
 export const CLOSING: Readonly<Record<LiveEndReason, string>> = {
   person:
     'The chat has ended, and the visitor is back with the bot. Replies here no longer reach them.',
@@ -205,6 +208,12 @@ type Parent = { readonly ref: string } | 'none' | 'failed';
 type Thread = { readonly ref: string; readonly threadTs: string } | 'none' | 'failed';
 /** Slack's codes for a message that is gone: nothing to fix in the setup. */
 const GONE: ReadonlySet<string> = new Set(['thread_not_found', 'message_not_found']);
+/** Slack's codes for blocks it doesn't take. */
+const BLOCKS_REFUSED: ReadonlySet<string> = new Set([
+  'invalid_blocks',
+  'invalid_blocks_format',
+  'msg_blocks_too_long',
+]);
 
 /** `slackHandoff` with its timings as a parameter, for the tests. */
 export function createSlackHandoff(
@@ -435,10 +444,16 @@ export function createSlackHandoff(
 
     async send(target, message, signal) {
       const thread = parseTarget(target);
-      const posted = await post(
-        { channel: thread.channel, thread_ts: thread.ts, text: slackText(message.text) },
-        context(signal, timings.budgetMs, true),
-      );
+      const call = context(signal, timings.budgetMs, true);
+      const { text, blocks } = visitorMessage(message.text);
+      const fields = { channel: thread.channel, thread_ts: thread.ts, text };
+      const posted = await post({ ...fields, blocks }, call).catch((error: unknown) => {
+        // Slack documents no size limit for a quote: one it refuses goes as its labelled line.
+        if (error instanceof SlackHandoffError && BLOCKS_REFUSED.has(error.code ?? '')) {
+          return post(fields, call);
+        }
+        throw error;
+      });
       remember(posted.channel, posted.ts, thread.ts);
     },
 

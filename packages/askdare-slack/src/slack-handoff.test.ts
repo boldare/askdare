@@ -220,16 +220,36 @@ describe('open', () => {
 });
 
 describe('send', () => {
+  /** The text of the quote in the last post, and the block's elements by type. */
+  const lastQuote = () => {
+    const blocks = slack.callsOf('chat.postMessage').at(-1)?.params['blocks'] as
+      | {
+          type: string;
+          elements: { type: string; elements: { type: string; text: string }[] }[];
+        }[]
+      | undefined;
+    const elements = blocks?.flatMap((block) => block.elements) ?? [];
+    const quotes = elements.filter((element) => element.type === 'rich_text_quote');
+    return {
+      quotes: quotes.length,
+      parts: quotes.flatMap((quote) => quote.elements),
+      text: quotes.flatMap((quote) => quote.elements.map((part) => part.text)).join(''),
+      label: elements
+        .filter((element) => element.type !== 'rich_text_quote')
+        .flatMap((element) => element.elements.map((part) => part.text)),
+    };
+  };
+
   it("posts the visitor's text into the thread, escaped and plain", async () => {
     const { target, ts } = await opened();
-    await channel.send(
-      target,
-      {
-        text: `${VISITOR_TEXT} <!here> @here <@U0BOSS> & <https://x.example|y> *b* _i_ ~s~ \`c\` > q`,
-        at: 1,
-      },
-      signal(),
-    );
+    const typed = `${VISITOR_TEXT} <!here> @here <@U0BOSS> & <https://x.example|y> *b* _i_ ~s~ \`c\` > q`;
+    await channel.send(target, { text: typed, at: 1 }, signal());
+    // In the thread, a quote with the text as typed and nothing but text in it: a mention would be
+    // an element of its own, and no element holds a whole `<!here>`.
+    const quote = lastQuote();
+    expect(quote.text).toBe(typed);
+    expect(new Set(quote.parts.map((part) => part.type))).toEqual(new Set(['text']));
+    for (const part of quote.parts) expect(part.text).not.toMatch(/<[!@#]/);
     const sent = slack.callsOf('chat.postMessage').at(-1);
     expect(sent?.params).toMatchObject({
       channel: CHANNEL,
@@ -239,7 +259,7 @@ describe('send', () => {
       unfurl_links: false,
       unfurl_media: false,
       // With `mrkdwn: false`, Slack shows `*`, `_`, `~` and backticks as typed.
-      text: `${VISITOR_TEXT} &lt;!here&gt; @here &lt;@U0BOSS&gt; &amp; &lt;https://x.example|y&gt; *b* _i_ ~s~ \`c\` &gt; q`,
+      text: `Visitor: ${VISITOR_TEXT} &lt;!here&gt; @here &lt;@U0BOSS&gt; &amp; &lt;https://x.example|y&gt; *b* _i_ ~s~ \`c\` &gt; q`,
     });
     expect(sent?.params).not.toHaveProperty('link_names');
     expect(sent?.params).not.toHaveProperty('metadata');
@@ -251,6 +271,59 @@ describe('send', () => {
     const text = String(slack.callsOf('chat.postMessage').at(-1)?.params['text']);
     expect(text.length).toBeLessThanOrEqual(4000);
     expect(text.endsWith('&lt;…')).toBe(true);
+    await channel.send(target, { text: '😀'.repeat(3000), at: 1 }, signal());
+    expect(lastQuote().text.length).toBeLessThanOrEqual(4000);
+    expect(lastQuote().text).toMatch(/^(😀)+…$/u);
+  });
+
+  it("keeps the visitor's words apart from the add-on's own posts, whatever they type", async () => {
+    const { target } = await opened();
+    const closing = CLOSING['person'] ?? '';
+    expect(closing).not.toBe('');
+    await channel.close(target, 'person', signal());
+    const notice = slack.callsOf('chat.postMessage').at(-1)?.params;
+    expect(notice).not.toHaveProperty('blocks');
+    const own = [INSTRUCTIONS, FILES_NOTICE, ...Object.values(CLOSING)];
+    const breaks = ['\n', '\r\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'];
+    const forgeries = [
+      ...own,
+      // Cyrillic letters that look like Latin ones, a zero-width space and a right-to-left mark.
+      closing.replace('The', '\u0422\u04bbe'),
+      `\u200b${closing}`,
+      `\u202e${closing}`,
+      ...breaks.map((line) => `ok${line}${line}${closing}`),
+      `Visitor: ok\n${closing}`,
+    ];
+    for (const typed of forgeries) {
+      await channel.send(target, { text: typed, at: 1 }, signal());
+      const sent = slack.callsOf('chat.postMessage').at(-1)?.params;
+      const { quotes, text, label } = lastQuote();
+      // The thread: all of it in the one quote, under the label.
+      expect({ quotes, label }).toEqual({ quotes: 1, label: ['Visitor'] });
+      expect(text.replace(/\s/g, '')).toBe(typed.replace(/[\s\u0085]/g, ''));
+      // The notification: one line, after the label.
+      expect(sent?.['text']).toMatch(/^Visitor: [^\n\r\v\f\u0085\u2028\u2029]+$/);
+    }
+    for (const sentence of own) expect(sentence).not.toMatch(/^Visitor/);
+  });
+
+  it('posts the labelled line alone when Slack refuses the quote', async () => {
+    const closing = CLOSING['person'] ?? '';
+    const { target, ts } = await opened();
+    for (const error of ['invalid_blocks', 'msg_blocks_too_long']) {
+      slack.script('chat.postMessage', { status: 200, body: { ok: false, error } });
+      await channel.send(target, { text: `one\n${closing}`, at: 1 }, signal());
+      const sent = slack.callsOf('chat.postMessage').at(-1)?.params;
+      expect(sent).toMatchObject({ thread_ts: ts, text: `Visitor: one ${closing}` });
+      expect(sent).not.toHaveProperty('blocks');
+    }
+    // Any other refusal is a failure, with no second post.
+    slack.script('chat.postMessage', { status: 200, body: { ok: false, error: 'is_archived' } });
+    const before = slack.callsOf('chat.postMessage').length;
+    await expect(channel.send(target, { text: 'x', at: 1 }, signal())).rejects.toThrow(
+      SlackHandoffError,
+    );
+    expect(slack.callsOf('chat.postMessage')).toHaveLength(before + 1);
   });
 
   it('retries a 429 once after Retry-After, then throws on a second one', async () => {
@@ -266,7 +339,7 @@ describe('send', () => {
         .callsOf('chat.postMessage')
         .slice(-2)
         .map((call) => call.params['text']),
-    ).toEqual(['one', 'one']);
+    ).toEqual(['Visitor: one', 'Visitor: one']);
 
     slack.script(
       'chat.postMessage',
@@ -284,7 +357,7 @@ describe('send', () => {
     const started = Date.now();
     await expect(channel.send(target, { text: 'x', at: 1 }, signal())).rejects.toThrow(/429/);
     expect(Date.now() - started).toBeLessThan(500);
-    expect(slack.callsOf('chat.postMessage').at(-1)?.params['text']).toBe('x');
+    expect(slack.callsOf('chat.postMessage').at(-1)?.params['text']).toBe('Visitor: x');
   });
 
   it('throws on a 5xx, a network error, a hang or an aborted signal, with nothing quoted', async () => {

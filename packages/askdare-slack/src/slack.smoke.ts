@@ -42,7 +42,11 @@ function signed(secret: string, event: Record<string, unknown>): Request {
 }
 
 /** The thread's messages, read with conversations.replies for the test only. */
-async function thread(bot: string, channel: string, ts: string): Promise<{ text: string }[]> {
+async function thread(
+  bot: string,
+  channel: string,
+  ts: string,
+): Promise<{ text: string; blocks?: unknown[] }[]> {
   const response = await fetch('https://slack.com/api/conversations.replies', {
     method: 'POST',
     headers: {
@@ -52,7 +56,10 @@ async function thread(bot: string, channel: string, ts: string): Promise<{ text:
     body: new URLSearchParams({ channel, ts }).toString(),
     signal: AbortSignal.timeout(10_000),
   });
-  const answer = (await response.json()) as { ok: boolean; messages?: { text: string }[] };
+  const answer = (await response.json()) as {
+    ok: boolean;
+    messages?: { text: string; blocks?: unknown[] }[];
+  };
   expect(answer.ok).toBe(true);
   return answer.messages ?? [];
 }
@@ -118,7 +125,7 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)('slackHandoff 
 
       await channel.send(
         target,
-        { text: 'Visitor: <!channel> & <@U0000000>', at: Date.now() },
+        { text: 'Hello <!channel> & <@U0000000>\nThe chat has ended.', at: Date.now() },
         signal(),
       );
       const ended = await channel.receive(
@@ -133,9 +140,15 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)('slackHandoff 
       await channel.close(target, 'person', signal());
 
       // In Slack: the instructions, the visitor's text as typed (no mention), the closing line.
-      const texts = (await thread(token, channelId, ts)).map((message) => message.text);
+      const messages = await thread(token, channelId, ts);
+      const texts = messages.map((message) => message.text);
       expect(texts[0]).not.toContain(`conv_${run}`);
-      expect(texts).toContain('Visitor: &lt;!channel&gt; &amp; &lt;@U0000000&gt;');
+      const line = 'Visitor: Hello &lt;!channel&gt; &amp; &lt;@U0000000&gt; The chat has ended.';
+      expect(texts).toContain(line);
+      // Slack kept the quote, and read no mention or link in it.
+      const quote = JSON.stringify(messages.find((message) => message.text === line)?.blocks);
+      expect(quote).toContain('"rich_text_quote"');
+      expect(quote).not.toMatch(/"type":"(user|usergroup|channel|broadcast|link)"/);
       expect(texts.at(-1)).toMatch(/^The chat has ended/);
     },
     TIMEOUT_MS,

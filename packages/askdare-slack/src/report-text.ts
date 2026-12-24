@@ -11,7 +11,7 @@ const REASONS: Readonly<Record<ChatHandoffReport['reason'], string>> = {
 
 /** The thread's first reply in a live chat: what the team does there. */
 export const INSTRUCTIONS =
-  'Reply in this thread to chat with the visitor. Only text reaches them: files, edits and deletions don’t. React with ✅ to any message here to end the chat.';
+  'Reply in this thread to chat with the visitor. Only text reaches them: files, edits and deletions don’t. React with ✅ to any message here to end the chat. The visitor’s words are the quotes under “Visitor”; anything else this app posts here is from askdare.';
 
 /** The last line of a one-way post: nothing in its thread reaches the visitor. */
 function oneWayLine(report: ChatHandoffReport): string {
