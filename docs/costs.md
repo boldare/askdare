@@ -139,6 +139,8 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 The report holds pseudonyms, never message text. A turn that breaks off mid-answer reports what askdare received, while OpenAI may bill a little more, so compare with the OpenAI dashboard now and then.
 
+On [OpenRouter](providers.md#costs), the report also has `costUsd`, what the turn was charged, so there is nothing to multiply.
+
 ## Choosing a model
 
 The model decides most of the bill, which is why askdare never picks one for you.

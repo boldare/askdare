@@ -412,6 +412,7 @@ The text defaults come from the built-in dictionary of the configured language. 
 | `bots` | `readonly BotHandle[]` | required | At least one bot from `defineBot`. IDs must be unique. |
 | `basePath` | `string` | `'/api/chat'` | Path of the catch-all route. One or more segments of letters, digits, `.`, `_`, `~` or `-`, each after a `/`. No trailing slash. |
 | `openaiApiKey` | `string` | `process.env.OPENAI_API_KEY` | The OpenAI API key. |
+| `provider` | `ModelProvider` | OpenAI | Runs the handler's bots on another model provider: `openRouter()` from `@boldare/askdare/next`. Needs a `conversations` store that keeps items, and refuses bots that use what only OpenAI has. Not together with `openaiApiKey`. No model is verified yet; see [Model providers](providers.md). |
 | `secret` | `string` | `process.env.CHAT_SECRET` | Encrypts session tokens and attachment handles. At least 32 characters, with at least 12 different ones. Use `openssl rand -base64 32`. |
 | `previousSecrets` | `readonly string[]` | `process.env.CHAT_SECRET_PREVIOUS`, split at commas | Former secrets that still verify tokens during a rotation. Each follows the same rule as `secret`. See [Rotating the chat secret](going-public.md#rotating-the-chat-secret). |
 | `identitySecret` | `string` | `process.env.IDENTITY_SECRET` | Checks identity tokens from your site's backend. Same rule as `secret`, and it must differ from it. Without one, identity is off. See [Signed-in visitors](identity.md). |
@@ -540,6 +541,7 @@ It may be async. askdare calls it after the stream has closed, so it never delay
 | `usage` | `ChatTokenUsage` | `inputTokens`, `cachedInputTokens`, `cacheWriteTokens`, `outputTokens` and `reasoningTokens`, summed over the turn's model calls. Cached and cache-write tokens are part of the input; reasoning tokens are part of the output. |
 | `steps` | `number` | Model calls in the turn: one, plus one after each round of tool calls. |
 | `tools` | `ChatToolCallReport[]` | One per tool call: `name`, `startedAt`, `durationMs`, `outcome` (`ok`, `error` or `timeout`), `kind` (`function`, `http`, `mcp` or `web_search`) and, for `http`, the server's `status` code when it answered. Never the arguments, the result, a URL or headers. |
+| `costUsd` | `number \| undefined` | What the model provider says it charged for the turn, in US dollars, apart from a compaction's. Only on [OpenRouter](providers.md#costs), and only when every model call of the turn reported it. |
 | `compaction` | `ChatCompactionReport \| undefined` | Only when the turn made a [compaction](#compaction) due: its `usage` (as above, apart from the turn's), `durationMs`, and `outcome`: `compacted`; `conflict` (the visitor wrote again first, so it was dropped); `skipped` (a budget couldn't hold it, or the conversation stopped compacting); or `failed`. The report then comes once the compaction has ended. |
 
 The pseudonyms change when `CHAT_SECRET` rotates. A turn that fails mid-stream reports the usage askdare saw, which can be less than what OpenAI bills; [Costs](costs.md) explains the difference.
@@ -668,7 +670,8 @@ It must be a literal in the route file. It is the longest a streamed answer may 
 
 | Variable | Read by | Meaning |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | `createChatHandler`, `npx @boldare/askdare kb sync`, `npx @boldare/askdare doctor` | The OpenAI API key. Default for `openaiApiKey`. Required. |
+| `OPENAI_API_KEY` | `createChatHandler`, `npx @boldare/askdare kb sync`, `npx @boldare/askdare doctor` | The OpenAI API key. Default for `openaiApiKey`. Required, unless the handler has another `provider` and nothing else uses OpenAI, such as `openaiEmbedder()`. |
+| `OPENROUTER_API_KEY` | `openRouter()`, `npx @boldare/askdare doctor` | The [OpenRouter](providers.md) API key. Default for its `apiKey`. Needed only with `provider: openRouter()`. |
 | `CHAT_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `secret`. Required. `doctor` signs its request to your app with it. |
 | `CHAT_SECRET_PREVIOUS` | `createChatHandler`, `npx @boldare/askdare doctor` | Former secrets, comma-separated. Default for `previousSecrets`. |
 | `IDENTITY_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `identitySecret`. Optional: without it, identity is off. |

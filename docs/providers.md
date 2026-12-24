@@ -1,8 +1,116 @@
 # Model providers
 
-askdare runs on OpenAI. **No other provider is supported in a released version yet.** A second path, through [OpenRouter](https://openrouter.ai), is planned for 0.9. Its design is proposed in [ADR-0042](adr/0042-provider-profiles.md), and this page will hold the setup when it ships.
+askdare runs on OpenAI unless you say otherwise. From 0.9, a chat handler can run its bots through [OpenRouter](https://openrouter.ai) instead, which serves models of many companies behind one API and one key ([ADR-0042](adr/0042-provider-profiles.md)).
 
-What is settled is how a provider gets on the list. The rules are public and the same for every provider, whoever asks.
+**No model on OpenRouter is verified yet, and this path hasn't had its live run.** It is built from OpenRouter's docs and an earlier test (November 2026), so treat it as a preview: try it, but don't put it in front of customers until the model you want is [on the list](#verified-models).
+
+## Set it up
+
+1. **Move conversations to your own store.** OpenRouter keeps none, so askdare needs one that does, such as Postgres: [Own your data](own-your-data.md). Documents need an index of your own too (`knowledge.index`).
+2. **Create a key** in OpenRouter's settings, with a **credit limit**, and put it in `OPENROUTER_API_KEY`, in `.env.local` and at your host. Don't reuse the key elsewhere.
+3. **Pass the provider** to `createChatHandler`, and give your bots a model by its OpenRouter ID:
+
+```ts
+import { createChatHandler, openRouter } from '@boldare/askdare/next';
+import { postgresConversations } from '@boldare/askdare-postgres';
+import { bots } from '../../../../askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots, // defineBot({ model: 'vendor/model', … })
+  conversations: postgresConversations(),
+  provider: openRouter({
+    models: { 'vendor/model': { replies: 'after', promptCache: true } },
+  }),
+});
+```
+
+4. **Run `npx @boldare/askdare doctor`.** It checks the key and its credit limit, that OpenRouter has each bot's model, and, with one request of 16 tokens, that an upstream provider meets your [routing](#where-messages-go).
+
+The provider holds for all bots of the handler. To run some bots on OpenAI and others on OpenRouter, mount two handlers with different `basePath`s. `openaiApiKey` and `provider` can't be set together.
+
+### Options
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `apiKey` | `process.env.OPENROUTER_API_KEY` | Read on the first request, so `next build` needs no key |
+| `models` | `{}` | How each model behaves; see below |
+| `routing` | `{ zdr: true, dataCollection: 'deny' }` | Which upstream providers may get your visitors' messages; see [Where messages go](#where-messages-go) |
+| `baseURL` | `https://openrouter.ai/api/v1` | `https://eu.openrouter.ai/api/v1` keeps processing in the EU. It needs OpenRouter's Business or Enterprise plan |
+| `attribution` | none | `{ url, title? }` names your app to OpenRouter. **It gives the app a public page on openrouter.ai**, so leave it out for anything you haven't announced |
+
+`models` describes a model on OpenRouter, by its ID. A model without an entry runs with the defaults, and the server logs a warning at startup.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `replies` | `'after'` | When a bot with `widget.replies: 'suggest'` may offer reply options: `'after'` the answer; `'before'` it, for a model that otherwise drops them (one more model call per answer with options); or `'off'` |
+| `promptCache` | `false` | `true` asks for prompt caching, which Claude models do only on request |
+| `structuredOutputs` | `false` | `true` lets the model grade [eval runs](eval.md) (`eval.grader`) |
+
+## What works, and what doesn't
+
+Answers, your tools, MCP tools, your own knowledge index, reply options, handoff, forms, live chat, output checks, prompt versions, budgets and eval run through the same code as on OpenAI. What only OpenAI has isn't there, and `createChatHandler` refuses to start with it, naming the bot and what to do:
+
+| Refused | Use instead |
+| --- | --- |
+| No `conversations`, or `openaiConversations()` | A store of your own, such as `postgresConversations()` |
+| `knowledge.vectorStoreId` | `knowledge.index` |
+| `webSearch` | — |
+| `moderation` | Your own check in `onInput` and `onOutput` |
+| `voice` | — |
+| `limits.compactAt` | `limits.maxTurns` |
+| `eval.serviceTier: 'flex'` | — |
+| `eval.grader` on a model without `structuredOutputs: true` | A model that has it |
+| `attachments`, `model.reasoning.effort`, `model.verbosity` | Off until we have tested them on OpenRouter |
+
+**Switching an existing site.** Conversations in your own store go on: the new model gets their text, tool calls and results. The old model's hidden reasoning stays behind, since only the provider that wrote it can read it. A file an earlier message sent to OpenAI Files is replaced with a note; it expires at OpenAI within 30 days, and deleting the conversation no longer deletes it there.
+
+## Where messages go
+
+Every message, answer, tool result and passage from your documents passes through OpenRouter in clear text, and on to the company that runs the model (the *upstream provider*), which OpenRouter picks for each request. By default askdare asks for upstream providers that keep nothing:
+
+- `zdr: true` allows only endpoints with zero data retention.
+- `dataCollection: 'deny'` leaves out providers that may store prompts or train on them.
+
+With `zdr: false` or `dataCollection: 'allow'`, more upstream providers can answer, often cheaper, and some of them may keep your visitors' messages or train on them. Change your privacy notice first.
+
+What the strict setting does **not** cover:
+
+- **Safety retention.** Some zero-retention endpoints still keep content that their safety checks flag. Only the "ZDR only" setting of your OpenRouter account excludes them; askdare can't ask for it.
+- **Screening.** OpenRouter screens all traffic for child sexual abuse material, and may keep what it flags.
+- **No guarantee.** OpenRouter's [data processing agreement](https://openrouter.ai/assets/data-processing-agreement.pdf) says that this routing doesn't guarantee what an upstream provider does.
+- **Your account's settings.** OpenRouter doesn't store conversations unless logging is turned on in the account, but it may keep generated output for up to 48 hours unless you turn that off. Check both.
+
+OpenRouter also gets the `safety_identifier` that OpenAI would ([Privacy](privacy.md#safety_identifier)), and nothing of your OpenAI setup: no key, organization, project or custom headers.
+
+**OpenAI may still be involved.** `openaiEmbedder()` sends each search of your documents, and the documents themselves at `kb sync`, to OpenAI with `OPENAI_API_KEY`. To use no OpenAI at all, write your own `Embedder` (the interface is exported from `@boldare/askdare`) and pass it to your index.
+
+For your privacy notice: name OpenRouter, Inc. (USA) as a processor, with the providers it passes messages to. Its [sub-processors](https://trust.openrouter.ai) are public. More in [Compliance](compliance.md#roles-and-the-dpa).
+
+## Costs
+
+OpenRouter says what it charged for each call, so [`onUsage`](configuration.md#onusage) gets `costUsd`: the turn's cost in US dollars. It is there only when every call of the turn reported one, so it is never a partial sum; a turn that failed has none. On your own upstream key (OpenRouter's BYOK) it is absent, because OpenRouter doesn't see that bill.
+
+The [dashboard](admin.md#4-add-the-dashboard) uses these costs before your `prices`. That matters for open-weight models, whose price depends on who answered.
+
+The key's credit limit is your backstop, as the project's hard limit is on OpenAI. Budgets such as `dailyTokens` count tokens on both.
+
+## When something fails
+
+In development the chat shows the reason; otherwise look in the server log or `onError`. OpenRouter's own message is never logged, since it can quote the conversation.
+
+| Explanation | What to do |
+| --- | --- |
+| `OPENROUTER_API_KEY is not set. …` | Set it where the app runs |
+| `OpenRouter rejected the API key. …` | Check the key: it may be disabled or expired |
+| `OpenRouter refused the payment: …` | Add credits, or raise the key's limit or the budget |
+| `OpenRouter refused the request (403): …` | Check the key's limits and your account's guardrails |
+| `OpenRouter doesn't have the bot's model. …` | Check the ID at [openrouter.ai/models](https://openrouter.ai/models) |
+| `No upstream provider of the bot's model meets openRouter's routing. …` | Pick another model, or relax `routing` |
+| `OpenRouter refused the request field …` | Update `@boldare/askdare`, or [report it](https://github.com/boldare/askdare/issues/new/choose) |
+
+A rate limit or an outage shows visitors "The assistant is temporarily unavailable. Please try again." See [status.openrouter.ai](https://status.openrouter.ai).
 
 ## Verified models
 
@@ -13,6 +121,8 @@ None yet. "It speaks the Responses API" isn't enough: in our tests, one model le
 | — | — | — | — |
 
 ## What a provider must pass
+
+The rules are public and the same for every provider, whoever asks.
 
 1. **Our own test run.** We run the probes in [`spikes/s6b-open-responses`](https://github.com/boldare/askdare/tree/main/spikes/s6b-open-responses) ourselves, against each model to be listed, and publish the numbers with their date. A provider's own results are welcome and tell us where to look, but they don't replace the run. A model passes when:
    - its stream has the events and usage the library reads, and every turn of a 20-turn conversation finishes
