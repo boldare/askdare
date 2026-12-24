@@ -293,6 +293,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
       into.tokens = {
         input: into.tokens.input + row.tokens.input,
         cachedInput: into.tokens.cachedInput + row.tokens.cachedInput,
+        cacheWrite: into.tokens.cacheWrite + row.tokens.cacheWrite,
         output: into.tokens.output + row.tokens.output,
       };
       into.cost = into.cost === null || row.cost === null ? null : into.cost + row.cost;
@@ -414,6 +415,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
               <th scope="col">Turns</th>
               <th scope="col">Input tokens</th>
               <th scope="col">Cached</th>
+              <th scope="col">Cache writes</th>
               <th scope="col">Output tokens</th>
               <th scope="col">Cost</th>
               <th scope="col">Web search</th>
@@ -427,6 +429,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
                 <td>{formatInteger(row.turns)}</td>
                 <td>{formatInteger(row.tokens.input)}</td>
                 <td>{formatInteger(row.tokens.cachedInput)}</td>
+                <td>{formatInteger(row.tokens.cacheWrite)}</td>
                 <td>{formatInteger(row.tokens.output)}</td>
                 <td>{formatCost(row.cost, row.atLeast)}</td>
                 <td>

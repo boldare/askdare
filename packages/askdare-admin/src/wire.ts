@@ -8,6 +8,7 @@
 export interface WireTokens {
   readonly input: number;
   readonly cachedInput: number;
+  readonly cacheWrite: number;
   readonly output: number;
 }
 

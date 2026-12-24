@@ -1,6 +1,6 @@
 # ADR-0032: The admin console and the `AdminStore` port
 
-- **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p2, a1, a2, c5 and a3. Decisions 2, 7, 8 and 9 are amended below ("As built in 0.7"), and decisions 2 and 9 again for web search fees ("As built in 0.9-w1").
+- **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p2, a1, a2, c5 and a3. Decisions 2, 7, 8 and 9 are amended below ("As built in 0.7"), decisions 2 and 9 again for web search fees ("As built in 0.9-w1"), and decision 9 for cache writes ("As built in 0.10-p1").
 - **Date:** 2026-11-26
 - **Extends:** [ADR-0016](0016-admin.md), which stays accepted. This ADR fixes what building it needs: the `AdminStore` port, how a deleted or swept conversation reaches it, how the stage 1 console is served and signed into, and what `@boldare/askdare-admin` contains. Where it refines ADR-0016, it says so (decision 3).
 - **Built by:** p2 (the port, the memory store, the contract suite), a1 and a2 (Postgres and Upstash stores), c5 (the console, delete and sweep), a3 (the dashboard). Accepted, or amended, by them.
@@ -363,6 +363,12 @@ Amended on 2026-12-04 (task 0.9-w1): web search fees reach the dashboard. Before
 - **Tokens and calls, not money** (decision 2's rule stands): the store keeps the count, never a fee.
 - **Decision 9, the price is the app's:** `adminDashboard({ toolPrices: { webSearch: { per1000Calls } } })`, an option of its own beside `prices`, not a key inside it. `prices` is keyed by model ID, so a fixed `webSearch` key would share a namespace with model names and change the type of every value; a tool is priced per call, not per million tokens; and `toolPrices` leaves room for file search's per-call fee without another option. The unit is OpenAI's own, per 1,000 calls, so the number is copied from the pricing page as is. The price of the `web_search` tool is the same for every model; search content tokens are already in the usage at the model's rate.
 - **Decision 9, what the dashboard shows:** web search is a line of its own. The overview has a "Web search" tile (the fee and the number of searches) when the range has any, and the "By bot and model" and Versions tables a "Web search" column with the fee and its n. Costs (the total, each day's and each version's, and per conversation in Versions) include the fee when it has a price. Without one, the searches are counted, their fee shows as "no price", and the total's hint names web search, as it names models without a price; the rest of the cost stays as it is, so an app that upgrades without `toolPrices` sees the same costs as before. The conversation list's costs stay tokens only.
+
+## As built in 0.10-p1
+
+Amended on 2026-12-24 (0.10-p1): a price for cache writes, from ADR-0047, decision 8.
+- **Decision 9, the prices:** `prices` also takes an optional `cacheWrite` per model, the price per million input tokens written to the prompt cache. Without it, those tokens are priced as input, as before. A cost the provider reports still comes before the app's prices (ADR-0042, decision 6).
+- **Decision 9, what the dashboard shows:** the "By bot and model" table has a "Cache writes" column with the count. Prices stay on the server, and the browser gets the count, never the price.
 
 ## Settled with the maintainer (2026-11-26)
 
