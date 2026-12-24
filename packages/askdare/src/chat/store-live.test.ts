@@ -234,6 +234,268 @@ describe('the order of messages to a person', () => {
   });
 });
 
+describe('whose message it is', () => {
+  const A = 'askdare:support:resume:user-a';
+  const B = 'askdare:support:resume:user-b';
+  const SECRET = "A's secret";
+  const denied = () => new Response(null, { status: 401 });
+
+  /** A signed in and in a live chat; B has a live chat of their own, and so has nobody. */
+  async function signedIn(options: FakeServerOptions, first: string | null = 'a') {
+    const storage = memoryStorage();
+    storage.set(A, 'resume-a');
+    storage.set(B, 'resume-b');
+    storage.set('askdare:support:resume', 'resume-nobody');
+    const server = fakeServer({
+      identityKey: (token) => `user-${token}`,
+      historyPage: (_, token) => ({
+        messages: [
+          ...handedOff('live'),
+          { id: `of-${token}`, role: 'user', text: `${token}`, citations: [], attachments: 0 },
+        ],
+      }),
+      ...options,
+    });
+    const store = createChatStore(testConfig(), { client: testClient(server, storage) });
+    if (first) store.identify(first);
+    store.start();
+    await until(store, (state) => state.phase === 'ready');
+    const sent = () =>
+      server.requests
+        .filter((request) => JSON.stringify(request.body).includes(SECRET))
+        .map((request) => `${request.path} ${request.body['resumeToken']}`);
+    const shows = (token: string) =>
+      until(
+        store,
+        (state) => state.phase === 'ready' && state.messages.at(-1)?.id === `of-${token}`,
+      );
+    return { storage, server, store, sent, shows };
+  }
+
+  /** `POST /live` that holds each message until `answer`, and answers reads at once. */
+  function held() {
+    const waiting: ((answer: unknown) => void)[] = [];
+    return {
+      live: (body: Record<string, unknown>): unknown =>
+        body['text'] === undefined
+          ? { state: 'live', messages: [] }
+          : new Promise((resolve) => {
+              waiting.push(resolve);
+            }),
+      answer: (make: () => unknown) => {
+        for (const resolve of waiting.splice(0)) resolve(make());
+      },
+    };
+  }
+
+  describe.each([
+    ['someone else signs in', 'b', 'resume-b'],
+    ['they sign out', null, 'resume-nobody'],
+  ] as const)('when %s', (_, next, token) => {
+    it.each([
+      ['is refused with their session', denied],
+      ['fails', refused(502, 'upstream_error', 'It could not reach the team.')],
+      ['is blocked', refused(422, 'content_blocked', 'No.')],
+      ['finds the chat over', refused(409, 'live_chat', 'Over.')],
+    ])('is never sent, retried or shown as theirs when it %s', async (_name, outcome) => {
+      const { live, answer } = held();
+      const { store, server, sent, shows } = await signedIn({ live });
+      const sends = [store.actions.send(SECRET), store.actions.send(`${SECRET}, waiting`)];
+      await settle();
+      store.identify(next);
+      await shows(token);
+      answer(outcome);
+      await settle();
+      await Promise.all(sends);
+      expect(sent()).toEqual(['/live resume-a']);
+      expect(JSON.stringify(store.getSnapshot())).not.toContain(SECRET);
+      expect(store.getSnapshot()).toMatchObject({ busy: false, draft: '', error: undefined });
+      // The next message is theirs, and doesn't wait for A's.
+      void store.actions.send('Mine');
+      await settle();
+      expect(server.requests.at(-1)?.body).toMatchObject({ text: 'Mine', resumeToken: token });
+    });
+
+    it('leaves nothing they typed or attached in the field', async () => {
+      const { store, shows } = await signedIn({});
+      store.actions.setDraft(SECRET);
+      store.identify(next);
+      await shows(token);
+      expect(store.getSnapshot()).toMatchObject({ draft: '', files: [] });
+    });
+
+    it('is not sent when its session is refused while the next one opens', async () => {
+      let open = (): void => {};
+      const { live, answer } = held();
+      const { store, sent, shows } = await signedIn({
+        live,
+        session: (body) =>
+          body['identityToken'] === next
+            ? new Promise((resolve) => {
+                open = () => resolve(undefined);
+              })
+            : undefined,
+      });
+      const sending = store.actions.send(SECRET);
+      await settle();
+      store.identify(next);
+      await settle();
+      // The retry joins the session being opened, which is the next person's.
+      answer(denied);
+      await settle();
+      open();
+      await shows(token);
+      await sending;
+      expect(sent()).toEqual(['/live resume-a']);
+      expect(JSON.stringify(store.getSnapshot())).not.toContain(SECRET);
+    });
+
+    it('waits in the field while the identity changes, also after the change failed', async () => {
+      let down = true;
+      const { store, sent, shows } = await signedIn({
+        session: (body) =>
+          down && body['identityToken'] === next ? new Response(null, { status: 503 }) : undefined,
+      });
+      store.identify(next);
+      await settle();
+      // The chat still shows A's conversation, and nobody knows whose it is now.
+      store.actions.setDraft(SECRET);
+      await store.actions.send();
+      expect(sent()).toEqual([]);
+      expect(store.getSnapshot().draft).toBe(SECRET);
+      expect(store.getSnapshot().error).toBeTruthy();
+      down = false;
+      await store.actions.send();
+      await shows(token);
+      expect(sent()).toEqual([]);
+      expect(JSON.stringify(store.getSnapshot())).not.toContain(SECRET);
+    });
+  });
+
+  it('never goes to the bot as someone else either', async () => {
+    let open = (): void => {};
+    let refuse = (): void => {};
+    const { store, sent, shows } = await signedIn({
+      historyPage: (_, token) => ({
+        messages: [
+          { id: `of-${token}`, role: 'user', text: `${token}`, citations: [], attachments: 0 },
+        ],
+      }),
+      session: (body) =>
+        body['identityToken'] === 'b'
+          ? new Promise((resolve) => {
+              open = () => resolve(undefined);
+            })
+          : undefined,
+      holdMessages: new Promise<Response>((resolve) => {
+        refuse = () => resolve(denied());
+      }),
+    });
+    const sending = store.actions.send(SECRET);
+    await settle();
+    store.identify('b');
+    await settle();
+    refuse();
+    await settle();
+    open();
+    await shows('resume-b');
+    await sending;
+    expect(sent()).toEqual(['/messages resume-a']);
+    expect(JSON.stringify(store.getSnapshot())).not.toContain(SECRET);
+  });
+
+  it('keeps the draft of an anonymous visitor who signs in: the conversation is theirs too', async () => {
+    const { store, sent, shows } = await signedIn({}, null);
+    store.actions.setDraft(SECRET);
+    store.identify('a');
+    // Sent at once, it waits for the sign-in, and then for the conversation to load.
+    await store.actions.send();
+    await shows('resume-a');
+    expect(sent()).toEqual([]);
+    expect(store.getSnapshot().draft).toBe(SECRET);
+  });
+
+  it('comes back to an anonymous visitor who signs in before it was delivered', async () => {
+    const { live, answer } = held();
+    const { store, sent, shows } = await signedIn({ live }, null);
+    const sends = [store.actions.send(SECRET), store.actions.send('Waiting')];
+    await settle();
+    store.identify('a');
+    await shows('resume-a');
+    answer(denied);
+    await Promise.all(sends);
+    // Not sent as Ada's, who may have another conversation: theirs to send again.
+    expect(sent()).toEqual(['/live resume-nobody']);
+    const { draft } = store.getSnapshot();
+    expect(draft.split('\n').sort()).toEqual([SECRET, 'Waiting']);
+  });
+
+  it('waits for the last of several identity changes', async () => {
+    const { store, sent, shows } = await signedIn({
+      live: () => ({ state: 'live', messages: [] }),
+    });
+    store.identify('b');
+    store.identify('a');
+    store.identify('b');
+    store.actions.setDraft(SECRET);
+    await store.actions.send();
+    await shows('resume-b');
+    expect(sent()).toEqual([]);
+    expect(store.getSnapshot().draft).toBe('');
+  });
+
+  it('is retried in its own conversation when the visitor started a new one', async () => {
+    const { live, answer } = held();
+    const { store, sent } = await signedIn({
+      live,
+      answer: (text) => [
+        { type: 'conversation.created', resumeToken: 'resume-new' },
+        ...echo(text).slice(1),
+      ],
+    });
+    const sending = store.actions.send(SECRET);
+    await settle();
+    await store.actions.newConversation();
+    await store.actions.send('Something else');
+    answer(denied);
+    await settle();
+    answer(refused(502, 'upstream_error', 'It could not reach the team.'));
+    await sending;
+    expect(sent()).toEqual(['/live resume-a', '/live resume-a']);
+    expect(JSON.stringify(store.getSnapshot())).not.toContain(SECRET);
+  });
+
+  it('stays in the conversation this tab shows when another tab moved on', async () => {
+    const { store, storage, sent, server } = await signedIn({
+      live: () => ({ state: 'live', messages: [] }),
+    });
+    storage.set(A, 'resume-other-tab');
+    await store.actions.send(SECRET);
+    expect(sent()).toEqual(['/live resume-a']);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(server.requests.at(-1)?.body).toMatchObject({ resumeToken: 'resume-a' });
+  });
+
+  it('opens no new conversation when the visitor starts one while the end is read', async () => {
+    let read = (): void => {};
+    const { store, server } = await signedIn({
+      live: (body) =>
+        body['text'] === undefined
+          ? new Promise((resolve) => {
+              read = () => resolve({ state: 'ended', messages: [] });
+            })
+          : refused(409, 'live_chat', 'Over.')(),
+    });
+    const sending = store.actions.send(SECRET);
+    await settle();
+    await store.actions.newConversation();
+    read();
+    await sending;
+    expect(server.requests.filter((request) => request.path === '/messages')).toEqual([]);
+    expect(store.getSnapshot()).toMatchObject({ messages: [], busy: false, draft: '' });
+  });
+});
+
 describe('a live chat', () => {
   it('reads every 3 s while waiting, shows each reply once and stops when the chat ends', async () => {
     const { store, seen, reads } = await ready({

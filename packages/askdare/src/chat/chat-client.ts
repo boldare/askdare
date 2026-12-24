@@ -106,6 +106,15 @@ const json = (value: unknown): RequestBody => ({
 
 const RENEW_MARGIN_SECONDS = 30;
 
+/** Whose conversation a request is about: where this browser keeps it, and its resume token. */
+export interface Place {
+  readonly key: string;
+  readonly token: string | undefined;
+}
+
+/** The session is someone else's by now: nothing written before may go out with it. */
+const MOVED = new Error('The session is for someone else.');
+
 /** Waits `ms`, or less when the signal aborts. */
 const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
@@ -155,6 +164,10 @@ export class ChatClient {
   #refused: string | undefined;
   /** The signed-in user, as an opaque key from the server; undefined while anonymous. */
   #identityKey: string | undefined;
+  /** The conversation this chat shows: another tab may have put its own in the storage since. */
+  #shown: Place | undefined;
+  /** Called when the session is for someone else, before anything is sent with it. */
+  onPerson: (() => void) | undefined;
   /** The previous user's access token while their identity is replaced: renews the visitor only. */
   #renewal: string | undefined;
 
@@ -262,9 +275,36 @@ export class ChatClient {
   }
 
   /** Forgets the stored conversation so the next message starts a new one. */
-  reset(): void {
+  reset(key: string = this.#resumeKey()): void {
     this.#sentContext = undefined;
-    this.#options.storage.remove(this.#resumeKey());
+    this.#shown = undefined;
+    this.#options.storage.remove(key);
+  }
+
+  /** Whose conversation shows now. */
+  get place(): Place {
+    const key = this.#resumeKey();
+    return this.#shown?.key === key ? this.#shown : { key, token: this.#options.storage.get(key) };
+  }
+
+  /** The signed-in user, as an opaque key; undefined while anonymous. */
+  get user(): string | undefined {
+    return this.#identityKey;
+  }
+
+  /** The identity changed, and no session says yet whose conversation it is now. */
+  get unsettled(): boolean {
+    return this.#identityChanged;
+  }
+
+  /** Opens the session of an unsettled identity. Resolves to what to show when it can't. */
+  async settle(): Promise<string | undefined> {
+    try {
+      if (this.#identityChanged) await this.#ensureSession(false);
+    } catch (error) {
+      return this.#failure(error).message;
+    }
+    return undefined;
   }
 
   /** True when this browser holds a conversation to resume. */
@@ -279,8 +319,10 @@ export class ChatClient {
    * the conversation is gone, and is forgotten).
    */
   async loadHistory(signal?: AbortSignal, before?: string): Promise<HistoryResponse> {
-    const resumeToken = this.#options.storage.get(this.#resumeKey());
+    const key = this.#resumeKey();
+    const resumeToken = this.#options.storage.get(key);
     if (!resumeToken) return { messages: [] };
+    this.#shown = { key, token: resumeToken };
     const response = await this.#authorized(
       'POST',
       '/history',
@@ -301,7 +343,8 @@ export class ChatClient {
 
   /** Deletes the conversation on the server (best effort) and forgets it in this browser. */
   async deleteConversation(): Promise<void> {
-    const resumeToken = this.#options.storage.get(this.#resumeKey());
+    const key = this.#resumeKey();
+    const resumeToken = this.#options.storage.get(key);
     try {
       if (resumeToken) {
         await this.#authorized('DELETE', '/conversation', () =>
@@ -309,7 +352,7 @@ export class ChatClient {
         );
       }
     } finally {
-      this.reset();
+      this.reset(key);
     }
   }
 
@@ -370,12 +413,14 @@ export class ChatClient {
    * `/live` (a live chat, ADR-0044) with the conversation's resume token. Resolves to the status
    * (0 when nothing came back) and the JSON body, with the message to show when the request
    * failed, `signal` aborting it included. A visitor's message to a person outlives the page,
-   * unless it is very long: whoever sends it and follows a link expects it to arrive. Never throws.
+   * unless it is very long: whoever sends it and follows a link expects it to arrive. It goes to
+   * `place`, where it was written, or nowhere. Never throws.
    */
   async post(
     path: '/handoff' | '/forms' | '/live',
     values: Readonly<Record<string, unknown>> = {},
     signal?: AbortSignal,
+    place: Place = this.place,
   ): Promise<{ readonly status: number; readonly body?: unknown; readonly error?: string }> {
     try {
       const response = await this.#authorized(
@@ -384,7 +429,7 @@ export class ChatClient {
         () => {
           const body = JSON.stringify({
             botId: this.#options.botId,
-            resumeToken: this.#options.storage.get(this.#resumeKey()),
+            resumeToken: place.token,
             ...values,
           });
           const keepalive =
@@ -392,6 +437,7 @@ export class ChatClient {
           return { contentType: 'application/json', body, keepalive };
         },
         signal,
+        place.key,
       );
       const read = response.json().catch(() => undefined);
       return {
@@ -487,6 +533,9 @@ export class ChatClient {
   ): Promise<ErrorEvent | undefined> {
     const context = message.context !== this.#sentContext ? message.context : undefined;
     const { botId } = this.#options;
+    // Where the message's conversation is kept. A sign-in or sign-out meanwhile must not get the
+    // message, nor the tokens the turn hands back.
+    const key = this.#resumeKey();
     /** The answer's ID once it starts, and the sequence number of the last event received. */
     let answer: string | undefined;
     let seq = 0;
@@ -503,25 +552,14 @@ export class ChatClient {
         attachments: message.attachments?.length ? message.attachments : undefined,
         approval: message.approval || undefined,
         context: context || undefined,
-        resumeToken: this.#options.storage.get(this.#resumeKey()) || undefined,
+        resumeToken: this.#options.storage.get(key) || undefined,
       });
-    // Where the request's session keeps the conversation: the tokens the turn hands back were
-    // issued for that session, so a sign-in or sign-out meanwhile must not get them.
-    let key = '';
     // `tries` counts the attempts in a row that brought nothing new; `resumes` all of them, so a
     // connection that keeps dropping can't run into the server's limit of resumes.
     for (let tries = 0, resumes = 0; ; ) {
       const from = seq;
       try {
-        const response = await this.#authorized(
-          'POST',
-          path,
-          () => {
-            key = this.#resumeKey();
-            return request();
-          },
-          signal,
-        );
+        const response = await this.#authorized('POST', path, request, signal, key);
         // A resume the server can't serve (404: the answer's events are gone): try the history.
         if (answer && !response.ok) return lost;
         if (!response.ok || !response.body) {
@@ -558,7 +596,7 @@ export class ChatClient {
           lost = this.#error('timeout', 'error.stalled');
         }
       } catch (error) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || error === MOVED) return;
         if (error instanceof SessionRefused) {
           onEvent(error.event);
           return;
@@ -575,22 +613,27 @@ export class ChatClient {
       request = () =>
         json({
           botId,
-          resumeToken: this.#options.storage.get(this.#resumeKey()),
+          resumeToken: this.#options.storage.get(key),
           messageId,
           after: seq,
         });
     }
   }
 
-  /** Sends an authenticated request, renewing an expired session once. */
+  /**
+   * Sends an authenticated request, renewing an expired session once. Only as whoever `key` keeps
+   * the conversation of: the session may be the next person's by the time it is open.
+   */
   async #authorized(
     method: 'POST' | 'DELETE',
     path: string,
     request: () => RequestBody,
     signal?: AbortSignal,
+    key: string = this.#resumeKey(),
   ): Promise<Response> {
     const attempt = async (renew: boolean): Promise<Response> => {
       const session = await this.#ensureSession(renew);
+      if (key !== this.#resumeKey()) throw MOVED;
       const { contentType, body, headers, keepalive } = request();
       return this.#fetch(`${this.#options.basePath}${path}`, {
         method,
@@ -683,8 +726,10 @@ export class ChatClient {
       // Gone from the server.
       this.reset();
     }
-    this.#session = { accessToken: body.accessToken, expiresAt: body.expiresAt };
-    return this.#session;
+    const session = { accessToken: body.accessToken, expiresAt: body.expiresAt };
+    this.#session = session;
+    if (sentFrom !== this.#resumeKey()) this.onPerson?.();
+    return session;
   }
 
   /** A token from the bot's human check, or undefined for a bot without one. */
@@ -767,7 +812,10 @@ export class ChatClient {
             const token = event.resumeToken;
             // Issued for whoever sent the message: ignored once someone else is signed in, who
             // keeps the conversation the sign-in gave them (or none).
-            if (token && key === this.#resumeKey()) this.#options.storage.set(key, token);
+            if (token && key === this.#resumeKey()) {
+              this.#options.storage.set(key, token);
+              this.#shown = { key, token };
+            }
           } else if (event.type === 'error' && event.code === 'not_found') {
             this.reset(); // the conversation is gone (e.g. deleted by retention): start a new one
           }

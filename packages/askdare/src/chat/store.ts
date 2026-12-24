@@ -4,7 +4,7 @@ import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { FormFieldErrors } from '../protocol/forms';
 import type { HandoffState } from '../protocol/handoff';
 import { parseEvent, parseLive } from '../protocol/validate';
-import { ChatClient, type OutgoingMessage, SessionRefused } from './chat-client';
+import { ChatClient, type OutgoingMessage, type Place, SessionRefused } from './chat-client';
 import type { ChatConfig } from './config';
 import { type ChatEvent, type ChatEventListener, eventListeners } from './events';
 import type { PageOptions } from './page-options';
@@ -321,6 +321,12 @@ export function createChatStore(
   let live = new AbortController();
   /** Stands for the conversation shown: another object once another one shows. */
   let conversation = {};
+  /** Whose conversation it is, as an opaque key; undefined while anonymous. */
+  let user: string | undefined;
+  /** Whose texts may still go back to the field: another object once they must not. */
+  let author = {};
+  /** Identity changes under way: what the visitor sends waits to learn whose it is. */
+  let switching = 0;
   /** What the draft starts with since messages came back to it, unless the visitor changed it. */
   let returned = '';
   /** The visitor's last message on its way, while there is one. */
@@ -341,15 +347,13 @@ export function createChatStore(
   };
   /**
    * Sends one message after the ones before it, delivered or not: the server's checks take
-   * varying time, so two at once could reach the person in the wrong order. One that waits when
-   * another conversation shows is dropped with the conversation it belongs to.
+   * varying time, so two at once could reach the person in the wrong order.
    */
   const inOrder = async (send: () => Promise<void>): Promise<void> => {
-    const mine = conversation;
     const earlier = sending;
     const work = (async () => {
       if (earlier) await Promise.race([earlier, hurried]);
-      if (mine === conversation) await send();
+      await send();
     })();
     const settled = work.catch(() => undefined);
     sending = settled;
@@ -368,11 +372,11 @@ export function createChatStore(
    * in the state and the person's new messages, each a `message.received` for the page. `loaded`
    * is the read of a conversation that just loaded without its live chat's request in view: it
    * takes the state and the cursor, and replies only where they go on from the page shown, since
-   * the others are older than the page. Resolves to how the request went.
+   * the others are older than the page. A message goes to the `place` it was written in. Resolves
+   * to how the request went.
    */
-  const talk = async (text?: string, loaded = false): Promise<LiveOutcome> => {
+  const talk = async (text?: string, loaded = false, place?: Place): Promise<LiveOutcome> => {
     const { signal } = live;
-    const asked = conversation;
     // The language is for the bot's own check of the message (`onInput`).
     const locale = text === undefined ? undefined : config.widget.locale;
     const { status, body, error } = await client.post(
@@ -380,13 +384,12 @@ export function createChatStore(
       { after: cursor, text, locale },
       // A message to the person arrives although the visitor leaves; a read has no use then.
       text === undefined ? signal : undefined,
+      place,
     );
     const reply = error ? undefined : parseLive(body);
     // Another conversation shows, or the chat stopped: the answer isn't for this one, except that
-    // a message didn't arrive, for a chat that starts again.
-    if (signal.aborted && (reply || text === undefined || asked !== conversation)) {
-      return { kind: 'dropped' };
-    }
+    // a message didn't arrive.
+    if (signal.aborted && (reply || text === undefined)) return { kind: 'dropped' };
     if (!reply) {
       // A read that failed counts as a quiet one, so a chat that can't be read backs off too.
       quiet += 1;
@@ -691,8 +694,46 @@ export function createChatStore(
     return answer ? undefined : failed;
   };
 
+  // Signed in, out or as someone else: shows that person's conversation, if any. Nothing of the
+  // previous one goes on: an answer still streaming is finished by the server and never resumed.
+  client.onPerson = () => {
+    endTurn?.('stopped');
+    turn?.abort();
+    turn = undefined;
+    loaded = false;
+    forgetEarlier();
+    // What a signed-in person typed, said or attached is theirs alone. An anonymous visitor who
+    // signs in keeps it, as they keep the conversation.
+    if (user) {
+      discardRecording();
+      cancelUploads(uploads.keys());
+      revokePreviews(state.files);
+      author = {};
+      set({ draft: '', files: [] });
+    }
+    ({ user } = client);
+    set({
+      messages: [],
+      earlier: 'none',
+      error: undefined,
+      commenting: undefined,
+      activity: null,
+      busy: false,
+    });
+    if (identityReady && run) loadHistory();
+  };
+
   const actions: ChatActions = {
     async send(picked) {
+      // Until it is known whose conversation this is, the text stays in the field.
+      if (state.phase === 'ready' && (switching > 0 || client.unsettled)) {
+        await identities;
+        const problem = await client.settle();
+        if (problem) {
+          set({ error: problem });
+          return;
+        }
+      }
       const text = (picked ?? state.draft).trim();
       if (
         picked === undefined
@@ -723,6 +764,9 @@ export function createChatStore(
       if (picked === undefined && !person)
         revokePreviews(state.files.filter((file) => file.status !== 'ready'));
       const id = nextLocalId();
+      const mine = conversation;
+      const by = author;
+      const { place } = client;
       if (picked === undefined) returned = '';
       set({
         ...(picked === undefined ? { draft: '', ...(person ? {} : { files: [] }) } : {}),
@@ -756,9 +800,11 @@ export function createChatStore(
         });
       /**
        * Nothing was stored: the message leaves the list and goes back to the field, before what
-       * the visitor typed meanwhile and after the messages that came back before it.
+       * the visitor typed meanwhile and after the messages that came back before it. Never
+       * after a new conversation began or a signed-in person left.
        */
       const takeBack = (error: string): void => {
+        if (by !== author) return;
         const { draft } = state;
         const earlier = returned && `${draft}\n`.startsWith(`${returned}\n`) ? returned : '';
         const typed = earlier ? draft.slice(earlier.length + 1) : draft;
@@ -770,17 +816,21 @@ export function createChatStore(
         });
       };
       await inOrder(async () => {
+        if (mine !== conversation) {
+          takeBack(t('error.connection'));
+          return;
+        }
         if (person) {
-          const outcome = await talk(text);
+          const outcome = await talk(text, false, place);
           if (outcome.kind === 'failed') takeBack(outcome.error);
           if (outcome.kind !== 'ended') return;
-          if (!run) {
+          // The chat ended before the message reached the person: the chat shows how, and the bot
+          // answers the message instead, unless nobody is there to read it.
+          if (run && mine === conversation) await talk();
+          if (!run || mine !== conversation) {
             takeBack(t('handoff.ended'));
             return;
           }
-          // The chat ended before the message reached the person: the chat shows how, and the bot
-          // answers the message instead.
-          await talk();
           set({ busy: true });
           await toBot([]);
           return;
@@ -789,8 +839,8 @@ export function createChatStore(
         if (!state.busy) set({ busy: true });
         // The server knows of a live chat the chat didn't (another tab opened it, or its request
         // is on an older page): the message goes to the person after all.
-        if ((await toBot(handles))?.code !== 'live_chat') return;
-        const outcome = await talk(text);
+        if ((await toBot(handles))?.code !== 'live_chat' || mine !== conversation) return;
+        const outcome = await talk(text, false, place);
         if (outcome.kind === 'failed') takeBack(outcome.error);
         // It ended again in between: the visitor sends it once more, to the bot.
         if (outcome.kind === 'ended') takeBack(t('handoff.ended'));
@@ -855,6 +905,7 @@ export function createChatStore(
       clearTimeout(limit);
       clearInterval(clock);
       set({ dictation: 'transcribing' });
+      const speaker = user;
       const audio = await current.stop();
       if (audio.size < 1_000) {
         set({ dictation: 'idle', error: t('dictation.empty') });
@@ -862,6 +913,8 @@ export function createChatStore(
       }
       const languages = [...navigator.languages.slice(0, 2), config.widget.locale];
       const result = await client.transcribe(audio, languages);
+      // Someone else is here now: what a signed-in person said isn't for them.
+      if (speaker && speaker !== user) return;
       set({ dictation: 'idle' });
       if (!result.ok) {
         set({ error: result.message });
@@ -880,6 +933,9 @@ export function createChatStore(
 
     async newConversation() {
       set({ busy: true });
+      // What is on its way belongs to the old one from here on.
+      forgetEarlier();
+      author = {};
       await client.deleteConversation().catch(() => undefined);
       revokePreviews(state.messages.flatMap((message) => message.files ?? []));
       cancelUploads(uploads.keys());
@@ -1158,22 +1214,10 @@ export function createChatStore(
     },
 
     identify(token) {
+      switching += 1;
       identities = identities.then(async () => {
-        // A turn sent while the session changes already goes out as the next person.
-        const previous = turn;
-        // Signed in, out or as someone else: show that person's conversation, if any.
-        if (!(await client.identify(token))) return;
-        // An answer still streaming belongs to the previous person's conversation, where the
-        // server finishes it: it stops here, as when the chat stops, and is never resumed.
-        if (previous && turn === previous) {
-          endTurn?.('stopped');
-          previous.abort();
-          turn = undefined;
-        }
-        loaded = false;
-        forgetEarlier();
-        set({ messages: [], earlier: 'none', error: undefined, commenting: undefined });
-        if (identityReady && run) loadHistory();
+        await client.identify(token);
+        switching -= 1;
       });
     },
 

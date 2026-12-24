@@ -36,6 +36,10 @@ export interface FakeServerOptions {
   readonly holdHistory?: boolean;
   readonly transcript?: string;
   readonly identityKey?: (token: string) => string;
+  /** Answers `POST /session` instead of the default, held or refused; undefined: the default. */
+  readonly session?: (
+    body: Record<string, unknown>,
+  ) => Response | undefined | Promise<Response | undefined>;
   /** Refuses every rating, as a rate limit would. */
   readonly refuseFeedback?: boolean;
   /** Decides each rating, in the order they arrive: true accepts it, false refuses it. */
@@ -47,6 +51,8 @@ export interface FakeServerOptions {
   readonly resume?: (body: Record<string, unknown>) => readonly ProtocolEvent[] | Response;
   /** Streams the answer's events but ends the stream only on `release()`. */
   readonly holdAnswer?: boolean;
+  /** Answers `/messages` with this instead, once it is there. */
+  readonly holdMessages?: Promise<Response>;
   /** Answers `GET /config/<bot>` with an error, as an unreachable route would. */
   readonly failConfig?: boolean;
   /** Holds every `/config` response until `release()`. */
@@ -121,6 +127,8 @@ export function fakeServer(options: FakeServerOptions = {}): FakeServer {
     requests.push({ path, method, body, ...(init?.keepalive ? { keepalive: true } : {}) });
     switch (path) {
       case '/session': {
+        const answered = await options.session?.(body);
+        if (answered) return answered;
         const token = typeof body['identityToken'] === 'string' ? body['identityToken'] : undefined;
         return Response.json({
           accessToken: `access-${requests.length}`,
@@ -143,6 +151,7 @@ export function fakeServer(options: FakeServerOptions = {}): FakeServer {
       case '/messages':
       case '/resume': {
         const resumed = path === '/resume';
+        if (!resumed && options.holdMessages) return options.holdMessages;
         const events = resumed
           ? (options.resume?.(body) ??
             Response.json({ error: { code: 'not_found', message: 'Not found.' } }, { status: 404 }))
