@@ -189,6 +189,15 @@ describe('classifyOpenRouter', () => {
     ],
     ['the same by its metadata', { status: 403, contentBlocked: true }, 'blocked'],
     [
+      'a context window in words',
+      {
+        status: 400,
+        code: 'invalid_prompt',
+        message: 'Your input exceeds the context window of this model. Please adjust your input.',
+      },
+      'too_long',
+    ],
+    [
       'a content filter',
       {
         status: 403,
@@ -213,6 +222,10 @@ describe('classifyOpenRouter', () => {
     ['data policy in an outage', { status: 503, message: 'Failed on "your data policy"' }],
     ['no endpoints', { status: 400, message: 'Bad input: "no endpoints found, why?"' }],
     ['a context window', { status: 400, message: 'Bad input: "what is a context window?"' }],
+    [
+      'what exceeds one',
+      { status: 400, message: 'Bad input: "my input exceeds the context window"' },
+    ],
     ['a model ID', { status: 400, message: 'Bad input: "it is not a valid model ID"' }],
     ['a block', { status: 400, message: 'Bad input: "Request blocked: why?"' }],
   ])('is not misled by a visitor who writes about %s', (_, failure) => {

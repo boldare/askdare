@@ -96,7 +96,7 @@ const MATCHED_CHARS = 300;
 
 /** The same in words: "maximum context length is 200000 tokens" (S6b), "prompt is too long: 9 tokens". */
 const TOO_LONG_MESSAGE =
-  /maximum context length (?:is|of) \d|context[ _]length[ _]exceeded|^prompt is too long\b/i;
+  /maximum context length (?:is|of) \d|context[ _]length[ _]exceeded|^(?:your )?input exceeds the (?:model's )?(?:maximum )?context (?:window|length)\b|^prompt is too long\b/i;
 
 /** S6b's answer for a model OpenRouter doesn't have: 400 "… is not a valid model ID". */
 const UNKNOWN_MODEL = /^\S+ is not a valid model ID\b/i;
