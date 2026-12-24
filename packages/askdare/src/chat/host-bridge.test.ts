@@ -49,6 +49,22 @@ describe('the bridge to the loader', () => {
     expect(identities).toEqual(['eyJ.e30.sig']);
   });
 
+  it('closes once connected when the visitor closed the chat before that', async () => {
+    const parent = parentWindow();
+    const { connectToHost } = await load();
+    const bridge = connectToHost([LOADER], { hello: true });
+    bridge.close();
+    bridge.close();
+    const first = hello(parent);
+    const ready = { v: 1, type: 'ready' };
+    await vi.waitFor(() => expect(first).toEqual([ready, { v: 1, type: 'close' }]));
+    // Only then: a later handshake doesn't close the chat again.
+    const second = hello(parent);
+    await vi.waitFor(() => expect(second).toEqual([ready]));
+    await settled();
+    expect(second).toEqual([ready]);
+  });
+
   it('checks a held handshake like any other: its window and its origin', async () => {
     const parent = parentWindow();
     const { connectToHost, holdHandshake } = await load();

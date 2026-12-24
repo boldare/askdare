@@ -1,0 +1,15 @@
+/*
+ * For e2e/visual.spec.ts, while Mission Control's cards are captured: a mask is as wide as the text
+ * under it, and the launch card's dates follow today's date ("9 Dec", "12 Dec").
+ */
+[data-space-card="launches"] :is(time, [role="timer"]) {
+  display: inline-block;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: bottom;
+  inline-size: 9em;
+}
+
+[data-space-card="launches"] .space-more time {
+  inline-size: 3.5em;
+}
