@@ -63,3 +63,26 @@ export interface ChatHandoffReport {
    */
   readonly transcript?: readonly ChatHandoffMessage[] | undefined;
 }
+
+/** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
+export interface HandoffCheck {
+  readonly status: 'ok' | 'warn' | 'fail';
+  readonly title: string;
+  /** What to do about a warning or failure. */
+  readonly fix?: string | undefined;
+}
+
+/**
+ * What `onHandoff` takes: a function that delivers one request for a person, such as
+ * `webhookHandoff()` or an add-on's. Any function of a report will do.
+ */
+export interface HandoffTransport {
+  (report: ChatHandoffReport): void | Promise<void>;
+  /**
+   * Optional: small live checks for `askdare doctor`, such as whether the vendor takes the key.
+   * They deliver nothing. At most three findings are shown.
+   */
+  diagnose?(options?: {
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<readonly HandoffCheck[]>;
+}

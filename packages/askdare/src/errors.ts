@@ -13,6 +13,7 @@ const HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   upstream_error: 502,
   bot_unavailable: 503,
   timeout: 504,
+  live_chat: 409,
 };
 
 const DEFAULT_MESSAGES: Readonly<Record<ErrorCode, string>> = {
@@ -27,6 +28,7 @@ const DEFAULT_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   upstream_error: 'The assistant is temporarily unavailable. Please try again.',
   bot_unavailable: 'The assistant is currently unavailable.',
   timeout: 'The assistant took too long to respond. Please try again.',
+  live_chat: 'A person from the team is handling this chat. Your message goes to them.',
 };
 
 export interface AskdareErrorOptions {
@@ -57,7 +59,10 @@ export class AskdareError extends Error {
     this.code = code;
     this.status = HTTP_STATUS[code];
     this.retryAfterMs = options.retryAfterMs;
-    this.key = options.key ?? (options.message === undefined ? `error.${code}` : undefined);
+    // `live_chat` has no text of its own yet: the chat shows its live state instead (ADR-0044).
+    this.key =
+      options.key ??
+      (options.message === undefined && code !== 'live_chat' ? `error.${code}` : undefined);
     this.params = options.params;
   }
 }
@@ -65,6 +70,17 @@ export class AskdareError extends Error {
 /** The caller's own signal aborted the work (for example, the visitor closed the chat). Not an error to report. */
 export class TurnAbortedError extends Error {
   override readonly name: 'TurnAbortedError' = 'TurnAbortedError';
+}
+
+/**
+ * Whether a request failed only because its client left (a closed tab, a page change). Nobody is
+ * there to answer and nothing is broken, so it isn't reported. A real failure still is.
+ */
+export function clientLeft(request: Request, error: unknown): boolean {
+  return (
+    request.signal.aborted &&
+    (error instanceof TurnAbortedError || (error instanceof Error && error.name === 'AbortError'))
+  );
 }
 
 /** Normalizes anything thrown into a {@link AskdareError} without exposing its details. */

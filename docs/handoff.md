@@ -1,17 +1,17 @@
 # Handoff to a person
 
-A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare has no inbox: it hands each request to your `onHandoff` function, which sends it where your team works, by email or to a webhook, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). Live chat between an agent and the visitor in the same window isn't part of 0.7.
+A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare has no inbox: it hands each request to your `onHandoff` function, which sends it where your team works, by email, to a webhook, to HubSpot or as a Zendesk ticket, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). From 0.9, a bot can also hand the chat itself to a person, who writes to the visitor in the same window from your team's tool: see [Live chat](#live-chat).
 
 | | |
 | --- | --- |
 | Who can ask | The visitor, with "Talk to a person" in the chat's header, and the model, through a built-in `handoff` tool. Each can be turned off. |
-| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()` or a function of your own |
+| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot`, `zendeskHandoff()` from `@boldare/askdare-zendesk` or a function of your own; with live chat, a live channel such as `slackLiveChannel()` from `@boldare/askdare-slack` |
 | What a request carries | The reason, the bot, the language, the visitor's contact details from a form, and, only if you turn it on, a summary or the conversation's messages |
 | What askdare keeps | Nothing of the request. The conversation gets a short note with the outcome and no content |
 
 ## Turn it on
 
-A bot turns handoff on in `defineBot`, and the route says where requests go. Both are needed: a bot with `handoff` and a handler without `onHandoff` stops the route from loading, since the visitor would be told a request was sent that nobody receives.
+A bot turns handoff on in `defineBot`, and the route says where requests go. Both are needed: a bot with `handoff` and a handler with neither `onHandoff` nor `liveChannel` ([Live chat](#live-chat)) stops the route from loading, since the visitor would be told a request was sent that nobody receives.
 
 This setup asks for an email address before the request goes out, and posts each request to a webhook of yours:
 
@@ -124,7 +124,7 @@ The bot keeps answering after a handoff: in a one-way handoff the person answers
 
 ## Contact details
 
-With a `form`, the chat shows that form under the answer, and the request goes out once the visitor sends it. It is an ordinary [form](forms.md), usually with `model: false` so the model can't show it for anything else. The person replies to its `email` field: `emailHandoff()` uses it as the reply address, and the chat's "sent" text names it.
+With a `form`, the chat shows that form under the answer, and the request goes out once the visitor sends it. It is an ordinary [form](forms.md), usually with `model: false` so the model can't show it for anything else. The person replies to its `email` field: `emailHandoff()` uses it as the reply address, `hubspotHandoff()` uses it for the contact, and the chat's "sent" text names it.
 
 - **A signed-in visitor whose identity has an email** ([Signed-in visitors](identity.md)) skips the form while someone is available: that email is the reply address.
 - **While nobody is available,** the same form is shown as a message to leave, titled "Nobody is available right now. Leave a message and we'll reply by email." (`handoff.unavailableTitle`). Its values go to your [`onLead`](forms.md#what-onlead-receives) with `source.kind: 'handoff'`, and the visitor sees `saved`. Without `onLead`, they go to `onHandoff` with `available: false`, so they still reach a person, later.
@@ -163,7 +163,9 @@ While nobody is available, a bot with a form takes a message (see above), and on
 
 `onHandoff` is any function that takes the report and resolves when the request was delivered. It is **awaited**, unlike the other hooks, because its outcome is what the visitor sees, and it has ten seconds. A throw or the deadline means the request failed: the visitor is told (or the message saved), and `onError` receives `internal_error` with the name of the error's class only, never its message, since a receiver's error can quote what it was sent.
 
-askdare ships two transports in `@boldare/askdare/next`. Neither adds a dependency.
+askdare ships two transports in `@boldare/askdare/next`. Neither adds a dependency. The add-on `@boldare/askdare-hubspot` adds a third. The add-on `@boldare/askdare-zendesk` creates a Zendesk ticket.
+
+A transport may check itself for [`doctor`](cli.md#doctor), as the two add-ons do: give the function a `diagnose({ signal })` that resolves to a few findings, `{ status: 'ok' | 'warn' | 'fail', title, fix? }`, and delivers nothing. `doctor` shows the first three. The types are `HandoffTransport` and `HandoffCheck`, from `@boldare/askdare/next`. Never put a secret or a visitor's data in a finding.
 
 ### Webhook
 
@@ -242,8 +244,77 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **`replyTo`** is the visitor's email, from the form or the signed-in identity, so the person answers the visitor by replying. Without one, the email says the visitor left no address.
 - **The subject** is fixed text with the bot and the reason, such as "Handoff request from support: a complaint". Nothing the visitor typed goes into a header, and line breaks are removed from every header as a second guard.
 - **The body** lists the reason, who asked, the language and time, the handoff, conversation and visitor IDs (the visitor's is the pseudonym), the signed-in user, the contact details, and the summary and messages when `content` adds them. Your support inbox keeps it all.
+- **What askdare didn't write is marked.** Every line of the summary and of a message starts with `>`, and so does every line of a form field with more than one, so a visitor who types "Bot:" and an answer can't pass it off as the bot's. The contact details say that the visitor typed them and nobody verified them, unless they are only the signed-in user's own address.
 - **Plain text only.** askdare writes no HTML email, so nothing from the conversation can carry a hidden link or a tracking image.
 - **`send` must throw when the email wasn't sent,** or the visitor is told it was.
+
+### HubSpot
+
+`hubspotHandoff({ token, pipeline?, stage?, owner?, legalBasis? })`, from the add-on `@boldare/askdare-hubspot`, turns each request into a HubSpot ticket. It calls HubSpot's API with `fetch` and adds no HubSpot SDK.
+
+```ts
+// app/api/chat/[...path]/route.ts
+import { createChatHandler } from '@boldare/askdare/next';
+import { hubspotHandoff } from '@boldare/askdare-hubspot';
+import { bots } from '@/askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  onHandoff: hubspotHandoff({ token: process.env.HUBSPOT_SERVICE_KEY ?? '' }),
+});
+```
+
+- **The ticket** has a subject with the bot and the reason, such as "Handoff request from support: a complaint". Its description is plain text with the same fields and marks as the email above: the reason, who asked, the IDs, the signed-in user, the contact details, and the summary and messages when `content` adds them. It goes to `pipeline` and `stage` (internal IDs), or to HubSpot's original pipeline (`0`) and its first status (`1`), and to `owner` when set.
+- **The contact** is found or created by the visitor's email, and the ticket is associated with it. An existing contact gets nothing but the email, so a visitor who types someone else's address can't change that person's record. Without an email, the ticket has no contact. An account with data privacy settings on, the default in the EU, needs a legal basis for a new contact: set `legalBasis`, or such a visitor's ticket goes without a contact, with the email in its text.
+- **One ticket per request.** The request's `id` goes into the ticket property `askdare_handoff_id`, which you create with unique values. HubSpot refuses the same `id` twice, and the add-on takes that refusal as delivered.
+- **A `429`** gets one retry after a second. Every other failure throws, within nine seconds, so the visitor sees `failed`, or `saved` with `onLead`.
+- **Your team answers by email from HubSpot.** It is one-way: nothing from HubSpot reaches the chat.
+
+The [add-on's README](https://github.com/boldare/askdare/tree/main/packages/askdare-hubspot#readme) says how to create the key and the property and how to check the setup.
+
+### Zendesk
+
+`zendeskHandoff({ subdomain, clientId, clientSecret, groupId?, tags? })` from the add-on [`@boldare/askdare-zendesk`](../packages/askdare-zendesk/README.md) creates a Zendesk ticket per request, and your team answers from Zendesk by email. It has no dependencies.
+
+```bash
+npm install @boldare/askdare-zendesk
+```
+
+```ts
+// app/api/chat/[...path]/route.ts
+import { createChatHandler } from '@boldare/askdare/next';
+import { zendeskHandoff } from '@boldare/askdare-zendesk';
+import { bots } from '@/askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  onHandoff: zendeskHandoff({
+    subdomain: process.env.ZENDESK_SUBDOMAIN ?? '', // `acme` for acme.zendesk.com
+    clientId: process.env.ZENDESK_CLIENT_ID ?? '',
+    clientSecret: process.env.ZENDESK_CLIENT_SECRET ?? '',
+    groupId: process.env.ZENDESK_GROUP_ID ? Number(process.env.ZENDESK_GROUP_ID) : undefined,
+  }),
+});
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `subdomain` | required | Your Zendesk subdomain only, such as `acme`. Requests go to `https://<subdomain>.zendesk.com` and nowhere else. |
+| `clientId`, `clientSecret` | required | A confidential OAuth client, from your app's environment. |
+| `groupId` | none | The group the tickets go to. |
+| `tags` | `['askdare']` | The tickets' tags. The reason is always added. |
+
+- **The ticket.** The subject is fixed text with the bot and the reason, as in the email. A private note holds what the email's body holds, marked the same way: the reason, the IDs, the contact details and the content `content` allows. `external_id` is the report's `id`.
+- **Plain text, escaped where Zendesk renders Markdown.** In live tests, Zendesk showed a note with a requester as plain text, so the add-on escapes nothing there. Without a requester, Zendesk rendered the note as Markdown, so the add-on escapes the Markdown in what the visitor, the model or the signed-in user wrote. Either way a link the visitor typed shows its address. See [What the ticket holds](../packages/askdare-zendesk/README.md#what-the-ticket-holds).
+- **The requester** is the visitor, with the `name` and `email` from the form or the signed-in user. Without a valid email, Zendesk makes the OAuth client's agent the requester, and nobody can answer the visitor from the ticket. Give the bot a form with a required `email` field.
+- **The visitor hears nothing until your team replies publicly.** The note is private, so Zendesk's default trigger doesn't email it to an address the visitor typed. The team's first public reply is what reaches the visitor.
+- **OAuth, not an API token.** Zendesk's API tokens stop working on 2027-04-30. The add-on exchanges the client's credentials for a 30-minute token with the `tickets:write` scope, and keeps it in memory until shortly before it expires. Create the client as a dedicated agent, since tickets are attributed to it and its role bounds the token. See [Create the OAuth client](../packages/askdare-zendesk/README.md#create-the-oauth-client).
+- **Retries and the ten seconds.** A network error, a timeout, a `429` or a `5xx` gets one retry, within nine seconds in all. Each ticket request sends the report's `id` as `Idempotency-Key` with the same body, so Zendesk answers a repeat within two hours with the first ticket. Any other failure, such as a `403` or a `422`, throws, and the request ends `failed` or `saved`.
+- **Nothing logged.** The add-on's errors hold a status and Zendesk's error code at most, never the secret, the token or the visitor's text.
 
 ### Both, or your own
 
@@ -313,7 +384,7 @@ A request counts when it is accepted, before delivery, and a failed delivery sta
 
 What leaves your app, and where:
 
-- **To your `onHandoff`:** the report above. Contact details always; message content only with `content: 'summary'` or `'transcript'`. From there it goes where your transport sends it: your webhook's receiver, or your mail provider and the inboxes in `to`. Name them in your privacy notice.
+- **To your `onHandoff`:** the report above. Contact details always, and message content only with `content: 'summary'` or `'transcript'`. From there it goes where your transport sends it: your webhook's receiver, your mail provider and the inboxes in `to`, your HubSpot account, or your Zendesk account. Name them in your privacy notice.
 - **To the model:** with the model's tool on, the `handoff` call and its result, which are stored in the conversation like every tool call, including the summary when there is one. The form's values never go to the model unless you mark a field `toModel` ([Forms](forms.md#what-the-model-sees)).
 
 What askdare keeps:
@@ -331,15 +402,157 @@ See [Privacy](privacy.md#handoffs-and-leads) for the list to put in your notice.
 - **The `handoff` tool's definition is input on every model call** of a bot with `model: true`: a few hundred tokens, in the stable part of the prompt, so mostly billed as cached input after the first message.
 - **A model's handoff** costs one more model call when the model writes its answer after the tool's result, as for any tool.
 
+## Live chat
+
+With `handoff.live`, the request opens a live chat in your team's tool, such as a Slack thread, and a person can answer the visitor in the same window ([ADR-0044](adr/0044-live-chat.md)). The bot is silent from the moment the request reaches the team until the chat ends: two voices in one chat confuse visitors.
+
+```ts
+// askdare.config.ts
+defineBot({
+  id: 'support',
+  // …
+  handoff: {
+    form: 'handoff',
+    content: 'summary', // what the person sees when the thread opens
+    limits: { perConversation: 2 }, // so a visitor whose chat was missed can ask again later
+    live: {
+      waitMinutes: 10, // 1–120: nobody joined → missed
+      idleMinutes: 30, // 1–240: nobody wrote → ended
+      names: false, // true shows the person's full name instead of "Team"
+      limits: { perMinute: 10, perConversation: 200 }, // the visitor's live messages
+    },
+  },
+});
+```
+
+```ts
+// app/api/chat/[...path]/route.ts
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  // A LiveChannel: slackLiveChannel() from @boldare/askdare-slack (below), or your own.
+  liveChannel: helpdeskChannel,
+});
+```
+
+`live: true` takes the defaults. A bot with `live` and a handler without `liveChannel` stops the route from loading, as a bot with handoff and no `onHandoff` does. One live channel serves every bot of the handler; a bot without `live` keeps using `onHandoff` when it is set, and the live channel's one-way post otherwise, so `liveChannel` alone covers one-way bots too.
+
+### The states
+
+| State | What happened | The bot | The line in the conversation |
+| --- | --- | --- | --- |
+| `waiting` | The request reached the live channel; nobody has written yet. Counted once as a delivered handoff. | Silent | "You asked to talk to a person from our team." (`handoff.asked`). The message field says "Waiting for a person to join. You can write to them here." (`handoff.waiting`) |
+| `live` | A person wrote in the conversation. | Silent | "Anna joined the chat." (`handoff.joinedName`, with `names`), else "A person from our team joined the chat." (`handoff.joined`). The notice under the message field says "You’re chatting with a person from our team." (`handoff.live`) |
+| `ended` | The person ended it in their tool, or nobody wrote for `idleMinutes`. | Answers again | "Anna left the chat. The assistant is back." (`handoff.endedName`, with `names`), else "The chat with our team has ended. The assistant is back." (`handoff.ended`) |
+| `missed` | Nobody wrote within `waitMinutes`. The request stays in the team's tool, as a one-way request would. | Answers again | "Nobody could join right now. The team has your request and will get back to you if you left a way to reach you." (`handoff.missed`) |
+
+Each change is a line in the conversation, where it happened: a small, muted line across the chat with its time (`notice`), after the message it followed. A person joining comes before their first reply, the end after the last message of the chat. The lines are kept in the conversation's history (`notices` on the message before them), so a reload shows the same lines in the same places, once each. Screen readers hear each new line once, in order with the replies it came with, and focus never moves. The name in a line is the person who wrote first (joined) or last (left), only for a bot with `names`; an idle timeout reads as the person leaving too. A one-way request's outcome still shows under the answer that asked (`HandoffStatus`), which shows nothing for these four states.
+
+If the channel can't open the chat, the request ends as `saved` (with `onLead` and a form) or `failed`, as a one-way handoff does. The timeouts need no scheduler: the server checks them whenever it reads the state, on `POST /live`, `POST /messages`, `POST /history` and every inbound event, and then tells the channel why the chat ended. A visitor ends a chat by starting a new conversation; the old one ends at its idle timeout.
+
+### While a person is asked or writing
+
+- **The visitor's messages** go to the team through `POST /live`, with no model call: they cost no tokens and no bot budget. They have their own limits: `limits.perMinute` per visitor or signed-in user and the same per IP, `limits.perConversation` for the whole chat, and the bot's `maxInputChars`. Over a limit, the chat shows the usual "Too many messages" error.
+- **Their order** is the visitor's: the chat shows each message at once and sends it when the one before it was answered, delivered or not, or after 15 seconds without an answer. A visitor who leaves the page doesn't wait: what is left goes at once, and may then arrive out of order. Your own client must send one at a time too ([Protocol](protocol.md#post-live)).
+- **Reads** are limited to 60 a minute per visitor and 600 per IP address. A chat reads 20 times a minute at most, so an office behind one address can have 30 busy live chats open at once, and about 150 quiet ones.
+- **The bot's input checks** ([Guardrails](guardrails.md)) run on each of these messages before it is sent or stored: `onInput`, then moderation, with the same deadline and failures as in a turn. A redacted message reaches the team and the conversation redacted. A blocked one reaches neither: the visitor sees your explanation, and the message goes back to the message field. A visitor who leaves the page during the check still gets the message delivered. A bot without input checks makes no extra call.
+- **`POST /messages`** answers `409` with the code `live_chat`, so an old client gets an error instead of a model answer.
+- **A person's messages** are stored in the conversation as assistant messages after a note, `[askdare:live] person <time>`, so history, reloads, the console and the model after the chat all see them. History marks them `author: 'person'`; they have no rating, sources or options. With `names: true` they carry the person's full name (or their display name without one), kept as plain text of up to 64 characters.
+- **The chat reads them** by polling `POST /live` while the page is visible ([Protocol](protocol.md#post-live)): every 3 seconds, and every 15 seconds after 20 reads in a row brought nothing. It pauses while the page is hidden, reads at once when it shows again, and stops when the chat ends, when the visitor starts a new conversation or when the chat unmounts. Each read is one page of your conversation store, so every shared store works across instances; the in-memory store serves one instance only. Use a shared limits store too (Upstash), so an inbound event is applied once across instances.
+- **In the chat window:** the message field says `handoff.waiting` while nobody has joined, and "Talk to a person" is hidden. While a person writes, the notice under the message field says `handoff.live` in place of the AI notice (yours, if you set your own), keeps the privacy link, and turns back when the chat ends. Each of the person's replies shows once, after a reload too, with their name (`names: true`) or `handoff.person` ("Team") over it, and their face: their initials, a person icon without a name, or the picture the channel sends (below). In a look with `avatar: 'none'` neither the bot nor the person has one. It goes through the same Markdown renderer and sanitizer as the bot's answers. Screen readers hear each reply once, with who wrote it, and focus never moves. Files the visitor attached stay in the message field for the bot: a person gets text only. A message sent just after the chat ended (before the next read showed it) goes to the bot instead, and the bot answers it; a message that couldn't reach the person for another reason leaves the conversation and goes back to the message field, before anything typed meanwhile, with the error over it.
+- **On the page,** each reply is a `message.received` event with `from: 'person'` ([Events](events.md)), and the launcher's badge counts it while the chat is closed.
+- **After the chat,** the model reads what was said, between the notes, and is told not to repeat it.
+- **Pictures:** a channel may send the `https:` address of the person's picture with their message (`avatar`, such as Slack's with `avatars: true`). The chat shows it only for a bot with `names`, as a picture identifies the person as a name does, and only from the hosts the channel lists in `avatarOrigins`, which the embed page's Content Security Policy allows in `img-src` for such a bot; other addresses are dropped. It loads with no referrer, and gives way to the initials if it fails. **The visitor's browser fetches it from the vendor**, which sees the visitor's IP address: say so in your privacy notice. A chat you render yourself on a page with its own CSP needs those hosts in its `img-src` ([React](react.md#content-security-policy)).
+- **One at a time:** for a bot with live chat, each answer holds its conversation, and so do the button and the handoff form while they open a chat, so a chat never opens under an answer that is still on its way. Pressed meanwhile, they answer `429` with `rate_limited`; the visitor asks again once the answer has ended.
+- **Long chats:** every 200 items or so, a message carries a copy of the chat's state note, so the server finds the state in one read however long the chat runs. If it ever can't (1,000 items back with no state note), it takes the chat as going on: the bot stays silent until the person writes again or the chat is quiet for `idleMinutes`.
+
+### Slack
+
+`slackLiveChannel({ token, signingSecret, channel, names?, avatars? })` from the add-on [`@boldare/askdare-slack`](../packages/askdare-slack/README.md) is the live channel for a team on Slack. Each request opens a thread in a channel, your team replies to the visitor in the thread, and a ✅ reaction on any message of the thread ends the chat ([ADR-0044](adr/0044-live-chat.md), decision 8). It has no dependencies and no Slack SDK.
+
+```bash
+npm install @boldare/askdare-slack
+```
+
+```ts
+// app/api/chat/[...path]/route.ts
+import { createChatHandler } from '@boldare/askdare/next';
+import { slackLiveChannel } from '@boldare/askdare-slack';
+import { bots } from '@/askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  liveChannel: slackLiveChannel({
+    token: process.env.SLACK_BOT_TOKEN ?? '', // the bot token, xoxb-…
+    signingSecret: process.env.SLACK_SIGNING_SECRET ?? '',
+    channel: process.env.SLACK_HANDOFF_CHANNEL ?? '', // a channel ID, or (bot) => channel ID
+  }),
+});
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `token` | required | The Slack app's bot token (`xoxb-…`). |
+| `signingSecret` | required | The app's signing secret, which verifies Slack's requests. |
+| `channel` | required | A channel ID such as `C0123456789`, or a function of the bot's ID for a channel per bot. Invite the app to it. |
+| `names` | `false` | Reads people's full names (else display names) with `users:read`, shown for a bot with `handoff.live.names`. |
+| `avatars` | `false` | Reads people's Slack pictures with the same call, shown for a bot with `handoff.live.names` in place of their initials. Visitors' browsers then load them from Slack (`*.slack-edge.com`): see the [README](../packages/askdare-slack/README.md#pictures). |
+
+- **Your own Slack app,** created from the manifest in the [add-on's README](../packages/askdare-slack/README.md#set-up-slack): the scopes `chat:write`, `channels:history` (or `groups:history` for a private channel) and `reactions:read`, the events `message.channels` (or `message.groups`) and `reaction_added`, the Request URL `<basePath>/handoff/slack`, verified in the app's settings once the deployment has the signing secret, and Socket Mode off.
+- **The request** is plain text with the report's fields and the content the bot allows, marked as in the [email](#email), without the conversation's ID; its metadata carries the encrypted reference. The instructions follow in the thread. A bot without `live` gets the same post, one-way, with a line saying replies there don't reach the visitor.
+- **A post that starts with "Visitor" is the visitor's, to its end.** Their words are a quote under that label, and the notification is one line that starts with "Visitor:". If Slack refuses the quote, that line is the post. The add-on's own sentences (the instructions, the closing line) never start that way, so your team can tell them apart whatever the visitor types; the instructions say so in the thread.
+- **Both ways, inert:** a typed `<!channel>` or link in the visitor's text stays text and notifies nobody. A person's reply becomes Markdown (`<url|label>` a link, mentions plain text) for the chat's sanitizer. Files get an answer in the thread and aren't forwarded; edits and deletions are ignored.
+- **Verified:** Slack's signature (HMAC-SHA256 over the raw body, constant-time) and a five-minute window on every request; a reply counts only in a thread whose request this app posted. The add-on logs only a setup mistake that makes replies do nothing, such as a missing scope, once per Slack error code and with no message text.
+- **Within Slack's limits:** one `conversations.history` read per thread and instance to find a reply's chat, and one retry of a `429` within the ten seconds. See the README for [timing and limits](../packages/askdare-slack/README.md#limits-and-timing).
+
+### Your own live channel
+
+A live channel implements `LiveChannel` from `@boldare/askdare/next`:
+
+```ts
+import type { LiveChannel } from '@boldare/askdare/next';
+
+const channel: LiveChannel = {
+  name: 'helpdesk', // the route: POST /api/chat/handoff/helpdesk
+  async open(report, live) {
+    // Post the request. With `live`, store `live.ref` where the vendor hands it back with every
+    // event of the chat; return your target for later calls, such as `channel:thread`.
+    return 'C0123:1700000000.000100';
+  },
+  async send(target, { text, at }, signal) {
+    // Post the visitor's message. Escape your vendor's markup and mentions.
+  },
+  async close(target, reason, signal) {
+    // Tell the person it ended: 'person', 'idle', 'missed' or 'gone'.
+  },
+  async receive(request) {
+    // Verify the vendor's signature and timestamp; throw when they don't match.
+    return { response: new Response(null, { status: 200 }), events: [] };
+  },
+};
+```
+
+- **Escape the visitor's text.** `send` gets it raw (trimmed, and after the bot's `onInput`), and so do the report's texts in `open`: askdare doesn't know your vendor's markup. Escape it before posting, or the visitor can mention, link or format as your vendor reads it (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which defuses `<!channel>`, `<@U123>` and `<https://example.com|label>`).
+- **Mark the visitor's words as theirs.** `send` and `close` usually post as the same bot, so a visitor can type your closing sentence. Show their text in something they can't type, such as a quote or another author, in the notification too. In a plain-text report, start every line of their text with a mark.
+- **`open`, `send` and `close`** have 10 seconds each; a throw or the deadline is a failure, reported to `onError` by the error's class name. A failed `open` fails the handoff; a failed `send` answers the visitor's message with an error and stores nothing, so they can send it again.
+- **`receive`** gets every request to `POST <basePath>/handoff/<name>`, which has none of the chat's checks: it is the only thing that authenticates the vendor. The body is at most 64 KB, and requests are limited per IP. Return the vendor's response at once; askdare applies the events after it (`after()` on Next.js), at most 20 a request.
+- **An event** is `{ kind: 'message', ref, id, target, text, name?, avatar? }` or `{ kind: 'end', ref, id, target }`. `ref` is the sealed reference `open()` got, `target` the one `open()` returned, and `id` the vendor's event ID: each is applied once in 10 minutes, so retries are safe. `text` is plain Markdown, cut at 4,000 UTF-16 code units (JavaScript's `length`).
+- **An event for a chat that is over,** or whose conversation was deleted, gets `close(target, 'gone')` once, so the person learns the visitor has gone.
+- **The target** must match `[A-Za-z0-9._:-]{1,128}`: it is stored in the conversation's notes.
+- **Pictures:** list where they come from in `avatarOrigins`, such as `['https://*.example-cdn.com']` (`https://` and a host, or `*.` and a domain; anything else stops the route from loading). An `avatar` must be an `https:` URL of up to 512 characters on one of them, or it is dropped and the message keeps the person's initials.
+
+`memoryLiveChannel()` from `@boldare/askdare/testing` records askdare's calls and builds signed inbound requests, for your tests.
+
 ## Texts and styling
 
-- **Texts:** `handoff.button`, `handoff.connecting`, `handoff.sent`, `handoff.sentTo`, `handoff.saved`, `handoff.unavailable`, `handoff.unavailableTitle`, `handoff.failed` and `handoff.limited`, in every built-in language. Override them with `widget.texts` ([Texts](texts.md)).
-- **Parts:** `handoff` (the button) and `handoff-status` (with `data-state`), plus the [form's parts](forms.md#texts-and-styling) ([Styling](styling.md)).
-- **In your own markup:** `HandoffButton` and `HandoffStatus` from `@boldare/askdare/react`, and `actions.handoff()` ([React](react.md#handoff-and-forms)).
+- **Texts:** `handoff.button`, `handoff.connecting`, `handoff.sent`, `handoff.sentTo`, `handoff.saved`, `handoff.unavailable`, `handoff.unavailableTitle`, `handoff.failed` and `handoff.limited`, and for live chat `handoff.waiting`, `handoff.asked`, `handoff.joined`, `handoff.joinedName`, `handoff.live`, `handoff.ended`, `handoff.endedName`, `handoff.missed` and `handoff.person`, in every built-in language. Override them with `widget.texts` ([Texts](texts.md)).
+- **Parts:** `handoff` (the button) and `handoff-status` (with `data-state`), plus the [form's parts](forms.md#texts-and-styling). A person's message has `data-author="person"` on its `message` part, `author` for the label over it, and an `avatar` with `data-author="person"`. The lines are `notice` (with `data-state`), with their time in `notice-time`; the notice under the field has `data-state="live"` while a person writes ([Styling](styling.md)). They take the theme's muted text and border colours.
+- **In your own markup:** `HandoffButton`, `HandoffStatus`, `MessageNotices` and `MessageAuthor` from `@boldare/askdare/react`, and `actions.handoff()` ([React](react.md#handoff-and-forms)). `useMessage()` has `author`, `name`, `avatar` and `notices` on a message.
 
 ## Check it
 
-- Run the app and `npx @boldare/askdare doctor`: each bot with handoff lists "Handoff is on, and onHandoff receives the requests."
+- Run the app and `npx @boldare/askdare doctor`: each bot with handoff lists "Handoff is on, and onHandoff receives the requests.", or, with live chat, "Live chat is on, through the live channel …"
 - Press the headset button (**Talk to a person**) and send the form. Your receiver or inbox gets the request, and the chat says "Done…".
 - To see the other states, make `available` return `false` (a message to leave), or point `url` at a receiver that answers `500` (`saved` with `onLead`, otherwise `failed`).
 - `onError` receives every failed delivery, by the error's class name.

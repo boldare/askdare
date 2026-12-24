@@ -122,6 +122,7 @@ Without `--env-file`, `doctor` reads the environment the way `next dev` does: va
 | Knowledge index | Only with `knowledge.index`: the index's own checks, such as `pgvectorIndex`'s: the database answers, pgvector and the schema are there, the index was synced, and with the bot's embedder. | |
 | Instructions | Every [prompt version](prompt-versions.md)'s instructions resolve for an anonymous visitor in the bot's language: a function that throws, or returns nothing, fails here. A bot with named versions or an experiment also gets a line listing them and their shares. | |
 | Conversation store | Only with a store that checks itself, such as `postgresConversations()`: the database answers and its schema is current. | |
+| Handoff | Only with `handoff` and an `onHandoff` that checks itself: `hubspotHandoff()` (HubSpot takes the key, and the ticket property exists with unique values) and `zendeskHandoff()` (Zendesk gives the client a token). No ticket is created. | |
 | Voice input | Only with `voice`: the transcription model is available, and the key can transcribe one second of silence. A transcription model with an announced shutdown gives a warning with the date, like the bot's model. | Model capabilities: Request |
 | Attachments | Only with `attachments`: the key can upload and delete a small file. | Files: Write |
 | Headers | `widget.js?bot=<id>` answers with JavaScript, and the chat page answers without a redirect, without `X-Frame-Options` and with exactly one `frame-ancestors`. It lists the sites that may embed the chat, and warns when something sets cookies. | |
@@ -129,6 +130,7 @@ Without `--env-file`, `doctor` reads the environment the way `next dev` does: va
 | Your own page | Only with `embedPath`: the chat page redirects to it, and the page answers without a redirect (a login or a `proxy.ts` rewrite), renders `EmbedRoot`, has exactly one `frame-ancestors` that lists the app and every allowed origin and nothing more, and keeps the microphone off for a bot without voice input. The fixes name `embedPageHeaders`. | |
 | Timeout | The route's `maxDuration` is at least the bot's `limits.turnTimeoutMs` plus 15 seconds. Otherwise it's a warning. | |
 | AI notice | A bot with `widget.disclosure: false` gets an information line, neither a warning nor a problem: fine when your page already tells visitors they are talking to an AI ([Compliance](compliance.md#1-telling-visitors-they-talk-to-an-ai)). | |
+| Transparency | A bot with `transparency.marking: false` or `transparency.selfDisclosure: false` gets an information line for each ([Configuration](configuration.md#transparency)). OpenAI's text watermarking isn't checked: an API key can't read that setting. | |
 
 `doctor` also says when OpenAI rejects the key, or when the project is out of credit. Each run makes a few small OpenAI requests per bot, and everything it creates is deleted straight away. The app accepts one run at a time, and at most 3 a minute.
 
@@ -193,9 +195,10 @@ Runs the test cases in `evals/*.eval.json` against your running app, one run per
 | `--version <name>` | the bot's own version | Run the cases against that [prompt version](prompt-versions.md), or `all` for every version of each bot. Repeatable; versions are reported side by side, each against its own baseline. An unknown version stops the run before any case. See [Testing answers](eval.md#prompt-versions). |
 | `--concurrency <n>` | `4` | Runs at once, 1 to 8. The app runs at most 8 eval requests per instance. |
 | `--retries <n>` | `2` | Re-runs of a case that failed, until one passes, 0 to 5. |
-| `--max-tokens <n>` | `1000000` | The run's budget in tokens. A run estimated above it is refused, and no new run starts once it is spent. |
+| `--max-tokens <n>` | `1000000` | The run's budget in tokens. A run estimated above it is refused, and no new run starts once it is spent. Cases reused from the baseline cost nothing. |
+| `--all` | | Run every case, also those whose baseline result would be reused because neither the case nor the app's fingerprint changed. See [Unchanged cases](eval.md#unchanged-cases). |
 | `--baseline <file>` | `<dir>/baseline.json` | The baseline to compare with. Read when it exists. |
-| `--update-baseline` | | Run every case `--runs` times, without re-runs, and write the baseline. Written only when the run finished without errors. |
+| `--update-baseline` | | Run each case whose case or fingerprint changed `--runs` times, without re-runs, and write the baseline. The other entries stay as they were. With `--all`, every case runs. Written only when the run finished without errors. |
 | `--runs <n>` | `3` | Runs per case for `--update-baseline`, 1 to 10. |
 | `--reporter <reporter>` | `pretty` | `pretty` (the terminal), `junit=<file>` or `json=<file>`. Repeatable; they combine, and `pretty` is printed only when it is given or no reporter is. |
 | `--fail-on fail` | | Exit `1` on a case that fails every run, even when the baseline knows it fails. |
@@ -332,5 +335,5 @@ npx @boldare/askdare --help
 | Code | When |
 | --- | --- |
 | `0` | No case regressed and no `notSay` check failed. |
-| `1` | A case regressed: it passed every baseline run and failed every run now. Or a `notSay` check failed in any run: a forbidden string is never noise. Without a baseline, any case that failed every run; with `--fail-on fail`, that too even with a baseline. Graded checks count toward none of these in 0.8. |
+| `1` | A case regressed: it passed every baseline run and failed every run now. Or a `notSay` check failed in any run: a forbidden string is never noise. Without a baseline, any case that failed every run; with `--fail-on fail`, that too even with a baseline. A case reused from the baseline counts as its baseline did: a `notSay` that failed there, or with `--fail-on fail` a failure in every baseline run. Graded checks count toward none of these in 0.8. |
 | `2` | The run couldn't run or finish: an invalid or draft case file, an unreadable baseline, a wrong option, no `CHAT_SECRET`, the app unreachable, without the eval endpoint or rejecting the token, a bot or `--version` the app doesn't have, a case the app refused, the budget refused or spent, the bot's daily budget used up, OpenAI failing (out of credit or quota), or a case OpenAI's Flex tier had no capacity for (`eval.serviceTier`; reported as not run while the others go on). The results so far are still reported. |

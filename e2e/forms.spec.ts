@@ -3,8 +3,6 @@ import { expect, type Locator, type Request, test } from '@playwright/test';
 // The demo bot's lead form (ADR-0031): the model shows it with `show_form`, the widget checks it by
 // hand first, the server validates it again and answers with field errors, and a sent form becomes
 // its "done" text, also after a reload. The values go to the site's onLead, never to the model.
-// The server allows 5 submissions a minute per bot and address, and every test comes from one
-// address: see handoff.spec.ts for how the tests share the demo's bots.
 const APP = 'http://localhost:3100';
 const DONE = 'Thanks! Brightloop’s sales team will write to you. (This is a demo: nobody will.)';
 
@@ -17,7 +15,7 @@ async function ask(chat: Locator, text: string): Promise<Locator> {
 }
 
 for (const [where, url, scope] of [
-  ['in the iframe widget', `${APP}/api/chat/embed/halo`, 'body'],
+  ['in the iframe widget', `${APP}/api/chat/embed/demo?theme=halo`, 'body'],
   ['inside a page', `${APP}/inline`, '[data-askdare-root]'],
 ] as const) {
   test(`the lead form: errors, then sent ${where}`, async ({ page }) => {
@@ -87,7 +85,7 @@ for (const [where, url, scope] of [
 test('the conversation keeps that the form was sent and the topic, never the contact details', async ({
   page,
 }) => {
-  await page.goto(`${APP}/api/chat/embed/care`);
+  await page.goto(`${APP}/api/chat/embed/demo`);
   const chat = page.locator('body');
   const reply = await ask(chat, 'I would like a demo [form]');
   const form = reply.getByRole('form', { name: 'Get an offer' });

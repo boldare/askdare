@@ -166,6 +166,29 @@ const bookCall = (body, text, id) =>
     : undefined;
 
 /**
+ * An answer with sources for a message with "[cite]": a link, and a file the bot's knowledge doesn't
+ * list, which askdare shows by its file name. Sent while streaming and stored with the item, so the
+ * history has them too.
+ */
+const CITE_TEXT =
+  'Brightloop’s prices are on its pricing page [1], and the plans guide compares them [2].';
+const CITATIONS = [
+  {
+    type: 'url_citation',
+    url: 'https://example.com/pricing',
+    title: 'Brightloop pricing',
+    start_index: CITE_TEXT.indexOf('[1]'),
+    end_index: CITE_TEXT.indexOf('[1]') + 3,
+  },
+  {
+    type: 'file_citation',
+    file_id: 'file-mock-plans',
+    filename: 'plans-guide.md',
+    index: CITE_TEXT.indexOf('[2]'),
+  },
+];
+
+/**
  * Mission Control's `add_to_watchlist` (0.9-d7) under the answer to a message with "[space:watch]":
  * the next launch of the recorded schedule, after a sentence, waiting for the visitor's approval
  * as `book_call` does.
@@ -280,6 +303,7 @@ async function streamResponse(
   call = undefined,
   output = [],
   usage = { input: 10, output: 5 },
+  annotations = [],
 ) {
   const reply = { text, outcome: 'streaming' };
   replies.push(reply);
@@ -312,6 +336,16 @@ async function streamResponse(
       content_index: 0,
       delta: word,
       logprobs: [],
+    });
+  }
+  for (const [index, annotation] of annotations.entries()) {
+    send({
+      type: 'response.output_text.annotation.added',
+      item_id: itemId,
+      output_index: 0,
+      content_index: 0,
+      annotation_index: index,
+      annotation,
     });
   }
   if (call) send({ type: 'response.output_item.done', output_index: 1, item: call });
@@ -541,18 +575,22 @@ createServer(async (request, response) => {
       items.push(call);
       return streamResponse(response, '', undefined, call);
     }
+    const cites = !call && userText.includes('[cite]');
     const answer =
       call?.name === 'book_call'
         ? BOOK_TEXT
         : call?.name === 'add_to_watchlist'
           ? WATCH_TEXT
-          : reply;
+          : cites
+            ? CITE_TEXT
+            : reply;
+    const annotations = cites ? CITATIONS : [];
     items.push({
       id: `msg_${items.length}`,
       type: 'message',
       role: 'assistant',
       status: 'completed',
-      content: [{ type: 'output_text', text: answer, annotations: [], logprobs: [] }],
+      content: [{ type: 'output_text', text: answer, annotations, logprobs: [] }],
     });
     if (call) items.push(call);
     return streamResponse(
@@ -562,6 +600,7 @@ createServer(async (request, response) => {
       call,
       [],
       scripted?.usage,
+      annotations,
     );
   }
   const itemsPath = /^\/v1\/conversations\/([^/]+)\/items$/.exec(pathname);

@@ -219,3 +219,7 @@ Amended on 2026-11-30 (task v4, `askdare eval --version`), where the code adds t
 - **The site:** the docs bot has a draft version, `brief`, with no experiment, so the e2e runs the site's set against two versions with the OpenAI mock.
 - **The Tests view** (decision 4 of "How this fits"): the console's `run-case` action takes an optional `version`, checked by the eval path as the CLI's is, and the view has the playground's picker (shown for a bot with more than one version; the bot's own by default). Picking another version clears the page's results; each result names its version.
 - **ADR-0006** lists the names since 0.8-z1 (2026-11-30).
+
+## As built in 0.9-e1
+
+Amended on 2026-12-14 (task e1, ADR-0035 "As built in 0.9-e1"): eval's fingerprint hashes what each version's instructions return for each case's language, as they are sent. So `askdare eval` runs a case again when a version's text changes under the same name, instead of reusing its baseline result. Decision 1's rule ("a name stands for its text") stands for reports, the dashboard and admin records, which still can't tell two texts under one name apart.

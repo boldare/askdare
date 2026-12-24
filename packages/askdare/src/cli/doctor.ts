@@ -155,10 +155,16 @@ async function environment(
     checks.push(
       env['OPENAI_API_KEY']
         ? ok('OPENAI_API_KEY is set.')
-        : fail(
-            'OPENAI_API_KEY is not set.',
-            'Add the key of a dedicated OpenAI project to .env.local.',
-          ),
+        : env['OPENROUTER_API_KEY']
+          ? // Whether the app passes `openRouter()` is the live checks' to say (ADR-0042).
+            warn(
+              'OPENAI_API_KEY is not set, but OPENROUTER_API_KEY is. This check can’t tell which one the app needs.',
+              'Fine when createChatHandler has provider: openRouter() and nothing uses OpenAI, openaiEmbedder() included; the live checks below test the key the app uses. Otherwise add OPENAI_API_KEY to .env.local.',
+            )
+          : fail(
+              'OPENAI_API_KEY is not set.',
+              'Add the key of a dedicated OpenAI project to .env.local.',
+            ),
     );
   }
   const secret = env['CHAT_SECRET'];
@@ -218,7 +224,7 @@ async function environment(
       continue;
     }
     const values = parseEnv(await readFile(join(project.root, name), 'utf8'));
-    if (values['OPENAI_API_KEY'] || values['CHAT_SECRET']) {
+    if (values['OPENAI_API_KEY'] || values['OPENROUTER_API_KEY'] || values['CHAT_SECRET']) {
       checks.push(
         fail(
           `${name} holds secrets but is not in .gitignore.`,
@@ -569,6 +575,16 @@ async function live(
               info(
                 'The AI notice is off (widget.disclosure: false).',
                 'Fine when your page already tells visitors they are talking to an AI (EU AI Act, art. 50).',
+              ),
+            ]
+          : []),
+        ...(bot.marking === false
+          ? [info("Answers aren't marked as AI-generated (transparency.marking: false).")]
+          : []),
+        ...(bot.selfDisclosure === false
+          ? [
+              info(
+                "The bot isn't told to say it is an AI when asked (transparency.selfDisclosure: false).",
               ),
             ]
           : []),

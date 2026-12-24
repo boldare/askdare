@@ -1,11 +1,11 @@
 import { configDefaults, defineConfig } from 'vitest/config';
-import { askdare, askdareReact, askdareTesting } from './vitest.aliases.ts';
+import { askdare, askdareNext, askdareReact, askdareTesting } from './vitest.aliases.ts';
 
 export default defineConfig({
   test: {
     projects: [
       {
-        resolve: { alias: [askdareReact, askdareTesting, askdare] },
+        resolve: { alias: [askdareReact, askdareTesting, askdareNext, askdare] },
         test: {
           name: 'unit',
           include: ['packages/*/src/**/*.test.{ts,tsx}'],
@@ -37,6 +37,13 @@ export default defineConfig({
           name: 'site',
           include: ['site/**/*.test.ts'],
           exclude: [...configDefaults.exclude, 'site/.next/**'],
+        },
+      },
+      {
+        // The release tooling: its list of packages against the workspace.
+        test: {
+          name: 'scripts',
+          include: ['scripts/**/*.test.mjs'],
         },
       },
     ],

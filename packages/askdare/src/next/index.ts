@@ -2,6 +2,7 @@ export type {
   ChatAttachments,
   ChatConfig,
   ChatHumanCheck,
+  ChatLook,
   ChatStyles,
   ChatWidget,
   EmbedChatConfig,
@@ -10,12 +11,25 @@ export type { EvalCase, EvalExpect, EvalFile } from '../eval/format';
 export type { ChatLeadReport } from '../forms/lead-report';
 export type { EmailHandoffOptions, HandoffEmail } from '../handoff/email';
 export { emailHandoff } from '../handoff/email';
-export type { ChatHandoffMessage, ChatHandoffReport } from '../handoff/report';
+export type { LiveChannel, LiveEndReason, LiveEvent } from '../handoff/live';
+export type {
+  ChatHandoffMessage,
+  ChatHandoffReport,
+  HandoffCheck,
+  HandoffTransport,
+} from '../handoff/report';
 export type { WebhookHandoffOptions } from '../handoff/webhook';
 export { webhookHandoff } from '../handoff/webhook';
 export type { TrustProxy } from '../limits/client-ip';
 export type { OpenAIConversationsOptions } from '../openai/conversations';
 export { openaiConversations } from '../openai/conversations';
+export type { ModelProvider } from '../openai/profiles/model-provider';
+export type {
+  OpenRouterModel,
+  OpenRouterOptions,
+  OpenRouterRouting,
+} from '../openai/profiles/open-router';
+export { openRouter } from '../openai/profiles/open-router';
 export type { EvalOptions } from '../server/eval';
 export type { ChatFeedbackReport } from '../server/feedback-report';
 export type {

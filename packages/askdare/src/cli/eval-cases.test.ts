@@ -114,6 +114,10 @@ describe('hashCase', () => {
     expect(hashCase('sales', 'en', base)).not.toBe(hash);
     expect(hashCase('support', 'pl', base)).not.toBe(hash);
   });
+
+  it('keeps the value baselines were recorded with', () => {
+    expect(hashCase('support', 'en', base)).toBe('111763cb3c6c5c67');
+  });
 });
 
 describe('selectCases', () => {

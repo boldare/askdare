@@ -452,6 +452,7 @@ describe('the admin console route', () => {
         'replies',
         'security',
         'tools',
+        'transparency',
         'version',
         'versions',
         'experiment',
@@ -472,6 +473,7 @@ describe('the admin console route', () => {
       reasoningEffort: 'model default',
       verbosity: 'model default',
     });
+    expect(support['transparency']).toEqual({ marking: true, selfDisclosure: true });
     // Hooks are shown as whether they are set, never as code.
     expect(support['guardrails']).toMatchObject({ onInput: true, onOutput: false });
     expect(JSON.stringify(view)).not.toContain('owner-1');
@@ -659,7 +661,10 @@ describe('the playground', () => {
       transcript: { input: string; answer: string; conversationId?: string }[];
     };
     expect(review.source).toBe('console');
-    expect(review.transcript).toMatchObject([{ input: 'Hi', answer: 'Hello!' }]);
+    // The model comes from the store's daily totals (ADR-0045).
+    expect(review.transcript).toMatchObject([
+      { input: 'Hi', answer: 'Hello!', model: 'test-model' },
+    ]);
     expect(review.transcript[0]?.conversationId).toBeUndefined();
   });
 });
@@ -857,7 +862,8 @@ describe("the playground's handoffs and forms", () => {
     const { id } = await playgroundConversation(store, conversations);
     expect(id).not.toBe('');
     expect(turn.text).not.toContain(id);
-    expect(turn.text).not.toContain('ho_');
+    // A whole handoff ID, not `ho_` inside one of the stream's random base64url tokens.
+    expect(turn.text).not.toMatch(/(^|[^\w-])ho_[\w-]{32}/);
     const day = today();
     const counted = async (source: 'chat' | 'console') =>
       (await store.days({ from: day, to: day, source })).bots.find((row) => row.bot === 'sales')

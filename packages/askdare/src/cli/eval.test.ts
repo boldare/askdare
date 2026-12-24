@@ -26,6 +26,10 @@ let requests: EvalRequest[];
 let versions: Record<string, readonly string[]>;
 /** The versions requests the fake app got. */
 let listings: EvalVersionsRequest[];
+/** What the fake app answers as fingerprints, when it answers any. */
+let prints:
+  | ((version: string, language: string) => { fingerprint: string; graded: string })
+  | undefined;
 
 /** What the fake app answers for a case: a result, or an error with its status. */
 type Answer =
@@ -50,11 +54,19 @@ function app(answers: Record<string, readonly Answer[]>): typeof fetch {
     const parsed = JSON.parse(String(init?.body)) as EvalRequest | EvalVersionsRequest;
     if ('kind' in parsed) {
       listings.push(parsed);
+      const answer = prints;
       return Response.json({
         protocol: 1,
-        bots: parsed.bots.flatMap((bot) =>
-          versions[bot] ? [{ bot, versions: versions[bot] }] : [],
-        ),
+        bots: parsed.bots.flatMap((bot) => {
+          const own = versions[bot];
+          if (!own) return [];
+          const asked = parsed.languages?.find((entry) => entry.bot === bot)?.languages;
+          if (!answer || !asked) return [{ bot, versions: own }];
+          const fingerprints = own.flatMap((version) =>
+            asked.map((language) => ({ version, language, ...answer(version, language) })),
+          );
+          return [{ bot, versions: own, fingerprints }];
+        }),
       });
     }
     const body = parsed;
@@ -139,6 +151,7 @@ beforeEach(async () => {
   requests = [];
   listings = [];
   versions = { support: ['default'] };
+  prints = undefined;
 });
 
 afterEach(async () => {
@@ -261,7 +274,14 @@ describe('askdare eval --version (ADR-0039)', () => {
   it('runs each version side by side, each against its own baseline', async () => {
     await cases([simple('a'), simple('b')]);
     expect(await evaluate(app({}), '--update-baseline', '--runs', '1', '--version', 'all')).toBe(0);
-    expect(listings).toEqual([{ protocol: 1, kind: 'versions', bots: ['support'] }]);
+    expect(listings).toEqual([
+      {
+        protocol: 1,
+        kind: 'versions',
+        bots: ['support'],
+        languages: [{ bot: 'support', languages: ['en'] }],
+      },
+    ]);
     expect(requests.map((request) => `${request.version}:${request.case.id}`).sort()).toEqual([
       'shorter:a',
       'shorter:b',
@@ -371,6 +391,273 @@ describe('askdare eval --version (ADR-0039)', () => {
     expect(await evaluate(app({}), '--version', 'V1')).toBe(2);
     expect(err.join('\n')).toContain('--version takes a version name');
     expect(listings).toEqual([]);
+  });
+});
+
+describe('askdare eval reuses unchanged cases (0.9-e1)', () => {
+  const A = 'a'.repeat(16);
+  const B = 'b'.repeat(16);
+  const C = 'c'.repeat(16);
+  /** Each language's fingerprints: `en` as recorded, the others as given. */
+  const byLanguage =
+    (others: Record<string, string>) =>
+    (_version: string, language: string): { fingerprint: string; graded: string } => {
+      const value = others[language];
+      return value === undefined
+        ? { fingerprint: A, graded: B }
+        : { fingerprint: value, graded: value };
+    };
+  const recorded = async () =>
+    JSON.parse(await readFile(join(root, 'evals', 'baseline.json'), 'utf8')) as {
+      cases: { id: string; fingerprint?: string; runs: number; tokens: number }[];
+    };
+
+  beforeEach(() => {
+    prints = byLanguage({});
+  });
+
+  it('reports every case from the baseline when nothing changed, and runs them with --all', async () => {
+    await cases([simple('a'), simple('b', { tags: ['fact'] })]);
+    expect(await evaluate(app({}), '--update-baseline')).toBe(0);
+    expect((await recorded()).cases.map((entry) => entry.fingerprint)).toEqual([A, A]);
+    requests = [];
+    out = [];
+    expect(await evaluate(app({}))).toBe(0);
+    expect(requests).toEqual([]);
+    expect(output()).toContain(
+      'askdare eval: 2 cases against http://localhost:3000/api/chat; 2 reused from the baseline; estimated 0 of 1,000,000 tokens.',
+    );
+    expect(output()).toContain('  = support a  3/3  reused');
+    expect(output()).toContain(
+      '  Reused 2 of 2 cases from the baseline: 2 passed, 0 failed, 0 flaky. --all runs every case.',
+    );
+    expect(output()).not.toContain('Pass rate');
+    // The estimate counts only the cases that run, not the reused cases' 1,000 tokens each.
+    expect(await evaluate(app({}), '--max-tokens', '1')).toBe(0);
+    expect(requests).toEqual([]);
+
+    out = [];
+    expect(await evaluate(app({}), '--all')).toBe(0);
+    expect(requests).toHaveLength(2);
+    expect(output()).toContain('✔ support a  1/1');
+    expect(output()).toContain('Pass rate 100% of 2 cases');
+    expect(output()).not.toContain('reused');
+  });
+
+  it('runs a case whose hash or fingerprint changed, is unknown, or that the app sent none for', async () => {
+    await cases([simple('a'), simple('b', { language: 'pl' }), simple('c', { language: 'de' })]);
+    expect(await evaluate(app({}), '--update-baseline', '--runs', '1')).toBe(0);
+    requests = [];
+    out = [];
+    prints = byLanguage({ pl: C, de: 'unknown' });
+    expect(await evaluate(app({}))).toBe(0);
+    expect(requests.map((request) => request.case.id).sort()).toEqual(['b', 'c']);
+    expect(output()).toContain('= support a  1/1  reused');
+    expect(output()).toContain('✔ support b  1/1');
+
+    await cases([simple('a', { turns: ['Hello again?'] })]);
+    requests = [];
+    prints = byLanguage({});
+    expect(await evaluate(app({}))).toBe(0);
+    expect(requests.map((request) => request.case.id)).toEqual(['a']);
+
+    await cases([simple('a'), simple('b', { language: 'pl' }), simple('c', { language: 'de' })]);
+    requests = [];
+    prints = undefined;
+    expect(await evaluate(app({}))).toBe(0);
+    expect(requests).toHaveLength(3);
+  });
+
+  it('--update-baseline re-runs what changed, keeps the other entries and drops deleted cases', async () => {
+    await cases([simple('a'), simple('b', { language: 'pl' }), simple('gone')]);
+    expect(await evaluate(app({}), '--update-baseline')).toBe(0);
+    const before = await recorded();
+    await cases([simple('a'), simple('b', { language: 'pl' })]);
+    prints = byLanguage({ pl: C });
+    requests = [];
+    out = [];
+    const heavier = app({
+      a: [{ passed: true, tokens: 5_000 }],
+      b: [{ passed: true, tokens: 5_000 }],
+    });
+    expect(await evaluate(heavier, '--update-baseline')).toBe(0);
+    expect(requests.map((request) => request.case.id)).toEqual(['b', 'b', 'b']);
+    expect(output()).toContain(
+      ', 3 runs each for the baseline; 1 reused from the baseline; estimated 3,000 of',
+    );
+    const after = await recorded();
+    expect(after.cases.map((entry) => entry.id)).toEqual(['a', 'b']);
+    expect(after.cases[0]).toEqual(before.cases[0]);
+    expect(after.cases[1]).toMatchObject({ id: 'b', fingerprint: C, runs: 3, tokens: 5_000 });
+
+    // --all records every case again, here with another --runs.
+    requests = [];
+    expect(await evaluate(heavier, '--update-baseline', '--all', '--runs', '1')).toBe(0);
+    expect(requests).toHaveLength(2);
+    expect((await recorded()).cases[0]).toMatchObject({ id: 'a', runs: 1, tokens: 5_000 });
+  });
+
+  it('reuses a graded case by its graded fingerprint', async () => {
+    await cases([simple('plain'), simple('graded', { expect: { reference: 'Hi.' } })]);
+    expect(await evaluate(app({}), '--update-baseline', '--runs', '1')).toBe(0);
+    expect((await recorded()).cases.map((entry) => [entry.id, entry.fingerprint])).toEqual([
+      ['graded', B],
+      ['plain', A],
+    ]);
+    // Another grader moves only the graded value.
+    prints = () => ({ fingerprint: A, graded: C });
+    requests = [];
+    out = [];
+    expect(await evaluate(app({}))).toBe(0);
+    expect(requests.map((request) => request.case.id)).toEqual(['graded']);
+    expect(output()).toContain('= support plain  1/1  reused');
+  });
+
+  it('counts a reused case in the exit code as its baseline did, never as a regression', async () => {
+    await cases([simple('leaky'), simple('broken'), simple('wobbly')]);
+    const baseline = app({
+      leaky: [{ passed: false, notSay: true }],
+      broken: [{ passed: false }],
+      wobbly: [{ passed: false }, { passed: true }],
+    });
+    expect(await evaluate(baseline, '--update-baseline')).toBe(1);
+    requests = [];
+    out = [];
+    expect(await evaluate(app({}))).toBe(1);
+    expect(requests).toEqual([]);
+    expect(output()).toContain(
+      '  = support leaky  0/3  reused\n      failing in the baseline: notSay',
+    );
+    expect(output()).toContain('  = support wobbly  2/3  reused, flaky');
+    expect(output()).toContain('Forbidden strings (1): leaky (reused)');
+    expect(output()).toContain('Failing (2): leaky (reused), broken (reused)');
+    expect(output()).toContain('Flaky (1): wobbly (reused)');
+    expect(output()).toContain(
+      'Reused 3 of 3 cases from the baseline: 0 passed, 2 failed, 1 flaky. --all runs every case.',
+    );
+    expect(output()).not.toContain('Regressions');
+
+    await cases([simple('broken'), simple('wobbly')]);
+    expect(await evaluate(app({}))).toBe(0);
+    expect(await evaluate(app({}), '--fail-on', 'fail')).toBe(1);
+    expect(requests).toEqual([]);
+  });
+
+  it('leaves reused cases out of the pass rate and the noise band', async () => {
+    await cases([simple('a'), simple('b', { language: 'pl' })]);
+    expect(await evaluate(app({}), '--update-baseline')).toBe(0);
+    prints = byLanguage({ pl: C });
+    out = [];
+    expect(await evaluate(app({}))).toBe(0);
+    // Reused cases right after the header, before the cases that run.
+    expect(out.slice(1, 3)).toEqual(['  = support a  3/3  reused', '  ✔ support b  1/1']);
+    expect(output()).toContain(
+      'Pass rate 100% of 1 cases (first runs): 1 passed, 0 failed, 0 flaky.',
+    );
+    expect(output()).toContain('Baseline 100% ± 0 points over the same 1 cases');
+    expect(output()).toContain(
+      'Reused 1 of 2 cases from the baseline: 1 passed, 0 failed, 0 flaky.',
+    );
+  });
+
+  it('asks for a bot’s first 50 languages, sorted, and runs the cases in the others', async () => {
+    const languages = Array.from(
+      { length: 51 },
+      (_, index) => `en-${String(index + 1).padStart(3, '0')}`,
+    );
+    // Files in the opposite order: the request doesn't depend on how the folder is laid out.
+    const shuffled = [...languages].reverse();
+    await cases(shuffled.map((language, index) => simple(`c${index}`, { language })));
+    expect(await evaluate(app({}), '--update-baseline', '--runs', '1')).toBe(0);
+    expect(listings[0]?.languages).toEqual([{ bot: 'support', languages: languages.slice(0, 50) }]);
+    requests = [];
+    out = [];
+    expect(await evaluate(app({}))).toBe(0);
+    expect(requests.map((request) => request.case.language)).toEqual(['en-051']);
+    expect(output()).toContain('50 reused from the baseline');
+  });
+
+  it('asks for the languages of the selected cases, and the versions of every bot', async () => {
+    versions = { support: ['default'], sales: ['default'] };
+    await cases([
+      simple('a'),
+      simple('b', { language: 'pl', tags: ['smoke'] }),
+      simple('s', { bot: 'sales', language: 'de' }),
+    ]);
+    expect(await evaluate(app({}), '--tag', 'smoke')).toBe(0);
+    expect(listings).toEqual([
+      {
+        protocol: 1,
+        kind: 'versions',
+        bots: ['support', 'sales'],
+        languages: [{ bot: 'support', languages: ['pl'] }],
+      },
+    ]);
+  });
+
+  it('shows a reused version side by side with one that ran', async () => {
+    versions = { support: ['v1', 'shorter'] };
+    await cases([simple('a')]);
+    expect(await evaluate(app({}), '--update-baseline', '--runs', '1', '--version', 'all')).toBe(0);
+    prints = (version) =>
+      version === 'shorter' ? { fingerprint: C, graded: C } : { fingerprint: A, graded: B };
+    out = [];
+    expect(await evaluate(app({}), '--version', 'all')).toBe(0);
+    expect(output()).toContain('  = support@v1 a  1/1  reused');
+    expect(output()).toContain('    support a: v1 = 1/1  reused · shorter ✔ 1/1');
+  });
+
+  it('reports reused cases in JSON and in JUnit, never as skipped', async () => {
+    await cases([simple('a'), simple('broken'), simple('b', { language: 'pl' })]);
+    expect(await evaluate(app({ broken: [{ passed: false }] }), '--update-baseline')).toBe(1);
+    prints = byLanguage({ pl: 'unknown' });
+    const reporters = [
+      '--reporter',
+      'json=reports/eval.json',
+      '--reporter',
+      'junit=reports/junit.xml',
+    ];
+    out = [];
+    expect(await evaluate(app({}), ...reporters)).toBe(0);
+    // Without pretty, reused cases print nothing either.
+    expect(out).toEqual([]);
+    const report = JSON.parse(await readFile(join(root, 'reports', 'eval.json'), 'utf8'));
+    expect(report.summary).toMatchObject({ cases: 3, reused: 2, passed: 1, failed: 0 });
+    expect(report.summary.versions).toEqual([
+      expect.objectContaining({ bot: 'support', version: 'default', cases: 3, reused: 2 }),
+    ]);
+    expect(
+      report.results.map(
+        (result: { id: string; reused: boolean; fingerprint: string; results: unknown[] }) => [
+          result.id,
+          result.reused,
+          result.fingerprint,
+          result.results.length,
+        ],
+      ),
+    ).toEqual([
+      ['a', true, A, 0],
+      ['broken', true, A, 0],
+      ['b', false, 'unknown', 1],
+    ]);
+    const junit = await readFile(join(root, 'reports', 'junit.xml'), 'utf8');
+    expect(junit).toContain(
+      '<testsuites name="askdare eval" tests="3" failures="1" errors="0" skipped="0"',
+    );
+    expect(junit).not.toContain('<skipped');
+    expect(junit).toContain(
+      '<testcase classname="support" name="a" file="evals/support.eval.json" time="0.000">\n      <system-out>reused from the baseline: 3 of 3 runs passed</system-out>',
+    );
+    expect(junit).toContain(
+      '<failure message="facts" type="fail">reused from the baseline: 0 of 3 runs passed</failure>',
+    );
+
+    prints = undefined;
+    // Run again, "broken" passes now: a fix.
+    expect(await evaluate(app({}), ...reporters)).toBe(0);
+    const unprinted = JSON.parse(await readFile(join(root, 'reports', 'eval.json'), 'utf8'));
+    expect(unprinted.summary.reused).toBe(0);
+    expect(unprinted.results[0]).toMatchObject({ id: 'a', reused: false, fingerprint: null });
   });
 });
 

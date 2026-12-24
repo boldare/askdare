@@ -1,8 +1,8 @@
 import { getChatConfig } from '@boldare/askdare/next';
 import type { ReactNode } from 'react';
-import { bots, DEMO_BOTS } from '@/askdare.config';
-import { HeroShape } from './_shape/hero-shape';
+import { bots, DEMO_LOOKS } from '@/askdare.config';
 import { ChatScript } from './chat-script';
+import { DemoShape, DemoTheme, ModeLink, ThemeLink } from './demo-theme';
 import { VERCEL_DEPLOY_URL } from './deploy/clone-url';
 import { EventsDemo } from './events-demo';
 import { LoopVideo } from './loop-video';
@@ -14,7 +14,11 @@ type Search = Promise<Record<string, string | string[] | undefined>>;
 
 const THEMES = [
   { id: 'aura', name: 'Aura', note: 'Glossy and voice-first, around an iridescent bubble.' },
-  { id: 'sage', name: 'Sage', note: 'A calm companion with a face and a name.' },
+  {
+    id: 'sage',
+    name: 'Sage',
+    note: 'A calm companion that greets visitors with a card of its own.',
+  },
   { id: 'halo', name: 'Halo', note: 'Clean and bright: a frosted orb in rings of light.' },
   { id: 'care', name: 'Care', note: 'Trust first: hyperlegible type, AAA contrast.' },
   {
@@ -99,40 +103,46 @@ const NEW: readonly {
   readonly demo?: true;
 }[] = [
   {
-    title: 'Tests for your answers',
-    text: 'npx @boldare/askdare eval runs your test cases against the running app: facts, citations, handoffs and tools, a baseline, and regressions per case, with exit codes for CI.',
-    href: '/docs/eval',
-    more: 'Testing answers',
+    title: 'Live chat from Slack',
+    text: 'After a handoff, your team answers the visitor in the same chat from a Slack thread. The bot stays silent until a ✅ ends the chat.',
+    href: '/docs/handoff#live-chat',
+    more: 'Live chat',
   },
   {
-    title: 'Prompt versions and A/B tests',
-    text: "Named versions of a bot's instructions and a split of new conversations between them. Every report says which version answered, and the dashboard compares them.",
-    href: '/docs/prompt-versions',
-    more: 'Prompt versions',
+    title: 'Tickets in HubSpot and Zendesk',
+    text: 'Each request for a person becomes a ticket, with @boldare/askdare-hubspot or @boldare/askdare-zendesk. Your team answers the visitor by email.',
+    href: '/docs/handoff#hubspot',
+    more: 'Ticket add-ons',
   },
   {
-    title: 'More tools',
-    text: 'httpTool calls your own API behind a fixed URL, web search steps in when your documents have nothing, and the visitor approves a call before it runs.',
-    href: '/docs/tools',
-    more: 'Tools',
+    title: 'Open about being an AI',
+    text: 'Answers the model wrote are marked as AI-generated for software, and the bot is told to say it is an AI when a visitor asks. Both are on by default.',
+    href: '/docs/configuration#transparency',
+    more: 'Transparency',
   },
   {
-    title: 'Tools from an MCP server',
-    text: 'Add @boldare/askdare-mcp and a bot uses the tools you allow from a remote MCP server, pinned by fingerprint, with approval for any tool that may write.',
-    href: '/docs/tools#tools-from-an-mcp-server',
-    more: 'MCP tools',
+    title: 'Looks that switch in place',
+    text: "Give one bot up to 8 more looks and switch them from your page, or follow your site's own dark-mode switch. The conversation goes on.",
+    href: '/docs/themes#several-looks-for-one-bot',
+    more: 'Several looks',
   },
   {
-    title: 'Attachments in your bucket',
-    text: "With @boldare/askdare-s3, visitors' images and PDFs stay in your own S3, R2 or MinIO bucket and are sent inline, so nothing is kept at OpenAI.",
-    href: '/docs/attachments#in-your-own-storage',
-    more: 'Your own storage',
+    title: 'Your AI SDK chat, our backend',
+    text: "Keep your useChat components and put askdare's backend behind them with @boldare/askdare-ai-sdk. For assistant-ui's AG-UI runtime or CopilotKit, add @boldare/askdare-ag-ui.",
+    href: '/docs/ai-sdk',
+    more: 'AI SDK UI',
   },
   {
-    title: 'The console for teams',
-    text: "For the site's owner and their team, not visitors: roles from viewer to owner, each limited to some bots if you like, tests, prompt versions and the conversations. Two minutes to try locally, or open the demo: a read-only console on made-up conversations.",
-    href: '/docs/admin#roles',
-    more: 'Roles',
+    title: 'Tests that skip unchanged cases',
+    text: 'askdare eval takes a case from the baseline when neither the case nor the bot changed, so a run spends tokens only on what may answer differently.',
+    href: '/docs/eval#unchanged-cases',
+    more: 'Unchanged cases',
+  },
+  {
+    title: 'Search fees in the console',
+    text: "For the site's owner and their team, not visitors: the dashboard counts web searches and adds their fee to the costs, and transcripts say which answers are AI-generated. Two minutes to try locally, or open the demo: a read-only console on made-up conversations.",
+    href: '/docs/admin',
+    more: 'Admin console',
     demo: true,
     media: (
       <LoopVideo
@@ -188,21 +198,19 @@ const pick = <T extends string>(value: unknown, options: readonly { readonly id:
   options.find((option) => option.id === value)?.id ?? (options[0] as { id: T }).id;
 
 /**
- * The demo and promo page: the same assistant in each theme, as a bubble or inside the page.
- * Switching reloads the page, so the chat starts with the new theme's script.
+ * The demo and promo page: one assistant in each theme, as a bubble or inside the page. The theme
+ * switches in place, and the conversation goes on (demo-theme.tsx); `?theme=` opens the page in
+ * one. Switching the mode reloads the page, since it changes the chat's script tag.
  */
 export default async function Home({ searchParams }: { readonly searchParams: Search }) {
   const params = await searchParams;
   const theme: Theme = pick(params['theme'], THEMES);
   const mode: Mode = pick(params['mode'], MODES);
-  const href = (change: { theme?: Theme; mode?: Mode }) =>
-    `/?${new URLSearchParams({ theme, mode, ...change })}`;
   const inline = mode === 'inline';
-  // The support bot is the one that lets the model suggest replies (askdare.config.ts).
-  const replies = getChatConfig({ bots, bot: 'support', locale: 'en' });
+  const replies = getChatConfig({ bots, bot: 'demo', locale: 'en' });
 
   return (
-    <div className="demo" data-theme={theme} data-mode={mode}>
+    <DemoTheme initial={theme} mode={mode} looks={DEMO_LOOKS}>
       <SiteHeader
         links={[
           { href: '#features', label: 'Features' },
@@ -240,7 +248,7 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
               <div id="askdare-demo" className="chat-frame" />
             ) : (
               <div className="shape-stage">
-                <HeroShape theme={theme} label="Open the chat" />
+                <DemoShape label="Open the chat" />
                 {/* A note above the shape, its hand-drawn arrow curving down onto it. */}
                 <p className="hint">
                   <span className="hint-label">
@@ -287,7 +295,7 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
 
         <section id="new" className="section features" aria-labelledby="new-title">
           <h2 id="new-title">
-            <span>New in 0.8:</span> <strong>quality and reach</strong>
+            <span>New in 0.9:</span> <strong>more ways in</strong>
           </h2>
           <ul className="features-list">
             {NEW.map((feature) => (
@@ -432,18 +440,9 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
                   <h3>{item.name}</h3>
                   <p>{item.note}</p>
                 </div>
-                <a
-                  href={href({ theme: item.id })}
-                  aria-current={item.id === theme ? 'true' : undefined}
-                >
-                  {item.id === theme ? (
-                    'You are looking at it'
-                  ) : (
-                    <>
-                      Try {item.name} <span className="arrow">→</span>
-                    </>
-                  )}
-                </a>
+                <ThemeLink theme={item.id} current="You are looking at it">
+                  Try {item.name} <span className="arrow">→</span>
+                </ThemeLink>
               </li>
             ))}
             {CUSTOM && (
@@ -456,18 +455,9 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
                   <p>{CUSTOM.note}</p>
                 </div>
                 <code>{"defineTheme({ extends: 'halo', tokens: { radius: '0px', … } })"}</code>
-                <a
-                  href={href({ theme: CUSTOM.id })}
-                  aria-current={theme === CUSTOM.id ? 'true' : undefined}
-                >
-                  {theme === CUSTOM.id ? (
-                    'You are looking at it'
-                  ) : (
-                    <>
-                      See your brand in it <span className="arrow">→</span>
-                    </>
-                  )}
-                </a>
+                <ThemeLink theme={CUSTOM.id} current="You are looking at it">
+                  See your brand in it <span className="arrow">→</span>
+                </ThemeLink>
               </li>
             )}
           </ul>
@@ -480,37 +470,36 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
       <div className="dock">
         <nav className="dock-themes" aria-label="Theme">
           {THEMES.map((item) => (
-            <a
+            <ThemeLink
               key={item.id}
               className="dock-theme"
-              href={href({ theme: item.id })}
-              aria-current={item.id === theme ? 'true' : undefined}
-              aria-label={item.id === 'bldr' ? `${item.name}, a custom theme` : item.name}
+              theme={item.id}
+              label={item.id === 'bldr' ? `${item.name}, a custom theme` : item.name}
             >
               <ShapeIcon theme={item.id} />
               <span className="tip" aria-hidden="true">
                 {item.name}
                 {item.id === 'bldr' && <em> custom</em>}
               </span>
-            </a>
+            </ThemeLink>
           ))}
         </nav>
         <span className="dock-divider" aria-hidden="true" />
         <nav className="segmented small" aria-label="Show the chat">
           {MODES.map((item) => (
-            <a
-              key={item.id}
-              href={href({ mode: item.id })}
-              aria-current={item.id === mode ? 'true' : undefined}
-            >
+            <ModeLink key={item.id} mode={item.id}>
               <span className="mode-name">{item.name}</span>
               <span className="mode-short">{item.short}</span>
-            </a>
+            </ModeLink>
           ))}
         </nav>
       </div>
 
-      <ChatScript bot={DEMO_BOTS[theme]} {...(inline ? { target: '#askdare-demo' } : {})} />
-    </div>
+      <ChatScript
+        bot="demo"
+        {...DEMO_LOOKS[theme]}
+        {...(inline ? { target: '#askdare-demo' } : {})}
+      />
+    </DemoTheme>
   );
 }

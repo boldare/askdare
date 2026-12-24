@@ -6,10 +6,10 @@ This page lists what data the chat handles, where it goes and how long it stays,
 
 | Data | Where | How long |
 | --- | --- | --- |
-| A handle to the current conversation (resume token) | The visitor's browser: `localStorage` of your app's origin, inside the chat's iframe or, for a [chat inside your page](react.md), in the page itself | Until the visitor starts a new conversation; it works for at most 30 days |
-| Which answers the visitor rated 👍 or 👎 | The same `localStorage`, when ratings are on | The latest hundred ratings; never sent anywhere |
+| A handle to the current conversation (resume token) | The visitor's browser: `localStorage` of your app's origin, inside the chat's iframe or, for a [chat inside your page](react.md) or one built with [`@boldare/askdare-ai-sdk`](ai-sdk.md) or [`@boldare/askdare-ag-ui`](ag-ui.md), in the page itself | Until the visitor starts a new conversation; it works for at most 30 days |
+| Which answers the visitor rated 👍 or 👎 | The same `localStorage`, when ratings are on, in askdare's own chat. A chat built with `@boldare/askdare-ai-sdk` or `@boldare/askdare-ag-ui` stores none | The latest hundred ratings. Never sent anywhere |
 | That the visitor dismissed the [greeting next to the launcher](embedding.md#a-greeting-and-an-unread-badge) or opened the chat | `sessionStorage` of your site's origin, only for a bot with a greeting | Until the browser session ends |
-| A session token | The chat's memory (the iframe's, or the page's for a chat inside your page), never stored | 15 minutes |
+| A session token | The chat's memory (the iframe's, or the page's for a chat inside your page, the AI SDK transport or the AG-UI agent), never stored | 15 minutes |
 | Messages, answers, page context, tool calls and their results | OpenAI, as a conversation in your project; or your own [conversation store](#with-your-own-conversation-store) | Until deleted |
 | Model responses | OpenAI, unless you use your own conversation store | OpenAI's retention for stored responses |
 | Uploaded images and PDFs | OpenAI, as files in your project | 30 days, or until the conversation is deleted |
@@ -23,7 +23,7 @@ This page lists what data the chat handles, where it goes and how long it stays,
 | Turn reports: token counts, timings, tool names, pseudonyms | Your `onUsage` function, if you set one | Wherever you keep them |
 | Ratings of answers and the comments visitors write | Your `onFeedback` function, if you set one | Wherever you keep them |
 | Transcripts: each message (after `onInput`) and the answer the visitor saw | Your [`onTranscript`](#transcripts) function, if you set one | Wherever you keep them |
-| Requests for a person: reason, contact details from the form, and a summary or the messages only if you turn that on | Your [`onHandoff`](#handoffs-and-leads) function, and where it sends them (your webhook's receiver, your mail provider) | Wherever you keep them; askdare keeps none |
+| Requests for a person: reason, contact details from the form, and a summary or the messages only if you turn that on | Your [`onHandoff`](#handoffs-and-leads) function, and where it sends them (your webhook's receiver, your mail provider, HubSpot with `@boldare/askdare-hubspot` or Zendesk with `@boldare/askdare-zendesk`) | Wherever you keep them; askdare keeps none |
 | Values visitors type into forms | Your [`onLead`](#handoffs-and-leads) function | Wherever you keep them; askdare keeps none |
 | Usage records, ratings with comments and, if you turn them on, transcripts | Your [admin store](#admin-store), with `admin.store` | `admin.retentionDays` (30 by default) once you sweep, or until the conversation is deleted |
 | Chat events: counts, durations, outcomes, ratings (no text) | Your page's `askdare('on')` or `onEvent` listeners ([Chat events](events.md)), if you add any | Wherever your analytics keeps them |
@@ -37,7 +37,7 @@ The script on your site (`widget.js`) adds the chat button and an iframe. It set
 
 ### What it stores
 
-After the visitor's first message, the chat writes an entry to `localStorage` for your app's origin: in the iframe's storage for the widget, in your page's own storage for a [chat inside your page](react.md). Nothing is written before that. A second entry follows if the visitor rates an answer.
+After the visitor's first message, the chat writes an entry to `localStorage` for your app's origin: in the iframe's storage for the widget, in your page's own storage for a [chat inside your page](react.md) and for a chat built with [`@boldare/askdare-ai-sdk`](ai-sdk.md) or [`@boldare/askdare-ag-ui`](ag-ui.md), which write the same conversation entry. Nothing is written before that. In askdare's own chat, a second entry follows if the visitor rates an answer. The AI SDK transport and the AG-UI agent write no ratings entry: an app that shows ratings again after a reload keeps them itself.
 
 **The conversation**
 
@@ -74,7 +74,7 @@ Only for a bot with a [greeting next to the launcher](embedding.md#a-greeting-an
 
 `data-greeting="off"` on the script tag turns the greeting off, and with it the entry, on any page; a site that asks for consent first can keep it until it has it.
 
-**A chat inside your page** has no iframe of its own: its entries sit in your page's `localStorage` beside your own, and scripts on the page can read them, the session token and the conversation. The widget's iframe keeps those from the page. See [the React guide](react.md) for when to keep the widget.
+**A chat inside your page** has no iframe of its own: its entries sit in your page's `localStorage` beside your own, and scripts on the page can read them, the session token and the conversation. The widget's iframe keeps those from the page. See [the React guide](react.md) for when to keep the widget. A chat built with `@boldare/askdare-ai-sdk` or `@boldare/askdare-ag-ui` is the same: the transport or the agent keeps its conversation entry in your page's `localStorage`, with the same exposure ([AI SDK UI](ai-sdk.md#same-origin-only), [AG-UI](ag-ui.md#same-origin-only)).
 
 ### Consent banners
 
@@ -126,11 +126,22 @@ The server gives every new visitor a random ID: `v_` followed by 32 hexadecimal 
 A bot with [handoff](handoff.md) sends each request for a person to your `onHandoff`, and a bot with [forms](forms.md) sends what visitors type into them to your `onLead`. Both are off unless you turn them on.
 
 - **What `onHandoff` receives:** the reason (one of five fixed values), the bot, the language, who asked (the visitor or the model), a pseudonym of the visitor, the signed-in user if there is one, the conversation's ID in your store, and the contact details the visitor typed into the handoff's form (or the signed-in user's email). Message content only as the bot's `content` option allows: nothing by default, the model's short summary with `'summary'`, and also the conversation's visible messages, at most 50, with `'transcript'`.
-- **Where it goes next:** wherever your transport sends it. `webhookHandoff()` posts it to your URL; `emailHandoff()` gives a plain-text email to your mail provider, for the inboxes you name. Name the receiver or the mail provider in your notice.
+- **Where it goes next:** wherever your transport sends it. `webhookHandoff()` posts it to your URL. `emailHandoff()` gives a plain-text email to your mail provider, for the inboxes you name. `hubspotHandoff()`, from `@boldare/askdare-hubspot`, creates a HubSpot ticket with the same content as plain text, and finds or creates a contact by the visitor's email. It writes nothing to the contact but the address, and the `legalBasis` you set when HubSpot requires one for a new contact. Without that option, a visitor new to such an account gets no contact, and the ticket keeps the email in its text. HubSpot shows a bare web address in the ticket as a link, and by default it creates a company from the email's domain for a new contact. All of it stays in your HubSpot account under its retention. `zendeskHandoff()` from `@boldare/askdare-zendesk` sends Zendesk the requester's name and email and a private note with the report's fields and the content the bot allows, kept under your Zendesk account's retention. Name the receiver, the mail provider, HubSpot or Zendesk in your notice.
 - **What `onLead` receives:** every value of the sent form, validated, with the form's name, the bot, the language, a pseudonym of the visitor, the signed-in user if there is one, and the conversation's ID. Where it goes is your code's decision: a CRM, a database, an inbox.
 - **What the model sees:** that a form was sent, and the values of fields you marked `toModel`, which are then stored in the conversation like a message. The form's other values, and the contact details of a handoff, never reach the model or the conversation. The model's `handoff` call, with its reason and summary, is stored in the conversation like any tool call.
 - **What askdare keeps:** none of the requests or values. The conversation gets a short fixed note per handoff and per sent form, without content; it is deleted with the conversation. The limits count handoffs and forms per visitor and per IP address, like every [rate limit](#ip-addresses). An [admin store](#admin-store) counts leads and handoffs per bot and day, without values.
 - **When delivery fails,** `onError` receives the error's class name, never its message. The visitor is told, or their message is saved through `onLead`.
+
+### Live chat
+
+A bot with [`handoff.live`](handoff.md#live-chat) hands the chat itself to a person in your team's tool, such as Slack.
+
+- **What the live channel receives:** the same report as `onHandoff`, a sealed reference to the conversation (encrypted with `CHAT_SECRET`, so the conversation's ID never reaches the vendor in clear), every message the visitor writes while the chat is waiting or live, and why it ended. It stays in that tool under its retention: name it in your notice. The adapter's README lists what it sends.
+- **With `@boldare/askdare-slack`:** Slack receives each request as a message in your channel (the report's fields, the contact details and the content the bot allows, but not the conversation's ID), the encrypted reference in that message's metadata, which any member of the workspace can read, every message the visitor writes during the chat, and a closing sentence. A bot without live chat sends the same request, one-way. The add-on reads back from Slack the request message once per thread, and with `names` or `avatars`, each person's profile names and the address of their picture. With `avatars: true` and a bot with `names`, the visitor's browser loads each person's picture from Slack's servers (`*.slack-edge.com`), which then see the visitor's IP address; it is off by default. All of it stays in your workspace under its retention settings; Slack's own notice covers how Slack processes it.
+- **What the conversation keeps:** the person's messages and the visitor's, each after a note with its time; with `names: true`, the person's display name (plain text, at most 64 characters) and, if the channel sends one, the `https:` address of their picture; and a note for each state, with the time and the channel's target, such as a Slack channel and thread. They live wherever the conversation does, are read by the model after the chat, and are deleted with it.
+- **What the visitor is told:** the chat shows that a person from your team reads and writes in it while it is waiting or live: a line in the conversation when they asked, when a person joined and when the chat ended, and the notice under the message field says a person writes in place of the AI notice.
+- **What askdare logs:** nothing of the messages, names, references or targets. A channel's failure reaches `onError` by the error's class name only.
+- **Limits** count the visitor's live messages per visitor and per IP address, like every [rate limit](#ip-addresses), and inbound events by the vendor's event ID for 10 minutes.
 
 ### Admin store
 
@@ -183,6 +194,7 @@ Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the 
 - Attached files aren't sent to moderation.
 - askdare keeps no scores. When moderation blocks a message, the report to `onError` names the categories, never the text.
 - For bots that check answers, askdare also adds a short fixed note without content to the conversation after each check (`[askdare:allowed]`, `[askdare:withheld]` or `[askdare:replaced]`), and a replacement text from `onOutput` as an answer. A withheld answer stays in the conversation until it is deleted. See [Guardrails](guardrails.md#what-is-stored-and-logged).
+- On [OpenRouter](providers.md#when-something-fails), a message that a guardrail of your account blocked stays in the conversation until it is deleted, with a short fixed note without content after it (`[askdare:blocked]`). askdare doesn't send that message to the provider again.
 
 ### Conversations
 
@@ -262,20 +274,33 @@ defineBot({
 - `privacyUrl` adds a "Privacy policy" link (`disclosure.privacy`). It must be an https URL or a path on your app.
 - You can change both texts with `widget.texts` ([Styling](styling.md#1-configuration)).
 - `disclosure: false` hides the note. Do that only when your page already tells visitors they are talking to an AI.
+- With `@boldare/askdare-ai-sdk` or `@boldare/askdare-ag-ui`, your app's components show the note: `config.widget.texts['disclosure.text']` before the first message ([AI SDK UI](ai-sdk.md#the-ai-notice), [AG-UI](ag-ui.md#the-ai-notice)).
 
 The note exists for the transparency duty in Article 50 of the EU AI Act: people should know when they interact with an AI system, unless that is obvious from the context. Who carries the duty, and whether the default note is enough for your site, depends on your role and setup. Check with your legal advisers.
+
+## With OpenRouter
+
+With [`provider: openRouter()`](providers.md) in `createChatHandler`, model requests go to OpenRouter instead of OpenAI, and from there to the company that runs the model.
+
+- **What they get:** the same as under [What each message sends](#what-each-message-sends), with the whole conversation in every request, since it lives in your own store. That includes tool results and passages from your documents, in clear text, and the `safety_identifier`.
+- **What they keep:** by default askdare asks for upstream providers with zero data retention that don't train on prompts. This has limits, such as content that safety checks flag: read [Where messages go](providers.md#where-messages-go) before you write your notice.
+- **What stays at OpenAI:** search queries and documents, if you use `openaiEmbedder()`. If the site ran on OpenAI before, earlier attachments stay in OpenAI Files until they expire, at most 30 days after the upload, also when the visitor deletes the conversation.
 
 ## Subprocessors
 
 | Who | When | What they receive |
 | --- | --- | --- |
-| OpenAI | Always | Everything under [At OpenAI](#at-openai) |
+| OpenAI | Always, unless the handler has [`provider: openRouter()`](providers.md) and nothing else uses OpenAI, such as `openaiEmbedder()` | Everything under [At OpenAI](#at-openai) |
+| OpenRouter, and the company that runs the model | With `provider: openRouter()` | Everything a model request holds. See [With OpenRouter](#with-openrouter) |
 | Cloudflare | With `security.humanVerifier: turnstile(…)` | The visitor's browser runs the Turnstile widget; your server sends its token. See [At Cloudflare](#at-cloudflare) |
 | Upstash | With `@boldare/askdare-upstash` | Rate-limit counters, whose names hold IP addresses, visitor IDs and conversation IDs. With `upstashTurnLog()`, the [turn log](#turn-log): the text of answers being written, for a few minutes |
 | Your hosting provider, such as Vercel or Heroku | Always | Every request to the app, with IP addresses, and the server log |
 | Your error monitoring | With `onError` | Error reports, without message contents or API keys |
 | Your metrics or tracing | With `onUsage`, e.g. through `@boldare/askdare-otel` | Turn reports: counters, timings and pseudonyms, without message text |
 | Your handoff receiver or mail provider | With `onHandoff` | Requests for a person: contact details, and message content if you turn it on. See [Handoffs and leads](#handoffs-and-leads) |
+| HubSpot | With `@boldare/askdare-hubspot` | Each request for a person as a ticket: contact details, and message content if you turn it on. A contact with the visitor's email, and your `legalBasis` on a new one where HubSpot requires it. By default, HubSpot adds a company from the email's domain. See [Handoffs and leads](#handoffs-and-leads) |
+| Slack | With `@boldare/askdare-slack` | Each request for a person as a message in your channel: contact details, and message content if you turn it on, with an encrypted reference to the conversation in its metadata. With live chat, every message the visitor writes until the chat ends. See [Live chat](#live-chat) |
+| Zendesk | With `@boldare/askdare-zendesk` | A ticket per request for a person: the visitor's name and email as requester, and a private note with the report's fields and the content the bot allows. See [Zendesk](handoff.md#zendesk) |
 | Your CRM, or wherever `onLead` sends leads | With `onLead` | What visitors type into forms |
 | The host of your admin store (Postgres, Upstash) | With `admin.store` | Usage records, ratings with comments, and transcripts if you turn them on. See [Admin store](#admin-store) |
 | The operator of an MCP server | With `@boldare/askdare-mcp` | The arguments of each call of its allowed tools, which can include what the visitor typed, and the headers you send it. See [Tools from an MCP server](tools.md#where-the-data-goes) |
@@ -310,13 +335,13 @@ Your tools may send data to further services of your own.
 
 There is no previous-secret setting for `IDENTITY_SECRET`. When you change it:
 
-- Identity tokens signed with the old secret are refused, and those visitors continue anonymously. Change the secret in your site's backend and in the askdare app at the same time.
+- Identity tokens signed with the old secret are refused: a chat already open asks its visitor to reload the page, and a new one is anonymous. Change the secret in your site's backend and in the askdare app at the same time.
 - Signed-in visitors with an open chat become anonymous at the next session renewal, within about 15 minutes.
 - Conversations started while signed in are bound to the old secret. Their users can't resume, read or delete them in the chat any more, and they stay in your OpenAI project.
 
 ## For your privacy notice
 
-- [ ] Name OpenAI, and Upstash and Cloudflare if you use them, as processors, and your hosting provider.
+- [ ] Name OpenAI, and Upstash and Cloudflare if you use them, as processors, and your hosting provider. With `provider: openRouter()`, name OpenRouter and the providers it may pass messages to.
 - [ ] If you turn on `moderation`, say that messages or answers are also checked by OpenAI's moderation.
 - [ ] Say that conversations, including what visitors type and attach, are stored by OpenAI until deleted, and how visitors delete them.
 - [ ] Describe the `localStorage` entries and their purpose: the conversation, and the ratings if you use `onFeedback`.

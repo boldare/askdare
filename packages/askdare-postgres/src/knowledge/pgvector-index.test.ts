@@ -3,9 +3,12 @@ import type { Embedder, KnowledgeDocument } from '@boldare/askdare';
 import { fakeEmbedder, knowledgeDocument, knowledgeIndexContract } from '@boldare/askdare/testing';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { PostgresPool } from '../connection';
 import { migrate, pgvectorIndex } from '../index';
+import { migrateParts } from '../schema/migrate';
 import { createTestSchema, TEST_DATABASE_URL, type TestSchema } from '../testing/database';
 import { fullTextQuery, hnswIndexName, vectorExpression } from './pgvector-index';
+import { DOCUMENTS_TABLE, INDEXES_TABLE, KNOWLEDGE_SCHEMA } from './schema';
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
@@ -185,7 +188,7 @@ describe.skipIf(!TEST_DATABASE_URL)('pgvectorIndex against Postgres', () => {
     expect(checks['knowledge.schema']).toEqual({
       id: 'knowledge.schema',
       ok: true,
-      detail: 'Schema version 1.',
+      detail: 'Schema version 2.',
     });
     expect(checks['knowledge.synced']).toEqual({
       id: 'knowledge.synced',
@@ -231,12 +234,144 @@ describe.skipIf(!TEST_DATABASE_URL)('pgvectorIndex against Postgres', () => {
       const checks = await index.diagnose();
       expect(checks.find((check) => check.id === 'knowledge.schema')).toMatchObject({
         ok: false,
-        detail: 'Schema version 0 of 1: run `npx askdare-postgres migrate`.',
+        detail: 'Schema version 0 of 2: run `npx askdare-postgres migrate`.',
       });
       expect(checks.find((check) => check.id === 'knowledge.synced')?.ok).toBe(false);
     } finally {
       await bare.drop();
     }
+  });
+
+  /** The test pool, with `before` and `after` run around each statement a sync sends. */
+  const watched = (hooks: {
+    readonly before?: (text: string) => void;
+    readonly after?: (text: string) => void;
+  }): PostgresPool => ({
+    query: (text, values) =>
+      schema.pool.query(text, values === undefined ? undefined : [...values]),
+    connect: async () => {
+      const client = await schema.pool.connect();
+      return {
+        query: async (text, values) => {
+          hooks.before?.(text);
+          const result = await client.query(text, values === undefined ? undefined : [...values]);
+          hooks.after?.(text);
+          return result;
+        },
+        release: (destroy) => client.release(destroy),
+      };
+    },
+  });
+
+  /** A sync through it stops right after it wrote its first document. */
+  const stopping = (controller: AbortController): PostgresPool =>
+    watched({
+      after: (text) => {
+        if (text.includes(`insert into ${DOCUMENTS_TABLE}`)) controller.abort();
+      },
+    });
+
+  const folder = (days: string): KnowledgeDocument[] => [
+    doc('a.md', 'A', `Refunds are possible within ${days} days.`),
+    doc('b.md', 'B', `Invoices go out every ${days} days.`),
+  ];
+
+  it('has no revision after a sync that failed midway, until a sync completes', async () => {
+    const index = open('midway');
+    await index.sync(folder('14'));
+    const before = await index.revision?.();
+    expect(before).toMatch(/^[0-9a-f]{64}$/);
+
+    const controller = new AbortController();
+    const stopped = pgvectorIndex({
+      pool: stopping(controller),
+      indexId: 'midway',
+      embedder: fakeEmbedder(),
+    });
+    await expect(stopped.sync(folder('30'), { signal: controller.signal })).rejects.toThrow();
+    // Half the folder is in: the index holds content no revision describes.
+    const stored = await schema.pool.query<{ path: string; sha256: string }>(
+      `select path, sha256 from ${DOCUMENTS_TABLE} where index_id = 'midway' order by path`,
+    );
+    expect(stored.rows.map((row) => row.sha256)).toEqual([
+      folder('30')[0]?.sha256,
+      folder('14')[1]?.sha256,
+    ]);
+    expect(await index.revision?.()).toBe(undefined);
+
+    await index.sync(folder('30'));
+    const after = await index.revision?.();
+    expect(after).toMatch(/^[0-9a-f]{64}$/);
+    expect(after).not.toBe(before);
+    await index.clear();
+  });
+
+  it('has no revision after a first sync, or one with another embedder, that failed midway', async () => {
+    const fresh = new AbortController();
+    await expect(
+      pgvectorIndex({
+        pool: stopping(fresh),
+        indexId: 'midway-new',
+        embedder: fakeEmbedder(),
+      }).sync(folder('14'), { signal: fresh.signal }),
+    ).rejects.toThrow();
+    expect(await open('midway-new').revision?.()).toBe(undefined);
+
+    const index = open('midway-restart');
+    await index.sync(folder('14'));
+    expect(await index.revision?.()).toMatch(/^[0-9a-f]{64}$/);
+    const switched = new AbortController();
+    await expect(
+      pgvectorIndex({
+        pool: stopping(switched),
+        indexId: 'midway-restart',
+        embedder: fakeEmbedder({ dimensions: 16 }),
+      }).sync(folder('14'), { signal: switched.signal }),
+    ).rejects.toThrow();
+    expect(await index.revision?.()).toBe(undefined);
+    await open('midway-new').clear();
+    await index.clear();
+  });
+
+  it('has no revision after a sync that only removed documents and failed before it finished', async () => {
+    const index = open('midway-removal');
+    await index.sync(folder('14'));
+    expect(await index.revision?.()).toMatch(/^[0-9a-f]{64}$/);
+    // The connection drops at the sync's last statement, the one that writes the revision.
+    const dropping = watched({
+      before: (text) => {
+        if (text.includes('set synced_at')) throw new Error('The connection dropped.');
+      },
+    });
+    const failing = pgvectorIndex({
+      pool: dropping,
+      indexId: 'midway-removal',
+      embedder: fakeEmbedder(),
+    });
+    await expect(failing.sync(folder('14').slice(0, 1))).rejects.toThrow('The connection dropped.');
+    const stored = await schema.pool.query<{ path: string }>(
+      `select path from ${DOCUMENTS_TABLE} where index_id = 'midway-removal'`,
+    );
+    expect(stored.rows).toEqual([{ path: 'a.md' }]);
+    expect(await index.revision?.()).toBe(undefined);
+    await index.clear();
+  });
+
+  it('has no revision right after the migration, until the next sync', async () => {
+    const index = open('migrated');
+    const documents = [doc('a.md', 'A', 'Refunds are possible within 14 days.')];
+    await index.sync(documents);
+    const revision = await index.revision?.();
+    expect(revision).toMatch(/^[0-9a-f]{64}$/);
+    // As knowledge migration 2 leaves an index that an older version synced.
+    await schema.pool.query(`update ${INDEXES_TABLE} set revision = null where index_id = $1`, [
+      'migrated',
+    ]);
+    expect(await index.revision?.()).toBe(undefined);
+    expect((await index.sync(documents)).unchanged).toBe(1);
+    expect(await index.revision?.()).toBe(revision);
+    await index.clear();
+    expect(await index.revision?.()).toBe(undefined);
   });
 
   it('reports an unreachable database as a failed check', async () => {
@@ -247,5 +382,59 @@ describe.skipIf(!TEST_DATABASE_URL)('pgvectorIndex against Postgres', () => {
     const checks = await index.diagnose();
     expect(checks).toHaveLength(1);
     expect(checks[0]).toMatchObject({ id: 'knowledge.reachable', ok: false });
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)('the knowledge part on a 0.8 database', () => {
+  let schema: TestSchema;
+  const embedder = fakeEmbedder();
+
+  beforeAll(async () => {
+    schema = await createTestSchema();
+    // The knowledge part as 0.8 shipped it, with an index 0.8's sync made.
+    const released = { ...KNOWLEDGE_SCHEMA, migrations: KNOWLEDGE_SCHEMA.migrations.slice(0, 1) };
+    await migrateParts(schema.pool, [released]);
+    await schema.pool.query(
+      `insert into ${INDEXES_TABLE} (index_id, embedder, dimensions) values ('old', $1, $2)`,
+      [embedder.id, embedder.dimensions],
+    );
+  });
+
+  afterAll(async () => {
+    await schema.drop();
+  });
+
+  it('refuses to sync before migrate, embedding and writing nothing, and still searches', async () => {
+    let embedded = 0;
+    const counting: Embedder = {
+      id: embedder.id,
+      dimensions: embedder.dimensions,
+      embed: (texts, options) => {
+        embedded += texts.length;
+        return embedder.embed(texts, options);
+      },
+    };
+    const index = pgvectorIndex({ pool: schema.pool, indexId: 'old', embedder: counting });
+    const documents = [doc('a.md', 'A', 'Refunds are possible within 14 days.')];
+    await expect(index.sync(documents)).rejects.toThrow(
+      "The knowledge index's schema is behind: run `npx askdare-postgres migrate`.",
+    );
+    await expect(
+      pgvectorIndex({ pool: schema.pool, indexId: 'new', embedder: counting }).sync(documents),
+    ).rejects.toThrow('schema is behind');
+    // Refused before the embedder was paid for anything.
+    expect(embedded).toBe(0);
+    const written = await schema.pool.query(`select 1 from ${DOCUMENTS_TABLE}`);
+    expect(written.rowCount).toBe(0);
+    expect(await index.search('refunds', { maxResults: 3 })).toEqual([]);
+    await expect(index.revision?.()).rejects.toThrow('schema is behind');
+
+    const report = await migrate({ pool: schema.pool, parts: ['knowledge'] });
+    expect(report.applied).toEqual([
+      { part: 'knowledge', version: 2, name: 'add the index revision' },
+    ]);
+    expect(await index.revision?.()).toBe(undefined);
+    expect((await index.sync(documents)).added).toEqual(['a.md']);
+    expect(await index.revision?.()).toMatch(/^[0-9a-f]{64}$/);
   });
 });

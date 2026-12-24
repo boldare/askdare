@@ -13,13 +13,14 @@ import { hasVersion, instructionsFor, versionNames } from '../bot/versions';
 import { itemHistory } from '../conversations/history';
 import type { ConversationInfo, ConversationStoreCheck } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
-import { AskdareError, toAskdareError } from '../errors';
+import { AskdareError, clientLeft, toAskdareError } from '../errors';
 import type { EvalCase } from '../eval/format';
 import type { ChatHandoffReport } from '../handoff/report';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
 import { EVAL_PROTOCOL } from '../protocol/eval';
 import type { HistoryMessage } from '../protocol/history';
 import type { AdminGrant } from '../security/tokens';
+import { transcriptModels } from './admin-models';
 import type { AdminWriter } from './admin-records';
 import {
   ACTION_ROLES,
@@ -173,6 +174,8 @@ export function consoleHandoffFrame(report: ChatHandoffReport): ConsoleHandoffFr
 /** Where a handoff or a form happened under an answer, without the handles that would act on it. */
 function reviewMarkers(message: HistoryMessage): Record<string, unknown> {
   return {
+    ...(message.author ? { author: message.author } : {}),
+    ...(message.author && message.name ? { name: message.name } : {}),
     ...(message.handoff ? { handoff: message.handoff.state } : {}),
     ...(message.forms?.length
       ? { forms: message.forms.map(({ name, purpose, state }) => ({ name, purpose, state })) }
@@ -295,6 +298,8 @@ export function consoleBotView(bot: Bot): Record<string, unknown> {
     limits: { ...limits },
     attachments: attachments ? { ...attachments } : null,
     voice: voice ? { model: voice.model, maxSeconds: voice.maxSeconds } : null,
+    // ADR-0045: whether answers carry the AI mark, and whether the bot is told to say it is an AI.
+    transparency: { ...bot.transparency },
     guardrails: {
       moderation: guardrails.moderation
         ? {
@@ -356,6 +361,8 @@ export function consoleBotView(bot: Bot): Record<string, unknown> {
       feedback: widget.feedback,
       disclosure: widget.disclosure !== false,
       colorScheme: widget.theme.colorScheme,
+      // The looks' names only (ADR-0041, decision 6); `default` is the bot's own.
+      looks: Object.keys(widget.looks),
       texts: { ...widget.texts },
       textsByLocale: { ...widget.textsByLocale },
     },
@@ -981,6 +988,8 @@ export function createAdminConsole(
       signal,
       checked: checksOutput(bot.guardrails),
       knowledge: bot.knowledge?.index,
+      // A reviewer sees the names kept, which only a bot with `handoff.live.names` keeps.
+      names: true,
     });
     return { messages: history.messages, console: info.owner?.startsWith('admin:') === true };
   };
@@ -1027,6 +1036,22 @@ export function createAdminConsole(
           (message) => [message.id, reviewMarkers(message)] as const,
         ),
       );
+      // A live chat's messages from people have no record: each goes after the answer before it.
+      const people = new Map<string, { text: string; name?: string }[]>();
+      const recorded = new Set(records.flatMap((record) => (record.itemId ? [record.itemId] : [])));
+      let after: string | undefined;
+      for (const message of read.history?.messages ?? []) {
+        if (recorded.has(message.id)) after = message.id;
+        else if (message.author === 'person' && after !== undefined) {
+          const list = people.get(after) ?? [];
+          list.push(
+            message.name ? { text: message.text, name: message.name } : { text: message.text },
+          );
+          people.set(after, list);
+        }
+      }
+      const modelOf = await transcriptModels(store, records, request.signal);
+      const models = records.map(modelOf);
       const first = records[0];
       const rated = await ratedAnswers(store, id, request.signal, {
         bot: first?.bot ?? '',
@@ -1037,10 +1062,14 @@ export function createAdminConsole(
         // The playground's conversations: their handoffs were previews, never delivered.
         source: first?.source ?? 'chat',
         bot: first?.bot,
-        transcript: records.map(({ conversationId: _id, visitor: _visitor, ...record }) => ({
+        transcript: records.map(({ conversationId: _id, visitor: _visitor, ...record }, index) => ({
           ...record,
+          ...(models[index] === undefined ? {} : { model: models[index] }),
           ...(record.itemId ? marked.get(record.itemId) : {}),
           ...(record.itemId ? rated.marks.get(record.itemId) : {}),
+          ...(record.itemId && people.has(record.itemId)
+            ? { people: people.get(record.itemId) }
+            : {}),
         })),
         ...(rated.signedIn ? { signedIn: true } : {}),
       });
@@ -1063,7 +1092,7 @@ export function createAdminConsole(
         attachments: message.attachments,
         citations: message.citations,
         ...reviewMarkers(message),
-        ...(message.role === 'assistant' ? rated.marks.get(message.id) : {}),
+        ...(message.role === 'assistant' && !message.author ? rated.marks.get(message.id) : {}),
       })),
       ...(rated.signedIn ? { signedIn: true } : {}),
     });
@@ -1295,7 +1324,7 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
       return await route(request, path, method);
     } catch (error) {
       const failure = toAskdareError(error);
-      if (failure.status >= 500) report(failure);
+      if (failure.status >= 500 && !clientLeft(request, error)) report(failure);
       const response = errorResponse(failure);
       for (const [name, value] of Object.entries(CONSOLE_HEADERS)) {
         response.headers.set(name, value);

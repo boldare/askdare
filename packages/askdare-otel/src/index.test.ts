@@ -81,6 +81,12 @@ describe('otelUsage', () => {
     expect(turn?.status.code).toBe(SpanStatusCode.UNSET);
   });
 
+  it('names the provider that a profile puts on the report', () => {
+    const { exporter, onUsage } = setup();
+    onUsage({ ...REPORT, tools: [], provider: 'openrouter' } as ChatUsageReport);
+    expect(exporter.getFinishedSpans()[0]?.attributes['gen_ai.provider.name']).toBe('openrouter');
+  });
+
   it('records each tool call as a child execute_tool span', () => {
     const { exporter, onUsage } = setup();
     onUsage(REPORT);

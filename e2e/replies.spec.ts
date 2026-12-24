@@ -16,7 +16,7 @@ async function ask(chat: Locator, text: string): Promise<Locator> {
 }
 
 for (const [where, url, scope] of [
-  ['in the iframe widget', `${APP}/api/chat/embed/support`, 'body'],
+  ['in the iframe widget', `${APP}/api/chat/embed/demo`, 'body'],
   ['inside a page', `${APP}/inline`, '[data-askdare-root]'],
 ] as const) {
   test(`offers the model's options under the latest answer and sends a click as text ${where}`, async ({

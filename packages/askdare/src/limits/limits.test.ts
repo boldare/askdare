@@ -170,6 +170,24 @@ describe('budgets', () => {
     expect(await spent()).toBe(65 + 40 + 110);
   });
 
+  it('keeps the estimate when the usage is partial or no number (security review)', async () => {
+    const { limits, spent, advance } = setup();
+    const first = await limits.beginTurn(bot, turn('ip', 'v'));
+    await first.settle({ ...usage(0, 0), partial: true }, 'conv_1');
+    expect(await spent()).toBe(110);
+    advance(61_000);
+    // The next turn still counts a history, though the provider reported none.
+    const second = await limits.beginTurn(bot, turn('ip', 'v', 'conv_1'));
+    expect(await spent()).toBe(110 + 110 + 110);
+    for (const broken of [usage(Number.NaN, 1), usage(-500, 1), usage(Infinity, 0)]) {
+      await second.settle(broken, 'conv_1');
+      expect(await spent()).toBe(330);
+    }
+    // What is known already is more than the estimate.
+    await second.settle({ ...usage(400, 25), partial: true }, 'conv_1');
+    expect(await spent()).toBe(110 + 425);
+  });
+
   it('rejects a turn that would exceed the bot budget and refunds the partial reservation', async () => {
     const { limits, spent } = setup();
     for (let index = 0; index < 9; index += 1) {
@@ -223,6 +241,189 @@ describe('budgets', () => {
     advance(61_000);
     await limits.beginTurn(bot, turn('ip', 'v', 'conv_1'));
     expect(await spent()).toBe(140 + 300 + 110);
+  });
+
+  // The port has one operation, so every store counts the same; a shared one answers later.
+  const memory = (): RateLimitStore => memoryStore();
+  const remote = (): RateLimitStore => {
+    const store = memoryStore();
+    return {
+      shared: true,
+      hit: async (key, windowMs, amount) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        const result = await store.hit(key, windowMs, amount);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return result;
+      },
+    };
+  };
+  it.each([
+    ['memory', memory],
+    ['a remote store', remote],
+  ])(
+    'reserves what a live chat wrote since the last turn, from both sides at once (%s)',
+    async (_, create) => {
+      const store = create();
+      const limits = createLimits({ store });
+      const roomy = createBot({ id: 'support', model: 'm', instructions: 'x' });
+      const held = async () => {
+        const key = `ask:t:support:${new Date().toISOString().slice(0, 10)}`;
+        return (await store.hit(key, 2 * DAY_MS, 0)).count;
+      };
+      const first = await limits.beginTurn(roomy, turn('ip', 'v'));
+      await first.settle(usage(40, 25), 'conv_1');
+      expect(await held()).toBe(65);
+      // 40 messages of 1,000 characters at once: 500 tokens each, and no budget charged for them.
+      await Promise.all(Array.from({ length: 40 }, () => limits.countLiveText('conv_1', 1_000)));
+      expect(await held()).toBe(65);
+      const next = await limits.beginTurn(roomy, turn('ip', 'v', 'conv_1'));
+      const reserved = 40 + 40 * 500 + 10 + roomy.limits.maxOutputTokens;
+      expect(await held()).toBe(65 + reserved);
+      // The turn's real usage replaces it all, and a message counted while it settles stays.
+      await Promise.all([
+        next.settle(usage(9_000, 50), 'conv_1'),
+        limits.countLiveText('conv_1', 200),
+      ]);
+      expect(await held()).toBe(65 + 9_050);
+      await limits.beginTurn(roomy, turn('ip', 'v', 'conv_1'));
+      const again = (await held()) - (65 + 9_050) - 10 - roomy.limits.maxOutputTokens;
+      // Counted before the turn's size was read, it is part of it; after, it is added.
+      expect([9_000, 9_100]).toContain(again);
+    },
+  );
+
+  it.each([
+    ['its default budgets', {}],
+    ['a low budget per IP', { dailyTokensPerIp: 5_000 }],
+    ['a budget for all below the one per IP', { dailyTokens: 6_000 }],
+  ])('answers again on a fresh day after a very long live chat, with %s', async (_, own) => {
+    const { limits, advance } = setup();
+    const some = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: { ...own, maxOutputTokens: 500 },
+    });
+    const first = await limits.beginTurn(some, turn('ip', 'v'));
+    await first.settle(usage(40, 25), 'conv_1');
+    for (let index = 0; index < 100; index += 1) await limits.countLiveText('conv_1', 4_100);
+    advance(24 * 60 * 60_000);
+    // Others were here first today: the bot doesn't need the whole day's budget to answer.
+    const other = await limits.beginTurn(some, turn('ip', 'w'));
+    await other.settle(usage(700, 100), 'conv_2');
+    const back = await limits.beginTurn(some, turn('ip', 'v', 'conv_1'));
+    // The model read far more than the estimate held, as may happen once a day: it is charged.
+    await back.settle(usage(150_000, 50), 'conv_1');
+    advance(24 * 60 * 60_000);
+    // Its size is real by now, and still above a low budget: the next day answers again.
+    await expect(limits.beginTurn(some, turn('ip', 'v', 'conv_1'))).resolves.toBeDefined();
+  });
+
+  it('lets one very long conversation at once onto a budget, and no other once it settled', async () => {
+    const { limits, advance, spent } = setup();
+    for (const id of ['conv_1', 'conv_2', 'conv_3']) {
+      await limits.countLiveText(id, 400_000);
+    }
+    const starts = await Promise.allSettled(
+      ['conv_1', 'conv_2', 'conv_3'].map((id) => limits.beginTurn(bot, turn('ip', id, id))),
+    );
+    expect(starts.map((start) => start.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
+    // Three quarters of the bot's 1,000 and of the address's 600.
+    expect(await spent()).toBe(750);
+    expect(await spent('ask:ti:support:ip:2026-10-29')).toBe(450);
+    advance(24 * 60 * 60_000);
+    const alone = await limits.beginTurn(bot, turn('ip', 'conv_1', 'conv_1'));
+    await alone.settle(usage(200_000, 50), 'conv_1');
+    await expect(limits.beginTurn(bot, turn('ip', 'conv_2', 'conv_2'))).rejects.toMatchObject({
+      code: 'budget_exceeded',
+    });
+  });
+
+  it("caps the history by each budget's own size, so many addresses can't pass the bot's", async () => {
+    const { limits, spent } = setup();
+    const wide = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: { maxOutputTokens: 500, dailyTokens: 2_000_000, dailyTokensPerIp: 200_000 },
+    });
+    const ids = Array.from({ length: 13 }, (_, index) => index);
+    for (const id of ids) await limits.countLiveText(`conv_${id}`, 400_000);
+    const starts = await Promise.allSettled(
+      ids.map((id) => limits.beginTurn(wide, turn(`ip-${id}`, `v-${id}`, `conv_${id}`))),
+    );
+    const begun = starts.flatMap((start) => (start.status === 'fulfilled' ? [start.value] : []));
+    // Each holds all of its 200,510 tokens of the bot's 2M, and 150,000 of its address's 200,000.
+    expect(begun).toHaveLength(9);
+    const ip = (id: number) => `ask:ti:support:ip-${id}:2026-10-29`;
+    expect(await spent()).toBe(9 * 200_510);
+    expect(await spent(ip(0))).toBe(150_000);
+    // A refused one gave back what it held.
+    expect(await spent(ip(12))).toBe(0);
+    // Each budget gets back its own share, and is charged the same real usage.
+    await Promise.all(begun.map((each, id) => each.settle(usage(199_000, 100), `conv_${id}`)));
+    expect(await spent()).toBe(9 * 199_100);
+    expect(await spent(ip(0))).toBe(199_100);
+  });
+
+  it("keeps each budget's own share when the usage is unknown or partial", async () => {
+    const { limits, spent } = setup();
+    const wide = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: { maxOutputTokens: 500, dailyTokens: 2_000_000, dailyTokensPerIp: 200_000 },
+    });
+    const ip = 'ask:ti:support:ip:2026-10-29';
+    await limits.countLiveText('conv_1', 400_000);
+    const begun = await limits.beginTurn(wide, turn('ip', 'v', 'conv_1'));
+    for (const unknown of [{ ...usage(0, 0), partial: true as const }, usage(Number.NaN, 1)]) {
+      await begun.settle(unknown, 'conv_1');
+      expect(await spent()).toBe(200_510);
+      expect(await spent(ip)).toBe(150_000);
+    }
+    // What is known already is more than the address's share, not more than the bot's.
+    await begun.settle({ ...usage(170_000, 0), partial: true }, 'conv_1');
+    expect(await spent()).toBe(200_510);
+    expect(await spent(ip)).toBe(170_000);
+  });
+
+  it('holds and gives back each budget its own share across tool rounds', async () => {
+    const { limits, spent } = setup();
+    const some = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: { maxOutputTokens: 90, dailyTokens: 10_000, dailyTokensPerIp: 2_000 },
+    });
+    const ip = 'ask:ti:support:ip:2026-10-29';
+    await limits.countLiveText('conv_1', 5_800);
+    const begun = await limits.beginTurn(some, turn('ip', 'v', 'conv_1'));
+    expect([await spent(), await spent(ip)]).toEqual([3_000, 1_500]);
+    // The address has no room for another round of 1,500: neither budget keeps any of it.
+    expect(await begun.extend()).toBe(false);
+    expect([await spent(), await spent(ip)]).toEqual([3_000, 1_500]);
+    await begun.settle(usage(700, 100), 'conv_1');
+    expect([await spent(), await spent(ip)]).toEqual([800, 800]);
+    // A short history is below every cap: both hold the same, a round included.
+    const next = await limits.beginTurn(some, turn('ip', 'w', 'conv_2'));
+    expect(await next.extend()).toBe(true);
+    expect([await spent(), await spent(ip)]).toEqual([1_000, 1_000]);
+    await next.settle(usage(30, 20), 'conv_2');
+    expect([await spent(), await spent(ip)]).toEqual([850, 850]);
+  });
+
+  it('refuses the turn after a long live chat when the day has little left', async () => {
+    const { limits, advance, spent } = setup();
+    const first = await limits.beginTurn(bot, turn('ip', 'v'));
+    // More than a quarter of the 600 per IP.
+    await first.settle(usage(340, 25), 'conv_1');
+    await limits.countLiveText('conv_1', 1_000);
+    advance(61_000);
+    await expect(limits.beginTurn(bot, turn('ip', 'v', 'conv_1'))).rejects.toMatchObject({
+      code: 'budget_exceeded',
+    });
+    expect(await spent()).toBe(365);
   });
 
   it('estimates the next turn from the last model call of a tool-using turn', async () => {
@@ -425,6 +626,45 @@ describe('attachments', () => {
       limits.checkUpload(uploadBot, { clientIp: 'ip-3', visitorId: 'v5' }),
     ).rejects.toMatchObject({ code: 'rate_limited' });
   });
+
+  it('caps form submissions with the defaults, per visitor and per IP', async () => {
+    const { limits } = setup();
+    const formBot = createBot({ id: 'support', model: 'm', instructions: 'x' });
+    for (let index = 0; index < 5; index += 1) {
+      await limits.checkFormSubmission(formBot, { clientIp: 'ip', visitorId: `v${index}` });
+    }
+    await expect(
+      limits.checkFormSubmission(formBot, { clientIp: 'ip', visitorId: 'v9' }),
+    ).rejects.toMatchObject({ code: 'rate_limited' });
+  });
+
+  it("caps form submissions with the bot's own limits, a minute and a day", async () => {
+    const { limits, advance } = setup();
+    const formBot = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: {
+        formsPerVisitorPerMinute: 2,
+        formsPerIpPerMinute: 8,
+        formsPerVisitorPerDay: 3,
+        formsPerIpPerDay: 4,
+      },
+    });
+    const send = (visitorId: string, clientIp = 'ip') =>
+      limits.checkFormSubmission(formBot, { clientIp, visitorId });
+    await send('v1');
+    await send('v1');
+    await expect(send('v1')).rejects.toMatchObject({ code: 'rate_limited' });
+    advance(60 * 1000);
+    // The visitor's minute is over, but not their day.
+    await send('v1');
+    await expect(send('v1')).rejects.toMatchObject({ code: 'rate_limited' });
+    // The IP's day: v1 sent 3, so one more from another visitor, then none.
+    await send('v2');
+    await expect(send('v3')).rejects.toMatchObject({ code: 'rate_limited' });
+    await send('v3', 'ip-2');
+  });
 });
 
 describe('voice', () => {
@@ -528,10 +768,67 @@ describe('lockConversation', () => {
     await (await limits.lockConversation(bot, 'conv_2'))();
     await release();
     const again = await limits.lockConversation(bot, 'conv_1');
-    // A process that died mid-turn never releases: the hold ends after the deadline.
-    advance(bot.limits.turnTimeoutMs + 60_001);
+    // A process that died mid-turn never releases: the hold ends within twice the deadline.
+    advance(2 * (bot.limits.turnTimeoutMs + 60_000));
     await expect(limits.lockConversation(bot, 'conv_1')).resolves.toBeTypeOf('function');
     await again();
+  });
+
+  it('holds a turn for its whole deadline, whenever an earlier one began', async () => {
+    const holdMs = bot.limits.turnTimeoutMs + 60_000;
+    for (let start = 0; start < 2 * holdMs; start += holdMs / 6) {
+      const { limits, advance } = setup();
+      await (await limits.lockConversation(bot, 'conv_1'))();
+      advance(start);
+      const release = await limits.lockConversation(bot, 'conv_1');
+      for (let held = 0; held < 5; held += 1) {
+        advance(holdMs / 6);
+        await expect(limits.lockConversation(bot, 'conv_1')).rejects.toMatchObject({
+          code: 'rate_limited',
+        });
+      }
+      await release();
+      await expect(limits.lockConversation(bot, 'conv_1')).resolves.toBeTypeOf('function');
+    }
+  });
+
+  it('lets one of the turns that start together through', async () => {
+    const { limits } = setup();
+    const results = await Promise.allSettled(
+      [1, 2, 3].map(() => limits.lockConversation(bot, 'conv_1')),
+    );
+    expect(results.map(({ status }) => status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+      'rejected',
+    ]);
+  });
+
+  it('a release long after the hold expired lets no two later turns in', async () => {
+    const { limits, advance } = setup();
+    const late = await limits.lockConversation(bot, 'conv_1');
+    advance(3 * (bot.limits.turnTimeoutMs + 60_000));
+    await late();
+    await limits.lockConversation(bot, 'conv_1');
+    await expect(limits.lockConversation(bot, 'conv_1')).rejects.toMatchObject({
+      code: 'rate_limited',
+    });
+  });
+
+  it('holds nothing when the store fails halfway', async () => {
+    const memory = memoryStore();
+    let hits = 0;
+    const limits = createLimits({
+      store: {
+        shared: false,
+        hit: (...args) => {
+          hits += 1;
+          return hits === 2 ? Promise.reject(new Error('down')) : memory.hit(...args);
+        },
+      },
+    });
+    await expect(limits.lockConversation(bot, 'conv_1')).rejects.toThrow('down');
+    await expect(limits.lockConversation(bot, 'conv_1')).resolves.toBeTypeOf('function');
   });
 });
 

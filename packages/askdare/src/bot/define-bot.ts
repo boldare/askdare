@@ -85,6 +85,14 @@ export interface BotLimits {
   readonly uploadsPerIpPerHour?: number;
   /** File uploads per UTC day across all visitors; bounds storage, since unsent files cost no tokens. Default 500. */
   readonly uploadsPerDay?: number;
+  /** Form submissions per visitor per minute, when the bot has forms. Default 5. */
+  readonly formsPerVisitorPerMinute?: number;
+  /** Form submissions per client IP per minute, across visitors. Default 5. */
+  readonly formsPerIpPerMinute?: number;
+  /** Form submissions per visitor per UTC day. Default 20. */
+  readonly formsPerVisitorPerDay?: number;
+  /** Form submissions per client IP per UTC day, across visitors. Default 20. */
+  readonly formsPerIpPerDay?: number;
   /** Dictations per visitor per hour, when voice input is on. Default 30. */
   readonly transcriptionsPerVisitorPerHour?: number;
   /** Seconds of speech transcribed per UTC day across all visitors (billed by duration). Default 3600. */
@@ -214,6 +222,36 @@ export interface HandoffLimits {
   readonly perBotPerDay?: number;
 }
 
+/** The visitor's live messages (ADR-0044, decision 2): each costs a person's attention. */
+export interface LiveChatLimits {
+  /** Per visitor or signed-in user a minute, and the same per IP. Default 10. */
+  readonly perMinute?: number;
+  /** For the whole live chat of one conversation. Default 200. */
+  readonly perConversation?: number;
+}
+
+/**
+ * Live chat after a handoff (ADR-0044): the request opens a chat in `createChatHandler`'s
+ * `liveChannel`, and the bot is silent while a person is asked or writing.
+ */
+export interface LiveChatConfig {
+  /** Minutes a request waits for a person, 1 to 120; then it is `missed`. Default 10. */
+  readonly waitMinutes?: number;
+  /** Minutes without a message from either side, 1 to 240; then it is `ended`. Default 30. */
+  readonly idleMinutes?: number;
+  /** Show the person's display name instead of the label `handoff.person`. Default `false`. */
+  readonly names?: boolean;
+  readonly limits?: LiveChatLimits;
+}
+
+/** A bot's live chat settings, resolved. Internal. */
+export interface ResolvedLiveChat {
+  readonly waitMinutes: number;
+  readonly idleMinutes: number;
+  readonly names: boolean;
+  readonly limits: Required<LiveChatLimits>;
+}
+
 /**
  * Handoff to a person (ADR-0030): the model may call the `handoff` tool and the chat shows a "Talk
  * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, which is then required.
@@ -240,6 +278,11 @@ export interface HandoffConfig {
    */
   readonly content?: 'none' | 'summary' | 'transcript';
   readonly limits?: HandoffLimits;
+  /**
+   * Live chat after the handoff (ADR-0044); `true` for the defaults. Needs `liveChannel` in
+   * `createChatHandler`. Off when absent: the request goes one way, as in ADR-0030.
+   */
+  readonly live?: boolean | LiveChatConfig;
 }
 
 /** A bot's handoff settings, resolved. Internal. */
@@ -250,6 +293,8 @@ export interface ResolvedHandoff {
   readonly available: HandoffConfig['available'];
   readonly content: 'none' | 'summary' | 'transcript';
   readonly limits: Required<HandoffLimits>;
+  /** Off when undefined. */
+  readonly live: ResolvedLiveChat | undefined;
 }
 
 export interface VoiceConfig {
@@ -324,6 +369,27 @@ export interface WidgetConfig {
   readonly theme?: PresetName | ThemeDefinition;
   /** Default `auto`: follows the visitor's system setting. */
   readonly colorScheme?: ColorScheme;
+  /**
+   * Up to 8 more looks besides the default one (`theme` with `css`), which a page switches to at
+   * runtime by name, keeping the conversation (ADR-0041). A look is visual only: the texts, the
+   * avatar and the default color scheme stay the bot's. Names are 1 to 32 characters of `a-z`,
+   * `0-9` and `-`; `default` is the bot's own look. An entry is a preset, a theme from
+   * `defineTheme`, or `{ theme, css }`, whose `css` replaces `widget.css` for that look.
+   */
+  readonly themes?: Readonly<
+    Record<
+      string,
+      | PresetName
+      | ThemeDefinition
+      | { readonly theme: PresetName | ThemeDefinition; readonly css?: string }
+    >
+  >;
+}
+
+/** One of a bot's looks, resolved: its theme and the CSS that goes with it. */
+export interface BotLook {
+  readonly theme: ResolvedTheme;
+  readonly css: string;
 }
 
 /** Widget settings with defaults applied and the theme resolved. */
@@ -354,6 +420,8 @@ export interface BotWidget {
   readonly disclosure: false | { readonly privacyUrl: string | undefined };
   readonly css: string;
   readonly theme: ResolvedTheme;
+  /** The looks besides the default one, by name (ADR-0041); empty for a bot with one look. */
+  readonly looks: Readonly<Record<string, BotLook>>;
 }
 
 /** Another version of a bot's instructions (ADR-0039). Everything else is the bot's. */
@@ -377,6 +445,21 @@ export interface BotExperiment {
    * the bot's `version` and the names in `versions`. The shares become ranges in this order.
    */
   readonly split: Readonly<Record<string, number>>;
+}
+
+/** What a bot tells visitors and software about being an AI (EU AI Act, art. 50; ADR-0045). */
+export interface BotTransparency {
+  /**
+   * Marks each answer the model wrote as generated by AI, for software to read: `ai: true` in the
+   * protocol and `ai-disclosure="ai-autonomous"` on the answer's element. Visitors see no change.
+   * Default `true`.
+   */
+  readonly marking?: boolean | undefined;
+  /**
+   * Adds a rule to the instructions: asked whether they talk to a person, or when a visitor seems to
+   * think so, the bot says plainly that it is an AI. Default `true`.
+   */
+  readonly selfDisclosure?: boolean | undefined;
 }
 
 /** A bot's settings; the guardrail options (`moderation`, `onInput`, …) are in `GuardrailOptions`. */
@@ -432,6 +515,11 @@ export interface BotDefinition extends GuardrailOptions {
   readonly voice?: VoiceConfig | undefined;
   readonly security?: BotSecurity;
   readonly widget?: WidgetConfig;
+  /**
+   * Marks answers as generated by AI and has the bot say it is an AI when asked (ADR-0045). Both
+   * are on by default. The visible notice is `widget.disclosure`.
+   */
+  readonly transparency?: BotTransparency | undefined;
   /**
    * A page of this app to show in the widget's iframe instead of askdare's own, such as
    * `/askdare/support` (ADR-0018): the chat route redirects the iframe there. Render it with
@@ -498,11 +586,14 @@ export interface Bot extends BotHandle {
     readonly humanVerifier: HumanVerifier | undefined;
   };
   readonly widget: BotWidget;
+  readonly transparency: { readonly marking: boolean; readonly selfDisclosure: boolean };
   readonly guardrails: Guardrails;
   /** Off when undefined. */
   readonly handoff: ResolvedHandoff | undefined;
   readonly forms: readonly Form[];
 }
+
+const DEFAULT_LIVE_LIMITS: Required<LiveChatLimits> = { perMinute: 10, perConversation: 200 };
 
 const DEFAULT_HANDOFF_LIMITS: Required<HandoffLimits> = {
   perConversation: 1,
@@ -525,6 +616,10 @@ const DEFAULT_LIMITS: ResolvedLimits = {
   uploadsPerVisitorPerHour: 20,
   uploadsPerIpPerHour: 60,
   uploadsPerDay: 500,
+  formsPerVisitorPerMinute: 5,
+  formsPerIpPerMinute: 5,
+  formsPerVisitorPerDay: 20,
+  formsPerIpPerDay: 20,
   transcriptionsPerVisitorPerHour: 30,
   voiceSecondsPerDay: 3_600,
   voiceSecondsPerIpPerDay: 600,
@@ -628,6 +723,15 @@ const versionName = z
   .string()
   .regex(VERSION_NAME, 'use 1-32 lowercase letters, digits or dashes, starting with a letter');
 
+const themeSchema = z.union([z.enum(PRESET_NAMES), themeDefinitionSchema]);
+
+/** A look's name (ADR-0041): only names from code reach a URL, an attribute or a selector. */
+export const LOOK_NAME: RegExp = /^[a-z0-9-]{1,32}$/;
+/** The name of a bot's own look, `widget.theme` with `widget.css` (ADR-0041). */
+export const DEFAULT_LOOK_NAME = 'default';
+/** Each look adds about 66 bytes to every page that loads the bot's launcher. */
+const MAX_LOOKS = 8;
+
 const definitionShape = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, 'use 1-48 lowercase letters, digits or dashes'),
   model: botModelSchema,
@@ -659,6 +763,10 @@ const definitionShape = z.object({
       uploadsPerVisitorPerHour: z.number().int().min(1).max(1_000).optional(),
       uploadsPerIpPerHour: z.number().int().min(1).max(10_000).optional(),
       uploadsPerDay: z.number().int().min(1).max(1_000_000).optional(),
+      formsPerVisitorPerMinute: z.number().int().min(1).max(1_000).optional(),
+      formsPerIpPerMinute: z.number().int().min(1).max(10_000).optional(),
+      formsPerVisitorPerDay: z.number().int().min(1).max(10_000).optional(),
+      formsPerIpPerDay: z.number().int().min(1).max(100_000).optional(),
       transcriptionsPerVisitorPerHour: z.number().int().min(1).max(1_000).optional(),
       voiceSecondsPerDay: z.number().int().min(60).optional(),
       voiceSecondsPerIpPerDay: z.number().int().min(60).optional(),
@@ -723,6 +831,25 @@ const definitionShape = z.object({
               perBotPerDay: z.number().int().min(1).max(1_000_000).optional(),
             })
             .strict()
+            .optional(),
+          live: z
+            .union([
+              z.boolean(),
+              z
+                .object({
+                  waitMinutes: z.number().int().min(1).max(120).optional(),
+                  idleMinutes: z.number().int().min(1).max(240).optional(),
+                  names: z.boolean().optional(),
+                  limits: z
+                    .object({
+                      perMinute: z.number().int().min(1).max(60).optional(),
+                      perConversation: z.number().int().min(1).max(10_000).optional(),
+                    })
+                    .strict()
+                    .optional(),
+                })
+                .strict(),
+            ])
             .optional(),
         })
         .strict()
@@ -850,9 +977,37 @@ const definitionShape = z.object({
           z.object({ delaySeconds: z.number().min(0).max(600).optional() }).strict(),
         ])
         .optional(),
-      theme: z.union([z.enum(PRESET_NAMES), themeDefinitionSchema]).optional(),
+      theme: themeSchema.optional(),
       colorScheme: z.enum(['auto', 'light', 'dark']).optional(),
+      themes: z
+        .record(
+          z.string(),
+          z.union([
+            themeSchema,
+            z.object({ theme: themeSchema, css: z.string().max(50_000).optional() }).strict(),
+          ]),
+        )
+        .superRefine((looks, context) => {
+          const names = Object.keys(looks);
+          if (names.length > MAX_LOOKS) {
+            context.addIssue({ code: 'custom', message: `must list at most ${MAX_LOOKS} looks` });
+          }
+          for (const name of names) {
+            const message =
+              name === DEFAULT_LOOK_NAME
+                ? "default is the bot's own look (widget.theme with widget.css)"
+                : LOOK_NAME.test(name)
+                  ? undefined
+                  : 'must be a name of 1 to 32 characters of a-z, 0-9 and -';
+            if (message) context.addIssue({ code: 'custom', path: [name], message });
+          }
+        })
+        .optional(),
     })
+    .optional(),
+  transparency: z
+    .object({ marking: z.boolean().optional(), selfDisclosure: z.boolean().optional() })
+    .strict()
     .optional(),
   ...guardrailShape,
 });
@@ -930,6 +1085,18 @@ function resolveHandoff(definition: BotDefinition): ResolvedHandoff | undefined 
     available: options.available,
     content: options.content ?? 'none',
     limits: Object.freeze({ ...DEFAULT_HANDOFF_LIMITS, ...options.limits }),
+    live: resolveLive(options.live),
+  });
+}
+
+function resolveLive(live: HandoffConfig['live']): ResolvedLiveChat | undefined {
+  if (live === undefined || live === false) return undefined;
+  const options: LiveChatConfig = live === true ? {} : live;
+  return Object.freeze({
+    waitMinutes: options.waitMinutes ?? 10,
+    idleMinutes: options.idleMinutes ?? 30,
+    names: options.names ?? false,
+    limits: Object.freeze({ ...DEFAULT_LIVE_LIMITS, ...options.limits }),
   });
 }
 
@@ -1030,18 +1197,34 @@ export function createBot(definition: BotDefinition): Bot {
   });
   const ownLocale = locale === 'auto' ? 'en' : locale;
   const texts = textsFor(ownLocale, widgetTexts({ texts: overrides, textsByLocale }, ownLocale));
-  const theme = resolveTheme(definition.widget?.theme, definition.widget?.colorScheme ?? 'auto');
-  // Built-in presets are checked in CI; a customized theme is checked here, in development.
-  if (
-    typeof definition.widget?.theme === 'object' &&
+  const colorScheme = widget.colorScheme ?? 'auto';
+  const development =
     (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[
       'NODE_ENV'
-    ] !== 'production'
-  ) {
-    for (const warning of themeWarnings(theme)) {
-      console.warn(`[askdare] Bot "${definition.id}" theme: ${warning}.`);
+    ] !== 'production';
+  // Built-in presets are checked in CI; a customized theme is checked here, in development.
+  const resolve = (entry: PresetName | ThemeDefinition | undefined, label: string) => {
+    const resolved = resolveTheme(entry, colorScheme);
+    if (typeof entry === 'object' && development) {
+      for (const warning of themeWarnings(resolved)) {
+        console.warn(`[askdare] Bot "${definition.id}" ${label}: ${warning}.`);
+      }
     }
-  }
+    return resolved;
+  };
+  const theme = resolve(widget.theme, 'theme');
+  const looks = Object.fromEntries(
+    Object.entries(widget.themes ?? {}).map(([name, entry]) => {
+      const look = typeof entry === 'object' && 'theme' in entry ? entry : { theme: entry };
+      return [
+        name,
+        Object.freeze({
+          theme: resolve(look.theme, `look "${name}"`),
+          css: look.css ?? widget.css ?? '',
+        }),
+      ];
+    }),
+  );
   return Object.freeze({
     [BOT]: true as const,
     id: definition.id,
@@ -1124,6 +1307,11 @@ export function createBot(definition: BotDefinition): Bot {
           : Object.freeze({ privacyUrl: widget.disclosure?.privacyUrl }),
       css: widget.css ?? '',
       theme,
+      looks: Object.freeze(looks),
+    }),
+    transparency: Object.freeze({
+      marking: definition.transparency?.marking ?? true,
+      selfDisclosure: definition.transparency?.selfDisclosure ?? true,
     }),
     guardrails: resolveGuardrails(definition),
     handoff: resolveHandoff(definition),

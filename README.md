@@ -71,6 +71,17 @@ Or [try it first, in five minutes](#your-chatbot-in-five-minutes), without your 
 
 [Knowledge base](docs/knowledge-base.md) · [Tools](docs/tools.md) · [Tool cards](docs/react.md#tool-cards) · [Reply options](docs/reply-options.md) · [Attachments](docs/attachments.md) · [Voice input](docs/voice-input.md) · [The chat inside your page (React)](docs/react.md) · [Your own page in the widget](docs/embedding.md#your-own-page-in-the-iframe) · [Answer ratings](docs/feedback.md) · [Handoff to a person](docs/handoff.md) · [Forms and leads](docs/forms.md) · [Admin console and dashboard](docs/admin.md) · [Testing answers](docs/eval.md) · [Prompt versions](docs/prompt-versions.md) · [Tools from an MCP server](docs/tools.md#tools-from-an-mcp-server) · [Launcher greeting](docs/embedding.md#a-greeting-and-an-unread-badge) · [Observability](docs/observability.md) · [Chat events](docs/events.md) · [Guardrails](docs/guardrails.md) · [Human check](docs/configuration.md#human-check) · [Accessibility](docs/accessibility.md) · [Own your data](docs/own-your-data.md) · [Security](THREAT_MODEL.md)
 
+**New in 0.9, more ways in:**
+
+- **Live chat with a person, from Slack**: after a handoff, your team answers the visitor in the same chat window from a Slack thread while the bot stays silent, and a ✅ ends the chat. Turn it on with `handoff.live` in `defineBot` and `slackLiveChannel()` from the new [`@boldare/askdare-slack`](packages/askdare-slack), or write a live channel for another tool. See [Live chat](docs/handoff.md#live-chat).
+- **Tickets in HubSpot and Zendesk**: each request for a person becomes a ticket, with `hubspotHandoff()` from the new [`@boldare/askdare-hubspot`](packages/askdare-hubspot) or `zendeskHandoff()` from the new [`@boldare/askdare-zendesk`](packages/askdare-zendesk). It is one-way: your team answers the visitor by email. See [HubSpot](docs/handoff.md#hubspot) and [Zendesk](docs/handoff.md#zendesk).
+- **AI transparency, on by default**: answers the model wrote are marked as AI-generated for software, with no change for visitors, and the bot is told to say it is an AI when a visitor asks. `transparency` in `defineBot` turns either off. See [Transparency](docs/configuration.md#transparency) and [Compliance](docs/compliance.md#marking-of-generated-content).
+- **Looks switched at runtime**: up to 8 more looks per bot in `widget.themes`, switched with `askdare('configure', { theme, colorScheme })` or the `theme` prop in React. The conversation goes on, so the chat can follow your site's own dark-mode switch. See [Themes](docs/themes.md#several-looks-for-one-bot).
+- **Your own chat UI on askdare's backend**: `askdareTransport()` from the new [`@boldare/askdare-ai-sdk`](packages/askdare-ai-sdk) for the AI SDK's `useChat`, and `AskdareAgent` from the new [`@boldare/askdare-ag-ui`](packages/askdare-ag-ui) for AG-UI clients such as assistant-ui's AG-UI runtime and CopilotKit. See [AI SDK UI](docs/ai-sdk.md) and [AG-UI](docs/ag-ui.md).
+- **Bots on OpenRouter**: `provider: openRouter()` in `createChatHandler` runs your bots on models of other companies behind one key, such as Claude. It needs a conversation store of your own, and by default messages go only to upstream providers that neither keep them nor train on them. Our live tests passed on three models. See [Model providers](docs/providers.md).
+- **Tests that skip unchanged cases**: `askdare eval` reports a case from the baseline, at no cost, when neither the case nor the bot's configuration changed; `--all` runs every case. See [Unchanged cases](docs/eval.md#unchanged-cases).
+- **Form limits**: how many forms a visitor or an IP address may send per minute and per day are now settings of the bot. See [Limits](docs/configuration.md#limits).
+
 **New in 0.8, quality and reach:**
 
 - **Testing answers**: `npx @boldare/askdare eval` runs test cases from `evals/*.eval.json` against your running app, with checks for facts, citations, handoffs, forms and tools, a 3-run baseline and per-case regressions, exit codes for CI, and optional graded checks from a grader model you pick. The console's new **Tests** view runs them too, and drafts a case from a 👎 answer. See [Testing answers](docs/eval.md).
@@ -90,16 +101,6 @@ Or [try it first, in five minutes](#your-chatbot-in-five-minutes), without your 
 
 - **A greeting next to the launcher and an unread badge**: `widget.launcherGreeting` invites visitors after a few seconds, and answers that arrive while the chat is closed are counted on the launcher. See [Embedding](docs/embedding.md#a-greeting-and-an-unread-badge).
 
-**New in 0.6, own your data:**
-
-- **Conversations in your own Postgres**: `postgresConversations()` from the new [`@boldare/askdare-postgres`](packages/askdare-postgres), with `migrate` for the tables and a sweep for your retention. Turns go to OpenAI with `store: false`: it still processes every request, but keeps no conversation. See [Own your data](docs/own-your-data.md).
-- **Knowledge in pgvector**: `pgvectorIndex` with `askdare kb sync --index`, searched by the built-in `search_knowledge` tool, with the same cited sources and no per-search fee. See [Knowledge base](docs/knowledge-base.md#your-own-index).
-- **Answers that survive a dropped connection**: the chat picks an answer up where it stopped, from memory on one server or from Upstash on several (`upstashTurnLog()`). See [Configuration](docs/configuration.md#resume).
-- **The whole history**: older messages load in pages as the visitor scrolls up (`LoadEarlier`). See [React](docs/react.md#long-conversations).
-- **Compaction and transcripts**: opt-in `limits.compactAt` keeps long conversations in your store affordable, and `onTranscript` hands each finished turn to your code. See [Configuration](docs/configuration.md#compaction).
-- **Still at OpenAI**: OpenAI processes every model request, and attachments stay in OpenAI Files. See [What stays at OpenAI](docs/own-your-data.md#what-stays-at-openai) and the [changelog](packages/askdare/CHANGELOG.md).
-
-
 ## Themes
 
 [![Four themes, light and dark, or your own: the welcome screens of Halo, Aura in dark mode, Sage, Care, and BLDR, a custom theme in Boldare's style.](.github/assets/askdare-themes.png)](https://askdare.vercel.app/#themes)
@@ -112,9 +113,9 @@ The guides are on [askdare.vercel.app/docs](https://askdare.vercel.app/docs), wi
 
 - **Start:** [Getting started](docs/getting-started.md) · [Embedding the chat](docs/embedding.md) · [Command line](docs/cli.md)
 - **Features:** [Knowledge base](docs/knowledge-base.md) · [Tools](docs/tools.md) · [Tool cards](docs/react.md#tool-cards) · [Reply options](docs/reply-options.md) · [Attachments](docs/attachments.md) · [Voice input](docs/voice-input.md) · [Signed-in visitors](docs/identity.md) · [Handoff to a person](docs/handoff.md) · [Forms and leads](docs/forms.md)
-- **Look and language:** [Themes](docs/themes.md) · [Styling](docs/styling.md) · [Texts](docs/texts.md) · [The chat inside your page (React)](docs/react.md)
+- **Look and language:** [Themes](docs/themes.md) · [Styling](docs/styling.md) · [Texts](docs/texts.md) · [The chat inside your page (React)](docs/react.md) · [AI SDK UI](docs/ai-sdk.md) · [AG-UI](docs/ag-ui.md)
 - **Going live:** [Deployment](docs/deployment.md) · [Own your data](docs/own-your-data.md) · [Going-public checklist](docs/going-public.md) · [Guardrails](docs/guardrails.md) · [Costs](docs/costs.md) · [Observability](docs/observability.md) · [Chat events](docs/events.md) · [Answer ratings](docs/feedback.md) · [Prompt versions](docs/prompt-versions.md) · [Testing answers](docs/eval.md) · [Admin console and dashboard](docs/admin.md) · [Privacy](docs/privacy.md) · [Compliance](docs/compliance.md) · [Accessibility](docs/accessibility.md)
-- **Reference:** [Configuration](docs/configuration.md) · [Troubleshooting](docs/troubleshooting.md) · [Support matrix](docs/support.md) · [Wire protocol](docs/protocol.md) · [Custom stores](docs/custom-store.md)
+- **Reference:** [Configuration](docs/configuration.md) · [Model providers](docs/providers.md) · [Troubleshooting](docs/troubleshooting.md) · [Support matrix](docs/support.md) · [Wire protocol](docs/protocol.md) · [Custom stores](docs/custom-store.md)
 - **Under the hood:** [Threat model](THREAT_MODEL.md) · [Design decisions](docs/adr/README.md)
 - **AI coding agents:** [`llms.txt`](llms.txt) and the [`askdare` skill](skills/askdare/SKILL.md), both in the package ([how to use them](docs/getting-started.md#working-with-an-ai-coding-agent))
 
@@ -131,6 +132,11 @@ Coming from `@boldare/openai-assistant`? It stopped working when OpenAI shut dow
 | [`@boldare/askdare-admin`](packages/askdare-admin) | The admin dashboard: cost, ratings, unanswered questions, leads, handoffs and conversation reviews, inside the admin console |
 | [`@boldare/askdare-s3`](packages/askdare-s3) | Visitors' attachments in your own bucket on AWS S3, Cloudflare R2 or MinIO, instead of OpenAI Files |
 | [`@boldare/askdare-mcp`](packages/askdare-mcp) | Tools from a remote MCP server, with askdare as the client: an allowlist, approval for tools that may write, fingerprints checked by `doctor` |
+| [`@boldare/askdare-hubspot`](packages/askdare-hubspot) | Each handoff to a person as a HubSpot ticket, associated with the visitor's contact, answered by email |
+| [`@boldare/askdare-zendesk`](packages/askdare-zendesk) | Each handoff to a person as a Zendesk ticket, with the visitor as requester, answered by email |
+| [`@boldare/askdare-slack`](packages/askdare-slack) | Live chat in a Slack thread after a handoff: your team answers the visitor from Slack and ends the chat with a ✅ |
+| [`@boldare/askdare-ai-sdk`](packages/askdare-ai-sdk) | askdare's backend behind the Vercel AI SDK's `useChat`: a transport for a chat built with the AI SDK, AI Elements or assistant-ui |
+| [`@boldare/askdare-ag-ui`](packages/askdare-ag-ui) | askdare's backend behind AG-UI clients: an agent for assistant-ui's AG-UI runtime or CopilotKit |
 
 ---
 

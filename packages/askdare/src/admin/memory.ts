@@ -20,6 +20,11 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] extends object ? Mutable<T[K]
 interface TurnRow extends Mutable<AdminDayRow> {
   readonly version: string;
   readonly source: AdminSource;
+  webSearchCalls: number;
+  /** Turns whose whole cost is in `costUsd`: it was reported in full, or there was none. */
+  covered: number;
+  /** Turns with `costPartial`, which count as uncovered in a row without a cost too. */
+  partial: number;
 }
 interface BotRow extends Mutable<AdminBotDayRow> {
   readonly version: string;
@@ -40,6 +45,11 @@ const addUsage = (into: Mutable<ChatTokenUsage>, usage: ChatTokenUsage): void =>
   into.outputTokens += usage.outputTokens;
   into.reasoningTokens += usage.reasoningTokens;
 };
+/** The highest charge a turn is taken to have, in US dollars: more is a broken report. */
+const MAX_COST = 1_000_000;
+/** A turn's reported charge, or undefined for none; anything but an amount counts as none. */
+const costOf = ({ costUsd }: AdminTurnRecord): number | undefined =>
+  typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : undefined;
 const tokens = (usage: ChatTokenUsage): number => usage.inputTokens + usage.outputTokens;
 const key = (...parts: readonly (string | number)[]): string => parts.join('\u0000');
 // Copies in and out, so nobody changes a stored record behind the store's back.
@@ -92,6 +102,9 @@ export function memoryAdminStore(): AdminStore {
         failed: 0,
         unanswered: 0,
         usage: zeroUsage(),
+        webSearchCalls: 0,
+        covered: 0,
+        partial: 0,
       };
       turnRows.set(id, row);
     }
@@ -152,6 +165,11 @@ export function memoryAdminStore(): AdminStore {
       if (record.outcome === 'failed') row.failed += 1;
       if (record.unanswered) row.unanswered += 1;
       addUsage(row.usage, record.usage);
+      row.webSearchCalls += record.webSearchCalls ?? 0;
+      const costUsd = costOf(record);
+      if (costUsd !== undefined) row.costUsd = (row.costUsd ?? 0) + costUsd;
+      if (record.costPartial) row.partial += 1;
+      else if (costUsd !== undefined || tokens(record.usage) === 0) row.covered += 1;
       if (record.newConversation) {
         botRow(record.bot, versionOf(record), record.at, record.source).conversations += 1;
       }
@@ -193,7 +211,7 @@ export function memoryAdminStore(): AdminStore {
         version(row) &&
         (range.bot === undefined || row.bot === range.bot);
 
-      const turnTotals = new Map<string, Mutable<AdminDayRow>>();
+      const turnTotals = new Map<string, Omit<TurnRow, 'source'>>();
       for (const row of turnRows.values()) {
         if (!wanted(row)) continue;
         const id = key(row.day, row.bot, row.version, row.model);
@@ -208,6 +226,9 @@ export function memoryAdminStore(): AdminStore {
             failed: 0,
             unanswered: 0,
             usage: zeroUsage(),
+            webSearchCalls: 0,
+            covered: 0,
+            partial: 0,
           };
           turnTotals.set(id, total);
         }
@@ -215,6 +236,10 @@ export function memoryAdminStore(): AdminStore {
         total.failed += row.failed;
         total.unanswered += row.unanswered;
         addUsage(total.usage, row.usage);
+        total.webSearchCalls += row.webSearchCalls;
+        if (row.costUsd !== undefined) total.costUsd = (total.costUsd ?? 0) + row.costUsd;
+        total.covered += row.covered;
+        total.partial += row.partial;
       }
       const botTotals = new Map<string, Mutable<AdminBotDayRow>>();
       for (const row of botRows.values()) {
@@ -243,13 +268,18 @@ export function memoryAdminStore(): AdminStore {
         }
       }
       return {
-        turns: [...turnTotals.values()].sort(
-          (a, b) =>
-            by(a.day, b.day) ||
-            by(a.bot, b.bot) ||
-            by(versionOf(a), versionOf(b)) ||
-            by(a.model, b.model),
-        ),
+        turns: [...turnTotals.values()]
+          .map(({ covered, partial, ...row }) => {
+            const missed = row.costUsd === undefined ? partial : row.turns - covered;
+            return missed > 0 ? { ...row, costUncoveredTurns: missed } : row;
+          })
+          .sort(
+            (a, b) =>
+              by(a.day, b.day) ||
+              by(a.bot, b.bot) ||
+              by(versionOf(a), versionOf(b)) ||
+              by(a.model, b.model),
+          ),
         bots: [...botTotals.values()].sort(
           (a, b) => by(a.day, b.day) || by(a.bot, b.bot) || by(versionOf(a), versionOf(b)),
         ),

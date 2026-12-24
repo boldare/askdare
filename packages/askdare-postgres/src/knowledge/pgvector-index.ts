@@ -208,15 +208,42 @@ select $1, $2, c.ordinal, c.source_id, c.sha256, c.section, c.text, c.embedding:
 from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
   as c(ordinal, source_id, sha256, section, text, embedding)`;
 
-/** Postgres' "undefined table": `migrate` never ran for the knowledge part. */
+/**
+ * Postgres' "undefined table": `migrate` never ran for the knowledge part. "Undefined column": it
+ * ran for an older version of this package.
+ */
 function missingSchema(error: unknown): Error | undefined {
-  if (error instanceof Error && (error as Error & { code?: unknown }).code === '42P01') {
+  const code = error instanceof Error ? (error as Error & { code?: unknown }).code : undefined;
+  if (code === '42P01') {
     return new Error(
       `${PREFIX} The knowledge index's tables are missing: run \`npx askdare-postgres migrate\`.`,
       { cause: error },
     );
   }
+  if (code === '42703') {
+    return new Error(
+      `${PREFIX} The knowledge index's schema is behind: run \`npx askdare-postgres migrate\`.`,
+      { cause: error },
+    );
+  }
   return undefined;
+}
+
+/**
+ * What `revision()` answers after a sync of `documents`: a hash of the embedder and each
+ * document's file hash, title and URL, so a sync that changed nothing writes the same value.
+ */
+function revisionOf(
+  embedder: Embedder,
+  dimensions: number,
+  documents: readonly KnowledgeDocument[],
+): string {
+  const rows = documents
+    .map((document) => [document.path, document.sha256, document.title, document.url ?? null])
+    .sort(([a], [b]) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
+  return createHash('sha256')
+    .update(JSON.stringify([embedder.id, dimensions, rows]))
+    .digest('hex');
 }
 
 async function withSchemaHint<T>(run: () => Promise<T>): Promise<T> {
@@ -354,7 +381,12 @@ export function pgvectorIndex(options: PgvectorIndexOptions): KnowledgeIndex {
     documents: readonly KnowledgeDocument[],
     call: KnowledgeCallOptions,
   ): Promise<SyncReport> => {
-    const stored = await readIndex(client);
+    // With the revision, so a database not migrated to it fails here, before anything changes.
+    const [stored] = await queryRows<IndexRow & { readonly revision: string | null }>(
+      client,
+      `select embedder, dimensions, revision from ${INDEXES_TABLE} where index_id = $1`,
+      [indexId],
+    );
     // A different embedder makes every stored vector useless: the index starts over.
     const restart =
       stored !== undefined && (stored.embedder !== embedder.id || stored.dimensions !== dimensions);
@@ -423,9 +455,10 @@ export function pgvectorIndex(options: PgvectorIndexOptions): KnowledgeIndex {
         if (restart) {
           await client.query(`delete from ${DOCUMENTS_TABLE} where index_id = $1`, [indexId]);
         }
+        // No revision until the sync completes: a sync that fails midway leaves none.
         await client.query(
-          `insert into ${INDEXES_TABLE} (index_id, embedder, dimensions) values ($1, $2, $3)
-           on conflict (index_id) do update set embedder = excluded.embedder, dimensions = excluded.dimensions`,
+          `insert into ${INDEXES_TABLE} (index_id, embedder, dimensions, revision) values ($1, $2, $3, null)
+           on conflict (index_id) do update set embedder = excluded.embedder, dimensions = excluded.dimensions, revision = null`,
           [indexId, embedder.id, dimensions],
         );
         await ensureHnswAsOwner(client);
@@ -433,6 +466,11 @@ export function pgvectorIndex(options: PgvectorIndexOptions): KnowledgeIndex {
     } else {
       // Puts back an HNSW index that went missing; only reads when it is there.
       await ensureHnswAsOwner(client);
+      if ((todo.length > 0 || removed.length > 0) && stored.revision !== null) {
+        await client.query(`update ${INDEXES_TABLE} set revision = null where index_id = $1`, [
+          indexId,
+        ]);
+      }
     }
 
     // One transaction per document: a search never sees half a document.
@@ -466,9 +504,10 @@ export function pgvectorIndex(options: PgvectorIndexOptions): KnowledgeIndex {
         [indexId, removed],
       );
     }
-    await client.query(`update ${INDEXES_TABLE} set synced_at = now() where index_id = $1`, [
-      indexId,
-    ]);
+    await client.query(
+      `update ${INDEXES_TABLE} set synced_at = now(), revision = $2 where index_id = $1`,
+      [indexId, revisionOf(embedder, dimensions, documents)],
+    );
     return {
       added,
       changed,
@@ -554,6 +593,18 @@ export function pgvectorIndex(options: PgvectorIndexOptions): KnowledgeIndex {
       await withSchemaHint(() =>
         db().query(`delete from ${INDEXES_TABLE} where index_id = $1`, [indexId]),
       );
+    },
+
+    async revision(call = {}) {
+      call.signal?.throwIfAborted();
+      const [row] = await withSchemaHint(() =>
+        queryRows<{ revision: string | null }>(
+          db(),
+          `select revision from ${INDEXES_TABLE} where index_id = $1`,
+          [indexId],
+        ),
+      );
+      return row?.revision ?? undefined;
     },
 
     async diagnose(call = {}): Promise<readonly KnowledgeCheck[]> {

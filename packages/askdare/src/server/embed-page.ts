@@ -1,5 +1,5 @@
-import { type Bot, languageTexts } from '../bot/define-bot';
-import type { ChatConfig, ChatWidget } from '../chat/config';
+import { type Bot, type BotLook, DEFAULT_LOOK_NAME, languageTexts } from '../bot/define-bot';
+import type { ChatConfig, ChatLook, ChatWidget } from '../chat/config';
 import { textLocale } from '../i18n/texts';
 import { CHALLENGE_ORIGINS } from '../security/human-verifier';
 
@@ -49,6 +49,9 @@ export const GALLERY_STATES = [
   'form-errors',
   'approval',
   'approval-answered',
+  'live-waiting',
+  'live',
+  'live-ended',
 ] as const;
 export type GalleryState = (typeof GALLERY_STATES)[number];
 
@@ -94,6 +97,7 @@ export interface EmbedView {
 }
 
 export function embedConfig(bot: Bot, basePath: string, view?: EmbedView): EmbedConfig {
+  const themes = lookConfigs(bot, basePath, 'iframe');
   return {
     ...publicConfig(bot, basePath, {
       locale: view?.locale,
@@ -101,6 +105,7 @@ export function embedConfig(bot: Bot, basePath: string, view?: EmbedView): Embed
       // The iframe is served by the route, which knows whether it takes ratings.
       feedback: view?.feedback ?? false,
     }),
+    ...(themes ? { themes } : {}),
     allowedOrigins: bot.security.allowedOrigins,
     ...(view?.gallery ? { gallery: view.gallery } : {}),
   };
@@ -119,9 +124,14 @@ export function embedPermissionsPolicy(bot: Bot): string {
 /**
  * Content Security Policy for the iframe document: same-origin resources only, no inline script,
  * and `frame-ancestors` limited to the app itself plus the bot's allowlist (ADR-0005). A bot with
- * a human check also allows its provider's script and frame, and only that (ADR-0019).
+ * a human check also allows its provider's script and frame, and only that (ADR-0019). A bot that
+ * shows who writes in a live chat (`handoff.live.names`) also allows the pictures of the live
+ * channel's `avatarOrigins`, and only those (ADR-0044).
  */
-export function embedContentSecurityPolicy(bot: Bot): string {
+export function embedContentSecurityPolicy(
+  bot: Bot,
+  avatarOrigins: readonly string[] = [],
+): string {
   const verifier = bot.security.humanVerifier;
   const challenge = verifier ? CHALLENGE_ORIGINS[verifier.challenge.provider] : undefined;
   return [
@@ -131,7 +141,7 @@ export function embedContentSecurityPolicy(bot: Bot): string {
     "style-src 'self'",
     "connect-src 'self'",
     // blob: previews the visitor's own files before they are sent.
-    "img-src 'self' data: blob:",
+    ["img-src 'self' data: blob:", ...(bot.handoff?.live?.names ? avatarOrigins : [])].join(' '),
     "font-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -142,24 +152,28 @@ export function embedContentSecurityPolicy(bot: Bot): string {
 /** Stylesheet and content hash of a theme plus a bot's own CSS, cached per distinct pair. */
 const stylesheets = new WeakMap<ResolvedTheme, Map<string, { css: string; hash: string }>>();
 
-/** With `inlineFor`, a bot id: for that bot's chat inside a page, scoped to it (ADR-0011). */
+/**
+ * With `inlineFor`, a bot id: for that bot's chat inside a page, scoped to it (ADR-0011). With
+ * `look` too, scoped to that look's root, for a bot with several looks (ADR-0041).
+ */
 export function themeAsset(
   theme: ResolvedTheme,
   custom = '',
   inlineFor?: string,
+  look?: string,
 ): { css: string; hash: string } {
   let byCustom = stylesheets.get(theme);
   if (!byCustom) {
     byCustom = new Map();
     stylesheets.set(theme, byCustom);
   }
-  const key = `${inlineFor ?? ''}\n${custom}`;
+  const key = `${inlineFor ?? ''}\n${look ?? ''}\n${custom}`;
   let asset = byCustom.get(key);
   if (!asset) {
     const [rules, own] =
       inlineFor === undefined
         ? [themeStylesheet(theme), custom]
-        : [inlineThemeStylesheet(theme, inlineFor), inlineCustomCss(custom, inlineFor)];
+        : [inlineThemeStylesheet(theme, inlineFor, look), inlineCustomCss(custom, inlineFor, look)];
     // The bot's CSS comes after the theme and outside the library's layer, so it wins.
     const css = own ? `${rules}\n${own}` : rules;
     // FNV-1a: only a cache key for the URL, not a security boundary.
@@ -171,6 +185,63 @@ export function themeAsset(
     byCustom.set(key, asset);
   }
   return asset;
+}
+
+/** Whether a bot lists looks besides its own. */
+export const hasLooks = (bot: Bot): boolean => Object.keys(bot.widget.looks).length > 0;
+
+/** A look of the bot by name, `default` for its own; undefined for a name it doesn't list. */
+export function lookOf(bot: Bot, name: string): BotLook | undefined {
+  if (name === DEFAULT_LOOK_NAME) return { theme: bot.widget.theme, css: bot.widget.css };
+  return Object.hasOwn(bot.widget.looks, name) ? bot.widget.looks[name] : undefined;
+}
+
+/**
+ * A look's stylesheet for one scope. Inside a page, a bot with several looks keys every look's
+ * rules by its name, its own included, so React's hoisted stylesheets don't override each other.
+ */
+export function lookAsset(
+  bot: Bot,
+  name: string,
+  look: BotLook,
+  scope: 'iframe' | 'inline',
+): { css: string; hash: string } {
+  return scope === 'iframe'
+    ? themeAsset(look.theme, look.css)
+    : themeAsset(look.theme, look.css, bot.id, hasLooks(bot) ? name : undefined);
+}
+
+/** The stylesheet's URL for a look and a scope, with its content hash. */
+export function lookHref(
+  bot: Bot,
+  basePath: string,
+  name: string,
+  look: BotLook,
+  scope: 'iframe' | 'inline',
+): string {
+  const params = new URLSearchParams();
+  if (scope === 'inline') params.set('scope', 'inline');
+  if (name !== DEFAULT_LOOK_NAME) params.set('theme', name);
+  params.set('v', lookAsset(bot, name, look, scope).hash);
+  return `${basePath}/theme/${bot.id}.css?${params}`;
+}
+
+/** Every look of a bot with several, for its configuration; undefined for a bot with one. */
+export function lookConfigs(
+  bot: Bot,
+  basePath: string,
+  scope: 'iframe' | 'inline',
+): Record<string, ChatLook> | undefined {
+  if (!hasLooks(bot)) return undefined;
+  const names = [DEFAULT_LOOK_NAME, ...Object.keys(bot.widget.looks)];
+  return Object.fromEntries(
+    names.flatMap((name) => {
+      const look = lookOf(bot, name);
+      if (!look) return [];
+      const { preset, variants } = look.theme;
+      return [[name, { preset, variants, href: lookHref(bot, basePath, name, look, scope) }]];
+    }),
+  );
 }
 
 /**

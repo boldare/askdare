@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import { VERSION_NAME } from '../bot/versions';
+import { FINGERPRINT } from '../protocol/eval';
 import type { LoadedCase } from './eval-cases';
 import { type CaseOutcome, gradedPassed, runTokens } from './eval-compare';
 import type { VersionedCase } from './eval-versions';
@@ -9,9 +10,11 @@ import type { VersionedCase } from './eval-versions';
 /*
  * The baseline, version 1 (ADR-0035, decision 4): committed next to the cases, written only by
  * `--update-baseline` after a complete run without errors. Per bot and case it keeps the runs and
- * passes, the failing checks, the case's hash, the model, the grader prompt's version and the
- * tokens per run. Never answers. Entries are a flat list keyed by bot, prompt version (ADR-0039)
- * and case: a baseline recorded for one version is never compared with a run of another.
+ * passes, the failing checks, the case's hash, the app's fingerprint the runs were recorded
+ * against (0.9-e1), the model, the grader prompt's version and the tokens per run. Never answers.
+ * Entries are a flat list keyed by bot, prompt version (ADR-0039) and case: a baseline recorded
+ * for one version is never compared with a run of another. A case whose hash and fingerprint
+ * match its entry isn't run again, and its entry stays as it was.
  */
 
 export const BASELINE_VERSION: 1 = 1;
@@ -24,6 +27,11 @@ export interface BaselineCase {
   readonly id: string;
   /** The case's hash when it was recorded: another hash means the case changed. */
   readonly hash: string;
+  /**
+   * The app's fingerprint of the bot, version and language the runs were recorded against:
+   * another one means the bot changed. Absent when the app sent none.
+   */
+  readonly fingerprint?: string | undefined;
   readonly runs: number;
   readonly passes: number;
   /** The checks that failed in any run, by name. */
@@ -54,6 +62,7 @@ const baselineCaseSchema: z.ZodType<BaselineCase> = z
     version: z.string().regex(VERSION_NAME),
     id: z.string().min(1).max(128),
     hash: z.string().regex(/^[0-9a-f]{16}$/),
+    fingerprint: z.string().regex(FINGERPRINT).optional(),
     // A baseline entry measured something: a case that never ran isn't written.
     runs: z.number().int().min(1),
     passes: count,
@@ -124,11 +133,13 @@ export function baselineEntry(outcome: CaseOutcome): BaselineCase {
   const graded = runs.map(gradedPassed).filter((verdict) => verdict !== undefined);
   const grader = runs.find((run) => run.grader !== undefined)?.grader;
   const tokens = runs.reduce((sum, run) => sum + runTokens(run), 0);
+  const { fingerprint } = outcome.case;
   return {
     bot: outcome.case.bot,
     version: outcome.case.version,
     id: outcome.case.case.id,
     hash: outcome.case.hash,
+    ...(fingerprint !== undefined && FINGERPRINT.test(fingerprint) ? { fingerprint } : {}),
     runs: runs.length,
     passes: runs.filter((run) => run.passed).length,
     failing: [...failing].sort(),

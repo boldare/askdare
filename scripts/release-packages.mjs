@@ -10,19 +10,11 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PUBLISHED_PACKAGES } from './published-packages.mjs';
 
 const repo = join(import.meta.dirname, '..');
 const dryRun = process.argv.includes('--dry-run');
 const mode = process.env['NPM_RELEASE_MODE'] === 'publish' ? 'publish' : 'stage';
-const PACKAGES = [
-  'packages/askdare',
-  'packages/askdare-upstash',
-  'packages/askdare-otel',
-  'packages/askdare-postgres',
-  'packages/askdare-admin',
-  'packages/askdare-s3',
-  'packages/askdare-mcp',
-];
 
 const run = (command, args, cwd) =>
   execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -40,6 +32,17 @@ const onNpm = (name, version) => {
     return run('npm', ['view', `${name}@${version}`, 'version'], repo) === version;
   } catch {
     return false; // E404: not published (a staged version isn't either until it is approved)
+  }
+};
+
+/** Whether npm has the package at all, in any version. */
+const existsOnNpm = (name) => {
+  try {
+    run('npm', ['view', name, 'name'], repo);
+    return true;
+  } catch (error) {
+    if (String(error.stderr).includes('E404')) return false;
+    throw error;
   }
 };
 
@@ -62,15 +65,24 @@ function announce(name, version) {
   console.log(`New tag: ${tag}`);
 }
 
+const packages = PUBLISHED_PACKAGES.map(({ dir }) => {
+  const { name, version } = JSON.parse(readFileSync(join(repo, dir, 'package.json'), 'utf8'));
+  return { dir, name, version, changed: versionBefore(dir) !== version };
+});
+
+// Trusted publishing can't create a package. Without this check, the packages before a new one
+// would be live by the time npm refuses it, and the ones after it would wait.
+const missing = packages.filter(({ name, changed }) => changed && !existsOnNpm(name));
+if (missing.length > 0) {
+  const names = missing.map(({ name }) => name).join(', ');
+  const message = `Not on npm yet: ${names}. Publish a first version of each by hand and add its trusted publisher (RELEASING.md, section 5), then run this job again.`;
+  if (!dryRun) throw new Error(`${message} Nothing was released.`);
+  console.warn(`${message}\n`);
+}
+
 let released = 0;
-for (const dir of PACKAGES) {
-  const {
-    name,
-    version,
-    private: isPrivate,
-  } = JSON.parse(readFileSync(join(repo, dir, 'package.json'), 'utf8'));
-  if (isPrivate) continue;
-  if (versionBefore(dir) === version) {
+for (const { dir, name, version, changed } of packages) {
+  if (!changed) {
     console.log(`${name}@${version}: version unchanged, nothing to release.`);
     continue;
   }

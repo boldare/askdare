@@ -59,9 +59,9 @@ export default defineConfig({
     },
     {
       // A phone (touch, a narrow viewport, the full-screen panel): the embedding, accessibility, the
-      // chat inside a page, forms, handoff and approving a call. Part of `pnpm e2e`.
+      // chat inside a page, forms, handoff, live chat and approving a call. Part of `pnpm e2e`.
       name: 'mobile',
-      testMatch: /(embed|a11y|inline|replies|space|forms|handoff|approval)\.spec\.ts/,
+      testMatch: /(embed|a11y|inline|replies|space|forms|handoff|live-chat|approval)\.spec\.ts/,
       use: {
         ...devices['Pixel 7'],
         // The fake microphone of the chromium project, for dictation.
@@ -71,12 +71,12 @@ export default defineConfig({
         },
       },
     },
-    // The embedding, the page API, accessibility, the chat inside a page, forms, handoff and
+    // The embedding, the page API, switching the look, accessibility, the chat inside a page, forms, handoff and
     // approving a call in the other engines (`pnpm e2e:browsers`).
     {
       name: 'firefox',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
+        /(embed|embed-root|host-api|look-switch|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
       use: {
         ...devices['Desktop Firefox'],
         // A fake microphone without a prompt, like Chromium's flags above.
@@ -91,7 +91,7 @@ export default defineConfig({
     {
       name: 'webkit',
       testMatch:
-        /(embed|embed-root|host-api|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
+        /(embed|embed-root|host-api|look-switch|a11y|inline|feedback|history|replies|tool-cards|space|forms|handoff|approval)\.spec\.ts/,
       use: { ...devices['Desktop Safari'] },
     },
     {
@@ -106,7 +106,8 @@ export default defineConfig({
       // rendering, so baselines are kept per platform (the file name ends in -darwin or -linux).
       name: 'visual',
       testMatch: /visual\.spec\.ts/,
-      use: { ...devices['Desktop Chrome'], deviceScaleFactor: 1 },
+      // UTC: a live chat's lines show times, which would follow the machine's time zone.
+      use: { ...devices['Desktop Chrome'], deviceScaleFactor: 1, timezoneId: 'UTC' },
       expect: { toHaveScreenshot: { maxDiffPixels: 250, animations: 'disabled' } },
     },
   ],
@@ -199,6 +200,8 @@ export default defineConfig({
         ASKDARE_E2E_DATABASE_URL: E2E_DATABASE_URL ?? '',
         // Turns on the chat with its own file store (site/app/api/e2e-files) for e2e/files.spec.ts.
         ASKDARE_E2E_FILES: '1',
+        // Turns on the live chat bot (site/e2e-live.ts, site/app/api/e2e-live) for e2e/live-chat.spec.ts.
+        ASKDARE_E2E_LIVE: '1',
         // Handoffs go to the test webhook (e2e/servers/webhook.mjs), over HTTPS it trusts.
         HANDOFF_WEBHOOK_URL: WEBHOOK_URL,
         HANDOFF_WEBHOOK_SECRET: WEBHOOK_SECRET,
@@ -207,7 +210,7 @@ export default defineConfig({
         ADMIN_SECRET,
         // A developer, a reviewer of one bot (e2e/admin.spec.ts) and the Google account /admin
         // signs in (e2e/admin-sign-in.spec.ts), listed with a role as ADR-0034's format allows.
-        ADMIN_ALLOW: `${ADMIN_USER},${REVIEWER_USER}:reviewer:sage,${LISTED_EMAIL}:owner`,
+        ADMIN_ALLOW: `${ADMIN_USER},${REVIEWER_USER}:reviewer:docs,${LISTED_EMAIL}:owner`,
         // The console's Google sign-in on /admin, against the mock provider above.
         GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET,

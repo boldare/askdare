@@ -1,6 +1,11 @@
 import { type Bot, primarySubtag, widgetTexts } from '../bot/define-bot';
 import { TEXT_LOCALES, textLocale, textsFor } from '../i18n/texts';
-import { LAUNCHER_PLACEHOLDER, type LauncherLook } from '../protocol/launcher';
+import {
+  LAUNCHER_PLACEHOLDER,
+  type LauncherLook,
+  type LauncherLookStyle,
+} from '../protocol/launcher';
+import type { ResolvedTheme } from '../theme/theme';
 
 const initials = (title: string): string =>
   title
@@ -10,9 +15,26 @@ const initials = (title: string): string =>
     .map((word) => word[0]?.toUpperCase() ?? '')
     .join('') || 'AI';
 
+/** A theme's part of the launcher's look: the scheme's colors, the orb and the radius. */
+function lookStyle(theme: ResolvedTheme): LauncherLookStyle {
+  const tokens = theme.colorScheme === 'dark' ? theme.dark : theme.light;
+  return {
+    style: theme.variants.launcher,
+    accent: tokens.accent,
+    onAccent: tokens.onAccent,
+    orb: tokens.orb,
+    light: theme.light.background,
+    dark: theme.dark.background,
+    text: theme.light.text,
+    textDark: theme.dark.text,
+    radius: tokens.radius,
+  };
+}
+
 export function launcherLook(bot: Bot): LauncherLook {
   const { theme } = bot.widget;
-  const tokens = theme.colorScheme === 'dark' ? theme.dark : theme.light;
+  const own = lookStyle(theme);
+  const looks = Object.entries(bot.widget.looks);
   const greeting = bot.widget.launcherGreeting;
   // The loader picks an entry by the page's primary subtag: one per built-in dictionary, plus one
   // per language the bot has its own texts for (`de`, in English with the bot's German set).
@@ -45,21 +67,25 @@ export function launcherLook(bot: Bot): LauncherLook {
     }),
   );
   return {
-    style: theme.variants.launcher,
+    style: own.style,
     texts,
     ...(bot.widget.locale === 'auto' ? {} : { locale: textLocale(bot.widget.locale) }),
-    accent: tokens.accent,
-    onAccent: tokens.onAccent,
-    orb: tokens.orb,
+    accent: own.accent,
+    onAccent: own.onAccent,
+    orb: own.orb,
     ...(bot.widget.avatar ? { avatar: bot.widget.avatar } : {}),
     initials: initials(bot.widget.title),
-    light: theme.light.background,
-    dark: theme.dark.background,
-    text: theme.light.text,
-    textDark: theme.dark.text,
+    light: own.light,
+    dark: own.dark,
+    text: own.text,
+    textDark: own.textDark,
     scheme: theme.colorScheme,
-    radius: tokens.radius,
+    radius: own.radius,
     ...(greeting ? { greet: Math.round(greeting.delaySeconds * 1000) } : {}),
+    // Every page that loads the launcher carries these: about 66 bytes a look (ADR-0041).
+    ...(looks.length > 0
+      ? { looks: Object.fromEntries(looks.map(([name, look]) => [name, lookStyle(look.theme)])) }
+      : {}),
   };
 }
 

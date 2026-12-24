@@ -2,13 +2,14 @@
 
 This page lists what the law asks of a chatbot on a public website, what askdare does about each point, and which decisions stay with you. It names the laws and cites them, but **it isn't legal advice**. Whether a rule applies to you, and whether askdare's defaults are enough, depends on your role, your site and your users. Check with your legal advisers.
 
-Legal texts and OpenAI's terms were checked on 2026-11-21 against the sources at the [end of this page](#sources). Both change: check the sources again before you rely on a date or a limit.
+Legal texts and OpenAI's terms were checked on 2026-11-21 against the sources at the [end of this page](#sources), and those behind [Marking of generated content](#marking-of-generated-content) on 2026-12-19. Both change: check the sources again before you rely on a date or a limit.
 
 ## At a glance
 
 | Topic | What askdare does | What you decide |
 | --- | --- | --- |
 | [Telling visitors they talk to an AI](#1-telling-visitors-they-talk-to-an-ai) (AI Act, art. 50(1)) | A note under the message field, on by default | Keep it, word it, or turn it off when your page already says so |
+| [Marking generated content](#marking-of-generated-content) (AI Act, art. 50(2)) | Marks each answer the model wrote for software, and tells the bot to say it is an AI when asked, both on by default | Turn on your model provider's text watermark, off by default at OpenAI |
 | [Personal data](#2-personal-data-gdpr) (GDPR) | By default, stores nothing on your server but rate-limit counters; sends a pseudonym, not an identity, to OpenAI; lets visitors delete their conversation; with [your own store](own-your-data.md), sweeps old conversations | Your privacy notice, the DPA with OpenAI, a retention policy for conversations |
 | [Data residency](#3-data-residency) | Uses OpenAI's global endpoint, or a regional one set in `OPENAI_BASE_URL`; can keep conversations and knowledge in your own database | Where your database runs, and whether OpenAI's processing of requests is acceptable |
 | [The conversation handle in the browser](#4-the-conversation-handle-in-the-browser) | Keeps it in the widget's iframe | Whether to show the chat inside your own pages |
@@ -38,8 +39,50 @@ defineBot({
 - `disclosure: false` hides it. Do that only when your page already tells visitors they are talking to an AI.
 - **The greeting next to the launcher** (`widget.launcherGreeting`, off by default) is often the first thing visitors read from the assistant. Its default text says it is an AI assistant; if you write your own with `texts['launcher.greeting']`, say so too ([Embedding](embedding.md#a-greeting-and-an-unread-badge)).
 - **If you build your own markup** with the primitives of `@boldare/askdare/react` ([React](react.md#your-own-markup)), or show your own page in the widget's iframe ([Embedding](embedding.md#your-own-page-in-the-iframe)), place it with the `Disclosure` primitive, which follows the same `widget.disclosure` setting and texts. In development, `Root` and `EmbedRoot` note once in the console when the chat rendered without a `Disclosure`, and `askdare doctor` lists each bot with `disclosure: false` as information, not a failure. Neither forces the notice on you: `disclosure: false` silences both.
+- **With `@boldare/askdare-ai-sdk`** ([AI SDK UI](ai-sdk.md)) **or `@boldare/askdare-ag-ui`** ([AG-UI](ag-ui.md)), the chat's components are your app's, so your app shows the notice: `config.widget.texts['disclosure.text']` before the first message, with `disclosure.privacyUrl` as a link, unless `config.widget.disclosure` is `false`. askdare can't check that it does.
 
-**Marking of generated content.** Article 50(2) asks providers of systems that generate synthetic text, images, audio or video to mark the outputs in a machine-readable format. askdare doesn't add such marks to answers. Systems on the market before 2 August 2026 have until 2 December 2026 (Article 111(4), added by the Digital Omnibus). Whether Article 50(2) covers a chat's answers, and who carries it, is a question for your legal advisers; the codes of practice under Article 50(7) are where the practice is being worked out.
+**When a visitor asks.** The Commission's guidelines on Article 50 expect a system to say it is an AI whenever it is asked, and whenever the person seems to be misled about it (point 40). By default askdare adds one rule to every bot's instructions: if the visitor asks whether they are talking to a person, or seems to believe so, the bot says plainly, in their language, that it is an AI assistant, and never claims to be human, even when your instructions give it a name or a persona. After a [live chat](handoff.md#live-chat), it can still say that a person wrote the earlier messages.
+
+- `transparency: { selfDisclosure: false }` in `defineBot` leaves the rule out ([Configuration](configuration.md#transparency)). Do that only when your own instructions cover it.
+- It is an instruction to a model, not a guarantee. If your bot has a persona, test it with your model, for example with a graded `rubric` in [`askdare eval`](eval.md).
+
+### Marking of generated content
+
+**The rule.** Article 50(2) asks providers of systems that generate synthetic text, images, audio or video to mark the outputs in a machine-readable format, detectable as artificially generated, as far as technically feasible. It applies from 2 August 2026; systems already on the market before then had until 2 December 2026 (Article 111(4), added by the Digital Omnibus).
+
+**What the code of practice expects for chat text.** The [Code of Practice on Transparency of AI-Generated Content](https://digital-strategy.ec.europa.eu/en/policies/code-practice-ai-generated-content), which is voluntary, treats the text shown in a chat as free-form text, which can't carry metadata. For it, the code asks for one layer: an imperceptible **watermark** in the words themselves, and none under 200 tokens, which is most chat answers. Only the model that writes the text can add a watermark. The code and the guidelines let you rely on your model provider's one, and you stay responsible for showing that your setup complies.
+
+**1. Turn on your model provider's watermark (recommended).** In OpenAI's API, text watermarking is **off by default**. Turn it on in the organization's or project's settings ("Allow text watermarking"), for the models your bots use. askdare can't do it for you: it isn't a request parameter, and an ordinary API key can't read the setting, so `askdare doctor` **doesn't check it**. OpenAI reports about 80% detection at 200 tokens and 95% at 400, and opens its detector only to approved researchers and expert organizations. With another provider, ask whether its models watermark text at all.
+
+**2. Know what weakens it.** askdare streams the model's text as the model wrote it. These change the words or characters, and any of them can weaken a watermark:
+
+- repeated citation markers are merged into one;
+- your `onOutput` hook redacts an answer ([Guardrails](guardrails.md#your-own-rules-oninput-and-onoutput)), which replaces the text the visitor sees;
+- a visitor who copies an answer gets the rendered text, without its Markdown;
+- anything done to the text later: a translation, an edit, a summary. In one of OpenAI's tests, replacing a quarter of the words with synonyms dropped detection to about 17%.
+
+**3. askdare's own marks (on by default).** Each answer the model wrote is also marked for software while it is in the chat:
+
+| Where | The mark |
+| --- | --- |
+| The [protocol](protocol.md#answers-generated-by-ai) | `ai: true` on `message.end`, and on answers in the history |
+| The page | `ai-disclosure="ai-autonomous"` on the answer's element ([`Message`](react.md#your-own-markup)), and `message.ai` in `useChat` |
+| The adapters | `metadata.askdare.ai` ([AI SDK UI](ai-sdk.md#data-parts-and-metadata)), `RUN_FINISHED.result.ai` ([AG-UI](ag-ui.md#run_finishedresult)) |
+| Your records | `ai` and `model` in [`onTranscript`](configuration.md#ontranscript) |
+
+The attribute's name and value come from a [W3C Community Group report](https://w3c-cg.github.io/ai-content-disclosure/), which isn't a W3C standard. It changes nothing a visitor sees: the visible notice stays the note above.
+
+An answer that `onOutput` redacted **keeps the mark**, since what is left is still the model's. askdare can't tell a small redaction from a whole text of your own, so that text is marked too: to refuse an answer in your own words, return `block` with a `message` instead. A message a person wrote in a live chat has no mark, nor has a fixed text such as the greeting or an error. `transparency: { marking: false }` turns the marks off for a bot; the `ai` in your own records still states the fact.
+
+**What the marks don't cover.**
+
+- **An answer that broke off.** The mark comes when an answer ends, so the part shown before an error or a timeout has none.
+- **Text that leaves the chat:** copied, forwarded, in a screenshot, or sent on by your code. Only a watermark travels with the words.
+- **Proof.** The marks aren't digitally signed. Anyone who can change the page can remove or add them.
+- **The watermark's place.** They don't replace it, and they don't replace the visible notice of Article 50(1).
+- **Short texts beside the answer:** reply options, and the summary the model writes for your team in a [handoff](handoff.md#what-onhandoff-receives).
+
+Whether Article 50(2) covers your chat's answers, who carries it, and whether these layers are enough is a question for your legal advisers.
 
 ## 2. Personal data (GDPR)
 
@@ -50,6 +93,7 @@ defineBot({
 - For the chat on your site, you decide why and how visitors' data is processed, so you are usually the controller. OpenAI processes it on your behalf, as a processor (GDPR, Article 28).
 - OpenAI's [Data Processing Addendum](https://openai.com/policies/data-processing-addendum/) covers API customers. For customers in the EEA or Switzerland the contracting party is OpenAI Ireland Ltd. Transfers out of the EEA rely on the EU standard contractual clauses or an adequacy decision (Articles 45 and 46). Make sure it applies to the OpenAI organization whose key the app uses.
 - Upstash, if you use `@boldare/askdare-upstash`, and your hosting provider process data too. See [Subprocessors](privacy.md#subprocessors).
+- With [OpenRouter](providers.md#where-messages-go) as the model provider, it takes OpenAI's place as a processor and passes messages on to the company that runs the model. You need its agreement, and its routing settings are part of your assessment.
 
 ### Retention and deletion
 
@@ -105,6 +149,7 @@ Where it sits decides who can read it:
 | --- | --- | --- |
 | The script-tag widget, and your own page in its iframe | The iframe's storage, on your askdare app's origin | No script of the host site: the browser keeps origins apart, and the iframe's strict Content Security Policy keeps foreign scripts out of the chat |
 | The chat inside your page (`Root`, `DefaultChat` from `@boldare/askdare/react`) | Your page's own storage, next to your other entries | Every script on that page, including an XSS on your app, tag managers and third-party tags. It can also read the conversation on screen and, for signed-in visitors, the identity token in the page |
+| Your own chat on `useChat` with `@boldare/askdare-ai-sdk`, or on an AG-UI client with `@boldare/askdare-ag-ui` | Your page's own storage, under the same `localStorage` key as a chat inside your page | The same as a chat inside your page |
 
 An attacker who copies the token can continue the conversation from anywhere and read it, until the token expires or the visitor starts a new conversation. This is the trade-off of a chat inside your page: no iframe between your page's scripts and the chat. It is in the [threat model](https://github.com/boldare/askdare/blob/main/THREAT_MODEL.md) as T3 and T23.
 
@@ -156,6 +201,9 @@ askdare is tested on Vercel and Heroku. Other hosts that run a Next.js app on No
 ## Sources
 
 - AI Act: [Regulation (EU) 2024/1689](https://eur-lex.europa.eu/eli/reg/2024/1689/oj/eng), Articles 3(3), 50, 111 and 113; [consolidated text of 27 July 2026](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:02024R1689-20260727).
+- Article 50: the Commission's [guidelines](https://digital-strategy.ec.europa.eu/en/library/guidelines-transparency-obligations-providers-and-deployers-ai-systems) of 5 November 2026 ([C/2026/6005](https://eur-lex.europa.eu/eli/C/2026/6005/oj)), and the [Code of Practice on Transparency of AI-Generated Content](https://digital-strategy.ec.europa.eu/en/policies/code-practice-ai-generated-content) of 10 June 2026, Section 1 and the glossary.
+- OpenAI on watermarks: [Our approach to EU text provenance rules](https://openai.com/index/eu-text-provenance/), updated 8 December 2026, and [Provenance signals in OpenAI-generated content](https://help.openai.com/en/articles/8912793-provenance-signals-in-openai-generated-content).
+- W3C AI Content Disclosure Community Group: [AI Content Disclosure](https://w3c-cg.github.io/ai-content-disclosure/), Final Community Group Report of 9 October 2026.
 - Digital Omnibus on AI: [Regulation (EU) 2026/1744](https://eur-lex.europa.eu/eli/reg/2026/1744/oj/eng), in force since 27 July 2026.
 - GDPR: [Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng), Articles 5, 13, 17, 28, 45 and 46.
 - ePrivacy Directive: [Directive 2002/58/EC](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:02002L0058-20091219), Article 5(3), as amended by Directive 2009/136/EC.

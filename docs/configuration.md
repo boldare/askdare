@@ -73,7 +73,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 ## `defineBot`
 
-`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotVersion`, `BotExperiment`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits` and `HandoffAvailabilityContext`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
+`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotVersion`, `BotExperiment`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits`, `HandoffAvailabilityContext`, `LiveChatConfig` and `LiveChatLimits`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
 
 | Field | Type | Default | Rules |
 | --- | --- | --- | --- |
@@ -90,7 +90,8 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `attachments` | `AttachmentConfig` | off | Images and PDFs from visitors. See [Attachments](#attachments). |
 | `voice` | `VoiceConfig` | off | Dictation. See [Voice](#voice). |
 | `forms` | `Form[]` | `[]` | Forms the chat can show under an answer, from `defineForm`. At most 10, with unique names. The tool name `show_form` is reserved. Forms the model may show need `onLead` in `createChatHandler`. See [Forms and leads](forms.md). |
-| `handoff` | `boolean \| HandoffConfig` | off | Lets the visitor or the model ask for a person: `model`, `button`, `form`, `available`, `content` and `limits`. Needs `onHandoff` in `createChatHandler`. The tool name `handoff` is reserved. See [Handoff to a person](handoff.md#options). |
+| `handoff` | `boolean \| HandoffConfig` | off | Lets the visitor or the model ask for a person: `model`, `button`, `form`, `available`, `content`, `limits` and `live`. Needs `onHandoff` or `liveChannel` in `createChatHandler`. The tool name `handoff` is reserved. See [Handoff to a person](handoff.md#options). |
+| `handoff.live` | `boolean \| LiveChatConfig` | off | A live chat with a person in the same window after the request: `waitMinutes` (1–120, default 10), `idleMinutes` (1–240, default 30), `names` (default `false`) and `limits: { perMinute, perConversation }` (default 10 and 200) for the visitor's live messages. `true` takes the defaults. Needs `liveChannel` in `createChatHandler`. See [Live chat](handoff.md#live-chat). |
 | `moderation` | `ModerationConfig` | off | OpenAI moderation of messages, answers or both. See [Guardrails](guardrails.md#moderation). |
 | `onInput` | `(text, context) => GuardVerdict \| undefined` | off | Your rule for each visitor message: allow, block or redact. See [Guardrails](guardrails.md#your-own-rules-oninput-and-onoutput). |
 | `onOutput` | `(text, context) => GuardVerdict \| undefined` | off | Your rule for each finished answer. Answers are then held back until checked. See [Guardrails](guardrails.md#streaming-while-answers-are-checked). |
@@ -98,7 +99,26 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `security` | `BotSecurity` | own origin only | Sites that may embed the chat. See [Security](#security). |
 | `embedPath` | `string` | off: askdare's own page | A page of this app to show in the widget's iframe instead of askdare's, such as `/askdare/support`. A path of the app, outside the chat route, without a query, a fragment or `.`/`..` segments. See [Your own page in the iframe](#your-own-page-in-the-iframe). |
 | `limits` | `BotLimits` | see [Limits](#limits) | Rates and budgets. |
+| `transparency` | `BotTransparency` | both on | `{ marking, selfDisclosure }`: answers marked as AI-generated, and a bot that says it is an AI when asked. See [Transparency](#transparency). |
 | `widget` | `WidgetConfig` | see [Widget](#widget) | Texts, language and look. |
+
+### Transparency
+
+Two settings about what the bot is ([ADR-0045](adr/0045-ai-transparency.md)). Both are on for every bot, and hold for all its prompt versions:
+
+```ts
+defineBot({
+  // …
+  transparency: { marking: false, selfDisclosure: false }, // turns both off
+});
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `marking` | `true` | Marks every finished answer the model wrote for software: `ai: true` in the [protocol](protocol.md#answers-generated-by-ai), `ai-disclosure="ai-autonomous"` on the answer's element, and `ai` in the adapters. Visitors see no difference. |
+| `selfDisclosure` | `true` | Appends a rule to the instructions, about 60 tokens per model call: when the visitor asks whether they are talking to a person, or seems to think so, the bot is told to say it is an AI assistant, whatever persona your instructions give it. It is an instruction to a model, not a guarantee. |
+
+`askdare doctor` lists each one you turn off as information. Neither changes the visible note, `widget.disclosure`. What the law asks, and what the marks don't cover, is in [Compliance](compliance.md#marking-of-generated-content).
 
 ### Model settings
 
@@ -160,7 +180,7 @@ defineBot({
 - **Assignment is by visitor and once per conversation.** A new conversation gets a version from a bucket of the visitor's pseudonym (the `visitor` of `onUsage`), the bot and the experiment's name, and keeps it for life, also after the split changes or the visitor signs in. The same visitor lands in the same version in each new conversation.
 - **The visitor can neither choose nor see it.** It is sealed in the conversation's encrypted handles.
 - **Every report and admin record names the version** that answered, `default` included.
-- **Change the text, change the name.** askdare can't tell when a version's text changed under the same name.
+- **Change the text, change the name.** Reports can't tell when a version's text changed under the same name. `askdare eval` can, and runs those cases again ([Unchanged cases](eval.md#unchanged-cases)).
 
 The guide is [Prompt versions](prompt-versions.md): drafting a version, testing it, a 10 % split and promoting it.
 
@@ -302,6 +322,10 @@ Limits bound what visitors can cost ([ADR-0004](adr/0004-threat-model.md)). Ever
 | `uploadsPerVisitorPerHour` | `20` | File uploads per visitor per hour | 1–1,000 |
 | `uploadsPerIpPerHour` | `60` | File uploads per client IP per hour, across visitors | 1–10,000 |
 | `uploadsPerDay` | `500` | File uploads per UTC day, across all visitors | 1–1,000,000 |
+| `formsPerVisitorPerMinute` | `5` | [Form](forms.md) submissions per visitor per minute | 1–1,000 |
+| `formsPerIpPerMinute` | `5` | Form submissions per client IP per minute, across visitors | 1–10,000 |
+| `formsPerVisitorPerDay` | `20` | Form submissions per visitor per UTC day | 1–10,000 |
+| `formsPerIpPerDay` | `20` | Form submissions per client IP per UTC day, across visitors | 1–100,000 |
 | `transcriptionsPerVisitorPerHour` | `30` | Dictations per visitor per hour | 1–1,000 |
 | `voiceSecondsPerDay` | `3600` | Seconds of speech transcribed per UTC day, across all visitors | 60 or more |
 | `voiceSecondsPerIpPerDay` | `600` | Seconds of speech transcribed per client IP per UTC day | 60 or more |
@@ -346,7 +370,7 @@ defineBot({
 
 - **After the turn, in the background.** Once the answer has streamed and the conversation is free, askdare sends OpenAI one request with the conversation and a `compaction_trigger`. It uses the bot's model, instructions and tools, so it reads the prompt cache the turn just wrote. The visitor never waits for it: it takes a few seconds to about 15. It needs the platform to keep work alive after a response (`after()` on Vercel, which `createChatHandler` uses). If it can't, nothing breaks; the conversation is just not compacted.
 - **What is stored.** OpenAI returns one compaction item: an encrypted summary of the conversation that only OpenAI can read. askdare appends it to the conversation and changes nothing else, so history, paging and deletion work as before. The next turns replay from that item instead of from the start.
-- **Opaque, and its quality is OpenAI's.** askdare can't read or test the summary. In spike S9 the visitor's facts and the `[id]` citations of earlier answers survived five compactions in a row, but nuance may not. If the visitor writes again before the compaction is stored, it is dropped, and a later turn compacts again.
+- **Opaque, and its quality is the model's.** askdare asks for a summary that keeps what visitors said about themselves and their request, what was answered with its sources, and what is still open, whatever your `instructions` say about short answers. It can't read or check the result: names, order numbers and `[id]` citations survived in tests, but a detail can still get lost. If the visitor writes again before the compaction is stored, it is dropped, and a later turn compacts again.
 - **A floor that rises.** Each summary covers the one before it, so the conversation's floor grows a little with each compaction. When the first model call after a compaction already reads more than half of `compactAt`, that conversation stops compacting and replays in full from there.
 - **Another model family** (for example after you change `model` from one GPT generation to the next) can't read the summary, so it replays the full conversation.
 - **Not with `openaiConversations()`**, the default store: OpenAI keeps those conversations, and askdare never compacts them (spikes S5 and S5b). `createChatHandler` warns at startup when a bot sets `compactAt` with it.
@@ -375,18 +399,20 @@ Everything in `widget` is sent to browsers. Never put secrets in it. [Styling](s
 | `theme` | `PresetName \| ThemeDefinition` | `'aura'` | `'halo'`, `'aura'`, `'sage'`, `'care'`, or a theme from `defineTheme`. |
 | `colorScheme` | `'auto' \| 'light' \| 'dark'` | `'auto'` | `'auto'` follows the visitor's system setting. |
 | `css` | `string` | none | Your own CSS, up to 50,000 characters. It loads after the theme. |
+| `themes` | `Record<string, PresetName \| ThemeDefinition \| { theme, css? }>` | none | Up to 8 more looks a page can switch to, keeping the conversation. Names are 1–32 characters of `a-z`, `0-9` and `-`; `default` is reserved for the bot's own look. A look's `css` (up to 50,000 characters) replaces `css`. See [Themes](themes.md#several-looks-for-one-bot). |
 
 The text defaults come from the built-in dictionary of the configured language. The table shows the English ones, which `'auto'` also uses. Texts ship in English, Czech, German, Spanish, French, Italian and Polish.
 
 ## `createChatHandler`
 
-`createChatHandler(options: ChatHandlerOptions): ChatHandlers` returns `GET`, `POST` and `DELETE` for the catch-all route, and `sweep()` for your scheduled job ([Own your data](own-your-data.md#8-sweep-old-conversations)). Its types are exported from `@boldare/askdare/next`: `ChatHandlerOptions`, `ChatHandlerLimitsOptions`, `ChatHandlerResumeOptions`, `ChatHandlerFilesOptions`, `ChatHandlerAdminOptions`, `ChatHandlerAdminConsoleOptions`, `ChatErrorReport`, `ChatUsageReport`, `ChatTokenUsage`, `ChatToolCallReport`, `ChatFeedbackReport`, `ChatTranscriptReport`, `ChatTranscriptCitation`, `ChatHandoffReport`, `ChatHandoffMessage`, `ChatLeadReport`, `ChatSweepOptions`, `ChatSweepResult`, `TrustProxy`, `ChatHandlers` and `RouteHandler`. `openaiConversations`, `webhookHandoff` and `emailHandoff` come from there too, with their option types.
+`createChatHandler(options: ChatHandlerOptions): ChatHandlers` returns `GET`, `POST` and `DELETE` for the catch-all route, and `sweep()` for your scheduled job ([Own your data](own-your-data.md#8-sweep-old-conversations)). Its types are exported from `@boldare/askdare/next`: `ChatHandlerOptions`, `ChatHandlerLimitsOptions`, `ChatHandlerResumeOptions`, `ChatHandlerFilesOptions`, `ChatHandlerAdminOptions`, `ChatHandlerAdminConsoleOptions`, `ChatErrorReport`, `ChatUsageReport`, `ChatTokenUsage`, `ChatToolCallReport`, `ChatFeedbackReport`, `ChatTranscriptReport`, `ChatTranscriptCitation`, `ChatHandoffReport`, `ChatHandoffMessage`, `ChatLeadReport`, `LiveChannel`, `LiveEvent`, `LiveEndReason`, `ChatSweepOptions`, `ChatSweepResult`, `TrustProxy`, `ChatHandlers` and `RouteHandler`. `openaiConversations`, `webhookHandoff` and `emailHandoff` come from there too, with their option types.
 
 | Option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `bots` | `readonly BotHandle[]` | required | At least one bot from `defineBot`. IDs must be unique. |
 | `basePath` | `string` | `'/api/chat'` | Path of the catch-all route. One or more segments of letters, digits, `.`, `_`, `~` or `-`, each after a `/`. No trailing slash. |
 | `openaiApiKey` | `string` | `process.env.OPENAI_API_KEY` | The OpenAI API key. |
+| `provider` | `ModelProvider` | OpenAI | Runs the handler's bots on another model provider: `openRouter()` from `@boldare/askdare/next`. Needs a `conversations` store that keeps items, and refuses bots that use what only OpenAI has. Not together with `openaiApiKey`. Use a model from the [verified list](providers.md#verified-models). |
 | `secret` | `string` | `process.env.CHAT_SECRET` | Encrypts session tokens and attachment handles. At least 32 characters, with at least 12 different ones. Use `openssl rand -base64 32`. |
 | `previousSecrets` | `readonly string[]` | `process.env.CHAT_SECRET_PREVIOUS`, split at commas | Former secrets that still verify tokens during a rotation. Each follows the same rule as `secret`. See [Rotating the chat secret](going-public.md#rotating-the-chat-secret). |
 | `identitySecret` | `string` | `process.env.IDENTITY_SECRET` | Checks identity tokens from your site's backend. Same rule as `secret`, and it must differ from it. Without one, identity is off. See [Signed-in visitors](identity.md). |
@@ -399,12 +425,13 @@ The text defaults come from the built-in dictionary of the configured language. 
 | `onFeedback` | `(report: ChatFeedbackReport) => void \| Promise<void>` | none | Visitors' ratings of answers. Without it or an [admin store](#admin), answers can't be rated. See [`onFeedback`](#onfeedback). |
 | `onTranscript` | `(report: ChatTranscriptReport) => void \| Promise<void>` | none | Each finished turn's message and answer, to keep your own transcripts. The only hook with message content. See [`onTranscript`](#ontranscript). |
 | `onHandoff` | `(report: ChatHandoffReport) => void \| Promise<void>` | none | Receives each request for a person, such as `webhookHandoff()` or `emailHandoff()`. Awaited, with 10 seconds: a throw means the request failed. Required when a bot has `handoff`. See [Handoff to a person](handoff.md#where-requests-go). |
+| `liveChannel` | `LiveChannel` | none | Where live chats happen, such as a Slack channel. Required when a bot has `handoff.live`; a bot without it uses `onHandoff` when set, and this channel's one-way post otherwise. Its vendor calls `POST <basePath>/handoff/<name>`, which only the channel's `receive` authenticates. See [Live chat](handoff.md#live-chat). |
 | `onLead` | `(report: ChatLeadReport) => void \| Promise<void>` | none | Receives the values of each sent form, after the response. Required when a bot offers forms to the model. See [Forms and leads](forms.md#what-onlead-receives). |
 | `admin` | `ChatHandlerAdminOptions` | off | The admin store and the console. See [`admin`](#admin). |
 | `eval` | `EvalOptions` | off | Turns on `POST <basePath>/eval` for regression tests of the answers, run by holders of `CHAT_SECRET`. See [Testing answers](eval.md). |
 | `gallery` | `boolean` | `false` | Serves the state gallery. See [`gallery`](#gallery). |
 
-A wrong `basePath`, a duplicate bot ID, an empty `bots` list, an unsupported conversation store, `files` with `openaiConversations()` or with a bot whose `attachments.maxPerConversation` × `maxBytes` passes 50 MB once Base64-encoded, a bot with `handoff` but no `onHandoff`, or a bot whose forms the model may show but no `onLead` throws a `TypeError` when the route loads. A missing key or a missing or weak secret doesn't stop the route from loading. Instead, requests that need it answer `bot_unavailable`, and `onError` receives the reason. In development (`next dev`), the chat itself says what to fix.
+A wrong `basePath`, a duplicate bot ID, an empty `bots` list, an unsupported conversation store, `files` with `openaiConversations()` or with a bot whose `attachments.maxPerConversation` × `maxBytes` passes 50 MB once Base64-encoded, a bot with `handoff` but neither `onHandoff` nor `liveChannel`, a bot with `handoff.live` but no `liveChannel`, a `liveChannel` whose `name` isn't 1–32 lowercase letters, digits or dashes, or a bot whose forms the model may show but no `onLead` throws a `TypeError` when the route loads. A missing key or a missing or weak secret doesn't stop the route from loading. Instead, requests that need it answer `bot_unavailable`, and `onError` receives the reason. In development (`next dev`), the chat itself says what to fix.
 
 ### Handler limits
 
@@ -479,7 +506,7 @@ Without `onError`, askdare logs one `console.error` line with the code, what wen
 | `message` | `string` | What went wrong, for you: a missing key, a model the project can't use. Never shown to visitors. |
 | `cause` | `unknown` | The underlying error, with any API key cut down to its prefix. Optional. |
 
-`code` is one of `invalid_input`, `unauthorized`, `session_expired`, `not_found`, `rate_limited`, `budget_exceeded`, `bot_unavailable`, `content_blocked` (reserved, not sent yet), `timeout`, `upstream_error` or `internal_error`. The codes at status 500 and up are `internal_error` (500), `upstream_error` (502), `bot_unavailable` (503) and `timeout` (504). [Protocol](protocol.md#error-codes) explains each one.
+`code` is one of `invalid_input`, `unauthorized`, `session_expired`, `not_found`, `rate_limited`, `budget_exceeded`, `bot_unavailable`, `content_blocked`, `timeout`, `upstream_error` or `internal_error`. The codes at status 500 and up are `internal_error` (500), `upstream_error` (502), `bot_unavailable` (503) and `timeout` (504). [Protocol](protocol.md#error-codes) explains each one.
 
 ### `onUsage`
 
@@ -514,6 +541,7 @@ It may be async. askdare calls it after the stream has closed, so it never delay
 | `usage` | `ChatTokenUsage` | `inputTokens`, `cachedInputTokens`, `cacheWriteTokens`, `outputTokens` and `reasoningTokens`, summed over the turn's model calls. Cached and cache-write tokens are part of the input; reasoning tokens are part of the output. |
 | `steps` | `number` | Model calls in the turn: one, plus one after each round of tool calls. |
 | `tools` | `ChatToolCallReport[]` | One per tool call: `name`, `startedAt`, `durationMs`, `outcome` (`ok`, `error` or `timeout`), `kind` (`function`, `http`, `mcp` or `web_search`) and, for `http`, the server's `status` code when it answered. Never the arguments, the result, a URL or headers. |
+| `costUsd` | `number \| undefined` | What the model provider says it charged for the turn, in US dollars, apart from a compaction's. Only on [OpenRouter](providers.md#costs), and only when every model call of the turn reported it. |
 | `compaction` | `ChatCompactionReport \| undefined` | Only when the turn made a [compaction](#compaction) due: its `usage` (as above, apart from the turn's), `durationMs`, and `outcome`: `compacted`; `conflict` (the visitor wrote again first, so it was dropped); `skipped` (a budget couldn't hold it, or the conversation stopped compacting); or `failed`. The report then comes once the compaction has ended. |
 
 The pseudonyms change when `CHAT_SECRET` rotates. A turn that fails mid-stream reports the usage askdare saw, which can be less than what OpenAI bills; [Costs](costs.md) explains the difference.
@@ -591,9 +619,11 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `conversationId` | `string` | The conversation in your conversation store: the same ID `onFeedback` gets. Never sent to the browser. |
 | `itemId` | `string` | The answer's ID in the conversation, the `itemId` `onFeedback` gets when the visitor rates it. Absent for a replaced or withheld answer, and when the store reported none. |
 | `startedAt` | `number` | When the turn started, in epoch milliseconds: the same value as in its `onUsage` report. |
+| `model` | `string` | The model that answered, as in `onUsage`. |
 | `input` | `string` | What the visitor sent, after `onInput`. Empty when they sent only files. |
 | `attachments` | `number` | How many files the visitor attached. |
 | `answer` | `string \| undefined` | The answer the visitor saw, with its `[n]` source markers. The replacement when output checks replaced it; `undefined` when they withheld it. |
+| `ai` | `boolean` | Whether `answer` has text the model wrote, one that `onOutput` redacted included: `false` for a withheld answer or one without text. It states the fact even with [`transparency.marking: false`](#transparency). |
 | `citations` | `ChatTranscriptCitation[]` | The sources shown with the answer: `index` (the `[n]` marker), `title` and `url` when there is one. Empty for a withheld answer. |
 | `check` | `'allowed' \| 'replaced' \| 'withheld'` | What output checks decided. Absent for bots without them. |
 | `reason` | `string` | Why the answer ended: `completed`, `max_steps`, `max_output_tokens` or `content_filter`. |
@@ -640,13 +670,14 @@ It must be a literal in the route file. It is the longest a streamed answer may 
 
 | Variable | Read by | Meaning |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | `createChatHandler`, `npx @boldare/askdare kb sync`, `npx @boldare/askdare doctor` | The OpenAI API key. Default for `openaiApiKey`. Required. |
+| `OPENAI_API_KEY` | `createChatHandler`, `npx @boldare/askdare kb sync`, `npx @boldare/askdare doctor` | The OpenAI API key. Default for `openaiApiKey`. Required, unless the handler has another `provider` and nothing else uses OpenAI, such as `openaiEmbedder()`. |
+| `OPENROUTER_API_KEY` | `openRouter()`, `npx @boldare/askdare doctor` | The [OpenRouter](providers.md) API key. Default for its `apiKey`. Needed only with `provider: openRouter()`. |
 | `CHAT_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `secret`. Required. `doctor` signs its request to your app with it. |
 | `CHAT_SECRET_PREVIOUS` | `createChatHandler`, `npx @boldare/askdare doctor` | Former secrets, comma-separated. Default for `previousSecrets`. |
 | `IDENTITY_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `identitySecret`. Optional: without it, identity is off. |
 | `TURNSTILE_SECRET_KEY` | `turnstile()` | Default for `secretKey`, read at the first human check. Needed only for a bot with `security.humanVerifier: turnstile(…)`. |
 | `ADMIN_SECRET` | `createChatHandler` | Signs in to the [admin console](admin.md#3-sign-in) as an `owner` on every bot. At least 32 random characters, different from `CHAT_SECRET` and `IDENTITY_SECRET`. Needed only for `admin.console` without `allow`. Read on the first console request. |
-| `ASKDARE_DISABLED` | `createChatHandler` | The kill switch. When it is exactly `true`, every bot answers `bot_unavailable`. askdare reads it on every request. |
+| `ASKDARE_DISABLED` | `createChatHandler` | The kill switch. When it is exactly `true`, every bot answers `bot_unavailable`, and so does the live channel's inbound route. askdare reads it on every request. |
 | `KB_VECTOR_STORE_ID` | `npx @boldare/askdare kb sync` | The vector store to sync, unless you pass `--store`. |
 | `ASKDARE_MODEL` | `npx @boldare/askdare doctor` | `doctor` reports it when it is missing or empty and your `askdare.config` uses it. The server doesn't read it; your config does. |
 | `VERCEL` | `createChatHandler` | Set by Vercel. With `trustProxy: 'auto'`, askdare then reads the client IP the Vercel way. |

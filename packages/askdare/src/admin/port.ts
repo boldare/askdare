@@ -46,6 +46,22 @@ export interface AdminTurnRecord extends AdminRecordKey {
   readonly errorCode?: ErrorCode | undefined;
   /** The turn's usage plus its compaction's, if any. */
   readonly usage: ChatTokenUsage;
+  /**
+   * Web searches the turn ran, as OpenAI bills them (ADR-0038), the count `onUsage` reports.
+   * Absent when there were none, and in records written before 0.9: a store reads it as 0.
+   */
+  readonly webSearchCalls?: number | undefined;
+  /**
+   * What the provider says it charged for the turn, in US dollars (ADR-0042); with `costPartial`,
+   * the part of it that is known. Absent on OpenAI, and when no model call reported a charge. A
+   * store treats anything but an amount from 0 to 1,000,000 as absent, before it writes.
+   */
+  readonly costUsd?: number | undefined;
+  /**
+   * The turn may have cost more than `costUsd`, or something without one: a model call that was
+   * stopped, failed or tried again reported no charge, and may have been billed.
+   */
+  readonly costPartial?: true | undefined;
   readonly steps: number;
   /** Names and outcomes only, as `ChatToolCallReport` without timings. */
   readonly tools: readonly {
@@ -156,6 +172,22 @@ export interface AdminDayRow {
   readonly failed: number;
   readonly unanswered: number;
   readonly usage: ChatTokenUsage;
+  /**
+   * The turns' web searches (`AdminTurnRecord.webSearchCalls`). Stores since 0.9 always set it;
+   * absent, as from a store written before, it reads as 0.
+   */
+  readonly webSearchCalls?: number | undefined;
+  /**
+   * The sum of the turns' `AdminTurnRecord.costUsd`. Absent when no turn has one, and from a store
+   * that doesn't keep it. It is the row's whole cost unless `costUncoveredTurns` is set.
+   */
+  readonly costUsd?: number | undefined;
+  /**
+   * How many of the turns `costUsd` may miss a part of: those with `costPartial`, and those that
+   * used tokens without a `costUsd`. Without `costUsd`, only those with `costPartial`: the others
+   * say nothing, as on OpenAI. Set only when there are any.
+   */
+  readonly costUncoveredTurns?: number | undefined;
 }
 
 /** Handoffs per final state. */

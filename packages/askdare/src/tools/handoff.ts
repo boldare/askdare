@@ -23,6 +23,14 @@ export const HANDOFF_DESCRIPTION: string = [
   'You will be told whether the request went through; tell the visitor in your own words.',
 ].join(' ');
 
+/** The description of a bot with live chat (ADR-0044): a person may join this very chat. */
+export const LIVE_HANDOFF_DESCRIPTION: string = [
+  'Ask a person from the team to take over: they get a request and may join this chat to write to the visitor here.',
+  'Call it when the visitor asks for a person, when you cannot help with what they need, for a complaint, for a sensitive matter, or for a sales enquiry a person should handle.',
+  'Call it at most once per answer. Do not call it again after the conversation says a person was already asked.',
+  'You will be told whether the request went through; tell the visitor in your own words.',
+].join(' ');
+
 /** The call's arguments as JSON Schema, for strict mode: every field required, `summary` nullable. */
 export function handoffParameters(summary: boolean): Record<string, unknown> {
   return {
@@ -89,6 +97,12 @@ const SENTENCES: Readonly<Record<HandoffState, string>> = {
   failed:
     'The request could not reach the team. Apologise, suggest trying again later, and keep helping if you can.',
   limited: 'A person was already asked in this conversation; they will get back to the visitor.',
+  waiting:
+    'The request reached the team’s live chat, and a person may join this chat soon. Tell the visitor in one short sentence that they can write to the person here; after this answer you stay silent until the chat with the person ends.',
+  // A model's call only ever ends `waiting`; the other live states come from the live channel.
+  live: 'A person from the team joined the chat.',
+  ended: 'The chat with the person from the team has ended.',
+  missed: 'Nobody from the team joined the chat in time.',
 };
 
 /** The fixed output of a `handoff` call. */
@@ -107,7 +121,7 @@ export function handoffOutput(
 }
 
 const output = z.object({
-  state: z.enum(['requested', 'sent', 'saved', 'unavailable', 'failed', 'limited']),
+  state: z.enum(['requested', 'sent', 'saved', 'unavailable', 'failed', 'limited', 'waiting']),
   form: z.string().optional(),
   purpose: z.enum(['handoff', 'message']).optional(),
   locale: z

@@ -139,6 +139,8 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 The report holds pseudonyms, never message text. A turn that breaks off mid-answer reports what askdare received, while OpenAI may bill a little more, so compare with the OpenAI dashboard now and then.
 
+On [OpenRouter](providers.md#costs), the report also has `costUsd`, what the turn was charged, so there is nothing to multiply.
+
 ## Choosing a model
 
 The model decides most of the bill, which is why askdare never picks one for you.
@@ -178,7 +180,7 @@ With a store that keeps the items, `limits.compactAt` has askdare compact a conv
 
 What one compaction costs:
 
-- **One extra request.** It reads the turn's prompt cache, so on terra at 82k tokens it cost 0.0085 USD and wrote 862 output tokens. It takes up to about 15 s, after the answer, so nobody waits for it.
+- **One extra request.** It reads the turn's prompt cache, so on terra at 82k tokens it cost 0.0085 USD and wrote 862 output tokens. It takes up to about 15 s, after the answer, so nobody waits for it. askdare adds about 90 tokens that say what the summary must keep.
 - **One cache miss.** The first model call after it starts from a new, short prefix (a few thousand tokens) that isn't cached yet.
 - **Budgets.** askdare reserves the window as cached input plus 2,000 output tokens before it runs, and charges what it used, like a model call of the turn. It sets `max_output_tokens` to 20,000 because the API requires that for a compaction, but doesn't reserve it.
 
@@ -208,6 +210,10 @@ The extra call counts against `maxSteps` and the budgets like a tool round: askd
 - **The `handoff` and `show_form` tools' definitions are input on every model call** of a bot that offers them to the model, like `suggest_replies`: a few hundred tokens each, more for `show_form` with many forms and long descriptions. They sit in the stable part of the prompt, so on models with prompt caching they are mostly billed as cached input after the first message.
 - **The visitor's "Talk to a person" button and sending a form run no model call.**
 - **A model that hands over or shows a form before answering** takes one more call, like any tool round. See [Handoff to a person](handoff.md#costs) and [Forms and leads](forms.md#costs).
+- **Live chat runs no model call** while a person is asked or writing: the visitor's messages go to your team, not to the model, and count against `handoff.live.limits`, not the token budgets. What both sides write is added to the conversation's size, at 2 characters a token, so the bot's next turn reserves it before the model reads it, up to three quarters of each daily budget.
+- **Polling `POST /live`** costs one store read about every 3 seconds per open chat while it's waiting or live and the page is visible, 15 seconds after a quiet minute: one indexed query (Postgres), a map lookup (memory) or one `GET` with no tokens (OpenAI Conversations), plus a function invocation on serverless hosts.
+- **After a live chat,** the model reads what the person and the visitor wrote as context, at normal input cost, so long live chats grow each later turn's input. However long it was, the conversation's history brings a turn's reservation to three quarters of each daily budget at most, by that budget's own size (150,000 tokens of the default `dailyTokensPerIp`), so the bot can answer again while no more than a quarter of the day's budget is used: on the same day, or on the next UTC day before others at the same address, or for the same bot, used more. Two consequences: the real usage of such a turn can pass the budget that capped it, one such turn at a time, and stops the later ones that day; and a bot that then calls a tool may have no budget left for the next model call, and answers without it. Item stores compact it as any long conversation ([Long conversations and compaction](#long-conversations-and-compaction)).
+- **Suggest `handoff.limits.perConversation: 2` for live bots,** so a visitor whose chat was missed can ask again later; each request costs a person's attention, not tokens.
 
 ## Knowledge base
 
@@ -218,11 +224,12 @@ The extra call counts against `maxSteps` and the budgets like a tool round: askd
 
 ## Web search
 
-Only for a bot with [`webSearch`](knowledge-base.md#web-search-as-a-fallback). At the time of writing OpenAI bills $10 per 1,000 searches plus the search content as input tokens at the model's rate, a fixed block of 8,000 input tokens per search for its small models ([pricing](https://developers.openai.com/api/docs/pricing#built-in-tools)).
+Only for a bot with [`webSearch`](knowledge-base.md#web-search-as-a-fallback). At the time of writing (checked on 2026-12-04) OpenAI bills $10 per 1,000 searches, whatever the model, plus the search content as input tokens at the model's rate, a fixed block of 8,000 input tokens per search for its small models ([pricing](https://developers.openai.com/api/docs/pricing#built-in-tools)).
 
 - **Tokens.** Before a message, askdare reserves 8,000 input tokens for each search the message may run (`limits.perTurn`, 2 by default: 16,000 tokens), on top of the usual estimate, and replaces the reservation with what OpenAI reports when the message ends.
 - **The fee** isn't tokens, so it is bounded by counting searches: at most `perTurn` per message (`max_tool_calls` on each request, plus one for file search on a vector-store bot, which shares that cap), `perVisitorPerDay` per visitor and per IP, and `perBotPerDay` for the bot. With the defaults, a bot runs at most 200 searches a day: about $2 in fees, plus up to 1.6 million input tokens. The counters can go a little over: on a vector-store bot a response may run one search past them, when the model skips the file search that `max_tool_calls` leaves room for, and messages running at the same time each see what was left when they started. Pages a reasoning model opens count against the limits too, though OpenAI doesn't bill them.
 - **What a message ran.** `onUsage` gets `webSearchCalls`, the searches OpenAI billed (opening a page is free), so you can price the fee: `webSearchCalls × fee`. Their content tokens are already in `usage`. Its `tools` lists each search with `kind: 'web_search'`, its duration and outcome, never its query.
+- **In the admin console.** With an [admin store](admin.md), each turn's record keeps the same count and the daily rows sum it, so the [dashboard](admin.md#4-add-the-dashboard) prices it when you pass the fee: `adminDashboard({ toolPrices: { webSearch: { per1000Calls: 10 } } })`, in your currency, beside the token `prices`. Without it, the dashboard counts the searches and shows "no price" for their fee.
 - **`fallback` with your own index** searches only when the index found nothing, so most messages cost no search.
  3,100 tokens per image and 4,000 per PDF page before the message: enough for any image and for Letter or A4 pages on current models (measured on 2026-11-30, see [what a file costs](attachments.md#what-a-file-costs)). A 40-page PDF, the default `maxPdfPages`, reserves 160,000 tokens, most of the default `dailyTokensPerIp`.
 - Every model call reads the files again. A bot with tools reserves the files once per call it actually makes, so a large PDF can mean the model answers without calling tools when the visitor's budget can't hold another call.

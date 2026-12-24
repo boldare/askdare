@@ -1,0 +1,186 @@
+# @boldare/askdare-slack
+
+A live channel for [`@boldare/askdare`](https://www.npmjs.com/package/@boldare/askdare): each request for a person opens a thread in a Slack channel, your team chats with the visitor from that thread, and a ✅ on any message in it ends the chat.
+
+**[askdare website and docs](https://askdare.vercel.app)** · [GitHub](https://github.com/boldare/askdare/tree/main/packages/askdare-slack)
+
+When a visitor asks for a person, or the bot hands over, a bot with live chat (`handoff.live`) passes the request to its live channel ([Live chat](https://askdare.vercel.app/docs/handoff#live-chat)). `slackLiveChannel()` is that channel for a team on Slack ([ADR-0044](https://github.com/boldare/askdare/blob/main/docs/adr/0044-live-chat.md), decision 8):
+
+- **The request** is posted to your channel as plain text, with the reason, the contact details and the content the bot allows. Its thread is the chat.
+- **The visitor's messages** arrive in the thread while the bot stays silent.
+- **Your team replies in the thread**, and each reply shows in the visitor's chat within a few seconds, labelled "Team" (or the person's name with `names`, and their Slack picture with `avatars`), with Slack's formatting.
+- **A ✅ reaction on any message in the thread** ends the chat, and the bot answers again.
+
+A bot without live chat gets the same post, one-way: the team then writes to the visitor by email.
+
+The add-on calls Slack's Web API over `fetch` and checks Slack's signatures with `node:crypto`. It has no dependencies and no Slack SDK. Each team creates its own internal Slack app from the [manifest below](#set-up-slack); there is no Marketplace app.
+
+## Install
+
+```bash
+npm install @boldare/askdare-slack
+```
+
+## Use
+
+```ts
+// askdare.config.ts
+import { defineBot } from '@boldare/askdare';
+
+export const bots = [
+  defineBot({
+    id: 'support',
+    // …
+    handoff: {
+      form: 'handoff',
+      content: 'summary', // what the team sees in the request (ADR-0030)
+      limits: { perConversation: 2 },
+      live: true, // or { waitMinutes, idleMinutes, names, limits }
+    },
+  }),
+];
+```
+
+```ts
+// app/api/chat/[...path]/route.ts
+import { createChatHandler } from '@boldare/askdare/next';
+import { slackLiveChannel } from '@boldare/askdare-slack';
+import { bots } from '../../../../askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  liveChannel: slackLiveChannel({
+    token: process.env.SLACK_BOT_TOKEN ?? '',
+    signingSecret: process.env.SLACK_SIGNING_SECRET ?? '',
+    channel: process.env.SLACK_HANDOFF_CHANNEL ?? '', // a channel ID, such as C0123456789
+  }),
+});
+```
+
+Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.example/api/chat/handoff/slack` with the default base path. The options are checked when the route loads: a wrong one throws a `TypeError` that names it, and no request is made until the first handoff.
+
+## Options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `token` | required | The app's bot token, `xoxb-…`. A user token (`xoxp-…`) is refused: its posts would look like a person's and come back as replies. |
+| `signingSecret` | required | The app's signing secret. It is how the add-on knows a request comes from Slack. |
+| `channel` | required | A channel ID such as `C0123456789`, not the channel's name. Or a function of the bot's ID, for a channel per bot: `(bot) => (bot === 'sales' ? 'C0SALES' : 'C0SUPPORT')`. |
+| `names` | `false` | Reads each person's full name (or, without one, their display name) with `users.info`, which needs the `users:read` scope, and keeps it for an hour. The chat shows it only for a bot with `handoff.live.names`; otherwise it says "Team". |
+| `avatars` | `false` | Reads each person's Slack picture (its 72 px size) with the same `users.info` call, scope and hour. The chat shows it only for a bot with `handoff.live.names`, in place of the person's initials. See [Pictures](#pictures). |
+
+## Set up Slack
+
+1. **Create the app from a manifest.** At [api.slack.com/apps](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**, pick your workspace, and paste this, with your own Request URL:
+
+   ```yaml
+   display_information:
+     name: Website chat
+     description: Visitors' requests for a person, from the website chat.
+   features:
+     bot_user:
+       display_name: Website chat
+       always_online: false
+   oauth_config:
+     scopes:
+       bot:
+         - chat:write
+         - channels:history
+         - reactions:read
+         # - groups:history   # instead of channels:history, for a private channel
+         # - users:read       # only with names or avatars: true
+   settings:
+     event_subscriptions:
+       request_url: https://your-site.example/api/chat/handoff/slack
+       bot_events:
+         - message.channels
+         - reaction_added
+         # - message.groups   # instead of message.channels, for a private channel
+     org_deploy_enabled: false
+     socket_mode_enabled: false
+     token_rotation_enabled: false
+   ```
+
+   - **The fewest scopes:** `chat:write` posts the requests and the visitor's messages, `channels:history` (or `groups:history`) reads a request's metadata once per thread and finds the thread of a message that gets a ✅, and `reactions:read` hears the ✅. Add `users:read` only with `names: true` or `avatars: true`.
+   - **Socket Mode stays off:** it needs a process that runs all the time, which serverless hosts don't have. Slack calls the Request URL instead.
+   - **Token rotation stays off:** the add-on takes one long-lived bot token.
+2. **Install it** to the workspace (**Install App**), and copy the **Bot User OAuth Token** (`xoxb-…`) into your app's environment as `SLACK_BOT_TOKEN`. Copy the **Signing Secret** (**Basic Information**, App Credentials) as `SLACK_SIGNING_SECRET`. Never put either in code or in a client bundle.
+3. **Invite the app to the channel:** in Slack, `/invite @Website chat` in the channel. Copy the channel's ID (the channel's details, at the bottom) as `SLACK_HANDOFF_CHANNEL`.
+4. **Deploy, then verify the Request URL.** Slack checks the URL with a signed challenge, which the route answers only once the deployment has the signing secret. In the app's settings, **Event Subscriptions**, the Request URL must show **Verified**; press **Retry** after a deploy if it doesn't.
+5. **Check it:** `npx @boldare/askdare doctor` lists "Live chat is on, through the live channel slack". Then press **Talk to a person** in the chat.
+
+## In the thread
+
+- **The request:** a plain-text message with the reason, who asked, the language and time, the handoff ID, the visitor's pseudonym, the signed-in user, the contact details, and the summary and messages when the bot's `content` adds them. Every line of the summary, of a message and of a field with more than one line starts with `>`, so nothing a visitor types can pass for another part of the request. The contact details are marked as typed by the visitor and not verified, unless they are only the signed-in user's address. The conversation's ID is not in it. A request longer than 4,000 characters leaves out the oldest messages first, so Slack never splits it. Its [message metadata](https://docs.slack.dev/messaging/message-metadata) holds `{ event_type: 'askdare_handoff', event_payload: { ref } }`: `ref` is a reference to the conversation, encrypted with your `CHAT_SECRET`.
+- **The instructions,** first in the thread: "Reply in this thread to chat with the visitor. Only text reaches them: files, edits and deletions don’t. React with ✅ to any message here to end the chat. Every post here that starts with “Visitor” is the visitor’s, to its end; this app’s other posts are askdare’s."
+- **The visitor's messages,** each as a reply: the label **Visitor** over a quote with the text as typed, line breaks included. Slack draws the quote's bar beside every line, and the add-on's own posts have none, so a visitor who types "The chat has ended…" can't pass it off as the add-on's. In notifications and for screen readers it is one line that starts with "Visitor:". A quote Slack refuses (it documents no size limit for one) is posted as that line. Nothing in it is parsed: a `<!channel>`, `@here` or `<https://…|label>` typed by a visitor stays text: nobody is notified, nothing is linked or unfurled, and `*`, `_`, `~` and backticks don't format.
+- **Your replies** reach the visitor with Slack's formatting, as the Markdown the chat renders (below). Mentions become plain text (`@someone`, `#channel`, `@here`), and anything else that Markdown or HTML would read shows as typed. The chat renders it through its Markdown sanitizer, with its link allowlist. At most 4,000 characters each; a longer reply is cut at a line's end when one is near.
+- **Files** don't reach the visitor: the add-on answers "Files don’t reach the visitor. Write your answer as text in this thread." Edits, deletions and other apps' posts are ignored. A reply also sent to the channel counts as a reply.
+- **The end:** a ✅ (`:white_check_mark:`) on any message in the thread (the request, the instructions, the visitor's messages or your replies), by anyone in the channel. When the chat ends, the thread says why: you ended it, nobody wrote for `idleMinutes`, nobody joined within `waitMinutes`, or the visitor's conversation is gone. After that, replies in the thread reach nobody, and the first one is answered with the last of these sentences.
+- **A one-way request** (a bot without `live`) has no metadata and no instructions; its last line says replies there don't reach the visitor, with the visitor's email if they left one.
+
+### Formatting in replies
+
+What Slack sends for a reply (its `mrkdwn`) becomes Markdown for the chat:
+
+| In Slack | In the chat |
+| --- | --- |
+| `*bold*` | **bold** (`**bold**`) |
+| `_italic_` | *italic* (`_italic_`) |
+| `~strike~` | strikethrough (`~~strike~~`) |
+| `` `code` `` | inline code |
+| ```` ```code block``` ```` | a code block, on its own lines even when written mid-line |
+| `> quote` | a block quote; `>>>` quotes the rest of the message |
+| `• item`, nested `◦` and `▪` | a bulleted list, nested by indentation |
+| `1. item` | a numbered list, when it starts at 1 or follows a list item |
+| `<https://…\|label>` | a link, for http(s) and mailto only; any other address shows its label |
+| `<https://…>` | the address as a link |
+| `<@U…>`, `<#C…\|name>`, `<!here>` | `@name` or `@someone`, `#name` or `#channel`, `@here`, as plain text |
+| A line break | a line break |
+| `:emoji:` | as typed |
+
+- **Formatting counts where Slack formats it:** the opening mark not after a letter or digit and before something other than a space, the closing one after something other than a space and not before a letter or digit, on one line. So `snake_case` and `2*3*4` stay as typed. Nothing is formatted inside code.
+- **Everything else shows as typed:** characters that would be Markdown or HTML are escaped (`<b>`, `# heading`, `- item`, `[x](…)`, `|` tables, `&copy;`), a web address written as text isn't linked again, and leading spaces are dropped so nothing becomes a code block.
+- **Slack's own escaping** (`&amp;`, `&lt;`, `&gt;`) is decoded once, so `<b>` typed in Slack shows as `<b>`.
+
+## Security
+
+- **Every request to the Request URL is verified:** the `X-Slack-Signature` HMAC-SHA256 over `v0:<timestamp>:<raw body>`, compared in constant time, and a timestamp within five minutes, before the body is parsed. Anything else gets a bare `401`, the URL challenge included. Bodies over 64 KB are refused.
+- **Slack's retries are applied once:** askdare claims each `event_id` for 10 minutes in the limits store (use Upstash with several instances).
+- **Only this app's requests count:** a reply or a ✅ is matched to a chat through the request message's metadata, read with `conversations.history` and kept per instance, and only when that message was posted by the app Slack names in the event (`api_app_id`). Another app that copies a reference into its own message gets nothing. A ✅ event names only the message it is on, so for a message whose thread the instance doesn't know (it didn't post it or see it as a reply), `conversations.replies` reads that message's thread once, the request first, under the same scope and the same check.
+- **The app's own posts are skipped** (`bot_id`), as are other bots'.
+- **Inert both ways,** as above: the visitor can't mention, link or format in Slack, nor pass their words off as the add-on's, and a person's text reaches the chat as sanitized Markdown.
+- **Nothing private logged:** the add-on logs only a setup mistake ([Troubleshooting](#troubleshooting)), once per Slack error code, and its warning and errors carry a method, a status and Slack's error code at most, never the token, the secret or a message's text. The token goes in the `Authorization` header only.
+- **What's left:** anyone in the workspace can read a request's metadata. With the signing secret too, they could write into that conversation as the team (`THREAT_MODEL.md`, T46). Keep the secret in your environment only. A leaked bot token can post wherever the app is a member. Everyone who can reply in the channel speaks to the visitor as your team, so use a channel that isn't shared with other organizations (Slack Connect).
+
+## Limits and timing
+
+- **Slack's three seconds:** the route answers Slack's events at once. A reply in a thread the instance hasn't seen yet costs one `conversations.history` call first, within about two seconds; if Slack doesn't answer it in time, or limits it, the route answers `503` and Slack sends the event again.
+- **Rate limits:** `chat.postMessage` allows about one message per second per channel. A `429` gets one retry after its `Retry-After`, within the call's ten seconds; otherwise the visitor sees a delivery error and can send again. Internal apps keep Slack's Tier 3 for `conversations.history`; the 2025 limit of one request a minute applies only to commercially distributed apps outside the Marketplace.
+- **No polling of Slack:** replies and ✅ arrive as events. `conversations.replies` is called only for a ✅ on a message whose thread the instance doesn't know, once per message and instance, with `limit: 1`; it has the same Tier 3 limit as `conversations.history` for internal apps.
+
+## Troubleshooting
+
+- **Replies or ✅ do nothing, and the server log says** `[askdare] slackLiveChannel: replies and ✅ in Slack are ignored until this is fixed: Slack refused conversations.history (missing_scope).` The app can't read the request message, so it can't tell which chat a reply belongs to. Add `channels:history` to the manifest's bot scopes, or `groups:history` for a private channel, and reinstall the app. The warning comes once per Slack error code and instance, and names nothing but the method, the code and a hint.
+- **`not_in_channel` or `channel_not_found`** in that warning, or in a failed handoff: invite the app to the channel (`/invite @Website chat`), and check that `channel` is the channel's ID, not its name.
+- **Nothing arrives at all:** check that the Request URL shows **Verified** in the app's **Event Subscriptions**, that it subscribes to `message.channels` (or `message.groups`) and `reaction_added`, and that the deployment has the right `SLACK_SIGNING_SECRET`: a request with a wrong signature gets a bare `401`, and Slack lists the failed deliveries there.
+- **While `ASKDARE_DISABLED` is `true`,** the route answers `503`, so replies and ✅ don't reach the visitor. Slack sends each event again at once, after about 1 minute and after about 5 more, then gives up; write a lost reply again. If Slack turned the app's events off meanwhile, turn them on in **Event Subscriptions**.
+- **A file in the thread** gets the answer that files don't reach the visitor, once per file, even when Slack sends the event again.
+
+## Pictures
+
+By default a person's message shows their initials (or a person icon without a name). With `avatars: true` and a bot with `handoff.live.names`, it shows their Slack picture instead:
+
+- **The visitor's browser loads the picture from Slack's servers** (`*.slack-edge.com`), so Slack sees the visitor's IP address and when they chatted. No referrer is sent. That is why it is off by default: turn it on when your privacy notice covers it.
+- **Only pictures people uploaded** show: Slack's default pictures come from Gravatar, and the add-on leaves them out, so those people keep their initials. A picture that doesn't load gives way to the initials too.
+- **The chat's iframe allows them:** with `avatars`, the channel lists `https://*.slack-edge.com` as its picture origin, and the embed page's `img-src` adds it for a bot with names. A chat you render yourself with `@boldare/askdare/react` on a page with its own Content Security Policy needs `img-src https://*.slack-edge.com` there.
+
+## What leaves your app
+
+What Slack receives and keeps under your workspace's retention: each request with the report's fields and the content the bot allows, the encrypted reference in its metadata, every message the visitor writes during a live chat, and the closing sentences. What the add-on reads from Slack: the request message once per thread and instance, the thread's first message for a ✅ on a message whose thread it doesn't know, and, with `names` or `avatars`, each person's profile names and picture address. With `avatars`, each visitor's browser loads the pictures from Slack. See [Privacy](https://askdare.vercel.app/docs/privacy#live-chat).
+
+## Try it in a free workspace
+
+Maintainers test a release against a free Slack workspace with a public tunnel to a local app: see [Live testing](https://github.com/boldare/askdare/blob/main/docs/live-testing.md#the-slack-live-channel-in-a-free-workspace).

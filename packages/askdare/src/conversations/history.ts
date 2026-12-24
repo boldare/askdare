@@ -5,7 +5,12 @@ import { citationKey } from '../knowledge/passages';
 import type { ApprovalState } from '../protocol/approval';
 import type { FormPurpose, HistoryForm } from '../protocol/forms';
 import type { HandoffState } from '../protocol/handoff';
-import type { HistoryCitation, HistoryMessage } from '../protocol/history';
+import {
+  type HistoryCitation,
+  type HistoryMessage,
+  type LiveNotice,
+  MAX_NOTICES,
+} from '../protocol/history';
 import { normalizeReplies } from '../protocol/replies';
 import { isToolUiList, MAX_TOOL_UI, type ToolUi } from '../protocol/tool-ui';
 import { HANDOFF, handoffArguments, readHandoffOutput } from '../tools/handoff';
@@ -17,7 +22,14 @@ import {
 } from '../tools/outputs';
 import { formShown, SHOW_FORM, showFormName } from '../tools/show-form';
 import { storedGuardNote } from './guard-notes';
-import { type HandoffNote, isFormValues, storedHandoffNote } from './handoff-notes';
+import {
+  type HandoffNote,
+  isFormValues,
+  type LiveNote,
+  type LiveState,
+  storedHandoffNote,
+  storedLiveNote,
+} from './handoff-notes';
 import { storeFailure } from './owner';
 import type { ConversationStore, StoredCitation, StoredItem } from './port';
 import type {
@@ -166,6 +178,8 @@ interface Turn {
   plain: boolean;
   /** Handoff and form notes in this turn, oldest first (ADR-0030, ADR-0031). */
   readonly notes: HandoffNote[];
+  /** Live chat states noted in this turn, oldest first (ADR-0044). */
+  readonly live: LiveState[];
   /**
    * The call its answer asked the visitor to approve (ADR-0038), and how it ended once answered;
    * `null` once its card couldn't be shown, which still takes the turn's one card.
@@ -225,11 +239,16 @@ function readTurns(
   checked: boolean,
   knowledge: boolean,
   approve: ApprovalReader | undefined,
+  names: boolean,
 ): { messages: HistoryMessage[]; turns: Turn[] } {
   const messages: HistoryMessage[] = [];
   const turns: Turn[] = [];
   const outputs = new Map<string, string>();
-  const newTurn = (): Turn => ({ calls: [], answer: undefined, plain: true, notes: [] });
+  const newTurn = (): Turn => ({ calls: [], answer: undefined, plain: true, notes: [], live: [] });
+  // A person's message follows its note (ADR-0044): theirs, not an answer of the turn.
+  let person:
+    | { readonly name?: string | undefined; readonly avatar?: string | undefined }
+    | undefined;
   // A form's values follow its sent note; anywhere else, the same text is a visitor's message.
   let afterSentNote = false;
   let turn = newTurn();
@@ -278,6 +297,29 @@ function readTurns(
     const followsSent = afterSentNote;
     afterSentNote = false;
     if (followsSent && isFormValues(item)) continue;
+    const author = person;
+    person = undefined;
+    const live = storedLiveNote(item);
+    if (live) {
+      if (live.kind === 'state') turn.live.push(live.state);
+      else if (live.kind === 'person') person = live;
+      continue;
+    }
+    if (author && item.type === 'message' && item.role === 'assistant') {
+      // Never rated, never settled by a guardrail, never carrying the turn's cards or options.
+      const message = historyMessage(item, false);
+      if (message) {
+        messages.push({
+          ...message,
+          citations: [],
+          attachments: 0,
+          author: 'person',
+          ...(names && author.name ? { name: author.name } : {}),
+          ...(names && author.avatar ? { avatar: author.avatar } : {}),
+        });
+      }
+      continue;
+    }
     const handoff = storedHandoffNote(item);
     if (handoff) {
       turn.notes.push(handoff);
@@ -361,7 +403,10 @@ function readTurns(
  * the server wrote (ADR-0030, ADR-0031). A note that names a form's call settles that form, and a
  * handoff state that names one goes to the answer the form is under.
  */
-function readHandoffs(turns: readonly Turn[]): {
+function readHandoffs(
+  turns: readonly Turn[],
+  current: LiveState | undefined,
+): {
   readonly states: (HandoffState | undefined)[];
   readonly forms: ShownForm[][];
   readonly origins: Map<string, FormOrigin>;
@@ -430,7 +475,87 @@ function readHandoffs(turns: readonly Turn[]): {
       }
     }
   });
+  // A live chat's states go to the answer under which it was asked (ADR-0044): the turn whose
+  // handoff is `waiting`, or the turn its first note is in when the visitor's button asked.
+  let chat: number | undefined;
+  turns.forEach((turn, index) => {
+    for (const state of turn.live) {
+      if (state === 'waiting') {
+        // The newest turn up to here whose own handoff waits: the model's call, or the form's note.
+        const asked = states.slice(0, index + 1).lastIndexOf('waiting');
+        chat = asked === -1 ? index : asked;
+      }
+      if (chat !== undefined) states[chat] = state;
+    }
+  });
+  // Only one live chat can be going on, the newest: one this page shows as going on while a newer
+  // page ended it, or as waiting while a newer page has a person writing, takes the state read.
+  const active = (state: HandoffState | undefined): boolean =>
+    state === 'waiting' || state === 'live';
+  const newest = states.findLastIndex(active);
+  states.forEach((state, index) => {
+    if (!active(state)) return;
+    if (index !== newest) states[index] = 'ended';
+    else if (current !== undefined) states[index] = current;
+  });
   return { states, forms, origins };
+}
+
+/**
+ * A live chat's state changes on the page (ADR-0044), each after the visible message before its
+ * note, by that message's ID. A long chat copies its state note forward with a message, unchanged
+ * (`server/live.ts`): a copy changed nothing, so it shows nothing. It has the time of the note it
+ * copies: the same as a state note before it on the page, or older than the live notes before it,
+ * or, for `live`, not the time of the message's note it comes with (a person's first message
+ * comes with the `live` note, at the same time). With `names`, a person joining has the name of their first message, and an end the name
+ * of the last one.
+ */
+function liveNotices(
+  oldestFirst: readonly StoredItem[],
+  shown: ReadonlySet<string>,
+  names: boolean,
+): Map<string, LiveNotice[]> {
+  const notices = new Map<string, LiveNotice[]>();
+  let after: string | undefined;
+  /** The page's latest state note, the newest time of any live note, and who wrote last. */
+  let previous: LiveNote | undefined;
+  let latest = 0;
+  let last: string | undefined;
+  oldestFirst.forEach((item, index) => {
+    if (shown.has(item.id)) after = item.id;
+    const note = storedLiveNote(item);
+    if (!note) return;
+    const newest = latest;
+    latest = Math.max(latest, note.at);
+    if (note.kind === 'person') last = note.name;
+    if (note.kind !== 'state') return;
+    const before = previous;
+    previous = note;
+    const next = oldestFirst[index + 1];
+    const along = next && storedLiveNote(next);
+    const copy =
+      (before?.kind === 'state' && before.state === note.state && before.at === note.at) ||
+      (note.state === 'waiting' && note.at < newest) ||
+      (note.state === 'live' &&
+        along !== undefined &&
+        along.kind !== 'state' &&
+        along.at !== note.at);
+    if (note.state === 'waiting') last = undefined;
+    if (copy || after === undefined) return;
+    const name = !names
+      ? undefined
+      : note.state === 'live'
+        ? along?.kind === 'person'
+          ? along.name
+          : undefined
+        : note.state === 'ended'
+          ? last
+          : undefined;
+    const list = notices.get(after) ?? [];
+    list.push({ state: note.state, at: note.at, ...(name ? { name } : {}) });
+    notices.set(after, list.slice(-MAX_NOTICES));
+  });
+  return notices;
 }
 
 /** The payloads a turn's calls define, within the limits; none when the reader fails. */
@@ -460,19 +585,35 @@ export function historyFromItems(
 /**
  * `historyFromItems` with the answers that may be rated: as while it streamed, only each turn's
  * final answer, and not one a guardrail replaced (ADR-0022): the visitor never saw the original,
- * and the replacement isn't the model's.
+ * and the replacement isn't the model's own. `generated` has every answer with the model's text, a
+ * redacted one included (ADR-0045).
  */
 export function historyPageFromItems(
   oldestFirst: readonly StoredItem[],
-  { replies, ui, checked = false, knowledge, approval }: Omit<HistoryRequest, 'signal'>,
+  {
+    replies,
+    ui,
+    checked = false,
+    knowledge,
+    approval,
+    names = false,
+    live,
+  }: Omit<HistoryRequest, 'signal'>,
 ): {
   readonly messages: HistoryMessage[];
   readonly rated: string[];
+  readonly generated: string[];
   readonly origins?: ReadonlyMap<string, FormOrigin> | undefined;
   readonly waiting?: ReadonlyMap<string, string> | undefined;
 } {
-  const { messages, turns } = readTurns(oldestFirst, checked, knowledge !== undefined, approval);
-  const handoffs = readHandoffs(turns);
+  const { messages, turns } = readTurns(
+    oldestFirst,
+    checked,
+    knowledge !== undefined,
+    approval,
+    names,
+  );
+  const handoffs = readHandoffs(turns, live);
   turns.forEach(({ answer }, index) => {
     const message = answer === undefined ? undefined : messages[answer];
     const state = handoffs.states[index];
@@ -483,6 +624,12 @@ export function historyPageFromItems(
       ...(state === undefined ? {} : { handoff: { state } }),
       ...(forms.length > 0 ? { forms } : {}),
     };
+  });
+  // What happened in a live chat, after the message it followed (ADR-0044).
+  const notices = liveNotices(oldestFirst, new Set(messages.map(({ id }) => id)), names);
+  messages.forEach((message, index) => {
+    const list = notices.get(message.id);
+    if (list) messages[index] = { ...message, notices: list };
   });
   // Each card under the answer that asked; a waiting one's arguments, for its fresh handle.
   const waiting = new Map<string, string>();
@@ -498,6 +645,10 @@ export function historyPageFromItems(
     const message = answer === undefined || !plain || card ? undefined : messages[answer];
     return message ? [message.id] : [];
   });
+  // A redacted answer is still the model's (ADR-0045); a card without text has nothing to mark.
+  const generated = messages.flatMap(({ id, role, author, text }) =>
+    role === 'assistant' && !author && text !== '' ? [id] : [],
+  );
   // Every answer shows its turn's cards (ADR-0017).
   if (ui) {
     for (const { answer, calls, plain } of turns) {
@@ -511,7 +662,13 @@ export function historyPageFromItems(
   // Only the latest answer offers options, and only while the visitor hasn't replied yet.
   const latest = messages.at(-1);
   const last = turns.at(-1);
-  if (replies && latest?.role === 'assistant' && last?.plain && !last.approval) {
+  if (
+    replies &&
+    latest?.role === 'assistant' &&
+    latest.author === undefined &&
+    last?.plain &&
+    !last.approval
+  ) {
     let items: readonly string[] | undefined;
     try {
       items = replies(last.calls);
@@ -525,6 +682,7 @@ export function historyPageFromItems(
   return {
     messages,
     rated,
+    generated,
     ...(handoffs.origins.size > 0 ? { origins: handoffs.origins } : {}),
     ...(waiting.size > 0 ? { waiting } : {}),
   };

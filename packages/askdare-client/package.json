@@ -1,0 +1,16 @@
+{
+  "name": "@boldare/askdare-client",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Core's browser client and protocol validation for askdare's adapters, from source. Never published: each adapter bundles it (ADR-0043).",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

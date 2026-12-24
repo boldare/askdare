@@ -3,8 +3,9 @@ import type { TextKey } from '../i18n/texts';
 import type { ProtocolEvent } from '../protocol/events';
 import { MAX_MESSAGE_FORMS } from '../protocol/forms';
 import type { HistoryMessage } from '../protocol/history';
+import type { LiveResponse } from '../protocol/live';
 import { MAX_TOOL_UI } from '../protocol/tool-ui';
-import type { ChatMessage, MessageForm } from './state';
+import { type ChatMessage, type ChatNotice, liveChat, type MessageForm } from './state';
 
 /** A text in the visitor's language, with `{name}` placeholders filled. */
 export type Translate = (
@@ -23,6 +24,72 @@ export const fromHistory = (message: HistoryMessage): ChatMessage => ({
   status: 'done',
   handoff: message.handoff?.state,
 });
+
+/**
+ * A line for a live chat's new state (ADR-0044) after the message at `index`, at the time the
+ * chat learned of it.
+ */
+const noticed = (
+  messages: readonly ChatMessage[],
+  index: number,
+  state: ChatNotice['state'],
+  name?: string,
+): readonly ChatMessage[] =>
+  messages.map((message, position) =>
+    position === index
+      ? {
+          ...message,
+          notices: [
+            ...(message.notices ?? []),
+            { state, at: Date.now(), ...(name ? { name } : {}) },
+          ],
+        }
+      : message,
+  );
+
+/**
+ * The messages after an answer of `POST /live` (ADR-0044): the live chat's state on the message
+ * that carries the latest handoff, then the person's new messages. When the chat knew of no
+ * handoff (another tab opened it, or its request is on an older page), a person asked or writing
+ * goes on the latest answer or reply, never on the visitor's own message, and a chat that is over
+ * changes nothing. The answer has the person's
+ * messages after the cursor, or all of the chat's without one, oldest first: those up to the last
+ * one shown are shown already, or older than the page shown.
+ *
+ * A change from `waiting` or `live` (the states in which the chat reads) is a line in the
+ * conversation where it happened: a person joining before their first message, an end after
+ * the last one.
+ */
+export function applyLive(
+  messages: readonly ChatMessage[],
+  { state, messages: replies }: LiveResponse,
+): readonly ChatMessage[] {
+  const added = replies
+    .slice(replies.findLastIndex((reply) => messages.some(({ id }) => id === reply.id)) + 1)
+    .map(fromHistory);
+  const all = [...messages, ...added];
+  const known = messages.findLast((message) => message.handoff);
+  const answer =
+    known ??
+    (state === 'waiting' || state === 'live'
+      ? all.findLast((message) => message.role === 'assistant')
+      : undefined);
+  // A new object only for a change, so a quiet read doesn't render the message again.
+  let next: readonly ChatMessage[] = all.map((message) =>
+    message === answer && message.handoff !== state ? { ...message, handoff: state } : message,
+  );
+  const before = known?.handoff;
+  if (before === state || (before !== 'waiting' && before !== 'live')) return next;
+  if (before === 'waiting' && (state === 'live' || added.length > 0)) {
+    next = noticed(next, messages.length - 1, 'live', added[0]?.name);
+  }
+  if (state === 'ended' || state === 'missed') {
+    // Who wrote last in this chat, after the answer that asked.
+    const last = all.slice(all.indexOf(known as ChatMessage)).findLast((message) => message.author);
+    next = noticed(next, next.length - 1, state, state === 'ended' ? last?.name : undefined);
+  }
+  return next;
+}
 
 /** Changes the form with this handle. */
 export const changeForm = (
@@ -87,8 +154,13 @@ export function applyEvent(
         return { ...message, ui: [...ui, payload] };
       });
     }
-    case 'handoff':
-      return update(event.messageId, (message) => ({ ...message, handoff: event.state }));
+    case 'handoff': {
+      const next = update(event.messageId, (message) => ({ ...message, handoff: event.state }));
+      // A live chat opened (ADR-0044): a line after the latest message says so.
+      return event.state === 'waiting' && !liveChat(messages)
+        ? noticed(next, next.length - 1, 'waiting')
+        : next;
+    }
     case 'form': {
       // A call seen before, or one over the limit, is ignored.
       const { callId, name, handle, purpose } = event;
@@ -113,6 +185,7 @@ export function applyEvent(
         ...message,
         status: 'done',
         ...(event.feedback ? { feedback: event.feedback } : {}),
+        ...(event.ai ? { ai: event.ai } : {}),
       }));
     default:
       return messages;
@@ -132,7 +205,9 @@ export function activityFor(event: ProtocolEvent, t: Translate): string | null |
     return event.state === 'running'
       ? event.name === 'file_search' || event.name === 'search_knowledge'
         ? t('status.searching')
-        : t('status.tool', { name: event.name })
+        : event.name === 'web_search'
+          ? t('status.webSearch')
+          : t('status.tool', { name: event.name })
       : null;
   if (event.type === 'text.delta' || event.type === 'message.end') return null;
   return undefined;

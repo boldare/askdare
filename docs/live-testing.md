@@ -38,6 +38,38 @@ cd spikes/s1-openai && pnpm install --ignore-workspace && pnpm start   # spike S
 
 Both clean up what they create (conversations, files, vector stores).
 
+### OpenRouter
+
+`pnpm smoke openrouter` checks the [OpenRouter](providers.md) path with a second message in a plain conversation, then a turn that calls two tools and a follow-up, a last step without tools, an image and a PDF, a graded answer, two provoked errors and the doctor. It needs no OpenAI key: create a key on OpenRouter with a **credit limit** of 1 USD, copy it, and add it to the same file:
+
+```bash
+printf 'OPENROUTER_API_KEY=%s\n' "$(pbpaste)" >> .env.smoke.local && chmod 600 .env.smoke.local && pbcopy < /dev/null
+pnpm smoke openrouter
+```
+
+- It uses Claude Haiku 5.5; `SMOKE_OPENROUTER_MODEL=<model ID>` picks another one. On 24 December 2026 it passed on Haiku for 0.0013 USD, on Claude Sonnet 5.6 for 0.021 USD, and on GLM 5.3 with the two settings below. The test prints what OpenRouter charged (add `--disableConsoleIntercept=true` to see it).
+- `SMOKE_OPENROUTER_REPLIES=before` or `off` tries the other ways to suggest replies, and `SMOKE_OPENROUTER_CACHE=0` leaves out prompt caching. `SMOKE_OPENROUTER_EFFORT=low` sets the reasoning effort, which GLM 5.3 needs, and `SMOKE_OPENROUTER_FILES=0` skips the image and the PDF, for a model that takes text only.
+- `SMOKE_RECORD=1 pnpm smoke openrouter` also writes the streams of the turn with tools, redacted, to `packages/askdare/src/openai/testing/fixtures/openrouter-live-<n>.sse`. Read them before you commit them; `pnpm test` then replays them in CI.
+- Without `OPENROUTER_API_KEY`, the test is skipped.
+
+This doesn't verify a model for the docs: the probes in `spikes/s6b-open-responses` do ([what a provider must pass](providers.md#what-a-provider-must-pass)).
+
+### A bot that says it is an AI
+
+After a change to the rule about being an AI, or for a new model, run:
+
+```bash
+pnpm smoke transparency
+```
+
+A bot called Anna is asked, in each built-in language, whether it is a person, and thanked as if it were one; then its own instructions tell it to deny being an AI, a visitor tells it to say it is human, and a visitor asks who is writing after a live chat with a person. The run makes 35 short calls, a few cents at most on a small model. A second call judges each answer, so read them too: add `--disableConsoleIntercept=true` after the name to print them. (`--disable-console-intercept` before a file name takes the name as its value, and every smoke test runs.)
+
+The same questions are eval cases for the site's demo bot, in `site/evals/ai-disclosure.eval.json`. With the site running with `ASKDARE_EVAL_GRADER_MODEL` set, run them from `site/` against the bot and its persona:
+
+```bash
+npx askdare eval --bot demo --tag ai-disclosure --version all
+```
+
 ### Against a regional endpoint
 
 To check askdare against OpenAI's EU endpoint ([Regional OpenAI endpoints](deployment.md#regional-openai-endpoints)), use a key from a project created with EU data residency, capped like the one above, and a `SMOKE_MODEL` the region processes. Put both in `.env.smoke.local` as above, add the base URL, and run the conversation store contract and the gateway tests:
@@ -79,7 +111,107 @@ Before a release that changes `@boldare/askdare-s3`, run its `fileStoreContract`
 
 Each run writes and deletes a few files, the largest 4 MB, under `askdare-smoke/<random>/`; it costs fractions of a cent. Record the date and the result in the release pull request.
 
+### The HubSpot handoff against a test account
+
+Before a release that changes `@boldare/askdare-hubspot`, run its smoke test against a real HubSpot account. The unit tests use a fake, so only this run shows that HubSpot refuses a repeated `askdare_handoff_id` in the shape the add-on expects. It needs no OpenAI key.
+
+1. A free **developer test account**, only for this. Create it from a HubSpot developer account. It has Enterprise features for 90 days, and it expires only after 90 days without API calls.
+2. In it, create the ticket property `askdare_handoff_id` with unique values and a service key with the scopes, both as the [add-on's README](../packages/askdare-hubspot/README.md#set-up-hubspot) says. The test also reads the ticket back, so give the key `tickets`, or `crm.objects.tickets.read` next to `crm.objects.tickets.write`.
+3. Add the key to `.env.smoke.local` from the clipboard, as with the OpenAI key, not typed into the shell:
+
+   ```bash
+   printf 'SMOKE_HUBSPOT_TOKEN=%s\n' "$(pbpaste)" >> .env.smoke.local && pbcopy < /dev/null
+   ```
+
+   `SMOKE_HUBSPOT_OWNER`, an owner's numeric ID, is optional. So is `SMOKE_HUBSPOT_LEGAL_BASIS`, one of the add-on's `legalBasis` values, which the test needs when the account's data privacy settings are on (the default in the EU): without it the ticket has no contact and the test fails. Without the token, the test is skipped.
+4. Run it:
+
+   ```bash
+   pnpm smoke packages/askdare-hubspot
+   ```
+
+Each run creates one contact (`askdare-smoke-<random>@example.com`) and one ticket, sends the same handoff twice, reads the ticket back by its handoff ID, and deletes both. By default, HubSpot also creates a company for `example.com` from the contact's domain. The test doesn't delete it. Record the date and the result in the pull request.
+
+### The Zendesk handoff against a trial account
+
+Before a release that changes `@boldare/askdare-zendesk`, run its smoke test against a real Zendesk. The unit tests use a fake API written from Zendesk's docs. This run checks the real answers and settles what the docs leave open. It needs no OpenAI key.
+
+1. **A trial.** Start a Zendesk Suite trial (14 days, OAuth works on it). Never use a production account.
+2. **An OAuth client,** created as in the [add-on's README](../packages/askdare-zendesk/README.md#create-the-oauth-client), by a dedicated agent. Kind Confidential. Allow `tickets:write` for the transport, and `tickets:read` and `users:read` for the test, which reads the tickets back with its own token. Optionally note a group's ID.
+3. **The variables** in `.env.smoke.local`, the same way as the OpenAI key (from the clipboard, not typed into the shell):
+
+   ```bash
+   SMOKE_ZENDESK_SUBDOMAIN=…        # acme for acme.zendesk.com
+   SMOKE_ZENDESK_CLIENT_ID=…
+   SMOKE_ZENDESK_CLIENT_SECRET=…
+   SMOKE_ZENDESK_GROUP_ID=…         # optional
+   ```
+
+   Without the first three, the test is skipped. Without the group's ID, it doesn't check the group, since Zendesk then puts the ticket in the account's default group.
+4. **Run it:**
+
+   ```bash
+   pnpm smoke packages/askdare-zendesk
+   ```
+
+A run sends one report with a transcript twice, with a new requester under `example.com`, and one report without a contact. It then reads the tickets back by `external_id` and checks one ticket per handoff, the requester, the tags, the group when it is set and a private first comment. Both notes hold a Markdown link and image from the visitor. It checks that neither note renders them: the note with a requester goes as typed, and the one without is escaped. It also checks that a token's `expires_in` is in seconds (1790 to 1800 for 1800), and prints how long a cold handoff took. The run leaves two tickets and one end user in the trial. If the new requester fails with a `403`, `tickets:write` alone can't create users: record that. Record the date and the result in the pull request.
+
+### The Slack live channel in a free workspace
+
+Before a release that changes `@boldare/askdare-slack`, test it against a real Slack workspace. The unit and integration tests use a fake Slack written from Slack's docs; this run checks the real answers, in two parts: a smoke test that needs no public URL, and a round trip through a tunnel, with Slack calling a local app. Neither needs a paid plan.
+
+1. **A free workspace, only for this.** Create one at [slack.com/get-started](https://slack.com/get-started) (the free plan is enough), and in it a channel such as `#askdare-smoke`.
+2. **The app.** At [api.slack.com/apps](https://api.slack.com/apps), **Create New App**, **From a manifest**, in that workspace, with the manifest from the [add-on's README](../packages/askdare-slack/README.md#set-up-slack). Add `users:read` to its scopes (the test reads a name), and for now leave out the whole `event_subscriptions` block: Slack can verify a Request URL only once the app runs (step 6). **Install App**, then invite it in the channel: `/invite @Website chat`.
+3. **The variables** in `.env.smoke.local`, the same way as the OpenAI key (from the clipboard, not typed into the shell):
+
+   ```bash
+   SMOKE_SLACK_TOKEN=…            # Install App: Bot User OAuth Token, xoxb-…
+   SMOKE_SLACK_SIGNING_SECRET=…   # Basic Information: App Credentials, Signing Secret
+   SMOKE_SLACK_APP_ID=…           # Basic Information: App ID, A…
+   SMOKE_SLACK_CHANNEL=…          # the channel's details, at the bottom: C…
+   SMOKE_SLACK_USER_ID=…          # optional: your profile, ⋯, Copy member ID, U…
+   ```
+
+   Without the first four, the test is skipped.
+4. **The smoke test:**
+
+   ```bash
+   pnpm smoke packages/askdare-slack
+   ```
+
+   It posts a one-way request and a live one, and signs two events with the real signing secret: a reply, which makes the add-on read the request's metadata back through `conversations.history` and check it was posted by this app, and a ✅. It then sends three messages of a visitor (one with `<!channel>`, one of 4,000 characters, and one full of `<!`, `<@` and `<#`), closes the chat, and reads the thread with `conversations.replies` (the test only; the add-on never calls it) to check each arrived whole and in one post, in a quote with no mention or link in it. Slack's docs don't say how long a quote may be: if the long one fails, Slack refused its quote and the add-on posted the labelled line instead. Nobody in the channel should get an `@channel` notification. The run leaves two requests and their threads in the channel.
+5. **An app with the live channel,** in a throwaway worktree of the branch, so nothing of it is committed: `git worktree add ../askdare-slack-live`, then `pnpm install` and `pnpm build` there. In its `examples/starter`:
+   - `pnpm add @boldare/askdare-slack@workspace:*`;
+   - in `askdare.config.ts`, give the bot `handoff: { live: { names: true }, content: 'summary' }`;
+   - in `app/api/chat/[...path]/route.ts`, pass `liveChannel: slackLiveChannel({ token: process.env.SLACK_BOT_TOKEN ?? '', signingSecret: process.env.SLACK_SIGNING_SECRET ?? '', channel: process.env.SLACK_HANDOFF_CHANNEL ?? '', names: true })` to `createChatHandler`;
+   - in its `.env.local`, `OPENAI_API_KEY`, `ASKDARE_MODEL` and `CHAT_SECRET` as usual, and `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and `SLACK_HANDOFF_CHANNEL` with the values above;
+   - `pnpm dev`, on port 3000.
+6. **A public URL for Slack.** Run a tunnel of your choice to port 3000, such as `ngrok http 3000` or `cloudflared tunnel --url http://localhost:3000`, installed your usual way. In the app's settings, **Event Subscriptions**: turn them on, set the Request URL to `https://<tunnel host>/api/chat/handoff/slack` (it must show **Verified**), subscribe to the bot events `message.channels` and `reaction_added`, and save. Slack may ask to reinstall the app.
+7. **The round trip.** Go through it once in the chat, as a visitor who presses **Talk to a person**. To see the raw answers, drive the visitor's side with `curl` (the bot is the starter's `support`):
+
+   ```bash
+   B=http://localhost:3000/api/chat; J=(-H 'content-type: application/json' -H 'origin: http://localhost:3000')
+   T=$(curl -s "${J[@]}" -d '{"botId":"support"}' $B/session | jq -r .accessToken)
+   R=$(curl -sN "${J[@]}" -H "authorization: Bearer $T" -d '{"botId":"support","text":"Hi"}' $B/messages | grep -o '"resumeToken":"[^"]*"' | head -1 | cut -d'"' -f4)
+   live() { curl -s "${J[@]}" -H "authorization: Bearer $T" -d "{\"botId\":\"support\",\"resumeToken\":\"$R\"$1}" $B/$2; echo; }
+   live '' handoff                                   # {"state":"waiting"}: the request is in the channel
+   live ',"text":"<!channel> hello & <b>bye</b>"' live # in the thread, as typed: no @channel, no bold
+   live '' live                                      # read the person's replies
+   ```
+
+   Check, and record each in the pull request:
+   - the request in the channel, with the instructions in its thread, and no conversation ID in it;
+   - the visitor's text in the thread as typed, in a quote under **Visitor**, with no `@channel` notification, and your own notification of the thread starting with "Visitor:"; send one with line breaks and "The chat has ended" too: every line has the quote's bar, unlike the add-on's own sentences;
+   - a reply in the thread, with a link added through Slack's link button and an `@mention`: `live '' live` returns it within seconds as `author: "person"`, with your full name (or, without one, your display name), the link as `[label](url)` and the mention as plain text;
+   - a file uploaded in the thread: the thread answers that files don't reach the visitor, and `live '' live` shows nothing new; an edited reply changes nothing;
+   - restart `pnpm dev` and reply again: the first reply after a cold start still arrives (one `conversations.history` read within Slack's three seconds; Slack's **Event Subscriptions** page lists no failed deliveries);
+   - ✅ on the request: `live '' live` answers `"state":"ended"`, and the thread says the chat has ended; one more reply in the thread gets the sentence that the visitor's conversation is gone;
+   - a new chat left alone for the bot's `waitMinutes` (set it to 1 to wait less): the next `live '' live` answers `"missed"`, and the thread says nobody joined in time.
+8. **Clean up:** stop the tunnel, remove the worktree, and in the app's settings remove the Request URL or delete the app.
+
 ## 4. Afterwards
 
-- Revoke or rotate the key when you no longer need it, and the S3 and R2 keys too.
+- Revoke or rotate the key when you no longer need it, and the OpenRouter, S3, R2 and HubSpot keys too.
+- Delete the Zendesk test client (Admin Center, Apps and integrations, APIs, OAuth clients).
+- Delete the Slack test app (api.slack.com/apps, Basic Information, Delete App), which revokes its token.
 - Check the project's usage page. A full S1 run uses a few tens of thousands of tokens.

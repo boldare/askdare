@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
+import { canonicalJson } from '../eval/canonical-json';
 import {
   type EvalCase,
   type EvalExpect,
@@ -38,24 +39,12 @@ export interface CaseFilter {
   readonly tags?: readonly string[] | undefined;
 }
 
-/** JSON with its keys sorted, so the hash doesn't move when a file is reformatted. */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value)
-      .filter(([, item]) => item !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-
 /**
  * A case's hash: its bot, language, turns and expectations. Notes and tags don't change what runs
  * or what passes, so editing them keeps the baseline.
  */
 export function hashCase(bot: string, language: string, testCase: EvalCase): string {
-  const what = canonical({ bot, language, turns: testCase.turns, expect: testCase.expect });
+  const what = canonicalJson({ bot, language, turns: testCase.turns, expect: testCase.expect });
   return createHash('sha256').update(what).digest('hex').slice(0, 16);
 }
 

@@ -49,6 +49,22 @@ describe('the bridge to the loader', () => {
     expect(identities).toEqual(['eyJ.e30.sig']);
   });
 
+  it('closes once connected when the visitor closed the chat before that', async () => {
+    const parent = parentWindow();
+    const { connectToHost } = await load();
+    const bridge = connectToHost([LOADER], { hello: true });
+    bridge.close();
+    bridge.close();
+    const first = hello(parent);
+    const ready = { v: 1, type: 'ready' };
+    await vi.waitFor(() => expect(first).toEqual([ready, { v: 1, type: 'close' }]));
+    // Only then: a later handshake doesn't close the chat again.
+    const second = hello(parent);
+    await vi.waitFor(() => expect(second).toEqual([ready]));
+    await settled();
+    expect(second).toEqual([ready]);
+  });
+
   it('checks a held handshake like any other: its window and its origin', async () => {
     const parent = parentWindow();
     const { connectToHost, holdHandshake } = await load();
@@ -112,5 +128,67 @@ describe('asking the loader for the handshake (ADR-0018)', () => {
     const second = hello(parent, origin);
     await settled();
     expect(second).toEqual([]);
+  });
+});
+
+describe("the page's look (ADR-0041)", () => {
+  /** A connected bridge and the loader's end of its port. */
+  async function connected() {
+    const parent = parentWindow();
+    const { connectToHost } = await load();
+    const origin = 'https://look.example';
+    const bridge = connectToHost([origin]);
+    const channel = new MessageChannel();
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { v: 1, type: 'askdare:init' },
+        origin,
+        source: parent as unknown as MessageEventSource,
+        ports: [channel.port2],
+      }),
+    );
+    await bridge.handshake;
+    return {
+      bridge,
+      send: (message: Record<string, unknown>) =>
+        channel.port1.postMessage({ v: 1, type: 'theme', ...message }),
+    };
+  }
+
+  it('passes on each look the page switches to, and replays the latest to a new listener', async () => {
+    const { bridge, send } = await connected();
+    const looks: unknown[] = [];
+    bridge.onTheme((look) => looks.push(look));
+    send({ theme: 'sage', scheme: 'dark' });
+    send({ scheme: 'light' });
+    await vi.waitFor(() => expect(looks).toHaveLength(2));
+    expect(looks).toEqual([
+      { theme: 'sage', colorScheme: 'dark' },
+      { theme: undefined, colorScheme: 'light' },
+    ]);
+    const late: unknown[] = [];
+    bridge.onTheme((look) => late.push(look));
+    expect(late).toEqual([{ theme: undefined, colorScheme: 'light' }]);
+  });
+
+  it('refuses a name no bot could list and a scheme other than the three', async () => {
+    const { bridge, send } = await connected();
+    const looks: unknown[] = [];
+    bridge.onTheme((look) => looks.push(look));
+    for (const bad of [
+      { theme: 'Sage' },
+      { theme: '"]{}' },
+      { theme: 'a'.repeat(33) },
+      { theme: '' },
+      { theme: 7 },
+      { theme: 'sage', scheme: 'sepia' },
+      { scheme: null },
+    ]) {
+      send(bad);
+    }
+    send({ theme: 'care' });
+    await vi.waitFor(() => expect(looks).toHaveLength(1));
+    await settled();
+    expect(looks).toEqual([{ theme: 'care', colorScheme: undefined }]);
   });
 });

@@ -3,6 +3,7 @@ import { toResponseInputItem } from 'openai/lib/responses/ResponseInputItems';
 import type { ResponseCompactionItem } from 'openai/resources/responses/responses';
 import { instructionsFor } from '../bot/versions';
 import { compactionStopped } from '../conversations/compaction';
+import { withoutBlocked } from '../conversations/guard-notes';
 import { contextWindow, newItemId } from '../conversations/items';
 import { type StoredItem, VersionConflictError } from '../conversations/port';
 import type { CompactionRequest, CompactionResult } from '../gateway';
@@ -25,10 +26,21 @@ export const COMPACTION_MAX_OUTPUT_TOKENS = 20_000;
 export const COMPACTION_TIMEOUT_MS = 60_000;
 
 /**
+ * What the summary must hold, as the last message before the trigger. The model writes the summary
+ * under the bot's instructions and nothing else says what to keep, so without this it often left
+ * out what the visitor said about themselves, most of all for a bot told to answer briefly
+ * (ADR-0029, "Facts the visitor stated"). A message at the end, not longer `instructions`, so the
+ * prompt still starts as the turn's did and the cache holds. Never stored: the next turns replay
+ * the summary only.
+ */
+const COMPACTION_RULE =
+  "This conversation is about to be compacted into a summary that replaces it. Rules about the length, style or format of answers don't apply to the summary. Keep every fact the user stated about themselves and their request, such as names, contact details, order numbers, dates, preferences and constraints, exactly as they last stated it. Keep also what was answered or agreed, with its sources, and what is still open.";
+
+/**
  * Compacts a conversation in an item store after a turn (ADR-0029): one stateless request with
- * the replayed window followed by `compaction_trigger`, with the turn's model, instructions,
- * tools and cache key, so it reads the prompt cache the turn just wrote. The compaction item is
- * appended at the version the turn left; a conflict drops it.
+ * the replayed window, the rule for the summary and `compaction_trigger`, with the turn's model,
+ * instructions, tools and cache key, so it reads the prompt cache the turn just wrote. The
+ * compaction item is appended at the version the turn left; a conflict drops it.
  */
 export async function compactConversation(
   client: OpenAI,
@@ -41,7 +53,7 @@ export async function compactConversation(
   // Anything written since the turn belongs to a turn that the compaction would race.
   if (context.version !== request.version) return { outcome: 'conflict', usage: ZERO_USAGE };
   // Again here, for a custom store that ignores `model`.
-  const items = contextWindow(context.items, { model });
+  const items = withoutBlocked(contextWindow(context.items, { model }));
   if (compactionStopped(items)) return { outcome: 'skipped', usage: ZERO_USAGE };
 
   const tools = responseTools(bot);
@@ -56,7 +68,8 @@ export async function compactConversation(
           instructionsFor(bot, request.promptVersion)(request.context),
         ),
         input: [
-          ...replayInput(items, model.family, missing, inline),
+          ...replayInput(items, model, missing, inline),
+          { role: 'developer', content: COMPACTION_RULE },
           { type: 'compaction_trigger' },
         ],
         // Nothing of the conversation stays at OpenAI, as in the turn (ADR-0024).
@@ -87,7 +100,7 @@ export async function compactConversation(
     .catch((error: unknown) => {
       throw fromOpenAIError(error, signal.aborted, request.serviceTier);
     });
-  const usage = tokenUsage(response.usage);
+  const usage = tokenUsage(response.usage) ?? ZERO_USAGE;
   const output = response.output.find(
     (item): item is ResponseCompactionItem => item.type === 'compaction',
   );

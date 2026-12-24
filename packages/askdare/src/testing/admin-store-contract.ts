@@ -187,8 +187,11 @@ export function adminStoreContract(
     );
   };
 
-  const turnRow = (rows: readonly AdminDayRow[], d: string, bot: string, model: string) =>
-    rows.find((row) => row.day === d && row.bot === bot && row.model === model);
+  /** A day's row of a bot and model, its web searches read as 0 when the store returns none. */
+  const turnRow = (rows: readonly AdminDayRow[], d: string, bot: string, model: string) => {
+    const row = rows.find((row) => row.day === d && row.bot === bot && row.model === model);
+    return row ? { ...row, webSearchCalls: row.webSearchCalls ?? 0 } : undefined;
+  };
   const botRow = (rows: readonly AdminBotDayRow[], d: string, bot: string) =>
     rows.find((row) => row.day === d && row.bot === bot);
   /** A row's or record's prompt version: one without reads as `default` (ADR-0039). */
@@ -238,6 +241,7 @@ export function adminStoreContract(
           outputTokens: 70,
           reasoningTokens: 17,
         },
+        webSearchCalls: 0,
       });
       expect(turnRow(turns, day(1), support, 'contract-other')?.failed).toBe(1);
       expect(turnRow(turns, day(2), support, 'contract-model')?.turns).toBe(1);
@@ -248,6 +252,91 @@ export function adminStoreContract(
         `${day(2)} contract-model`,
       ]);
       expect(botRow(bots, day(1), support)?.conversations).toBe(2);
+    });
+
+    test('sums web searches per day, bot and model, reading none as 0', async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      const b = conversation();
+      await store.recordTurn(
+        turn(a, { bot: support, at: at(5, 1), webSearchCalls: 2, newConversation: true }),
+      );
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 2), webSearchCalls: 3 }));
+      // Without the field, as core writes a turn that ran none, and records before 0.9.
+      await store.recordTurn(turn(b, { bot: support, at: at(5, 3), newConversation: true }));
+      await store.recordTurn(
+        turn(b, { bot: support, at: at(5, 4), model: 'contract-other', webSearchCalls: 1 }),
+      );
+      await store.recordTurn(turn(b, { bot: support, at: at(6, 1) }));
+      // The same turn again adds nothing.
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 2), webSearchCalls: 3 }));
+      const { turns } = await store.days({ from: day(5), to: day(6), bot: support });
+      const searched = turnRow(turns, day(5), support, 'contract-model');
+      expect([searched?.turns, searched?.webSearchCalls]).toEqual([3, 5]);
+      expect(turnRow(turns, day(5), support, 'contract-other')?.webSearchCalls).toBe(1);
+      expect(turnRow(turns, day(6), support, 'contract-model')?.webSearchCalls).toBe(0);
+    });
+
+    test('sums what the provider charged, and counts the turns the sum may miss', async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      const nothing = usage(0, 0);
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 1), costUsd: 0.0012 }));
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 2), costUsd: 0 }));
+      // A turn that used no tokens, such as one that failed first, has nothing to report.
+      await store.recordTurn(
+        turn(a, { bot: support, at: at(5, 3), outcome: 'failed', usage: nothing }),
+      );
+      // The same turn again adds nothing.
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 1), costUsd: 0.0012 }));
+      // A turn without a cost: the known sum stays, with the turn it doesn't cover.
+      const partial = { bot: support, model: 'contract-partial' };
+      await store.recordTurn(turn(a, { ...partial, at: at(5, 4), costUsd: 0.5 }));
+      await store.recordTurn(turn(a, { ...partial, at: at(5, 5) }));
+      // Stopped in its first model call, which was billed perhaps: no tokens, but not covered.
+      const stopped = { outcome: 'stopped' as const, usage: nothing, costPartial: true as const };
+      await store.recordTurn(turn(a, { ...partial, ...stopped, at: at(5, 7) }));
+      // Stopped in its second: the first one's cost counts.
+      await store.recordTurn(
+        turn(a, { ...partial, at: at(5, 8), costUsd: 0.25, costPartial: true }),
+      );
+      // No amount of money: as if the provider had reported none, and the turn is still written.
+      const absurd = { bot: support, model: 'contract-absurd' };
+      await store.recordTurn(turn(a, { ...absurd, at: at(5, 9), costUsd: 1 }));
+      const amounts = [1e300, 1e12, -1, Number.NaN, Number.POSITIVE_INFINITY];
+      for (const [index, costUsd] of amounts.entries()) {
+        await store.recordTurn(turn(a, { ...absurd, at: at(5, 10 + index), costUsd }));
+      }
+      // Only a turn that broke off: no sum, but what it may have cost is not nothing.
+      const only = { bot: support, model: 'contract-stopped' };
+      await store.recordTurn(turn(a, { ...only, ...stopped, at: at(5, 20) }));
+      // No turn reported one, as on OpenAI.
+      const none = { bot: support, model: 'contract-none', usage: nothing };
+      await store.recordTurn(turn(a, { ...none, at: at(5, 6) }));
+      const { turns } = await store.days({ from: day(5), to: day(5), bot: support });
+      const rowOf = (model: string) => turnRow(turns, day(5), support, model);
+      const costOf = (model: string) => rowOf(model)?.costUsd;
+      // In whole nano-dollars, for a store that adds floating-point numbers.
+      expect(Math.round((costOf('contract-model') ?? -1) * 1e9)).toBe(1_200_000);
+      expect(rowOf('contract-model')?.costUncoveredTurns).toBe(undefined);
+      expect(costOf('contract-partial')).toBe(0.75);
+      expect(rowOf('contract-partial')?.costUncoveredTurns).toBe(3);
+      expect([rowOf('contract-absurd')?.turns, costOf('contract-absurd')]).toEqual([6, 1]);
+      expect(rowOf('contract-absurd')?.costUncoveredTurns).toBe(5);
+      expect(costOf('contract-stopped')).toBe(undefined);
+      expect(rowOf('contract-stopped')?.costUncoveredTurns).toBe(1);
+      expect(costOf('contract-none')).toBe(undefined);
+      expect(rowOf('contract-none')?.costUncoveredTurns).toBe(undefined);
     });
 
     test('counts a turn written twice once', async ({ store, bot, conversation, turn }) => {

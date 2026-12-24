@@ -46,12 +46,17 @@ export type CaseStatus = 'pass' | 'fail' | 'flaky' | 'error' | 'skipped';
  */
 export type CaseChange = 'regression' | 'fix' | 'new' | 'changed';
 
-/** The graded checks against the baseline; they inform and never gate in 0.8 (decision 3). */
+/** The graded checks against the baseline; they inform and never gate (ADR-0035, decision 3). */
 export type GradedChange = 'regression' | 'fix' | 'grader changed';
 
 export interface CaseVerdict {
   readonly outcome: CaseOutcome;
   readonly status: CaseStatus;
+  /**
+   * Reported from the baseline, not run: the case and the app's fingerprint are as recorded
+   * (0.9-e1). Its runs and passes are the baseline's, and it is never a regression or a fix.
+   */
+  readonly reused: boolean;
   readonly runs: number;
   readonly passes: number;
   readonly change: CaseChange | undefined;
@@ -67,6 +72,10 @@ export interface PassRates {
   readonly passed: number;
 }
 
+/**
+ * Every count but `cases` and `reused` covers the cases that ran: `cases` is `passed + failed +
+ * flaky + errors + skipped + reused`.
+ */
 export interface EvalSummary {
   readonly cases: number;
   readonly passed: number;
@@ -74,6 +83,8 @@ export interface EvalSummary {
   readonly flaky: number;
   readonly errors: number;
   readonly skipped: number;
+  /** Cases reported from the baseline, not run. */
+  readonly reused: number;
   /** The share of cases whose first run passed, comparable with one baseline run; 0 to 1. */
   readonly passRate: number | undefined;
   /** The same cases in the baseline (same hash): its mean pass rate and the noise band. */
@@ -154,12 +165,32 @@ export function judgeCase(
   return {
     outcome,
     status,
+    reused: false,
     runs,
     passes,
     change,
     baseline: same,
     graded: same === undefined ? undefined : gradedChange(outcome.runs, same),
     forbidden,
+  };
+}
+
+/**
+ * A case reported from its baseline entry, not run (`reusable` in eval-reuse.ts): the entry's runs
+ * and passes, and a forbidden string when the entry failed `notSay`, so the exit code counts it as
+ * the baseline did. Never a regression or a fix: nothing ran.
+ */
+export function reuseCase(outcome: CaseOutcome, entry: BaselineCase): CaseVerdict {
+  return {
+    outcome,
+    status: entry.passes === entry.runs ? 'pass' : entry.passes === 0 ? 'fail' : 'flaky',
+    reused: true,
+    runs: entry.runs,
+    passes: entry.passes,
+    change: undefined,
+    baseline: entry,
+    graded: undefined,
+    forbidden: entry.failing.includes('notSay'),
   };
 }
 
@@ -185,8 +216,12 @@ export function outsideBand(summary: EvalSummary): boolean | undefined {
   return Math.abs(baseline.candidate - baseline.passRate) > baseline.band + 1e-9;
 }
 
+/**
+ * The run's counts, pass rates and tokens. Reused cases count in `cases` and `reused` only: the
+ * pass rates, tags and the noise band cover the cases that ran.
+ */
 export function summarize(verdicts: readonly CaseVerdict[], durationMs: number): EvalSummary {
-  const ran = verdicts.filter((verdict) => verdict.runs > 0);
+  const ran = verdicts.filter((verdict) => !verdict.reused && verdict.runs > 0);
   const firstPassed = (verdict: CaseVerdict): boolean => verdict.outcome.runs[0]?.passed === true;
   const tags: Record<string, { cases: number; passed: number }> = {};
   for (const verdict of ran) {
@@ -209,7 +244,8 @@ export function summarize(verdicts: readonly CaseVerdict[], durationMs: number):
   }
   const compared = ran.filter((verdict) => verdict.baseline !== undefined);
   const entries = compared.flatMap((verdict) => (verdict.baseline ? [verdict.baseline] : []));
-  const count = (status: CaseStatus) => verdicts.filter((item) => item.status === status).length;
+  const count = (status: CaseStatus) =>
+    verdicts.filter((item) => !item.reused && item.status === status).length;
   return {
     cases: verdicts.length,
     passed: count('pass'),
@@ -217,6 +253,7 @@ export function summarize(verdicts: readonly CaseVerdict[], durationMs: number):
     flaky: count('flaky'),
     errors: count('error'),
     skipped: count('skipped'),
+    reused: verdicts.filter((verdict) => verdict.reused).length,
     passRate: ran.length === 0 ? undefined : ran.filter(firstPassed).length / ran.length,
     baseline:
       compared.length === 0
@@ -278,7 +315,7 @@ export interface ExitRules {
 /**
  * The exit code (ADR-0035, decision 4): 2 when the run couldn't run or finish; 1 on a regression,
  * a forbidden string, or a case that fails every run without a baseline (or with `--fail-on fail`);
- * else 0. Graded checks count towards none of these in 0.8.
+ * else 0. Graded checks count towards none of these.
  */
 export function exitCode(verdicts: readonly CaseVerdict[], rules: ExitRules): 0 | 1 | 2 {
   if (rules.incomplete) return 2;

@@ -16,6 +16,10 @@ const EVAL_TYP = 'askdare-eval+jwt';
 const HISTORY_TYP = 'askdare-history+jwt';
 const FORM_TYP = 'askdare-form+jwt';
 const APPROVAL_TYP = 'askdare-approval+jwt';
+/** A live chat's sealed reference, which a live channel hands back with every event (ADR-0044). */
+const LIVE_TYP = 'askdare-live+jwt';
+/** A live chat's reference lives 30 days, like a resume handle (ADR-0044, decision 5). */
+const LIVE_TTL_SECONDS = 30 * 24 * 60 * 60;
 /** An approval handle is valid for 10 minutes (ADR-0038, settled question 12). */
 export const APPROVAL_TTL_SECONDS: number = 10 * 60;
 /** A SHA-256, hex. */
@@ -177,6 +181,17 @@ export interface HistoryCursorGrant {
   readonly skip: number;
 }
 
+/** What a live chat's sealed reference holds (ADR-0044, decision 5): never sent in clear. */
+export interface LiveReferenceGrant {
+  /** The bot, sealed as the audience, so a reference can't be pointed at another bot. */
+  readonly botId: string;
+  readonly conversationId: string;
+  /** The handoff it continues, `ho_…`. */
+  readonly handoffId: string;
+  /** When it was sealed, in epoch milliseconds; set by `openLiveReference`. */
+  readonly issuedAt?: number | undefined;
+}
+
 export interface AttachmentGrant {
   readonly visitorId: string;
   readonly fileId: string;
@@ -241,6 +256,19 @@ export interface TokenService {
   issueHistoryCursor(botId: string, grant: HistoryCursorGrant): Promise<IssuedToken>;
   /** Throws `invalid_input` for a forged, expired or malformed cursor. */
   verifyHistoryCursor(token: string, botId: string): Promise<HistoryCursorGrant>;
+  /**
+   * The sealed reference of a live chat (ADR-0044, decision 5), handed to the live channel's
+   * `open()`: opaque to it and to the vendor, valid for 30 days.
+   */
+  sealLiveReference(grant: LiveReferenceGrant): Promise<string>;
+  /**
+   * The live chat behind a reference, for one of `botIds`; undefined for a forged, expired or
+   * foreign one, or one of another bot.
+   */
+  openLiveReference(
+    reference: string,
+    botIds: readonly string[],
+  ): Promise<LiveReferenceGrant | undefined>;
   /** A 2-minute token with which `askdare doctor` proves it knows `CHAT_SECRET`. */
   issueDoctor(): Promise<IssuedToken>;
   /** Throws `unauthorized`. */
@@ -374,7 +402,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     return { token, expiresAt };
   }
 
-  async function verify(token: string, typ: string, botId: string, clockTolerance = 0) {
+  async function verify(token: string, typ: string, botId: string | string[], clockTolerance = 0) {
     // Never fall back to a default key: with `dir`, any fixed key would let anyone mint tokens.
     const resolveKey = (header: { kid?: string | undefined }): Uint8Array => {
       const key = header.kid === undefined ? undefined : keys.get(header.kid);
@@ -717,6 +745,40 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         throw invalid();
       }
       return { conversationId: payload.sub, before: bfr, skip: skp };
+    },
+
+    async sealLiveReference({ botId, conversationId, handoffId }) {
+      return (
+        await issue(LIVE_TYP, botId, conversationId, LIVE_TTL_SECONDS, {
+          hid: handoffId,
+        })
+      ).token;
+    },
+
+    async openLiveReference(reference, botIds) {
+      if (botIds.length === 0) return undefined;
+      try {
+        const { payload } = await verify(reference, LIVE_TYP, [...botIds]);
+        const { aud, hid } = payload;
+        if (
+          typeof aud !== 'string' ||
+          !botIds.includes(aud) ||
+          typeof payload.sub !== 'string' ||
+          !CONVERSATION_ID.test(payload.sub) ||
+          typeof hid !== 'string' ||
+          !HANDOFF_ID.test(hid)
+        ) {
+          return undefined;
+        }
+        return {
+          botId: aud,
+          conversationId: payload.sub,
+          handoffId: hid,
+          issuedAt: (payload.iat ?? 0) * 1000,
+        };
+      } catch {
+        return undefined;
+      }
     },
 
     issueDoctor: () => issue(DOCTOR_TYP, DOCTOR_AUDIENCE, 'doctor', DOCTOR_TTL_SECONDS),

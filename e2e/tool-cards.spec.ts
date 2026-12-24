@@ -48,7 +48,7 @@ test('shows a tool card under the answer, after a reload too, and sends a click 
 test('the iframe widget answers as before and shows no card, since it has no components', async ({
   page,
 }) => {
-  await page.goto(`${APP}/api/chat/embed/support`);
+  await page.goto(`${APP}/api/chat/embed/demo`);
   const chat = page.locator('body');
   const reply = await ask(chat, 'What time is it? [card]');
   await expect(reply).toContainText('You said: What time is it? [card]');

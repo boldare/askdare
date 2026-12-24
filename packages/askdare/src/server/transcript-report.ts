@@ -37,6 +37,8 @@ export interface ChatTranscriptReport {
   readonly itemId?: string | undefined;
   /** When the turn started, in epoch milliseconds: the same value `onUsage` reports for it. */
   readonly startedAt: number;
+  /** The model that answered: the same value `onUsage` reports for the turn. */
+  readonly model: string;
   /**
    * What the visitor sent, as the model received it: after `onInput` redacted it. Empty when
    * they sent only files.
@@ -49,6 +51,12 @@ export interface ChatTranscriptReport {
    * they withheld it. Reply options and tool cards are not included.
    */
   readonly answer: string | undefined;
+  /**
+   * Whether `answer` has text the model wrote (ADR-0045), one that `onOutput` redacted included:
+   * false for a withheld answer and for one without text. A fact for your records, so it doesn't
+   * follow `transparency.marking`.
+   */
+  readonly ai: boolean;
   /** The sources shown with the answer; empty for a withheld one. */
   readonly citations: readonly ChatTranscriptCitation[];
   /** What output checks decided (ADR-0022); absent for bots without them. */

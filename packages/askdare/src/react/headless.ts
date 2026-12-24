@@ -6,6 +6,7 @@ export type { ChatEvent, ChatEventListener, ChatEventType } from '../chat/events
 export type { Translate } from '../chat/reducer';
 export type {
   ChatMessage,
+  ChatNotice,
   ChatPhase,
   ChatState,
   Citation,
@@ -55,8 +56,8 @@ export type { FeedbackButtonProps } from './feedback';
 export { FeedbackButton } from './feedback';
 export type { FormProps } from './form';
 export { Form } from './form';
-export type { HandoffButtonProps, HandoffStatusProps } from './handoff';
-export { HandoffButton, HandoffStatus } from './handoff';
+export type { HandoffButtonProps, HandoffStatusProps, MessageNoticesProps } from './handoff';
+export { HandoffButton, HandoffStatus, MessageNotices } from './handoff';
 export type { HumanCheckProps } from './human-check';
 export { HumanCheck } from './human-check';
 export type { MarkdownProps } from './markdown';
@@ -64,6 +65,7 @@ export { Markdown } from './markdown';
 export type {
   CitationsProps,
   LoadEarlierProps,
+  MessageAuthorProps,
   MessageFilesProps,
   MessageListProps,
   MessageProps,
@@ -74,6 +76,7 @@ export {
   Citations,
   LoadEarlier,
   Message,
+  MessageAuthor,
   MessageFiles,
   MessageList,
   Messages,

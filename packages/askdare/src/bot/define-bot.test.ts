@@ -23,6 +23,10 @@ describe('createBot', () => {
       uploadsPerVisitorPerHour: 20,
       uploadsPerIpPerHour: 60,
       uploadsPerDay: 500,
+      formsPerVisitorPerMinute: 5,
+      formsPerIpPerMinute: 5,
+      formsPerVisitorPerDay: 20,
+      formsPerIpPerDay: 20,
       transcriptionsPerVisitorPerHour: 30,
       voiceSecondsPerDay: 3_600,
       voiceSecondsPerIpPerDay: 600,
@@ -448,6 +452,27 @@ describe('createBot', () => {
       expect(() => createBot(definition({ id: '', verbosity: 'low' }))).toThrow(
         /model\.id is required.*ASKDARE_MODEL/,
       );
+    });
+  });
+
+  describe('transparency (ADR-0045)', () => {
+    const base = { id: 'a', model: 'm', instructions: 'x' };
+
+    it('marks answers and tells the bot to say it is an AI, unless the bot turns one off', () => {
+      expect(createBot(base).transparency).toEqual({ marking: true, selfDisclosure: true });
+      expect(createBot({ ...base, transparency: { marking: false } }).transparency).toEqual({
+        marking: false,
+        selfDisclosure: true,
+      });
+      expect(createBot({ ...base, transparency: { selfDisclosure: false } }).transparency).toEqual({
+        marking: true,
+        selfDisclosure: false,
+      });
+    });
+
+    it('rejects a typo at startup', () => {
+      const transparency = { mark: false } as unknown as NonNullable<BotDefinition['transparency']>;
+      expect(() => createBot({ ...base, transparency })).toThrow(/Unrecognized key: "mark"/);
     });
   });
 });

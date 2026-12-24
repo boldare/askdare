@@ -14,8 +14,8 @@ const fieldsOf = (cause: unknown): { message: string; status?: unknown; code?: u
 
 /**
  * What went wrong with the setup, in words for the developer: a missing or weak secret, a key
- * OpenAI rejects, a model the project can't use. Undefined for everything else, whose generic
- * message is all anyone needs. Never contains a secret.
+ * the provider rejects, a model the project can't use. Undefined for everything else, whose
+ * generic message is all anyone needs. Never contains a secret.
  */
 export function explain(error: AskdareError): string | undefined {
   if (error.code !== 'bot_unavailable') return undefined;
@@ -24,6 +24,9 @@ export function explain(error: AskdareError): string | undefined {
   if (/is not configured/.test(plain)) {
     return `${plain.replace(' is not configured.', '')} is not set. Add it to .env.local (or your host's environment) and restart the app.`;
   }
+  // A provider profile's classifier knows what its answers mean (ADR-0042).
+  const { advice } = (error.cause ?? {}) as { advice?: unknown };
+  if (typeof advice === 'string') return advice;
   if (status === 401 || status === 403) {
     return `OpenAI rejected the API key (${String(status)}). Check OPENAI_API_KEY and the key's project permissions.`;
   }

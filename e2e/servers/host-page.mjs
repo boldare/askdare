@@ -1,16 +1,23 @@
 // Serves the same third-party page on two origins: one in the bot's allowlist, one not.
 // ?variant= shows the host-page JavaScript API: custom (own button), inline, configure,
-// follow-lang (the chat follows the page's language), trusted-types (the default page, sent with a
+// follow-lang (the chat follows the page's language), dark-mode (the page's own dark-mode switch
+// drives the widget's color scheme), trusted-types (the default page, sent with a
 // CSP that enforces Trusted Types), greeting-off (data-greeting="off").
 // ?lang= sets the page language, which a bot with locale 'auto' follows.
 // ?bot=space embeds Mission Control, whose iframe shows the site's own page (embedPath, ADR-0018).
+// ?bot=live embeds the live chat bot of the e2e tests (site/e2e-live.ts), from its own route.
 import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 
 const APP_ORIGIN = process.env.APP_ORIGIN ?? 'http://localhost:3100';
 const PORTS = [Number(process.env.HOST_PORT ?? 4000), Number(process.env.FOREIGN_PORT ?? 4001)];
-const SRC = `${APP_ORIGIN}/api/chat/widget.js?bot=support`;
-const BOTS = ['support', 'space'];
+const SRC = `${APP_ORIGIN}/api/chat/widget.js?bot=demo`;
+const BOTS = ['demo', 'space', 'live'];
+/** The loader of a bot: the live chat bot has its own route. */
+const loader = (bot) =>
+  bot === 'live'
+    ? `${APP_ORIGIN}/api/e2e-live/widget.js?bot=live`
+    : `${APP_ORIGIN}/api/chat/widget.js?bot=${bot}`;
 
 const VARIANTS = {
   default: `<script src="${SRC}" async></script>`,
@@ -63,6 +70,15 @@ const VARIANTS = {
       window.askdare('on', '*', (event) => window.events.push(event));
     </script>
     <script src="${SRC}" data-follow-lang async></script>`,
+  // The site's own dark-mode switch drives the widget's color scheme (ADR-0041).
+  'dark-mode': `<button id="dark" type="button">Dark mode</button>
+    <script src="${SRC}" async></script>
+    <script>
+      document.getElementById('dark').addEventListener('click', () => {
+        const dark = document.documentElement.classList.toggle('dark');
+        window.askdare('configure', { colorScheme: dark ? 'dark' : 'light' });
+      });
+    </script>`,
   configure: `<script id="loader" src="${SRC}" async></script>
     <script>
       document.getElementById('loader').addEventListener('load', () => {
@@ -104,7 +120,7 @@ const body = (variant, bot) =>
   (variant === 'identity' || variant === 'forged'
     ? identityVariant(variant === 'forged', bot)
     : (VARIANTS[variant] ?? VARIANTS.default)
-  ).replaceAll(SRC, `${APP_ORIGIN}/api/chat/widget.js?bot=${bot}`);
+  ).replaceAll(SRC, loader(bot));
 
 const page = (port, variant, lang, bot) => `<!doctype html>
 <html${lang === 'none' ? '' : ` lang="${lang}"`}>
@@ -129,7 +145,7 @@ for (const port of PORTS) {
     // What goes into the page's HTML is checked or one of our own names, never the query's text.
     const asked = url.searchParams.get('lang') ?? '';
     const lang = /^([a-z]{2}(-[A-Z]{2})?|none)$/.test(asked) ? asked : 'en';
-    const bot = BOTS.find((name) => name === url.searchParams.get('bot')) ?? 'support';
+    const bot = BOTS.find((name) => name === url.searchParams.get('bot')) ?? 'demo';
     const variant =
       [...Object.keys(VARIANTS), 'identity', 'forged'].find(
         (name) => name === url.searchParams.get('variant'),

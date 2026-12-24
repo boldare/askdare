@@ -7,14 +7,14 @@ import {
   PDF_PAGE_TOKENS,
 } from '../attachments/files';
 import { isInside } from '../base-path';
-import { type Bot, offersForms } from '../bot/define-bot';
-import { checksOutput } from '../bot/guardrails';
+import { type Bot, DEFAULT_LOOK_NAME, offersForms } from '../bot/define-bot';
+import { checksInput, checksOutput } from '../bot/guardrails';
 import { assignVersion, instructionsFor } from '../bot/versions';
 import { type FormOrigin, itemHistory } from '../conversations/history';
 import { conversationGone, ownerOf, ownsConversation } from '../conversations/owner';
 import type { ConversationStore } from '../conversations/port';
 import { type HistoryPosition, historyReader } from '../conversations/provider-history';
-import { AskdareError, forLog, toAskdareError } from '../errors';
+import { AskdareError, clientLeft, forLog, toAskdareError } from '../errors';
 import { deleteAttachmentFiles, putAttachment, turnFiles } from '../files/attachments';
 import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
@@ -26,7 +26,8 @@ import type {
   TurnFiles,
   UiReader,
 } from '../gateway';
-import type { ChatHandoffReport } from '../handoff/report';
+import { AVATAR_ORIGIN, LIVE_CHANNEL_NAME, type LiveChannel } from '../handoff/live';
+import type { HandoffTransport } from '../handoff/report';
 import { canonicalLocale } from '../i18n/texts';
 import type { Limits } from '../limits/limits';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
@@ -34,7 +35,12 @@ import type { FeedbackHandle } from '../protocol/events';
 import type { HistoryForm } from '../protocol/forms';
 import type { HistoryMessage } from '../protocol/history';
 import { HISTORY_CURSOR_MAX } from '../protocol/history';
-import { approvalAnswerSchema, formRequestSchema, handoffRequestSchema } from '../protocol/schemas';
+import {
+  approvalAnswerSchema,
+  formRequestSchema,
+  handoffRequestSchema,
+  liveRequestSchema,
+} from '../protocol/schemas';
 import { turnKey } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
 import { HUMAN_TOKEN_MAX_LENGTH } from '../security/human-verifier';
@@ -73,11 +79,14 @@ import {
   embedPermissionsPolicy,
   GALLERY_STATES,
   type GalleryState,
+  lookAsset,
+  lookOf,
   renderEmbedPage,
   themeAsset,
 } from './embed-page';
 import { createEvalRoute, type EvalOptions } from './eval';
 import type { ChatFeedbackReport } from './feedback-report';
+import { guardInput } from './guardrails';
 import { createHandoffs, type HandoffsConfig, type HandoffVisitor } from './handoff';
 import {
   assertSameOrigin,
@@ -89,6 +98,14 @@ import {
   readJson,
 } from './http';
 import { loaderWithLook } from './launcher';
+import {
+  createLiveChats,
+  isActive,
+  type LiveChats,
+  type LiveStatus,
+  liveChatEnded,
+  personMessage,
+} from './live';
 import { publicConfig } from './public-config';
 import { resumeStream } from './resume-stream';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
@@ -110,6 +127,8 @@ export interface HandlerConfig {
    * with a conversation store that keeps items, which `createChatHandler` checks.
    */
   readonly files?: FileStore | undefined;
+  /** The provider the bots run on, for the doctor's words; OpenAI when undefined (ADR-0042). */
+  readonly provider?: { readonly label: string; readonly keyVariable: string } | undefined;
   readonly tokens: () => Promise<TokenService>;
   readonly limits: Limits;
   /** Best-effort client IP for rate-limit keys. */
@@ -128,7 +147,12 @@ export interface HandlerConfig {
    * Receives requests for a person (ADR-0030), awaited with a 10-second deadline; a throw is a
    * failed delivery. Required when a bot turns handoff on.
    */
-  readonly onHandoff?: ((report: ChatHandoffReport) => void | Promise<void>) | undefined;
+  readonly onHandoff?: HandoffTransport | undefined;
+  /**
+   * Where live chats happen (ADR-0044): required by a bot with `handoff.live`. Bots without it
+   * use `onHandoff` when it is set, and the channel's one-way post otherwise.
+   */
+  readonly liveChannel?: LiveChannel | undefined;
   /**
    * Receives sent forms (ADR-0031), after the response; a throw goes to `onError` by name.
    * Required when a bot offers forms to the model.
@@ -182,6 +206,8 @@ const HUMAN_CHECK_TIMEOUT_MS = 10_000;
 const DELETE_TIMEOUT_MS = 60_000;
 /** Bounds the conversation store's own checks in `askdare doctor`. */
 const DOCTOR_STORE_TIMEOUT_MS = 10_000;
+/** The findings of a handoff transport that `askdare doctor` shows. */
+const MAX_HANDOFF_CHECKS = 3;
 /**
  * How long one passed human check lets a visitor renew sessions (ADR-0023). After it, or for a
  * session that never passed one, the bot asks again.
@@ -338,6 +364,25 @@ async function fileStoreChecks(files: FileStore): Promise<DoctorCheck[]> {
   ];
 }
 
+/** The handoff transport's own checks for `askdare doctor` (ADR-0044), never its errors. */
+async function handoffChecks(transport: HandoffTransport | undefined): Promise<DoctorCheck[]> {
+  if (!transport?.diagnose) return [];
+  try {
+    const checks = await transport.diagnose({
+      signal: AbortSignal.timeout(DOCTOR_STORE_TIMEOUT_MS),
+    });
+    return checks.slice(0, MAX_HANDOFF_CHECKS);
+  } catch {
+    return [
+      {
+        status: 'fail',
+        title: 'The handoff transport could not be checked.',
+        fix: 'Check its key and its settings.',
+      },
+    ];
+  }
+}
+
 /**
  * Reads the latest answer's options back from its turn's calls: those a tool defined win over
  * those the model suggested, as in a live turn (ADR-0015). None for a bot that has neither.
@@ -360,6 +405,16 @@ function uiReader(bot: Bot): UiReader | undefined {
     );
 }
 
+/** What an endpoint about one stored conversation knows once the visitor proved it is theirs. */
+interface OwnedConversation<Body> {
+  readonly body: Body;
+  readonly bot: Bot;
+  readonly conversationId: string;
+  readonly grant: ResumeGrant;
+  readonly tokens: TokenService;
+  readonly owner: { readonly visitorId: string; readonly key: string | undefined };
+}
+
 /**
  * Framework-agnostic request handler behind `createChatHandler`. Serves the loader, the iframe
  * document and its assets, and the JSON/SSE API used by the iframe app (same-origin, no CORS).
@@ -375,8 +430,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     }
   }
   for (const bot of config.bots) {
+    // A live chat nobody can join would leave the bot silent until it is missed (ADR-0044).
+    if (bot.handoff?.live && !config.liveChannel) {
+      throw new TypeError(
+        `[askdare] Bot "${bot.id}" turns live chat on (handoff.live), but createChatHandler has no liveChannel. Pass one, such as slackLiveChannel().`,
+      );
+    }
     // A request nobody receives would tell the visitor it was sent (ADR-0030, ADR-0031).
-    if (bot.handoff && !config.onHandoff) {
+    if (bot.handoff && !config.onHandoff && !config.liveChannel) {
       throw new TypeError(
         `[askdare] Bot "${bot.id}" turns handoff on, but createChatHandler has no onHandoff. Pass one, such as webhookHandoff() or emailHandoff().`,
       );
@@ -390,6 +451,53 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   const report =
     config.onError ??
     ((error: AskdareError) => console.error(`[askdare] ${error.code}`, forLog(error.cause)));
+  if (config.liveChannel && !LIVE_CHANNEL_NAME.test(config.liveChannel.name)) {
+    throw new TypeError(
+      `[askdare] liveChannel.name must match [a-z0-9-]{1,32}: it is the route segment of ${config.basePath}/handoff/<name>.`,
+    );
+  }
+  // They go into the iframe's Content Security Policy as they are (ADR-0044).
+  for (const origin of config.liveChannel?.avatarOrigins ?? []) {
+    if (!AVATAR_ORIGIN.test(origin)) {
+      throw new TypeError(
+        `[askdare] liveChannel.avatarOrigins: "${origin}" must be https:// and a lowercase host, or https://*. and a domain.`,
+      );
+    }
+  }
+  const live: LiveChats | undefined = config.liveChannel
+    ? createLiveChats({
+        channel: config.liveChannel,
+        conversations: config.conversations,
+        limits: config.limits,
+        tokens: config.tokens,
+        bots,
+        onError: report,
+        waitUntil: config.waitUntil,
+      })
+    : undefined;
+  /** The live state of a conversation of a bot with live chat, timeouts applied (ADR-0044). */
+  const liveStatus = async (bot: Bot, conversationId: string, signal?: AbortSignal) =>
+    bot.handoff?.live && live ? live.status(bot, conversationId, signal) : undefined;
+  /** Whether the bot must stay silent: a person is asked or writing, or may be (`unknown`). */
+  const liveSilent = (status: LiveStatus | undefined): boolean =>
+    status !== undefined && (isActive(status.record?.state) || status.unknown);
+  /**
+   * A turn's hold on its conversation. For a bot with live chat, every turn takes it, as the
+   * button and the handoff form do while they open a chat, so a chat can't open while a turn
+   * runs; once held, the live state is read again, since a chat may have opened since the check
+   * before the stream (ADR-0044).
+   */
+  const lockTurn = async (bot: Bot, conversationId: string, existing: boolean) => {
+    const release = await config.limits.lockConversation(bot, conversationId);
+    if (!existing || !bot.handoff?.live || !live) return release;
+    try {
+      if (liveSilent(await live.status(bot, conversationId))) throw new AskdareError('live_chat');
+    } catch (error) {
+      await release().catch(() => undefined);
+      throw error;
+    }
+    return release;
+  };
 
   /** Each bot's view of the file store, with its own cap (ADR-0037). */
   const filesOf = new Map<string, TurnFiles>();
@@ -448,44 +556,64 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     return 'en';
   };
 
-  /** The bot's theme, or in gallery mode the preset and scheme asked for in the query. */
+  /**
+   * The look a page asked for (`?theme=`, ADR-0041): one the bot lists, else undefined. Only
+   * names from the bot's code go further, into a URL, an attribute or a selector.
+   */
+  const requestedLook = (bot: Bot, query: URLSearchParams): string | undefined => {
+    const name = query.get('theme');
+    return name !== null && lookOf(bot, name) ? name : undefined;
+  };
+
+  /** `?scheme=`, when it is one of the three. */
+  const requestedScheme = (query: URLSearchParams): ColorScheme | undefined => {
+    const scheme = query.get('scheme');
+    return (['auto', 'light', 'dark'] as const).find((value) => value === scheme);
+  };
+
+  /**
+   * The look and color scheme asked for in the query (ADR-0041); an unknown look shows the
+   * default one. In gallery mode, `preset` also renders any built-in preset.
+   */
   const viewFor = (bot: Bot, query: URLSearchParams, request: Request): EmbedView => {
-    let theme: ResolvedTheme = bot.widget.theme;
+    const name = requestedLook(bot, query) ?? DEFAULT_LOOK_NAME;
+    const look = lookOf(bot, name) ?? { theme: bot.widget.theme, css: bot.widget.css };
+    const colorScheme = requestedScheme(query) ?? look.theme.colorScheme;
+    let theme: ResolvedTheme =
+      colorScheme === look.theme.colorScheme ? look.theme : { ...look.theme, colorScheme };
     let gallery: GalleryState | undefined;
-    const overrides = new URLSearchParams();
+    const href = new URLSearchParams();
+    if (name !== DEFAULT_LOOK_NAME) href.set('theme', name);
     if (config.gallery) {
       const state = query.get('gallery');
       if (GALLERY_STATES.includes(state as GalleryState)) gallery = state as GalleryState;
       const preset = query.get('preset');
-      const scheme = query.get('scheme');
-      const colorScheme = (['auto', 'light', 'dark'] as const).includes(scheme as ColorScheme)
-        ? (scheme as ColorScheme)
-        : theme.colorScheme;
       if (PRESET_NAMES.includes(preset as PresetName)) {
         theme = resolveTheme(preset as PresetName, colorScheme);
-        overrides.set('preset', preset as string);
-      } else if (colorScheme !== theme.colorScheme) {
-        theme = { ...theme, colorScheme };
+        href.set('preset', preset as string);
       }
-      if (colorScheme !== bot.widget.theme.colorScheme) overrides.set('scheme', colorScheme);
     }
-    overrides.set('v', themeAsset(theme, bot.widget.css).hash);
+    // The stylesheet carries both schemes: the scheme is the document's attribute alone.
+    href.set('v', themeAsset(theme, look.css).hash);
     return {
       locale: localeFor(bot, query, request),
       theme,
       gallery,
-      themeHref: `${config.basePath}/theme/${bot.id}.css?${overrides}`,
+      themeHref: `${config.basePath}/theme/${bot.id}.css?${href}`,
       feedback: feedbackOn(bot),
     };
   };
 
   const serveTheme = (botId: string, query: URLSearchParams, request: Request): Response => {
     const bot = findBot(botId);
-    // `scope=inline`: the bot's own theme for a chat inside a page (ADR-0011).
+    const name = query.get('theme') ?? DEFAULT_LOOK_NAME;
+    const look = lookOf(bot, name);
+    if (!look) throw new AskdareError('not_found');
+    // `scope=inline`: the look for a chat inside a page (ADR-0011).
     const { css, hash } =
       query.get('scope') === 'inline'
-        ? themeAsset(bot.widget.theme, bot.widget.css, bot.id)
-        : themeAsset(viewFor(bot, query, request).theme, bot.widget.css);
+        ? lookAsset(bot, name, look, 'inline')
+        : themeAsset(viewFor(bot, query, request).theme, look.css);
     return new Response(css, {
       headers: {
         'Content-Type': 'text/css; charset=utf-8',
@@ -525,12 +653,17 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
 
   const serveEmbed = (botId: string, query: URLSearchParams, request: Request): Response => {
     const bot = findBot(botId);
-    // The site's own page (ADR-0018), with the visitor's language and the mode, nothing else. The
-    // gallery keeps askdare's page, whose fixtures it renders.
+    // The site's own page (ADR-0018), with the visitor's language, the mode, the look and the
+    // color scheme, nothing else. The gallery keeps askdare's page, whose fixtures it renders.
     if (bot.embedPath !== undefined && !(config.gallery && query.has('gallery'))) {
       const forward = new URLSearchParams();
       if (bot.widget.locale === 'auto') forward.set('lang', localeFor(bot, query, request));
       if (query.get('mode') === 'inline') forward.set('mode', 'inline');
+      // The look and scheme the loader asked for (ADR-0041), only as the bot lists them.
+      const look = requestedLook(bot, query);
+      if (look !== undefined && look !== DEFAULT_LOOK_NAME) forward.set('theme', look);
+      const scheme = requestedScheme(query);
+      if (scheme !== undefined) forward.set('scheme', scheme);
       const search = forward.toString();
       return new Response(null, {
         status: 302,
@@ -545,7 +678,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     return new Response(page, {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Content-Security-Policy': embedContentSecurityPolicy(bot),
+        'Content-Security-Policy': embedContentSecurityPolicy(
+          bot,
+          config.liveChannel?.avatarOrigins,
+        ),
         'Permissions-Policy': embedPermissionsPolicy(bot),
         'Referrer-Policy': 'strict-origin',
         'Cross-Origin-Opener-Policy': 'same-origin',
@@ -615,6 +751,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     limits: config.limits,
     conversations: config.conversations,
     onHandoff: config.onHandoff,
+    live,
     onLead: config.onLead,
     onError: report,
     waitUntil: config.waitUntil,
@@ -788,6 +925,16 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       }
     }
     const conversationId = grant?.conversationId;
+    // While a person is asked or writing, the bot is silent: the message goes through POST /live
+    // (ADR-0044, decision 6). Limited like those reads, since this one costs a store read too.
+    if (grant && bot.handoff?.live && live) {
+      await config.limits.checkLive(bot, { visitorId, clientIp: config.clientIp(request) });
+      const info = await config.conversations.info(grant.conversationId, request.signal);
+      if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
+      if (liveSilent(await liveStatus(bot, grant.conversationId, request.signal))) {
+        throw new AskdareError('live_chat');
+      }
+    }
     // An answer to a card (ADR-0038, decision 4) acts on the call the conversation stored, which
     // the sealed handle names with the hash of its arguments; nothing else comes from the request.
     let approval: { readonly call: ApprovalCall; readonly approve: boolean } | undefined;
@@ -938,8 +1085,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 clientIp: config.clientIp(request),
                 version,
               };
+              const handoff = await handoffs.forTurn(tokens, bot, visitor, id);
               return {
-                handoff: await handoffs.forTurn(tokens, bot, visitor, id),
+                handoff,
+                afterTurn: handoff?.afterTurn,
                 showForm: offersForms(bot)
                   ? (name, callId) => handoffs.showForm(tokens, bot, visitor, id, name, callId)
                   : undefined,
@@ -965,9 +1114,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       // One turn at a time: with output checks, so turns can't settle each other's answers
       // (ADR-0022); with approval tools, so a message can't close a call that an answer is running
       // (ADR-0038).
+      // With live chat (ADR-0044), so a chat can't open while a turn runs, nor a turn start in one.
       lockConversation:
-        checksOutput(bot.guardrails) || approvalReader(bot)
-          ? (id) => config.limits.lockConversation(bot, id)
+        checksOutput(bot.guardrails) || approvalReader(bot) || (bot.handoff?.live && live)
+          ? (id) => lockTurn(bot, id, conversationId !== undefined)
           : undefined,
       onError: report,
       explain: config.explain,
@@ -1145,14 +1295,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     schema: z.ZodType<Body>,
     limit: (bot: Bot, visitorId: string) => Promise<void> = (bot, visitorId) =>
       config.limits.checkConversationAccess(bot, visitorId),
-  ): Promise<{
-    body: Body;
-    bot: Bot;
-    conversationId: string;
-    grant: ResumeGrant;
-    tokens: TokenService;
-    owner: { readonly visitorId: string; readonly key: string | undefined };
-  }> => {
+  ): Promise<OwnedConversation<Body>> => {
     assertSameOrigin(request);
     const body = await readJson(request, schema);
     const bot = findBot(body.botId);
@@ -1192,11 +1335,19 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       }
       before = { before: cursor.before, skip: cursor.skip };
     }
+    // A live chat's timeouts first, so the page shows the state they leave (ADR-0044): only once
+    // the store's record says the conversation is this visitor's, since they may append.
+    const liveBot = bot.handoff?.live !== undefined && live !== undefined;
+    const owned = liveBot
+      ? await config.conversations.info(conversationId, request.signal)
+      : undefined;
+    if (liveBot && !ownsConversation(owned, bot.id, grant)) throw conversationGone();
+    const current = liveBot ? await liveStatus(bot, conversationId, request.signal) : undefined;
     // A provider store reads its own items; an item store's are read as stored.
     const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
     // Side by side: the store's record decides whether the history read is returned at all.
     const [info, history] = await Promise.all([
-      config.conversations.info(conversationId, request.signal),
+      owned ?? config.conversations.info(conversationId, request.signal),
       read(conversationId, {
         signal: request.signal,
         before,
@@ -1205,6 +1356,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         checked: checksOutput(bot.guardrails),
         knowledge: bot.knowledge?.index,
         approval: approvalReader(bot),
+        names: bot.handoff?.live?.names === true,
+        // The chat's state as read: an older page's chat that shows as going on takes it, or
+        // `ended` when no chat is going on. Only out of reach (`unknown`) do the page's notes decide.
+        live: current?.record?.state ?? (current && !current.unknown ? 'ended' : undefined),
       }),
     ]);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
@@ -1226,6 +1381,13 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       messages,
       history.waiting,
     );
+    if (bot.transparency.marking) {
+      // The same answers as the stream marked (ADR-0045).
+      const generated = new Set(history.generated);
+      messages = messages.map((message) =>
+        generated.has(message.id) ? { ...message, ai: true } : message,
+      );
+    }
     if (feedbackOn(bot)) {
       // The same answers as the stream rated: never one a guardrail replaced (ADR-0022).
       const rated = new Set(history.rated);
@@ -1414,6 +1576,119 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     );
 
   /**
+   * The bot's input checks for one live message (ADR-0044, amended): `onInput`, then moderation,
+   * as a turn runs them, with a turn's deadline and failures. A blocked message is reported as a
+   * blocked turn is.
+   */
+  const liveCheck = async (
+    request: Request,
+    bot: Bot,
+    tokens: TokenService,
+    locale: string | undefined,
+  ): Promise<(text: string) => Promise<string>> => {
+    const { identity } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
+    const gateway = config.gateway();
+    const context = { locale: locale ?? botLocale(bot), identity: identity?.identity };
+    return async (text) => {
+      const signal = AbortSignal.timeout(bot.limits.turnTimeoutMs);
+      try {
+        return await guardInput(text, undefined, { bot, gateway, context, signal });
+      } catch (error) {
+        const failure = signal.aborted
+          ? new AskdareError('timeout', { cause: error })
+          : toAskdareError(error);
+        // The route reports the others.
+        if (failure.status < 500) report(failure);
+        throw failure;
+      }
+    };
+  };
+
+  /** Sends the visitor's message, if any, and answers with the state and the replies. */
+  const answerLive = async (
+    request: Request,
+    owned: OwnedConversation<z.infer<typeof liveRequestSchema>>,
+    signal: AbortSignal | undefined,
+  ): Promise<Response> => {
+    const { body, bot, conversationId, grant, tokens, owner } = owned;
+    if (!live) throw new AskdareError('not_found');
+    const info = await config.conversations.info(conversationId, signal);
+    if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
+    const names = bot.handoff?.live?.names === true;
+    if (body.text !== undefined) {
+      const current = await live.status(bot, conversationId, signal);
+      const { record } = current;
+      if (current.unknown) {
+        // A chat whose state is out of reach has no target to send to, until the person writes.
+        throw new AskdareError('upstream_error', {
+          message: 'Your message could not reach the team. Please try again.',
+        });
+      }
+      if (!record || !isActive(record.state)) {
+        throw liveChatEnded();
+      }
+      const text = body.text.trim();
+      if (text.length === 0 || text.length > bot.limits.maxInputChars) {
+        throw new AskdareError('invalid_input', {
+          message: `Messages must be between 1 and ${bot.limits.maxInputChars} characters.`,
+          key: 'error.messageLength',
+          params: { max: bot.limits.maxInputChars },
+        });
+      }
+      await live.write(
+        bot,
+        conversationId,
+        { ...current, record },
+        {
+          text,
+          subject: owner.key ?? owner.visitorId,
+          clientIp: config.clientIp(request),
+          check: checksInput(bot.guardrails)
+            ? await liveCheck(request, bot, tokens, body.locale)
+            : undefined,
+        },
+      );
+    }
+    const { found, status } = await live.read(bot, conversationId, {
+      after: body.after,
+      signal,
+    });
+    return jsonResponse({
+      // Out of reach, the chat is taken as going on: the bot is silent meanwhile.
+      state: status.record?.state ?? (status.unknown ? 'live' : 'ended'),
+      messages: found.messages.map((message) => personMessage(message, names)),
+      ...(found.newest ? { after: found.newest } : {}),
+    });
+  };
+
+  /**
+   * `POST /live` (ADR-0044, decisions 4 and 6): the live state and the person's messages after
+   * the cursor, and the visitor's message to the person. Only the resume token's conversation;
+   * the target comes from the conversation's own notes, never from the request.
+   */
+  const readLive = async (request: Request): Promise<Response> => {
+    const owned = await ownedConversation(request, liveRequestSchema, async (bot, visitorId) => {
+      if (!bot.handoff?.live || !live) throw new AskdareError('not_found');
+      await config.limits.checkLive(bot, { visitorId, clientIp: config.clientIp(request) });
+    });
+    // The server has the whole message: a visitor who left the page meanwhile, by a link say,
+    // expects it to arrive, so nothing below stops with their request.
+    const work = answerLive(
+      request,
+      owned,
+      owned.body.text === undefined ? request.signal : undefined,
+    );
+    if (owned.body.text !== undefined) config.waitUntil?.(work.catch(() => undefined));
+    return work;
+  };
+
+  /** `POST <basePath>/handoff/<name>`: the live channel's vendor, verified by `receive` only. */
+  const receiveLive = async (request: Request): Promise<Response> => {
+    if (!live) throw new AskdareError('not_found');
+    return live.inbound(request, config.clientIp(request));
+  };
+
+  /**
    * "Talk to a person" (ADR-0030, decision 2): the steps of a handoff without a model call. A
    * handoff limit is a state the chat shows; only this endpoint's own burst limit answers 429.
    */
@@ -1595,6 +1870,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         });
       }
       onProgress?.({ type: 'stores', checks: storeChecks });
+      // The transport is shared too, but it is only the bots' whose requests it gets.
+      const usesTransport = (bot: Bot): boolean =>
+        bot.handoff !== undefined && !bot.handoff.live && (only?.(bot.id) ?? true);
+      const transportChecks = config.bots.some(usesTransport)
+        ? await handoffChecks(config.onHandoff)
+        : [];
       const bots: DoctorReport['bots'][number][] = [];
       for (const bot of config.bots) {
         if (only && !only(bot.id)) continue;
@@ -1612,8 +1893,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           : [
               {
                 status: 'fail' as const,
-                title: 'OPENAI_API_KEY is not set where the app runs.',
-                fix: "Add the key of the bot's OpenAI project to the app's environment.",
+                title: `${config.provider?.keyVariable ?? 'OPENAI_API_KEY'} is not set where the app runs.`,
+                fix: config.provider
+                  ? `Add a key of your ${config.provider.label} account to the app's environment.`
+                  : "Add the key of the bot's OpenAI project to the app's environment.",
               },
             ];
         // The handler refuses to start without them, so these only confirm the setup.
@@ -1630,10 +1913,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
             ? [
                 {
                   status: 'ok' as const,
-                  title: 'Handoff is on, and onHandoff receives the requests.',
+                  title: bot.handoff.live
+                    ? `Live chat is on, through the live channel "${config.liveChannel?.name}".`
+                    : config.onHandoff
+                      ? 'Handoff is on, and onHandoff receives the requests.'
+                      : `Handoff is on, and the live channel "${config.liveChannel?.name}" receives the requests.`,
                 },
               ]
             : []),
+          ...(usesTransport(bot) ? transportChecks : []),
           ...(offersForms(bot)
             ? [
                 {
@@ -1663,6 +1951,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           checks: [...checks, ...versions, ...setupChecks, ...tools, ...storeChecks],
           turnTimeoutMs: bot.limits.turnTimeoutMs,
           disclosure: bot.widget.disclosure !== false,
+          marking: bot.transparency.marking,
+          selfDisclosure: bot.transparency.selfDisclosure,
           ...(bot.embedPath === undefined
             ? {}
             : {
@@ -1702,7 +1992,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           playgroundHandoffs: (preview) =>
             createHandoffs({
               ...handoffSetup,
-              onHandoff: config.onHandoff && preview,
+              // Never a live chat: the playground's requests reach the preview only.
+              onHandoff: config.onHandoff || config.liveChannel ? preview : undefined,
+              live: undefined,
               onLead: undefined,
               source: 'console',
             }),
@@ -1741,6 +2033,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       if (path === '/resume') return resumeAnswer(request);
       if (path === '/feedback') return submitFeedback(request);
       if (path === '/handoff') return requestHandoff(request);
+      if (path === '/live') return readLive(request);
+      if (live && path === `/handoff/${live.channel.name}`) return receiveLive(request);
       if (path === '/forms') return submitForm(request);
       if (path === '/attachments') return uploadAttachment(request);
       if (path === '/transcriptions') return transcribe(request);
@@ -1757,7 +2051,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       return await route(request);
     } catch (error) {
       const failure = toAskdareError(error);
-      if (failure.status >= 500) report(failure);
+      if (failure.status >= 500 && !clientLeft(request, error)) report(failure);
       return errorResponse(failure, config.explain?.(failure));
     }
   };

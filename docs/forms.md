@@ -220,13 +220,15 @@ A field marked `toModel: true` also reaches the model: after the note, its value
 
 Mark the fields the bot needs to go on helping, such as a topic or a product, not contact details. The model doesn't need an email address to say "thanks, we'll write to you", and a value marked `toModel` is stored in the conversation (at OpenAI, or in your own store) until it is deleted.
 
+**The bot's [input checks](guardrails.md) don't run on a form's values.** `onInput` and `moderation` check what the visitor types in the chat, not what they send in a form, `toModel` fields included. Check the values in your `onLead` or `onHandoff`, and leave `toModel` off a free text field when your rules must see everything the model reads.
+
 ## Consent
 
 A `consent` field is a checkbox with your own wording, linked to your privacy policy when the bot has `widget.disclosure.privacyUrl`. askdare doesn't require one: whether you need consent to contact the visitor, and how to word it, is yours to decide ([Compliance](compliance.md#2-personal-data-gdpr)). With `required: true`, the form can't be sent unticked, and `onLead` gets `consent: true`.
 
 ## Limits
 
-- **Per visitor:** 5 forms a minute and 20 a day, and the same per IP address. Above that, the chat shows an error and the values stay to try again.
+- **Per visitor:** 5 forms a minute and 20 a day, and the same per IP address, by default; set them with `limits.formsPerVisitorPerMinute`, `formsPerIpPerMinute`, `formsPerVisitorPerDay` and `formsPerIpPerDay` ([Configuration](configuration.md#limits)). Above that, the chat shows an error and the values stay to try again.
 - **Once per form shown:** a form can be sent only once. A second submission answers `409`.
 - **The form's handle** is bound to the bot, the conversation and the visitor or signed-in user, and works for 24 hours. A reload issues a fresh one.
 - The same-origin, token and human checks apply as to every request.

@@ -42,6 +42,9 @@ export interface RunInfo {
 
 const MARK = { pass: '✔', fail: '✘', flaky: '~', error: '!', skipped: '-' } as const;
 
+/** A case's mark: `=` for one reported from the baseline. */
+const mark = (verdict: CaseVerdict): string => (verdict.reused ? '=' : MARK[verdict.status]);
+
 const percent = (rate: number): string => `${Math.round(rate * 1000) / 10}%`;
 const points = (rate: number): string => `${Math.round(rate * 1000) / 10}`;
 const number = (value: number): string => value.toLocaleString('en-US');
@@ -66,9 +69,10 @@ const runBy = (verdict: CaseVerdict, versions: boolean): string => {
   return versions ? `${bot}@${version}` : bot;
 };
 
-/** A case's runs and its changes, as `1/3  flaky, graded: fix`. */
+/** A case's runs and its changes, as `1/3  flaky, graded: fix`, or `3/3  reused`. */
 function runsAndNotes(verdict: CaseVerdict): string {
   const notes = [
+    verdict.reused ? 'reused' : undefined,
     verdict.change,
     verdict.status === 'flaky' ? 'flaky' : undefined,
     verdict.graded ? `graded: ${verdict.graded}` : undefined,
@@ -82,12 +86,17 @@ function runsAndNotes(verdict: CaseVerdict): string {
   return `${runs}${notes.length ? `  ${notes.join(', ')}` : ''}`;
 }
 
-/** A case's lines: its mark, runs and change, the failing checks and warnings, the answer. */
+/**
+ * A case's lines: its mark, runs and change, the failing checks and warnings, the answer. A reused
+ * case has the baseline's failing checks, by name.
+ */
 export function prettyCase(verdict: CaseVerdict, answers: boolean, versions = false): string[] {
   const item = verdict.outcome.case;
   const lines = [
-    `  ${MARK[verdict.status]} ${runBy(verdict, versions)} ${item.case.id}  ${runsAndNotes(verdict)}`,
+    `  ${mark(verdict)} ${runBy(verdict, versions)} ${item.case.id}  ${runsAndNotes(verdict)}`,
   ];
+  const failing = verdict.reused ? (verdict.baseline?.failing ?? []) : [];
+  if (failing.length > 0) lines.push(`      failing in the baseline: ${failing.join(', ')}`);
   if (verdict.outcome.error) lines.push(`      error: ${verdict.outcome.error}`);
   const run = shownRun(verdict);
   if (run) {
@@ -102,12 +111,18 @@ export function prettyCase(verdict: CaseVerdict, answers: boolean, versions = fa
   return lines;
 }
 
-/** Case IDs, each with its version when versions are shown: `pricing/team (shorter)`. */
+/**
+ * Case IDs, each with its version when versions are shown, and marked when reported from the
+ * baseline: `pricing/team (shorter) (reused)`.
+ */
 const ids = (verdicts: readonly CaseVerdict[], versions: boolean): string =>
   verdicts
-    .map(({ outcome }) =>
-      versions ? `${outcome.case.case.id} (${outcome.case.version})` : outcome.case.case.id,
-    )
+    .map(({ outcome, reused }) => {
+      const id = versions
+        ? `${outcome.case.case.id} (${outcome.case.version})`
+        : outcome.case.case.id;
+      return reused ? `${id} (reused)` : id;
+    })
     .join(', ');
 
 function tokenLine(model: string, usage: ChatTokenUsage): string {
@@ -115,10 +130,13 @@ function tokenLine(model: string, usage: ChatTokenUsage): string {
   return `    ${model}: ${number(usage.inputTokens)} in${cached}, ${number(usage.outputTokens)} out`;
 }
 
-/** The pass rate of the first runs, then the baseline's over the same cases with its noise band. */
+/**
+ * The pass rate of the first runs, then the baseline's over the same cases with its noise band.
+ * Both leave reused cases out: they didn't run.
+ */
 function rateLines(summary: EvalSummary, lead: string): string[] {
   const lines: string[] = [];
-  const ran = summary.cases - summary.skipped - summary.errors;
+  const ran = summary.cases - summary.skipped - summary.errors - summary.reused;
   if (summary.passRate !== undefined) {
     lines.push(
       `${lead}Pass rate ${percent(summary.passRate)} of ${ran} cases (first runs): ${summary.passed} passed, ${summary.failed} failed, ${summary.flaky} flaky.`,
@@ -155,8 +173,7 @@ function sideBySide(verdicts: readonly CaseVerdict[]): string[] {
     const first = row[0]?.outcome.case;
     if (!first || row.length < 2) continue;
     const cells = row.map(
-      (verdict) =>
-        `${verdict.outcome.case.version} ${MARK[verdict.status]} ${runsAndNotes(verdict)}`,
+      (verdict) => `${verdict.outcome.case.version} ${mark(verdict)} ${runsAndNotes(verdict)}`,
     );
     lines.push(`    ${first.bot} ${first.case.id}: ${cells.join(' · ')}`);
   }
@@ -179,6 +196,14 @@ export function prettySummary(
     }
   } else {
     lines.push(...rateLines(summary, '  '));
+  }
+  if (summary.reused > 0) {
+    const reused = verdicts.filter((verdict) => verdict.reused);
+    const count = (status: CaseVerdict['status']) =>
+      reused.filter((verdict) => verdict.status === status).length;
+    lines.push(
+      `  Reused ${summary.reused} of ${summary.cases} cases from the baseline: ${count('pass')} passed, ${count('fail')} failed, ${count('flaky')} flaky. --all runs every case.`,
+    );
   }
   const tags = Object.entries(summary.tags).sort(([a], [b]) => (a < b ? -1 : 1));
   if (tags.length > 0) {
@@ -244,6 +269,7 @@ export function jsonReport(
     flaky: rated.flaky,
     errors: rated.errors,
     skipped: rated.skipped,
+    reused: rated.reused,
     passRate: rated.passRate ?? null,
     baseline: rated.baseline ? { ...rated.baseline, band: rated.baseline.band ?? null } : null,
     outsideBand: outsideBand(rated) ?? null,
@@ -278,6 +304,10 @@ export function jsonReport(
       language: verdict.outcome.case.language,
       tags: verdict.outcome.case.case.tags ?? [],
       hash: verdict.outcome.case.hash,
+      // The app's value for the case's bot, version and language, or null when it sent none.
+      fingerprint: verdict.outcome.case.fingerprint ?? null,
+      // Reported from the baseline, not run: its `results` are empty.
+      reused: verdict.reused,
       status: verdict.status,
       runs: verdict.runs,
       passes: verdict.passes,
@@ -334,7 +364,8 @@ const seconds = (ms: number): string => (ms / 1000).toFixed(3);
 
 /**
  * JUnit XML: a suite per bot (per bot and version with `--version`, as `support@shorter`), a test
- * case per case, its failing checks as the failure.
+ * case per case, its failing checks as the failure. A reused case is never skipped: it passes or
+ * fails as its baseline did, with the baseline's failing checks.
  */
 export function junitReport(
   verdicts: readonly CaseVerdict[],
@@ -368,6 +399,16 @@ export function junitReport(
         ...(run?.warnings.map((warning) => `warning: ${describe(warning)}`) ?? []),
       ].filter(Boolean);
       const body: string[] = [];
+      if (verdict.reused) {
+        const ran = `reused from the baseline: ${verdict.passes} of ${verdict.runs} runs passed`;
+        body.push(
+          failed(verdict)
+            ? `      <failure message="${xml(verdict.baseline?.failing.join(', ') || 'failed')}" type="fail">${xml(ran)}</failure>`
+            : `      <system-out>${xml(ran)}</system-out>`,
+        );
+        lines.push(`${open}>`, ...body, '    </testcase>');
+        continue;
+      }
       if (failed(verdict)) {
         body.push(
           `      <failure message="${xml(failing.map((check) => check.check).join(', ') || 'failed')}" type="${verdict.change ?? 'fail'}">${xml(failing.map(describe).join('\n'))}</failure>`,

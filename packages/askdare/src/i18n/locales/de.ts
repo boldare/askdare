@@ -19,6 +19,7 @@ export const DE: Dictionary = {
   'status.loading': 'Gespräch wird geladen…',
   'status.thinking': 'Denke nach…',
   'status.searching': 'Durchsuche Dokumente…',
+  'status.webSearch': 'Durchsuche das Web…',
   'status.tool': 'Verwende {name}…',
   'status.reconnecting': 'Verbindung wird wiederhergestellt…',
   'status.typing': 'Der Assistent schreibt',
@@ -44,6 +45,16 @@ export const DE: Dictionary = {
   'handoff.failed':
     'Wir konnten das Team gerade nicht erreichen. Bitte versuche es später noch einmal.',
   'handoff.limited': 'Du hast schon nach einem Menschen gefragt. Wir melden uns bei dir.',
+  'handoff.waiting': 'Wir warten auf jemanden aus unserem Team. Du kannst hier schon schreiben.',
+  'handoff.live': 'Du chattest mit einer Person aus unserem Team.',
+  'handoff.asked': 'Du hast um ein Gespräch mit einer Person aus unserem Team gebeten.',
+  'handoff.joined': 'Eine Person aus unserem Team ist dem Chat beigetreten.',
+  'handoff.joinedName': '{name} ist dem Chat beigetreten.',
+  'handoff.ended': 'Der Chat mit unserem Team ist beendet. Der Assistent ist wieder da.',
+  'handoff.endedName': '{name} hat den Chat verlassen. Der Assistent ist wieder da.',
+  'handoff.missed':
+    'Gerade konnte niemand dazukommen. Das Team hat deine Anfrage und meldet sich, wenn du einen Kontakt hinterlassen hast.',
+  'handoff.person': 'Team',
   'form.submit': 'Absenden',
   'form.done': 'Danke! Wir haben deine Angaben erhalten.',
   'form.optional': '(freiwillig)',
@@ -84,6 +95,7 @@ export const DE: Dictionary = {
   'humanCheck.label': 'Wir prüfen, ob du ein Mensch bist',
   'error.humanCheck':
     'Wir konnten nicht bestätigen, dass du ein Mensch bist. Bitte versuche es erneut.',
+  'error.signInExpired': 'Deine Anmeldung ist abgelaufen. Bitte lade die Seite neu.',
   'error.connection': 'Verbindungsproblem. Bitte versuche es erneut.',
   'error.history': 'Das vorherige Gespräch konnte nicht geladen werden.',
   'error.earlier': 'Frühere Nachrichten konnten nicht geladen werden.',

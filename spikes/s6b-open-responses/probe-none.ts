@@ -1,8 +1,20 @@
-/** Follow-up: Claude via OpenRouter with tool_choice 'none' on the first step (raw events, 3 runs). */
+/** Follow-up: Claude via OpenRouter with tool_choice 'none' on the first step (raw events, 3 runs).
+ * November 2026; `finalStep` in s6b.ts replaces it. */
 import OpenAI from 'openai';
+import { createGuard } from './guard.ts';
 import { INSTRUCTIONS, responseTools } from './turn.ts';
 
-const client = new OpenAI({ apiKey: process.env['OPENROUTER_API_KEY'], baseURL: 'https://openrouter.ai/api/v1', maxRetries: 1 });
+const guard = createGuard({
+  provider: 'openrouter',
+  file: 'spend-openrouter.json',
+  prices: { 'anthropic/claude-haiku-5.5': { input: 0.1, cached: 0.01, write: 0.125, output: 0.5 } },
+});
+const client = new OpenAI({
+  apiKey: process.env['OPENROUTER_API_KEY'],
+  baseURL: 'https://openrouter.ai/api/v1',
+  maxRetries: 1,
+  fetch: guard.fetch,
+});
 const out: unknown[] = [];
 for (const variant of ['none', 'none-no-tools-note', 'auto-no-tools']) {
   const tools = variant === 'auto-no-tools' ? [] : responseTools({ suggest: true, maxSteps: 1, maxOutputTokens: 1024 });

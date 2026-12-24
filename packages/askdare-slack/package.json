@@ -1,0 +1,60 @@
+{
+  "name": "@boldare/askdare-slack",
+  "version": "0.0.0",
+  "description": "A live channel for @boldare/askdare: each handoff opens a thread in a Slack channel, where your team chats with the visitor and ends the chat with a ✅.",
+  "license": "MIT",
+  "author": {
+    "name": "Boldare",
+    "url": "https://www.boldare.com"
+  },
+  "homepage": "https://github.com/boldare/askdare/tree/main/packages/askdare-slack#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boldare/askdare.git",
+    "directory": "packages/askdare-slack"
+  },
+  "bugs": "https://github.com/boldare/askdare/issues",
+  "keywords": [
+    "askdare",
+    "slack",
+    "handoff",
+    "live-chat"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsdown && node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\"",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:package": "publint --strict && attw --pack . --profile esm-only && node ../../scripts/check-dts-no-leak.mjs dist"
+  },
+  "peerDependencies": {
+    "@boldare/askdare": "workspace:^"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@boldare/askdare": "workspace:^",
+    "marked": "18.4.2",
+    "publint": "^0.3.25",
+    "tsdown": "^0.23.10"
+  }
+}

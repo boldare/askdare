@@ -28,6 +28,13 @@ interface ConfigureOptions {
    * keeps the greeting, starters and context set before.
    */
   readonly locale?: string;
+  /**
+   * One of the bot's looks by name, or 'default' for its own (ADR-0041). The launcher repaints
+   * at once and a connected chat switches in place, keeping the conversation.
+   */
+  readonly theme?: string;
+  /** 'auto', 'light' or 'dark', for example from the site's own dark-mode switch (ADR-0041). */
+  readonly colorScheme?: 'auto' | 'light' | 'dark';
 }
 
 interface AskdareGlobal {
@@ -147,12 +154,16 @@ function boot(): void {
     let pageLang = document.documentElement.lang;
     /** The chat's language for bots set to `auto`: the page's, until it switches (ADR-0014). */
     let lang = pageLocale(pageLang);
-    // The language, and the mode, for the chat's own controls.
+    /** The look and color scheme a page switched to (ADR-0041); until then, the bot's own. */
+    let theme: string | undefined;
+    let scheme: string | undefined;
+    // The language, the mode for the chat's own controls, and the look: what is set of them.
     const embedUrl = (): string => {
-      const search = new URLSearchParams({
-        ...(lang ? { lang } : {}),
-        ...(inline ? { mode: 'inline' } : {}),
-      }).toString();
+      const search = new URLSearchParams(
+        Object.entries({ lang, mode: inline ? 'inline' : '', theme, scheme }).filter(
+          (entry): entry is [string, string] => !!entry[1],
+        ),
+      ).toString();
       return `${appOrigin}${basePath}/embed/${encodeURIComponent(botId)}${search ? `?${search}` : ''}`;
     };
 
@@ -166,20 +177,8 @@ function boot(): void {
     let texts: LauncherTexts;
     const host = document.createElement('div');
     host.dataset['askdare'] = botId;
-    host.dataset['askdareScheme'] = look.scheme;
-    // CSSOM, not a style attribute: allowed under a strict CSP on the host page.
-    for (const [name, value] of [
-      ['--a', look.accent],
-      ['--o', look.onAccent],
-      ['--b', look.orb],
-      ['--l', look.light],
-      ['--d', look.dark],
-      ['--t', look.text],
-      ['--u', look.textDark],
-      ['--r', `min(${look.radius}, 24px)`],
-    ] as const) {
-      host.style.setProperty(name, value);
-    }
+    /** The launcher's style in the current look. */
+    let style = look.style;
     const shadow = host.attachShadow({ mode: 'open' });
     // A constructed stylesheet is not inline style, so a site's strict CSP doesn't block it. Every
     // supported browser has them (docs/support.md).
@@ -188,7 +187,6 @@ function boot(): void {
     shadow.adoptedStyleSheets = [sheet];
     const launcher = document.createElement('button');
     launcher.type = 'button';
-    launcher.className = look.style;
     launcher.setAttribute('part', 'launcher');
     launcher.setAttribute('aria-expanded', 'false');
     const icon = document.createElement('span');
@@ -205,28 +203,12 @@ function boot(): void {
     });
     // Put back in the page on every swap, so the turn animation plays again.
     const showIcon = (open: boolean): void => {
-      icon.replaceChildren(...(open ? [closeIcon] : look.style === 'circle' ? [chatIcon] : []));
+      icon.replaceChildren(...(open ? [closeIcon] : style === 'circle' ? [chatIcon] : []));
     };
-    showIcon(false);
     const label = document.createElement('span');
-    if (look.style === 'pill' || look.style === 'orb') {
-      // The pill shows the bot's picture or initials; the orb launcher, the orb.
-      const avatar = document.createElement('span');
-      avatar.className = look.style === 'orb' ? 'ob' : 'av';
-      if (look.style === 'pill') avatar.textContent = look.initials;
-      if (look.style === 'pill' && look.avatar) {
-        const image = document.createElement('img');
-        image.alt = '';
-        image.src = look.avatar.startsWith('/') ? `${appOrigin}${look.avatar}` : look.avatar;
-        // Blocked by the site's CSP or missing: keep the initials.
-        image.onload = () => avatar.replaceChildren(image);
-      }
-      label.className = 'lb';
-      // A part, so a site can hide it on small screens: the button keeps its aria-label.
-      label.setAttribute('part', 'launcher-label');
-      launcher.append(avatar, label);
-    }
-    launcher.append(icon);
+    label.className = 'lb';
+    // A part, so a site can hide it on small screens: the button keeps its aria-label.
+    label.setAttribute('part', 'launcher-label');
     const panel = document.createElement('div');
     panel.setAttribute('part', 'panel');
     panel.setAttribute('role', 'dialog');
@@ -284,21 +266,73 @@ function boot(): void {
     const applyTexts = (): void => {
       texts = textsFor();
       // A visible label starts the button's name, as WCAG's "label in name" asks; the action follows.
-      closedName =
-        look.style === 'pill' || look.style === 'orb'
-          ? `${texts.label}, ${texts.open}`
-          : texts.open;
+      closedName = style === 'circle' ? texts.open : `${texts.label}, ${texts.open}`;
       launcher.setAttribute('aria-label', isOpen() ? texts.close : closedLabel());
       label.textContent = texts.label;
       panel.setAttribute('aria-label', texts.title);
       if (notice) notice.textContent = texts.unavailable;
     };
-    applyTexts();
+    /**
+     * Draws the launcher in the current look and color scheme (ADR-0041): the bot's look with the
+     * chosen one's style and colors over it. On load, and on every switch.
+     */
+    const paint = (): void => {
+      const now = { ...look, ...look.looks?.[theme as string] };
+      style = now.style;
+      host.dataset['askdareScheme'] = scheme ?? look.scheme;
+      // CSSOM, not a style attribute: allowed under a strict CSP on the host page.
+      for (const [name, value] of [
+        ['--a', now.accent],
+        ['--o', now.onAccent],
+        ['--b', now.orb],
+        ['--l', now.light],
+        ['--d', now.dark],
+        ['--t', now.text],
+        ['--u', now.textDark],
+        ['--r', `min(${now.radius}, 24px)`],
+      ] as const) {
+        host.style.setProperty(name, value);
+      }
+      launcher.className = style;
+      // The pill shows the bot's picture or initials; the orb launcher, the orb.
+      const avatar = document.createElement('span');
+      avatar.className = style === 'orb' ? 'ob' : 'av';
+      if (style === 'pill') {
+        avatar.textContent = look.initials;
+        if (look.avatar) {
+          const image = document.createElement('img');
+          image.alt = '';
+          image.src = look.avatar.startsWith('/') ? `${appOrigin}${look.avatar}` : look.avatar;
+          // Blocked by the site's CSP or missing: keep the initials.
+          image.onload = () => avatar.replaceChildren(image);
+        }
+      }
+      launcher.replaceChildren(...(style === 'circle' ? [] : [avatar, label]), icon);
+      // An open chat keeps its close icon.
+      showIcon(isOpen());
+      applyTexts();
+    };
+    paint();
+    /**
+     * Tells the chat about a switch, once it exists (ADR-0014, ADR-0041): a connected chat switches in place
+     * and stays connected. One that hasn't connected yet has nothing under way: it is reloaded from
+     * here, with replace(), so the page's history gets no entry. Until it says it is up, the
+     * launcher stays reachable on phones, and the watchdog looks out for a chat that doesn't come
+     * back. The handshake then sends the latest configure() and identify() again.
+     */
+    const send = (message: object): void => {
+      if (port) port.postMessage(message);
+      else if (iframe) {
+        ready = false;
+        delete launcher.dataset['ready'];
+        setTimeout(unavailable, 8000);
+        iframe.contentWindow?.location.replace(embedUrl());
+      }
+    };
     let warned = false;
     /**
-     * Switches the chat to another language (ADR-0014): new launcher texts, and the chat reloads
-     * with the new `?lang=`. It restores the conversation, and the handshake sends the latest
-     * configure() and identify() again. A bot with a fixed locale keeps it.
+     * Switches the chat to another language (ADR-0014): new launcher texts, and the chat switches
+     * to the new `?lang=`, restoring the conversation. A bot with a fixed locale keeps it.
      */
     const switchTo = (tag: string | undefined): void => {
       if (!tag) return;
@@ -314,21 +348,11 @@ function boot(): void {
       if (tag === lang) return;
       lang = tag;
       applyTexts();
-      if (!iframe) return;
-      // A connected chat switches in place and stays connected (step 2); if it can't, it reloads
-      // itself and connects again.
-      if (port) {
-        port.postMessage({ v: 1, type: 'locale', locale: tag, inPlace: 1 });
-        return;
-      }
-      // Not connected yet, nothing is under way: reload it from here, with replace(), so the
-      // page's history gets no entry. Until it says it is up, the launcher stays reachable on
-      // phones, and the watchdog looks out for a chat that doesn't come back.
-      ready = false;
-      delete launcher.dataset['ready'];
-      setTimeout(unavailable, 8000);
-      iframe.contentWindow?.location.replace(embedUrl());
+      // A connected chat that can't switch in place (step 2) reloads itself and connects again.
+      send({ v: 1, type: 'locale', locale: tag, inPlace: 1 });
     };
+    /** The latest look a page switched to, for the chat: sent again with every handshake. */
+    let themed: object | undefined;
     const turnIcon = (open: boolean): void => {
       launcher.dataset['turned'] = '';
       showIcon(open);
@@ -362,6 +386,8 @@ function boot(): void {
         [channel.port2],
       );
       if (configured) port.postMessage(configured);
+      // A chat that reloaded itself, say for a language, would otherwise show the look in its URL.
+      if (themed) port.postMessage(themed);
     };
     // A chat page that runs after its load event, such as the site's own page at a bot's
     // embedPath (ADR-0018), asks for the handshake: only our iframe, still on our app, is answered.
@@ -522,10 +548,28 @@ function boot(): void {
         identity = typeof options === 'string' ? options : null;
         port?.postMessage({ v: 1, type: 'identify', token: identity });
       } else if (command === 'configure') {
-        const { locale, ...page } = ((typeof options === 'object' && options) || {}) as Record<
-          string,
-          unknown
-        >;
+        const {
+          locale,
+          theme: asked,
+          colorScheme: askedScheme,
+          ...page
+        } = ((typeof options === 'object' && options) || {}) as Record<string, unknown>;
+        // Only a look the bot lists and a known scheme, each on its own: else the current one stays
+        // (ADR-0041).
+        const known = (value: unknown, names: string[], current?: string): string | undefined => {
+          if (value == null || names.includes(value as string)) return (value as string) ?? current;
+          console.warn(`[askdare] The bot "${botId}" has no such theme or colorScheme.`);
+          return current;
+        };
+        const name = known(asked, ['default', ...Object.keys(look.looks ?? {})], theme);
+        const next = known(askedScheme, ['auto', 'light', 'dark'], scheme);
+        if (name !== theme || next !== scheme) {
+          theme = name;
+          scheme = next;
+          paint();
+          themed = { v: 1, type: 'theme', theme, scheme };
+          send(themed);
+        }
         if (locale !== undefined) {
           const tag = pageLocale(locale);
           if (!tag) {
@@ -533,9 +577,9 @@ function boot(): void {
           }
           switchTo(tag);
         }
-        // Only the language: the greeting, starters and context set before stay.
+        // Only the language or the look: the greeting, starters and context set before stay.
         const message = configureMessage(page);
-        if (locale === undefined || Object.keys(message).length > 2) {
+        if ((locale ?? asked ?? askedScheme) === undefined || Object.keys(message).length > 2) {
           configured = message;
           port?.postMessage(configured);
         }

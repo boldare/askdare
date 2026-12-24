@@ -22,8 +22,15 @@ npx create-next-app --example https://github.com/boldare/askdare/tree/main/examp
 
 Its README covers the variables, the APIs' terms, limits and credits, the cache in memory and what to use instead when you deploy, and a first exercise.
 
+## Your own interface
+
+Both run on this site with its demo bot:
+
+- **[AI SDK UI](https://askdare.vercel.app/examples/ai-sdk)** (teams on the Vercel AI SDK): the demo bot behind `useChat` with [`@boldare/askdare-ai-sdk`](ai-sdk.md), drawn with the site's own components in AI Elements' shape: sources, a tool card, reply options, forms, handoff and an approval card, with the AI notice, safe Markdown and a live region in the page's own code. Its source is in [`site/app/(site)/examples/ai-sdk/`](../site/app/(site)/examples/ai-sdk).
+- **[AG-UI](https://askdare.vercel.app/examples/ag-ui)** (teams on an AG-UI client): the demo bot behind assistant-ui's AG-UI runtime with `AskdareAgent` from [`@boldare/askdare-ag-ui`](ag-ui.md), drawn with assistant-ui's unstyled primitives: sources, a tool card, reply options, forms, handoff and approvals as interrupts, with the AI notice, safe Markdown and a live region in the page's own code. Its source is in [`site/app/(site)/examples/ag-ui/`](../site/app/(site)/examples/ag-ui).
+
 ## Before you copy
 
-- **The recipes are not bots this site serves.** Each one defines its own bot, route and page, as your app would. The live examples on this site are the demo on the home page, Mission Control and the docs chat.
+- **The recipes are not bots this site serves.** Each one defines its own bot, route and page, as your app would. The live examples on this site are the demo on the home page, Mission Control, the AI SDK UI page, the AG-UI page and the docs chat.
 - **Every recipe needs the chat route** from [Getting started](getting-started.md): `bot.ts` stands for your `askdare.config.ts`, and `route.ts` for `app/api/chat/[...path]/route.ts`.
 - **Tools take who the visitor is from `identity`,** never from the model's arguments ([Tools](tools.md#rules)). The recipes that look up a person's data show how.

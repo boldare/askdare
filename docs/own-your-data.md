@@ -383,6 +383,8 @@ From OpenAI's [data controls](https://developers.openai.com/api/docs/guides/your
 - **Data residency.** Conversations, knowledge and transcripts sit in your database, in its region, and the turn log in your Upstash database's region. Model requests go to OpenAI's global endpoint unless you set `OPENAI_BASE_URL` to a regional one, such as `https://eu.api.openai.com/v1`, with a key from a project in that region. OpenAI's EU endpoint stores and processes every request askdare makes with your own store (responses, embeddings, files, transcription, moderation); only the default Conversations API isn't on its list, which this guide replaces. Not yet run against a live EU project (2026-11-26). See [Regional OpenAI endpoints](deployment.md#regional-openai-endpoints) and [Compliance](compliance.md#3-data-residency).
 - **Your privacy notice** now names your database host as a processor, the retention you chose, and transcripts if you keep them. [Privacy](privacy.md#with-your-own-conversation-store) has the details and a checklist.
 
+With your own store you can also run the bot on [another model provider](providers.md). Model requests then go there instead of to OpenAI; `openaiEmbedder()` still uses OpenAI.
+
 ## Costs and latency
 
 Measured in askdare's spikes and checks, on 2026-11 models:

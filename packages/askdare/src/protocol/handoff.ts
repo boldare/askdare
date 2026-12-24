@@ -5,10 +5,15 @@ import type { FormPurpose } from './forms';
  */
 
 /**
- * Where a handoff stands. `requested` while it runs or while its form waits; the others are final:
- * `sent` (delivered), `saved` (the form's values went to `onLead` instead), `unavailable` (nobody
- * was available and there was no form), `failed` (the delivery failed and nothing saved it) and
- * `limited` (a handoff limit refused it).
+ * Where a handoff stands. `requested` while it runs or while its form waits; the next six are
+ * final: `sent` (delivered), `saved` (the form's values went to `onLead` instead), `unavailable`
+ * (nobody was available and there was no form), `failed` (the delivery failed and nothing saved
+ * it) and `limited` (a handoff limit refused it).
+ *
+ * A live chat (ADR-0044) goes on from `requested`: `waiting` (the request reached the live channel
+ * and nobody has joined yet), `live` (a person has written), then `ended` (the person ended it, or
+ * nobody wrote for a while) or `missed` (nobody joined in time). The bot is silent from `waiting`
+ * until `ended` or `missed`.
  */
 export const HANDOFF_STATES = [
   'requested',
@@ -17,9 +22,21 @@ export const HANDOFF_STATES = [
   'unavailable',
   'failed',
   'limited',
+  'waiting',
+  'live',
+  'ended',
+  'missed',
 ] as const;
 
 export type HandoffState = (typeof HANDOFF_STATES)[number];
+
+/** A live chat's state (ADR-0044). */
+export type LiveHandoffState = 'waiting' | 'live' | 'ended' | 'missed';
+
+/** Whether a state is a live chat's (ADR-0044): the last four of `HANDOFF_STATES`. */
+export function isLiveHandoff(state: HandoffState): state is LiveHandoffState {
+  return HANDOFF_STATES.indexOf(state) > 5;
+}
 
 /** The body of `POST /handoff`: the visitor's button. Nothing in it chooses what happens. */
 export interface HandoffRequest {

@@ -26,6 +26,12 @@ export interface StepRecord {
   readonly usage: TokenUsage;
   /** Web searches the call ran, as OpenAI bills them (ADR-0038, decision 3). */
   readonly webSearchCalls?: number | undefined;
+  /** What the provider says it charged for the call, in US dollars; absent on OpenAI (ADR-0042). */
+  readonly costUsd?: number | undefined;
+  /** An earlier attempt of the call got no answer and may have been billed too: `costUsd` is a part. */
+  readonly costPartial?: true | undefined;
+  /** Another provider reported no usage that can be true: `usage` is zero, not what was used. */
+  readonly usageMissing?: true | undefined;
 }
 
 /**
@@ -152,6 +158,8 @@ export interface TurnRequest {
    * the step then answers without tools. Absent means every call is covered.
    */
   readonly reserveCall?: (() => Promise<boolean>) | undefined;
+  /** Called as each model call starts: one without its `onStep` may have been billed all the same. */
+  readonly onModelCall?: (() => void) | undefined;
   /** Called after each model call, so a turn that fails later still reports what it spent. */
   readonly onStep?: ((step: StepRecord) => void) | undefined;
   /** Called after each function call. */
@@ -410,6 +418,10 @@ export interface GradeResult {
   /** The model that graded, as the provider reports it. */
   readonly model: string | undefined;
   readonly usage: TokenUsage;
+  /** What the provider says it charged, in US dollars; absent on OpenAI (ADR-0042). */
+  readonly costUsd?: number | undefined;
+  /** As in {@link StepRecord}. */
+  readonly usageMissing?: true | undefined;
 }
 
 /** What `askdare doctor` checks for one bot: the features it uses, with the server's key. */
@@ -429,12 +441,33 @@ export interface DiagnoseRequest {
   readonly webSearch?: boolean | undefined;
 }
 
+/** What an eval fingerprint hashes of one prompt version in one language (ADR-0035, as built in 0.9-e1). */
+export interface EvalInputsRequest {
+  /** The bot as a turn sees it: tools with `load` already loaded. */
+  readonly bot: Bot;
+  readonly version: string;
+  readonly context: BotContext;
+}
+
+/** One file of a vector store, with the attributes `askdare kb sync` writes. */
+export interface VectorStoreFile {
+  readonly fileId: string;
+  /** Only `completed` copies are searchable. `kb sync` replaces any other. */
+  readonly status: string;
+  readonly path: string | undefined;
+  readonly sha256: string | undefined;
+  readonly title: string | undefined;
+  readonly url: string | undefined;
+}
+
 /**
  * Everything the server needs from the model provider. The OpenAI implementation lives in
  * `src/openai/`; nothing else may depend on the `openai` package (ADR-0002). Conversations live
  * in a `ConversationStore` (ADR-0024).
  */
 export interface ModelGateway {
+  /** The provider profile's ID, such as `openrouter`; absent on OpenAI (ADR-0042). */
+  readonly provider?: string | undefined;
   /** Stores a visitor's file as model input and returns its ID. Files expire after 30 days. */
   uploadFile(upload: UploadRequest): Promise<string>;
   /** Deletes visitors' files, such as those of a deleted conversation. Best effort. */
@@ -454,6 +487,20 @@ export interface ModelGateway {
    * refused on this provider path.
    */
   grade?(request: GradeRequest): Promise<GradeResult>;
+  /**
+   * What every step of an eval turn sends besides the conversation, as JSON data, for the eval
+   * fingerprint. Throws when the instructions throw. Absent: the fingerprint is unknown and every
+   * case runs.
+   */
+  evalInputs?(request: EvalInputsRequest): Readonly<Record<string, unknown>>;
+  /**
+   * A vector store's files with their attributes, for the eval fingerprint. Absent: the
+   * fingerprint of a bot on a vector store is unknown.
+   */
+  vectorStoreFiles?(request: {
+    readonly vectorStoreId: string;
+    readonly signal: AbortSignal;
+  }): Promise<readonly VectorStoreFile[]>;
   /** Small live requests that show whether the key, model and stores work (`askdare doctor`). */
   diagnose(request: DiagnoseRequest): Promise<readonly DoctorCheck[]>;
 }

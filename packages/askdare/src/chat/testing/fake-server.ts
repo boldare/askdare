@@ -13,6 +13,8 @@ export interface FakeRequest {
   readonly path: string;
   readonly method: string;
   readonly body: Record<string, unknown>;
+  /** The browser finishes it after the page is gone. */
+  readonly keepalive?: true;
 }
 
 export interface FakeServerOptions {
@@ -34,6 +36,10 @@ export interface FakeServerOptions {
   readonly holdHistory?: boolean;
   readonly transcript?: string;
   readonly identityKey?: (token: string) => string;
+  /** Answers `POST /session` instead of the default, held or refused; undefined: the default. */
+  readonly session?: (
+    body: Record<string, unknown>,
+  ) => Response | undefined | Promise<Response | undefined>;
   /** Refuses every rating, as a rate limit would. */
   readonly refuseFeedback?: boolean;
   /** Decides each rating, in the order they arrive: true accepts it, false refuses it. */
@@ -45,6 +51,10 @@ export interface FakeServerOptions {
   readonly resume?: (body: Record<string, unknown>) => readonly ProtocolEvent[] | Response;
   /** Streams the answer's events but ends the stream only on `release()`. */
   readonly holdAnswer?: boolean;
+  /** Holds `DELETE /conversation` until it resolves. */
+  readonly holdDelete?: Promise<void>;
+  /** Answers `/messages` with this instead, once it is there. */
+  readonly holdMessages?: Promise<Response>;
   /** Answers `GET /config/<bot>` with an error, as an unreachable route would. */
   readonly failConfig?: boolean;
   /** Holds every `/config` response until `release()`. */
@@ -55,6 +65,11 @@ export interface FakeServerOptions {
   readonly handoff?: (body: Record<string, unknown>) => unknown;
   /** Answers `POST /forms`: a body sent as JSON, or a `Response` as it is. Without it, 404. */
   readonly submitForm?: (body: Record<string, unknown>) => unknown;
+  /**
+   * Answers `POST /live` (ADR-0044): a body sent as JSON, or a `Response` as it is. It gets the
+   * request's signal too. Without it, 404.
+   */
+  readonly live?: (body: Record<string, unknown>, signal?: AbortSignal) => unknown;
 }
 
 export interface FakeServer {
@@ -111,9 +126,11 @@ export function fakeServer(options: FakeServerOptions = {}): FakeServer {
     const method = init?.method ?? 'GET';
     const text = typeof init?.body === 'string' ? init.body : '{}';
     const body = JSON.parse(text) as Record<string, unknown>;
-    requests.push({ path, method, body });
+    requests.push({ path, method, body, ...(init?.keepalive ? { keepalive: true } : {}) });
     switch (path) {
       case '/session': {
+        const answered = await options.session?.(body);
+        if (answered) return answered;
         const token = typeof body['identityToken'] === 'string' ? body['identityToken'] : undefined;
         return Response.json({
           accessToken: `access-${requests.length}`,
@@ -136,6 +153,7 @@ export function fakeServer(options: FakeServerOptions = {}): FakeServer {
       case '/messages':
       case '/resume': {
         const resumed = path === '/resume';
+        if (!resumed && options.holdMessages) return options.holdMessages;
         const events = resumed
           ? (options.resume?.(body) ??
             Response.json({ error: { code: 'not_found', message: 'Not found.' } }, { status: 404 }))
@@ -178,7 +196,15 @@ export function fakeServer(options: FakeServerOptions = {}): FakeServer {
           return Response.json({ error: { code: 'not_found' } }, { status: 404 });
         return answer instanceof Response ? answer : Response.json(answer);
       }
+      case '/live': {
+        const answer: unknown = await options.live?.(body, init?.signal ?? undefined);
+        if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        if (answer === undefined)
+          return Response.json({ error: { code: 'not_found' } }, { status: 404 });
+        return answer instanceof Response ? answer : Response.json(answer);
+      }
       case '/conversation':
+        await options.holdDelete;
         return new Response(null, { status: 204 });
       case '/transcriptions':
         return Response.json({ text: options.transcript ?? 'Dictated text' });

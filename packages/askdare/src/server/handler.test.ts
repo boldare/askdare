@@ -9,7 +9,7 @@ import type { ConversationOwner } from '../conversations/port';
 import type { HistoryReader } from '../conversations/provider-history';
 import { type FakeConversations, fakeConversations } from '../conversations/testing/fake-store';
 import { longConversation } from '../conversations/testing/long-conversation';
-import { AskdareError } from '../errors';
+import { AskdareError, TurnAbortedError } from '../errors';
 import type {
   DiagnoseRequest,
   ModelGateway,
@@ -17,9 +17,10 @@ import type {
   TranscriptionRequest,
   TurnRequest,
 } from '../gateway';
+import type { HandoffTransport } from '../handoff/report';
 import { createLimits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
-import { doctorReportSchema } from '../protocol/doctor';
+import { type DoctorReport, doctorReportSchema } from '../protocol/doctor';
 import type { ProtocolEvent } from '../protocol/events';
 import type { HistoryResponse } from '../protocol/history';
 import { historyResponseSchema } from '../protocol/schemas';
@@ -869,6 +870,76 @@ describe('doctor: tool checks', () => {
   });
 });
 
+describe('doctor: the handoff transport', () => {
+  const reportWith = async (onHandoff: HandoffTransport) => {
+    const own = createRequestHandler({
+      bots: [
+        createBot({ id: 'first', model: 'test-model', instructions: 'x', handoff: true }),
+        createBot({ id: 'second', model: 'test-model', instructions: 'x', handoff: true }),
+        createBot({ id: 'plain', model: 'test-model', instructions: 'x' }),
+      ],
+      basePath: '/api/chat',
+      assets,
+      gateway: () => gateway,
+      conversations,
+      tokens: async () => tokens,
+      limits: createLimits({ store: memoryStore() }),
+      clientIp: () => 'test',
+      onError: () => {},
+      identity: () => identityVerifier,
+      onHandoff,
+    });
+    const response = await own(
+      new Request(`${BASE}/doctor`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${(await tokens.issueDoctor()).token}` },
+      }),
+    );
+    return doctorReportSchema.parse(await response.json());
+  };
+  const titles = (report: DoctorReport, bot: number) =>
+    report.bots[bot]?.checks.map(({ title }) => title);
+
+  it("adds the transport's checks to the bots with handoff, and asks it once", async () => {
+    const deliver = vi.fn(async () => {});
+    const diagnose = vi.fn(async () =>
+      ['one', 'two', 'three', 'four'].map((title) => ({ status: 'ok' as const, title })),
+    );
+    const report = await reportWith(Object.assign(deliver, { diagnose }));
+    for (const bot of [0, 1]) {
+      expect(titles(report, bot)?.slice(-4)).toEqual([
+        'Handoff is on, and onHandoff receives the requests.',
+        'one',
+        'two',
+        'three',
+      ]);
+    }
+    expect(titles(report, 2)).not.toContain('one');
+    expect(diagnose).toHaveBeenCalledOnce();
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it('reports a check that throws as a failure, without its message', async () => {
+    const report = await reportWith(
+      Object.assign(async () => {}, {
+        diagnose: async () => {
+          throw new Error('secret-in-a-message');
+        },
+      }),
+    );
+    expect(report.bots[0]?.checks.at(-1)).toMatchObject({
+      status: 'fail',
+      title: 'The handoff transport could not be checked.',
+    });
+    expect(JSON.stringify(report)).not.toContain('secret-in-a-message');
+  });
+
+  it('adds nothing for a plain function', async () => {
+    const report = await reportWith(async () => {});
+    expect(titles(report, 0)?.at(-1)).toBe('Handoff is on, and onHandoff receives the requests.');
+  });
+});
+
 describe('doctor: the turn log', () => {
   const run = async (resume: TurnEventLog, development = false) => {
     const own = createRequestHandler({
@@ -1162,6 +1233,42 @@ describe('conversation history and deletion', () => {
     const access = (await tokens.issueAccess('support', visitorId)).token;
     return { resumeToken: resume.token, auth: { authorization: `Bearer ${access}` } };
   }
+
+  it('reports a failure, but not a visitor who left while the chat loaded', async () => {
+    const left = new TurnAbortedError('Turn aborted by the caller.');
+    const broken = new Error('the store is down');
+    for (const { error, leaves, reported } of [
+      { error: left, leaves: true, reported: 0 },
+      { error: new DOMException('Aborted', 'AbortError'), leaves: true, reported: 0 },
+      { error: broken, leaves: true, reported: 1 },
+      { error: left, leaves: false, reported: 1 },
+    ]) {
+      const onError = vi.fn();
+      const visitor = new AbortController();
+      const failing = createRequestHandler({
+        bots: [bot],
+        basePath: '/api/chat',
+        assets,
+        conversations: {
+          ...conversations,
+          info: async () => {
+            if (leaves) visitor.abort();
+            throw error;
+          },
+        },
+        gateway: () => gateway,
+        tokens: async () => tokens,
+        limits: createLimits({ store: memoryStore() }),
+        clientIp: () => 'ip',
+        onError,
+      });
+      const { resumeToken, auth } = await grant(OWNER);
+      const request = post('/history', { botId: 'support', resumeToken }, auth);
+      const response = await failing(new Request(request, { signal: visitor.signal }));
+      expect(response.status).toBe(500);
+      expect(onError).toHaveBeenCalledTimes(reported);
+    }
+  });
 
   it('returns the visible messages of an owned conversation', async () => {
     const { resumeToken, auth } = await grant(OWNER);
@@ -1968,20 +2075,23 @@ describe('an item store (stateless turns)', () => {
     const end = (turn: ProtocolEvent[]) => turn.find((event) => event.type === 'message.end');
     expect(end(first)).toHaveProperty('feedback');
     expect(end(second)).not.toHaveProperty('feedback');
+    // Both are marked as the model's (ADR-0045), here and in the history.
+    expect(end(first)).toHaveProperty('ai', true);
+    expect(end(second)).toHaveProperty('ai', true);
 
     const history = await guarded(
       post('/history', { botId: 'guarded', resumeToken: created.resumeToken }, headers),
     );
     const { messages } = (await history.json()) as {
-      messages: { role: string; text: string; feedback?: unknown }[];
+      messages: { role: string; text: string; feedback?: unknown; ai?: unknown }[];
     };
     expect(
-      messages.map(({ role, text, feedback }) => [role, text, feedback !== undefined]),
+      messages.map(({ role, text, feedback, ai }) => [role, text, feedback !== undefined, ai]),
     ).toEqual([
-      ['user', 'Hi', false],
-      ['assistant', 'Hello!', true],
-      ['user', 'Your phone?', false],
-      ['assistant', 'Call [phone].', false],
+      ['user', 'Hi', false, undefined],
+      ['assistant', 'Hello!', true, true],
+      ['user', 'Your phone?', false, undefined],
+      ['assistant', 'Call [phone].', false, true],
     ]);
   });
 });

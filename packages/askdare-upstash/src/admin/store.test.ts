@@ -2,6 +2,7 @@ import { adminStoreContract } from '@boldare/askdare/testing';
 import { Redis } from '@upstash/redis';
 import { describe, expect, it } from 'vitest';
 import type { RedisEval } from '../index';
+import { DAYS_SCRIPT } from './scripts';
 import { upstashAdminStore } from './store';
 
 /** A client that fails the test if the store reaches Redis. */
@@ -100,6 +101,139 @@ describe('upstashAdminStore', () => {
     expect(args?.[0]).toBe('app1:admin:');
     expect(args?.[3]).toMatch(/^[0-9a-f]{40}$/);
     expect(JSON.stringify(args)).not.toContain('conv_secret');
+  });
+
+  it('sums what the provider charged in whole counters, and which turns the sum misses', async () => {
+    // The daily rows alone, as the scripts keep them; the contract runs on a real Redis in CI.
+    const fields = new Map<string, number>();
+    const redis: RedisEval = {
+      async eval<TArgs extends unknown[], TData>(script: string, _keys: string[], args: TArgs) {
+        if (script === DAYS_SCRIPT) {
+          const row = [...fields].flatMap(([field, value]) => [`~${field}`, value]);
+          return [[args[3], ...row]] as TData;
+        }
+        // After the prefix, the time, the time to live and 11 arguments of the turn.
+        for (let i = 14; i < args.length; i += 2) {
+          const value = Number(args[i + 1]);
+          expect(Number.isSafeInteger(value)).toBe(true);
+          fields.set(String(args[i]), (fields.get(String(args[i])) ?? 0) + value);
+        }
+        return 1 as TData;
+      },
+    };
+    const store = upstashAdminStore({ redis });
+    const turn = (model: string, inputTokens: number, costUsd?: number, more: object = {}) =>
+      store.recordTurn({
+        bot: 'support',
+        conversationId: 'conv_1',
+        visitor: 'visitor',
+        at: Date.UTC(2026, 11, 4, 12),
+        source: 'chat',
+        version: 'default',
+        model,
+        durationMs: 1,
+        outcome: 'completed',
+        usage: {
+          inputTokens,
+          cachedInputTokens: 0,
+          cacheWriteTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+        steps: 1,
+        tools: [],
+        citations: 0,
+        newConversation: false,
+        unanswered: false,
+        ...(costUsd === undefined ? {} : { costUsd }),
+        ...more,
+      });
+    await turn('whole', 10, 0.0002385);
+    await turn('whole', 10, 0.000159);
+    await turn('whole', 0);
+    await turn('free', 10, 0);
+    await turn('partial', 10, 0.5);
+    await turn('partial', 10);
+    await turn('partial', 0, undefined, { outcome: 'stopped', costPartial: true });
+    await turn('partial', 10, 0.25, { costPartial: true });
+    await turn('absurd', 10, 1);
+    // Not an integer Redis takes once it is in nano-dollars: refused before anything is written.
+    await turn('absurd', 10, 1e300);
+    await turn('absurd', 10, 1e12);
+    await turn('stopped', 0, undefined, { outcome: 'stopped', costPartial: true });
+    await turn('none', 10);
+    const { turns } = await store.days({ from: '2026-12-04', to: '2026-12-04' });
+    expect(
+      Object.fromEntries(turns.map((row) => [row.model, [row.costUsd, row.costUncoveredTurns]])),
+    ).toEqual({
+      whole: [0.0003975, undefined],
+      free: [0, undefined],
+      partial: [0.75, 3],
+      absurd: [1, 2],
+      stopped: [undefined, 1],
+      none: [undefined, undefined],
+    });
+  });
+
+  it('counts a turn’s web searches in its daily row, and nothing for a turn without', async () => {
+    const redis = calls();
+    const store = upstashAdminStore({ redis });
+    const turn = {
+      bot: 'support',
+      conversationId: 'conv_1',
+      visitor: 'visitor',
+      at: Date.UTC(2026, 11, 4, 12),
+      source: 'chat',
+      version: 'default',
+      model: 'model-a',
+      durationMs: 1,
+      outcome: 'completed',
+      usage: {
+        inputTokens: 10,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 1,
+        reasoningTokens: 0,
+      },
+      steps: 2,
+      tools: [],
+      citations: 1,
+      newConversation: false,
+      unanswered: false,
+    } as const;
+    await store.recordTurn({ ...turn, webSearchCalls: 3 });
+    await store.recordTurn({ ...turn, at: turn.at + 1 });
+    const field = `["t","chat","support","model-a","default"]\u001fws`;
+    const [searched, none] = redis.args.map((args) => args.map(String));
+    expect(searched?.[searched.indexOf(field) + 1]).toBe('3');
+    expect(none).not.toContain(field);
+  });
+
+  it('reads web searches from the daily rows, and a row without them as 0', async () => {
+    const day = Math.floor(Date.UTC(2026, 11, 4) / DAY_MS);
+    const row = (model: string) => `~["t","chat","support","${model}","default"]\u001f`;
+    const redis: RedisEval = {
+      async eval<_TArgs extends unknown[], TData>() {
+        return [
+          [
+            day,
+            `${row('model-a')}turns`,
+            2,
+            `${row('model-a')}ws`,
+            5,
+            // Written before 0.9: no web search field.
+            `${row('model-b')}turns`,
+            1,
+          ],
+        ] as TData;
+      },
+    };
+    const store = upstashAdminStore({ redis });
+    const { turns } = await store.days({ from: '2026-12-04', to: '2026-12-04' });
+    expect(turns.map((r) => [r.model, r.turns, r.webSearchCalls])).toEqual([
+      ['model-a', 2, 5],
+      ['model-b', 1, 0],
+    ]);
   });
 
   it('reports a database it cannot reach as a failed check', async () => {
@@ -253,7 +387,9 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
 
         const range = { from: day, to: day, bot: 'support' };
         const days = await store.days({ ...range, version: 'default' });
-        expect(days.turns.map((row) => [row.version, row.turns])).toEqual([['default', 1]]);
+        expect(days.turns.map((row) => [row.version, row.turns, row.webSearchCalls])).toEqual([
+          ['default', 1, 0],
+        ]);
         expect(
           days.bots.map((row) => [row.version, row.conversations, row.down, row.leads]),
         ).toEqual([['default', 1, 1, 1]]);
@@ -269,7 +405,8 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
         );
 
         // The next turn refreshes the conversation: its first turn, from 0.7, was the default.
-        await store.recordTurn(turn(at + 2, 'default', false));
+        // Its web searches (0.9) add to the old row.
+        await store.recordTurn({ ...turn(at + 2, 'default', false), webSearchCalls: 2 });
         // Replacing the 0.7 rating takes it off the field it was counted in.
         await store.recordRating({
           ...base,
@@ -279,7 +416,9 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
           rating: 'up',
         });
         const after = await store.days(range);
-        expect(after.turns.map((row) => [row.version, row.turns])).toEqual([['default', 2]]);
+        expect(after.turns.map((row) => [row.version, row.turns, row.webSearchCalls])).toEqual([
+          ['default', 2, 2],
+        ]);
         expect(after.bots.map((row) => [row.version, row.down, row.up])).toEqual([
           ['default', 0, 1],
         ]);

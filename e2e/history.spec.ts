@@ -35,7 +35,7 @@ const offset = (log: Locator, text: string): Promise<number> =>
   }, text);
 
 for (const [where, url, scope] of [
-  ['in the iframe widget', `${APP}/api/chat/embed/support`, 'body'],
+  ['in the iframe widget', `${APP}/api/chat/embed/demo`, 'body'],
   ['inside a page', `${APP}/inline`, '[data-askdare-root]'],
 ] as const) {
   test(`loads earlier messages on scrolling up, in place ${where}`, async ({ page }) => {

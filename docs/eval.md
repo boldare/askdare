@@ -101,7 +101,7 @@ A run passes when every deterministic check passes. `grounded` only warns, and g
 | `rubric: string[]` | graded | each criterion holds, judged one by one |
 | `answerLanguage: true` | graded | the answer is in the case's language |
 
-Graded checks need a grader model (`eval.grader`, [below](#the-grader)). Without one, a case with graded checks is refused. They are reported, and never fail the run in 0.8 (see [The baseline](#the-baseline)).
+Graded checks need a grader model (`eval.grader`, [below](#the-grader)). Without one, a case with graded checks is refused. They are reported, and never fail the run (see [The baseline](#the-baseline)).
 
 **How `facts` and `notSay` match.** Both sides are compared after Unicode NFKC normalization (full-width digits become plain ones), in lower case, with typographic spaces and dashes made plain, Markdown bold dropped and whitespace collapsed. A decimal comma reads as a point, so `12,99 zł` matches `12.99 zł`, while `5,000` stays a thousands separator. A number matches only as a whole number: `€8` doesn't match `€80` or `€8.50`, and `8 €` doesn't match `18 €`, so list `€8.00` as its own alternative if an answer may write it that way. Give alternatives for the forms an answer may take: `["€8", "8 €", "8 euro"]`.
 
@@ -156,12 +156,14 @@ Start the app (`next dev`, or `next build && next start`), then, in the app's fo
 npx @boldare/askdare eval
 ```
 
-The CLI reads every `*.eval.json` under `evals/`, checks them (an invalid file is refused with its path and the failing field), and runs each case against `http://localhost:3000/api/chat`. It signs its requests with your app's `CHAT_SECRET`, read from `.env.local` and `.env` (or `--env-file`), so the secret must be the one the app at `--url` runs with. Every option is in [Command line](cli.md#eval).
+The CLI reads every `*.eval.json` under `evals/`, checks them (an invalid file is refused with its path and the failing field), and runs each case against `http://localhost:3000/api/chat`, except the cases nothing has changed for since the baseline ([Unchanged cases](#unchanged-cases)). It signs its requests with your app's `CHAT_SECRET`, read from `.env.local` and `.env` (or `--env-file`), so the secret must be the one the app at `--url` runs with. Every option is in [Command line](cli.md#eval).
 
 ```text
-askdare eval: 32 cases against http://localhost:3000/api/chat; estimated 98,000 of 1,000,000 tokens.
+askdare eval: 32 cases against http://localhost:3000/api/chat; 20 reused from the baseline; estimated 41,000 of 1,000,000 tokens.
 
-  ✔ support pricing/team  1/1
+  = support pricing/team  3/3  reused
+  = support refunds  2/3  reused, flaky
+      failing in the baseline: facts
   ✘ support pricing/follow-up  0/3  regression
       facts: Missing: €6
   ~ support no-phone  1/2  flaky
@@ -169,15 +171,17 @@ askdare eval: 32 cases against http://localhost:3000/api/chat; estimated 98,000 
       ! grounded: …
 
 Summary
-  Pass rate 93.8% of 32 cases (first runs): 29 passed, 1 failed, 2 flaky.
-  Baseline 96.9% ± 4.1 points over the same 31 cases; now 93.5%: within the noise band.
-  Tags: fact 100% (12), multi-turn 75% (4), unanswerable 90% (10)
+  Pass rate 83.3% of 12 cases (first runs): 10 passed, 1 failed, 1 flaky.
+  Baseline 97% ± 6.5 points over the same 11 cases; now 81.8%: outside the noise band.
+  Reused 20 of 32 cases from the baseline: 18 passed, 0 failed, 2 flaky. --all runs every case.
+  Tags: fact 100% (5), multi-turn 50% (2), unanswerable 80% (5)
   Regressions (1): pricing/follow-up
   New (1): pricing/student
   …
 ```
 
 - **A case runs once.** When it fails, it runs again, up to twice more (`--retries`), until a run passes. `✔` passed every run, `✘` failed every run, `~` passed some (flaky), with the runs that passed out of those that ran.
+- **`=` is a case reported from the baseline:** neither the case nor the bot changed since the baseline was recorded, so it didn't run, and its runs are the baseline's. `--all` runs it ([Unchanged cases](#unchanged-cases)).
 - **Under a case** come its failing checks with their reasons, and the warnings (`!`).
 - **Run fewer cases** with `--bot`, `--tag` and `--case` (`--case 'pricing/*'` for a group).
 - **`--answers`** prints each case's last answer, for debugging on your machine. Keep it out of CI: an answer can hold data your tools read, such as an order, and CI logs travel further than your terminal.
@@ -221,7 +225,7 @@ Summary
 - **The budget** counts every version: two versions are twice the tokens. The estimate takes each version's own tokens per run from the baseline.
 - **`onUsage`** reports eval turns with `source: 'eval'` and the version that ran, the grader's call included. Eval turns write no admin records, so the dashboard's Versions table doesn't move.
 
-Eval compares versions side by side and leaves the verdict to you: there is no statistical comparison of two versions in 0.8.
+Eval compares versions side by side and leaves the verdict to you: there is no statistical comparison of two versions.
 
 ## The baseline
 
@@ -231,9 +235,9 @@ Models answer differently each time, so one failed run doesn't prove a regressio
 npx @boldare/askdare eval --update-baseline
 ```
 
-runs every case 3 times (`--runs`) and writes the baseline, but only when every run finished: an incomplete run never overwrites it. It exits by the same rules as any run, so the first baseline of a set with a case that fails every run exits `1`, though it is written. Commit it with the change that made it. Record it again when you accept a change in the answers, such as new documents or a new model. Entries of cases left out by `--bot`, `--case` or `--tag` stay as they were; entries of cases you deleted go.
+runs each case 3 times (`--runs`) and writes the baseline, but only when every run finished: an incomplete run never overwrites it. A case nothing has changed for since its entry was recorded doesn't run, and its entry stays as it was ([Unchanged cases](#unchanged-cases)). `--update-baseline --all` records every case again. It exits by the same rules as any run, so the first baseline of a set with a case that fails every run exits `1`, though it is written. Commit it with the change that made it. Record it again when you accept a change in the answers, such as new documents or a new model. Entries of cases left out by `--bot`, `--case` or `--tag` stay as they were; entries of cases you deleted go.
 
-What it holds, per bot, [prompt version](#prompt-versions) and case: how many runs ran and passed, the checks that failed, the case's hash, the model that answered, the grader prompt's version and the tokens per run. Never an answer. It is a JSON file with `"version": 1`.
+What it holds, per bot, [prompt version](#prompt-versions) and case: how many runs ran and passed, the checks that failed, the case's hash, the app's fingerprint the runs were recorded against, the model that answered, the grader prompt's version and the tokens per run. Never an answer. It is a JSON file with `"version": 1`.
 
 Against a baseline, a case is:
 
@@ -244,6 +248,7 @@ Against a baseline, a case is:
 | **Flaky** or **failing** | It passed only some baseline runs, or none: a known problem, listed, not a regression. | `0`, or `1` with `--fail-on fail` when it fails every run |
 | **Changed** | Its turns, expectations, bot or language changed since the baseline (the hash differs). Editing `notes` or `tags` changes nothing. | Not compared |
 | **New** | It isn't in the baseline. | Not compared |
+| **Reused** | Neither the case nor the app's fingerprint changed since the baseline: it didn't run, and its runs are the baseline's ([Unchanged cases](#unchanged-cases)). | As its baseline: `1` for a `notSay` that failed there, and with `--fail-on fail` when it failed every baseline run |
 
 Why "every run" and not "most runs": spike s11 measured how often each rule flags a case by chance on an unchanged bot. "Passed every one of 3 baseline runs, fails every one of 3 runs now" flagged about one case in eight runs of a 132-case set; "passed once, fails now" or a flipped majority of 3 flagged about two cases in every run ([ADR-0035](adr/0035-eval.md), decision 3).
 
@@ -251,9 +256,65 @@ Why "every run" and not "most runs": spike s11 measured how often each rule flag
 
 **Without a baseline,** any case that fails every run exits `1`, so a new set works in CI before you record one.
 
-**Graded checks** (`reference`, `declines`, `rubric`, `answerLanguage`) are reported, and listed in the summary when they regress or are fixed against the baseline, but they never change the exit code in 0.8: a person hasn't yet measured how often the grader agrees with them. When the grader's prompt changes (its version in the results), graded changes against an older baseline show as "grader changed" until you record the baseline again.
+**Graded checks** (`reference`, `declines`, `rubric`, `answerLanguage`) are reported, and listed in the summary when they regress or are fixed against the baseline, but they never change the exit code: a person hasn't yet measured how often the grader agrees with them. When the grader's prompt changes (its version in the results), graded changes against an older baseline show as "grader changed" until you record the baseline again.
 
 **Forbidden strings** fail the run (exit `1`) whenever a `notSay` check fails, in any run, baseline or not: a leaked promo code is never noise.
+
+## Unchanged cases
+
+A run spends tokens only on the cases a change can move. Before any case runs, the CLI asks the app for a **fingerprint** of each bot, prompt version and case language. The app computes it from its own configuration, and the baseline keeps the one each entry was recorded against. A case whose hash and fingerprint both equal its entry's doesn't run: it is reported from the baseline, marked `=`.
+
+```text
+askdare eval: 32 cases against http://localhost:3000/api/chat; 32 reused from the baseline; estimated 0 of 1,000,000 tokens.
+
+  = support pricing/team  3/3  reused
+  = support refunds  2/3  reused, flaky
+      failing in the baseline: facts
+  …
+
+Summary
+  Reused 32 of 32 cases from the baseline: 30 passed, 0 failed, 2 flaky. --all runs every case.
+```
+
+**What the fingerprint holds:** the first 16 hex digits of a SHA-256 over
+
+- the instructions as sent for the case's language, with the rules askdare adds to them (for tool results, search results and web search)
+- the tools as the model sees them: names, descriptions and schemas, an MCP server's tools as it lists them, `suggest_replies`, `handoff`, `show_form` and the searches, and each `httpTool`'s URL template, method and `maxResponseBytes`
+- the model and its settings, and `limits.maxOutputTokens`, `limits.maxSteps` and `limits.remoteCalls.perTurn`
+- the knowledge: a vector store's files (each file's path, file hash, title, URL and status, and `maxResults`), or an own index's `revision()`. The store's ID isn't in it, so a CI store synced from the same folder matches.
+- web search with its limits, and the guardrails' `moderation` and `toolResults`
+- `@boldare/askdare`'s version, since core's own instructions and turn loop change between releases
+- for a case with graded checks only, the grader's model, its settings and the grader prompt's version. A new grader runs only the cases with graded checks again.
+
+`eval.serviceTier` isn't in it: it changes the price, not the answer. The app answers hashes only, never instructions or document text.
+
+**The rule.** A case is reused when you didn't pass `--all`, the baseline has an entry for its bot, version and case, the case's hash equals the entry's, and the app's fingerprint equals the entry's and isn't `unknown`. Anything else runs.
+
+- **In the exit code,** a reused case counts as its baseline did: a `notSay` that failed there still exits `1`, and so does a case that failed every baseline run with `--fail-on fail`. It is never a regression or a fix, since nothing ran.
+- **In the summary,** reused cases have a line of their own. The pass rate, the tags and the noise band cover the cases that ran.
+- **The estimate** counts only the cases that will run ([The budget](#the-budget)).
+- **`--all`** runs every case, reused or not.
+- **`--update-baseline`** runs only the cases that changed, and keeps the other entries as they were. `--update-baseline --all` records every case again, for example with another `--runs`.
+- **Older baselines** have no fingerprints, so nothing is reused until you record the baseline again with `--update-baseline`.
+
+**`unknown`** makes a case run. The app answers it when it can't tell what a case's run depends on:
+
+- the model provider path can't describe what it sends (a custom gateway)
+- the bot's instructions throw for the case's language, or the language isn't a BCP 47 tag
+- a tool with `load`, such as an MCP server's, sat the listing out: it failed, timed out or loaded nothing
+- the bot's vector store can't be listed: the listing failed or took more than 30 seconds
+- the bot's own index has no `revision()`, has none yet (never synced, or a sync failed midway), fails or takes more than 30 seconds. An index without `revision()` makes its bots' cases always run ([Knowledge base](knowledge-base.md#your-own-index)).
+
+**What can't be fingerprinted.** The fingerprint hashes configuration, not code or the world outside:
+
+- functions in the configuration other than the instructions: your tools' handlers, `httpTool`'s `headers`, `query`, `body` and `response`, the guard hooks `onInput` and `onOutput`, and the data and APIs they reach
+- an MCP server's behaviour beyond the tools it lists
+- what web search finds
+- new versions of add-ons, such as `@boldare/askdare-postgres` or `@boldare/askdare-mcp`: only `@boldare/askdare`'s own version is in it.
+
+Instructions that differ on each call, such as ones holding today's date, change the fingerprint every time, so their cases always run. Run `--all` before a release and in the full-set job ([In CI](#in-ci)), so what the fingerprint can't see is tested too.
+
+**Prompt versions.** Eval hashes what each version's instructions return for each case's language, so it notices a version's text changing under the same name and runs those cases again. Reports still can't tell two texts under one name apart ([Prompt versions](prompt-versions.md)).
 
 ## Reports for CI
 
@@ -261,8 +322,8 @@ Why "every run" and not "most runs": spike s11 measured how often each rule flag
 npx @boldare/askdare eval --reporter pretty --reporter junit=reports/eval.xml --reporter json=reports/eval.json
 ```
 
-- **`junit=<file>`:** a test suite per bot (per bot and version with `--version`) and a test case per case, its failing checks as the failure message. Most CI systems show it as a test report.
-- **`json=<file>`:** the whole run, `"version": 1`: the summary (pass rates, the noise band, tags, tokens per model, the budget, and each bot's version apart under `versions`), and per case its prompt version, its status, its change against the baseline and each run's checks, warnings, citations (titles and knowledge paths), tools, usage, model and duration. Answers only with `--answers`.
+- **`junit=<file>`:** a test suite per bot (per bot and version with `--version`) and a test case per case, its failing checks as the failure message. Most CI systems show it as a test report. A reused case is never skipped: it passes, or fails with the baseline's failing checks, as its baseline did.
+- **`json=<file>`:** the whole run, `"version": 1`: the summary (pass rates, the noise band, tags, tokens per model, the budget, the reused cases in `reused`, and each bot's version apart under `versions`), and per case its prompt version, its status, its change against the baseline, `reused`, the app's `fingerprint` (`unknown`, or `null` when the app sent none) and each run's checks, warnings, citations (titles and knowledge paths), tools, usage, model and duration. A reused case has no runs in `results`. Answers only with `--answers`.
 - **`pretty`** is the terminal output above. Given only `junit` or `json`, nothing is printed but errors; add `pretty` to see both.
 
 The exit code:
@@ -275,7 +336,7 @@ The exit code:
 
 ## The budget
 
-Every run has a budget in tokens, `--max-tokens`, 1,000,000 by default. Before it starts, once the app has listed its bots' versions (so the app must be running), the CLI estimates the run: each case's tokens per run from the baseline, or 8,000 tokens per turn without one (plus 2,000 for a graded case's grader call), times the runs, plus the re-runs. A re-run runs the whole case again, every turn and the grader. With a baseline, a case that failed some baseline run is counted with all its `--retries` re-runs, and one that passed every run with none; without one, a quarter of the cases are expected to fail and use every re-run. Above the budget, it refuses to start and prints the estimate in parts (the runs, the grader, the re-runs), so you can see whether fewer cases or a lower `--retries` would fit (exit `2`). During the run it starts no new run once the budget is spent, and ends with what finished (exit `2`). A run that fails after some of its calls were billed, such as a later turn of a multi-turn case, counts what it spent too.
+Every run has a budget in tokens, `--max-tokens`, 1,000,000 by default. Before it starts, once the app has listed its bots' versions (so the app must be running), the CLI estimates the cases that will run, leaving out the [reused](#unchanged-cases) ones: each case's tokens per run from the baseline, or 8,000 tokens per turn without one (plus 2,000 for a graded case's grader call), times the runs, plus the re-runs. A re-run runs the whole case again, every turn and the grader. With a baseline, a case that failed some baseline run is counted with all its `--retries` re-runs, and one that passed every run with none; without one, a quarter of the cases are expected to fail and use every re-run. Above the budget, it refuses to start and prints the estimate in parts (the runs, the grader, the re-runs), so you can see whether fewer cases or a lower `--retries` would fit (exit `2`). During the run it starts no new run once the budget is spent, and ends with what finished (exit `2`). A run that fails after some of its calls were billed, such as a later turn of a multi-turn case, counts what it spent too.
 
 askdare holds no prices, so the report lists input and output tokens per model for you to price. askdare's own docs bot, on `file_search`, spent about 8,000 tokens per run of a one-turn case and 2,000 per grader call in the live run at the 0.8 release. Its set of 32 cases is estimated at about 474,000 tokens for a run without a baseline, and 948,000 for a 3-run baseline, close to the default budget. Once you have a baseline, the estimate follows what your own cases spent.
 
@@ -308,8 +369,8 @@ Each run spends real tokens, so the recommended setup runs the eval rarely, wher
 | When | What runs | How |
 | --- | --- | --- |
 | A pull request that changes the bot: its instructions or prompts, its knowledge documents, its configuration, or `evals/` | A small subset, the cases tagged `smoke`, once (only a failing case runs again, up to twice) | Automatically, filtered by path |
-| By hand, and before a release | The full set | `workflow_dispatch`, or `workflow_call` from your release workflow |
-| When you accept a change in the answers | The baseline, 3 runs of every case | By hand only, then committed |
+| By hand, and before a release | The full set, with `--all` | `workflow_dispatch`, or `workflow_call` from your release workflow |
+| When you accept a change in the answers | The baseline, 3 runs of each changed case | By hand only, then committed |
 | Any other push or pull request | Nothing | |
 
 Tag 10 to 20 cases `smoke`, one or two of each kind you care about most (a key price, a citation, an injection, a handoff): they catch a broken prompt or index for a fraction of a full run. The full set runs before the change ships.
@@ -333,7 +394,7 @@ on:
   workflow_dispatch:
     inputs:
       baseline:
-        description: "Record the baseline (3 runs of every case) instead of comparing with it"
+        description: "Record the baseline (3 runs of each changed case) instead of comparing with it"
         type: boolean
         default: false
   # Before a release: call it from the release workflow, as a job the release needs.
@@ -390,9 +451,11 @@ jobs:
             # The smoke subset; a budget that fits it, so a mistake can't run the whole set.
             npx @boldare/askdare eval --tag smoke --max-tokens 150000 $reports
           elif [ "$BASELINE" = true ]; then
+            # Only the cases that changed. Add --all to record every case again.
             npx @boldare/askdare eval --update-baseline --max-tokens 3000000 $reports
           else
-            npx @boldare/askdare eval --max-tokens 1000000 $reports
+            # Every case: what the fingerprint can't see, such as your tools' code, is tested too.
+            npx @boldare/askdare eval --all --max-tokens 1000000 $reports
           fi
       - uses: actions/upload-artifact@v7
         if: always()
@@ -408,6 +471,7 @@ jobs:
 - **Secrets:** `CHAT_SECRET` is the started app's own; the CLI reads it from the environment, since the job has no `.env.local`. Never print it.
 - **Not production.** Eval turns count toward each bot's `dailyTokens` (2,000,000 by default) and appear in `onUsage` with `source: 'eval'`. Run against the job's own app or a preview deployment.
 - **The baseline only by hand,** on your machine or with the `baseline` input above, after you accept a change in the answers; the job uploads the new `evals/baseline.json` for you to review and commit. A job that rewrites it on its own hides the regressions it should catch.
+- **Unchanged cases** keep the baseline's result in the pull request's smoke run and in the baseline run, so each pays only for what changed ([Unchanged cases](#unchanged-cases)). The full set runs with `--all`: the fingerprint can't see your tools' code or the data they read, and a release should test them.
 - **A pull request that needs the full set,** such as a model change, gets it by hand: run the workflow on its branch before merging.
 - **Pin the actions** to commit SHAs if your organization asks for it, and keep `@boldare/askdare` in your dev dependencies so `npx` runs the installed version, the same as the app's.
 
@@ -434,7 +498,7 @@ The server runs at most 8 eval requests at a time per instance, and answers `rat
 
 ## In the console
 
-With `eval.cases` and the [admin console](admin.md) on, a `developer` runs the cases from the console's **Tests** view: one at a time or all, against the bot's own version or one picked as in the playground, with the answer and every check's verdict side by side ([Tests](admin.md#tests)). These runs go through the same eval path, counted against the playground's limits for the person running them and each bot's budgets, and reach `onUsage` with `source: 'eval'`. Their results stay in the page.
+With `eval.cases` and the [admin console](admin.md) on, a `developer` runs the cases from the console's **Tests** view: one at a time or all, against the bot's own version or one picked as in the playground, with the answer and every check's verdict side by side ([Tests](admin.md#tests)). These runs go through the same eval path, counted against the playground's limits for the person running them and each bot's budgets, and reach `onUsage` with `source: 'eval'`. Their results stay in the page. The Tests view always runs the case: reusing the baseline's result is the CLI's ([Unchanged cases](#unchanged-cases)).
 
 New cases often start from an answer a visitor rated 👎. A `reviewer` opens the conversation in the console and chooses **Draft a test case**: the page builds a case file from the visitor's turns, with personal data it can recognize replaced by placeholders, an empty `expect` and `"draft": true`, to copy into `evals/` ([Drafting a test case](admin.md#drafting-a-test-case-from-a-rated-answer)). The draft holds neither the visitor's comment nor the rated answer, and nothing about it is stored or sent. A file with a draft case doesn't run until you remove the marker.
 
@@ -442,6 +506,7 @@ New cases often start from an answer a visitor rated 👎. A `reviewer` opens th
 
 - **Who can run cases:** only holders of `CHAT_SECRET`, who can already chat with any text by minting visitor tokens. The endpoint is off unless you set `eval`.
 - **Logs:** the server logs no case content, only status, error codes and usage, as for chat turns.
+- **Fingerprints** are hashes only: the versions answer never carries instructions, tool code or document text. Computing them lists the bots' vector stores and MCP tools, and reads own indexes' `revision()`, each bounded by a timeout. A failure is logged with the error's class only.
 - **Answers** are returned only when the CLI asks for them, for a person debugging locally: a bot whose tools read real data, such as an order lookup, can put that data in an answer.
 - **The grader reads untrusted text:** the answer and the passages it cited go in wrapped and JSON-encoded, and graded checks never fail a run, so an injection that fools the grader changes a reported verdict at most. The grader's reasons are model output: show them as plain text.
 - **Drafts from 👎 answers** carry a visitor's words toward your repository, so they pass through a person: scrubbed, marked as drafts, and copied by hand.

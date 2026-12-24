@@ -88,6 +88,7 @@ The widget's look: header, conversation, message field, attachments, dictation a
 | `className` | | On the element that holds the chat. Give it a height. |
 | `headingLevel` | `2` | The level of the chat's title; the welcome heading is one below. Pick what fits your page's outline. |
 | `colorScheme` | the bot's | `'light'`, `'dark'` or `'auto'`, for example to follow your site's dark mode switch. |
+| `theme` | `'default'` | One of the bot's [looks](themes.md#several-looks-for-one-bot) by name. See [Switching looks](#switching-looks). |
 | `onClose` | | Shows a close button. Escape, pressed in the chat, calls it too. |
 | `components` | | Replaces `Header`, `Welcome`, `Message` or `Footer`. |
 
@@ -114,6 +115,25 @@ export function HelpChat() {
 }
 ```
 
+### Switching looks
+
+A bot with [several looks](themes.md#several-looks-for-one-bot) switches between them with the `theme` prop of `DefaultChat` or `Theme`, in place: the conversation, the draft and an answer under way go on, and nothing is sent again.
+
+```tsx
+'use client';
+import { DefaultChat } from '@boldare/askdare/react';
+
+export function HelpChat({ dark, brand }: { dark: boolean; brand: 'default' | 'partner' }) {
+  return <DefaultChat className="help-chat" theme={brand} colorScheme={dark ? 'dark' : 'light'} />;
+}
+```
+
+- **A color scheme switches at once.** Every look's stylesheet carries both schemes.
+- **A look switches once its stylesheet has loaded.** The chat loads it from the chat route the first time a page asks for it; until then the old look stays on screen and an answer under way keeps rendering in it.
+- **A name the bot doesn't list** shows the bot's own look, `default`, and warns in development.
+- **`useChat().bot.preset` and `bot.variants` follow the look on screen,** so the default look's markup (the welcome layout, where an answer's options go) and your own components follow it too.
+- **Inside `EmbedRoot`,** on your own page in the widget's iframe, the chat follows the look and scheme the embedding site asks for with `askdare('configure', { theme, colorScheme })`. A `theme` or `colorScheme` prop of your own wins over it.
+
 The chat doesn't take focus or scroll to itself when the page loads. When an answer or a transcript arrives, it returns focus to the message field only if focus was in the chat or nowhere, never from your page's own fields, and without scrolling. `actions.focus()` always moves it. Escape pressed outside the chat is left to your page.
 
 ## Your own markup
@@ -128,6 +148,7 @@ function Bubble() {
   const message = Chat.useMessage();
   return (
     <Chat.Message className={message.role === 'user' ? 'mine' : 'theirs'}>
+      <Chat.MessageAuthor />
       <Chat.MessageText />
       <Chat.ToolApproval />
       <Chat.ToolResults />
@@ -153,6 +174,7 @@ export function PlainChat({ config }: { config: Chat.ChatConfig }) {
           <Chat.LoadEarlier />
           <Chat.MessageList>
             <Bubble />
+            <Chat.MessageNotices />
           </Chat.MessageList>
           <Chat.Status />
         </Chat.Messages>
@@ -178,12 +200,13 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 
 | Primitive | Element | What it does |
 | --- | --- | --- |
-| `Theme` | `div` | Sets the bot's tokens (`--ask-*`) and theme variants for everything inside, and loads the theme and its fonts. Takes `colorScheme`. |
+| `Theme` | `div` | Sets the bot's tokens (`--ask-*`) and theme variants for everything inside, and loads the theme and its fonts. Takes `colorScheme` and `theme` ([Switching looks](#switching-looks)). |
 | `Panel` | `section` | The chat's frame, a region named after the bot. Files dropped on it are attached. |
-| `Messages` | `div` | The conversation, a `log` that follows the latest message. Next to it, a visually hidden `status` (`data-ask-part="announcement"`) announces each finished answer once to screen readers. When older messages load above, it keeps what the visitor was reading in place and announces them. |
+| `Messages` | `div` | The conversation, a `log` that follows the latest message. Next to it, a visually hidden `status` (`data-ask-part="announcement"`) announces each finished answer once to screen readers, and each reply of a person in a live chat with who wrote it. When older messages load above, it keeps what the visitor was reading in place and announces them. |
 | `LoadEarlier` | `button` | Loads the older messages of a long conversation, a page at a time, at the top of `Messages`. It shows while there are any (`state.earlier`) and also loads them when the visitor scrolls up to it. While a page loads it says so, keeps focus and has `aria-disabled` and `data-loading`. Focus stays on it, in view, with the older messages under it; when the start is reached and it goes away, the oldest message takes focus. Children replace its label. See [Long conversations](#long-conversations). |
 | `MessageList` | none | Renders its children once per message. |
-| `Message` | `div` | One message, with `data-role` and `data-status`. |
+| `Message` | `div` | One message, with `data-role` and `data-status`, and `data-author="person"` on a person's message in a live chat. An answer the model wrote (`message.ai`) has `ai-disclosure="ai-autonomous"`, for software ([Compliance](compliance.md#marking-of-generated-content)); set it yourself in markup without `Message`. |
+| `MessageAuthor` | `span` | Who wrote a person's message in a [live chat](handoff.md#live-chat) (`author`): their name when the bot shows names, else `handoff.person` ("Team"). Renders nothing on other messages. |
 | `MessageText` | `div` | The text: the visitor's as typed, an answer as Markdown, typing dots before the first word. |
 | `Markdown` | none | Renders a `text` as the chat renders answers. |
 | `Citations` | `ol` | The answer's sources. |
@@ -191,8 +214,9 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 | `ToolResults` | `div` | The answer's tool cards (`tool-result`, with `data-ask-tool`), each drawn by the component `Root`'s `toolRenderers` has for its tool, in call order. See [Tool cards](#tool-cards). |
 | `Link` | `a` or `span` | A link for a URL from a tool's payload, checked as links in answers are: only `https`, `http` and `mailto`, opened in a new tab. Any other URL renders the text alone. |
 | `MessageFiles` | `ul` or `p` | The files sent with a message. |
-| `HandoffButton` | `button` | "Talk to a person" (`handoff.button`; children replace it): asks for a person for the latest answer. Renders nothing for a bot without handoff or with `button: false`, and before the first answer. While a turn runs or a handoff is under way it has `aria-disabled`, so it keeps focus. See [Handoff and forms](#handoff-and-forms). |
-| `HandoffStatus` | `p` | Where a handoff for this answer stands, as plain text (`data-state`): "Connecting you…", then its outcome. A polite `status`. Renders nothing when the handoff has a form, which says it instead. |
+| `HandoffButton` | `button` | "Talk to a person" (`handoff.button`; children replace it): asks for a person for the latest answer. Renders nothing for a bot without handoff or with `button: false`, before the first answer, and while a person is asked or writing in a live chat. While a turn runs or a handoff is under way it has `aria-disabled`, so it keeps focus. See [Handoff and forms](#handoff-and-forms). |
+| `HandoffStatus` | `p` | Where a one-way handoff for this answer stands, as plain text (`data-state`): "Connecting you…", then its outcome. A polite `status`. Renders nothing when the handoff has a form, which says it instead, and for a live chat's states, which `MessageNotices` shows. |
+| `MessageNotices` | `p` each | The changes of a [live chat](handoff.md#live-chat) that came after this message: one line each (`notice`, with `data-state` `waiting`, `live`, `ended` or `missed`), such as "Anna joined the chat.", with its time in a `time` (`notice-time`). Place it inside `MessageList`, after the message, not inside it. Screen readers hear new lines through `Messages`' announcement, so the lines are plain paragraphs. Renders nothing on other messages. |
 | `Form` | `form` | One of the answer's forms (`useMessage().forms`), drawn from its description in the bot's configuration. See [Handoff and forms](#handoff-and-forms). |
 | `FeedbackButton` | `button` | Rates the answer; takes `rating="up"` or `"down"`. See [Answer ratings](feedback.md). |
 | `QuickReplies` | `div` | The options the latest answer offers, as a group of buttons (`reply`) that show their text as plain text. A click sends the option as the visitor's message. Inside `MessageList` it renders under the latest answer only; placed anywhere else, such as above the `Composer`, it shows the latest answer's options there. Either way they go away once the visitor sends anything. The default look follows the theme's `replies` variant ([Themes](themes.md#variants)). See [Reply options](reply-options.md#in-react). |
@@ -206,7 +230,7 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 | `Status` | `p` | What the assistant is doing before it writes, or that a conversation is loading. |
 | `ErrorMessage` | `p` | The latest problem, in the visitor's language. |
 | `HumanCheck` | `div` | The Cloudflare Turnstile challenge, while a new session waits for it. Renders nothing for a bot without `security.humanVerifier`; a chat whose bot has one must render it ([Configuration](configuration.md#human-check)). |
-| `Disclosure` | `p` | The AI notice (`disclosure.text`), with a link to `widget.disclosure.privacyUrl` when the bot has one. Children replace the text with your own wording. Renders nothing with `disclosure: false`. |
+| `Disclosure` | `p` | The AI notice (`disclosure.text`), with a link to `widget.disclosure.privacyUrl` when the bot has one. Children replace the text with your own wording. While a person writes in a live chat it says `handoff.live` instead, yours too, with `data-state="live"`, and turns back when the chat ends. Renders nothing with `disclosure: false`. |
 
 Primitives that have nothing to show render nothing, so you can place them without conditions.
 
@@ -257,13 +281,13 @@ export function Help({ config }: { config: Chat.ChatConfig }) {
 
 ### Handoff and forms
 
-A bot with `handoff` lets visitors ask for a person, and a bot with `forms` can show a form under an answer ([ADR-0030](adr/0030-handoff.md), [ADR-0031](adr/0031-forms-and-leads.md)). `DefaultChat` puts "Talk to a person" in its header and the forms and the handoff's status under the answer. In your own markup, place `HandoffButton` where visitors look for help, and `HandoffStatus` and one `Form` per form inside `MessageList`, as in the example above.
+A bot with `handoff` lets visitors ask for a person, and a bot with `forms` can show a form under an answer ([ADR-0030](adr/0030-handoff.md), [ADR-0031](adr/0031-forms-and-leads.md)). `DefaultChat` puts "Talk to a person" in its header and the forms and the handoff's status under the answer. In your own markup, place `HandoffButton` where visitors look for help, and `HandoffStatus` and one `Form` per form inside `MessageList`, as in the example above. With [live chat](handoff.md#live-chat), add `MessageAuthor` to each message and `MessageNotices` after it: the chat reads the person's replies and sends the visitor's messages to them by itself, so `actions.send()` needs no change. `useMessage()` has `author: 'person'` and maybe `name` and `avatar` (an `https:` URL) on their messages, and `notices` (`ChatNotice`: `state`, `at` in epoch milliseconds, maybe `name`) on the message a change came after. Show an `avatar` only as an `img` with `referrerPolicy="no-referrer"`, and fall back to initials when it fails to load, as the default look does.
 
 - **`Form`** renders a `form` named by its title, then a `form-field` per field with a visible `label`. Optional fields say so (`form.optional`). A `select` starts with `form.choose`; a `consent` field is a checkbox, followed by a link to the bot's privacy policy when `widget.disclosure` has one. Every text is plain text. Email and phone fields tell the browser what to fill in (`autocomplete`), and so do fields named `name`, `company` and `organization`.
 - **Errors.** Sending checks the values by hand first, as the server does (required, email, phone, length, option), then the server checks them again. Each error is a `form-error` tied to its field with `aria-describedby`, the field has `aria-invalid`, and the first field with an error gets focus. Typing into a field clears its error. A failure of the whole form, such as a lost connection, is a `form-error` with `role="alert"`, and the values stay to try again.
 - **Once sent,** the form becomes its `form-done` text, a `status`: the form's `done` (or `form.done`), or for a handoff's form the handoff's outcome, which names the email address the visitor gave (`handoff.sentTo`). A form whose handle is no longer valid says so (`form.expired`). If the visitor had just sent it, focus moves to that text, since the button it was on is gone.
 - **Purposes.** `form.purpose` is `lead`, `handoff` (contact details for a person) or `message` (a message left while nobody is available, titled `handoff.unavailableTitle`). `data-purpose` on the `form` has it, and `data-ask-form` the form's name.
-- **Parts:** `handoff` (the button), `handoff-status` (with `data-state`), `form`, `form-title`, `form-field` (with `data-type`), `form-optional`, `form-error`, `form-submit` (with `aria-disabled` while it sends) and `form-done` (with `data-state`).
+- **Parts:** `handoff` (the button), `handoff-status` (with `data-state`), `notice` (with `data-state`) and `notice-time`, `form`, `form-title`, `form-field` (with `data-type`), `form-optional`, `form-error`, `form-submit` (with `aria-disabled` while it sends) and `form-done` (with `data-state`).
 - **Your own form.** `useChat()` has everything `Form` uses: the forms under each message (`message.forms`: `callId`, `name`, `purpose`, `state`, `handle`, and the server's `errors` by field as text keys), their descriptions in `bot.forms`, and `actions.submitForm(handle, values)`. Look the error keys up with `t`; a key your chat doesn't know is a generic error (`error.form.invalid`).
 
 ```tsx
@@ -380,13 +404,13 @@ function Earlier() {
 | `approve(handle, approve)` | Answers a `pending` approval card: `true` approves the call, `false` declines it. The card shows the answer at once, and the bot writes its next answer. Does nothing while a turn runs; a card the server no longer takes becomes `'expired'`. |
 | `focus()` | Moves keyboard focus to the message field. |
 
-`bot` holds the bot's public settings in the visitor's language (`title`, `greeting`, `starters`, `placeholder`, `avatar`, `disclosure`, what may be attached, and the descriptions of its `forms`). `t(key)` returns any of the chat's [texts](texts.md).
+`bot` holds the bot's public settings in the visitor's language (`title`, `greeting`, `starters`, `placeholder`, `avatar`, `disclosure`, what may be attached, and the descriptions of its `forms`), and the `preset` and `variants` of the look inside the nearest `Theme`, else the bot's own. `t(key)` returns any of the chat's [texts](texts.md).
 
 ## Styling
 
 The same tokens and parts as the widget ([Styling](styling.md), [Themes](themes.md)), with three differences inside a page:
 
-- **The theme root is an element, not the document.** `Theme` (inside `DefaultChat`) renders `<div data-askdare-root data-ask-bot="support" …>` with the variant attributes. Where the widget's docs say `:root` or `<html>`, read that element.
+- **The theme root is an element, not the document.** `Theme` (inside `DefaultChat`) renders `<div data-askdare-root data-ask-bot="support" …>` with the variant attributes, and `data-ask-theme="<name>"` for a bot with several looks. Where the widget's docs say `:root` or `<html>`, read that element.
 - **Your site's CSS reaches the chat.** The chat's styles are in `@layer askdare` and never reach outside the chat. Your own unlayered CSS wins over them, on purpose: `[data-ask-part="bubble"] { border-radius: 6px; }` in your stylesheet just works. A broad rule of your site, such as `button { text-transform: uppercase; }`, applies to the chat's buttons too.
 - **The bot's `widget.css` still applies, scoped to that bot's chat.** `:root` in it means the theme root.
 
@@ -422,6 +446,7 @@ The widget brings its own policy inside the iframe. A chat inside your page live
 | `style-src 'self'` | The theme, skin and font stylesheets from the chat route. |
 | `font-src 'self'` | The built-in themes' fonts. |
 | `img-src 'self' blob: data:` | Previews of files the visitor attaches, and a `data:` avatar. |
+| `img-src` with the live channel's `avatarOrigins`, such as `https://*.slack-edge.com` | People's pictures in a [live chat](handoff.md#live-chat), if the channel sends them (Slack's `avatars: true`) and the bot has `names`. Without it the chat shows their initials. |
 | `Permissions-Policy: microphone=(self)` | Dictation, if the bot has voice input. |
 | `script-src https://challenges.cloudflare.com`, `frame-src https://challenges.cloudflare.com` | The human check, if the bot has `security.humanVerifier`. `DefaultChat` shows it; a headless chat renders `HumanCheck`. |
 
@@ -448,4 +473,4 @@ The copy imports only `@boldare/askdare/react`, so `Root`, the hooks and the pri
 - **Several chats on a page** work, each in its own `Root`, also for different bots with different themes.
 - **One conversation per bot and browser**, shared by every page that shows that bot, and by the widget on the same origin.
 - **Switching the language.** Call `getChatConfig` with the new `locale` and pass the result to `Root`: the same chat switches to that language's texts, greeting and placeholder, and the conversation, the unsent message and an answer still streaming stay. Another bot or `basePath` starts another chat. Only a bot with `locale: 'auto'` switches; see [Texts](texts.md#switching-the-language-on-the-page).
-- **Sizes** (gzipped, in your bundle): about 32 KB for everything, about 10 KB when you use only `Root` and the hooks. The Markdown renderer is loaded only if you render `MessageText` or `Markdown`.
+- **Sizes** (gzipped, in your bundle): about 38 KB for everything, about 14 KB when you use only `Root` and the hooks. The Markdown renderer is loaded only if you render `MessageText` or `Markdown`.

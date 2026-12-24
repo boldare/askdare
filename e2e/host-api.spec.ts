@@ -76,6 +76,28 @@ test('the page sets the greeting, suggestions and its context, and nothing else'
   expect(JSON.stringify(ours)).not.toContain('not-allowed');
 });
 
+test('the launcher follows the page’s dark-mode switch before the chat is opened', async ({
+  page,
+}) => {
+  await page.goto(`${HOST}?variant=dark-mode`);
+  const launcher = page.locator('[part="launcher"]');
+  await expect(launcher).toBeVisible();
+  // The demo's bot is light, with the orb launcher on the panel's background.
+  const background = () =>
+    launcher.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const light = await background();
+  await page.getByRole('button', { name: 'Dark mode' }).click();
+  await expect(page.locator('[data-askdare]')).toHaveAttribute('data-askdare-scheme', 'dark');
+  await expect.poll(background).not.toBe(light);
+  await expect(page.locator('iframe[title="Chat"]')).toHaveCount(0);
+  // A chat opened now loads in the dark scheme.
+  await launcher.click();
+  await expect(page.locator('iframe[title="Chat"]')).toHaveAttribute('src', /[?&]scheme=dark/);
+  const chat = page.frameLocator('iframe[title="Chat"]');
+  await expect(chat.locator('html')).toHaveAttribute('data-ask-scheme', 'dark');
+  await expect(chat.getByRole('textbox')).toBeVisible();
+});
+
 for (const [variant, signedIn] of [
   ['identity', true],
   ['forged', false],
@@ -93,7 +115,8 @@ for (const [variant, signedIn] of [
     const chat = page.frameLocator('iframe[title="Chat"]');
     const text = `Who am I? (${variant})`;
     await chat.getByRole('textbox').fill(text);
-    await chat.getByRole('textbox').press('Enter');
+    // The button waits for the visitor's session; Enter before that sends nothing.
+    await chat.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(
       chat.locator('[data-ask-part="message"][data-role="assistant"]').last(),
     ).toContainText(`You said: ${text}`);
@@ -236,13 +259,13 @@ test('the page hears what happens in the chat, without its text', async ({ page 
   const events = await page.evaluate(() => (window as unknown as { events: unknown[] }).events);
   expect(events).toContainEqual({
     type: 'message.sent',
-    bot: 'support',
+    bot: 'demo',
     length: 18,
     attachments: 0,
     source: 'typed',
   });
   expect(events).toContainEqual(
-    expect.objectContaining({ type: 'message.received', bot: 'support', outcome: 'completed' }),
+    expect.objectContaining({ type: 'message.received', bot: 'demo', outcome: 'completed' }),
   );
   expect(JSON.stringify(events)).not.toContain('private');
 });

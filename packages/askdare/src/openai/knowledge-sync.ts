@@ -2,21 +2,15 @@ import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import OpenAI, { NotFoundError, toFile } from 'openai';
 import { type LocalDocument, scanDirectory } from '../cli/kb-folder';
+import type { VectorStoreFile } from '../gateway';
+import { listVectorStoreFiles } from './vector-store-files';
 
 /** File search only knows these spellings, so such files are uploaded under the known one. */
 const UPLOAD_EXTENSIONS: Readonly<Record<string, string>> = { '.mdx': '.md', '.htm': '.html' };
 
 export type { LocalDocument };
 
-export interface RemoteDocument {
-  readonly fileId: string;
-  /** Only `completed` copies are searchable; anything else is replaced. */
-  readonly status: string;
-  readonly path: string | undefined;
-  readonly sha256: string | undefined;
-  readonly title: string | undefined;
-  readonly url: string | undefined;
-}
+export type RemoteDocument = VectorStoreFile;
 
 export interface SyncPlan {
   readonly upload: readonly LocalDocument[];
@@ -65,9 +59,6 @@ const attributesOf = (document: LocalDocument): Record<string, string> => ({
   ...(document.url ? { url: document.url } : {}),
 });
 
-const text = (value: unknown): string | undefined =>
-  typeof value === 'string' ? value : undefined;
-
 export interface SyncOptions {
   readonly root: string;
   /** Existing store; a new one is created when absent. */
@@ -102,19 +93,9 @@ export async function syncKnowledge(client: OpenAI, options: SyncOptions): Promi
   let vectorStoreId = options.vectorStoreId;
   let created = false;
 
-  const remote: RemoteDocument[] = [];
-  if (vectorStoreId) {
-    for await (const file of client.vectorStores.files.list(vectorStoreId, { limit: 100 })) {
-      remote.push({
-        fileId: file.id,
-        status: file.status,
-        path: text(file.attributes?.['path']),
-        sha256: text(file.attributes?.['sha256']),
-        title: text(file.attributes?.['title']),
-        url: text(file.attributes?.['url']),
-      });
-    }
-  }
+  const remote: RemoteDocument[] = vectorStoreId
+    ? await listVectorStoreFiles(client, vectorStoreId)
+    : [];
   const plan = planSync(documents, remote);
   if (options.dryRun) return { vectorStoreId, created, plan, skipped, failed: [] };
 

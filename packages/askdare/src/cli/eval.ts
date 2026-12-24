@@ -6,6 +6,7 @@ import { isBasePath } from '../base-path';
 import type { EvalCase } from '../eval/format';
 import {
   EVAL_PROTOCOL,
+  type EvalFingerprint,
   type EvalRequest,
   type EvalVersionsRequest,
   evalResultSchema,
@@ -16,6 +17,7 @@ import { createTokenService, type TokenService } from '../security/tokens';
 import { isLocal } from './doctor';
 import {
   type Baseline,
+  type BaselineCase,
   BaselineError,
   indexBaseline,
   itemKey,
@@ -24,17 +26,19 @@ import {
   writeBaseline,
 } from './eval-baseline';
 import { DEFAULT_MAX_TOKENS, estimateTokens, type TokenEstimate } from './eval-budget';
-import { EvalCasesError, loadCases, selectCases } from './eval-cases';
+import { EvalCasesError, type LoadedCase, loadCases, selectCases } from './eval-cases';
 import {
   type CaseOutcome,
   type CaseVerdict,
   type EvalRun,
   exitCode,
   judgeCase,
+  reuseCase,
   runTokens,
   summarize,
 } from './eval-compare';
 import { jsonReport, junitReport, prettyCase, prettySummary, type RunInfo } from './eval-report';
+import { reusable } from './eval-reuse';
 import {
   EvalVersionsError,
   parseVersions,
@@ -72,8 +76,11 @@ Running:
   --concurrency <n>     Cases at once, 1 to 8 (default: 4)
   --retries <n>         Re-runs of a failing case, 0 to 5 (default: 2)
   --max-tokens <n>      The run's budget in tokens (default: 1,000,000)
+  --all                 Run every case, also those whose baseline result would
+                        be reused
   --baseline <file>     The baseline (default: <dir>/baseline.json)
-  --update-baseline     Run each case --runs times and write the baseline
+  --update-baseline     Run each case whose case or fingerprint changed --runs
+                        times and write the baseline (every case with --all)
   --runs <n>            Runs per case for the baseline, 1 to 10 (default: 3)
 
 Reports:
@@ -120,6 +127,8 @@ interface EvalOptions {
   readonly retries: number;
   readonly concurrency: number;
   readonly maxTokens: number;
+  /** `--all`: run every case, also those whose baseline result would be reused. */
+  readonly all: boolean;
   readonly baseline: string;
   readonly updateBaseline: boolean;
   readonly reporters: readonly Reporter[];
@@ -162,6 +171,7 @@ function parseOptions(args: readonly string[], root: string): EvalOptions | 'hel
       retries: { type: 'string', default: '2' },
       concurrency: { type: 'string', default: '4' },
       'max-tokens': { type: 'string', default: String(DEFAULT_MAX_TOKENS) },
+      all: { type: 'boolean', default: false },
       baseline: { type: 'string' },
       'update-baseline': { type: 'boolean', default: false },
       reporter: { type: 'string', multiple: true, default: [] },
@@ -214,6 +224,7 @@ function parseOptions(args: readonly string[], root: string): EvalOptions | 'hel
     retries: values['update-baseline'] ? 0 : integer(values.retries, '--retries', 0, 5),
     concurrency: integer(values.concurrency, '--concurrency', 1, 8),
     maxTokens: integer(values['max-tokens'], '--max-tokens', 1, 1_000_000_000),
+    all: values.all,
     baseline: resolve(root, values.baseline ?? resolve(dir, 'baseline.json')),
     updateBaseline: values['update-baseline'],
     reporters: reporters.length > 0 ? reporters : [{ kind: 'pretty' }],
@@ -315,18 +326,46 @@ async function runOnce(options: ClientOptions, item: VersionedCase): Promise<Att
 const unlike = (base: string): string =>
   `${base}/eval did not answer like askdare's eval endpoint. Run the CLI of the app's @boldare/askdare version.`;
 
+/** Languages the versions request names per bot, at most: the request's own limit. */
+const MAX_LANGUAGES = 50;
+
+/**
+ * Each bot of the selected cases with the distinct languages of its cases, sorted: the
+ * fingerprints the run needs. A case in a language past the first 50 gets none, and runs.
+ */
+function caseLanguages(
+  cases: readonly LoadedCase[],
+): NonNullable<EvalVersionsRequest['languages']> {
+  const byBot = new Map<string, Set<string>>();
+  for (const item of cases) {
+    const languages = byBot.get(item.bot) ?? new Set<string>();
+    byBot.set(item.bot, languages);
+    languages.add(item.language);
+  }
+  return [...byBot].map(([bot, languages]) => ({
+    bot,
+    languages: [...languages].sort().slice(0, MAX_LANGUAGES),
+  }));
+}
+
 /**
  * The prompt versions of the cases' bots, each bot's own first (ADR-0039): asked once, before any
- * case runs, so an unknown bot or version stops the run before it spends anything.
+ * case runs, so an unknown bot or version stops the run before it spends anything. The same
+ * request asks for the fingerprints of the selected cases' bots and languages.
  */
 async function listVersions(
   options: ClientOptions,
   bots: readonly string[],
+  languages: NonNullable<EvalVersionsRequest['languages']>,
 ): Promise<
-  | { readonly kind: 'ok'; readonly versions: ReadonlyMap<string, readonly string[]> }
+  | {
+      readonly kind: 'ok';
+      readonly versions: ReadonlyMap<string, readonly string[]>;
+      readonly fingerprints: ReadonlyMap<string, readonly EvalFingerprint[]>;
+    }
   | Exclude<Attempt, { kind: 'result' }>
 > {
-  const body: EvalVersionsRequest = { protocol: EVAL_PROTOCOL, kind: 'versions', bots };
+  const body: EvalVersionsRequest = { protocol: EVAL_PROTOCOL, kind: 'versions', bots, languages };
   const answer = await postEval(options, body, 'the request for the bots’ versions');
   if (answer.kind !== 'ok') return answer;
   const listed = evalVersionsResultSchema.safeParse(answer.json);
@@ -334,6 +373,11 @@ async function listVersions(
   return {
     kind: 'ok',
     versions: new Map(listed.data.bots.map((entry) => [entry.bot, entry.versions])),
+    fingerprints: new Map(
+      listed.data.bots.flatMap((entry) =>
+        entry.fingerprints ? [[entry.bot, entry.fingerprints] as const] : [],
+      ),
+    ),
   };
 }
 
@@ -691,13 +735,19 @@ export async function evalCommand(
     versions: showVersions,
   };
   // Every bot of the folder, so the baseline can drop the versions a bot no longer has.
-  const listed = await listVersions(client, [...new Set(all.map((item) => item.bot))]);
+  const listed = await listVersions(
+    client,
+    [...new Set(all.map((item) => item.bot))],
+    caseLanguages(cases),
+  );
   // The app unreachable, or refusing the token, stops the run at its first request; the reports
   // are still written, with no case run, so a CI job finds them and the reason.
   const refused = listed.kind === 'ok' ? undefined : listed.message;
   let items: VersionedCase[] = [];
   try {
-    if (listed.kind === 'ok') items = withVersions(cases, listed.versions, options.versions);
+    if (listed.kind === 'ok') {
+      items = withVersions(cases, listed.versions, options.versions, listed.fingerprints);
+    }
   } catch (error) {
     if (error instanceof EvalVersionsError) {
       printError(`askdare eval: ${error.message}`);
@@ -708,8 +758,15 @@ export async function evalCommand(
   const ran = [...new Set(items.map((item) => item.version))];
 
   const index = indexBaseline(baseline);
-  const estimate = estimateTokens(items, index, options);
-  const header = `askdare eval: ${cases.length} case${cases.length === 1 ? '' : 's'}${showVersions ? `, version${ran.length === 1 ? '' : 's'} ${ran.join(', ')},` : ''} against ${options.base}${options.updateBaseline ? `, ${options.runs} run${options.runs === 1 ? '' : 's'} each for the baseline` : ''}; estimated ${estimate.total.toLocaleString('en-US')} of ${options.maxTokens.toLocaleString('en-US')} tokens.`;
+  // Cases nothing has changed for keep the baseline's result and cost nothing (0.9-e1).
+  const reuse = new Map<VersionedCase, BaselineCase>();
+  for (const item of items) {
+    const entry = index.get(itemKey(item));
+    if (reusable(item, entry, options.all)) reuse.set(item, entry);
+  }
+  const running = items.filter((item) => !reuse.has(item));
+  const estimate = estimateTokens(running, index, options);
+  const header = `askdare eval: ${cases.length} case${cases.length === 1 ? '' : 's'}${showVersions ? `, version${ran.length === 1 ? '' : 's'} ${ran.join(', ')},` : ''} against ${options.base}${options.updateBaseline ? `, ${options.runs} run${options.runs === 1 ? '' : 's'} each for the baseline` : ''}${reuse.size > 0 ? `; ${reuse.size} reused from the baseline` : ''}; estimated ${estimate.total.toLocaleString('en-US')} of ${options.maxTokens.toLocaleString('en-US')} tokens.`;
   const pretty = options.reporters.some((reporter) => reporter.kind === 'pretty');
   if (pretty && refused === undefined) print(`${header}\n`);
   if (estimate.total > options.maxTokens) {
@@ -723,9 +780,20 @@ export async function evalCommand(
   const started = performance.now();
   const hasBaseline = baseline !== undefined;
   // Only the entry of the version that ran: another version's is never compared (ADR-0039).
-  const judge = (item: VersionedCase, outcome: CaseOutcome): CaseVerdict =>
-    judgeCase(outcome, index.get(itemKey(item)), hasBaseline);
-  const pool = await runPool(items, {
+  const judge = (item: VersionedCase, outcome: CaseOutcome): CaseVerdict => {
+    const entry = reuse.get(item);
+    return entry
+      ? reuseCase(outcome, entry)
+      : judgeCase(outcome, index.get(itemKey(item)), hasBaseline);
+  };
+  if (pretty) {
+    for (const item of reuse.keys()) {
+      for (const line of prettyCase(judge(item, { case: item, runs: [] }), false, showVersions)) {
+        print(line);
+      }
+    }
+  }
+  const pool = await runPool(running, {
     concurrency: options.concurrency,
     runs: options.runs,
     retries: options.retries,
@@ -759,7 +827,9 @@ export async function evalCommand(
     incomplete: stopped !== undefined,
   });
   if (options.updateBaseline && code !== 2 && listed.kind === 'ok') {
-    await writeBaseline(options.baseline, updateBaseline(baseline, outcomes, all, listed.versions));
+    // Only the cases that ran: a reused case's entry stays as it was.
+    const measured = outcomes.filter((outcome) => !reuse.has(outcome.case));
+    await writeBaseline(options.baseline, updateBaseline(baseline, measured, all, listed.versions));
   }
   const info: RunInfo = {
     askdare: dependencies.version ?? 'unknown',

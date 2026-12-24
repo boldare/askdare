@@ -142,7 +142,7 @@ The chat page, `/api/chat/embed/<bot>`, answers with these headers:
 
 | Header | Value |
 | --- | --- |
-| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' <allowedOrigins>` |
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: <avatarOrigins>; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' <allowedOrigins>`. `<avatarOrigins>` are the live channel's picture hosts, only for a bot with `handoff.live.names` ([Live chat](handoff.md#live-chat)), such as `https://*.slack-edge.com` with Slack's `avatars: true`. |
 | `Permissions-Policy` | `camera=(), geolocation=(), microphone=()`, or `microphone=(self)` for a bot with `voice` |
 | `Referrer-Policy` | `strict-origin` |
 | `Cross-Origin-Opener-Policy` | `same-origin` |
@@ -320,7 +320,7 @@ export function FramedChat({ config }: { config: EmbedChatConfig }) {
 }
 ```
 
-`EmbedRoot` connects to the loader on the embedding site exactly as askdare's own page does: `askdare('identify')`, `configure`, `on`, opening, closing and language switches all work. Inside it, `DefaultChat` is the page's main landmark with an `h1`, and shows a close button. Instead of `DefaultChat`, you can use an [ejected copy](react.md#eject-the-default-look), which behaves the same, or [your own markup](react.md#your-own-markup), where `useFrame()` gives you the close action for your own button.
+`EmbedRoot` connects to the loader on the embedding site exactly as askdare's own page does: `askdare('identify')`, `configure`, `on`, opening, closing and switches of language and [look](react.md#switching-looks) all work. Inside it, `DefaultChat` is the page's main landmark with an `h1`, and shows a close button. Instead of `DefaultChat`, you can use an [ejected copy](react.md#eject-the-default-look), which behaves the same, or [your own markup](react.md#your-own-markup), where `useFrame()` gives you the close action for your own button.
 
 **4. Send the iframe page's headers.** Without them, any site could frame the page, and the microphone would follow your app's policy. Set them in `proxy.ts`, per request:
 
@@ -394,4 +394,22 @@ ASKDARE_ALLOWED_ORIGINS=http://127.0.0.1:4000
 
 ## Page JavaScript
 
-The page can open and close the chat, sign the visitor in, and set a greeting, suggestions, page context and the language per page: `askdare('open')`, `askdare('close')`, `askdare('toggle')`, `askdare('identify', token)` and `askdare('configure', { … })`. See [Styling](styling.md#3-page-javascript) and [Signed-in visitors](identity.md). To hear what happens in the chat, for analytics, use `askdare('on', type, listener)`: see [Chat events](events.md).
+The page can open and close the chat, sign the visitor in, and set a greeting, suggestions, page context, the language, the look and the color scheme per page: `askdare('open')`, `askdare('close')`, `askdare('toggle')`, `askdare('identify', token)` and `askdare('configure', { … })`. See [Styling](styling.md#3-page-javascript) and [Signed-in visitors](identity.md). To hear what happens in the chat, for analytics, use `askdare('on', type, listener)`: see [Chat events](events.md).
+
+### Following your site's dark mode
+
+`colorScheme: 'auto'` follows the visitor's system. A site with its own dark-mode switch calls `configure` from it instead:
+
+```js
+themeToggle.addEventListener('click', () => {
+  const dark = document.documentElement.classList.toggle('dark');
+  askdare('configure', { colorScheme: dark ? 'dark' : 'light' });
+});
+```
+
+- **`colorScheme`** is `'auto'`, `'light'` or `'dark'`. **`theme`** is one of the bot's looks from `widget.themes`, or `'default'` for its own ([Themes](themes.md#several-looks-for-one-bot)).
+- **The launcher repaints at once,** its greeting included, even if the chat was never opened. An open chat switches in place: the conversation and an answer under way go on. A chat opened later loads in that look.
+- **Each is applied on its own:** a call with only `colorScheme` keeps the look, and the greeting, suggestions and context set before.
+- **A name the bot doesn't list,** or another scheme, changes neither the look nor the scheme and logs a console warning that names the bot. The rest of the call still applies.
+- **Nothing is stored.** Call `configure` again on every page load with the visitor's choice, before or after the script loads; calls made through the [stub](styling.md#3-page-javascript) wait for it.
+- The look is visual only. It never reaches the model, the reports or the console's records.

@@ -47,6 +47,42 @@ const conversation: readonly ChatMessage[] = [
   ),
 ];
 
+/** The conversation after the visitor asked for a person, who is now asked or writing. */
+/** When the gallery's live chat changed, fixed, so the times shown don't move. */
+const at = (minute: number): number => Date.UTC(2026, 11, 21, 10, minute);
+
+const asked = (
+  handoff: 'waiting' | 'live' | 'ended',
+  notices: ChatMessage['notices'] = [{ state: 'waiting', at: at(30) }],
+): readonly ChatMessage[] => [
+  ...conversation,
+  message('u3', 'user', 'I’d rather talk to someone about the contract.'),
+  message('a3', 'assistant', 'Of course. I’ve asked our team to join this chat.', {
+    handoff,
+    notices,
+  }),
+];
+
+/** Anna from sales joined after the answer that asked, and wrote twice. */
+const chatted = (handoff: 'live' | 'ended'): readonly ChatMessage[] => [
+  ...asked(handoff, [
+    { state: 'waiting', at: at(30) },
+    { state: 'live', at: at(32), name: 'Anna Nowak' },
+  ]),
+  message('p1', 'assistant', 'Hi, I’m **Anna** from sales. Which plan are you on now?', {
+    author: 'person',
+    name: 'Anna Nowak',
+  }),
+  message('u4', 'user', 'The Team plan, for 40 people.'),
+  message('p2', 'assistant', 'Thanks! I’ll prepare an offer for 40 seats and send it today.', {
+    author: 'person',
+    name: 'Anna Nowak',
+    ...(handoff === 'ended'
+      ? { notices: [{ state: 'ended', at: at(41), name: 'Anna Nowak' }] as const }
+      : {}),
+  }),
+];
+
 const offering: readonly ChatMessage[] = conversation.map((item) =>
   item.id === 'a2'
     ? { ...item, replies: ['Start the free trial', 'Compare the plans', 'Talk to sales'] }
@@ -173,6 +209,26 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
       message('a3', 'assistant', 'Of course. I’ve passed your request on to our team.', {
         handoff: 'sent',
       }),
+    ],
+    config: { handoff: true },
+  },
+  // A live chat after a handoff (ADR-0044): waiting for a person, with the message field's hint,
+  // then a person writing, with their face and name, and lines where the chat changed.
+  'live-waiting': {
+    messages: asked('waiting'),
+    config: { handoff: true },
+  },
+  live: { messages: chatted('live'), config: { handoff: true } },
+  // The person left: a line says so where it happened, and the bot answers again.
+  'live-ended': {
+    messages: [
+      ...chatted('ended'),
+      message('u5', 'user', 'Great. Does the offer include onboarding?'),
+      message(
+        'a5',
+        'assistant',
+        'Yes. Every Team plan of 25 seats or more comes with a **free onboarding session**.',
+      ),
     ],
     config: { handoff: true },
   },

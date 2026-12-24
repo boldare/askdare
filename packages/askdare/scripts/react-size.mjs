@@ -1,34 +1,36 @@
 // Size budgets of @boldare/askdare/react (ADR-0011), as an app's bundler would ship it: bundled
 // from dist/react.js with React left out, minified and gzipped. The whole entry (the default look
 // and the Markdown renderer included), a headless page that uses only Root and useChat, and the
-// page at a bot's embedPath with EmbedRoot (ADR-0018).
+// page at a bot's embedPath with EmbedRoot (ADR-0018). Budgets and how they change: ADR-0049 and
+// BUDGETS.md.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
+import { checkSizes } from '../../../scripts/size-budgets.mjs';
 
 const pkg = join(dirname(fileURLToPath(import.meta.url)), '..');
 const entry = JSON.stringify(join(pkg, 'dist', 'react.js'));
 const embed = JSON.stringify(join(pkg, 'dist', 'embed.js'));
 const CASES = [
-  { name: 'react.js', budget: 37 * 1024, source: `export * from ${entry};` },
+  { name: 'react.js', budget: 39 * 1024, source: `export * from ${entry};` },
   {
     name: 'headless (Root and useChat)',
-    budget: 12 * 1024,
+    budget: 15 * 1024,
     source: `import { Root, useChat } from ${entry};\nexport { Root, useChat };`,
   },
   {
     // The page at a bot's embedPath (ADR-0018): EmbedRoot, its bridge to the loader, and the hooks.
     name: 'embed (EmbedRoot and useChat)',
-    budget: 14 * 1024,
+    budget: 16 * 1024,
     source: `import { EmbedRoot } from ${embed};\nimport { useChat } from ${entry};\nexport { EmbedRoot, useChat };`,
   },
 ];
 
 const work = await mkdtemp(join(tmpdir(), 'askdare-size-'));
-let failed = false;
+const sizes = [];
 try {
   for (const { name, budget, source } of CASES) {
     const file = join(work, 'entry.js');
@@ -53,13 +55,9 @@ try {
       (sum, chunk) => sum + (chunk.type === 'chunk' ? gzipSync(chunk.code).length : 0),
       0,
     );
-    console.log(`react-size: ${name} ${size} B gz (budget ${budget} B)`);
-    if (size > budget) {
-      console.error(`${name} is ${size} B gzipped; the budget is ${budget} B.`);
-      failed = true;
-    }
+    sizes.push({ name, size, budget });
   }
 } finally {
   await rm(work, { recursive: true, force: true });
 }
-if (failed) process.exit(1);
+if (checkSizes('react-size', sizes)) process.exit(1);

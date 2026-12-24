@@ -51,7 +51,13 @@ await migrate({ parts: ['conversations', 'admin'] });
 
 Version 2 of `admin` adds [prompt versions](https://askdare.vercel.app/docs/prompt-versions): a `version` column on every admin table, which the daily tables' keys include, and an index for one version's conversation list. Rows written before it read as `default`, the version that answered them, and none are lost. Adding the columns rewrites no table. Rebuilding the daily tables' keys and building the index block admin writes for a moment, which askdare makes after the response, so no answer waits.
 
+Version 3 of `admin` (askdare 0.9) adds web search counts for the dashboard's fees: a `web_search_calls` column on the daily turn table, with a default of 0. It rewrites no table and needs no backfill: the days before read as no searches. Instances still on the previous version keep writing while it runs, and their turns count no searches.
+
 Version 2 of `conversations` adds an index for the compaction lookup. Its build blocks appends to conversations for a moment; on a very large table, build it beforehand with `create index concurrently` ([custom stores](https://askdare.vercel.app/docs/custom-store#the-compaction-lookup)).
+
+Version 4 of `admin` (askdare 0.9) adds what the model provider says it charged: the columns `cost_usd`, empty until a turn reports a charge, `cost_turns`, the turns whose whole charge is in it, and `cost_partial_turns`, those that broke off and may have cost more, so the dashboard can say "at least". It rewrites no table and needs no backfill. Migrate before you deploy: until then, this version can't write admin records, though the chat itself goes on. Instances still on the previous version keep writing while it runs, and their turns count as not covered.
+
+Version 2 of `knowledge` (askdare 0.9) adds the index's revision for `askdare eval`: a `revision` column on `askdare_knowledge_indexes`, empty until each index's next sync. It rewrites no table ([Knowledge index](#knowledge-index)).
 
 The database user that migrates needs the right to create tables, and for the `knowledge` part the right to create the `vector` extension (pgvector is a trusted extension, so a database owner may). The app's own user then only needs `select`, `insert`, `update` and `delete` on them.
 
@@ -157,7 +163,7 @@ try {
 
 ## Admin store
 
-`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage per turn, ratings with their comments, daily counters per bot, [prompt version](https://askdare.vercel.app/docs/prompt-versions) and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
+`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage and web searches per turn, ratings with their comments, daily counters per bot, [prompt version](https://askdare.vercel.app/docs/prompt-versions) and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
 
 ```ts
 import { postgresAdminStore, postgresConversations } from '@boldare/askdare-postgres';
@@ -216,6 +222,10 @@ The first sync of an index creates the index's HNSW index (one per index, for it
 Vectors of up to 2,000 dimensions are indexed as `vector`, up to 4,000 as `halfvec`. Larger ones are searched exactly, without an index.
 
 **Diagnosing.** `diagnose()` reports `knowledge.reachable` (the database answers), `knowledge.pgvector` (the extension and its version), `knowledge.schema` (run `migrate` when it is behind), `knowledge.synced` (document and chunk counts) and `knowledge.embedder` (the index was built with the bot's embedder). It reports counts and versions, never document text.
+
+**Revision.** `revision()` answers a hash of the embedder and each document's path, file hash, title and URL, written by the last statement of a sync that completed. A sync that changed nothing writes the same value, and one that fails midway leaves none until the next sync completes. `askdare eval` uses it to reuse the baseline's results of the bot's cases while the documents stay the same ([Unchanged cases](https://askdare.vercel.app/docs/eval#unchanged-cases)).
+
+**Upgrading from 0.3** (askdare 0.8): knowledge migration 2 adds a `revision` column to `askdare_knowledge_indexes`. Run `migrate` before `askdare kb sync` with this version, and before deploying it: until then, a sync stops before it changes anything and says to migrate, and `revision()` fails, while search and citations keep working. An index's revision is unknown until its next sync, so `askdare eval` runs its bots' cases until then.
 
 **Size.** About 6 KB per chunk at 1,536 dimensions: 10,000 chunks take about 60 MB.
 

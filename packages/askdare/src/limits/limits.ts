@@ -13,6 +13,18 @@ const FORM_CLAIM_WINDOW = DAY + HOUR;
 /** An approval handle lives 10 minutes (ADR-0038); its claim a little longer. */
 const APPROVAL_WINDOW = 10 * MINUTE;
 const APPROVAL_CLAIM_WINDOW = APPROVAL_WINDOW + MINUTE;
+/** A live channel's event is applied once within 10 minutes (ADR-0044, decision 5). */
+const LIVE_EVENT_WINDOW = 10 * MINUTE;
+/** `POST /live` a minute per visitor: a read every 3 seconds, the visitor's messages and room. */
+const LIVE_READS_PER_MINUTE = 60;
+/**
+ * `POST /live` a minute per IP and bot, so many sessions from one address can't add up. An open
+ * chat reads 20 times a minute at most, so 30 visible chats behind one office's address fit even
+ * if none of them is quiet; a quiet one reads 4 times, and 150 of those fit.
+ */
+const LIVE_READS_PER_IP_PER_MINUTE = 600;
+/** Inbound requests a minute per IP: a vendor sends from a few addresses, a busy team often. */
+const INBOUND_PER_IP_PER_MINUTE = 600;
 /** Dictations transcribing at once, per IP and per bot, which bounds how far parallel requests can overshoot. */
 const TRANSCRIPTIONS_IN_FLIGHT_PER_IP = 2;
 const TRANSCRIPTIONS_IN_FLIGHT_PER_BOT = 10;
@@ -30,6 +42,12 @@ const CACHED_INPUT_DIVISOR = 10;
  * `max_output_tokens` of 20,000 is the API's minimum for the trigger, not what it spends.
  */
 const COMPACTION_OUTPUT_TOKENS = 2_000;
+
+/** The input estimate for text, before the model has counted it: high for most languages. */
+const textTokens = (chars: number): number => Math.ceil(chars / 2);
+
+/** Remembers a conversation's size in tokens, for the next turn's reservation. */
+const historyKey = (conversationId: string): string => `ask:ci:${conversationId}`;
 
 /**
  * What a turn's usage costs the budgets: cached input at a tenth, rounded up, and everything else
@@ -84,6 +102,14 @@ export interface RemoteCallKeys {
   readonly clientIp?: string | undefined;
 }
 
+/** Who sends a live message (ADR-0044, decision 2). */
+export interface LiveMessageKeys {
+  /** The signed-in user's key, else the visitor's ID. */
+  readonly subject: string;
+  readonly clientIp: string;
+  readonly conversationId: string;
+}
+
 export interface UploadLimitKeys {
   readonly clientIp: string;
   readonly visitorId: string;
@@ -103,6 +129,9 @@ export interface CompactionReservation {
   settle(usage: TokenUsage): Promise<void>;
 }
 
+/** A turn's usage; `partial` when a model call's is missing, so the real one is higher. */
+export type SettledUsage = TokenUsage & { readonly partial?: true | undefined };
+
 /** Budget held for a turn in flight. Without `settle`, the estimate stays charged. */
 export interface TurnReservation {
   /**
@@ -114,8 +143,11 @@ export interface TurnReservation {
    * Replaces the estimate with real usage once the turn completed, and remembers the history the
    * next turn replays: the input of the turn's last model call (`usage.inputTokens` when absent).
    * `usage` sums every call, so after a tool round it counts the history more than once.
+   *
+   * With partial usage, or one that isn't a number a counter can add, the estimate stays charged,
+   * and so does more when the known part is higher.
    */
-  settle(usage: TokenUsage, conversationId: string, historyTokens?: number): Promise<void>;
+  settle(usage: SettledUsage, conversationId: string, historyTokens?: number): Promise<void>;
   /**
    * Holds the budget for a compaction of the conversation after the turn (ADR-0029): the window
    * it rereads, `inputTokens`, as cached input (it reads the cache the turn just wrote), plus about
@@ -173,7 +205,7 @@ export interface Limits {
   webSearches(bot: Bot, keys: RemoteCallKeys): TurnWebSearch;
   /** `POST /handoff` itself: a few requests a minute per visitor, then `rate_limited`. */
   checkHandoffRequest(bot: Bot, visitorId: string): Promise<void>;
-  /** Form submissions (ADR-0031): 5 a minute and 20 a day per visitor, and the same per IP. */
+  /** Form submissions (ADR-0031): the bot's `limits.forms*`, per visitor and per IP, a minute and a day. */
   checkFormSubmission(bot: Bot, keys: UploadLimitKeys): Promise<void>;
   /**
    * Claims a form's one submission under `key`; undefined when it was claimed already. Release it
@@ -192,6 +224,41 @@ export interface Limits {
    * it when the answer fails before the call is answered, so the visitor can try again.
    */
   claimApproval(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /**
+   * `POST /live` itself (ADR-0044): reads every few seconds, per visitor and per IP, then
+   * `rate_limited`. Also before a message reads a chat's state.
+   */
+  checkLive(
+    bot: Bot,
+    keys: { readonly visitorId: string; readonly clientIp: string },
+  ): Promise<void>;
+  /**
+   * One visitor message in a live chat (ADR-0044, decision 2): `handoff.live.limits.perMinute` per
+   * visitor or user and per IP, and `perConversation` for the conversation. No tokens.
+   */
+  takeLiveMessage(bot: Bot, keys: LiveMessageKeys): Promise<void>;
+  /**
+   * Adds text stored in a live chat, the visitor's or the person's, to the conversation's size: no
+   * turn settles it, and the next turn's model reads it. One atomic hit, so messages from both
+   * sides at once all count. It charges no budget by itself.
+   */
+  countLiveText(conversationId: string, chars: number): Promise<void>;
+  /**
+   * The inbound route of a live channel, before its signature is checked: the kill switch, whose
+   * `503` makes a vendor such as Slack send the event again, then a limit per IP.
+   */
+  checkInbound(clientIp: string): Promise<void>;
+  /**
+   * Claims an inbound event's one use for 10 minutes; undefined when it was claimed already.
+   * Release it when the event couldn't be applied, so the vendor's retry can.
+   */
+  claimLiveEvent(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /**
+   * Claims telling the live channel once that a chat ended (a timeout found by several requests
+   * at once, or `gone`); undefined when it was claimed already. Release it when the end couldn't
+   * be recorded, so a later request tries again.
+   */
+  claimLiveEnd(key: string): Promise<{ release(): Promise<void> } | undefined>;
   /** File uploads: no tokens until sent (then reserved with the turn), but they use storage. */
   checkUpload(bot: Bot, keys: UploadLimitKeys): Promise<void>;
   /** Dictations: rate per visitor, then the longest allowed duration reserved against daily speech budgets. */
@@ -320,37 +387,58 @@ export function createLimits(options: LimitsOptions): Limits {
     historyTokens: number,
   ): Promise<TurnReservation> => {
     const { limits } = bot;
-    const perCall =
-      historyTokens +
-      Math.ceil(keys.inputChars / 2) +
+    const own =
+      textTokens(keys.inputChars) +
       limits.maxOutputTokens +
       (keys.attachmentTokens ?? 0) +
       (bot.knowledge ? bot.knowledge.maxResults * SEARCH_RESULT_TOKENS : 0);
     // The content of every search the turn may run, once: `perTurn` bounds them across its calls
     // (ADR-0038, decision 3). Settled with the rest on real usage.
     const searches = bot.webSearch ? bot.webSearch.limits.perTurn * WEB_SEARCH_TOKENS : 0;
-    await reserve(list, perCall + searches);
-    let reserved = perCall + searches;
+    const perCall = historyTokens + own;
+    /**
+     * What one call holds of a budget. A long history can be more than a whole day's budget (a
+     * live chat of 100 long messages, or a low budget). Held in full it would refuse every turn,
+     * and only a turn's real usage corrects it. So it brings a turn to three quarters of each
+     * budget at most: a day that others began still has room for it, and never for two such turns
+     * at once. By each budget's own size, so the share of one address doesn't shrink what the
+     * bot's budget holds for many.
+     */
+    const callShare = ({ limit }: Budget): number =>
+      Math.min(perCall, Math.max(own, Math.floor(limit * 0.75) - searches));
+    const first = (budget: Budget): number => callShare(budget) + searches;
+    await reserve(list, first);
+    /** What the turn holds of each budget, until its real usage replaces it. */
+    const reserved = new Map(list.map((budget) => [budget, first(budget)]));
 
     return {
       async extend() {
         try {
-          await reserve(list, perCall);
+          await reserve(list, callShare);
         } catch (error) {
           if (error instanceof AskdareError && error.code === 'budget_exceeded') return false;
           throw error;
         }
-        reserved += perCall;
+        for (const [budget, held] of reserved) reserved.set(budget, held + callShare(budget));
         return true;
       },
       async settle(usage, conversationId, historyTokens = usage.inputTokens) {
-        const actual = budgetTokens(usage);
-        await Promise.all(list.map((budget) => store.hit(budget.key, 2 * DAY, actual - reserved)));
+        const counted = budgetTokens(usage);
+        const valid = Number.isSafeInteger(counted) && counted >= 0;
+        const known = valid && usage.partial !== true;
+        // Unknown or partial usage keeps at least what the turn holds of each budget.
+        const charged = (held: number): number =>
+          known ? counted : Math.max(held, valid ? counted : 0);
+        // Read first: a live message counted from here on (`countLiveText`) stays in the sum.
+        const inputKey = historyKey(conversationId);
+        const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
+        await Promise.all(
+          Array.from(reserved, ([{ key }, held]) => store.hit(key, 2 * DAY, charged(held) - held)),
+        );
         // Remember the conversation's size so the next turn's estimate includes its history. The
         // estimate charges it at full weight, so it holds enough when the cache has gone cold.
-        const inputKey = `ask:ci:${conversationId}`;
-        const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
-        await store.hit(inputKey, CONVERSATION_TTL, historyTokens - previous);
+        const history = known ? historyTokens : Math.max(perCall, valid ? historyTokens : 0);
+        await store.hit(inputKey, CONVERSATION_TTL, history - previous);
         if (!keys.conversationId) await store.hit(`ask:c:${conversationId}`, CONVERSATION_TTL, 1);
       },
       async compaction(inputTokens) {
@@ -362,7 +450,7 @@ export function createLimits(options: LimitsOptions): Limits {
           reasoningTokens: 0,
         });
         try {
-          await reserve(list, estimate);
+          await reserve(list, () => estimate);
         } catch (error) {
           if (error instanceof AskdareError && error.code === 'budget_exceeded') return undefined;
           throw error;
@@ -405,13 +493,17 @@ export function createLimits(options: LimitsOptions): Limits {
     reported.add(key);
     options.onExhausted?.(message);
   };
-  const reserve = async (list: readonly Budget[], amount: number): Promise<void> => {
+  /** Takes each budget's `share` from all of them, or from none when one hasn't got it. */
+  const reserve = async (
+    list: readonly Budget[],
+    share: (budget: Budget) => number,
+  ): Promise<void> => {
     const charged: Budget[] = [];
     for (const budget of list) {
-      const { count } = await store.hit(budget.key, 2 * DAY, amount);
+      const { count } = await store.hit(budget.key, 2 * DAY, share(budget));
       charged.push(budget);
       if (count > budget.limit) {
-        await Promise.all(charged.map((item) => store.hit(item.key, 2 * DAY, -amount)));
+        await Promise.all(charged.map((item) => store.hit(item.key, 2 * DAY, -share(item))));
         if (budget.exhausted) report(budget.key, budget.exhausted);
         throw new AskdareError('budget_exceeded', {
           retryAfterMs: Math.max(untilMidnight(), 1000),
@@ -584,10 +676,19 @@ export function createLimits(options: LimitsOptions): Limits {
     },
     async checkFormSubmission(bot, keys) {
       assertEnabled();
-      await enforce(`ask:fv:${bot.id}:${keys.visitorId}`, MINUTE, 5);
-      await enforce(`ask:fi:${bot.id}:${keys.clientIp}`, MINUTE, 5);
-      await enforce(`ask:fvd:${bot.id}:${keys.visitorId}:${day()}`, 2 * DAY, 20);
-      await enforce(`ask:fid:${bot.id}:${keys.clientIp}:${day()}`, 2 * DAY, 20);
+      const { limits } = bot;
+      await enforce(`ask:fv:${bot.id}:${keys.visitorId}`, MINUTE, limits.formsPerVisitorPerMinute);
+      await enforce(`ask:fi:${bot.id}:${keys.clientIp}`, MINUTE, limits.formsPerIpPerMinute);
+      await enforce(
+        `ask:fvd:${bot.id}:${keys.visitorId}:${day()}`,
+        2 * DAY,
+        limits.formsPerVisitorPerDay,
+      );
+      await enforce(
+        `ask:fid:${bot.id}:${keys.clientIp}:${day()}`,
+        2 * DAY,
+        limits.formsPerIpPerDay,
+      );
     },
     claimForm: (key) => claimOnce(`ask:fs:${key}`, FORM_CLAIM_WINDOW),
     async openApproval(key) {
@@ -598,6 +699,29 @@ export function createLimits(options: LimitsOptions): Limits {
       return count > 0 ? Math.max(0, resetMs) : 0;
     },
     claimApproval: (key) => claimOnce(`ask:ac:${key}`, APPROVAL_CLAIM_WINDOW),
+    async checkLive(bot, keys) {
+      assertEnabled();
+      // The visitor's own first: past it, one visitor uses up nothing of the address they share.
+      await enforce(`ask:lr:${bot.id}:${keys.visitorId}`, MINUTE, LIVE_READS_PER_MINUTE);
+      await enforce(`ask:lri:${bot.id}:${keys.clientIp}`, MINUTE, LIVE_READS_PER_IP_PER_MINUTE);
+    },
+    async takeLiveMessage(bot, keys) {
+      assertEnabled();
+      const limits = bot.handoff?.live?.limits;
+      if (!limits) throw new AskdareError('not_found');
+      await enforce(`ask:lv:${bot.id}:${keys.subject}`, MINUTE, limits.perMinute);
+      await enforce(`ask:li:${bot.id}:${keys.clientIp}`, MINUTE, limits.perMinute);
+      await enforce(`ask:lc:${keys.conversationId}`, CONVERSATION_TTL, limits.perConversation);
+    },
+    async countLiveText(conversationId, chars) {
+      await store.hit(historyKey(conversationId), CONVERSATION_TTL, textTokens(chars));
+    },
+    async checkInbound(clientIp) {
+      assertEnabled();
+      await enforce(`ask:ib:${clientIp}`, MINUTE, INBOUND_PER_IP_PER_MINUTE);
+    },
+    claimLiveEvent: (key) => claimOnce(`ask:le:${key}`, LIVE_EVENT_WINDOW),
+    claimLiveEnd: (key) => claimOnce(`ask:ln:${key}`, CONVERSATION_TTL),
     async checkUpload(bot, keys) {
       assertEnabled();
       await enforce(
@@ -649,7 +773,7 @@ export function createLimits(options: LimitsOptions): Limits {
         },
       ];
       try {
-        await reserve(list, reserved);
+        await reserve(list, () => reserved);
       } catch (error) {
         await release();
         // Only speech is used up: typing still works, so say that rather than "unavailable".
@@ -675,15 +799,32 @@ export function createLimits(options: LimitsOptions): Limits {
     },
 
     async lockConversation(bot, conversationId) {
-      const key = `ask:cf:${conversationId}`;
       // Past the deadline, in case a process dies mid-turn and never releases it.
-      const windowMs = bot.limits.turnTimeoutMs + MINUTE;
+      const holdMs = bot.limits.turnTimeoutMs + MINUTE;
+      // A counter's window starts at its first hit and stays, so one key would protect a turn only
+      // for what an earlier turn left of it. A turn holds the key of this stretch of time and the
+      // next one's instead: it is held for `holdMs` at least and twice that at most, and a late
+      // release can't reach the keys of turns after it.
+      const stretch = Math.floor(now() / holdMs);
+      const hit = (index: number, amount: number) =>
+        store.hit(`ask:cf:${conversationId}:${index}`, 2 * holdMs, amount);
       const release = async (): Promise<void> => {
-        await store.hit(key, windowMs, -1);
+        await Promise.all([hit(stretch, -1), hit(stretch + 1, -1)]);
       };
-      const { count } = await store.hit(key, windowMs, 1);
-      if (count > 1) {
-        await release();
+      // One after the other: of two turns that start together, the first key picks one.
+      let held = (await hit(stretch, 1)).count > 1;
+      if (held) {
+        await hit(stretch, -1);
+      } else {
+        try {
+          held = (await hit(stretch + 1, 1)).count > 1;
+        } catch (error) {
+          await hit(stretch, -1).catch(() => undefined);
+          throw error;
+        }
+        if (held) await release();
+      }
+      if (held) {
         throw new AskdareError('rate_limited', {
           retryAfterMs: 5_000,
           message:
@@ -709,7 +850,7 @@ export function createLimits(options: LimitsOptions): Limits {
           message: 'This conversation is too long. Please start a new one.',
           key: 'error.conversationTooLong',
         });
-        historyTokens = (await store.hit(`ask:ci:${keys.conversationId}`, CONVERSATION_TTL, 0))
+        historyTokens = (await store.hit(historyKey(keys.conversationId), CONVERSATION_TTL, 0))
           .count;
       } else {
         await enforce(`ask:cc:${bot.id}:${keys.clientIp}`, HOUR, limits.conversationsPerIpPerHour);
@@ -721,7 +862,7 @@ export function createLimits(options: LimitsOptions): Limits {
     async beginEvalTurn(bot, keys) {
       assertEnabled();
       const historyTokens = keys.conversationId
-        ? (await store.hit(`ask:ci:${keys.conversationId}`, CONVERSATION_TTL, 0)).count
+        ? (await store.hit(historyKey(keys.conversationId), CONVERSATION_TTL, 0)).count
         : 0;
       return startTurn(bot, budgets(bot, undefined), keys, historyTokens);
     },
@@ -730,7 +871,7 @@ export function createLimits(options: LimitsOptions): Limits {
       assertEnabled();
       const list = budgets(bot, undefined);
       const estimate = Math.ceil(keys.inputChars / 2) + keys.maxOutputTokens;
-      await reserve(list, estimate);
+      await reserve(list, () => estimate);
       return {
         async settle(usage) {
           const actual = budgetTokens(usage);

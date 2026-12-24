@@ -40,6 +40,14 @@ export interface ChatStyles {
   readonly fonts: string;
 }
 
+/** One of a bot's looks, which a page switches to by name (ADR-0041). Public data only. */
+export interface ChatLook {
+  readonly preset: PresetName;
+  readonly variants: ThemeVariants;
+  /** The look's stylesheet for this chat's scope (the iframe, or a chat inside a page). */
+  readonly href: string;
+}
+
 /** What the browser needs to run one bot's chat. Public: it never holds secrets (ADR-0008). */
 export interface ChatConfig {
   readonly protocolVersion: number;
@@ -72,6 +80,11 @@ export interface ChatConfig {
    * has no handoff or turns its button off.
    */
   readonly handoff?: true;
+  /**
+   * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
+   * with one look.
+   */
+  readonly themes?: Readonly<Record<string, ChatLook>>;
 }
 
 /** A human check the chat must pass before it connects; public, the site key only. */

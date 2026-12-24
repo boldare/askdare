@@ -108,7 +108,7 @@ ADR-0004's rule stands: **the chat's client never chooses** the model, instructi
 - publishing needs `owner`, and every publish is in the audit log, with rollback one click away;
 - instructions written by staff are untrusted for rendering, like model output: shown as text in the console, never as HTML;
 - size caps on every field, checked on the server;
-- THREAT_MODEL.md has the case "a console account rewrites a bot" (T50).
+- THREAT_MODEL.md has the case "a console account rewrites a bot" (T53).
 - **`IDENTITY_SECRET` stays with the team that owns every bot.** It signs visitors of all bots and console sign-ins, so its holder can become the owner. No client gets it before ADR-0046 gives each its own.
 
 ### 8. Storage and order of work

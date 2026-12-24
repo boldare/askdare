@@ -42,7 +42,7 @@ const shared = {
 export const demoBots = [
   defineBot({
     ...shared,
-    id: 'support',
+    id: 'demo',
     instructions: instructions('the website assistant'),
     tools: [currentTime, exchangeRate],
     widget: {

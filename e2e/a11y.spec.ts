@@ -1,10 +1,11 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { AXE_TAGS } from './support/axe';
 
 // axe with the WCAG 2.2 AA rules (target size among them) and best practices, on every preset,
 // scheme and gallery state, and on a host page with the launcher. The mobile project runs it on a
 // phone too.
-const APP = 'http://localhost:3100/api/chat/embed/support';
+const APP = 'http://localhost:3100/api/chat/embed/demo';
 const PRESETS = ['halo', 'aura', 'sage', 'care'] as const;
 const SCHEMES = ['light', 'dark'] as const;
 const STATES = [
@@ -22,18 +23,17 @@ const STATES = [
   'form-errors',
   'approval',
   'approval-answered',
+  'live-waiting',
+  'live',
+  'live-ended',
 ];
-
-// The criteria axe can check, up to WCAG 2.2 AA (docs/accessibility.md). Selecting rules by tag also
-// runs those axe leaves off by default, such as target-size (2.5.8).
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 
 /** axe violations as readable lines, optionally only inside one element. */
 async function violations(
   page: ConstructorParameters<typeof AxeBuilder>[0]['page'],
   scope?: string,
 ): Promise<string[]> {
-  const builder = new AxeBuilder({ page }).withTags(TAGS);
+  const builder = new AxeBuilder({ page }).withTags([...AXE_TAGS]);
   const { violations: found } = await (scope ? builder.include(scope) : builder).analyze();
   return found.map(
     (violation) =>

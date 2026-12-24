@@ -12,6 +12,7 @@ export function loaded(
   overrides: Partial<EvalCase> = {},
   bot = 'support',
   version = 'default',
+  fingerprint?: string,
 ): VersionedCase {
   const testCase: EvalCase = { id, turns: ['Hello?'], expect: {}, ...overrides };
   return {
@@ -22,6 +23,7 @@ export function loaded(
     case: testCase,
     hash: hashCase(bot, 'en', testCase),
     graded: hasGradedChecks(testCase.expect),
+    ...(fingerprint === undefined ? {} : { fingerprint }),
   };
 }
 
@@ -95,6 +97,7 @@ export function entry(
     version: item.version,
     id: item.case.id,
     hash: item.hash,
+    ...(item.fingerprint === undefined ? {} : { fingerprint: item.fingerprint }),
     runs,
     passes,
     failing: passes < runs ? ['facts'] : [],

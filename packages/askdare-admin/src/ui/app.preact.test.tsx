@@ -24,6 +24,7 @@ const answers: Record<string, unknown> = {
       tokens: { input: 0, cachedInput: 0, output: 0 },
       cost: 0,
       unpriced: [],
+      webSearch: { calls: 0, cost: 0 },
     },
   },
   versions: {
@@ -38,6 +39,7 @@ const answers: Record<string, unknown> = {
         failed: 3,
         cost: 12.5,
         costPerConversation: 0.03125,
+        webSearch: { calls: 120, cost: 1.2 },
         up: 60,
         down: 15,
         downShare: { rate: 0.2, n: 75 },
@@ -54,6 +56,7 @@ const answers: Record<string, unknown> = {
         failed: 0,
         cost: null,
         costPerConversation: null,
+        webSearch: { calls: 0, cost: 0 },
         up: 0,
         down: 1,
         downShare: { rate: 1, n: 1 },
@@ -77,6 +80,8 @@ const answers: Record<string, unknown> = {
         input: '<script>x</script>',
         attachments: 0,
         answer: '<b>hi</b>',
+        ai: true,
+        model: 'model-a',
         citations: [],
         reason: 'completed',
       },
@@ -106,7 +111,111 @@ describe('dashboard app', () => {
     await flush();
     expect(root.textContent).toContain('<script>x</script>');
     expect(root.textContent).toContain('<b>hi</b>');
+    expect(root.textContent).toContain('AI-generated · model-a');
     expect(root.querySelector('script, b')).toBeNull();
+    render(null, root);
+  });
+
+  it('shows web search as its own line of the costs, and flags it without a price', async () => {
+    const searched = (cost: number | null) => {
+      const row = {
+        day: '2026-11-25',
+        bot: 'support',
+        model: 'model-a',
+        turns: 3,
+        failed: 0,
+        unanswered: 0,
+        tokens: { input: 1000, cachedInput: 0, output: 100 },
+        cost: 2,
+        webSearchCalls: 40,
+        webSearchCost: cost,
+      };
+      const days = answers['days'] as { totals: object };
+      return {
+        ...days,
+        models: [row],
+        totals: {
+          ...days.totals,
+          turns: 3,
+          cost: 2 + (cost ?? 0),
+          webSearch: { calls: 40, cost },
+        },
+      };
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    const tiles = () =>
+      [...root.querySelectorAll('.ad-tile')].slice(0, 2).map((tile) => tile.textContent);
+    const row = () =>
+      [...(root.querySelectorAll('tbody')[1]?.querySelector('tr')?.children ?? [])].map(
+        (cell) => cell.textContent,
+      );
+
+    const priced: DashboardHost = {
+      call: async (action) => (action === 'days' ? searched(0.4) : answers[action]),
+    };
+    await act(() => render(<App host={priced} />, root));
+    await flush();
+    await act(() => click(root, 'Overview'));
+    await flush();
+    expect(tiles()).toEqual(['Cost2.40', 'Web search0.4040 searches']);
+    expect(row().slice(-2)).toEqual(['2.00', '0.40 n=40']);
+    render(null, root);
+
+    const unpriced: DashboardHost = {
+      call: async (action) => (action === 'days' ? searched(null) : answers[action]),
+    };
+    await act(() => render(<App host={unpriced} />, root));
+    await flush();
+    expect(tiles()).toEqual(['Cost2.00no price: web search', 'Web searchno price40 searches']);
+    expect(row().slice(-2)).toEqual(['2.00', 'no price n=40']);
+    render(null, root);
+  });
+
+  it('shows a cost that may miss a billed call as "at least"', async () => {
+    const row = {
+      day: '2026-11-25',
+      bot: 'support',
+      model: 'vendor/model',
+      turns: 3,
+      failed: 0,
+      unanswered: 0,
+      tokens: { input: 1000, cachedInput: 0, output: 100 },
+      cost: 2,
+      webSearchCalls: 0,
+      webSearchCost: 0,
+    };
+    const days = answers['days'] as { from: string; to: string; totals: object };
+    const versions = answers['versions'] as { versions: readonly object[] };
+    const host: DashboardHost = {
+      call: async (action) =>
+        action === 'days'
+          ? {
+              ...days,
+              from: '2026-11-24',
+              to: '2026-11-25',
+              models: [row, { ...row, day: '2026-11-24', cost: 1, costAtLeast: true }],
+              totals: { ...days.totals, turns: 6, cost: 3, costAtLeast: true },
+            }
+          : action === 'versions'
+            ? { ...versions, versions: [{ ...versions.versions[0], costAtLeast: true }] }
+            : answers[action],
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={host} />, root));
+    await flush();
+    await act(() => click(root, 'Overview'));
+    await flush();
+    const table = (index: number) =>
+      [...(root.querySelectorAll('tbody')[index]?.querySelectorAll('tr') ?? [])].map(
+        (line) => line.textContent,
+      );
+    expect(root.querySelector('.ad-tile')?.textContent).toBe('Costat least 3.00');
+    // Only the day it concerns, and the model's sum over both.
+    expect(table(0)[0]).toContain('2026-11-252.00');
+    expect(table(0)[1]).toContain('2026-11-24at least 1.00');
+    expect(table(1)[0]).toContain('at least 3.00');
     render(null, root);
   });
 
@@ -276,6 +385,7 @@ describe('dashboard app', () => {
       '3',
       '12.50',
       '0.0313',
+      '1.20 n=120',
       '60',
       '15',
       '20% n=75',
@@ -289,6 +399,7 @@ describe('dashboard app', () => {
       '0',
       '0',
       '0',
+      '–',
       '–',
       '–',
       '0',

@@ -87,6 +87,9 @@ export function adminWriter(
               usage: report.compaction
                 ? addUsage(report.usage, report.compaction.usage)
                 : report.usage,
+              ...(report.webSearchCalls ? { webSearchCalls: report.webSearchCalls } : {}),
+              // Not with a compaction, whose usage is in the record but whose charge is not.
+              ...(report.compaction ? {} : turn.charged),
               steps: report.steps,
               tools: report.tools.map(({ name, outcome }) => ({ name, outcome })),
               citations: turn.citations,

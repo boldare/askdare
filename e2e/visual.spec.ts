@@ -1,8 +1,9 @@
+import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { ADMIN_SECRET } from './support/admin';
 
 // Every preset in both schemes and every state the gallery renders (ADR-0008).
-const APP = 'http://localhost:3100/api/chat/embed/support';
+const APP = 'http://localhost:3100/api/chat/embed/demo';
 const PRESETS = ['halo', 'aura', 'sage', 'care'] as const;
 const SCHEMES = ['light', 'dark'] as const;
 const STATES = [
@@ -20,6 +21,9 @@ const STATES = [
   'form-errors',
   'approval',
   'approval-answered',
+  'live-waiting',
+  'live',
+  'live-ended',
 ];
 
 async function render(page: Page, query: Record<string, string>): Promise<void> {
@@ -147,7 +151,7 @@ test('the admin console views', async ({ page }) => {
   await page.goto('http://localhost:3100/api/chat/admin');
   await page.getByLabel('Admin secret').fill(ADMIN_SECRET);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   await expect(page).toHaveScreenshot('admin-console-bots.png');
 
@@ -179,7 +183,7 @@ test('the admin console views', async ({ page }) => {
 test('the demo console', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('http://localhost:3100/demo-console');
-  await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   await expect(page).toHaveScreenshot('demo-console-bots.png');
 
@@ -199,13 +203,8 @@ test('the demo console', async ({ page }) => {
 // e2e/servers/space-apis.mjs. Times move with the clock, so they are masked. The launch card's dates
 // follow today's date too ("9 Dec", "12 Dec"), and a mask is as wide as the text under it, so the
 // launch card's masked parts get a fixed width while it is captured.
-const FIXED_TIMES = `
-  [data-space-card="launches"] :is(time, [role="timer"]) {
-    display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom;
-    inline-size: 9em;
-  }
-  [data-space-card="launches"] .space-more time { inline-size: 3.5em; }
-`;
+// `toHaveScreenshot` takes a file (`stylePath`); it ignores the `style` of `screenshot`.
+const FIXED_TIMES = fileURLToPath(new URL('./visual-fixed-times.css', import.meta.url));
 test('Mission Control and its cards', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.goto('http://localhost:3100/examples/space');
@@ -229,7 +228,7 @@ test('Mission Control and its cards', async ({ page }) => {
     await expect(card).toHaveCount(1);
     await expect(card).toHaveScreenshot(name, {
       mask: [card.locator('time, [role="timer"]')],
-      style: FIXED_TIMES,
+      stylePath: FIXED_TIMES,
     });
   }
 });

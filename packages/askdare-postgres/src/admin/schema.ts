@@ -166,5 +166,28 @@ alter table ${BOT_DAYS_TABLE} add primary key (day, bot, version, source);
 create index ${SUMMARIES_VERSION_INDEX}
   on ${SUMMARIES_TABLE} (bot, version, first_at)`,
     },
+    {
+      version: 3,
+      name: 'add web search calls',
+      // 0.9-w1. The daily rows count web searches, which the dashboard prices. Rows written before
+      // ran none that were recorded, so they read as 0: with a constant default, `add column` is a
+      // catalog change, with no table rewrite and no backfill. A turn's own count goes in its
+      // `detail`, which needs no migration.
+      sql: `
+alter table ${TURN_DAYS_TABLE} add column web_search_calls bigint not null default 0`,
+    },
+    {
+      version: 4,
+      name: 'add provider costs',
+      // ADR-0042, decision 6. The daily rows sum what the provider charged, and count the turns that
+      // sum covers in full: the dashboard shows a row with others as "at least". Rows written before
+      // have no sum, so they stay priced from the app's own prices, without a backfill. The turns that
+      // broke off are counted too, for a row where no turn has a cost. A turn's own cost goes in its
+      // `detail`.
+      sql: `
+alter table ${TURN_DAYS_TABLE} add column cost_usd double precision;
+alter table ${TURN_DAYS_TABLE} add column cost_turns bigint not null default 0;
+alter table ${TURN_DAYS_TABLE} add column cost_partial_turns bigint not null default 0`,
+    },
   ],
 };

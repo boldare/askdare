@@ -147,6 +147,30 @@ describe('askdare doctor', () => {
     expect((await run(app({ development: true }))).text).not.toContain('AI notice');
   });
 
+  it('mentions each transparency setting that is off as information (ADR-0045)', async () => {
+    const of = (transparency: { marking?: boolean; selfDisclosure?: boolean }) =>
+      run(
+        app({
+          development: true,
+          bots: [createBot({ id: 'quiet', model: 'gpt-test', instructions: 'x', transparency })],
+        }),
+      );
+    const MARKING = "i Answers aren't marked as AI-generated (transparency.marking: false).";
+    const RULE =
+      "i The bot isn't told to say it is an AI when asked (transparency.selfDisclosure: false).";
+    const unmarked = await of({ marking: false });
+    expect(unmarked.failures).toBe(0);
+    expect(unmarked.text).toContain(MARKING);
+    expect(unmarked.text).not.toContain(RULE);
+    expect(unmarked.text).toContain('All good.');
+    output = [];
+    const silent = await of({ selfDisclosure: false });
+    expect(silent.text).toContain(RULE);
+    expect(silent.text).not.toContain(MARKING);
+    output = [];
+    expect((await of({})).text).not.toContain('transparency.');
+  });
+
   it('warns about production settings that only fit one instance', async () => {
     const { text } = await run(app({ gallery: true }));
     expect(text).toContain('! The state gallery is on.');
@@ -403,6 +427,18 @@ describe('askdare doctor', () => {
     const { text } = await run(app());
     expect(text).toContain('✗ next is not installed.');
     expect(text).toContain('→ Run npm install.');
+  });
+
+  it('takes an OpenRouter key in place of the OpenAI one, and guards it the same', async () => {
+    await writeFile(join(root, '.gitignore'), 'node_modules\n');
+    await writeFile(
+      join(root, '.env.local'),
+      `OPENROUTER_API_KEY=sk-or-test\nCHAT_SECRET=${SECRET}\n`,
+    );
+    const { text } = await run(app());
+    expect(text).toContain('! OPENAI_API_KEY is not set, but OPENROUTER_API_KEY is.');
+    expect(text).not.toContain('✗ OPENAI_API_KEY');
+    expect(text).toContain('✗ .env.local holds secrets but is not in .gitignore.');
   });
 
   it('checks the local files and environment without the app', async () => {

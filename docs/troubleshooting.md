@@ -26,6 +26,7 @@ The codes are stable. The texts are the English defaults; the widget shows them 
 | `unauthorized` | 401 | "Authentication is required.", or "We couldn’t confirm you’re human. Please try again." | [Session expired](#session-expired), [The human check fails](#the-human-check-fails) |
 | `session_expired` | 401 | "Your session has expired. Please try again." | [Session expired](#session-expired) |
 | `not_found` | 404 | "Not found.", or "This conversation is no longer available." | [The conversation is gone](#the-conversation-is-gone) |
+| `live_chat` | 409 | Nothing in askdare's own chat: the message goes to the person instead | [While a person is asked or writing](handoff.md#while-a-person-is-asked-or-writing). A chat built with the [AI SDK](ai-sdk.md#bots-with-live-chat) or [AG-UI](ag-ui.md#bots-with-live-chat) shows it as an error: give it a bot without `handoff.live` |
 | `content_blocked` | 422 | "This message cannot be processed.", or your own text | [Guardrails](guardrails.md): moderation or a hook blocked the message or the answer |
 | `rate_limited` | 429 | "Too many messages. Please wait a moment.", or a specific text | [Too many messages](#too-many-messages) |
 | `budget_exceeded` | 429 | "The assistant is unavailable for the rest of the day." | [Unavailable for the rest of the day](#unavailable-for-the-rest-of-the-day) |
@@ -87,6 +88,7 @@ The same check reports every invalid setting as `Invalid bot "<id>": <setting> <
 | `OpenAI rejected the API key (401). Check OPENAI_API_KEY and the key's project permissions.` (or `403`) | The key is wrong, revoked, or a restricted key lacks a permission. With `OPENAI_BASE_URL` set to a regional endpoint, the key isn't from a project with data residency in that region ([Regional OpenAI endpoints](deployment.md#regional-openai-endpoints)) |
 | `The bot's model doesn't exist or this OpenAI project can't use it: …` | A typo in the model, a retired model, or a model outside the project's allowlist |
 | `The bot's model rejected model.reasoning.effort (model_setting_rejected). …` (or `model.verbosity`) | The model doesn't take that [model setting](configuration.md#model-settings): models support different values, and older ones only `verbosity: 'medium'` and no effort. Every turn fails the same way until it changes |
+| `OPENROUTER_API_KEY is not set. …`, or one that names OpenRouter | The handler runs on OpenRouter; see [When something fails](providers.md#when-something-fails) |
 | No explanation | `ASKDARE_DISABLED` is `true`; see [The kill switch](#the-kill-switch) |
 
 **Fix:**
@@ -171,6 +173,8 @@ If the console says "Load the widget as widget.js?bot=<bot id>.", the script tag
 | `uploadsPerVisitorPerHour` | 20 | visitor |
 | `uploadsPerIpPerHour` | 60 | IP |
 | `uploadsPerDay` | 500 | bot |
+| `formsPerVisitorPerMinute` | 5 | visitor |
+| `formsPerIpPerMinute` | 5 | IP |
 | `transcriptionsPerVisitorPerHour` | 30 | visitor |
 | `maxTurns` | 50 | conversation |
 
@@ -368,7 +372,9 @@ Related errors:
 
 `ASKDARE_DISABLED=true` switches off every bot of the app. The value must be exactly `true`.
 
-**What it does:** sessions, messages, history, uploads, dictations and `doctor` runs are refused with `bot_unavailable`. Visitors see "The assistant is currently unavailable." The launcher still shows. Answers that already started finish.
+**What it does:** sessions, messages, history, uploads, dictations, `doctor` runs and a live channel's events (`/handoff/<name>`) are refused with `bot_unavailable`. Visitors see "The assistant is currently unavailable." The launcher still shows. Answers that already started finish.
+
+**With live chat,** a reply your team writes in Slack while the switch is on doesn't reach the visitor, and nothing tells the person so. askdare answers `503`, and Slack sends the event again at once, after about 1 minute and after about 5 more. Switched back on in time, the reply arrives; after that it is lost, and the person has to write it again. Slack can also turn off the events of an app whose deliveries keep failing: it does so on its own only for apps with 1,000 events an hour or more, and you turn them back on in the app's **Event Subscriptions**.
 
 **Why it seems not to work:** askdare reads the variable on every request, but most hosts only pass a changed variable to the app after a restart. On Vercel, redeploy. On Heroku, changing a config var restarts the dynos. Locally, restart `next dev`.
 

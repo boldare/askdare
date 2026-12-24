@@ -66,7 +66,7 @@ A full example is the demo site's BLDR theme, in Boldare's style: `defineTheme` 
 
 The launcher's short variables on your page (`--a`, `--o` and the like) are internal too.
 
-**Parts** (`[data-ask-part="…"]`, public API): `panel`, `header`, `identity`, `identity-text`, `title`, `subtitle`, `actions`, `new-conversation`, `close`, `avatar`, `orb`, `messages`, `announcement` (visually hidden: it tells screen readers that an answer finished, or that earlier messages loaded), `load-earlier` (at the top of a long conversation), `welcome`, `greeting`, `starters`, `starter`, `persona`, `persona-name`, `presence`, `intro`, `intro-card`, `message`, `message-body`, `bubble`, `image-alt`, `typing`, `citations`, `citation`, `attachments-note`, the rating of an answer: `feedback`, `feedback-button`, `feedback-comment`, `feedback-comment-input`, `feedback-comment-actions`, `feedback-skip`, `feedback-send`, the options under the latest answer: `replies`, `reply`, the cards of an answer's tools: `tool-results`, `tool-result`, a tool call to approve under an answer: `tool-approval` (its first `p` is the summary, a `[role="status"]` the outcome once answered), `approve`, `decline`, then `status`, the human check (`human-check`, for a bot with `security.humanVerifier`), `error`, `composer`, `composer-box`, `input`, `attach`, `voice`, `send`, `attachments`, `message-attachments`, `attachment`, `attachment-preview`, `attachment-badge`, `attachment-name`, `attachment-status`, `attachment-remove`, `recorder`, `recorder-level`, `recorder-label`, `recorder-time`, `recorder-cancel`, `recorder-done`, `send-label` (shown by Aura), `disclosure`, and the question before a new conversation: `confirm-backdrop`, `confirm`, `confirm-icon`, `confirm-text`, `confirm-actions`, `confirm-cancel`, `confirm-accept`.
+**Parts** (`[data-ask-part="…"]`, public API): `panel`, `header`, `identity`, `identity-text`, `title`, `subtitle`, `actions`, `new-conversation`, `close`, `avatar`, `orb`, `messages`, `announcement` (visually hidden: it tells screen readers that an answer finished, that a person replied or a live chat changed, or that earlier messages loaded), `load-earlier` (at the top of a long conversation), `welcome`, `greeting`, `starters`, `starter`, `persona`, `persona-name`, `presence`, `intro`, `intro-card`, `message`, `message-body`, `author` (who wrote a person's message in a [live chat](handoff.md#live-chat): their name, or `handoff.person`), `bubble`, `notice` (a line across the conversation when a live chat changes, after the message it followed: muted text between two hairlines of `--ask-color-border`) and its `notice-time`, `image-alt`, `typing`, `citations`, `citation`, `attachments-note`, the rating of an answer: `feedback`, `feedback-button`, `feedback-comment`, `feedback-comment-input`, `feedback-comment-actions`, `feedback-skip`, `feedback-send`, the options under the latest answer: `replies`, `reply`, the cards of an answer's tools: `tool-results`, `tool-result`, a tool call to approve under an answer: `tool-approval` (its first `p` is the summary, a `[role="status"]` the outcome once answered), `approve`, `decline`, then `status`, the human check (`human-check`, for a bot with `security.humanVerifier`), `error`, `composer`, `composer-box`, `input`, `attach`, `voice`, `send`, `attachments`, `message-attachments`, `attachment`, `attachment-preview`, `attachment-badge`, `attachment-name`, `attachment-status`, `attachment-remove`, `recorder`, `recorder-level`, `recorder-label`, `recorder-time`, `recorder-cancel`, `recorder-done`, `send-label` (shown by Aura), `disclosure`, and the question before a new conversation: `confirm-backdrop`, `confirm`, `confirm-icon`, `confirm-text`, `confirm-actions`, `confirm-cancel`, `confirm-accept`.
 
 `identity-text` holds the title and subtitle in the header. `image-alt` stands in for an image in a reply: the chat never loads images that the model writes, so it shows their alt text in brackets.
 
@@ -78,6 +78,8 @@ The launcher's short variables on your page (`--a`, `--o` and the like) are inte
 | `panel` | `data-dragging` | Present while files are dragged over the chat (only when the bot accepts attachments) |
 | `message` | `data-role` | `user`, `assistant` |
 | `message` | `data-status` | `streaming`, `done`, `error` |
+| `message` | `data-author` | `person` on a person's message in a [live chat](handoff.md#live-chat) (`data-role` is `assistant`); absent on the bot's answers |
+| `message` | `ai-disclosure` | `ai-autonomous` on an answer the model wrote, unless the bot has [`transparency.marking: false`](configuration.md#transparency) |
 | `attachment` | `data-status` | `uploading`, `ready`, `error`, on files not sent yet; absent in sent messages |
 | `attachment` | `data-kind` | `image`, `pdf`; absent until the chat has recognized the file |
 | `recorder` | `data-state` | `recording`, `transcribing` |
@@ -87,6 +89,9 @@ The launcher's short variables on your page (`--a`, `--o` and the like) are inte
 | `load-earlier` | `data-loading` | Present while the older messages load |
 | `replies` | `data-placement` | `composer` on the row above the message field (variant `replies: 'composer'`); absent under an answer |
 | `avatar` | `data-kind` | `orb`, `icon`, `initials`, `image` |
+| `avatar` | `data-author` | `person` next to a person's message in a live chat: their picture, their initials on a tint of `--ask-color-accent`, or a person icon; absent on the assistant's |
+| `notice` | `data-state` | `waiting`, `live`, `ended`, `missed` |
+| `disclosure` | `data-state` | `live` while a person writes in a live chat, when it says `handoff.live` with a green dot |
 | `avatar` | `data-size` | `small` in the header, next to the assistant's messages and in the `intro` welcome; `large` in the `hero` and `persona` welcome |
 | `welcome` | `data-layout` | `hero`, `persona`, `intro` |
 
@@ -154,10 +159,10 @@ Every preset sets both font tokens, so set both. You can also set them as the `f
 | --- | --- |
 | `askdare('open')`, `askdare('close')`, `askdare('toggle')` | Shows or hides the chat. Closing returns focus to whatever opened it. |
 | `askdare('identify', token)` | Signs the visitor in with a token from your backend, or out with `null`; see [Signed-in visitors](identity.md). |
-| `askdare('configure', { greeting, starters, context, locale })` | Per-page greeting and suggestions, `context`: a short description of the page (up to 1000 characters) for the assistant, and `locale`: the chat's language, for a bot with `locale: 'auto'`. |
+| `askdare('configure', { greeting, starters, context, locale, theme, colorScheme })` | Per-page greeting and suggestions, `context`: a short description of the page (up to 1000 characters) for the assistant, `locale`: the chat's language, for a bot with `locale: 'auto'`, `theme`: one of the bot's looks, and `colorScheme`: `'auto'`, `'light'` or `'dark'`. |
 | `askdare('on', type, listener)`, `askdare('off', type, listener)` | Listens to what happens in the chat, such as a message sent or an answer rated, for analytics. Metadata only; see [Chat events](events.md). |
 
-`configure` accepts only those four fields: never the model, instructions or tools. The context is off unless the bot opts in with `pageContext: true` in `defineBot`. It then travels with the visitor's message, as a marked part of their own turn: anyone can set it from their browser, so it gets no more trust than what the visitor types, and it never becomes part of the bot's instructions. It is sent again only when it changes, and the visitor's history doesn't show it. Define the small queue first, then call it any time:
+`configure` accepts only those six fields: never the model, instructions or tools. The context is off unless the bot opts in with `pageContext: true` in `defineBot`. It then travels with the visitor's message, as a marked part of their own turn: anyone can set it from their browser, so it gets no more trust than what the visitor types, and it never becomes part of the bot's instructions. It is sent again only when it changes, and the visitor's history doesn't show it. Define the small queue first, then call it any time:
 
 ```html
 <script>
@@ -176,6 +181,8 @@ Every preset sets both font tokens, so set both. You can also set them as the `f
 
 `locale` is a BCP 47 tag, such as `'pl'`, and the server checks it against the bot like any language. It switches the chat to that language in place and keeps the conversation; a call with only `locale` leaves the greeting, suggestions and context as they were. To follow your page's `<html lang>` instead, add `data-follow-lang` to the script tag. See [Texts](texts.md#switching-the-language-on-the-page).
 
+`theme` picks one of the bot's looks by name, among those in `widget.themes`, or `'default'` for its own ([Themes](themes.md#several-looks-for-one-bot)); `colorScheme` overrides the bot's color scheme, for example from your site's dark-mode switch. The launcher repaints at once, an open chat switches in place and keeps the conversation, and a call with only these two keeps the greeting, suggestions and context. A name the bot doesn't list keeps the current look, with a console warning. See [Embedding](embedding.md#following-your-sites-dark-mode).
+
 An inline chat loads with the page without taking focus or scrolling to itself.
 
 In a React app, Next.js included, add the script after hydration, for example from a `useEffect` in a small client component. The loader adds the chat inside your element, and React must not find it there while it hydrates. The demo site's [`chat-script.tsx`](../site/app/%28site%29/chat-script.tsx) does this. The chat loads once per page load and lives as long as its element: put the element in a layout that stays, or link to the page with full page loads, because a client-side navigation away and back leaves the element empty.
@@ -185,6 +192,7 @@ In a React app, Next.js included, add the script after hydration, for example fr
 With `@boldare/askdare/react` the chat is part of your page instead of an iframe ([React](react.md)). The tokens, parts and states above are the same. What differs:
 
 - **The theme root is an element.** Where this page says `<html>` or `:root`, a chat inside a page has `<div data-askdare-root data-ask-bot="<bot id>">` with the same variant attributes. `:root` in a bot's `widget.css` means that element there, and the rest of `widget.css` applies only inside that bot's chat.
+- **A bot with several looks** ([Themes](themes.md#several-looks-for-one-bot)) keys each look's tokens and `widget.css` by `data-ask-theme="<name>"` on the theme root, its own look as `default`, so a page that switched looks doesn't keep the old look's rules. `Theme` sets it to the look on screen, after that look's stylesheet has loaded ([React](react.md#switching-looks)); select a look with it in your own CSS, for example `[data-ask-theme="partner"] [data-ask-part="bubble"]`. A bot with one look has no `data-ask-theme`.
 - **Your site's stylesheet can style the chat directly.** `[data-ask-part="…"]` selectors work from your own CSS, and unlayered rules win over the chat's `@layer askdare`. The chat's own styles never reach outside it.
 - **A CSS reset must be in a layer before `askdare`,** or it overrides the chat. [React](react.md#with-a-css-reset-tailwind) has the lines for Tailwind CSS 3 and 4.
 - **Your page's Content Security Policy applies,** not the iframe's: fonts and images in `widget.css` follow your policy.

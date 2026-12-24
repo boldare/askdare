@@ -56,31 +56,31 @@ Planned 2026-12-01. The demo shows Brightloop's FAQ, and the docs' tool examples
 - `d2` (done, 2026-12-04): Mission Control, a space bot on wheretheiss.at, Launch Library 2 and NASA's picture of the day, with cards, reply options, attachments and a lead form, on [`/examples/space`](site/examples/space/), in place of the `own-page` bot;
 - `d3` (done, 2026-12-04): an [Examples](docs/examples.md) section in the docs, a recipe per use case (order status for a signed-in customer, booking, a product page, handoff to Slack and leads to a CRM, analytics, a travel desk with MET Norway's weather and OpenHolidays), with code the site's build compiles;
 - `d5` (done, 2026-12-19): [`examples/mission-control`](examples/mission-control/) to clone with `create-next-app --example`;
-- 0.8's tools on Mission Control and the docs bot: `d6` (done, 2026-12-19) `httpTool` before and after, in the docs, beside Mission Control's tool; `d7` (done, 2026-12-19) approving a launch watchlist; [`d8`](tasks/0.9-d8-mcp-example.md) the docs bot reading askdare's code through DeepWiki's public MCP server, which 0.8's live checks already used.
+- 0.8's tools on Mission Control and the docs bot: `d6` (done, 2026-12-19) `httpTool` before and after, in the docs, beside Mission Control's tool; `d7` (done, 2026-12-19) approving a launch watchlist; `d8` (done, 2026-12-02) the docs bot reading askdare's code through DeepWiki's public MCP server, which 0.8's live checks already used.
 
 They touch only `site/`, `docs/` and `examples/`, use released features and land on `main`:
 
 ```
 d1 ─→ d2 ─┬─→ d5 · d6 · d7
           d3 beside them, its travel desk recipe after d1
-d8 beside everything
 ```
 
 ## 0.9: more ways in
 
 Planned on 2026-12-02, scope settled with the maintainer: OpenRouter as the one new provider, adapters for both AI SDK UI and AG-UI, live chat with Slack and one-way handoff to HubSpot and Zendesk, themes switched at runtime, and `askdare eval` skipping unchanged cases. The examples above run beside it on `main`. What it contains:
-- **Themes switched at runtime** ([ADR-0041](docs/adr/0041-runtime-themes.md), accepted 2026-12-02): one bot with up to eight looks besides its own (`widget.themes`), switched with `askdare('configure', { theme, colorScheme })` or the `theme` prop of `Theme` and `DefaultChat`, in place, while the session, the conversation and an answer under way go on, so a site's own dark-mode switch can drive the widget and one assistant can wear several brands. A look is visual only; texts stay the bot's. Measured on a prototype: the loader +141 bytes, the React entry +140, the headless case +45, all within budget. [`r1a`](tasks/0.9-r1a-themes-server.md), the server part (`bot/define-bot.ts`, `server/handler.ts`, `protocol/launcher.ts`); then [`r1b`](tasks/0.9-r1b-themes-react.md), React with the iframe and `EmbedRoot` (no hot files), and [`r1c`](tasks/0.9-r1c-themes-loader.md), the loader, side by side; then [`r2`](tasks/0.9-r2-site-demo-bot.md), the site's five theme bots becoming one `demo` bot whose dock switches the look without a reload.
-- **A second provider path** ([ADR-0026](docs/adr/0026-provider-path.md)): OpenRouter as a stateless profile of the existing OpenAI gateway, on 0.6's own store and retrieval, for verified models only, listed in the docs. [`x2`](tasks/0.9-x2-openrouter-adr.md) decides what an app writes in ADR-0042, with S6b's probes re-run on today's models (about 5 USD; OpenRouter's Responses API is still a beta), then [`o1`](tasks/0.9-o1-openrouter-profile.md) builds it.
-- **Interop with AI SDK UI and AG-UI:** `x3` (done, 2026-12-04) decided in [ADR-0043](docs/adr/0043-ai-sdk-and-ag-ui-adapters.md) where the translation lives and mapped every feature: adapters in the browser over askdare's own protocol, built on core's `ChatClient` bundled through a private package, so no Core task and no hot file. Then [`i1`](tasks/0.9-i1-ai-sdk-transport.md), `@boldare/askdare-ai-sdk` (a `ChatTransport`), and [`i2`](tasks/0.9-i2-ag-ui-agent.md), `@boldare/askdare-ag-ui` (an AG-UI agent), side by side.
-- **Live chat and handoff adapters** ([ADR-0044](docs/adr/0044-live-chat.md), accepted 2026-12-04): after a handoff, a person writes in the chat from a Slack thread while the bot stays silent (`waiting`, `live`, then `ended` or `missed`). The person's replies are stored in the conversation, and the chat polls `POST /live` for them while the page is visible. Each reply reaches the page as `message.received` with `from: 'person'`, so the badge counts it. A `LiveChannel` port finds conversations through a sealed reference. Measured on a prototype: React entry +337 bytes, headless +277, loader +5. Then [`h1`](tasks/0.9-h1-live-chat-server.md), live chat on the server; [`h2`](tasks/0.9-h2-live-chat-ui.md), live chat in the chat; [`h3`](tasks/0.9-h3-slack-adapter.md), `@boldare/askdare-slack`, with live chat in a thread; [`h4`](tasks/0.9-h4-hubspot-handoff.md) and [`h5`](tasks/0.9-h5-zendesk-handoff.md), `@boldare/askdare-hubspot` (a service key) and `@boldare/askdare-zendesk` (OAuth client credentials, since API tokens end on 2027-04-30), tickets, one-way. Two-way HubSpot and Zendesk need their paid tiers (Custom Channels on Sales or Service Hub Enterprise, Sunshine Conversations from Suite Professional) and are under Later.
-- **`askdare eval` skips unchanged cases** ([`e1`](tasks/0.9-e1-eval-skip-unchanged.md)): a server-side fingerprint per bot and prompt version (instructions, model and settings, tools, knowledge, core's version, the grader) kept in the baseline, so a candidate run reuses the result of every case nothing has changed for; `--all` runs everything. It amends ADR-0035.
-- **Smaller, from "Known gaps":** `c1` (done on `release/0.9`, #314), "Searching the web…" instead of "Using web_search…"; `w1` (done on `release/0.9`, #315), web search fees in the admin records and the dashboard. Their task files leave `main` when `release/0.9` is merged into it.
+- **Themes switched at runtime** ([ADR-0041](docs/adr/0041-runtime-themes.md), accepted 2026-12-02): one bot with up to eight looks besides its own (`widget.themes`), switched with `askdare('configure', { theme, colorScheme })` or the `theme` prop of `Theme` and `DefaultChat`, in place, while the session, the conversation and an answer under way go on, so a site's own dark-mode switch can drive the widget and one assistant can wear several brands. A look is visual only; texts stay the bot's. Measured on a prototype: the loader +141 bytes, the React entry +140, the headless case +45, all within budget. `r1a` (done, 2026-12-19), the server part (`bot/define-bot.ts`, `server/handler.ts`, `protocol/launcher.ts`); then `r1b` (done, 2026-12-19), React with the iframe and `EmbedRoot` (no hot files), and `r1c` (done, 2026-12-19), the loader, side by side; then `r2` (done, 2026-12-22), the site's five theme bots as one `demo` bot whose dock switches the look without a reload.
+- **A second provider path** ([ADR-0026](docs/adr/0026-provider-path.md)): OpenRouter as a stateless profile of the existing OpenAI gateway, on 0.6's own store and retrieval, for verified models only, listed in the docs. `x2` decided what an app writes in ADR-0042, with S6b's probes re-run on today's models, and `o1` built it. Both are done (2026-12-24), and the probes passed that day on Claude Haiku 5.5, Claude Sonnet 5.6 and GLM 5.3; OpenRouter's Responses API is still a beta.
+- **Interop with AI SDK UI and AG-UI:** `x3` (done, 2026-12-04) decided in [ADR-0043](docs/adr/0043-ai-sdk-and-ag-ui-adapters.md) where the translation lives and mapped every feature: adapters in the browser over askdare's own protocol, built on core's `ChatClient` bundled through a private package, so no Core task and no hot file. Then `i1` (done, 2026-12-15), `@boldare/askdare-ai-sdk` (a `ChatTransport`), and `i2` (done, 2026-12-16), `@boldare/askdare-ag-ui` (an AG-UI agent), side by side.
+- **Live chat and handoff adapters** ([ADR-0044](docs/adr/0044-live-chat.md), accepted 2026-12-04): after a handoff, a person writes in the chat from a Slack thread while the bot stays silent (`waiting`, `live`, then `ended` or `missed`). The person's replies are stored in the conversation, and the chat polls `POST /live` for them while the page is visible. Each reply reaches the page as `message.received` with `from: 'person'`, so the badge counts it. A `LiveChannel` port finds conversations through a sealed reference. Measured on a prototype: React entry +337 bytes, headless +277, loader +5. Then `h1` (done, 2026-12-19), live chat on the server; `h2` (done, 2026-12-20), live chat in the chat; `h3` (done, 2026-12-20), `@boldare/askdare-slack`, with live chat in a thread; `h4` (done, 2026-12-14) and `h5` (done, 2026-12-15), `@boldare/askdare-hubspot` (a service key) and `@boldare/askdare-zendesk` (OAuth client credentials, since API tokens end on 2027-04-30), tickets, one-way. Two-way HubSpot and Zendesk need their paid tiers (Custom Channels on Sales or Service Hub Enterprise, Sunshine Conversations from Suite Professional) and are under Later.
+- **`askdare eval` skips unchanged cases** (`e1` (done, 2026-12-14)): a server-side fingerprint per bot and prompt version (instructions, model and settings, tools, knowledge, core's version, the grader) kept in the baseline, so a candidate run reuses the result of every case nothing has changed for; `--all` runs everything. It amends ADR-0035.
+- **Smaller, from "Known gaps":** `c1` (done, 2026-12-04, #314), "Searching the web…" instead of "Using web_search…"; `w1` (done, 2026-12-04, #315), web search fees in the admin records and the dashboard.
 - **The MCP add-on, from 0.9-d8:** `a1` (done, 2026-12-14), `mcpTools` fixing an argument to a value the model can't change, and no duplicated `structuredContent` in a tool's output. Add-ons lane (`packages/askdare-mcp`), beside Core.
-- **Room in the chat first** ([`b1`](tasks/0.9-b1-make-room.md)): 344 bytes are left in the React entry and 292 in the headless case. b1 frees at least 350 bytes in the entry and 200 in the headless case for live chat, with the same behavior, before h2 lands (ADR-0044 decision 7, ADR-0028). ADR-0041's React part fits without that room (about 204 and 247 bytes left after it, by CI's zlib), but r1b still runs after b1, which changes the same files. If b1 can't reach the target, a budget raise needs its own ADR; a lazy live chat chunk was measured larger on first load and is no way out. OpenRouter, eval and the interop add-ons add nothing to the React entry; the loader (348 bytes left) is r1c's alone, since the badge already counts `message.received`.
+- **Room in the chat first** (`b1` (done, 2026-12-14)): 344 bytes are left in the React entry and 292 in the headless case. b1 frees at least 350 bytes in the entry and 200 in the headless case for live chat, with the same behavior, before h2 lands (ADR-0044 decision 7, ADR-0028). ADR-0041's React part fits without that room (about 204 and 247 bytes left after it, by CI's zlib), but r1b still runs after b1, which changes the same files. If b1 can't reach the target, a budget raise needs its own ADR; a lazy live chat chunk was measured larger on first load and is no way out. OpenRouter, eval and the interop add-ons add nothing to the React entry; the loader (348 bytes left) is r1c's alone, since the badge already counts `message.received`.
+- **Size budgets with headroom** ([ADR-0049](docs/adr/0049-size-budgets.md), accepted 2026-12-20, after h2 stopped 112 B over the headless budget): the loader's budget stays hard; every other budget is the size plus 1 KiB, raised in the pull request that needs it and reset by each release's z1. No more room-making tasks before a feature.
 
 Added on 2026-12-11, when the plan after 0.9 was settled:
-- **AI Act Article 50 transparency** (`x5` (done, 2026-12-22), then [`t1`](tasks/0.9-t1-ai-transparency.md)). Every answer carries a machine-readable mark that it was generated by AI (Article 50(2)), on by default, and one setting turns it off. When a visitor asks whether they are talking to a person, the bot says honestly that it is an AI; a second setting turns that off. It was meant as a 0.8.x patch, but a setting is public API and the mark changes the protocol, so it is a 0.9 task. [ADR-0045](docs/adr/0045-ai-transparency.md) (accepted 2026-12-22) decides its shape: `ai: true` in the protocol, an `ai-disclosure` attribute on the answer, and a rule in the bot's instructions rather than a fixed answer. About +40 bytes in the React entry, none in the loader.
-- **helping.io beside OpenRouter** ([issue #323](https://github.com/boldare/askdare/issues/323)). helping.io's founder ran S6b's probes against its two endpoints, and [`x2`](tasks/0.9-x2-openrouter-adr.md) now checks that report:
+- **AI Act Article 50 transparency** (`x5` (done, 2026-12-22), then `t1` (done, 2026-12-22)). Every answer carries a machine-readable mark that it was generated by AI (Article 50(2)), on by default, and one setting turns it off. When a visitor asks whether they are talking to a person, the bot says honestly that it is an AI; a second setting turns that off. It was meant as a 0.8.x patch, but a setting is public API and the mark changes the protocol, so it is a 0.9 task. [ADR-0045](docs/adr/0045-ai-transparency.md) (accepted 2026-12-22) decides its shape: `ai: true` in the protocol, an `ai-disclosure` attribute on the answer, and a rule in the bot's instructions rather than a fixed answer. About +40 bytes in the React entry, none in the loader.
+- **helping.io beside OpenRouter** ([issue #323](https://github.com/boldare/askdare/issues/323)). helping.io's founder ran S6b's probes against its two endpoints, and `x2` read that report; our own run still waits for a helping.io key:
   - it re-runs the probes against helping.io's stateless endpoint in the same run;
   - it checks the vendor;
   - ADR-0042 designs a general Open Responses profile with OpenRouter as its preset, so a second endpoint needs no code of its own.
@@ -95,13 +95,12 @@ Not in 0.9: verifying Hugging Face and local servers, and native adapters (both 
 Decisions first, all at once. Each blocked task's brief is written from its decision's recommendation, and the decision's pull request updates it to what was accepted. A task starts when everything before its arrow is merged; tasks on one line run side by side.
 
 ```text
-Ready now:  x2 · e1 · b1 · r1a · d9                 (p1–p5 and d1–d8 on main; x1, x3, x4 and x5 done; c1 and w1 on release/0.9)
+Ready now:  y1                                       (everything else is done)
 Core:       r1a → h1 → h2                            define-bot.ts, handler.ts: one at a time
             c1 → b1 → r1b → h2                       chat/* and React: one at a time
             e1 before h1                             (protocol/eval.ts, then protocol/*)
 r1a ──────→ r1b · r1c                                r1c: Loader lane, beside r1b
 r1b + r1c → r2                                       the site's
-x2 ───────→ o1                                       Ports; Core after h1 if ADR-0042 picks defineBot
 x3 ───────→ i1 · i2                                  Add-ons
 x4 ───────→ h4 · h5                                  Add-ons, one-way tickets
 x4 + h1 ──→ h3                                       Slack
@@ -113,7 +112,7 @@ everything → z1 → y1
 
 - **Hot files in 0.9:** `bot/define-bot.ts` and `server/handler.ts` take r1a and then h1, never both at once; `protocol/*` takes e1's `protocol/eval.ts` (the CLI's internal request) and r1a's `protocol/launcher.ts` with `docs/protocol.md`, side by side since they share no file, and then h1; `chat/*` and `i18n/*` take c1, then b1, then h2, and r1b's `chat/host-bridge.ts`, which no other 0.9 task changes, goes between b1 and h2; `react/headless.ts` takes b1, then h2 (r1b doesn't change it); `embed/loader.ts` takes only r1c. 0.8.x-p1 changes `server/handler.ts` on `main` and reaches `release/0.9` before r1a or h1 starts. t1 comes last on `protocol/*` and `chat/*`, after h2.
 - **How ADR-0041 changed this order:** the plan had r1 as one task after b1. ADR-0041 split it: r1a touches neither `chat/*` nor React, so it doesn't wait for c1 or b1 and starts as soon as `release/0.9` has p1, before h1. Only r1b runs after b1, which changes the same React files.
-- **The critical path** is x4 → h1 → h2 → t1 → z1, through Core, with b1 and r1b before h2. Ports and add-ons (o1, i1, i2, h3 to h5, w1, a1) don't wait on Core. z1 (the API review and ADR-0006) and y1 (the release) get their task files when the code is in.
+- **The critical path** is x4 → h1 → h2 → t1 → z1, through Core, with b1 and r1b before h2. Ports and add-ons (o1, i1, i2, h3 to h5, w1, a1) don't wait on Core. The last two tasks: `z1` (done, 2026-12-24) was the API review, ADR-0006 and the budgets, and [`y1`](tasks/0.9-y1-release.md) (the release) is next.
 - **Where t1 goes:** its mark rides on the protocol, and the widget shows it in `chat/*`. So it comes after h2, the last 0.9 task on both, as one task (ADR-0045 decision 7).
 - **ADR numbers:** 0041 is x1's, 0042 x2's, 0043 x3's, 0044 x4's, 0045 x5's. Reserved beyond 0.9: 0046 for the studio's x1, 0047 for 0.10's x1. 0048 is proposed for 0.15's agent surfaces.
 
@@ -121,22 +120,42 @@ everything → z1 → y1
 
 ## 0.10: open models
 
-Planned on 2026-12-11 with the maintainer, as a story. Its task files are written when it is the next release. The exception is its decision [`x1`](tasks/0.10-x1-gateway-and-state-adr.md), which starts once ADR-0042 is accepted. It covers:
+Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done (2026-12-24): [ADR-0047](docs/adr/0047-native-adapters-and-state.md). It covers:
 - **Claude through Anthropic directly:** `@boldare/askdare-anthropic` on Anthropic's official SDK. It meets ADR-0026's conditions and builds on spike S6a's findings:
-  - a public `ModelGateway` port, after an API review;
+  - a public port for one model call, `ModelAdapter`, with the turn loop in core (ADR-0047 decision 1);
   - an item store that keeps native content, and its own retrieval;
   - `suggest_replies` before the answer, about 1.7 s on turns with reply options;
   - no voice or moderation from Anthropic.
 
   It moves here from Later because a studio client with its own Anthropic contract shouldn't go through an intermediary.
 - **A provider and a key per bot,** chosen by a resolver registered in code, instead of one provider per handler. The studio needs this for each client's own keys and models.
-- **Model state kept at a provider** (x1): whether a provider that stores responses itself becomes a third state mode, beside OpenAI Conversations and stateless with your own store. An example is helping.io's `/v1`, with `previous_response_id` and branching (issue #323). Recommended: never a default. At most opt-in, and only with a DPA, a stated retention period and an API to delete a conversation.
+- **Model state kept at a provider:** decided against (ADR-0047 decision 11). A bot that isn't on OpenAI's default runs on your own store.
 - **A longer verified list:** helping.io, if x2's checks pass, then Hugging Face and a local server (Ollama or similar). Each gets S6b's probes re-run, for about 5 USD per provider, and a live run in the release gate.
 - **Auxiliary services from another profile:** transcription, moderation and web search are OpenAI's today and switch off on another profile. A bot on Claude can take them from an OpenAI profile instead.
 - **A fallback model** on an outage or a 429, set in the server's configuration.
 - **Leaving OpenAI's state:**
   - `askdare migrate` moves conversations from OpenAI Conversations into your own store;
   - a recipe for keeping data in the EU (OpenAI's EU endpoint, Azure, a local model).
+
+### The 0.10 order
+
+Tasks on one line run side by side, once everything before their arrow is merged into `release/0.10`. Their briefs are written from ADR-0047, whose decision 9 lists them.
+
+```text
+Now:            g1 · p1 · the spike of ADR-0047 decision 9 (needs a key and the maintainer's yes to its cost)
+g1 ───────────→ g2                      a provider and key per bot (handler.ts)
+g1 + spike ───→ g3 → g4                 native items, then the public port
+g2 ───────────→ g7                      voice and moderation from a named provider (handler.ts)
+g2 + g4 ──────→ g5 → g6                 @boldare/askdare-anthropic, then its files, knowledge and grader
+g5 + g7 ──────→ g8                      a fallback model (handler.ts); may slip to a later release
+g6 + g7 ──────→ d1                      docs and the threat model
+```
+
+- `g1` moves the turn loop from `openai/turn.ts` to core with no change in behavior. Until it lands, no other task changes that file.
+- `p1` is an optional price for cache writes in the dashboard.
+- `askdare migrate` and the EU recipe need a short decision each, and the longer verified list needs keys. None of them waits for the tasks above.
+
+**Branch.** 0.10's code lands on `release/0.10`, created from `release/0.9` on 2026-12-24. `release/0.9`, and `main` after 0.9 ships, are merged into it.
 
 ## After 0.10, in this order
 
@@ -187,6 +206,10 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - leads to HubSpot through its Forms API in `@boldare/askdare-hubspot`, beside 0.9's tickets. Whether the visitor's consent and HubSpot's tracking cookie are sent is a setting; by default the cookie goes only after consent;
   - a confirmation e-mail to the visitor after a lead, off by default, with its text and its limits per mailbox, conversation and day as settings, and e-mail adapters (Microsoft Graph, Resend, Postmark) that `emailHandoff` uses too (from Later);
   - business hours and an offline mode;
+  - three live chat settings, each off by default, suggested after the first Slack test on 2026-12-21:
+    - the whole conversation for the person when a live chat starts, from its first message. Today the request keeps within 4,000 characters and leaves the oldest messages out (ADR-0044); with this setting, the rest follows in the thread. It sends more personal data to Slack, so the bot's content level still applies;
+    - a thread for every conversation, opened when it starts and kept in step with the chat, where a person takes the conversation over by writing in it: a handoff the visitor didn't ask for, after which the bot is silent and the chat shows that a person joined. It needs an ADR, since it sends every conversation to Slack, adds Slack calls per message and changes ADR-0044's rule that only a request counts;
+    - live chat offered only while chosen people are available in Slack (`users.getPresence`, with the `users:read` scope that names already need, cached briefly). When no one is, the chat offers what it offers without live chat (the form or e-mail), as the offline mode does;
   - notes and a status per conversation;
   - a record of who opened which transcript.
 
@@ -246,15 +269,13 @@ What 0.6, 0.7 and 0.8 leave open, found by their tasks and reviews. Each line na
 **Data that still reaches or stays at OpenAI** ([own your data](docs/own-your-data.md#what-stays-at-openai)):
 - **Attachments** without a file store are stored in OpenAI Files until they expire (30 days) or the conversation is deleted, and Files isn't eligible for Zero Data Retention. With your own conversation store and a file store (`createChatHandler({ files })`, such as `s3Files()` from `@boldare/askdare-s3`), they stay in your bucket and every turn sends them inline, so nothing is kept at OpenAI ([ADR-0037](docs/adr/0037-file-store.md), 0.8-f3). What's left: the default `openaiConversations()` still needs OpenAI Files, and such a conversation can't outlive its files: once one expires, the visitor starts a new conversation.
 - **Regional endpoints: no live run yet.** `OPENAI_BASE_URL` points every askdare client at a regional endpoint, and [Deployment](docs/deployment.md#regional-openai-endpoints) says what OpenAI's EU endpoint covers (everything askdare calls except the default Conversations API). Probed on 2026-11-26 with a Global project's key: the EU host routes, but answers 401 on responses and conversations without a residency project. The full contract and smoke run still waits for a key from an EU-residency project, which needs OpenAI's sales team ([Live testing](docs/live-testing.md#against-a-regional-endpoint)). A patch, as soon as a key is available.
-- **No model request without OpenAI** until another provider path exists. 0.9, x2 and o1 ([ADR-0026](docs/adr/0026-provider-path.md)).
+- **Without OpenAI, one provider for the whole handler:** OpenRouter, from 0.9 ([ADR-0042](docs/adr/0042-provider-profiles.md)). A provider and a key per bot, and Claude directly from Anthropic, come in 0.10.
 
 **Left open by 0.8** (each found by its task; see the ADRs' "As built" sections):
-- **Not verified against hosted services:** `@boldare/askdare-s3` 0.1.0 ships without a run against AWS S3 or Cloudflare R2, and the Upstash admin store's prompt versions without a run against a hosted Upstash database (the maintainer's decision, 2026-12-01). CI covers both against MinIO, with path-style URLs, and Redis behind the REST proxy. The live runs in [Live testing](docs/live-testing.md#the-s3-file-store-against-aws-s3-and-r2) and `ASKDARE_TEST_UPSTASH=1`, before the next release that changes either. 0.8.x.
-- **The site has no eval baseline yet, and its docs bot doesn't know the 0.8 guides:** its vector store was last synced on 2026-11-16, so 5 of the site's cases fail on retrieval. Re-sync it (`node site/scripts/docs-kb.mjs` with the production `OPENAI_API_KEY` and `DOCS_VECTOR_STORE_ID`), then record a 3-run baseline of the site's set (`askdare eval --update-baseline --runs 3`), in parts with `--tag` or with the docs bot's `dailyTokens` raised for the run, since one run of the set spends more than half of it (ADR-0035, "As built in 0.8-q3"). The maintainer, after the release.
+- **Not verified against hosted services:** `@boldare/askdare-s3` 0.1.0 ships without a run against AWS S3 or Cloudflare R2, and the Upstash admin store's prompt versions without a run against a hosted Upstash database (the maintainer's decision, 2026-12-01). CI covers both against MinIO, with path-style URLs, and Redis behind the REST proxy. The live runs in [Live testing](docs/live-testing.md#the-s3-file-store-against-aws-s3-and-r2) and `ASKDARE_TEST_UPSTASH=1`, before the next release that changes either. 0.9 changes the Upstash admin store again (web search counts), so its run is due with 0.9's y1, unless the maintainer skips it and the release notes say so.
+- **The site has no eval baseline yet.** Five of its cases failed on retrieval in 0.8's live run, because the docs bot's vector store was last synced on 2026-11-16. `deploy-site.yml` now syncs that store on every deploy, once the `vercel` environment has the secret `OPENAI_API_KEY`. What's left is a 3-run baseline of the site's set (`askdare eval --update-baseline --runs 3`), in parts with `--tag` or with the docs bot's `dailyTokens` raised for the run, since one run of the set spends more than half of it (ADR-0035, "As built in 0.8-q3"). The maintainer, after the release.
 - **An empty OpenAI account looks like an outage to `askdare eval`:** the route maps `insufficient_quota` and `credit_balance_exhausted` to `upstream_error`, and the CLI's message names both. A code of its own needs the protocol. Later.
 - **Graded eval checks don't gate CI** until a person grades the 60-answer sample s11 prepared (ADR-0035, decision 3). An amendment then lets `correct` fail a run.
-- **The dashboard's costs leave out web search fees:** admin records don't carry `webSearchCalls` (it reaches `onUsage`). Not a patch: `AdminTurnRecord` is public. 0.9, [w1](tasks/0.9-w1-web-search-fees.md).
-- **The widget says "Using web_search…"** during a web search, the generic tool status; a text of its own is a new text key, so a minor. 0.9, [c1](tasks/0.9-c1-web-search-status.md).
 - **Finding a conversation's 👎 in its review** reads the bot's ratings of the days it was active, at most 500, so a later rating or one past those pages isn't marked; a query by conversation would be a change to every admin store (ADR-0035, "As built in 0.8-q4"). On request.
 
 **Release and CI:**
@@ -314,6 +335,7 @@ Work runs in parallel lanes. A **hot file** is changed by one task at a time, be
 Two shared files don't make a task hot:
 - **The API snapshot** (`api/askdare.api.txt`) is generated. A task that changes the public API rebases and regenerates it (`pnpm --filter @boldare/askdare api:update`) instead of merging it by hand.
 - **ADR-0006** is updated once per release, by its z1 task, from the public surface the release's ADRs list. Other tasks don't edit it.
+- **The size budgets** are reset once per release, by its z1 task, to the size plus 1 KiB ([ADR-0049](docs/adr/0049-size-budgets.md), [`BUDGETS.md`](BUDGETS.md)). Between releases, a task that goes over a budget raises it in its own pull request, with a line in `BUDGETS.md`; only the loader's budget needs an ADR.
 
 New ADRs written at the same time take numbers reserved in their task files (0030 to 0033 for 0.7), so parallel pull requests don't collide.
 

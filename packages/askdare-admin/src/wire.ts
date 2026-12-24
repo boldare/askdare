@@ -11,7 +11,16 @@ export interface WireTokens {
   readonly output: number;
 }
 
-/** One bot, day and model. `cost` is `null` when the app passed no price for the model. */
+/** Web searches and their fee: `cost` is `null` when there were some and the app passed no price. */
+export interface WireWebSearch {
+  readonly calls: number;
+  readonly cost: number | null;
+}
+
+/**
+ * One bot, day and model. `cost` is what the provider charged when it reported it, else the tokens
+ * at the app's price; `null` when the app passed none for the model.
+ */
 export interface WireModelDay {
   readonly day: string;
   readonly bot: string;
@@ -20,7 +29,13 @@ export interface WireModelDay {
   readonly failed: number;
   readonly unanswered: number;
   readonly tokens: WireTokens;
+  /** The tokens' cost, without web search. */
   readonly cost: number | null;
+  /** The provider's charge may miss a part, of a turn that broke off: `cost` is a lower bound. */
+  readonly costAtLeast?: true;
+  readonly webSearchCalls: number;
+  /** `null` when there were searches and the app passed no web search price. */
+  readonly webSearchCost: number | null;
 }
 
 /** One bot and day: what has no model. */
@@ -50,10 +65,13 @@ export interface WireTotals {
   readonly handoffs: number;
   readonly resolution: number | null;
   readonly tokens: WireTokens;
-  /** The cost of the priced models. */
+  /** The cost of the priced models' tokens, plus web search when it has a price. */
   readonly cost: number;
+  /** As in {@link WireModelDay}, for any of the rows. */
+  readonly costAtLeast?: true;
   /** Models in the range the app passed no price for. */
   readonly unpriced: readonly string[];
+  readonly webSearch: WireWebSearch;
 }
 
 /** The `days` action's answer. */
@@ -102,6 +120,10 @@ export interface WireTranscriptTurn {
   readonly input: string;
   readonly attachments: number;
   readonly answer: string | null;
+  /** The answer has the model's text, a redacted one included (ADR-0045); false without an answer. */
+  readonly ai: boolean;
+  /** The model that answered, when the bot's version used only one that day. */
+  readonly model?: string | undefined;
   readonly citations: readonly {
     readonly index: number;
     readonly title: string;
@@ -133,9 +155,15 @@ export interface WireVersion {
   readonly conversations: number;
   readonly turns: number;
   readonly failed: number;
-  /** `null` when a model the version answered with has no price, or it answered no turn. */
+  /**
+   * Tokens plus web search when it has a price. `null` when a model the version answered with has
+   * no price, or it answered no turn.
+   */
   readonly cost: number | null;
+  /** As in {@link WireModelDay}, for both costs. */
+  readonly costAtLeast?: true;
   readonly costPerConversation: number | null;
+  readonly webSearch: WireWebSearch;
   readonly up: number;
   readonly down: number;
   /** 👎 over rated answers. */

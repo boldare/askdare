@@ -44,9 +44,13 @@ interface TranscriptTurn extends Markers {
   readonly attachments?: number | undefined;
   readonly citations?: readonly Citation[] | undefined;
   readonly check?: string | undefined;
+  /** The model that answered, when the store's daily totals name one (ADR-0045). */
+  readonly model?: string | undefined;
   readonly reason?: string | undefined;
   readonly rated?: 'down' | undefined;
   readonly comment?: string | undefined;
+  /** What people from the team wrote after this answer, in a live chat (ADR-0044). */
+  readonly people?: readonly { readonly text: string; readonly name?: string | undefined }[];
 }
 interface Review {
   /** `console` for the playground's conversations, whose handoffs were never delivered. */
@@ -90,6 +94,9 @@ function threadOf(review: Review): Message[] {
       {
         role: 'assistant',
         text: turn.answer ?? '',
+        // Redacted answers too (ADR-0045); a withheld one has no text.
+        ai: Boolean(turn.answer),
+        model: turn.model,
         citations: turn.citations,
         handoff: turn.handoff,
         forms: turn.forms,
@@ -100,6 +107,14 @@ function threadOf(review: Review): Message[] {
           (turn.reason && NOTE[turn.reason]) ??
           (turn.answer === undefined ? 'No answer was stored.' : undefined),
       },
+      ...(turn.people ?? []).map(
+        (person): Message => ({
+          role: 'assistant',
+          text: person.text,
+          author: 'person',
+          name: person.name,
+        }),
+      ),
     ]);
   }
   return (review.messages ?? []).map((message) => ({ ...message }));

@@ -11,8 +11,8 @@ const time = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: '
 
 export const formatInteger = (value: number): string => integer.format(value);
 /** A cost in the app's own currency, which the dashboard doesn't know: a number, no symbol. */
-export const formatCost = (value: number | null): string =>
-  value === null ? 'no price' : money.format(value);
+export const formatCost = (value: number | null, atLeast = false): string =>
+  value === null ? 'no price' : `${atLeast ? 'at least ' : ''}${money.format(value)}`;
 export const formatRate = (value: number | null): string =>
   value === null ? '–' : percent.format(value);
 /** A rate of the Versions table, to a tenth of a point: differences there are often small. */

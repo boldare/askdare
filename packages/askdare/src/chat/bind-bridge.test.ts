@@ -42,6 +42,7 @@ function fakeBridge(identity: string | null) {
       return () => identify.delete(listener);
     },
     onLocale: () => () => {},
+    onTheme: () => () => {},
   };
   return {
     bridge,

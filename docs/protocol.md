@@ -11,9 +11,9 @@ Every path sits under the route's base path: `/api/chat` by default, or `basePat
 | Method and path | Token | Purpose |
 | --- | --- | --- |
 | `GET /widget.js` | None | The loader script for your pages. `?bot=<id>` adds that bot's launcher look |
-| `GET /embed/<bot>` | None | The chat document in the iframe. `?lang=<tag>` carries the embedding page's language for `locale: 'auto'`, and `?mode=inline` marks a chat inside the page |
+| `GET /embed/<bot>` | None | The chat document in the iframe. `?lang=<tag>` carries the embedding page's language for `locale: 'auto'`, `?mode=inline` marks a chat inside the page, and `?theme=<name>` and `?scheme=<auto\|light\|dark>` pick one of the bot's looks and the color scheme ([Themes](themes.md#several-looks-for-one-bot)); an unknown look shows the bot's own. A bot's `embedPath` gets the same parameters, only as the bot lists them |
 | `GET /config/<bot>` | None | The bot's public configuration in one language, for switching the chat's language in place. `?lang=<tag>` picks the language for `locale: 'auto'` |
-| `GET /theme/<bot>.css` | None | The bot's theme and `widget.css`, with a content hash in `?v=` |
+| `GET /theme/<bot>.css` | None | The bot's theme and `widget.css`, with a content hash in `?v=`. `?theme=<name>` serves one of its looks, `404` for a name it doesn't list; `?scope=inline` the stylesheet for a chat inside a page |
 | `GET /assets/<file>` | None | The chat's script and stylesheet, and the preset fonts |
 | `POST /session` | None | Starts or renews a visitor's session and answers an access token ([Identity](#identity)) |
 | `POST /messages` | Access token | Sends a message and answers with the event stream ([Events](#events)) |
@@ -22,17 +22,19 @@ Every path sits under the route's base path: `/api/chat` by default, or `basePat
 | `POST /feedback` | Access token | Rates one answer ([Feedback](#feedback)) |
 | `POST /handoff` | Access token | Asks for a person, from the chat's button ([Handoff](#handoff)) |
 | `POST /forms` | Access token | Sends a form shown in the chat ([Forms](#forms)) |
+| `POST /live` | Access token | Reads a live chat and writes to the person in it ([Live chat](#live-chat)) |
+| `POST /handoff/<name>` | The vendor's signature | The live channel's inbound events, for the vendor only ([Live chat](#live-chat)) |
 | `DELETE /conversation` | Access token | Deletes the visitor's conversation, and its files when the bot accepts attachments |
 | `POST /attachments` | Access token | Uploads one file ([Attachments](#attachments)) |
 | `POST /transcriptions` | Access token | Transcribes one dictation ([Dictation](#dictation)) |
 | `POST /doctor` | Doctor token | Checks the setup for `askdare doctor` ([Diagnostics](#diagnostics)) |
 
 - **`POST /messages`** takes `{ "botId", "text", "resumeToken"?, "attachments"?, "context"?, "locale"?, "approval"? }`. Without `resumeToken`, the server starts a new conversation and sends `conversation.created`. `locale` is the visitor's language tag, passed to the bot's instructions. `approval` answers a card in place of a message (see [Approving a call](#approving-a-call)).
-- **`POST /history`** takes `{ "botId", "resumeToken", "before"? }` and answers `{ "messages": [{ "id", "role", "text", "citations", "attachments", "feedback"?, "replies"?, "ui"?, "handoff"?, "forms"?, "approval"? }], "before"? }`, where `attachments` is a count, `feedback` is the answer's rating handle (see [Feedback](#feedback)), `replies` are the options of the latest answer (see [Reply options](#reply-options)), `ui` are the tool payloads of an answer (see [Tool UI](#tool-ui)), `handoff` is the state of a handoff recorded after an answer (see [Handoff](#handoff)) `forms` are the forms shown under an answer (see [Forms](#forms)) and `approval` is the call an answer asked the visitor to approve (see [Approving a call](#approving-a-call)). It answers one page of the conversation, oldest message first (see [History pages](#history-pages)).
+- **`POST /history`** takes `{ "botId", "resumeToken", "before"? }` and answers `{ "messages": [{ "id", "role", "text", "citations", "attachments", "feedback"?, "ai"?, "replies"?, "ui"?, "handoff"?, "forms"?, "approval"? }], "before"? }`, where `attachments` is a count, `feedback` is the answer's rating handle (see [Feedback](#feedback)), `replies` are the options of the latest answer (see [Reply options](#reply-options)), `ui` are the tool payloads of an answer (see [Tool UI](#tool-ui)), `handoff` is the state of a handoff recorded after an answer (see [Handoff](#handoff)), `forms` are the forms shown under an answer (see [Forms](#forms)) and `approval` is the call an answer asked the visitor to approve (see [Approving a call](#approving-a-call)). A person's message in a live chat has `author: "person"` and, when the bot shows names, `name` (see [Live chat](#live-chat)). It answers one page of the conversation, oldest message first (see [History pages](#history-pages)).
 - **`POST /resume`** takes `{ "botId", "resumeToken", "messageId", "after" }` and answers an event stream: the answer's events after `after`, then the live ones (see [Resuming an answer](#resuming-an-answer)).
 - **`DELETE /conversation`** takes `{ "botId", "resumeToken" }` and answers `204` with no body.
 - **`GET /config/<bot>`** answers the same public configuration the chat document carries: texts, greeting, starters, theme variants, the bot's forms (see [Forms](#forms)), `handoff: true` when the chat shows the "Talk to a person" button (see [Handoff](#handoff)) and the other widget settings, never the model, instructions, tools or vector stores. For a bot with `locale: 'auto'`, `?lang=` picks the language; without it, the browser's `Accept-Language` does, then English. A bot with a fixed locale ignores `lang`. An invalid tag answers `400` with `invalid_input`, an unknown bot `404`. Responses are cached for five minutes (`no-cache` in development) and vary by `Accept-Language`. `Content-Language` names the language the texts are written in, for the chat document's `lang`: the visitor's when the bot has texts for it, else English for a language without a built-in dictionary.
-- **Same origin only.** Every `POST` and `DELETE` except `/doctor` refuses cross-site requests with `401`. The API serves the chat's own iframe, which runs on the same origin.
+- **Same origin only.** Every `POST` and `DELETE` except `/doctor` and a live channel's `/handoff/<name>` refuses cross-site requests with `401`. The API serves the chat's own iframe, which runs on the same origin.
 
 ## History pages
 
@@ -99,8 +101,18 @@ Older clients ignore the `id:` field, and the endpoint is new, so resuming is ad
 | `handoff` | `messageId`, `state` | Where a handoff the model asked for stands ([Handoff](#handoff)); `requested`, then the final state |
 | `form` | `messageId`, `callId`, `name`, `handle`, `purpose` | A form to show under the answer ([Forms](#forms)); after the step's `tool.status` events |
 | `tool.approval` | `messageId`, `callId`, `name`, `summary`, `handle` | A tool call that waits for the visitor's approval ([Approving a call](#approving-a-call)); at most one per answer, after the step's other events, and the answer ends after it |
-| `message.end` | `messageId`, `reason`, `resumeToken?`, `feedback?` | The reply finished. A resumed conversation gets a fresh `resumeToken`, so it stays reachable 30 days after its last message. `feedback` is the answer's rating handle, when answers can be rated. Reasons: `completed`, `max_steps`, `max_output_tokens`, `timeout`, `content_filter`, `aborted` |
+| `message.end` | `messageId`, `reason`, `resumeToken?`, `feedback?`, `ai?` | The reply finished. A resumed conversation gets a fresh `resumeToken`, so it stays reachable 30 days after its last message. `feedback` is the answer's rating handle, when answers can be rated. `ai: true` marks an [answer generated by AI](#answers-generated-by-ai). Reasons: `completed`, `max_steps`, `max_output_tokens`, `timeout`, `content_filter`, `aborted` |
 | `error` | `code`, `message`, `retryAfterMs?`, `key?`, `params?` | The turn failed; `message` is safe to show ([keys and parameters](#error-keys-and-parameters)) |
+
+## Answers generated by AI
+
+`ai: true` says that the model wrote the answer's text ([ADR-0045](adr/0045-ai-transparency.md)). It comes on `message.end` while the answer streams, and on the same answers in `POST /history`. `true` is its only value, and it names neither the model nor the provider.
+
+- **A redacted answer keeps the mark** (`onOutput` with `redact`).
+- **No mark** on an answer without text; on one that ended with `error` instead of `message.end`; on a message a person wrote in a [live chat](#live-chat); or on anything of a bot with `transparency.marking: false`. A missing mark therefore doesn't say that a person wrote the text.
+- **Clients** ignore any other value of `ai` and keep the event or the message. askdare's own sets `ai-disclosure="ai-autonomous"` on the answer's element.
+
+Older clients ignore the field, so it is additive in protocol version 1.
 
 ## Attachments
 
@@ -186,6 +198,61 @@ data: {"type":"handoff","messageId":"msg_1","state":"sent"}
 
 Older clients ignore the event, the history field and the endpoint (an old widget has no button), so handoff is additive in protocol version 1.
 
+## Live chat
+
+A bot with `handoff.live` hands the chat itself to a person, who writes to the visitor in the same window from the team's tool ([ADR-0044](adr/0044-live-chat.md)). It adds four states after `requested`, in the `handoff` event, in `POST /handoff`'s and `POST /forms`'s answers and in the history's `handoff.state`:
+
+| State | Meaning | Line in the conversation |
+| --- | --- | --- |
+| `waiting` | The request reached the team's live chat and nobody has written yet; the bot is silent | `handoff.asked` |
+| `live` | A person wrote in the conversation; the bot is silent | `handoff.joined`, or `handoff.joinedName` with a name |
+| `ended` | The person ended it, or nobody wrote for the bot's `idleMinutes`; the bot answers again | `handoff.ended`, or `handoff.endedName` with a name |
+| `missed` | Nobody wrote within the bot's `waitMinutes`; the bot answers again | `handoff.missed` |
+
+A live handoff ends `waiting` where a one-way one ends `sent`: the model's call, the button's answer and a form's `handoff`. While it is `waiting` or `live`, the history keeps the state on the answer it was asked under, and a later state replaces it there; a chat long enough to push that answer off the latest page leaves the page without a state, so a client of a bot with live chat reads `POST /live` once on load.
+
+**What happened, in the history.** Any history message may carry `notices`: the changes of a live chat that came after it and before the next message, oldest first, 1 to 8 of `{ "state", "at", "name"? }`. `state` is `waiting`, `live`, `ended` or `missed`, `at` the time it happened in epoch milliseconds, and `name` (plain text on one line, 1 to 64 characters, only when the bot shows names) the person who joined (`live`, the author of the first message after it) or who wrote last (`ended`). The server reads them from the conversation's state notes and leaves out the copies a long chat makes of them, so a reload gives the same lines on the same messages. `POST /live` answers carry none: a client adds a line when it sees the state change, with its own clock, and reads the stored ones on its next history load.
+
+```json
+{ "id": "item_7", "role": "assistant", "text": "Bye!", "citations": [], "attachments": 0, "author": "person", "name": "Anna", "notices": [{ "state": "ended", "at": 1797847260000, "name": "Anna" }] }
+```
+
+### `POST /live`
+
+Takes `{ "botId", "resumeToken", "after"?, "text"?, "locale"? }` with the `Bearer` token, and the same-origin check of every endpoint. It answers `200` with `{ "state", "messages", "after"? }`:
+
+- **`state`** is the conversation's live state, the timeouts applied: `waiting`, `live`, `ended` or `missed`. A conversation without a live chat answers `ended`.
+- **`messages`** are the person's messages after `after`, oldest first, as history messages with `author: "person"`: `{ "id", "role": "assistant", "text", "citations": [], "attachments": 0, "author": "person", "name"?, "avatar"? }`. Without `after`, those of the current live chat. The visitor's own messages aren't echoed back. `text` is untrusted Markdown of at most 4,000 UTF-16 code units (JavaScript's `length`), rendered through the answers' sanitizer; `name` is plain text on one line, 1 to 64 characters, sent only when the bot shows names. `avatar` is the person's picture, sent only when the bot shows names and the live channel sent one from its `avatarOrigins`: an `https:` URL of at most 512 characters, of letters, digits and `-._~/%?=&+:` after the host. Show it with no referrer, and only on a person's message; any other message with `name` or `avatar` is refused.
+- **`after`** is the newest item's ID: send it back as `after` on the next read. An answer holds the newest 100 messages, and an old cursor is looked for in about 250 items, so a client that didn't read for longer loads the history instead. Opaque, at most 256 characters; absent while the conversation is empty.
+- **`text`** is the visitor's message to the person, sent to the team's tool and stored, answered without a turn. Trimmed, it must have 1 to the bot's `maxInputChars` characters (`400`, key `error.messageLength`). Outside `waiting` and `live` it is refused with `409` and the code `live_chat`. When the team's tool refuses it, the answer is `502` with `upstream_error` and nothing is stored: send it again. A bot's input checks run first, as for `POST /messages`: a blocked message answers `422` with `content_blocked`, and one whose check outlasts the turn's deadline `504` with `timeout`; either way it was neither sent nor stored, so take it out of the conversation and show the error. Once the server has the request, the message is delivered although the client disconnects: a client that got no answer can't know, and sending it again may deliver it twice. In a browser, send it with `keepalive: true` (up to 64 KB), so it outlives the page.
+- **Send one `text` at a time.** The server promises no order between two requests that run at once: a bot's input checks take varying time, so the later message may reach the person first. Show each message at once, but wait for the answer to one, whatever it is, before you send the next.
+- **`locale`** is the visitor's language for the bot's `onInput`, as in `POST /messages`. Only read with `text`; the bot's own language without it.
+
+A bot without live chat answers `404`. Reads and messages have their own limits: about 60 requests a minute per visitor and 600 per IP address, and the bot's `handoff.live.limits` for messages per visitor, per IP and per conversation. Over a limit, the answer is `429` with `rate_limited`. The chat reads every 3 seconds while the state is `waiting` or `live` and the page is visible, and every 15 seconds after 20 quiet reads in a row.
+
+```json
+{ "state": "live", "messages": [{ "id": "item_7", "role": "assistant", "text": "Hi, I'm here to help.", "citations": [], "attachments": 0, "author": "person" }], "after": "item_7" }
+```
+
+### `POST /messages` while a person is asked or writing
+
+Answers `409` with the code `live_chat` and no stream: the message goes through `POST /live`. The bot runs no model call until the chat is `ended` or `missed`. In a rare race, a chat that opens between that check and the turn's start ends the stream with a single `error` event with `live_chat` instead.
+
+For a bot with live chat, one writer holds a conversation at a time: `POST /handoff` and `POST /forms` answer `429` with `rate_limited` while an answer is still on its way, and open nothing; ask again once it has ended.
+
+### The inbound route
+
+`POST <basePath>/handoff/<name>` belongs to the live channel named `<name>`, such as Slack's, and is called by its vendor, never by the chat. It has none of the chat's checks: only the channel verifies the vendor's signature, and answers as the vendor expects. A refused request answers `401` and applies nothing. The body is capped at 64 KB and requests are limited per IP. While the kill switch is on, every request answers `503` with `bot_unavailable` and applies nothing, so the vendor sends the event again. The adapter's README documents it.
+
+### Older clients
+
+These are additive in protocol version 1, with one exception that older clients show:
+
+- **A 0.8 client** drops a `handoff` event with a new state, and an `error` event or answer with the code `live_chat`, as unknown values. It refuses a whole history page that has a new state on any answer, and then shows the chat without its history, and refuses `POST /handoff`'s and `POST /forms`'s answers with one, as a failed request. It reads a person's message as an answer, without `author`, `name` and `avatar`, and drops `notices`.
+- **Today's client on a 0.8 server** reads its turns and history as before: the server never sends the new states.
+
+Clients from 0.9 accept the new states and fields.
+
 ## Forms
 
 A bot can show a small form in the chat, defined in the server's code with `defineForm`: a lead's contact details, a callback number, a handoff's reply address ([ADR-0031](adr/0031-forms-and-leads.md)). The model picks a form by name through the reserved tool `show_form` and never defines fields or fills in values; the visitor types every value.
@@ -259,7 +326,7 @@ After a reload, `POST /history` returns them as `forms: [{ "callId", "name", "pu
 
 - **Already sent:** `409` with `invalid_input` and the key `error.form.sent`.
 - **Not this visitor's:** `404` with `not_found` for a handle of another visitor or bot, or a forged one.
-- **Too many:** `429` with `rate_limited`, over 5 submissions a minute or 20 a day per visitor.
+- **Too many:** `429` with `rate_limited`, over the bot's form limits: by default 5 submissions a minute or 20 a day per visitor, and the same per IP.
 
 Older clients ignore the event and the history field and never call the endpoint, so forms are additive in protocol version 1.
 
@@ -320,10 +387,11 @@ These codes are stable and safe to branch on in the UI:
 | `rate_limited` | Too many requests; wait `retryAfterMs` |
 | `budget_exceeded` | The bot's daily budget is spent |
 | `bot_unavailable` | The bot is disabled (kill switch) or misconfigured |
-| `content_blocked` | Reserved for moderation; this version never sends it |
+| `content_blocked` | The bot's [guardrails](guardrails.md), or a guardrail of the model provider's account, blocked the message |
 | `timeout` | The turn exceeded the server deadline |
-| `upstream_error` | OpenAI failed |
+| `upstream_error` | OpenAI failed, or a live chat's tool refused the visitor's message |
 | `internal_error` | Unexpected server error |
+| `live_chat` | A person from the team is asked or writing: the message goes through `POST /live`, or a live chat that ended takes no more messages there ([Live chat](#live-chat)) |
 
 ## Error keys and parameters
 
@@ -364,14 +432,16 @@ Error responses outside the stream have the same fields, inside `error`, and a r
 | `400` | `invalid_input` | The body is not what the endpoint expects (wrong `Content-Type`, malformed JSON, a JSON body over 256 KB), or the message, file or recording is refused, including when it is too large |
 | `401` | `unauthorized` | The `Bearer` token is missing or invalid, or the request is cross-site |
 | `401` | `session_expired` | The access token expired; renew it with `POST /session` and retry |
-| `404` | `not_found` | An unknown path, bot or asset; a resume token that is invalid or belongs to someone else; a conversation that no longer exists; an answer that can't be resumed; a bot without handoff; a form handle that isn't the visitor's; an approval handle that isn't the visitor's, has expired or no longer matches its call |
+| `404` | `not_found` | An unknown path, bot or asset; a resume token that is invalid or belongs to someone else; a conversation that no longer exists; an answer that can't be resumed; a bot without handoff or without live chat (`POST /live`); a form handle that isn't the visitor's; an approval handle that isn't the visitor's, has expired or no longer matches its call |
 | `409` | `invalid_input` | The form was already sent (`POST /forms`, key `error.form.sent`), or the approval card was already answered (`POST /messages`, key `error.approvalAnswered`) |
+| `409` | `live_chat` | A person is asked or writing (`POST /messages`), or the live chat has ended (`POST /live` with `text`) |
+| `422` | `content_blocked` | The bot's input checks blocked a message to a person (`POST /live` with `text`). A blocked turn ends its stream with an `error` event instead |
 | `429` | `rate_limited` | A rate limit was reached, the conversation reached `maxTurns`, or another dictation is still being transcribed |
 | `429` | `budget_exceeded` | A daily token or speech budget is spent |
 | `500` | `internal_error` | Unexpected server error |
 | `502` | `upstream_error` | OpenAI failed or could not be reached |
 | `503` | `bot_unavailable` | The kill switch (`ASKDARE_DISABLED=true`) is on, a secret or `OPENAI_API_KEY` is missing or invalid, or OpenAI refused the key or the model |
-| `504` | `timeout` | OpenAI did not answer in time |
+| `504` | `timeout` | OpenAI, or a check of the visitor's message, did not answer in time |
 
 An error response with `retryAfterMs` also has a `Retry-After` header, in whole seconds rounded up. For `budget_exceeded`, it lasts until the next midnight UTC.
 
@@ -385,6 +455,8 @@ An error response with `retryAfterMs` also has a `Retry-After` header, in whole 
 | `POST /resume` | `200`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /handoff` | `200`, `400`, `401`, `404`, `429`, `503` |
 | `POST /forms` | `200`, `400`, `401`, `404`, `409`, `429`, `503` |
+| `POST /live` | `200`, `400`, `401`, `404`, `409`, `422`, `429`, `502`, `503`, `504` |
+| `POST /handoff/<name>` | what the channel answers, `400`, `401`, `404`, `429`, `503` |
 | `DELETE /conversation` | `204`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /attachments`, `POST /transcriptions` | `200`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /doctor` | `200`, `401`, `429`, `503` |

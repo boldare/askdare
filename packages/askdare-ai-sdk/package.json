@@ -1,0 +1,64 @@
+{
+  "name": "@boldare/askdare-ai-sdk",
+  "version": "0.0.0",
+  "description": "askdare's backend behind the Vercel AI SDK's useChat: a chat transport that leaves the conversation, the model and the tools to askdare's server.",
+  "license": "MIT",
+  "author": {
+    "name": "Boldare",
+    "url": "https://www.boldare.com"
+  },
+  "homepage": "https://github.com/boldare/askdare/tree/main/packages/askdare-ai-sdk#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boldare/askdare.git",
+    "directory": "packages/askdare-ai-sdk"
+  },
+  "bugs": "https://github.com/boldare/askdare/issues",
+  "keywords": [
+    "askdare",
+    "ai-sdk",
+    "usechat",
+    "chat-transport",
+    "chatbot"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsdown && node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\"",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:package": "publint --strict && attw --pack . --profile esm-only && node ../../scripts/check-dts-no-leak.mjs dist"
+  },
+  "peerDependencies": {
+    "@boldare/askdare": "workspace:^",
+    "ai": "^7.1.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@boldare/askdare": "workspace:^",
+    "@boldare/askdare-client": "workspace:*",
+    "ai": "7.1.0",
+    "publint": "^0.3.25",
+    "tsdown": "^0.23.10",
+    "zod": "^4.6.7"
+  }
+}

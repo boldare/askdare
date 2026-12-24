@@ -57,7 +57,7 @@ test('one click on the home page opens the demo console as a reviewer', async ({
   ]);
   const bots = page.getByRole('navigation', { name: 'Bots' }).getByRole('button');
   await expect(bots).toHaveCount(3);
-  await expect(page.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
   await expect(page.getByText('gpt-6.1-terra').first()).toBeVisible();
   expect(await axe(page)).toEqual([]);
 
@@ -66,7 +66,7 @@ test('one click on the home page opens the demo console as a reviewer', async ({
   for (const action of ['doctor', 'message', 'delete']) {
     const refused = await request.post(`${CONSOLE}/api/${action}`, {
       headers: { ...JSON_HEADERS, authorization },
-      data: { botId: 'support', text: 'Hi', conversation: 'x' },
+      data: { botId: 'demo', text: 'Hi', conversation: 'x' },
     });
     expect(refused.status(), action).toBe(404);
   }
@@ -102,7 +102,7 @@ test('one click on the home page opens the demo console as a reviewer', async ({
   // Prompt versions (ADR-0039) compare within one bot. The demo's bots name none: one row, `default`.
   await dashboard.getByRole('button', { name: 'Versions' }).click();
   await expect(dashboard.getByText('Pick a bot to compare its prompt versions.')).toBeVisible();
-  await dashboard.locator('label', { hasText: /^Bot/ }).locator('select').selectOption('support');
+  await dashboard.locator('label', { hasText: /^Bot/ }).locator('select').selectOption('demo');
   const versions = dashboard.getByRole('table');
   await expect(versions.getByRole('rowheader')).toHaveText(['default']);
   await expect(versions.getByRole('row').nth(1)).toContainText(/n=[1-9]/);
@@ -115,12 +115,12 @@ test('one click on the home page opens the demo console as a reviewer', async ({
 
 test('the demo handler serves its console only, to its own user only', async ({ request }) => {
   // No chat: nobody can talk to the demo's bots or add a real conversation to its records.
-  for (const path of ['/widget.js?bot=support', '/embed/support', '/config?bot=support']) {
+  for (const path of ['/widget.js?bot=demo', '/embed/demo', '/config?bot=demo']) {
     expect((await request.get(`${DEMO}${path}`)).status(), path).toBe(404);
   }
   const session = await request.post(`${DEMO}/session`, {
     headers: JSON_HEADERS,
-    data: { botId: 'support' },
+    data: { botId: 'demo' },
   });
   expect(session.status()).toBe(404);
 

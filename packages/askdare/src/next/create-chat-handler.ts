@@ -24,19 +24,23 @@ import {
   WIDGET_JS,
   WIDGET_JS_FILE,
 } from '../generated/assets';
-import type { ChatHandoffReport } from '../handoff/report';
+import type { LiveChannel } from '../handoff/live';
+import type { HandoffTransport } from '../handoff/report';
 import { getClientIp, type TrustProxy } from '../limits/client-ip';
 import { createLimits } from '../limits/limits';
 import { memoryStore, type RateLimitStore } from '../limits/store';
 import { openaiConversations } from '../openai/conversations';
 import { createOpenAIGateway } from '../openai/gateway';
+import { createProfileGateway } from '../openai/profiles/gateway';
+import { type ModelProvider, resolveProvider } from '../openai/profiles/model-provider';
+import { checkBotOnProvider, unconfiguredModels } from '../openai/profiles/startup';
 import type { ErrorCode } from '../protocol/events';
 import { memoryTurnLog } from '../resume/memory-turn-log';
 import type { TurnEventLog } from '../resume/turn-log';
 import { createIdentityVerifier, type IdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { type AdminWriter, adminWriter } from '../server/admin-records';
-import type { EvalOptions } from '../server/eval';
+import { type EvalOptions, resolveEvalOptions } from '../server/eval';
 import { explain, TROUBLESHOOTING } from '../server/explain';
 import type { ChatFeedbackReport } from '../server/feedback-report';
 import { createRequestHandler } from '../server/handler';
@@ -54,6 +58,12 @@ export interface ChatHandlerOptions {
   readonly basePath?: string;
   /** Default `process.env.OPENAI_API_KEY`. */
   readonly openaiApiKey?: string;
+  /**
+   * The model provider the handler's bots run on, such as `openRouter()` (ADR-0042). OpenAI when
+   * unset. Another provider needs a `conversations` store that keeps items, and bots that use what
+   * only OpenAI has are refused here: see docs/providers.md. Not together with `openaiApiKey`.
+   */
+  readonly provider?: ModelProvider;
   /** Token secret, at least 32 characters. Default `process.env.CHAT_SECRET`. */
   readonly secret?: string;
   /** Former secrets still accepted during rotation. Default: comma-separated `process.env.CHAT_SECRET_PREVIOUS`. */
@@ -117,7 +127,14 @@ export interface ChatHandlerOptions {
    * the deadline means the request failed (`onError` gets the error's name only). Required when a
    * bot turns `handoff` on. The report carries contact details: treat it as personal data.
    */
-  readonly onHandoff?: (report: ChatHandoffReport) => void | Promise<void>;
+  readonly onHandoff?: HandoffTransport;
+  /**
+   * Where live chats happen (ADR-0044), such as `slackLiveChannel()` from `@boldare/askdare-slack`.
+   * Required when a bot sets `handoff.live`. Its vendor calls `POST <basePath>/handoff/<name>`,
+   * which only the channel's `receive` authenticates. Bots without `live` use `onHandoff` when
+   * it is set, and this channel's one-way post otherwise.
+   */
+  readonly liveChannel?: LiveChannel;
   /**
    * Receives each sent form (ADR-0031) after the response, with the visitor's validated values.
    * askdare stores none of them: keep them here. Required when a bot offers forms to the model. A
@@ -326,9 +343,25 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     options.conversations ??
     openaiConversations(options.openaiApiKey === undefined ? {} : { apiKey: options.openaiApiKey });
   const bots = options.bots.map(botOf);
-  // Every bot runs on OpenAI, whose Responses API hosts web search; ADR-0026's provider profiles
-  // will pass their own capabilities here (ADR-0038, decision 3).
-  checkHostedTools(bots, { webSearch: true });
+  const provider = options.provider === undefined ? undefined : resolveProvider(options.provider);
+  if (provider) {
+    if (options.openaiApiKey !== undefined) {
+      throw new TypeError(
+        `[askdare] openaiApiKey and provider can't be set together: the bots run on ${provider.profile.label}, so the OpenAI key would be unused. Remove one of them.`,
+      );
+    }
+    const setup = {
+      conversations: options.conversations,
+      files: options.files !== undefined,
+      eval: options.eval && resolveEvalOptions(options.eval),
+    };
+    for (const bot of bots) checkBotOnProvider(bot, provider.profile, setup);
+    const unconfigured = unconfiguredModels(bots, provider.profile);
+    if (unconfigured !== undefined) console.warn(`[askdare] ${unconfigured}`);
+  } else {
+    // OpenAI hosts web search in its Responses API (ADR-0038, decision 3).
+    checkHostedTools(bots, { webSearch: true });
+  }
   for (const warning of compactionWarnings(bots, historyReader(conversations) !== undefined)) {
     console.warn(`[askdare] ${warning}`);
   }
@@ -436,10 +469,20 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     }
     return secret;
   };
-  const gatewayOf = (): ModelGateway =>
-    (gateway ??= createOpenAIGateway({
+  const createGateway = (): ModelGateway => {
+    if (provider) {
+      const { profile, apiKey } = provider;
+      const { keyVariable } = profile;
+      return createProfileGateway({
+        profile,
+        apiKey: required(apiKey ?? process.env[keyVariable], keyVariable),
+      });
+    }
+    return createOpenAIGateway({
       apiKey: required(options.openaiApiKey ?? process.env['OPENAI_API_KEY'], 'OPENAI_API_KEY'),
-    }));
+    });
+  };
+  const gatewayOf = (): ModelGateway => (gateway ??= createGateway());
 
   const handle = createRequestHandler({
     bots,
@@ -452,6 +495,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     onTranscript: options.onTranscript,
     // Neither: a failure is a state the visitor sees, and goes to onError by name.
     onHandoff: options.onHandoff,
+    liveChannel: options.liveChannel,
     onLead: options.onLead,
     assets: {
       loaderJs: LOADER_JS,
@@ -475,6 +519,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     files: fileOptions?.store,
     resume: turnLog,
     gateway: gatewayOf,
+    provider: provider?.profile,
     eval: options.eval,
     admin: adminOptions
       ? {

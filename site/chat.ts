@@ -4,10 +4,11 @@ import { type AdminPrices, adminDashboard } from '@boldare/askdare-admin';
 import { upstashAdminStore, upstashStore, upstashTurnLog } from '@boldare/askdare-upstash';
 import { adminUsers, readAdminAllow } from '@/admin-allow';
 import { bots } from '@/askdare.config';
-import consoleCases from '@/console-cases/support.eval.json';
+import consoleCases from '@/console-cases/demo.eval.json';
 import { onHandoff, onLead } from '@/demo-hooks';
 import docsCases from '@/evals/docs.eval.json';
 import docsPlCases from '@/evals/docs-pl.eval.json';
+import { teamSlack } from '@/slack';
 
 // The demo's chat handlers, in a module of their own: a route file may export only HTTP methods,
 // and the cron route (app/api/cron/sweep) needs `sweep()` too (docs/admin.md, step 5).
@@ -38,6 +39,9 @@ export const chat: ChatHandlers = createChatHandler({
   // "Talk to a person" and the lead form: to a test webhook or the log, never to a person.
   onHandoff,
   onLead,
+  // With SLACK_* set, the demo bot's handoffs become live chats in a Slack thread, and the other
+  // bots' requests are posted there one way (slack.ts).
+  ...(teamSlack ? { liveChannel: teamSlack } : {}),
   // All bots of the demo together, per UTC day.
   limits: { globalDailyTokens: 2_000_000, ...(shared ? { store: upstashStore() } : {}) },
   // A visitor whose connection drops resumes the answer on any instance; without Upstash, only on
@@ -45,7 +49,7 @@ export const chat: ChatHandlers = createChatHandler({
   ...(shared ? { resume: { log: upstashTurnLog() } } : {}),
   // `askdare eval` runs site/evals/ against this route (docs/eval.md). Only a holder of
   // CHAT_SECRET reaches it; eval turns count toward the bots' daily budgets. The console's Tests
-  // view runs `cases` for a developer: the same docs cases, and two support cases for the e2e
+  // view runs `cases` for a developer: the same docs cases, and two demo bot cases for the e2e
   // tests (site/console-cases/, outside site/evals/ so a live run doesn't read them).
   // The docs cases' graded checks need a grader model (ASKDARE_EVAL_GRADER_MODEL); without it a
   // run that reaches one stops, so pick deterministic cases with `--case`.

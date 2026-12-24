@@ -23,7 +23,7 @@ function ratings(page: Page): Record<string, unknown>[] {
 }
 
 for (const [where, url, scope] of [
-  ['in the iframe widget', `${APP}/api/chat/embed/support`, 'body'],
+  ['in the iframe widget', `${APP}/api/chat/embed/demo`, 'body'],
   ['inside a page', `${APP}/inline`, '[data-askdare-root]'],
 ] as const) {
   test(`rates an answer, comments on a 👎 and takes the rating back ${where}`, async ({ page }) => {
@@ -101,7 +101,7 @@ test('skips the question after a 👎 with Escape or Skip', async ({ page }) => 
 });
 
 test('shows no rating buttons for a bot that turned them off', async ({ page }) => {
-  await page.goto(`${APP}/api/chat/embed/care`);
+  await page.goto(`${APP}/api/e2e-live/embed/live`);
   const reply = await ask(page.locator('body'), 'Hello');
   await expect(reply).toContainText('You said: Hello');
   await expect(page.getByRole('group', { name: 'Rate this answer' })).toHaveCount(0);

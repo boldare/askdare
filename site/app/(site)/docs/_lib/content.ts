@@ -55,12 +55,13 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
       'recipe-travel-desk',
     ],
   },
-  { title: 'Look and feel', pages: ['styling', 'themes', 'texts', 'react'] },
+  { title: 'Look and feel', pages: ['styling', 'themes', 'texts', 'react', 'ai-sdk', 'ag-ui'] },
   {
     title: 'Running it',
     pages: [
       'deployment',
       'own-your-data',
+      'providers',
       'going-public',
       'guardrails',
       'costs',

@@ -1,5 +1,5 @@
 // @boldare/askdare/react (ADR-0011): flat named exports; write `import * as Chat from …`.
-export type { ChatStyles } from '../chat/config';
+export type { ChatLook, ChatStyles } from '../chat/config';
 export type { DefaultChatProps } from './default-chat';
 export { DefaultChat } from './default-chat';
 export type {
@@ -18,6 +18,7 @@ export type {
   ChatFormOption,
   ChatHumanCheck,
   ChatMessage,
+  ChatNotice,
   ChatPhase,
   ChatState,
   ChatWidget,
@@ -44,9 +45,11 @@ export type {
   LoadEarlierProps,
   MarkdownProps,
   MessageApproval,
+  MessageAuthorProps,
   MessageFilesProps,
   MessageForm,
   MessageListProps,
+  MessageNoticesProps,
   MessageProps,
   MessagesProps,
   MessageTextProps,
@@ -85,8 +88,10 @@ export {
   LoadEarlier,
   Markdown,
   Message,
+  MessageAuthor,
   MessageFiles,
   MessageList,
+  MessageNotices,
   Messages,
   MessageText,
   Panel,

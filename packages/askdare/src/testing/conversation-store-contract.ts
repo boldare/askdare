@@ -1,3 +1,4 @@
+import { liveStateNote, personItems, visitorItems } from '../conversations/handoff-notes';
 import {
   type ConversationStore,
   type StoredItem,
@@ -156,6 +157,23 @@ export function conversationStoreContract(
       const page = await store.page(id, { limit: 100 });
       expect(page.items.map(comparable)).toEqual(written.map(comparable));
       expect(page.before).toBe(undefined);
+    });
+
+    test("keeps a live chat's notes and messages together, in order (ADR-0044)", async (store, create) => {
+      const id = await create();
+      const at = Date.UTC(2026, 11, 19);
+      const before = await store.append(id, turn(1));
+      const written = [
+        liveStateNote('waiting', at, 'C0123:1700000000.000100'),
+        ...visitorItems('Is anyone there?', at + 1),
+        liveStateNote('live', at + 2, 'C0123:1700000000.000100'),
+        ...personItems('Yes, I am here.', at + 2, 'Anna'),
+      ];
+      // A person's message is appended against the version read, like a turn's items.
+      await store.append(id, written.slice(0, 3), items ? { expect: before } : {});
+      await store.append(id, written.slice(3));
+      const page = await store.page(id, { limit: 100 });
+      expect(page.items.slice(4).map(comparable)).toEqual(written.map(comparable));
     });
 
     test('keeps conversations apart', async (store, create) => {

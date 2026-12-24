@@ -1,0 +1,50 @@
+: ok
+
+id: 1
+event: user.ack
+data: {"type":"user.ack","messageId":"msg-1"}
+
+id: 2
+event: message.start
+data: {"type":"message.start","messageId":"msg-2"}
+
+id: 3
+event: tool.status
+data: {"type":"tool.status","messageId":"msg-2","callId":"call_1","name":"book_call","state":"running"}
+
+id: 4
+event: tool.status
+data: {"type":"tool.status","messageId":"msg-2","callId":"call_1","name":"book_call","state":"done"}
+
+id: 5
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"Booked: "}
+
+id: 6
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"see "}
+
+id: 7
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"you "}
+
+id: 8
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"on "}
+
+id: 9
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"Tuesday "}
+
+id: 10
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"at "}
+
+id: 11
+event: text.delta
+data: {"type":"text.delta","messageId":"msg-2","delta":"10:00."}
+
+id: 12
+event: message.end
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","resumeToken":"resume-1","feedback":{"handle":"feedback-1","key":"d42d88a0e204d91f596b639a55badc60"},"ai":true}
+
