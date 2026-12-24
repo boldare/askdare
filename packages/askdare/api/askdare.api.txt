@@ -1350,6 +1350,27 @@ interface ChatHandoffReport {
    */
   readonly transcript?: readonly ChatHandoffMessage[] | undefined;
 }
+/** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
+interface HandoffCheck {
+  readonly status: "ok" | "warn" | "fail";
+  readonly title: string;
+  /** What to do about a warning or failure. */
+  readonly fix?: string | undefined;
+}
+/**
+ * What `onHandoff` takes: a function that delivers one request for a person, such as
+ * `webhookHandoff()` or an add-on's. Any function of a report will do.
+ */
+interface HandoffTransport {
+  (report: ChatHandoffReport): void | Promise<void>;
+  /**
+   * Optional: small live checks for `askdare doctor`, such as whether the vendor takes the key.
+   * They deliver nothing. At most three findings are shown.
+   */
+  diagnose?(options?: {
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<readonly HandoffCheck[]>;
+}
 /** Why a live chat ended, as the channel is told: so the person learns it in their own tool. */
 type LiveEndReason = "person" | "idle" | "missed" | "gone";
 /**
@@ -1436,13 +1457,13 @@ interface LiveChannel {
     readonly events: readonly LiveEvent[];
   }>;
 }
-export { ChatHandoffReport as a, ChatHandoffMessage as i, LiveEndReason as n, LiveEvent as r, LiveChannel as t };
+export { ChatHandoffReport as a, ChatHandoffMessage as i, LiveEndReason as n, HandoffCheck as o, LiveEvent as r, HandoffTransport as s, LiveChannel as t };
 
 // ==== next.d.ts ====
 import { F as AdminStore, G as ChatUsageReport, H as ChatCompactionReport, J as MessageEndReason, U as ChatTokenUsage, W as ChatToolCallReport, Y as ChatForm, a as FileStore, i as RateLimitStore, l as VisitorIdentity, n as TurnEventLog, q as ErrorCode, tt as ConversationStore } from "./turn-log.js";
 import { G as ThemeVariants, S as BotModel, U as PresetName, a as BotHandle, it as AdminRole, tt as AdminDashboard } from "./define-bot.js";
 import "zod";
-import { a as ChatHandoffReport, i as ChatHandoffMessage, n as LiveEndReason, r as LiveEvent, t as LiveChannel } from "./live.js";
+import { a as ChatHandoffReport, i as ChatHandoffMessage, n as LiveEndReason, o as HandoffCheck, r as LiveEvent, s as HandoffTransport, t as LiveChannel } from "./live.js";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
   readonly images: boolean;
@@ -1920,7 +1941,7 @@ interface ChatHandlerOptions {
    * the deadline means the request failed (`onError` gets the error's name only). Required when a
    * bot turns `handoff` on. The report carries contact details: treat it as personal data.
    */
-  readonly onHandoff?: (report: ChatHandoffReport) => void | Promise<void>;
+  readonly onHandoff?: HandoffTransport;
   /**
    * Where live chats happen (ADR-0044), such as `slackLiveChannel()` from `@boldare/askdare-slack`.
    * Required when a bot sets `handoff.live`. Its vendor calls `POST <basePath>/handoff/<name>`,
@@ -2131,7 +2152,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffEmail, LiveChannel, LiveEndReason, LiveEvent, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, LiveChannel, LiveEndReason, LiveEvent, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { _ as ChatFormField, a as ToolResults, b as FormFieldType, c as ChatConfig, d as ChatStyles, f as ChatWidget, g as ChatForm, h as ThemeVariants, i as ToolRenderers, l as ChatHumanCheck, m as PresetName, n as LinkProps, o as ToolResultsProps, r as ToolRendererProps, s as ChatAttachments, t as Link, u as ChatLook, v as ChatFormOption, x as FormPurpose, y as FormFieldErrors } from "./tool-results.js";
