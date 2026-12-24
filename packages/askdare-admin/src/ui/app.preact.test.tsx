@@ -172,6 +172,53 @@ describe('dashboard app', () => {
     render(null, root);
   });
 
+  it('shows a cost that may miss a billed call as "at least"', async () => {
+    const row = {
+      day: '2026-11-25',
+      bot: 'support',
+      model: 'vendor/model',
+      turns: 3,
+      failed: 0,
+      unanswered: 0,
+      tokens: { input: 1000, cachedInput: 0, output: 100 },
+      cost: 2,
+      webSearchCalls: 0,
+      webSearchCost: 0,
+    };
+    const days = answers['days'] as { from: string; to: string; totals: object };
+    const versions = answers['versions'] as { versions: readonly object[] };
+    const host: DashboardHost = {
+      call: async (action) =>
+        action === 'days'
+          ? {
+              ...days,
+              from: '2026-11-24',
+              to: '2026-11-25',
+              models: [row, { ...row, day: '2026-11-24', cost: 1, costAtLeast: true }],
+              totals: { ...days.totals, turns: 6, cost: 3, costAtLeast: true },
+            }
+          : action === 'versions'
+            ? { ...versions, versions: [{ ...versions.versions[0], costAtLeast: true }] }
+            : answers[action],
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={host} />, root));
+    await flush();
+    await act(() => click(root, 'Overview'));
+    await flush();
+    const table = (index: number) =>
+      [...(root.querySelectorAll('tbody')[index]?.querySelectorAll('tr') ?? [])].map(
+        (line) => line.textContent,
+      );
+    expect(root.querySelector('.ad-tile')?.textContent).toBe('Costat least 3.00');
+    // Only the day it concerns, and the model's sum over both.
+    expect(table(0)[0]).toContain('2026-11-252.00');
+    expect(table(0)[1]).toContain('2026-11-24at least 1.00');
+    expect(table(1)[0]).toContain('at least 3.00');
+    render(null, root);
+  });
+
   it('opens the console review when it has one, and comes back to the same view', async () => {
     const reviewed: string[] = [];
     const withReview: DashboardHost = { ...host, review: (ref) => reviewed.push(ref) };

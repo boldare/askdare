@@ -194,6 +194,7 @@ Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the 
 - Attached files aren't sent to moderation.
 - askdare keeps no scores. When moderation blocks a message, the report to `onError` names the categories, never the text.
 - For bots that check answers, askdare also adds a short fixed note without content to the conversation after each check (`[askdare:allowed]`, `[askdare:withheld]` or `[askdare:replaced]`), and a replacement text from `onOutput` as an answer. A withheld answer stays in the conversation until it is deleted. See [Guardrails](guardrails.md#what-is-stored-and-logged).
+- On [OpenRouter](providers.md#when-something-fails), a message that a guardrail of your account blocked stays in the conversation until it is deleted, with a short fixed note without content after it (`[askdare:blocked]`). askdare doesn't send that message to the provider again.
 
 ### Conversations
 
@@ -277,11 +278,20 @@ defineBot({
 
 The note exists for the transparency duty in Article 50 of the EU AI Act: people should know when they interact with an AI system, unless that is obvious from the context. Who carries the duty, and whether the default note is enough for your site, depends on your role and setup. Check with your legal advisers.
 
+## With OpenRouter
+
+With [`provider: openRouter()`](providers.md) in `createChatHandler`, model requests go to OpenRouter instead of OpenAI, and from there to the company that runs the model.
+
+- **What they get:** the same as under [What each message sends](#what-each-message-sends), with the whole conversation in every request, since it lives in your own store. That includes tool results and passages from your documents, in clear text, and the `safety_identifier`.
+- **What they keep:** by default askdare asks for upstream providers with zero data retention that don't train on prompts. This has limits, such as content that safety checks flag: read [Where messages go](providers.md#where-messages-go) before you write your notice.
+- **What stays at OpenAI:** search queries and documents, if you use `openaiEmbedder()`. If the site ran on OpenAI before, earlier attachments stay in OpenAI Files until they expire, at most 30 days after the upload, also when the visitor deletes the conversation.
+
 ## Subprocessors
 
 | Who | When | What they receive |
 | --- | --- | --- |
-| OpenAI | Always | Everything under [At OpenAI](#at-openai) |
+| OpenAI | Always, unless the handler has [`provider: openRouter()`](providers.md) and nothing else uses OpenAI, such as `openaiEmbedder()` | Everything under [At OpenAI](#at-openai) |
+| OpenRouter, and the company that runs the model | With `provider: openRouter()` | Everything a model request holds. See [With OpenRouter](#with-openrouter) |
 | Cloudflare | With `security.humanVerifier: turnstile(…)` | The visitor's browser runs the Turnstile widget; your server sends its token. See [At Cloudflare](#at-cloudflare) |
 | Upstash | With `@boldare/askdare-upstash` | Rate-limit counters, whose names hold IP addresses, visitor IDs and conversation IDs. With `upstashTurnLog()`, the [turn log](#turn-log): the text of answers being written, for a few minutes |
 | Your hosting provider, such as Vercel or Heroku | Always | Every request to the app, with IP addresses, and the server log |
@@ -331,7 +341,7 @@ There is no previous-secret setting for `IDENTITY_SECRET`. When you change it:
 
 ## For your privacy notice
 
-- [ ] Name OpenAI, and Upstash and Cloudflare if you use them, as processors, and your hosting provider.
+- [ ] Name OpenAI, and Upstash and Cloudflare if you use them, as processors, and your hosting provider. With `provider: openRouter()`, name OpenRouter and the providers it may pass messages to.
 - [ ] If you turn on `moderation`, say that messages or answers are also checked by OpenAI's moderation.
 - [ ] Say that conversations, including what visitors type and attach, are stored by OpenAI until deleted, and how visitors delete them.
 - [ ] Describe the `localStorage` entries and their purpose: the conversation, and the ratings if you use `onFeedback`.

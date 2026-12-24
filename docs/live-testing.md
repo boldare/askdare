@@ -38,6 +38,22 @@ cd spikes/s1-openai && pnpm install --ignore-workspace && pnpm start   # spike S
 
 Both clean up what they create (conversations, files, vector stores).
 
+### OpenRouter
+
+`pnpm smoke openrouter` checks the [OpenRouter](providers.md) path with a second message in a plain conversation, then a turn that calls two tools and a follow-up, a last step without tools, an image and a PDF, a graded answer, two provoked errors and the doctor. It needs no OpenAI key: create a key on OpenRouter with a **credit limit** of 1 USD, copy it, and add it to the same file:
+
+```bash
+printf 'OPENROUTER_API_KEY=%s\n' "$(pbpaste)" >> .env.smoke.local && chmod 600 .env.smoke.local && pbcopy < /dev/null
+pnpm smoke openrouter
+```
+
+- It uses Claude Haiku 5.5; `SMOKE_OPENROUTER_MODEL=<model ID>` picks another one. By list prices, a run should cost under 0.01 USD on Haiku and 0.03 to 0.10 USD on Claude Sonnet 5.6. That is an estimate: no run has happened yet. The test prints what OpenRouter charged (add `--disableConsoleIntercept=true` to see it).
+- `SMOKE_OPENROUTER_REPLIES=before` or `off` tries the other ways to suggest replies, and `SMOKE_OPENROUTER_CACHE=0` leaves out prompt caching.
+- `SMOKE_RECORD=1 pnpm smoke openrouter` also writes the streams of the turn with tools, redacted, to `packages/askdare/src/openai/testing/fixtures/openrouter-live-<n>.sse`. Read them before you commit them; `pnpm test` then replays them in CI.
+- Without `OPENROUTER_API_KEY`, the test is skipped.
+
+This doesn't verify a model for the docs: the probes in `spikes/s6b-open-responses` do ([what a provider must pass](providers.md#what-a-provider-must-pass)).
+
 ### A bot that says it is an AI
 
 After a change to the rule about being an AI, or for a new model, run:
@@ -195,7 +211,7 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
 
 ## 4. Afterwards
 
-- Revoke or rotate the key when you no longer need it, and the S3, R2 and HubSpot keys too.
+- Revoke or rotate the key when you no longer need it, and the OpenRouter, S3, R2 and HubSpot keys too.
 - Delete the Zendesk test client (Admin Center, Apps and integrations, APIs, OAuth clients).
 - Delete the Slack test app (api.slack.com/apps, Basic Information, Delete App), which revokes its token.
 - Check the project's usage page. A full S1 run uses a few tens of thousands of tokens.

@@ -53,6 +53,7 @@ By default there is no database: OpenAI keeps the conversations, and the knowled
 - Resume after a dropped connection is on by default, in memory, which is enough for one server. On Vercel or several instances: `createChatHandler({ resume: { log: upstashTurnLog() } })`. See `docs/configuration.md#resume`.
 - Compaction: `limits: { compactAt: 40_000 }` in `defineBot` (20,000–272,000 tokens), only with a store that keeps the items, such as `postgresConversations()`; the default store never compacts. See `docs/configuration.md#compaction`.
 - Transcripts: askdare stores none. `createChatHandler({ onTranscript })` receives each finished turn's message and answer, for the app to save. See `docs/configuration.md#ontranscript`.
+- Another model provider: `createChatHandler({ provider: openRouter({ models }) })` with `OPENROUTER_API_KEY` runs the handler's bots on OpenRouter; it needs a store that keeps the items. It is a preview: no model is verified yet, so say so, and don't suggest it for production. Never relax `routing` without the owner's decision. See `docs/providers.md`.
 - After the move, `doctor` checks the store's schema and the index's sync; fix what it reports.
 
 Never import from `@boldare/askdare/dist/…` or other internal paths.
@@ -62,7 +63,7 @@ Never import from `@boldare/askdare/dist/…` or other internal paths.
 - `export const maxDuration = 300` must stay a literal in the route file. Don't set `runtime = 'edge'`.
 - Keep `/api/chat` out of `proxy.ts` (or `middleware.ts`) matchers, of `headers()` in `next.config` and of anything that adds `X-Frame-Options`, a Content Security Policy or cookies.
 - The model is the app owner's choice: never invent or swap a model ID; read it from config or ask. Model names change often, so check OpenAI's current model list.
-- Secrets (`OPENAI_API_KEY`, `CHAT_SECRET`) belong in `.env.local` or the host's settings, never in code, instructions or commits. Never print them.
+- Secrets (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `CHAT_SECRET`) belong in `.env.local` or the host's settings, never in code, instructions or commits. Never print them.
 - Bot instructions must contain no secrets: visitors can make the model repeat them.
 - Sites that embed the chat go in `security.allowedOrigins` as exact origins, without wildcards.
 - With `@boldare/askdare/react`: never render `message.text` as HTML (use `MessageText` or `Markdown`); sign a visitor out with `identity={null}`, since `undefined` keeps the current one; a page that passes `identity` must not be cached; on pages with third-party scripts, prefer the script-tag widget.

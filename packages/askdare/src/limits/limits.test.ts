@@ -170,6 +170,24 @@ describe('budgets', () => {
     expect(await spent()).toBe(65 + 40 + 110);
   });
 
+  it('keeps the estimate when the usage is partial or no number (security review)', async () => {
+    const { limits, spent, advance } = setup();
+    const first = await limits.beginTurn(bot, turn('ip', 'v'));
+    await first.settle({ ...usage(0, 0), partial: true }, 'conv_1');
+    expect(await spent()).toBe(110);
+    advance(61_000);
+    // The next turn still counts a history, though the provider reported none.
+    const second = await limits.beginTurn(bot, turn('ip', 'v', 'conv_1'));
+    expect(await spent()).toBe(110 + 110 + 110);
+    for (const broken of [usage(Number.NaN, 1), usage(-500, 1), usage(Infinity, 0)]) {
+      await second.settle(broken, 'conv_1');
+      expect(await spent()).toBe(330);
+    }
+    // What is known already is more than the estimate.
+    await second.settle({ ...usage(400, 25), partial: true }, 'conv_1');
+    expect(await spent()).toBe(110 + 425);
+  });
+
   it('rejects a turn that would exceed the bot budget and refunds the partial reservation', async () => {
     const { limits, spent } = setup();
     for (let index = 0; index < 9; index += 1) {
@@ -346,6 +364,28 @@ describe('budgets', () => {
     await Promise.all(begun.map((each, id) => each.settle(usage(199_000, 100), `conv_${id}`)));
     expect(await spent()).toBe(9 * 199_100);
     expect(await spent(ip(0))).toBe(199_100);
+  });
+
+  it("keeps each budget's own share when the usage is unknown or partial", async () => {
+    const { limits, spent } = setup();
+    const wide = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: { maxOutputTokens: 500, dailyTokens: 2_000_000, dailyTokensPerIp: 200_000 },
+    });
+    const ip = 'ask:ti:support:ip:2026-10-29';
+    await limits.countLiveText('conv_1', 400_000);
+    const begun = await limits.beginTurn(wide, turn('ip', 'v', 'conv_1'));
+    for (const unknown of [{ ...usage(0, 0), partial: true as const }, usage(Number.NaN, 1)]) {
+      await begun.settle(unknown, 'conv_1');
+      expect(await spent()).toBe(200_510);
+      expect(await spent(ip)).toBe(150_000);
+    }
+    // What is known already is more than the address's share, not more than the bot's.
+    await begun.settle({ ...usage(170_000, 0), partial: true }, 'conv_1');
+    expect(await spent()).toBe(200_510);
+    expect(await spent(ip)).toBe(170_000);
   });
 
   it('holds and gives back each budget its own share across tool rounds', async () => {

@@ -39,7 +39,7 @@ import { evalFingerprints } from './eval-fingerprint';
 import type { HandlerConfig } from './handler';
 import { bearerToken, errorResponse, jsonResponse, MAX_BODY_BYTES, readBytes } from './http';
 import { hookError, streamTurn } from './stream-turn';
-import type { ChatUsageReport } from './usage-report';
+import { type ChatUsageReport, providerField } from './usage-report';
 
 /**
  * `createChatHandler({ eval })` (ADR-0035): turns on `POST <basePath>/eval` for `askdare eval`.
@@ -582,7 +582,8 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         // The CLI went away: nobody reads the result, but the call may have been billed.
         const stopped = request.signal.aborted;
         const used = outcome?.usage ?? ZERO_USAGE;
-        if (outcome) {
+        // Without usage the reservation stays, as a turn's does.
+        if (outcome && !outcome.usageMissing) {
           await reservation.settle(used).catch((error: unknown) => report(toAskdareError(error)));
         }
         const model = outcome?.model ?? grader.model;
@@ -603,6 +604,8 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
           usage: used,
           steps: 1,
           tools: [],
+          ...(outcome?.costUsd === undefined ? {} : { costUsd: outcome.costUsd }),
+          ...providerField(gateway),
         });
         if (stopped) return errorResponse(new AskdareError('timeout'));
         if (failure) {

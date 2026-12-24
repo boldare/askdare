@@ -4,6 +4,7 @@
 - **Date:** 2026-11-23
 - **Extends:** [ADR-0002](0002-openai-only-no-leaked-types.md). The official `openai` SDK, the Responses wire format, `src/openai/` as the only module that imports `openai`, and no foreign types in the public API all stay. ADR-0002's "OpenAI only" becomes "OpenAI by default, other providers through profiles", from 0.9.
 - **Amends, for Claude only:** [ADR-0015](0015-reply-options.md) variant A (decision 6).
+- **Extended by:** [ADR-0042](0042-provider-profiles.md) (proposed): the profile's public API, its options and refusals, and the criteria for the verified list.
 - **Evidence:** spikes S6a ([findings](../../spikes/s6-claude/FINDINGS.md)) and S6b ([findings](../../spikes/s6b-open-responses/FINDINGS.md)).
 
 ## Context
@@ -25,7 +26,7 @@ Both spikes need what 0.6 builds anyway: conversation state outside the provider
    - **capabilities:** `allowed_tools` (without it, `suggest_replies` is dropped from the tool list on a later step instead), moderation, files, transcription and hosted search, checked by `defineBot` and `createChatHandler` at startup rather than failing at runtime;
    - **the forced-last-step note:** a line in the instructions that tools are unavailable, for models that return nothing under `tool_choice: 'none'`, plus a lower output limit on that step;
    - **an error classifier** on top of today's mapping: 402 and an unknown model become `bot_unavailable`, a context-length message becomes `error.conversationTooLong`, and a `store` or `previous_response_id` refusal is a configuration error that `doctor` reports.
-3. **Supported in 0.9:** OpenAI (`conversations` or `stateless`) and OpenRouter (`stateless`). Each profile is supported **for verified models only**, listed in the docs, not in code (the library names no model IDs). A model is verified by rerunning S6b's probes (`spikes/s6b-open-responses/`): stream conformance, parallel calls, `suggest_replies`, the forced last step, replay and errors. Claude Haiku 5.5 through OpenRouter passed; `gpt-oss-120b` did not.
+3. **Supported in 0.9:** OpenAI (`conversations` or `stateless`) and OpenRouter (`stateless`). Each profile is supported **for verified models only**, listed in the docs, not in code (the library names no model IDs). A model is verified by rerunning S6b's probes (`spikes/s6b-open-responses/`): stream conformance, parallel calls, `suggest_replies`, the forced last step, replay and errors. Claude Haiku 5.5 through OpenRouter passed; `gpt-oss-120b` did not. *(2026-12-24: that pass was S6b's own copy of the turn loop, in November. It doesn't put a model on the list: [ADR-0042](0042-provider-profiles.md), decision 9, sets what verified means now, and no model has passed it yet.)*
 4. **Hugging Face and local servers (Ollama and others): not verified in 0.6, and left open.** The profile shape above is meant to take them; a profile for each is added once a verification run passes. What that run must look at:
    - errors that arrive as HTTP 200 with `response.failed` (Hugging Face), which need the classifier to read the status out of the in-stream error;
    - Hugging Face refusing `allowed_tools`, which needs the fallback in decision 2;

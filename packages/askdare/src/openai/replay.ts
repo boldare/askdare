@@ -9,6 +9,7 @@ import { newItemId } from '../conversations/items';
 import type { CompactionModel, StoredItem, StoredPart } from '../conversations/port';
 import { type CitationContext, textCitations, withConsulted } from './citations';
 import { type InlineFiles, type MissingFiles, toResponseInput } from './items';
+import type { ProviderProfile } from './profiles/profile';
 
 /** The `provider` of native items written by OpenAI models. */
 const PROVIDER = 'openai';
@@ -24,9 +25,18 @@ export function modelFamily(model: string): string {
   return model.replace(/-\d{4}-\d{2}-\d{2}$/, '').replace(/-[a-z]+$/, '');
 }
 
-/** The model a bot's conversations are replayed to, for `context()` and compaction items. */
-export function compactionModel(model: string): CompactionModel {
-  return { provider: PROVIDER, family: modelFamily(model) };
+/**
+ * The model a bot's conversations are replayed to, for `context()`, reasoning and compaction items.
+ * On another provider the family is the whole model ID: OpenAI's families say nothing there, and
+ * reasoning that one model wrote may be refused by the next.
+ */
+export function compactionModel(
+  model: string,
+  profile?: ProviderProfile | undefined,
+): CompactionModel {
+  return profile
+    ? { provider: profile.id, family: model }
+    : { provider: PROVIDER, family: modelFamily(model) };
 }
 
 /**
@@ -38,39 +48,63 @@ export function promptCacheKey(bot: Bot): string {
 }
 
 /**
+ * An assistant message's ID as another provider gets it: OpenAI's `msg_` form, which OpenRouter's
+ * examples use, from the stored ID, so every replay sends the same bytes. The item goes back in
+ * its output form rather than as a plain string: S6b replayed that form with every upstream it
+ * tried, it is the one OpenRouter documents, and it can carry a refusal.
+ */
+function outputMessageId(stored: string): string {
+  return `msg_${stored
+    .replace(/^(?:itm|msg)_/, '')
+    .replace(/\W/g, '')
+    .slice(0, 60)}`;
+}
+
+/** Whether a stored part gives an output message any text. */
+const hasText = (part: StoredPart): boolean =>
+  (part.type === 'text' || part.type === 'refusal') && part.text.trim() !== '';
+
+/**
  * A stored item as input for a stateless request (`store: false`), or nothing when the model
  * mustn't see it. Deterministic, so a replayed turn renders the same tokens every time and the
  * prompt cache keeps matching (ADR-0024, decision 3):
  * - assistant messages go back in their output form, with their phase;
- * - native OpenAI items go back as they came, reasoning only to the model family that wrote it;
+ * - native items go back as they came, only to the provider that wrote them, and reasoning only to
+ *   its model family;
  * - everything else as `toResponseInput` writes it for an OpenAI conversation, with a placeholder
  *   for each file in `missing`, and the file store's files inline from `inline`.
  */
 export function toReplayInput(
   item: StoredItem,
-  family: string,
+  model: CompactionModel,
   missing?: MissingFiles,
   inline?: InlineFiles,
 ): ResponseInputItem | undefined {
   if (item.type === 'native') {
-    if (item.provider !== PROVIDER) return undefined;
-    if (item.family !== undefined && item.family !== family) return undefined;
+    if (item.provider !== model.provider) return undefined;
+    if (item.family !== undefined && item.family !== model.family) return undefined;
     return item.data as ResponseInputItem;
   }
   if (item.type === 'message' && item.role === 'assistant') {
+    const elsewhere = model.provider !== PROVIDER;
+    const parts = elsewhere ? item.parts.filter(hasText) : item.parts;
+    // An answer can end up empty, as when it was only a marker; OpenRouter refuses such a message.
+    if (elsewhere && parts.length === 0) return undefined;
     return {
       type: 'message',
+      // OpenAI doesn't need the output message's ID in a stateless request, whatever the SDK types
+      // say. OpenRouter documents it as required.
+      ...(elsewhere ? { id: outputMessageId(item.id) } : {}),
       role: 'assistant',
       status: 'completed',
       ...(item.phase ? { phase: item.phase } : {}),
-      content: item.parts.flatMap((part): Record<string, unknown>[] =>
+      content: parts.flatMap((part): Record<string, unknown>[] =>
         part.type === 'refusal'
           ? [{ type: 'refusal', refusal: part.text }]
           : part.type === 'text'
             ? [{ type: 'output_text', text: part.text, annotations: [] }]
             : [],
       ),
-      // The SDK types want the output message's ID, which a stateless request doesn't need.
     } as unknown as ResponseInputItem;
   }
   return toResponseInput(item, missing, inline);
@@ -79,11 +113,11 @@ export function toReplayInput(
 /** Stored items as the input of a stateless request, oldest first. */
 export function replayInput(
   items: readonly StoredItem[],
-  family: string,
+  model: CompactionModel,
   missing?: MissingFiles,
   inline?: InlineFiles,
 ): ResponseInputItem[] {
-  return items.flatMap((item) => toReplayInput(item, family, missing, inline) ?? []);
+  return items.flatMap((item) => toReplayInput(item, model, missing, inline) ?? []);
 }
 
 function messageParts(message: ResponseOutputMessage, context: CitationContext): StoredPart[] {
@@ -116,7 +150,7 @@ const NATIVE: ReadonlySet<string> = new Set(['reasoning', 'file_search_call', 'w
  */
 export function fromResponseOutput(
   output: ResponseOutputItem,
-  family: string,
+  model: CompactionModel,
   context: CitationContext,
 ): StoredItem | undefined {
   const id = newItemId();
@@ -142,6 +176,6 @@ export function fromResponseOutput(
   const data = toResponseInputItem(output);
   if (!data) return undefined;
   return output.type === 'reasoning'
-    ? { id, type: 'native', provider: PROVIDER, family, data }
-    : { id, type: 'native', provider: PROVIDER, data };
+    ? { id, type: 'native', provider: model.provider, family: model.family, data }
+    : { id, type: 'native', provider: model.provider, data };
 }
