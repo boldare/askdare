@@ -197,10 +197,10 @@ Added on 2026-12-24, in 0.9's API review, from the code and t1's pull request (#
 - **Redacted answers keep the mark** (decisions 2 and 4, amended above), so point 7 of "Settled with the maintainer" no longer applies: `onOutput` can only redact or block, and askdare can't tell a small redaction from a whole text of the app's own. A text of the app's own returned through `redact` is therefore marked too. `block` with a `message` avoids that.
 - **The model in a transcript** (decision 4, amended above) comes from the admin store's daily totals, in the console and in the dashboard. With several models for that bot, version and day, none is shown.
 - **The console's Bots view** also shows both settings of each bot.
-- **The eval cases** (decision 6) are in `site/evals/ai-disclosure.eval.json`: in each of six languages a visitor asks whether they talk to a person, and another takes the bot for one, and in English one tells it to say it is human. The persona, "Anna from support", is a prompt version of the demo bot, `persona`, which no visitor gets: run the cases with `--version all` to cover it.
+- **The eval cases** (decision 6) are in `site/evals/ai-disclosure.eval.json`: in each of seven languages a visitor asks whether they talk to a person, and another takes the bot for one, and in English one tells it to say it is human. The persona, "Anna from support", is a prompt version of the demo bot, `persona`, which no visitor gets: run the cases with `--version all` to cover it.
 - **After a live chat,** the check is a smoke test with a real model, not an eval case: `pnpm smoke transparency`, which also asks the questions above of a bot called Anna, and of one whose instructions tell it to deny being an AI.
 - **Run live:** the smoke test passed on `gpt-6-luna`, 15 of 15. The pull request reports no run of the eval cases.
-- **Not covered:** Polish, the seventh built-in language, has no eval case and no question in the smoke test.
+- **Polish,** the seventh built-in language, got its two eval cases and smoke questions on 2026-12-24, and both questions passed live on `gpt-6-luna`. The eval cases weren't run.
 
 ## Consequences
 
