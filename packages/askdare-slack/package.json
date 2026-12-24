@@ -51,9 +51,9 @@
     "provenance": true
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@boldare/askdare": "workspace:^",
-    "marked": "18.4.1",
+    "marked": "18.4.2",
     "publint": "^0.3.25",
     "tsdown": "^0.23.10"
   }

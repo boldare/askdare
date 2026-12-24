@@ -80,8 +80,7 @@ type AskdareFormResult =
 
 /** What `handoff` resolves to: the handoff's state with a form to fill in first, or an error to show. */
 type AskdareHandoffResult =
-  | { readonly state: HandoffState; readonly form?: AskdareFormData }
-  | { readonly error: string };
+  { readonly state: HandoffState; readonly form?: AskdareFormData } | { readonly error: string };
 
 /** A `ChatTransport` for `useChat`, with what askdare's own chat can do beside sending. */
 export interface AskdareTransport<TOOLS extends UITools = UITools>

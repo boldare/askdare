@@ -213,9 +213,7 @@ export const GRADED_CHECKS: readonly ['reference', 'declines', 'rubric', 'answer
 ];
 
 export type EvalCheckName =
-  | (typeof DETERMINISTIC_CHECKS)[number]
-  | (typeof GRADED_CHECKS)[number]
-  | 'grounded';
+  (typeof DETERMINISTIC_CHECKS)[number] | (typeof GRADED_CHECKS)[number] | 'grounded';
 
 /** Where an issue is, as `cases[3].expect.facts`: field names only, never a value. */
 export function issuePath(path: readonly PropertyKey[]): string {

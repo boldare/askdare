@@ -111,8 +111,7 @@ export interface EvalDependencies {
 }
 
 type Reporter =
-  | { readonly kind: 'pretty' }
-  | { readonly kind: 'junit' | 'json'; readonly file: string };
+  { readonly kind: 'pretty' } | { readonly kind: 'junit' | 'json'; readonly file: string };
 
 interface EvalOptions {
   readonly url: string;

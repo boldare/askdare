@@ -152,8 +152,7 @@ const EN = {
 const PLURAL_BASES = ['message.attachments'] as const;
 const PLURAL_FORMS = ['zero', 'one', 'two', 'few', 'many', 'other'] as const;
 export type TextKey =
-  | keyof typeof EN
-  | `${(typeof PLURAL_BASES)[number]}.${(typeof PLURAL_FORMS)[number]}`;
+  keyof typeof EN | `${(typeof PLURAL_BASES)[number]}.${(typeof PLURAL_FORMS)[number]}`;
 export type Texts = Readonly<Record<TextKey, string>>;
 
 /** A built-in translation: every key of the English dictionary, plus the plural forms it needs. */

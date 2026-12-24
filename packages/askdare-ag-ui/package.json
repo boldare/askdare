@@ -56,7 +56,7 @@
   },
   "devDependencies": {
     "@ag-ui/client": "1.0.5",
-    "@arethetypeswrong/cli": "^0.18.5",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@boldare/askdare": "workspace:^",
     "@boldare/askdare-client": "workspace:*",
     "publint": "^0.3.25",
