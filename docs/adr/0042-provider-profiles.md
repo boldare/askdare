@@ -118,7 +118,8 @@ The profile's classifier runs before today's mapping. It reads the HTTP status a
 
 | Signal | askdare error |
 | --- | --- |
-| 401 `authentication`; 403 `permission_denied` (a budget or guardrail on the key included) | `bot_unavailable` |
+| 401 `authentication`; 403 `permission_denied` (a budget on the key included) | `bot_unavailable` |
+| 403 where a guardrail on the key blocked the message's content (the error has `patterns` or `reasons`) | `content_blocked`: it concerns that message, not the setup. The patterns are never logged |
 | 402 `payment_required` | `bot_unavailable` |
 | 402 with `metadata.limit_source: 'openrouter_in_flight_budget'` | `upstream_error` with its `Retry-After`: it passes by itself |
 | 404, or 400 with "not a valid model ID" | `bot_unavailable` |
@@ -136,8 +137,8 @@ The profile's classifier runs before today's mapping. It reads the HTTP status a
 
 **Recommended:** an optional `costUsd` on each step's report and on `ChatUsageReport`: what the provider says it charged, in US dollars. It is absent on OpenAI.
 
-- A turn's `costUsd` is set only when every model call of the turn reported one, so it is never a partial sum. It is also absent for requests on the app's own upstream key (`is_byok`), where OpenRouter's figure leaves out the upstream's bill.
-- **The admin records carry it, and the dashboard prefers it** over the app's `prices` for a row whose turns all reported one. Any other row uses `prices`, as today. This matters because an open-weight model has no single price: it depends on which upstream served the request. askdare still holds no price table.
+- A turn's `costUsd` on `onUsage` is set only when every model call of the turn reported one and none was retried, so it is never a partial sum. It is also absent for requests on the app's own upstream key (`is_byok`), where OpenRouter's figure leaves out the upstream's bill.
+- **The admin records carry it, and the dashboard prefers it** over the app's `prices`. When some of a row's turns were stopped, failed or retried, the row keeps the known sum and the number of turns it doesn't cover, and the dashboard shows "at least X". A row without any reported cost uses `prices`, as today. This matters because an open-weight model has no single price: it depends on which upstream served the request. askdare still holds no price table.
 - `dailyTokens` budgets keep counting tokens. A budget in money is a separate decision.
 - **OpenTelemetry:** `gen_ai.provider.name` comes from the profile's `id` (`openai` or `openrouter`) instead of the constant.
 
