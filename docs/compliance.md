@@ -72,10 +72,11 @@ defineBot({
 
 The attribute's name and value come from a [W3C Community Group report](https://w3c-cg.github.io/ai-content-disclosure/), which isn't a W3C standard. It changes nothing a visitor sees: the visible notice stays the note above.
 
-An answer that `onOutput` redacted has **no mark**: what the visitor sees is the text your hook returned, and askdare can't tell a small redaction from a text of your own. Nor has a message a person wrote in a live chat, or a fixed text such as the greeting or an error. `transparency: { marking: false }` turns the marks off for a bot; the `ai` in your own records still states the fact.
+An answer that `onOutput` redacted **keeps the mark**, since what is left is still the model's. askdare can't tell a small redaction from a whole text of your own, so that text is marked too: to refuse an answer in your own words, return `block` with a `message` instead. A message a person wrote in a live chat has no mark, nor has a fixed text such as the greeting or an error. `transparency: { marking: false }` turns the marks off for a bot; the `ai` in your own records still states the fact.
 
 **What the marks don't cover.**
 
+- **An answer that broke off.** The mark comes when an answer ends, so the part shown before an error or a timeout has none.
 - **Text that leaves the chat:** copied, forwarded, in a screenshot, or sent on by your code. Only a watermark travels with the words.
 - **Proof.** The marks aren't digitally signed. Anyone who can change the page can remove or add them.
 - **The watermark's place.** They don't replace it, and they don't replace the visible notice of Article 50(1).

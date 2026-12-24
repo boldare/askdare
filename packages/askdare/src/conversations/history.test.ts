@@ -86,7 +86,7 @@ describe('historyPageFromItems: the answers the model wrote (ADR-0045)', () => {
     parts: [{ type: 'text', text }],
   });
 
-  it('lists them, and neither a visitor’s, a person’s nor a replaced one', () => {
+  it('lists them, a redacted one included, and neither a visitor’s nor a person’s', () => {
     const { messages, generated } = historyPageFromItems(
       [
         user,
@@ -107,7 +107,7 @@ describe('historyPageFromItems: the answers the model wrote (ADR-0045)', () => {
       'Hi',
       'Call [phone].',
     ]);
-    expect(generated).toEqual(['itm_1']);
+    expect(generated).toEqual([messages[1]?.id, messages[5]?.id]);
   });
 });
 

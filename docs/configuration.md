@@ -115,8 +115,8 @@ defineBot({
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `marking` | `true` | Marks every answer the model wrote for software: `ai: true` in the [protocol](protocol.md#answers-generated-by-ai), `ai-disclosure="ai-autonomous"` on the answer's element, and `ai` in the adapters. Visitors see no difference. |
-| `selfDisclosure` | `true` | Appends a rule to the instructions, about 60 tokens per model call: when the visitor asks whether they are talking to a person, or seems to think so, the bot says it is an AI assistant, whatever persona your instructions give it. |
+| `marking` | `true` | Marks every finished answer the model wrote for software: `ai: true` in the [protocol](protocol.md#answers-generated-by-ai), `ai-disclosure="ai-autonomous"` on the answer's element, and `ai` in the adapters. Visitors see no difference. |
+| `selfDisclosure` | `true` | Appends a rule to the instructions, about 60 tokens per model call: when the visitor asks whether they are talking to a person, or seems to think so, the bot is told to say it is an AI assistant, whatever persona your instructions give it. It is an instruction to a model, not a guarantee. |
 
 `askdare doctor` lists each one you turn off as information. Neither changes the visible note, `widget.disclosure`. What the law asks, and what the marks don't cover, is in [Compliance](compliance.md#marking-of-generated-content).
 
@@ -621,7 +621,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `input` | `string` | What the visitor sent, after `onInput`. Empty when they sent only files. |
 | `attachments` | `number` | How many files the visitor attached. |
 | `answer` | `string \| undefined` | The answer the visitor saw, with its `[n]` source markers. The replacement when output checks replaced it; `undefined` when they withheld it. |
-| `ai` | `boolean` | Whether the model wrote the answer: `false` when output checks replaced it. It states the fact even with [`transparency.marking: false`](#transparency). |
+| `ai` | `boolean` | Whether `answer` has text the model wrote, one that `onOutput` redacted included: `false` for a withheld answer or one without text. It states the fact even with [`transparency.marking: false`](#transparency). |
 | `citations` | `ChatTranscriptCitation[]` | The sources shown with the answer: `index` (the `[n]` marker), `title` and `url` when there is one. Empty for a withheld answer. |
 | `check` | `'allowed' \| 'replaced' \| 'withheld'` | What output checks decided. Absent for bots without them. |
 | `reason` | `string` | Why the answer ended: `completed`, `max_steps`, `max_output_tokens` or `content_filter`. |

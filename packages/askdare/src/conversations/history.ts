@@ -240,10 +240,9 @@ function readTurns(
   knowledge: boolean,
   approve: ApprovalReader | undefined,
   names: boolean,
-): { messages: HistoryMessage[]; turns: Turn[]; replacements: ReadonlySet<string> } {
+): { messages: HistoryMessage[]; turns: Turn[] } {
   const messages: HistoryMessage[] = [];
   const turns: Turn[] = [];
-  const replacements = new Set<string>();
   const outputs = new Map<string, string>();
   const newTurn = (): Turn => ({ calls: [], answer: undefined, plain: true, notes: [], live: [] });
   // A person's message follows its note (ADR-0044): theirs, not an answer of the turn.
@@ -379,14 +378,12 @@ function readTurns(
     if (message.role === 'assistant') {
       turn.answer = messages.length - 1;
       // The replacement is settled by the note before it.
-      if (replacing) {
-        replacing = false;
-        replacements.add(message.id);
-      } else unsettled.push(turn.answer);
+      if (replacing) replacing = false;
+      else unsettled.push(turn.answer);
     }
   }
   close();
-  if (hidden.size === 0) return { messages, turns, replacements };
+  if (hidden.size === 0) return { messages, turns };
   // Indices shift once hidden answers go; a turn whose answer went has none.
   const kept: HistoryMessage[] = [];
   const moved = new Map<number, number>();
@@ -398,7 +395,7 @@ function readTurns(
   for (const each of turns) {
     each.answer = each.answer === undefined ? undefined : moved.get(each.answer);
   }
-  return { messages: kept, turns, replacements };
+  return { messages: kept, turns };
 }
 
 /**
@@ -588,7 +585,8 @@ export function historyFromItems(
 /**
  * `historyFromItems` with the answers that may be rated: as while it streamed, only each turn's
  * final answer, and not one a guardrail replaced (ADR-0022): the visitor never saw the original,
- * and the replacement isn't the model's. `generated` has every answer the model wrote (ADR-0045).
+ * and the replacement isn't the model's own. `generated` has every answer with the model's text, a
+ * redacted one included (ADR-0045).
  */
 export function historyPageFromItems(
   oldestFirst: readonly StoredItem[],
@@ -608,7 +606,7 @@ export function historyPageFromItems(
   readonly origins?: ReadonlyMap<string, FormOrigin> | undefined;
   readonly waiting?: ReadonlyMap<string, string> | undefined;
 } {
-  const { messages, turns, replacements } = readTurns(
+  const { messages, turns } = readTurns(
     oldestFirst,
     checked,
     knowledge !== undefined,
@@ -647,9 +645,9 @@ export function historyPageFromItems(
     const message = answer === undefined || !plain || card ? undefined : messages[answer];
     return message ? [message.id] : [];
   });
-  // What the model wrote (ADR-0045): a card without text has nothing to mark.
+  // A redacted answer is still the model's (ADR-0045); a card without text has nothing to mark.
   const generated = messages.flatMap(({ id, role, author, text }) =>
-    role === 'assistant' && !author && text !== '' && !replacements.has(id) ? [id] : [],
+    role === 'assistant' && !author && text !== '' ? [id] : [],
   );
   // Every answer shows its turn's cards (ADR-0017).
   if (ui) {

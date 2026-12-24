@@ -52,8 +52,9 @@ export interface ChatTranscriptReport {
    */
   readonly answer: string | undefined;
   /**
-   * Whether the model wrote the answer (ADR-0045): false when output checks replaced it with the
-   * app's own text. A fact for your records, so it doesn't follow `transparency.marking`.
+   * Whether `answer` has text the model wrote (ADR-0045), one that `onOutput` redacted included:
+   * false for a withheld answer and for one without text. A fact for your records, so it doesn't
+   * follow `transparency.marking`.
    */
   readonly ai: boolean;
   /** The sources shown with the answer; empty for a withheld one. */
