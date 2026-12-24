@@ -473,4 +473,4 @@ The copy imports only `@boldare/askdare/react`, so `Root`, the hooks and the pri
 - **Several chats on a page** work, each in its own `Root`, also for different bots with different themes.
 - **One conversation per bot and browser**, shared by every page that shows that bot, and by the widget on the same origin.
 - **Switching the language.** Call `getChatConfig` with the new `locale` and pass the result to `Root`: the same chat switches to that language's texts, greeting and placeholder, and the conversation, the unsent message and an answer still streaming stay. Another bot or `basePath` starts another chat. Only a bot with `locale: 'auto'` switches; see [Texts](texts.md#switching-the-language-on-the-page).
-- **Sizes** (gzipped, in your bundle): about 32 KB for everything, about 10 KB when you use only `Root` and the hooks. The Markdown renderer is loaded only if you render `MessageText` or `Markdown`.
+- **Sizes** (gzipped, in your bundle): about 38 KB for everything, about 14 KB when you use only `Root` and the hooks. The Markdown renderer is loaded only if you render `MessageText` or `Markdown`.

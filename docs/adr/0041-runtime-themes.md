@@ -1,6 +1,6 @@
 # ADR-0041: Themes switched at runtime
 
-- **Status:** Accepted on 2026-12-02 by the maintainer, with every recommendation (see "Settled with the maintainer"). Built by tasks 0.9-r1a, r1b and r1c, and on the site by 0.9-r2.
+- **Status:** Accepted on 2026-12-02 by the maintainer, with every recommendation (see "Settled with the maintainer"). Built by tasks 0.9-r1a, r1b and r1c, and on the site by 0.9-r2; amended below ("As built in 0.9").
 - **Date:** 2026-12-02
 - **Amends:** [ADR-0008](0008-ui-customization-and-themes.md) (one bot gets several looks; `configure` also accepts a look and a color scheme, as [ADR-0014](0014-runtime-language.md) added the locale) and [ADR-0011](0011-react-api-and-inline-chat.md) (`Theme` and `DefaultChat` take a look's name; the theme root gains `data-ask-theme`; a bot with several looks gets one inline stylesheet per look).
 - **Related:** [ADR-0004](0004-threat-model.md) (the client picks among the server's looks, never behavior), [ADR-0028](0028-react-budget-34-kb.md) (the React budget), [ADR-0033](0033-greeting-and-loader-budget.md) (the loader's budget), [ADR-0040](0040-studio.md) (bots in a database, Proposed).
@@ -216,6 +216,28 @@ ADR-0040's "theme choice" in the database becomes a pick by name: a studio bot c
 - **A look's stylesheet is fetched the first time a page switches to it.** Until it loads, the old look stays on screen.
 - **React's room shrinks** to about 204 B in the entry and 247 B in the headless case. The next feature that grows the chat makes room first.
 - **Contrast in custom looks** is checked as for custom themes today: warnings in development, not in CI.
+
+## As built in 0.9
+
+Added on 2026-12-24, in 0.9's API review, from the code and the pull requests of r1a (#358), r1b (#359), r1c (#360) and r2 (#382). Where the code differs from or adds to the decisions above:
+- **The bytes** are more than the prototype's, all within the budgets of the day (gzipped, from the pull requests):
+
+  | What | Prototype | Built |
+  | --- | --: | --: |
+  | Loader | +141 | +193 (5,509) |
+  | React entry | +140 | +185 |
+  | Headless | +45 | +90 |
+  | Embed | +165 | +239 |
+  | Iframe app | +391 | +503 |
+  | `widget.js`, per extra look | 66 | 61 |
+
+- **Decision 2, a call the loader refuses:** one check covers both fields. `configure({ theme, colorScheme })` with an unknown name and a valid scheme changes neither, and the warning names the bot, not the field. A field left out keeps its value, as decided.
+- **Decision 4, the loader** sends the current look again with every handshake, so a chat that reloads itself, for a language for example, keeps it.
+- **Decision 4, the iframe:** when the page switches again before a stylesheet has loaded, the latest look wins. A stylesheet that fails to load is removed, and the old look stays.
+- **Decision 5, `data-ask-theme`** is set only for a bot with several looks, where the bot's own look is `default`. `Root` also refuses a configuration whose look has a stylesheet outside the chat route.
+- **Public surface:** `ChatLook`, the type of an entry in `ChatConfig.themes`, is exported from `./next` and `./react` since the API review.
+- **The site** has the three bots planned: `demo` in five looks, `space` and `docs`. A look is switched in place; the change between bubble and inline still reloads the page, since it changes the script tag.
+- **Tested in a browser,** which the prototype's iframe wasn't: `e2e/look-switch.spec.ts` switches looks while an answer streams, in the bubble and inline, and passed in Chromium, Firefox and WebKit (#382).
 
 ## Alternatives considered
 

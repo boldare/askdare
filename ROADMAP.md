@@ -56,14 +56,13 @@ Planned 2026-12-01. The demo shows Brightloop's FAQ, and the docs' tool examples
 - `d2` (done, 2026-12-04): Mission Control, a space bot on wheretheiss.at, Launch Library 2 and NASA's picture of the day, with cards, reply options, attachments and a lead form, on [`/examples/space`](site/examples/space/), in place of the `own-page` bot;
 - `d3` (done, 2026-12-04): an [Examples](docs/examples.md) section in the docs, a recipe per use case (order status for a signed-in customer, booking, a product page, handoff to Slack and leads to a CRM, analytics, a travel desk with MET Norway's weather and OpenHolidays), with code the site's build compiles;
 - `d5` (done, 2026-12-19): [`examples/mission-control`](examples/mission-control/) to clone with `create-next-app --example`;
-- 0.8's tools on Mission Control and the docs bot: `d6` (done, 2026-12-19) `httpTool` before and after, in the docs, beside Mission Control's tool; `d7` (done, 2026-12-19) approving a launch watchlist; [`d8`](tasks/0.9-d8-mcp-example.md) the docs bot reading askdare's code through DeepWiki's public MCP server, which 0.8's live checks already used.
+- 0.8's tools on Mission Control and the docs bot: `d6` (done, 2026-12-19) `httpTool` before and after, in the docs, beside Mission Control's tool; `d7` (done, 2026-12-19) approving a launch watchlist; `d8` (done, 2026-12-02) the docs bot reading askdare's code through DeepWiki's public MCP server, which 0.8's live checks already used.
 
 They touch only `site/`, `docs/` and `examples/`, use released features and land on `main`:
 
 ```
 d1 ─→ d2 ─┬─→ d5 · d6 · d7
           d3 beside them, its travel desk recipe after d1
-d8 beside everything
 ```
 
 ## 0.9: more ways in
@@ -96,7 +95,7 @@ Not in 0.9: verifying Hugging Face and local servers, and native adapters (both 
 Decisions first, all at once. Each blocked task's brief is written from its decision's recommendation, and the decision's pull request updates it to what was accepted. A task starts when everything before its arrow is merged; tasks on one line run side by side.
 
 ```text
-Ready now:  z1                                       (everything before it is done; x2 and o1 moved to 0.10)
+Ready now:  y1                                       (everything before it is done; x2 and o1 moved to 0.10)
 Core:       r1a → h1 → h2                            define-bot.ts, handler.ts: one at a time
             c1 → b1 → r1b → h2                       chat/* and React: one at a time
             e1 before h1                             (protocol/eval.ts, then protocol/*)
@@ -113,7 +112,7 @@ everything → z1 → y1
 
 - **Hot files in 0.9:** `bot/define-bot.ts` and `server/handler.ts` take r1a and then h1, never both at once; `protocol/*` takes e1's `protocol/eval.ts` (the CLI's internal request) and r1a's `protocol/launcher.ts` with `docs/protocol.md`, side by side since they share no file, and then h1; `chat/*` and `i18n/*` take c1, then b1, then h2, and r1b's `chat/host-bridge.ts`, which no other 0.9 task changes, goes between b1 and h2; `react/headless.ts` takes b1, then h2 (r1b doesn't change it); `embed/loader.ts` takes only r1c. 0.8.x-p1 changes `server/handler.ts` on `main` and reaches `release/0.9` before r1a or h1 starts. t1 comes last on `protocol/*` and `chat/*`, after h2.
 - **How ADR-0041 changed this order:** the plan had r1 as one task after b1. ADR-0041 split it: r1a touches neither `chat/*` nor React, so it doesn't wait for c1 or b1 and starts as soon as `release/0.9` has p1, before h1. Only r1b runs after b1, which changes the same React files.
-- **The critical path** is x4 → h1 → h2 → t1 → z1, through Core, with b1 and r1b before h2. Ports and add-ons (o1, i1, i2, h3 to h5, w1, a1) don't wait on Core. The last two tasks have their files: [`z1`](tasks/0.9-z1-api-review.md) (the API review, ADR-0006 and the budgets) starts after t1, and [`y1`](tasks/0.9-y1-release.md) (the release) after z1.
+- **The critical path** is x4 → h1 → h2 → t1 → z1, through Core, with b1 and r1b before h2. Ports and add-ons (o1, i1, i2, h3 to h5, w1, a1) don't wait on Core. The last two tasks: `z1` (done, 2026-12-24) was the API review, ADR-0006 and the budgets, and [`y1`](tasks/0.9-y1-release.md) (the release) is next.
 - **Where t1 goes:** its mark rides on the protocol, and the widget shows it in `chat/*`. So it comes after h2, the last 0.9 task on both, as one task (ADR-0045 decision 7).
 - **ADR numbers:** 0041 is x1's, 0042 x2's, 0043 x3's, 0044 x4's, 0045 x5's. Reserved beyond 0.9: 0046 for the studio's x1, 0047 for 0.10's x1. 0048 is proposed for 0.15's agent surfaces.
 
@@ -253,8 +252,8 @@ What 0.6, 0.7 and 0.8 leave open, found by their tasks and reviews. Each line na
 - **No model request without OpenAI** until another provider path exists. 0.10, x2 and o1 ([ADR-0026](docs/adr/0026-provider-path.md)).
 
 **Left open by 0.8** (each found by its task; see the ADRs' "As built" sections):
-- **Not verified against hosted services:** `@boldare/askdare-s3` 0.1.0 ships without a run against AWS S3 or Cloudflare R2, and the Upstash admin store's prompt versions without a run against a hosted Upstash database (the maintainer's decision, 2026-12-01). CI covers both against MinIO, with path-style URLs, and Redis behind the REST proxy. The live runs in [Live testing](docs/live-testing.md#the-s3-file-store-against-aws-s3-and-r2) and `ASKDARE_TEST_UPSTASH=1`, before the next release that changes either. 0.8.x.
-- **The site has no eval baseline yet, and its docs bot doesn't know the 0.8 guides:** its vector store was last synced on 2026-11-16, so 5 of the site's cases fail on retrieval. Re-sync it (`node site/scripts/docs-kb.mjs` with the production `OPENAI_API_KEY` and `DOCS_VECTOR_STORE_ID`), then record a 3-run baseline of the site's set (`askdare eval --update-baseline --runs 3`), in parts with `--tag` or with the docs bot's `dailyTokens` raised for the run, since one run of the set spends more than half of it (ADR-0035, "As built in 0.8-q3"). The maintainer, after the release.
+- **Not verified against hosted services:** `@boldare/askdare-s3` 0.1.0 ships without a run against AWS S3 or Cloudflare R2, and the Upstash admin store's prompt versions without a run against a hosted Upstash database (the maintainer's decision, 2026-12-01). CI covers both against MinIO, with path-style URLs, and Redis behind the REST proxy. The live runs in [Live testing](docs/live-testing.md#the-s3-file-store-against-aws-s3-and-r2) and `ASKDARE_TEST_UPSTASH=1`, before the next release that changes either. 0.9 changes the Upstash admin store again (web search counts), so its run is due with 0.9's y1, unless the maintainer skips it and the release notes say so.
+- **The site has no eval baseline yet.** Five of its cases failed on retrieval in 0.8's live run, because the docs bot's vector store was last synced on 2026-11-16. `deploy-site.yml` now syncs that store on every deploy, once the `vercel` environment has the secret `OPENAI_API_KEY`. What's left is a 3-run baseline of the site's set (`askdare eval --update-baseline --runs 3`), in parts with `--tag` or with the docs bot's `dailyTokens` raised for the run, since one run of the set spends more than half of it (ADR-0035, "As built in 0.8-q3"). The maintainer, after the release.
 - **An empty OpenAI account looks like an outage to `askdare eval`:** the route maps `insufficient_quota` and `credit_balance_exhausted` to `upstream_error`, and the CLI's message names both. A code of its own needs the protocol. Later.
 - **Graded eval checks don't gate CI** until a person grades the 60-answer sample s11 prepared (ADR-0035, decision 3). An amendment then lets `correct` fail a run.
 - **Finding a conversation's 👎 in its review** reads the bot's ratings of the days it was active, at most 500, so a later rating or one past those pages isn't marked; a query by conversation would be a change to every admin store (ADR-0035, "As built in 0.8-q4"). On request.

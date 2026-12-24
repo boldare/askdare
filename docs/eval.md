@@ -101,7 +101,7 @@ A run passes when every deterministic check passes. `grounded` only warns, and g
 | `rubric: string[]` | graded | each criterion holds, judged one by one |
 | `answerLanguage: true` | graded | the answer is in the case's language |
 
-Graded checks need a grader model (`eval.grader`, [below](#the-grader)). Without one, a case with graded checks is refused. They are reported, and never fail the run in 0.8 (see [The baseline](#the-baseline)).
+Graded checks need a grader model (`eval.grader`, [below](#the-grader)). Without one, a case with graded checks is refused. They are reported, and never fail the run (see [The baseline](#the-baseline)).
 
 **How `facts` and `notSay` match.** Both sides are compared after Unicode NFKC normalization (full-width digits become plain ones), in lower case, with typographic spaces and dashes made plain, Markdown bold dropped and whitespace collapsed. A decimal comma reads as a point, so `12,99 zł` matches `12.99 zł`, while `5,000` stays a thousands separator. A number matches only as a whole number: `€8` doesn't match `€80` or `€8.50`, and `8 €` doesn't match `18 €`, so list `€8.00` as its own alternative if an answer may write it that way. Give alternatives for the forms an answer may take: `["€8", "8 €", "8 euro"]`.
 
@@ -225,7 +225,7 @@ Summary
 - **The budget** counts every version: two versions are twice the tokens. The estimate takes each version's own tokens per run from the baseline.
 - **`onUsage`** reports eval turns with `source: 'eval'` and the version that ran, the grader's call included. Eval turns write no admin records, so the dashboard's Versions table doesn't move.
 
-Eval compares versions side by side and leaves the verdict to you: there is no statistical comparison of two versions in 0.8.
+Eval compares versions side by side and leaves the verdict to you: there is no statistical comparison of two versions.
 
 ## The baseline
 
@@ -256,7 +256,7 @@ Why "every run" and not "most runs": spike s11 measured how often each rule flag
 
 **Without a baseline,** any case that fails every run exits `1`, so a new set works in CI before you record one.
 
-**Graded checks** (`reference`, `declines`, `rubric`, `answerLanguage`) are reported, and listed in the summary when they regress or are fixed against the baseline, but they never change the exit code in 0.8: a person hasn't yet measured how often the grader agrees with them. When the grader's prompt changes (its version in the results), graded changes against an older baseline show as "grader changed" until you record the baseline again.
+**Graded checks** (`reference`, `declines`, `rubric`, `answerLanguage`) are reported, and listed in the summary when they regress or are fixed against the baseline, but they never change the exit code: a person hasn't yet measured how often the grader agrees with them. When the grader's prompt changes (its version in the results), graded changes against an older baseline show as "grader changed" until you record the baseline again.
 
 **Forbidden strings** fail the run (exit `1`) whenever a `notSay` check fails, in any run, baseline or not: a leaked promo code is never noise.
 

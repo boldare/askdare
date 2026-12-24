@@ -10,6 +10,7 @@ New package `@boldare/askdare-ai-sdk`: askdare's backend behind the AI SDK's `us
 - Errors fail the stream with `AskdareError` (`code`, the message in the visitor's language when askdare has a text for it, `key`, `params`, `retryAfterMs`), which is `useChat`'s `error`.
 - A dropped connection resumes inside the same stream, so `reconnectToStream` answers `null`.
 - `loadHistory({ before })` rebuilds the conversation as `AskdareUIMessage[]` after a reload. `rate`, `submitForm`, `handoff`, `identify`, `setLocale` and `deleteConversation` make the same requests as askdare's own chat. The transport keeps no ratings in storage.
+- An answer the model wrote has `metadata.askdare.ai: true`, while it streams and from `loadHistory` (ADR-0045). It is absent for a bot with `transparency: { marking: false }`.
 - After a [live chat](https://askdare.vercel.app/docs/handoff#live-chat), `loadHistory` marks a team member's messages with `metadata.askdare.author: 'person'` and their `name` when the bot shows names. The transport doesn't carry live chat itself: messages fail with `live_chat` until the chat ends.
 
 The conversation is shared with askdare's own chat on the same origin. Your app shows the AI notice, renders answers as untrusted Markdown, keeps the chat accessible and renders the human check when the bot has one. Peers: `ai` `^7.1.0` and the same minor of `@boldare/askdare`. See [AI SDK UI](https://askdare.vercel.app/docs/ai-sdk).

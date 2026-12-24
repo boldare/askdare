@@ -7,6 +7,8 @@ askdare keeps four kinds of state outside the request, each behind a port you ca
 - the [file store](#file-store) holds visitors' attachments in your own storage instead of OpenAI Files;
 - the [turn event log](#turn-event-log) holds the events of answers being written, for a few minutes, so a visitor whose connection drops can resume one.
 
+A bot's documents can sit behind a port too: the [knowledge index](#knowledge-index).
+
 ## Rate-limit store
 
 Rate limits and budgets are counters, and the counters live in a store. The default store keeps them in the memory of each server process. That works for one instance. With more instances (Vercel, several Heroku dynos, autoscaling), each one counts on its own, so visitors get a multiple of every limit.
@@ -456,3 +458,9 @@ Its options go in the same object, next to `describe`, `it` and `expect`:
 | --- | --- | --- |
 | `ttlMs` | 1,000 | The time to live in the expiry tests. |
 | `elapse` | real time | Lets time pass for the log, for a log with a test clock. |
+
+## Knowledge index
+
+A knowledge index holds a bot's documents and answers the `search_knowledge` tool. `pgvectorIndex` from `@boldare/askdare-postgres` is the one askdare ships ([Knowledge base](knowledge-base.md#your-own-index)). To keep the documents elsewhere, implement `KnowledgeIndex` from `@boldare/askdare` (`sync`, `search`, `passage`, `clear` and `diagnose`) and run `knowledgeIndexContract` from `@boldare/askdare/testing` against it.
+
+`revision()` is optional. It answers a string of at most 128 characters that changes whenever the synced content does (a document's hash, title or URL, a document added or removed, the embedder) and stays the same after a sync that changed nothing. Answer `undefined` when the index can't tell: never synced, or a sync failed midway. `askdare eval` uses it to skip [unchanged cases](eval.md#unchanged-cases); without it, every case of the bots on that index runs. The contract checks it when the index has it.

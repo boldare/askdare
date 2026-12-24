@@ -167,11 +167,11 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
 5. **An app with the live channel,** in a throwaway worktree of the branch, so nothing of it is committed: `git worktree add ../askdare-slack-live`, then `pnpm install` and `pnpm build` there. In its `examples/starter`:
    - `pnpm add @boldare/askdare-slack@workspace:*`;
    - in `askdare.config.ts`, give the bot `handoff: { live: { names: true }, content: 'summary' }`;
-   - in `app/api/chat/[...path]/route.ts`, pass `liveChannel: slackHandoff({ token: process.env.SLACK_BOT_TOKEN ?? '', signingSecret: process.env.SLACK_SIGNING_SECRET ?? '', channel: process.env.SLACK_HANDOFF_CHANNEL ?? '', names: true })` to `createChatHandler`;
+   - in `app/api/chat/[...path]/route.ts`, pass `liveChannel: slackLiveChannel({ token: process.env.SLACK_BOT_TOKEN ?? '', signingSecret: process.env.SLACK_SIGNING_SECRET ?? '', channel: process.env.SLACK_HANDOFF_CHANNEL ?? '', names: true })` to `createChatHandler`;
    - in its `.env.local`, `OPENAI_API_KEY`, `ASKDARE_MODEL` and `CHAT_SECRET` as usual, and `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and `SLACK_HANDOFF_CHANNEL` with the values above;
    - `pnpm dev`, on port 3000.
 6. **A public URL for Slack.** Run a tunnel of your choice to port 3000, such as `ngrok http 3000` or `cloudflared tunnel --url http://localhost:3000`, installed your usual way. In the app's settings, **Event Subscriptions**: turn them on, set the Request URL to `https://<tunnel host>/api/chat/handoff/slack` (it must show **Verified**), subscribe to the bot events `message.channels` and `reaction_added`, and save. Slack may ask to reinstall the app.
-7. **The round trip.** The chat's live view comes with 0.9-h2; until it lands, drive the visitor's side with `curl` (the bot is the starter's `support`):
+7. **The round trip.** Go through it once in the chat, as a visitor who presses **Talk to a person**. To see the raw answers, drive the visitor's side with `curl` (the bot is the starter's `support`):
 
    ```bash
    B=http://localhost:3000/api/chat; J=(-H 'content-type: application/json' -H 'origin: http://localhost:3000')
@@ -186,7 +186,7 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
    Check, and record each in the pull request:
    - the request in the channel, with the instructions in its thread, and no conversation ID in it;
    - the visitor's text in the thread as typed, in a quote under **Visitor**, with no `@channel` notification, and your own notification of the thread starting with "Visitor:"; send one with line breaks and "The chat has ended" too: every line has the quote's bar, unlike the add-on's own sentences;
-   - a reply in the thread, with a link added through Slack's link button and an `@mention`: `live '' live` returns it within seconds as `author: "person"`, with your display name, the link as `[label](url)` and the mention as plain text;
+   - a reply in the thread, with a link added through Slack's link button and an `@mention`: `live '' live` returns it within seconds as `author: "person"`, with your full name (or, without one, your display name), the link as `[label](url)` and the mention as plain text;
    - a file uploaded in the thread: the thread answers that files don't reach the visitor, and `live '' live` shows nothing new; an edited reply changes nothing;
    - restart `pnpm dev` and reply again: the first reply after a cold start still arrives (one `conversations.history` read within Slack's three seconds; Slack's **Event Subscriptions** page lists no failed deliveries);
    - ✅ on the request: `live '' live` answers `"state":"ended"`, and the thread says the chat has ended; one more reply in the thread gets the sentence that the visitor's conversation is gone;

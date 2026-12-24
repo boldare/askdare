@@ -13,7 +13,7 @@ import {
   signedRequest,
 } from './fake-slack';
 import { INSTRUCTIONS } from './report-text';
-import { CLOSING, slackHandoff } from './slack-handoff';
+import { CLOSING, slackLiveChannel } from './slack-live-channel';
 
 // The adapter on h1's live chat path, through `createChatHandler` and nothing private: the button
 // opens a thread in a fake Slack, the visitor writes through `POST /live`, a person's signed
@@ -146,7 +146,7 @@ function setup(names = false, avatars = false) {
       }),
     ],
     conversations: memoryConversations(),
-    liveChannel: slackHandoff({
+    liveChannel: slackLiveChannel({
       token: BOT_TOKEN,
       signingSecret: SIGNING_SECRET,
       channel: CHANNEL,
@@ -199,7 +199,7 @@ const reaction = (ts: string) =>
     item: { type: 'message', channel: CHANNEL, ts },
   });
 
-describe('slackHandoff on the live chat path', () => {
+describe('slackLiveChannel on the live chat path', () => {
   it('opens a thread, carries both sides, and ends on ✅', async () => {
     const { handle, visitor, errors } = setup();
     const chat = await visitor();

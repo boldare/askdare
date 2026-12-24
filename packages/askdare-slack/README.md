@@ -4,7 +4,7 @@ A live channel for [`@boldare/askdare`](https://www.npmjs.com/package/@boldare/a
 
 **[askdare website and docs](https://askdare.vercel.app)** · [GitHub](https://github.com/boldare/askdare/tree/main/packages/askdare-slack)
 
-When a visitor asks for a person, or the bot hands over, a bot with live chat (`handoff.live`) passes the request to its live channel ([Live chat](https://askdare.vercel.app/docs/handoff#live-chat)). `slackHandoff()` is that channel for a team on Slack ([ADR-0044](https://github.com/boldare/askdare/blob/main/docs/adr/0044-live-chat.md), decision 8):
+When a visitor asks for a person, or the bot hands over, a bot with live chat (`handoff.live`) passes the request to its live channel ([Live chat](https://askdare.vercel.app/docs/handoff#live-chat)). `slackLiveChannel()` is that channel for a team on Slack ([ADR-0044](https://github.com/boldare/askdare/blob/main/docs/adr/0044-live-chat.md), decision 8):
 
 - **The request** is posted to your channel as plain text, with the reason, the contact details and the content the bot allows. Its thread is the chat.
 - **The visitor's messages** arrive in the thread while the bot stays silent.
@@ -44,14 +44,14 @@ export const bots = [
 ```ts
 // app/api/chat/[...path]/route.ts
 import { createChatHandler } from '@boldare/askdare/next';
-import { slackHandoff } from '@boldare/askdare-slack';
+import { slackLiveChannel } from '@boldare/askdare-slack';
 import { bots } from '../../../../askdare.config';
 
 export const maxDuration = 300;
 
 export const { GET, POST, DELETE } = createChatHandler({
   bots,
-  liveChannel: slackHandoff({
+  liveChannel: slackLiveChannel({
     token: process.env.SLACK_BOT_TOKEN ?? '',
     signingSecret: process.env.SLACK_SIGNING_SECRET ?? '',
     channel: process.env.SLACK_HANDOFF_CHANNEL ?? '', // a channel ID, such as C0123456789
@@ -163,7 +163,7 @@ What Slack sends for a reply (its `mrkdwn`) becomes Markdown for the chat:
 
 ## Troubleshooting
 
-- **Replies or ✅ do nothing, and the server log says** `[askdare] slackHandoff: replies and ✅ in Slack are ignored until this is fixed: Slack refused conversations.history (missing_scope).` The app can't read the request message, so it can't tell which chat a reply belongs to. Add `channels:history` to the manifest's bot scopes, or `groups:history` for a private channel, and reinstall the app. The warning comes once per Slack error code and instance, and names nothing but the method, the code and a hint.
+- **Replies or ✅ do nothing, and the server log says** `[askdare] slackLiveChannel: replies and ✅ in Slack are ignored until this is fixed: Slack refused conversations.history (missing_scope).` The app can't read the request message, so it can't tell which chat a reply belongs to. Add `channels:history` to the manifest's bot scopes, or `groups:history` for a private channel, and reinstall the app. The warning comes once per Slack error code and instance, and names nothing but the method, the code and a hint.
 - **`not_in_channel` or `channel_not_found`** in that warning, or in a failed handoff: invite the app to the channel (`/invite @Website chat`), and check that `channel` is the channel's ID, not its name.
 - **Nothing arrives at all:** check that the Request URL shows **Verified** in the app's **Event Subscriptions**, that it subscribes to `message.channels` (or `message.groups`) and `reaction_added`, and that the deployment has the right `SLACK_SIGNING_SECRET`: a request with a wrong signature gets a bare `401`, and Slack lists the failed deliveries there.
 - **While `ASKDARE_DISABLED` is `true`,** the route answers `503`, so replies and ✅ don't reach the visitor. Slack sends each event again at once, after about 1 minute and after about 5 more, then gives up; write a lost reply again. If Slack turned the app's events off meanwhile, turn them on in **Event Subscriptions**.

@@ -132,8 +132,8 @@ export const support = defineBot({
 
 Conversations started on `v1` continue on the bot's own instructions, now `shorter`'s, and are still reported as `v1` (the table above). To leave them on `v1`'s text until they end, keep `v1` in `versions` with a share of 0, or out of the split, for a while.
 
-## Limits of 0.8
+## Limits
 
-- A version is instructions only. A version with its own model may come in 0.9.
+- A version is instructions only: every version runs on the bot's own model, tools and settings.
 - The page can't force a version: use the playground, or eval.
 - `@boldare/askdare-otel` doesn't add the version to its spans.

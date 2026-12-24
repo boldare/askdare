@@ -2,6 +2,7 @@ export type {
   ChatAttachments,
   ChatConfig,
   ChatHumanCheck,
+  ChatLook,
   ChatStyles,
   ChatWidget,
   EmbedChatConfig,
