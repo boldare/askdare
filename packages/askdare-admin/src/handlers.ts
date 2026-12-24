@@ -207,6 +207,9 @@ export function cost(usage: WireTokens, price: AdminModelPrice | undefined): num
   );
 }
 
+/** Whether the provider may have charged more for the row's turns than it said. */
+const missesTurns = (row: AdminDays['turns'][number]): boolean => (row.costUncoveredTurns ?? 0) > 0;
+
 /**
  * A daily row's token cost: what the provider charged when it reported that, else its tokens at the
  * app's price (ADR-0042, decision 6). An open-weight model has no single price: it depends on which
@@ -214,14 +217,17 @@ export function cost(usage: WireTokens, price: AdminModelPrice | undefined): num
  * tokens are unknown too, so no price could fill it in.
  */
 function rowCost(row: AdminDays['turns'][number], prices: AdminPrices): number | null {
-  return row.costUsd ?? cost(tokens(row.usage), priceOf(prices, row.model));
+  if (row.costUsd !== undefined) return row.costUsd;
+  const used = tokens(row.usage);
+  const priced = cost(used, priceOf(prices, row.model));
+  // Only turns that broke off in their first call: no tokens to price, and maybe a charge.
+  if (priced === null && missesTurns(row) && used.input + used.output === 0) return 0;
+  return priced;
 }
 
 /** Marks a cost of rows whose provider's charge may miss a part. */
 const atLeast = (rows: readonly AdminDays['turns'][number][]): { readonly costAtLeast?: true } =>
-  rows.some((row) => row.costUsd !== undefined && (row.costUncoveredTurns ?? 0) > 0)
-    ? { costAtLeast: true }
-    : {};
+  rows.some(missesTurns) ? { costAtLeast: true } : {};
 
 /** The fee of `calls` web searches: 0 for none, `null` for some without a price. */
 export function webSearchCost(calls: number, prices: AdminToolPrices): number | null {

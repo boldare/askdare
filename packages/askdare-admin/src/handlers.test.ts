@@ -713,6 +713,28 @@ describe('costs the provider reports (ADR-0042)', () => {
     expect(versions[0]).toMatchObject({ cost: 0.75 });
   });
 
+  it('show a day of only stopped turns as "at least", not as free or without a price', async () => {
+    const store = memoryAdminStore();
+    const stopped = { outcome: 'stopped' as const, usage: usage(0, 0), costPartial: true as const };
+    await store.recordTurn(turn(stopped));
+    // As on OpenAI, which reports no charge.
+    await store.recordTurn(
+      turn({ model: 'openai', at: DAY1 + 1, outcome: 'stopped', usage: usage(0, 0) }),
+    );
+    // On the app's own upstream key: its prices, and what the stopped turn may have cost on top.
+    await store.recordTurn(turn({ model: 'own-key', at: DAY1 + 2, ...stopped }));
+    await store.recordTurn(turn({ model: 'own-key', at: DAY1 + 3, usage: usage(1_000_000, 0) }));
+    const prices = { 'own-key': { input: 2, output: 8 } };
+    const days = await call<WireDays>(store, prices, 'days');
+    expect(days.models.map((row) => [row.model, row.cost, row.costAtLeast])).toEqual([
+      ['model-a', 0, true],
+      ['openai', null, undefined],
+      ['own-key', 2, true],
+    ]);
+    const unpriced = await call<WireDays>(store, {}, 'days');
+    expect(unpriced.totals.unpriced).toEqual(['openai', 'own-key']);
+  });
+
   it("stay as 'at least' when a turn isn't covered, with a price or without", async () => {
     const store = await seeded();
     // Stopped in its first model call, which OpenRouter may have billed.

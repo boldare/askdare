@@ -23,6 +23,8 @@ interface TurnRow extends Mutable<AdminDayRow> {
   webSearchCalls: number;
   /** Turns whose whole cost is in `costUsd`: it was reported in full, or there was none. */
   covered: number;
+  /** Turns with `costPartial`, which count as uncovered in a row without a cost too. */
+  partial: number;
 }
 interface BotRow extends Mutable<AdminBotDayRow> {
   readonly version: string;
@@ -102,6 +104,7 @@ export function memoryAdminStore(): AdminStore {
         usage: zeroUsage(),
         webSearchCalls: 0,
         covered: 0,
+        partial: 0,
       };
       turnRows.set(id, row);
     }
@@ -165,9 +168,8 @@ export function memoryAdminStore(): AdminStore {
       row.webSearchCalls += record.webSearchCalls ?? 0;
       const costUsd = costOf(record);
       if (costUsd !== undefined) row.costUsd = (row.costUsd ?? 0) + costUsd;
-      if (!record.costPartial && (costUsd !== undefined || tokens(record.usage) === 0)) {
-        row.covered += 1;
-      }
+      if (record.costPartial) row.partial += 1;
+      else if (costUsd !== undefined || tokens(record.usage) === 0) row.covered += 1;
       if (record.newConversation) {
         botRow(record.bot, versionOf(record), record.at, record.source).conversations += 1;
       }
@@ -226,6 +228,7 @@ export function memoryAdminStore(): AdminStore {
             usage: zeroUsage(),
             webSearchCalls: 0,
             covered: 0,
+            partial: 0,
           };
           turnTotals.set(id, total);
         }
@@ -236,6 +239,7 @@ export function memoryAdminStore(): AdminStore {
         total.webSearchCalls += row.webSearchCalls;
         if (row.costUsd !== undefined) total.costUsd = (total.costUsd ?? 0) + row.costUsd;
         total.covered += row.covered;
+        total.partial += row.partial;
       }
       const botTotals = new Map<string, Mutable<AdminBotDayRow>>();
       for (const row of botRows.values()) {
@@ -265,11 +269,10 @@ export function memoryAdminStore(): AdminStore {
       }
       return {
         turns: [...turnTotals.values()]
-          .map(({ covered, ...row }) =>
-            row.costUsd !== undefined && covered < row.turns
-              ? { ...row, costUncoveredTurns: row.turns - covered }
-              : row,
-          )
+          .map(({ covered, partial, ...row }) => {
+            const missed = row.costUsd === undefined ? partial : row.turns - covered;
+            return missed > 0 ? { ...row, costUncoveredTurns: missed } : row;
+          })
           .sort(
             (a, b) =>
               by(a.day, b.day) ||

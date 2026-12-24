@@ -160,6 +160,7 @@ describe('upstashAdminStore', () => {
     // Not an integer Redis takes once it is in nano-dollars: refused before anything is written.
     await turn('absurd', 10, 1e300);
     await turn('absurd', 10, 1e12);
+    await turn('stopped', 0, undefined, { outcome: 'stopped', costPartial: true });
     await turn('none', 10);
     const { turns } = await store.days({ from: '2026-12-04', to: '2026-12-04' });
     expect(
@@ -169,6 +170,7 @@ describe('upstashAdminStore', () => {
       free: [0, undefined],
       partial: [0.75, 3],
       absurd: [1, 2],
+      stopped: [undefined, 1],
       none: [undefined, undefined],
     });
   });

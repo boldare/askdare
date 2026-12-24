@@ -304,6 +304,8 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
             ? 1
             : 0,
         ],
+        // Turns that broke off, which count as uncovered in a row without a charge too.
+        ['cp', record.costPartial ? 1 : 0],
       ];
       const increments: (string | number)[] = [];
       for (const [metric, value] of counters) {
@@ -396,7 +398,10 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       const reply = await run<unknown[][]>(DAYS_SCRIPT, days, signal);
       const turns = new Map<string, Mutable<AdminDayRow>>();
       /** Per row, its reported charges and the turns they cover. */
-      const costs = new Map<string, { nano: number | undefined; covered: number }>();
+      const costs = new Map<
+        string,
+        { nano: number | undefined; covered: number; partial: number }
+      >();
       const bots = new Map<string, Mutable<AdminBotDayRow>>();
       for (const [n, ...fields] of reply) {
         const day = dayString(num(n));
@@ -438,10 +443,11 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
               row[metric] += value;
             } else if (metric === 'ws') {
               row.webSearchCalls = (row.webSearchCalls ?? 0) + value;
-            } else if (metric === 'cn' || metric === 'ct') {
-              const cost = costs.get(id) ?? { nano: undefined, covered: 0 };
+            } else if (metric === 'cn' || metric === 'ct' || metric === 'cp') {
+              const cost = costs.get(id) ?? { nano: undefined, covered: 0, partial: 0 };
               if (metric === 'cn') cost.nano = (cost.nano ?? 0) + value;
-              else cost.covered += value;
+              else if (metric === 'ct') cost.covered += value;
+              else cost.partial += value;
               costs.set(id, cost);
             } else {
               const usage = usageOf({ [metric]: value });
@@ -481,11 +487,12 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
           }
         }
       }
-      for (const [id, { nano, covered }] of costs) {
+      for (const [id, { nano, covered, partial }] of costs) {
         const row = turns.get(id);
-        if (!row || nano === undefined) continue;
-        row.costUsd = nano / NANO;
-        if (covered < row.turns) row.costUncoveredTurns = row.turns - covered;
+        if (!row) continue;
+        if (nano !== undefined) row.costUsd = nano / NANO;
+        const missed = nano === undefined ? partial : row.turns - covered;
+        if (missed > 0) row.costUncoveredTurns = missed;
       }
       const result: AdminDays = {
         turns: [...turns.values()].sort(

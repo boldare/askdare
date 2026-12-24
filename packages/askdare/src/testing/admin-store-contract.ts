@@ -317,6 +317,9 @@ export function adminStoreContract(
       for (const [index, costUsd] of amounts.entries()) {
         await store.recordTurn(turn(a, { ...absurd, at: at(5, 10 + index), costUsd }));
       }
+      // Only a turn that broke off: no sum, but what it may have cost is not nothing.
+      const only = { bot: support, model: 'contract-stopped' };
+      await store.recordTurn(turn(a, { ...only, ...stopped, at: at(5, 20) }));
       // No turn reported one, as on OpenAI.
       const none = { bot: support, model: 'contract-none', usage: nothing };
       await store.recordTurn(turn(a, { ...none, at: at(5, 6) }));
@@ -330,6 +333,8 @@ export function adminStoreContract(
       expect(rowOf('contract-partial')?.costUncoveredTurns).toBe(3);
       expect([rowOf('contract-absurd')?.turns, costOf('contract-absurd')]).toEqual([6, 1]);
       expect(rowOf('contract-absurd')?.costUncoveredTurns).toBe(5);
+      expect(costOf('contract-stopped')).toBe(undefined);
+      expect(rowOf('contract-stopped')?.costUncoveredTurns).toBe(1);
       expect(costOf('contract-none')).toBe(undefined);
       expect(rowOf('contract-none')?.costUncoveredTurns).toBe(undefined);
     });

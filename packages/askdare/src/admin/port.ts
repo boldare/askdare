@@ -184,7 +184,8 @@ export interface AdminDayRow {
   readonly costUsd?: number | undefined;
   /**
    * How many of the turns `costUsd` may miss a part of: those with `costPartial`, and those that
-   * used tokens without a `costUsd`. Set only with `costUsd`, and only when there are any.
+   * used tokens without a `costUsd`. Without `costUsd`, only those with `costPartial`: the others
+   * say nothing, as on OpenAI. Set only when there are any.
    */
   readonly costUncoveredTurns?: number | undefined;
 }
