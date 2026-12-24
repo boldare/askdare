@@ -1,0 +1,622 @@
+import { readFileSync } from 'node:fs';
+import { HttpResponse, http } from 'msw';
+import { setupServer } from 'msw/node';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { type BotDefinition, createBot } from '../../bot/define-bot';
+import { visitorItem } from '../../conversations/items';
+import { memoryConversations } from '../../conversations/memory';
+import type { ConversationStore, StoredItem } from '../../conversations/port';
+import { fakeConversations } from '../../conversations/testing/fake-store';
+import { AskdareError } from '../../errors';
+import type { ModelGateway, StepRecord, TurnRequest } from '../../gateway';
+import type { ProtocolEvent } from '../../protocol/events';
+import { explain } from '../../server/explain';
+import { defineTool } from '../../tools/define-tool';
+import { SUGGEST_REPLIES } from '../../tools/suggest-replies';
+import { type FixtureEvent, sseStream, textTurnEvents } from '../testing/msw';
+import { createProfileGateway } from './gateway';
+import { resolveProvider } from './model-provider';
+import { type OpenRouterOptions, openRouter } from './open-router';
+
+const BASE_URL = 'https://openrouter.test/api/v1';
+const MODEL = 'vendor/model';
+const KEY = 'sk-or-v1-0123456789abcdef';
+/** What a visitor typed, which an error body can quote. */
+const VISITOR_TEXT = 'my private question';
+
+type Body = Record<string, unknown>;
+interface Sent {
+  readonly body: Body;
+  readonly headers: Headers;
+}
+
+const server = setupServer();
+const sent: Sent[] = [];
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+beforeEach(() => {
+  sent.length = 0;
+});
+afterEach(() => {
+  server.resetHandlers();
+  vi.unstubAllEnvs();
+});
+afterAll(() => server.close());
+
+/** Answers the turn's model calls in order; the last answer repeats. */
+function answers(...replies: readonly (() => Response)[]): void {
+  server.use(
+    http.post(`${BASE_URL}/responses`, async ({ request }) => {
+      sent.push({ body: (await request.json()) as Body, headers: request.headers });
+      return replies[Math.min(sent.length, replies.length) - 1]?.();
+    }),
+  );
+}
+
+const sse = (body: string | ReadableStream<Uint8Array>) =>
+  new HttpResponse(body, { headers: { 'Content-Type': 'text/event-stream' } });
+const events = (list: readonly FixtureEvent[]) => () => sse(sseStream(list));
+const fixture = (name: string) => () =>
+  sse(readFileSync(new URL(`../testing/fixtures/${name}.sse`, import.meta.url), 'utf8'));
+const failure =
+  (status: number, body: Body, headers: Record<string, string> = {}) =>
+  () =>
+    HttpResponse.json(body, { status, headers });
+
+/** Adds OpenRouter's own usage fields to a stream's terminal event. */
+function charged(list: readonly FixtureEvent[], usage: Body): FixtureEvent[] {
+  return list.map((event) => {
+    if (event.type !== 'response.completed') return event;
+    const response = event['response'] as Body;
+    return {
+      ...event,
+      response: { ...response, usage: { ...(response['usage'] as Body), ...usage } },
+    };
+  });
+}
+
+function callEvents(name: string, args: unknown, text?: string): FixtureEvent[] {
+  const call = {
+    id: 'fc_1',
+    type: 'function_call',
+    status: 'completed',
+    call_id: 'call_1',
+    name,
+    arguments: JSON.stringify(args),
+  };
+  const [created, ...rest] = textTurnEvents(text === undefined ? [] : [text]);
+  const message = rest.slice(0, -1);
+  const index = text === undefined ? 0 : 1;
+  return [
+    created as FixtureEvent,
+    ...(text === undefined ? [] : message),
+    { type: 'response.output_item.done', output_index: index, item: call },
+    rest.at(-1) as FixtureEvent,
+  ];
+}
+
+function gatewayFor(options: OpenRouterOptions = {}): ModelGateway {
+  const { profile } = resolveProvider(openRouter({ baseURL: BASE_URL, ...options }));
+  return createProfileGateway({ profile, apiKey: KEY, maxRetries: 0 });
+}
+
+const clock = defineTool({
+  name: 'get_current_time',
+  description: 'The time in a zone.',
+  input: z.object({ timeZone: z.string() }),
+  execute: ({ timeZone }) => ({ timeZone, time: '15:05' }),
+});
+const rates = defineTool({
+  name: 'get_exchange_rate',
+  description: 'An exchange rate.',
+  input: z.object({ from: z.string(), to: z.string() }),
+  execute: () => ({ rate: 4.25 }),
+});
+
+interface Run {
+  readonly options?: OpenRouterOptions;
+  readonly definition?: Partial<BotDefinition>;
+  readonly store?: ConversationStore;
+  readonly conversationId?: string;
+  readonly request?: Partial<TurnRequest>;
+}
+
+async function run({ options, definition, store = memoryConversations(), ...rest }: Run = {}) {
+  const conversationId =
+    rest.conversationId ?? (await store.create({ botId: 'support', owner: 'visitor:test' }));
+  const emitted: ProtocolEvent[] = [];
+  const steps: StepRecord[] = [];
+  const result = gatewayFor(options).runTurn({
+    bot: createBot({ id: 'support', model: MODEL, instructions: 'Be brief.', ...definition }),
+    conversationId,
+    conversations: store,
+    text: VISITOR_TEXT,
+    context: { locale: 'en' },
+    safetyIdentifier: 'a'.repeat(64),
+    visitorId: `v_${'0f'.repeat(16)}`,
+    messageId: 'msg_r',
+    signal: new AbortController().signal,
+    emit: (event) => emitted.push(event),
+    onStep: (step) => steps.push(step),
+    ...rest.request,
+  });
+  // Awaited by the caller; a rejection before that is not unhandled.
+  result.catch(() => {});
+  return { result, emitted, steps, store, conversationId };
+}
+
+const textOf = (list: readonly ProtocolEvent[]): string =>
+  list.flatMap((event) => (event.type === 'text.delta' ? [event.delta] : [])).join('');
+
+async function rejection(settings: Run = {}): Promise<AskdareError> {
+  const { result } = await run(settings);
+  const error = await result.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof AskdareError)) throw new Error('The turn did not fail as expected.');
+  return error;
+}
+
+const inputOf = (call: number): Body[] => (sent[call]?.body['input'] ?? []) as Body[];
+const toolsOf = (call: number): { readonly name: string; readonly description: string }[] =>
+  (sent[call]?.body['tools'] ?? []) as { name: string; description: string }[];
+
+describe('a turn on OpenRouter', () => {
+  it('sends a stateless request with the routing, and nothing it does not take', async () => {
+    answers(events(textTurnEvents(['Hello!'])));
+    const { result, emitted } = await run();
+    await expect(result).resolves.toMatchObject({ reason: 'completed' });
+
+    expect(textOf(emitted)).toBe('Hello!');
+    const { body } = sent[0] ?? {};
+    expect(body).toMatchObject({
+      model: MODEL,
+      store: false,
+      stream: true,
+      provider: { zdr: true, data_collection: 'deny' },
+      include: ['reasoning.encrypted_content'],
+      input: [{ role: 'user', content: VISITOR_TEXT }],
+    });
+    for (const field of ['conversation', 'previous_response_id', 'service_tier', 'cache_control']) {
+      expect(body).not.toHaveProperty(field);
+    }
+  });
+
+  it('gives the other company nothing of the OpenAI setup', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'sk-openai');
+    vi.stubEnv('OPENAI_ADMIN_KEY', 'sk-admin');
+    vi.stubEnv('OPENAI_ORG_ID', 'org-1');
+    vi.stubEnv('OPENAI_PROJECT_ID', 'proj_1');
+    vi.stubEnv('OPENAI_BASE_URL', 'https://api.openai.test/v1');
+    vi.stubEnv('OPENAI_CUSTOM_HEADERS', 'X-Internal: secret\nAuthorization: Bearer sk-custom');
+    answers(events(textTurnEvents(['Hello!'])));
+    const { result } = await run({ options: { attribution: { url: 'https://example.com' } } });
+    await result;
+
+    const { headers } = sent[0] as Sent;
+    expect(headers.get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(headers.get('http-referer')).toBe('https://example.com/');
+    for (const name of ['openai-organization', 'openai-project', 'x-internal']) {
+      expect(headers.has(name)).toBe(false);
+    }
+    expect([...headers.values()].join(' ')).not.toMatch(/sk-openai|sk-admin|sk-custom|proj_1/);
+  });
+
+  it('replays a recorded turn: parallel calls, then the answer, with what each step cost', async () => {
+    // Recorded from OpenRouter in spike S6b (2026-11-21), before this profile existed: its events
+    // as they came, in SSE frames written anew. A recording of this gateway replaces nothing here;
+    // see openrouter.recorded.test.ts.
+    answers(fixture('openrouter-function-calls'), fixture('openrouter-text-after-tools'));
+    const { result, emitted, steps, store, conversationId } = await run({
+      definition: { tools: [clock, rates] },
+    });
+    await expect(result).resolves.toMatchObject({ reason: 'completed' });
+
+    expect(textOf(emitted)).toContain('15:05 in Warsaw');
+    expect(steps.map((step) => [step.model, step.costUsd])).toEqual([
+      ['anthropic/claude-haiku-5.5', 0.000238],
+      ['anthropic/claude-haiku-5.5', 0.0002785],
+    ]);
+    const calls = inputOf(1).map((item) => item['type'] ?? item['role']);
+    expect(calls).toEqual([
+      'user',
+      'function_call',
+      'function_call',
+      'function_call',
+      'function_call_output',
+      'function_call_output',
+      'function_call_output',
+    ]);
+    const { items } = await store.page(conversationId);
+    expect(items.find((item) => item.type === 'native')).toMatchObject({
+      provider: 'openrouter',
+      family: MODEL,
+      data: { type: 'reasoning' },
+    });
+  });
+
+  it('reports no cost for a call that says nothing, or ran on an own upstream key', async () => {
+    const list = textTurnEvents(['Hello!']);
+    answers(events(list), events(charged(list, { cost: 0.0001, is_byok: true })));
+    for (const _ of [1, 2]) {
+      const { result, steps } = await run();
+      await result;
+      expect(steps).toHaveLength(1);
+      expect(steps[0]).not.toHaveProperty('costUsd');
+    }
+  });
+
+  it('takes markers out of the stream and out of what is stored', async () => {
+    // Synthetic, around markers that S6b recorded.
+    answers(
+      events(
+        textTurnEvents([
+          'It costs 10 EUR【untrusted_tool',
+          '_result.results[0].text】. 【重要】 Ask us.',
+        ]),
+      ),
+    );
+    const { result, emitted, store, conversationId } = await run();
+    await result;
+    const clean = 'It costs 10 EUR. 【重要】 Ask us.';
+    expect(textOf(emitted)).toBe(clean);
+    const { items } = await store.page(conversationId);
+    expect(JSON.stringify(items.at(-1))).toContain(clean);
+    expect(JSON.stringify(items)).not.toContain('untrusted_tool');
+  });
+
+  it('tolerates comments between events, as OpenRouter sends while an upstream starts', async () => {
+    // Synthetic, from OpenRouter's docs on streaming.
+    const frames = textTurnEvents(['Hello!']).map(
+      (event) =>
+        `: OPENROUTER PROCESSING\n\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+    );
+    answers(() => sse(`${frames.join('')}data: [DONE]\n\n`));
+    const { result, emitted } = await run();
+    await result;
+    expect(textOf(emitted)).toBe('Hello!');
+  });
+});
+
+describe('suggested replies per model', () => {
+  const replies = { items: ['Yes', 'No'] };
+  const definition = { widget: { replies: 'suggest' }, tools: [clock] } as const;
+  const using = (mode: 'after' | 'before' | 'off') => ({
+    options: { models: { [MODEL]: { replies: mode } } },
+    definition,
+  });
+
+  it('after: the call ends the turn under the answer, as on OpenAI', async () => {
+    answers(events(callEvents(SUGGEST_REPLIES, replies, 'Shall I?')));
+    const { result, emitted } = await run(using('after'));
+    await expect(result).resolves.toMatchObject({ replies: ['Yes', 'No'] });
+    expect(sent).toHaveLength(1);
+    expect(textOf(emitted)).toBe('Shall I?');
+  });
+
+  it('before: asks for the call first, and the model answers in the next step', async () => {
+    answers(events(callEvents(SUGGEST_REPLIES, replies)), events(textTurnEvents(['Shall I?'])));
+    const { result, emitted } = await run(using('before'));
+    await expect(result).resolves.toMatchObject({ replies: ['Yes', 'No'] });
+    expect(sent).toHaveLength(2);
+    expect(textOf(emitted)).toBe('Shall I?');
+    const tool = toolsOf(0).find(({ name }) => name === SUGGEST_REPLIES);
+    expect(tool?.description).toContain('before you write the answer');
+  });
+
+  it('off: the model never hears of the tool', async () => {
+    answers(events(textTurnEvents(['Hello!'])));
+    const { result } = await run(using('off'));
+    await result;
+    expect(toolsOf(0).map((tool) => tool.name)).toEqual(['get_current_time']);
+    expect(sent[0]?.body['tool_choice']).toBe('auto');
+  });
+});
+
+describe('conversations that began elsewhere', () => {
+  const reasoning = (provider: string, family: string): StoredItem => ({
+    id: `itm_${provider}_${family.replace(/\W/g, '')}`,
+    type: 'native',
+    provider,
+    family,
+    data: { type: 'reasoning', id: `rs_${provider}`, summary: [], encrypted_content: family },
+  });
+
+  it('replays native items only to the provider and model that wrote them', async () => {
+    const store = memoryConversations();
+    const conversationId = await store.create({ botId: 'support', owner: 'visitor:test' });
+    await store.append(conversationId, [
+      reasoning('openai', 'gpt-6.1'),
+      reasoning('openrouter', 'vendor/other'),
+      reasoning('openrouter', MODEL),
+    ]);
+    answers(events(textTurnEvents(['Hello!'])));
+    const { result } = await run({ store, conversationId });
+    await result;
+    const input = inputOf(0);
+    expect(input.flatMap((item) => item['encrypted_content'] ?? [])).toEqual([MODEL]);
+  });
+
+  it("sends a note instead of a file that only OpenAI's Files has", async () => {
+    const store = memoryConversations();
+    const conversationId = await store.create({ botId: 'support', owner: 'visitor:test' });
+    await store.append(conversationId, [
+      visitorItem({
+        text: 'What is this?',
+        attachments: [{ fileId: 'file-openai1', kind: 'image' }],
+      }),
+    ]);
+    answers(events(textTurnEvents(['Hello!'])));
+    const { result } = await run({ store, conversationId });
+    await result;
+    expect(JSON.stringify(sent[0]?.body)).not.toContain('file-openai1');
+    expect(JSON.stringify(sent[0]?.body['input'])).toContain('What is this?');
+  });
+
+  it('refuses a store that keeps the conversation at a provider', async () => {
+    const error = await rejection({
+      store: fakeConversations({ id: 'conv_1' }),
+      conversationId: 'conv_1',
+    });
+    expect(error.code).toBe('bot_unavailable');
+    expect(sent).toHaveLength(0);
+  });
+});
+
+/** Everything of an error that could reach a log. */
+const logged = (error: AskdareError): string =>
+  JSON.stringify([error.message, String(error.cause), { ...(error.cause as object) }]);
+
+describe('failures', () => {
+  // Bodies written from OpenRouter's docs and S6b's notes, not recorded.
+  it.each<[string, number, Body, string, RegExp]>([
+    [
+      'a rejected key',
+      401,
+      { error: { code: 401, message: 'User not found.' }, error_type: 'authentication' },
+      'bot_unavailable',
+      /OPENROUTER_API_KEY/,
+    ],
+    [
+      'no credits',
+      402,
+      { error: { code: 402, message: 'Insufficient credits' }, error_type: 'payment_required' },
+      'bot_unavailable',
+      /credits/,
+    ],
+    [
+      'an unknown model',
+      400,
+      { error: { code: 400, message: `${MODEL} is not a valid model ID` } },
+      'bot_unavailable',
+      /openrouter\.ai\/models/,
+    ],
+    [
+      'no upstream within the routing',
+      404,
+      { error: { code: 404, message: 'No endpoints found matching your data policy.' } },
+      'bot_unavailable',
+      /routing/,
+    ],
+    [
+      'a request field it refuses',
+      400,
+      {
+        error: { code: 'invalid_prompt', message: 'Invalid Responses API request' },
+        metadata: { raw: '[{"code":"invalid_value","path":["cache_control","type"]}]' },
+      },
+      'bot_unavailable',
+      /cache_control/,
+    ],
+  ])('%s tells the developer what to do', async (_, status, body, code, advice) => {
+    answers(failure(status, body));
+    const error = await rejection();
+    expect(error.code).toBe(code);
+    expect(explain(error)).toMatch(advice);
+  });
+
+  it('a full context asks for a new conversation, whether it came as HTTP or in the stream', async () => {
+    const message = 'This endpoint has a maximum context length of 200000 tokens.';
+    answers(
+      failure(400, { error: { code: 400, message } }),
+      events([
+        { type: 'response.created', response: { id: 'gen-1', status: 'in_progress' } },
+        {
+          type: 'response.failed',
+          response: {
+            status: 'failed',
+            error: { code: 'server_error', message },
+            error_type: 'context_length_exceeded',
+          },
+        },
+      ]),
+    );
+    for (const _ of [1, 2]) {
+      expect(await rejection()).toMatchObject({
+        code: 'invalid_input',
+        key: 'error.conversationTooLong',
+      });
+    }
+  });
+
+  it('a rate limit passes on its Retry-After', async () => {
+    answers(
+      failure(
+        429,
+        { error: { code: 429, message: 'Slow down' }, error_type: 'rate_limit_exceeded' },
+        { 'Retry-After': '7' },
+      ),
+    );
+    expect(await rejection()).toMatchObject({ code: 'upstream_error', retryAfterMs: 7_000 });
+  });
+
+  it('keeps what a visitor wrote, and the key, out of the error', async () => {
+    answers(
+      failure(403, {
+        error: {
+          code: 403,
+          message: `Flagged input: "${VISITOR_TEXT}"`,
+          metadata: { reasons: ['violence'], flagged_input: VISITOR_TEXT, raw: VISITOR_TEXT },
+        },
+        error_type: 'content_policy_violation',
+      }),
+      failure(401, { error: { code: 401, message: `Bad key ${KEY}` } }),
+    );
+    for (const code of ['upstream_error', 'bot_unavailable']) {
+      const error = await rejection();
+      expect(error.code).toBe(code);
+      expect(logged(error)).not.toContain(VISITOR_TEXT);
+      expect(logged(error)).not.toContain(KEY);
+    }
+  });
+
+  it('reads an answer that is no JSON, such as a proxy page', async () => {
+    answers(
+      () => new HttpResponse('<h1>Bad gateway</h1>', { status: 502 }),
+      () =>
+        new HttpResponse('{"error":', {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    for (const _ of [1, 2]) expect((await rejection()).code).toBe('upstream_error');
+  });
+});
+
+describe('the rest of the gateway', () => {
+  const grade = (options?: OpenRouterOptions) =>
+    gatewayFor(options).grade?.({
+      model: 'vendor/strict',
+      modelSettings: {},
+      instructions: 'Grade the answer.',
+      input: '{}',
+      criteria: ['correct'],
+      maxOutputTokens: 1000,
+      safetyIdentifier: 'pseudonym',
+      signal: new AbortController().signal,
+    });
+  const graded = (body: Body) => ({
+    id: 'gen-1',
+    object: 'response',
+    model: 'vendor/strict',
+    status: 'completed',
+    output: [],
+    usage: { input_tokens: 10, output_tokens: 5, cost: 0.0004 },
+    ...body,
+  });
+
+  it('grades with an upstream that takes the schema, and reports the charge', async () => {
+    const text = JSON.stringify({ correct: { id: 'correct', reasoning: 'Yes.', pass: true } });
+    answers(() =>
+      HttpResponse.json(
+        graded({
+          output: [
+            {
+              id: 'msg_1',
+              type: 'message',
+              role: 'assistant',
+              status: 'completed',
+              content: [{ type: 'output_text', text, annotations: [] }],
+            },
+          ],
+        }),
+      ),
+    );
+    await expect(grade()).resolves.toMatchObject({ outcome: 'graded', costUsd: 0.0004 });
+    expect(sent[0]?.body).toMatchObject({
+      store: false,
+      provider: { zdr: true, data_collection: 'deny', require_parameters: true },
+      text: { format: { type: 'json_schema', strict: true } },
+    });
+  });
+
+  it('fails a grade whose generation failed behind a 200', async () => {
+    answers(() =>
+      HttpResponse.json(
+        graded({ status: 'failed', error: { code: 'server_error', message: 'Upstream died' } }),
+      ),
+    );
+    await expect(grade()).rejects.toMatchObject({ code: 'upstream_error' });
+  });
+
+  it('names the provider, and tells its eval runs from others', () => {
+    const inputs = (options?: OpenRouterOptions) =>
+      gatewayFor(options).evalInputs?.({
+        bot: createBot({ id: 'support', model: MODEL, instructions: 'Be brief.' }),
+        version: 'default',
+        context: { locale: 'en' },
+      });
+    expect(gatewayFor().provider).toBe('openrouter');
+    expect(inputs()).toMatchObject({ provider: 'openrouter' });
+    expect(inputs({ routing: { zdr: false } })).not.toEqual(inputs());
+  });
+
+  it('takes no uploads or recordings, and has no parts that only OpenAI has', async () => {
+    const gateway = gatewayFor();
+    await expect(gateway.uploadFile({} as never)).rejects.toMatchObject({
+      code: 'bot_unavailable',
+    });
+    await expect(gateway.transcribe({} as never)).rejects.toMatchObject({
+      code: 'bot_unavailable',
+    });
+    await expect(gateway.deleteFiles(['file-1'])).resolves.toBeUndefined();
+    expect(gateway.moderate).toBeUndefined();
+    expect(gateway.compact).toBeUndefined();
+    expect(gateway.vectorStoreFiles).toBeUndefined();
+  });
+});
+
+describe('diagnose', () => {
+  const doctor = (options?: OpenRouterOptions) =>
+    gatewayFor(options).diagnose({ model: MODEL } as Parameters<ModelGateway['diagnose']>[0]);
+  const serve = (key: Response, models: readonly string[] = [MODEL]) => {
+    server.use(
+      http.get(`${BASE_URL}/key`, () => key),
+      http.get(`${BASE_URL}/models`, () =>
+        HttpResponse.json({ data: models.map((id) => ({ id })) }),
+      ),
+    );
+    answers(() =>
+      HttpResponse.json({ id: 'gen-1', object: 'response', status: 'completed', output: [] }),
+    );
+  };
+  const known = { models: { [MODEL]: {} } };
+
+  it('passes a limited key, a listed model and one request with the routing of a turn', async () => {
+    serve(HttpResponse.json({ data: { limit: 10, limit_remaining: 7.5 } }));
+    const checks = await doctor(known);
+    expect(checks.map((check) => check.status)).toEqual(['ok', 'ok', 'ok']);
+    expect(checks[0]?.title).toContain('7.50 USD of its 10.00 USD');
+    expect(sent[0]?.body).toMatchObject({
+      max_output_tokens: 16,
+      store: false,
+      provider: { zdr: true, data_collection: 'deny' },
+    });
+  });
+
+  it('warns about a key without a limit, and a model without an entry', async () => {
+    serve(HttpResponse.json({ data: { limit: null, limit_remaining: null } }));
+    const checks = await doctor();
+    expect(checks.map((check) => check.status)).toEqual(['warn', 'ok', 'warn', 'ok']);
+  });
+
+  it('spends nothing on a model that is not listed', async () => {
+    serve(HttpResponse.json({ data: { limit: 1, limit_remaining: 0 } }), ['vendor/other']);
+    const checks = await doctor(known);
+    expect(checks.map((check) => check.status)).toEqual(['fail', 'fail']);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('stops at a rejected key', async () => {
+    serve(HttpResponse.json({ error: { code: 401, message: `Bad ${KEY}` } }, { status: 401 }));
+    const checks = await doctor(known);
+    expect(checks).toEqual([
+      expect.objectContaining({
+        status: 'fail',
+        fix: expect.stringContaining('OPENROUTER_API_KEY'),
+      }),
+    ]);
+    expect(JSON.stringify(checks)).not.toContain(KEY);
+  });
+});

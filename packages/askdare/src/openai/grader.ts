@@ -2,8 +2,9 @@ import type OpenAI from 'openai';
 import type { Response } from 'openai/resources/responses/responses';
 import { z } from 'zod';
 import type { GradeRequest, GradeResult, GradeVerdict } from '../gateway';
-import { fromOpenAIError } from './errors';
+import { fromFailure, fromOpenAIError, streamFailure } from './errors';
 import { modelSettingsParams, serviceTierParams } from './model-settings';
+import type { ProviderProfile } from './profiles/profile';
 import { tokenUsage } from './stream-mapper';
 
 /** How long one grader attempt may take; a low effort answers in seconds (spike s11). */
@@ -85,7 +86,11 @@ function readOutput(response: Response): { refused: boolean; text: string } {
  * graded. Docs checked 2026-11-30: Structured Outputs ("Handling edge cases": `status:
  * 'incomplete'` and `refusal` content).
  */
-export async function grade(client: OpenAI, request: GradeRequest): Promise<GradeResult> {
+export async function grade(
+  client: OpenAI,
+  request: GradeRequest,
+  profile?: ProviderProfile,
+): Promise<GradeResult> {
   const { criteria } = request;
   const deadline = AbortSignal.timeout(GRADER_DEADLINE_MS);
   const signal = AbortSignal.any([request.signal, deadline]);
@@ -113,22 +118,29 @@ export async function grade(client: OpenAI, request: GradeRequest): Promise<Grad
         prompt_cache_key: GRADER_CACHE_KEY,
         // `eval.serviceTier`: the grader only ever runs for eval (ADR-0036 as built).
         ...serviceTierParams(request.serviceTier),
+        ...profile?.graderFields(request.model),
       },
       { signal, timeout: GRADER_TIMEOUT_MS, maxRetries: GRADER_MAX_RETRIES },
     );
   } catch (error) {
     // Redacted for logs, as in a turn: OpenAI's message may quote the input. The deadline is a
     // timeout; the caller's own abort is not an error.
-    throw fromOpenAIError(error, deadline.aborted && !request.signal.aborted, request.serviceTier);
+    const late = deadline.aborted && !request.signal.aborted;
+    throw fromOpenAIError(error, late, request.serviceTier, profile);
+  }
+  // OpenRouter can answer 200 with a generation that failed (ADR-0042, decision 5).
+  if (profile && response.status === 'failed') {
+    throw fromFailure(profile, streamFailure(response));
   }
   const usage = tokenUsage(response.usage);
   const model = response.model || undefined;
+  const costUsd = profile?.costUsd(response.usage);
+  const spent = { model, usage, ...(costUsd === undefined ? {} : { costUsd }) };
   const { refused, text } = readOutput(response);
-  if (refused) return { outcome: 'refused', verdicts: [], model, usage };
-  if (response.status === 'incomplete')
-    return { outcome: 'incomplete', verdicts: [], model, usage };
+  if (refused) return { outcome: 'refused', verdicts: [], ...spent };
+  if (response.status === 'incomplete') return { outcome: 'incomplete', verdicts: [], ...spent };
   const verdicts = readVerdicts(text, criteria);
   return verdicts
-    ? { outcome: 'graded', verdicts, model, usage }
-    : { outcome: 'malformed', verdicts: [], model, usage };
+    ? { outcome: 'graded', verdicts, ...spent }
+    : { outcome: 'malformed', verdicts: [], ...spent };
 }

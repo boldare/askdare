@@ -55,10 +55,7 @@ export async function compactConversation(
           bot,
           instructionsFor(bot, request.promptVersion)(request.context),
         ),
-        input: [
-          ...replayInput(items, model.family, missing, inline),
-          { type: 'compaction_trigger' },
-        ],
+        input: [...replayInput(items, model, missing, inline), { type: 'compaction_trigger' }],
         // Nothing of the conversation stays at OpenAI, as in the turn (ADR-0024).
         store: false,
         max_output_tokens: COMPACTION_MAX_OUTPUT_TOKENS,

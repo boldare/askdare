@@ -50,6 +50,14 @@ describe('explain', () => {
     expect(explain(unavailable(rejected))).toContain('or remove eval.serviceTier');
   });
 
+  it("passes on a provider profile's advice instead of its answer (ADR-0042)", () => {
+    const refused = Object.assign(new Error('OpenRouter failed the request (HTTP 402).'), {
+      status: 402,
+      advice: 'Add credits.',
+    });
+    expect(explain(unavailable(refused))).toBe('Add credits.');
+  });
+
   it('leaves other errors to their generic message', () => {
     expect(explain(new AskdareError('upstream_error', { cause: new Error('boom') }))).toBe(
       undefined,

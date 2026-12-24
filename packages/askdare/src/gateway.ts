@@ -26,6 +26,8 @@ export interface StepRecord {
   readonly usage: TokenUsage;
   /** Web searches the call ran, as OpenAI bills them (ADR-0038, decision 3). */
   readonly webSearchCalls?: number | undefined;
+  /** What the provider says it charged for the call, in US dollars; absent on OpenAI (ADR-0042). */
+  readonly costUsd?: number | undefined;
 }
 
 /**
@@ -410,6 +412,8 @@ export interface GradeResult {
   /** The model that graded, as the provider reports it. */
   readonly model: string | undefined;
   readonly usage: TokenUsage;
+  /** What the provider says it charged, in US dollars; absent on OpenAI (ADR-0042). */
+  readonly costUsd?: number | undefined;
 }
 
 /** What `askdare doctor` checks for one bot: the features it uses, with the server's key. */
@@ -454,6 +458,8 @@ export interface VectorStoreFile {
  * in a `ConversationStore` (ADR-0024).
  */
 export interface ModelGateway {
+  /** The provider profile's ID, such as `openrouter`; absent on OpenAI (ADR-0042). */
+  readonly provider?: string | undefined;
   /** Stores a visitor's file as model input and returns its ID. Files expire after 30 days. */
   uploadFile(upload: UploadRequest): Promise<string>;
   /** Deletes visitors' files, such as those of a deleted conversation. Best effort. */

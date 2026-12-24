@@ -155,10 +155,15 @@ async function environment(
     checks.push(
       env['OPENAI_API_KEY']
         ? ok('OPENAI_API_KEY is set.')
-        : fail(
-            'OPENAI_API_KEY is not set.',
-            'Add the key of a dedicated OpenAI project to .env.local.',
-          ),
+        : env['OPENROUTER_API_KEY']
+          ? // Whether the app passes `openRouter()` is the live checks' to say (ADR-0042).
+            ok(
+              'OPENROUTER_API_KEY is set, without OPENAI_API_KEY: only for an app with provider: openRouter() that uses nothing of OpenAI, openaiEmbedder() included.',
+            )
+          : fail(
+              'OPENAI_API_KEY is not set.',
+              'Add the key of a dedicated OpenAI project to .env.local.',
+            ),
     );
   }
   const secret = env['CHAT_SECRET'];
@@ -218,7 +223,7 @@ async function environment(
       continue;
     }
     const values = parseEnv(await readFile(join(project.root, name), 'utf8'));
-    if (values['OPENAI_API_KEY'] || values['CHAT_SECRET']) {
+    if (values['OPENAI_API_KEY'] || values['OPENROUTER_API_KEY'] || values['CHAT_SECRET']) {
       checks.push(
         fail(
           `${name} holds secrets but is not in .gitignore.`,

@@ -391,6 +391,51 @@ describe('streamTurn', () => {
     ]);
   });
 
+  it('reports what the provider charged only when the whole turn is covered (ADR-0042)', async () => {
+    const charged = async (
+      costs: readonly (number | undefined)[],
+      end: () => TurnResult = () => COMPLETED,
+    ): Promise<ChatUsageReport | undefined> => {
+      const gateway: ModelGateway = {
+        ...fakeGateway(async (request) => {
+          for (const costUsd of costs) {
+            request.onStep?.({ model: 'test-model', usage: COMPLETED.usage, costUsd });
+          }
+          return end();
+        }),
+        provider: 'openrouter',
+      };
+      let reported: ChatUsageReport | undefined;
+      let work: Promise<unknown> | undefined;
+      await collect(
+        streamTurn(
+          options({
+            gateway,
+            report: (report) => {
+              reported = report;
+            },
+            waitUntil: (promise) => {
+              work = promise;
+            },
+          }),
+        ),
+      );
+      await work;
+      return reported;
+    };
+
+    const whole = await charged([0.25, 0.5]);
+    expect(whole).toMatchObject({ costUsd: 0.75, provider: 'openrouter' });
+    expect(await charged([0, 0])).toMatchObject({ costUsd: 0 });
+    // A call that says nothing would make it a partial sum, and so could a turn that broke off.
+    expect(await charged([0.25, undefined, 0.5])).not.toHaveProperty('costUsd');
+    const failed = await charged([0.25], () => {
+      throw new AskdareError('upstream_error');
+    });
+    expect(failed).toMatchObject({ outcome: 'failed', steps: 1 });
+    expect(failed).not.toHaveProperty('costUsd');
+  });
+
   it('limits remote calls per turn before taking them from the day (ADR-0038)', async () => {
     let answers: boolean[] = [];
     const gateway = fakeGateway(async (request) => {

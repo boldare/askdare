@@ -22,6 +22,9 @@ import {
   consultedSources,
   type KnowledgeSources,
 } from './citations';
+import { fromFailure, streamFailure } from './errors';
+import { MarkerStripper, stripMarkers } from './profiles/markers';
+import type { ProviderProfile } from './profiles/profile';
 
 export interface FunctionCall {
   readonly callId: string;
@@ -39,6 +42,8 @@ export interface StepOutcome {
   /** The provider's ID of the step's last message of any phase, commentary included. */
   readonly textItemId: string | undefined;
   readonly usage: TokenUsage;
+  /** What the provider says it charged, in US dollars; undefined when it doesn't (ADR-0042). */
+  readonly costUsd: number | undefined;
   readonly functionCalls: readonly FunctionCall[];
   /**
    * Web searches of the step as OpenAI bills them: the response's `tool_usage`, else its `search`
@@ -173,6 +178,20 @@ export interface WebSearchHooks {
   ended(call: ToolCallRecord): void;
 }
 
+/** Output items without the markers {@link MarkerStripper} took out of the streamed text. */
+function withoutMarkers(output: readonly ResponseOutputItem[]): ResponseOutputItem[] {
+  return output.map((item) =>
+    item.type === 'message'
+      ? {
+          ...item,
+          content: item.content.map((part) =>
+            part.type === 'output_text' ? { ...part, text: stripMarkers(part.text) } : part,
+          ),
+        }
+      : item,
+  );
+}
+
 /** The billable searches a response reports; undefined from a server that leaves them out. */
 function billedSearches(response: { readonly tool_usage?: unknown }): number | undefined {
   const usage = response.tool_usage as { web_search?: { num_requests?: unknown } } | undefined;
@@ -195,6 +214,9 @@ export class ResponseStreamMapper {
   readonly #markers: MarkerMerger;
   /** Rewrites `[id]` markers of the bot's own index into `[n]`; undefined without one. */
   readonly #rewriter: MarkerRewriter | undefined;
+  readonly #profile: ProviderProfile | undefined;
+  /** Takes 【…】 markers out of the text; only on a provider profile. */
+  readonly #stripper: MarkerStripper | undefined;
   readonly #signal: AbortSignal | undefined;
   readonly #webSearch: WebSearchHooks | undefined;
   /** When each web search of the step started, by item ID, for its report. */
@@ -213,12 +235,16 @@ export class ResponseStreamMapper {
     signal?: AbortSignal,
     /** Told as each web search starts and ends (ADR-0038). */
     webSearch?: WebSearchHooks,
+    /** The provider that answers; OpenAI when undefined (ADR-0042). */
+    profile?: ProviderProfile,
   ) {
     this.#messageId = messageId;
     this.#emit = emit;
     this.#citations = citations;
     this.#signal = signal;
     this.#webSearch = webSearch;
+    this.#profile = profile;
+    this.#stripper = profile ? new MarkerStripper() : undefined;
     this.#markers = new MarkerMerger((index) => citations.has(index));
     const passages = citations.passages;
     this.#rewriter = passages
@@ -234,12 +260,7 @@ export class ResponseStreamMapper {
     switch (event.type) {
       case 'response.output_text.delta':
       case 'response.refusal.delta':
-        // Rewritten markers are registered before the merger sees them, so their repeats merge.
-        if (this.#rewriter) {
-          return this.#rewriter.push(event.delta).then((text) => this.#pushText(text));
-        }
-        this.#pushText(event.delta);
-        return;
+        return this.#rewrite(this.#stripper?.push(event.delta) ?? event.delta);
       case 'response.output_text.annotation.added':
         this.#handleAnnotation(event.annotation);
         return;
@@ -303,19 +324,25 @@ export class ResponseStreamMapper {
         return;
       case 'response.completed':
       case 'response.incomplete': {
-        if (this.#rewriter) {
+        const held = this.#rewrite(this.#stripper?.flush() ?? '');
+        const rewriter = this.#rewriter;
+        if (rewriter) {
           const terminal = event;
-          return this.#rewriter.flush().then((text) => {
-            this.#pushText(text);
-            this.#finish(terminal);
-          });
+          return Promise.resolve(held)
+            .then(() => rewriter.flush())
+            .then((text) => {
+              this.#pushText(text);
+              this.#finish(terminal);
+            });
         }
         this.#finish(event);
         return;
       }
       case 'response.failed':
+        if (this.#profile) throw fromFailure(this.#profile, streamFailure(event.response));
         throw new AskdareError('upstream_error', { cause: event.response.error });
       case 'error':
+        if (this.#profile) throw fromFailure(this.#profile, streamFailure({ error: event }));
         throw new AskdareError('upstream_error', {
           cause: { code: event.code, message: event.message },
         });
@@ -324,15 +351,24 @@ export class ResponseStreamMapper {
     }
   }
 
+  /** Rewritten markers are registered before the merger sees them, so their repeats merge. */
+  #rewrite(delta: string): void | Promise<void> {
+    if (this.#rewriter) {
+      return this.#rewriter.push(delta).then((text) => this.#pushText(text));
+    }
+    this.#pushText(delta);
+  }
+
   #finish(
     event: Extract<ResponseStreamEvent, { type: 'response.completed' | 'response.incomplete' }>,
   ): void {
     this.#emitText(this.#markers.flush());
     const usage = event.response.usage;
-    const output =
+    const items =
       event.response.output?.length > 0
         ? event.response.output
         : this.#done.filter((item) => item !== undefined);
+    const output = this.#profile ? withoutMarkers(items) : items;
     this.#outcome = {
       status: event.type === 'response.completed' ? 'completed' : 'incomplete',
       incompleteReason: event.response.incomplete_details?.reason,
@@ -340,6 +376,7 @@ export class ResponseStreamMapper {
       answerItemId: this.#answerItemId,
       textItemId: this.#textItemId,
       usage: tokenUsage(usage),
+      costUsd: this.#profile?.costUsd(usage),
       functionCalls: this.#functionCalls,
       webSearchCalls: billedSearches(event.response) ?? this.#webSearchCalls,
       output,

@@ -11,6 +11,7 @@ import { isFormValues, storedHandoffNote } from '../conversations/handoff-notes'
 import { contextWindow, newItemId, visitorItem } from '../conversations/items';
 import { conversationBusy, conversationGone, storeFailure } from '../conversations/owner';
 import {
+  type CompactionModel,
   type ConversationContext,
   type PositionedItem,
   type StoredCitation,
@@ -41,13 +42,8 @@ import { fromOpenAIError, missingFileError } from './errors';
 import { guardedInstructions } from './guardrails';
 import { type InlineFiles, toResponseInput } from './items';
 import { modelSettingsParams, serviceTierParams } from './model-settings';
-import {
-  compactionModel,
-  fromResponseOutput,
-  modelFamily,
-  promptCacheKey,
-  replayInput,
-} from './replay';
+import type { ProviderProfile } from './profiles/profile';
+import { compactionModel, fromResponseOutput, promptCacheKey, replayInput } from './replay';
 import {
   CitationRegistry,
   type FunctionCall,
@@ -191,7 +187,7 @@ async function storeOutputs(request: TurnRequest, items: ResponseInputItem[]): P
  */
 class Replay {
   readonly #request: TurnRequest;
-  readonly #family: string;
+  readonly #model: CompactionModel;
   /** The replayed window: the stored items from the latest compaction on, and the turn's own. */
   readonly #items: StoredItem[];
   /**
@@ -212,9 +208,9 @@ class Replay {
   /** Whether the conversation stopped compacting (ADR-0029, decision 7). */
   #stopped = false;
 
-  private constructor(request: TurnRequest, version: number) {
+  private constructor(request: TurnRequest, version: number, model: CompactionModel) {
     this.#request = request;
-    this.#family = modelFamily(request.bot.model);
+    this.#model = model;
     this.#items = [];
     this.#version = version;
   }
@@ -227,9 +223,10 @@ class Replay {
     request: TurnRequest,
     context: Extract<ConversationContext, { kind: 'items' }>,
     answer: () => Promise<readonly ResponseInputItem[]>,
+    profile: ProviderProfile | undefined,
   ): Promise<Replay> {
-    const replay = new Replay(request, context.version);
-    const model = compactionModel(request.bot.model);
+    const model = compactionModel(request.bot.model, profile);
+    const replay = new Replay(request, context.version, model);
     // The store starts at the latest compaction item; this cut is for one that ignores `model`.
     const items = contextWindow(context.items, { model });
     const { compactAt } = request.bot.limits;
@@ -241,7 +238,11 @@ class Replay {
     // themselves, so a store that fails neither leaves a message behind nor runs an approved tool
     // whose output it then couldn't store (ADR-0037).
     request.files?.admit(sent, request.attachments?.length ?? 0);
-    const inline = await readInlineFiles(request.files, sent, request.signal);
+    // A provider that reads no files gets a placeholder for those an earlier turn attached, and so
+    // does any other provider for a file kept at OpenAI (ADR-0042).
+    const files = profile?.capabilities.inlineFiles === false ? undefined : request.files;
+    const inline = await readInlineFiles(files, sent, request.signal);
+    if (profile) replay.forget(replayedFileIds(sent));
     if (visitor && storedFileIds([visitor]).some((id) => inline.get(id) === undefined)) {
       // Just attached and already gone: the visitor attaches it again, as with an expired handle.
       throw new AskdareError('invalid_input', {
@@ -269,7 +270,7 @@ class Replay {
 
   /** The input of the next model call: the whole conversation so far. */
   get input(): ResponseInputItem[] {
-    return replayInput(this.#items, this.#family, this.#missing, this.#inline);
+    return replayInput(this.#items, this.#model, this.#missing, this.#inline);
   }
 
   /** The earlier turns' OpenAI files that the input still sends, which may have expired. */
@@ -300,7 +301,7 @@ class Replay {
     let lastMessage: string | undefined;
     const context = { sources: citations.sources, passages: citations.passages, consulted };
     for (const output of outcome.output) {
-      const item = fromResponseOutput(output, this.#family, context);
+      const item = fromResponseOutput(output, this.#model, context);
       if (!item) continue;
       items.push(item);
       if (item.type === 'message') lastMessage = item.id;
@@ -411,9 +412,10 @@ async function runStep(
   choice: ReturnType<typeof toolChoice>,
   rule: string | undefined,
   web: WebSearchSteps,
+  profile: ProviderProfile | undefined,
 ): Promise<StepOutcome> {
   const { bot } = request;
-  const tools = responseTools(bot);
+  const tools = responseTools(bot, profile?.model(bot.model).replies);
   const maxCalls = maxToolCalls(bot, web.allowed);
   const instructions = guardedInstructions(
     bot,
@@ -458,6 +460,8 @@ async function runStep(
       ...(maxCalls === undefined ? {} : { max_tool_calls: maxCalls }),
       // Search results carry the titles and URLs that file citations link to.
       ...(bot.knowledge?.vectorStoreId ? { include: ['file_search_call.results' as const] } : {}),
+      // What only this provider takes, such as OpenRouter's routing (ADR-0042).
+      ...profile?.turnFields(bot.model),
     },
     { signal: request.signal },
   );
@@ -470,6 +474,7 @@ async function runStep(
       started: () => web.started(),
       ended: (call) => request.onToolCall?.(call),
     },
+    profile,
   );
   // One event at a time: a cited passage may be looked up before the text after it goes out.
   for await (const event of stream) await mapper.handle(event);
@@ -572,11 +577,16 @@ class WebSearchSteps {
  * default; with an item store, statelessly from the stored items. All request parameters are
  * server-controlled.
  */
-export async function runTurn(client: OpenAI, request: TurnRequest): Promise<TurnResult> {
+export async function runTurn(
+  client: OpenAI,
+  request: TurnRequest,
+  /** The provider behind `client`; OpenAI when undefined (ADR-0042). */
+  profile?: ProviderProfile,
+): Promise<TurnResult> {
   const { bot } = request;
   const citations = new CitationRegistry(bot.knowledge?.index, request.observe);
   try {
-    return await turn(client, request, citations);
+    return await turn(client, request, citations, profile);
   } finally {
     const unknown = citations.passages?.unknown ?? 0;
     if (unknown > 0) request.observe?.dropped(unknown);
@@ -591,8 +601,10 @@ async function turn(
   client: OpenAI,
   request: TurnRequest,
   citations: CitationRegistry,
+  profile: ProviderProfile | undefined,
 ): Promise<TurnResult> {
   const { bot } = request;
+  const mode = profile?.model(bot.model).replies;
   let usage: TokenUsage = ZERO_USAGE;
   let repairs = 0;
   // An item store retries a request once without the files OpenAI no longer has.
@@ -652,7 +664,7 @@ async function turn(
   try {
     const context = await request.conversations
       .context(request.conversationId, {
-        model: compactionModel(bot.model),
+        model: compactionModel(bot.model, profile),
         signal: request.signal,
       })
       .catch(async (error: unknown) => {
@@ -672,6 +684,12 @@ async function turn(
         cause: "A file store's attachments need a conversation store that keeps items.",
       });
     }
+    if (profile && context.kind === 'provider') {
+      // createChatHandler refuses the stores it knows; this is one of the app's own.
+      throw new AskdareError('bot_unavailable', {
+        cause: `${profile.label} needs a conversation store that keeps items: it stores no conversations.`,
+      });
+    }
     if (context.kind === 'provider' && context.provider !== 'openai') {
       // Another provider's conversation can't continue in an OpenAI response.
       throw new AskdareError('bot_unavailable', {
@@ -679,7 +697,7 @@ async function turn(
       });
     }
     const replay =
-      context.kind === 'items' ? await Replay.start(request, context, answer) : undefined;
+      context.kind === 'items' ? await Replay.start(request, context, answer, profile) : undefined;
     // With a provider store, each request sends only what is new since the last one.
     let input: ResponseInputItem[] = replay
       ? replay.input
@@ -695,7 +713,8 @@ async function turn(
         webSearch: (await web.prepare()) > 0,
       };
       const last =
-        step === bot.limits.maxSteps || (callsFunctions(bot, offer) && !(await covers(step + 1)));
+        step === bot.limits.maxSteps ||
+        (callsFunctions(bot, offer, mode) && !(await covers(step + 1)));
       let outcome: StepOutcome;
       try {
         outcome = await runStep(
@@ -704,9 +723,10 @@ async function turn(
           context,
           input,
           citations,
-          toolChoice(bot, last, offer),
-          lastStepRule(bot, last, offer),
+          toolChoice(bot, last, offer, mode),
+          lastStepRule(bot, last, offer, mode),
           web,
+          profile,
         );
       } catch (error) {
         if (replay && !forgotFiles) {
@@ -745,6 +765,7 @@ async function turn(
         model: outcome.model,
         usage: outcome.usage,
         ...(outcome.webSearchCalls > 0 ? { webSearchCalls: outcome.webSearchCalls } : {}),
+        ...(outcome.costUsd === undefined ? {} : { costUsd: outcome.costUsd }),
       });
       const suggestions: FunctionCall[] = [];
       const shows: FunctionCall[] = [];
@@ -897,7 +918,7 @@ async function turn(
     }
     return { reason: 'max_steps', usage, ...replay?.state };
   } catch (error) {
-    throw fromOpenAIError(error, isDeadline(request.signal), evalServiceTier(request));
+    throw fromOpenAIError(error, isDeadline(request.signal), evalServiceTier(request), profile);
   } finally {
     await web.settled();
   }

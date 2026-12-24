@@ -10,6 +10,7 @@ import { conversationGone } from '../conversations/owner';
 import { AskdareError, loggableMessage, TurnAbortedError } from '../errors';
 import { FLEX_UNAVAILABLE } from '../protocol/eval';
 import { flexUnavailable, rejectedSetting, serviceTierRejected } from './model-settings';
+import type { ProviderProfile, UpstreamFailure } from './profiles/profile';
 
 /** What OpenAI said, for logs and the developer: status, code, request ID and a loggable message. */
 function redacted(error: APIError): Error {
@@ -50,15 +51,98 @@ export function missingFileError(error: unknown): readonly string[] | undefined 
   return named === undefined ? [] : named.split(',').flatMap((id) => id.trim() || []);
 }
 
+/** An error's type, code or field, unless it isn't the plain name it should be. */
+const plainName = (value: string | undefined): string | undefined =>
+  value !== undefined && /^[\w.:-]{1,64}$/.test(value) ? value : undefined;
+
+/** An SDK error as a profile's classifier reads it; `flattenError` put the extra fields there. */
+export function failureOf(error: APIError): UpstreamFailure {
+  const { error_type: type, limit_source: limitSource } = (error.error ?? {}) as {
+    error_type?: unknown;
+    limit_source?: unknown;
+  };
+  const { code, param } = error;
+  return {
+    status: error.status,
+    type: typeof type === 'string' ? type : undefined,
+    code: typeof code === 'string' ? code : undefined,
+    message: error.message,
+    limitSource: typeof limitSource === 'string' ? limitSource : undefined,
+    field: typeof param === 'string' && !/^input\b/.test(param) ? plainName(param) : undefined,
+  };
+}
+
+/** A `response.failed` event, or an `error` one, as a profile's classifier reads it. */
+export function streamFailure(event: {
+  readonly error: unknown;
+  readonly error_type?: unknown;
+}): UpstreamFailure {
+  const { code, message, error_type: inner } = (event.error ?? {}) as Record<string, unknown>;
+  const type = event.error_type ?? inner;
+  return {
+    type: typeof type === 'string' ? type : undefined,
+    code: typeof code === 'string' ? code : undefined,
+    message: typeof message === 'string' ? message : 'The response failed.',
+  };
+}
+
+/**
+ * What a provider profile makes of a failure (ADR-0042, decision 5). The cause carries `advice` for
+ * the developer, and of the provider's answer its status and error type only: its message can quote
+ * the conversation, and unlike OpenAI's, nobody has checked in which shapes.
+ */
+export function fromFailure(
+  profile: ProviderProfile,
+  failure: UpstreamFailure,
+  details: { readonly requestId?: unknown; readonly retryAfterMs?: number | undefined } = {},
+): AskdareError {
+  const classified = profile.classify(failure);
+  const { status } = failure;
+  const code = plainName(failure.type) ?? plainName(failure.code);
+  const said = [status && `HTTP ${status}`, code].filter(Boolean).join(', ');
+  const cause = Object.assign(
+    new Error(`${profile.label} failed the request${said ? ` (${said})` : ''}.`),
+    {
+      name: 'ProviderError',
+      status,
+      code,
+      requestId: details.requestId ?? undefined,
+      ...(classified.kind === 'configuration' ? { advice: classified.advice } : {}),
+    },
+  );
+  switch (classified.kind) {
+    case 'configuration':
+      return new AskdareError('bot_unavailable', { cause });
+    case 'too_long':
+      return conversationTooLong(cause);
+    case 'temporary':
+      return new AskdareError('upstream_error', {
+        cause,
+        ...(details.retryAfterMs === undefined ? {} : { retryAfterMs: details.retryAfterMs }),
+      });
+  }
+}
+
+/** The conversation outgrew the model's context window: only a new conversation helps. */
+function conversationTooLong(cause: Error): AskdareError {
+  return new AskdareError('invalid_input', {
+    message: 'This conversation is too long. Please start a new one.',
+    key: 'error.conversationTooLong',
+    cause,
+  });
+}
+
 /**
  * Maps SDK failures to client-safe errors. The SDK error is kept as `cause` for server logs only.
  * `deadlineExceeded` tells a server-side timeout apart from the visitor disconnecting.
  * `serviceTier` is what the request sent: only an eval call sends `flex` (ADR-0036 as built).
+ * With a `profile`, its classifier decides what the server's answer means; the rest is shared.
  */
 export function fromOpenAIError(
   error: unknown,
   deadlineExceeded: boolean,
   serviceTier?: 'flex' | undefined,
+  profile?: ProviderProfile | undefined,
 ): Error {
   if (error instanceof AskdareError || error instanceof TurnAbortedError) return error;
   const isAbort =
@@ -75,6 +159,13 @@ export function fromOpenAIError(
     return new AskdareError('timeout', { cause: redacted(error) });
   if (error instanceof APIConnectionError)
     return new AskdareError('upstream_error', { cause: redacted(error) });
+  // A rejected model setting reads the same on every provider that has them, so it goes on below.
+  if (profile && error instanceof APIError && rejectedSetting(error) === undefined) {
+    return fromFailure(profile, failureOf(error), {
+      requestId: error.requestID,
+      retryAfterMs: retryAfterMs(error.headers),
+    });
+  }
   if (error instanceof NotFoundError) {
     // Verified live (spike S1): a misconfigured model answers 404 `model_not_found`, a deleted
     // conversation answers 404 "Conversation with id '…' not found". Only the latter resets the chat.
@@ -123,12 +214,7 @@ export function fromOpenAIError(
   }
   if (error instanceof APIError) {
     if (error.status === 400 && error.code === 'context_length_exceeded') {
-      // The conversation outgrew the model's context window: only a new conversation helps.
-      return new AskdareError('invalid_input', {
-        message: 'This conversation is too long. Please start a new one.',
-        key: 'error.conversationTooLong',
-        cause: redacted(error),
-      });
+      return conversationTooLong(redacted(error));
     }
     if (error.status === 401 || error.status === 403) {
       return new AskdareError('bot_unavailable', { cause: redacted(error) });

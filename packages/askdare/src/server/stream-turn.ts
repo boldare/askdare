@@ -34,7 +34,7 @@ import { loadTurnTools } from '../tools/load';
 import { addUsage, ZERO_USAGE } from '../usage';
 import { blockedError, type GuardOptions, guardInput, guardOutput } from './guardrails';
 import type { ChatTranscriptCitation, ChatTranscriptReport } from './transcript-report';
-import type { ChatCompactionReport, ChatUsageReport } from './usage-report';
+import { type ChatCompactionReport, type ChatUsageReport, providerField } from './usage-report';
 
 export interface StreamTurnOptions {
   readonly gateway: ModelGateway;
@@ -356,6 +356,8 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       let model: string | undefined;
       let usage = ZERO_USAGE;
       let webSearchCalls = 0;
+      /** What the model calls so far cost, while every one of them said so (ADR-0042). */
+      let costUsd: number | undefined = 0;
       let lastInput: number | undefined;
       const tools: ToolCallRecord[] = [];
       let finishReason: MessageEndReason | undefined;
@@ -520,6 +522,10 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             model = step.model ?? model;
             usage = addUsage(usage, step.usage);
             webSearchCalls += step.webSearchCalls ?? 0;
+            costUsd =
+              costUsd === undefined || step.costUsd === undefined
+                ? undefined
+                : costUsd + step.costUsd;
             lastInput = step.usage.inputTokens;
           },
           onToolCall: (call) => tools.push(call),
@@ -711,6 +717,10 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           steps,
           tools,
           webSearchCalls,
+          // Never a partial sum: a turn that broke off may have been billed for a call that never
+          // reported (ADR-0042, decision 6).
+          ...(costUsd !== undefined && steps > 0 && finishReason !== undefined ? { costUsd } : {}),
+          ...providerField(gateway),
           ...(compaction ? { compaction } : {}),
         };
         if (!options.report) return;

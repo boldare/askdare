@@ -429,6 +429,18 @@ describe('askdare doctor', () => {
     expect(text).toContain('→ Run npm install.');
   });
 
+  it('takes an OpenRouter key in place of the OpenAI one, and guards it the same', async () => {
+    await writeFile(join(root, '.gitignore'), 'node_modules\n');
+    await writeFile(
+      join(root, '.env.local'),
+      `OPENROUTER_API_KEY=sk-or-test\nCHAT_SECRET=${SECRET}\n`,
+    );
+    const { text } = await run(app());
+    expect(text).toContain('✓ OPENROUTER_API_KEY is set');
+    expect(text).not.toContain('✗ OPENAI_API_KEY');
+    expect(text).toContain('✗ .env.local holds secrets but is not in .gitignore.');
+  });
+
   it('checks the local files and environment without the app', async () => {
     await writeFile(
       join(root, 'app/api/chat/[...path]/route.ts'),

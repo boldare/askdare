@@ -17,6 +17,13 @@ export { webhookHandoff } from '../handoff/webhook';
 export type { TrustProxy } from '../limits/client-ip';
 export type { OpenAIConversationsOptions } from '../openai/conversations';
 export { openaiConversations } from '../openai/conversations';
+export type { ModelProvider } from '../openai/profiles/model-provider';
+export type {
+  OpenRouterModel,
+  OpenRouterOptions,
+  OpenRouterRouting,
+} from '../openai/profiles/open-router';
+export { openRouter } from '../openai/profiles/open-router';
 export type { EvalOptions } from '../server/eval';
 export type { ChatFeedbackReport } from '../server/feedback-report';
 export type {
