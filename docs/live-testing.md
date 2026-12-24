@@ -47,7 +47,7 @@ printf 'OPENROUTER_API_KEY=%s\n' "$(pbpaste)" >> .env.smoke.local && chmod 600 .
 pnpm smoke openrouter
 ```
 
-- It uses Claude Haiku 5.5; `SMOKE_OPENROUTER_MODEL=<model ID>` picks another one. By list prices, a run should cost under 0.01 USD on Haiku and 0.03 to 0.10 USD on Claude Sonnet 5.6. That is an estimate: no run has happened yet. The test prints what OpenRouter charged (add `--disableConsoleIntercept=true` to see it).
+- It uses Claude Haiku 5.5; `SMOKE_OPENROUTER_MODEL=<model ID>` picks another one. On 24 December 2026 it passed on both, for 0.0013 USD on Haiku and 0.021 USD on Claude Sonnet 5.6. The test prints what OpenRouter charged (add `--disableConsoleIntercept=true` to see it).
 - `SMOKE_OPENROUTER_REPLIES=before` or `off` tries the other ways to suggest replies, and `SMOKE_OPENROUTER_CACHE=0` leaves out prompt caching.
 - `SMOKE_RECORD=1 pnpm smoke openrouter` also writes the streams of the turn with tools, redacted, to `packages/askdare/src/openai/testing/fixtures/openrouter-live-<n>.sse`. Read them before you commit them; `pnpm test` then replays them in CI.
 - Without `OPENROUTER_API_KEY`, the test is skipped.

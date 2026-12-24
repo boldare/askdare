@@ -120,22 +120,43 @@ everything → z1 → y1
 
 ## 0.10: open models
 
-Planned on 2026-12-11 with the maintainer, as a story. Its task files are written when it is the next release. The exception is its decision [`x1`](tasks/0.10-x1-gateway-and-state-adr.md), which starts once ADR-0042 is accepted. It covers:
+Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done (2026-12-24): [ADR-0047](docs/adr/0047-native-adapters-and-state.md). It covers:
+- **OpenRouter as a provider profile** ([ADR-0042](docs/adr/0042-provider-profiles.md), still Proposed), moved here from 0.9 on 2026-12-24. The code is on `release/0.10`. The live smoke test passed that day. Before the release it needs the probes, for ADR-0042's pending values;
 - **Claude through Anthropic directly:** `@boldare/askdare-anthropic` on Anthropic's official SDK. It meets ADR-0026's conditions and builds on spike S6a's findings:
-  - a public `ModelGateway` port, after an API review;
+  - a public port for one model call, `ModelAdapter`, with the turn loop in core (ADR-0047 decision 1);
   - an item store that keeps native content, and its own retrieval;
   - `suggest_replies` before the answer, about 1.7 s on turns with reply options;
   - no voice or moderation from Anthropic.
 
   It moves here from Later because a studio client with its own Anthropic contract shouldn't go through an intermediary.
 - **A provider and a key per bot,** chosen by a resolver registered in code, instead of one provider per handler. The studio needs this for each client's own keys and models.
-- **Model state kept at a provider** (x1): whether a provider that stores responses itself becomes a third state mode, beside OpenAI Conversations and stateless with your own store. An example is helping.io's `/v1`, with `previous_response_id` and branching (issue #323). Recommended: never a default. At most opt-in, and only with a DPA, a stated retention period and an API to delete a conversation.
+- **Model state kept at a provider:** decided against (ADR-0047 decision 11). A bot that isn't on OpenAI's default runs on your own store.
 - **A longer verified list:** helping.io, if x2's checks pass, then Hugging Face and a local server (Ollama or similar). Each gets S6b's probes re-run, for about 5 USD per provider, and a live run in the release gate.
 - **Auxiliary services from another profile:** transcription, moderation and web search are OpenAI's today and switch off on another profile. A bot on Claude can take them from an OpenAI profile instead.
 - **A fallback model** on an outage or a 429, set in the server's configuration.
 - **Leaving OpenAI's state:**
   - `askdare migrate` moves conversations from OpenAI Conversations into your own store;
   - a recipe for keeping data in the EU (OpenAI's EU endpoint, Azure, a local model).
+
+### The 0.10 order
+
+Tasks on one line run side by side, once everything before their arrow is merged into `release/0.10`. Their briefs are written from ADR-0047, whose decision 9 lists them.
+
+```text
+Now:            g1 · p1 · the spike of ADR-0047 decision 9 (needs a key and the maintainer's yes to its cost)
+g1 ───────────→ g2                      a provider and key per bot (handler.ts)
+g1 + spike ───→ g3 → g4                 native items, then the public port
+g2 ───────────→ g7                      voice and moderation from a named provider (handler.ts)
+g2 + g4 ──────→ g5 → g6                 @boldare/askdare-anthropic, then its files, knowledge and grader
+g5 + g7 ──────→ g8                      a fallback model (handler.ts); may slip to a later release
+g6 + g7 ──────→ d1                      docs and the threat model
+```
+
+- `g1` moves the turn loop from `openai/turn.ts` to core with no change in behavior. Until it lands, no other task changes that file.
+- `p1` is an optional price for cache writes in the dashboard.
+- `askdare migrate` and the EU recipe need a short decision each, and the longer verified list needs keys. None of them waits for the tasks above.
+
+**Branch.** 0.10's code lands on `release/0.10`, created from `release/0.9` on 2026-12-24. `release/0.9`, and `main` after 0.9 ships, are merged into it.
 
 ## After 0.10, in this order
 
