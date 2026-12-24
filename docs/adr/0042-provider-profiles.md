@@ -129,6 +129,7 @@ The profile's classifier runs before today's mapping. It reads the HTTP status a
 | 400 that refuses a field askdare sent | `bot_unavailable`, logged as a configuration error |
 | 429, 5xx, `timeout` | As today, with `Retry-After` |
 
+- **A message blocked by a guardrail doesn't stay in the way.** The provider checks earlier messages again, so when the turn's first model call is blocked, a developer note (`[askdare:blocked]`) is stored after the message, and later turns and compaction skip both. The history still shows the message. A block after a tool call leaves everything in place: the conversation then needs a new start.
 - A 403 is no longer always about the key, so the log line says "key, budget or guardrail".
 - The recorded shapes for an unknown model, a bad key and an overflow are **pending** (`errors`, `overflow`). 402, 429 and 503 are not provoked by the probes, so those rows rest on the docs.
 - **`doctor`** on a profile checks that the key is set and valid (`GET /key`, free, which also returns the remaining limit), that each bot's model exists (`GET /models`, free), and that one small request routes under the profile's `routing` (a fraction of a cent). It warns when the key has no credit limit.
