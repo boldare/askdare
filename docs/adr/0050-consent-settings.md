@@ -1,9 +1,9 @@
 # ADR-0050: Consent before the chat, and chat events that wait for consent to analytics
 
-- **Status:** Proposed. Written on 2026-12-24, one release ahead of 0.11 ("trust"). Waits for the maintainer's answers to "Open questions".
+- **Status:** Accepted on 2026-12-24 by the maintainer, with every recommendation (see "Settled with the maintainer"). Written one release ahead of 0.11 ("trust"); built by tasks 0.11-c1 to c6 and 0.11-e1.
 - **Date:** 2026-12-24
 - **Related:** [ADR-0004](0004-threat-model.md) (the client is untrusted, tokens, no content in logs), [ADR-0006](0006-support-matrix-and-versioning.md) (public surface), [ADR-0009](0009-visitor-identity.md) (`identify`), [ADR-0022](0022-guardrails-implementation.md) (fixed developer notes), [ADR-0024](0024-conversation-store.md) (conversation stores), [ADR-0030](0030-handoff.md) (handoff), [ADR-0032](0032-admin-store.md) (conversation review), [ADR-0038](0038-tools.md) (approval cards), [ADR-0043](0043-ai-sdk-and-ag-ui-adapters.md) (adapters), [ADR-0044](0044-live-chat.md) (live chat), [ADR-0049](0049-size-budgets.md) (size budgets).
-- **Amends, once accepted:** [ADR-0019](0019-compliance-and-guardrails.md), [ADR-0031](0031-forms-and-leads.md) and [ADR-0013](0013-browser-events.md), as listed in decision 10.
+- **Amends:** [ADR-0019](0019-compliance-and-guardrails.md), [ADR-0031](0031-forms-and-leads.md) and [ADR-0013](0013-browser-events.md), as listed in decision 10.
 
 **This is not legal advice.** It describes settings and quotes the rules they were designed around. Whether a site needs consent, for what, and in which words is for the operator and their advisers.
 
@@ -202,14 +202,14 @@ ADR-0006 is updated by 0.11's z1 task: `consent` and `widget.holdEvents` in `def
 - **A new `onConsent` hook.** The reports already carry the acceptance with the data it covers; a hook would mostly report people who never wrote.
 - **A `consent.text` option** beside `widget.texts`. Two ways to set one text, with a rule for which wins.
 
-## Open questions
+## Settled with the maintainer
 
-Each with the recommendation this ADR is written to:
-1. **A bot with the built-in text and no `controller`:** warn in `doctor`, or refuse to start? *Recommended: warn,* so that `consent: true` works as the roadmap asks.
-2. **Withdrawing consent to the chat deletes the conversation, in one click?** *Recommended: yes.* Keeping it would need another legal basis, which askdare can't know, and a confirmation would make withdrawing harder than agreeing (EDPB 05/2020 § 114).
-3. **Events held before the page's answer:** deliver them after a yes, or drop them? *Recommended: deliver.*
-4. **The acceptance in the transcript, lead and handoff reports?** *Recommended: yes.* Otherwise data kept after a deletion loses its proof.
-5. **`version` required with an own text?** *Recommended: yes.*
+The draft's open questions, all settled on 2026-12-24 as recommended:
+1. **A bot with the built-in text and no `controller`** gets a warning in `doctor` and starts, so that `consent: true` works as the roadmap asks.
+2. **Withdrawing consent to the chat deletes the conversation, in one click.** Keeping it would need another legal basis, which askdare can't know, and a confirmation would make withdrawing harder than agreeing (EDPB 05/2020 § 114).
+3. **Events held before the page's answer** are delivered after a yes, not dropped.
+4. **The transcript, lead and handoff reports carry the acceptance.** Otherwise data kept after a deletion loses its proof.
+5. **An own text requires `version`.**
 
 ## Not confirmed
 
