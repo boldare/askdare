@@ -48,6 +48,23 @@ export function promptCacheKey(bot: Bot): string {
 }
 
 /**
+ * An assistant message's ID as another provider gets it: OpenAI's `msg_` form, which OpenRouter's
+ * examples use, from the stored ID, so every replay sends the same bytes. The item goes back in
+ * its output form rather than as a plain string: S6b replayed that form with every upstream it
+ * tried, it is the one OpenRouter documents, and it can carry a refusal.
+ */
+function outputMessageId(stored: string): string {
+  return `msg_${stored
+    .replace(/^(?:itm|msg)_/, '')
+    .replace(/\W/g, '')
+    .slice(0, 60)}`;
+}
+
+/** Whether a stored part gives an output message any text. */
+const hasText = (part: StoredPart): boolean =>
+  (part.type === 'text' || part.type === 'refusal') && part.text.trim() !== '';
+
+/**
  * A stored item as input for a stateless request (`store: false`), or nothing when the model
  * mustn't see it. Deterministic, so a replayed turn renders the same tokens every time and the
  * prompt cache keeps matching (ADR-0024, decision 3):
@@ -69,19 +86,25 @@ export function toReplayInput(
     return item.data as ResponseInputItem;
   }
   if (item.type === 'message' && item.role === 'assistant') {
+    const elsewhere = model.provider !== PROVIDER;
+    const parts = elsewhere ? item.parts.filter(hasText) : item.parts;
+    // An answer can end up empty, as when it was only a marker; OpenRouter refuses such a message.
+    if (elsewhere && parts.length === 0) return undefined;
     return {
       type: 'message',
+      // OpenAI doesn't need the output message's ID in a stateless request, whatever the SDK types
+      // say. OpenRouter documents it as required.
+      ...(elsewhere ? { id: outputMessageId(item.id) } : {}),
       role: 'assistant',
       status: 'completed',
       ...(item.phase ? { phase: item.phase } : {}),
-      content: item.parts.flatMap((part): Record<string, unknown>[] =>
+      content: parts.flatMap((part): Record<string, unknown>[] =>
         part.type === 'refusal'
           ? [{ type: 'refusal', refusal: part.text }]
           : part.type === 'text'
             ? [{ type: 'output_text', text: part.text, annotations: [] }]
             : [],
       ),
-      // The SDK types want the output message's ID, which a stateless request doesn't need.
     } as unknown as ResponseInputItem;
   }
   return toResponseInput(item, missing, inline);

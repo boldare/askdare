@@ -134,6 +134,15 @@ export function classifyOpenRouter(failure: UpstreamFailure): Classification {
       `OpenRouter refused the request field ${failure.field}, which askdare sent. Update @boldare/askdare, or report it with the model's ID.`,
     );
   }
+  // An item of `input` in a form it doesn't take: every later message sends the same item again.
+  if (
+    (failure.type === 'invalid_prompt' || failure.code === 'invalid_prompt') &&
+    (status === undefined || status === 400)
+  ) {
+    return configuration(
+      "OpenRouter refused the conversation as askdare sent it (invalid_prompt), and will refuse it again. Update @boldare/askdare, or report it with the model's ID and what the conversation held: tool calls, files, or answers from before a switch from OpenAI.",
+    );
+  }
   return temporary;
 }
 

@@ -4,9 +4,10 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type BotDefinition, createBot } from '../../bot/define-bot';
-import { visitorItem } from '../../conversations/items';
+import { settledAnswerItems } from '../../conversations/guard-notes';
+import { newItemId, visitorItem } from '../../conversations/items';
 import { memoryConversations } from '../../conversations/memory';
-import type { ConversationStore, StoredItem } from '../../conversations/port';
+import type { ConversationStore, StoredItem, StoredPart } from '../../conversations/port';
 import { fakeConversations } from '../../conversations/testing/fake-store';
 import { AskdareError } from '../../errors';
 import type { ModelGateway, StepRecord, TurnRequest } from '../../gateway';
@@ -15,6 +16,7 @@ import { explain } from '../../server/explain';
 import { defineTool } from '../../tools/define-tool';
 import { SUGGEST_REPLIES } from '../../tools/suggest-replies';
 import { type FixtureEvent, sseStream, textTurnEvents } from '../testing/msw';
+import { requestProblems } from '../testing/openrouter';
 import { createProfileGateway } from './gateway';
 import { resolveProvider } from './model-provider';
 import { type OpenRouterOptions, openRouter } from './open-router';
@@ -40,6 +42,8 @@ beforeEach(() => {
 afterEach(() => {
   server.resetHandlers();
   vi.unstubAllEnvs();
+  // Every request of every test here, since OpenRouter refuses what its schema doesn't have.
+  expect(sent.map(({ body }) => requestProblems(body))).toEqual(sent.map(() => []));
 });
 afterAll(() => server.close());
 
@@ -362,6 +366,129 @@ describe('conversations that began elsewhere', () => {
   });
 });
 
+describe('the next message of a conversation', () => {
+  const assistant = (parts: StoredPart[], phase?: 'commentary' | 'final_answer'): StoredItem => ({
+    id: newItemId(),
+    type: 'message',
+    role: 'assistant',
+    ...(phase ? { phase } : {}),
+    parts,
+  });
+  const question = visitorItem({ text: 'What does it cost?' });
+  /** The answer as each kind of turn leaves it in the store. */
+  const shapes: Record<string, readonly StoredItem[]> = {
+    'a plain answer': [assistant([{ type: 'text', text: 'It costs 10 EUR.' }])],
+    'an answer that output checks replaced': [
+      assistant([{ type: 'text', text: 'Call 555 0100.' }]),
+      ...settledAnswerItems({ action: 'replaced', text: 'Call [removed].' }),
+    ],
+    'an answer that output checks withheld': [
+      assistant([{ type: 'text', text: 'Secret.' }]),
+      ...settledAnswerItems({ action: 'withheld' }),
+    ],
+    'a refusal': [assistant([{ type: 'refusal', text: "I can't help with that." }])],
+    'tool calls and reasoning': [
+      {
+        id: newItemId(),
+        type: 'native',
+        provider: 'openrouter',
+        family: MODEL,
+        data: { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'opaque' },
+      },
+      {
+        id: newItemId(),
+        type: 'call',
+        callId: 'call_1',
+        name: 'get_exchange_rate',
+        arguments: '{}',
+      },
+      { id: newItemId(), type: 'call_output', callId: 'call_1', output: '{"rate":4.25}' },
+      assistant([{ type: 'text', text: 'The rate is 4.25.' }]),
+    ],
+    "an attachment that stayed in OpenAI's Files": [
+      visitorItem({ text: '', attachments: [{ fileId: 'file-openai1', kind: 'pdf' }] }),
+      assistant([{ type: 'text', text: 'A price list.' }]),
+    ],
+    'a conversation that ran on OpenAI before': [
+      {
+        id: newItemId(),
+        type: 'native',
+        provider: 'openai',
+        data: { type: 'file_search_call', id: 'fs_1', status: 'completed', queries: ['price'] },
+      },
+      assistant([{ type: 'text', text: 'Let me look.' }], 'commentary'),
+      assistant(
+        [
+          {
+            type: 'text',
+            text: 'It costs 10 EUR.',
+            citations: [{ index: 1, title: 'Prices', url: 'https://example.com' }] as never,
+          },
+        ],
+        'final_answer',
+      ),
+    ],
+  };
+
+  it.each(Object.entries(shapes))('sends back %s as OpenRouter documents it', async (_, items) => {
+    const store = memoryConversations();
+    const conversationId = await store.create({ botId: 'support', owner: 'visitor:test' });
+    await store.append(conversationId, [question, ...items]);
+    answers(events(textTurnEvents(['Yes.'])));
+    const { result } = await run({ store, conversationId });
+    await expect(result).resolves.toMatchObject({ reason: 'completed' });
+
+    // The fields of https://openrouter.ai/docs/api_reference/responses/basic-usage.
+    const sentBack = inputOf(0).filter((item) => item['role'] === 'assistant');
+    expect(sentBack).toHaveLength(
+      items.filter((i) => 'role' in i && i.role === 'assistant').length,
+    );
+    for (const message of sentBack) {
+      expect(message).toMatchObject({
+        type: 'message',
+        id: expect.stringMatching(/^msg_\w{1,60}$/),
+        status: 'completed',
+      });
+    }
+    expect(requestProblems(sent[0]?.body)).toEqual([]);
+  });
+
+  it('follows a turn of its own, plain or with tools, with the same prefix every time', async () => {
+    answers(
+      events(textTurnEvents(['Hello!'])),
+      fixture('openrouter-function-calls'),
+      fixture('openrouter-text-after-tools'),
+      events(textTurnEvents(['Bye!'])),
+    );
+    const store = memoryConversations();
+    const conversationId = await store.create({ botId: 'support', owner: 'visitor:test' });
+    for (const _ of [1, 2, 3]) {
+      const { result } = await run({
+        store,
+        conversationId,
+        definition: { tools: [clock, rates] },
+      });
+      await expect(result).resolves.toMatchObject({ reason: 'completed' });
+    }
+    expect(sent.map(({ body }) => requestProblems(body))).toEqual([[], [], [], []]);
+    // The prompt cache needs the earlier items unchanged.
+    for (const call of [1, 2, 3]) {
+      expect(inputOf(call).slice(0, inputOf(call - 1).length)).toEqual(inputOf(call - 1));
+    }
+  });
+
+  it('leaves out an answer without text, which OpenRouter refuses', async () => {
+    // What the model wrote was only a marker, so nothing of it was stored.
+    const store = memoryConversations();
+    const conversationId = await store.create({ botId: 'support', owner: 'visitor:test' });
+    await store.append(conversationId, [question, assistant([{ type: 'text', text: '' }])]);
+    answers(events(textTurnEvents(['Yes.'])));
+    const { result } = await run({ store, conversationId });
+    await result;
+    expect(inputOf(0).map((item) => item['role'])).toEqual(['user', 'user']);
+  });
+});
+
 /** Everything of an error that could reach a log. */
 const logged = (error: AskdareError): string =>
   JSON.stringify([error.message, String(error.cause), { ...(error.cause as object) }]);
@@ -406,6 +533,16 @@ describe('failures', () => {
       },
       'bot_unavailable',
       /cache_control/,
+    ],
+    [
+      'a conversation it refuses',
+      400,
+      {
+        error: { code: 'invalid_prompt', message: 'Invalid Responses API request' },
+        metadata: { raw: '[{"code":"invalid_union","path":["input",1]}]' },
+      },
+      'bot_unavailable',
+      /refused the conversation as askdare sent it/,
     ],
   ])('%s tells the developer what to do', async (_, status, body, code, advice) => {
     answers(failure(status, body));

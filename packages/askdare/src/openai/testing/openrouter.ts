@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { type BotDefinition, createBot } from '../../bot/define-bot';
 import { defineTool } from '../../tools/define-tool';
@@ -66,4 +66,20 @@ export function redactStream(sse: string): string {
     .replace(/"session_id":\s*"[^"]*"/g, '"session_id":null')
     .replace(/"user(?:_id)?":\s*"[^"]*"/g, (field) => `${field.slice(0, field.indexOf(':'))}:null`)
     .replace(/\bgen-[A-Za-z0-9-]+/g, 'gen-redacted');
+}
+
+/** Read on first use: only the tests that check requests need it. */
+let requestSchema: z.ZodType | undefined;
+
+/**
+ * Where a request body breaks OpenRouter's published schema; empty when it doesn't. Mocks accept
+ * anything, so without this a request that OpenRouter refuses passes every test. The schema is a
+ * pinned extract: its `$comment` has the source, the date and what was left out.
+ */
+export function requestProblems(body: unknown): string[] {
+  requestSchema ??= z.fromJSONSchema(
+    JSON.parse(readFileSync(new URL('openrouter-request.schema.json', FIXTURES), 'utf8')),
+  );
+  const { error } = requestSchema.safeParse(body);
+  return (error?.issues ?? []).map((issue) => `${issue.path.join('.')}: ${issue.message}`);
 }

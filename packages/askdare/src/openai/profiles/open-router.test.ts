@@ -152,6 +152,8 @@ describe('classifyOpenRouter', () => {
     ['an overflow in a stream', { type: 'context_length_exceeded' }, 'too_long'],
     ['a refused field', { status: 400, field: 'cache_control' }, 'configuration'],
     ['a refused input', { status: 400, type: 'invalid_request' }, 'temporary'],
+    ['an invalid item in the input', { status: 400, type: 'invalid_prompt' }, 'configuration'],
+    ['the same without a type', { status: 400, code: 'invalid_prompt' }, 'configuration'],
     ['a content policy', { status: 403, type: 'content_policy_violation' }, 'temporary'],
     ['a rate limit', { status: 429, type: 'rate_limit_exceeded' }, 'temporary'],
     ['an overloaded upstream', { status: 503, type: 'provider_overloaded' }, 'temporary'],

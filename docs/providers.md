@@ -109,6 +109,7 @@ In development the chat shows the reason; otherwise look in the server log or `o
 | `OpenRouter doesn't have the bot's model. …` | Check the ID at [openrouter.ai/models](https://openrouter.ai/models) |
 | `No upstream provider of the bot's model meets openRouter's routing. …` | Pick another model, or relax `routing` |
 | `OpenRouter refused the request field …` | Update `@boldare/askdare`, or [report it](https://github.com/boldare/askdare/issues/new/choose) |
+| `OpenRouter refused the conversation as askdare sent it (invalid_prompt) …` | The same: sending the message again gives the same answer. The visitor can start a new conversation |
 
 A rate limit or an outage shows visitors "The assistant is temporarily unavailable. Please try again." See [status.openrouter.ai](https://status.openrouter.ai).
 

@@ -6,11 +6,11 @@
  *
  * `SMOKE_OPENROUTER_MODEL` picks another model; `SMOKE_OPENROUTER_REPLIES=before` or `off` its mode
  * for `suggest_replies`, and `SMOKE_OPENROUTER_CACHE=0` leaves out `cache_control`. A run makes about
- * 8 short calls. Estimated from list prices, not measured: under 0.01 USD on Claude Haiku 5.5, 0.03
+ * 10 short calls. Estimated from list prices, not measured: under 0.01 USD on Claude Haiku 5.5, 0.03
  * to 0.10 USD on Claude Sonnet 5.6. It prints what OpenRouter says it charged, never the key or the
  * answers.
  *
- * With `SMOKE_RECORD=1` the streams of the first turn are written, redacted, to
+ * With `SMOKE_RECORD=1` the streams of the first turn with tools are written, redacted, to
  * `testing/fixtures/openrouter-live-<n>.sse`, which openrouter.recorded.test.ts then replays in CI.
  */
 import { rm, writeFile } from 'node:fs/promises';
@@ -139,8 +139,21 @@ describe.skipIf(!apiKey)(`OpenRouter (live, ${model})`, () => {
     console.info(`OpenRouter charged ${spent.toFixed(5)} USD for this run (${model}).`);
   });
 
+  // First: every conversation of more than one message needs it, and S6b didn't cover it. It sent
+  // OpenRouter's own items back, while askdare sends them as it stored them (ADR-0042).
+  it('takes the second message of a plain conversation', async () => {
+    const conversationId = await conversation();
+    const first = await turn(conversationId, 'My name is Ada. Greet me by name, without tools.');
+    expect(first.result.reason).toBe('completed');
+    const second = await turn(conversationId, 'What is my name? One word, without tools.');
+    expect(second.result.reason).toBe('completed');
+    expect(second.answer).toMatch(/Ada/);
+  }, 120_000);
+
   it('calls both tools, answers, suggests replies, and takes it all back on the next turn', async () => {
     const conversationId = await conversation();
+    // The recording holds this turn only.
+    streams.length = 0;
     const first = await turn(conversationId, OPENROUTER_QUESTION);
     const recorded = await Promise.all(streams);
 
