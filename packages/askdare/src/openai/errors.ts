@@ -52,23 +52,27 @@ export function missingFileError(error: unknown): readonly string[] | undefined 
 }
 
 /** An error's type, code or field, unless it isn't the plain name it should be. */
-const plainName = (value: string | undefined): string | undefined =>
+export const plainName = (value: string | undefined): string | undefined =>
   value !== undefined && /^[\w.:-]{1,64}$/.test(value) ? value : undefined;
 
 /** An SDK error as a profile's classifier reads it; `flattenError` put the extra fields there. */
 export function failureOf(error: APIError): UpstreamFailure {
-  const { error_type: type, limit_source: limitSource } = (error.error ?? {}) as {
-    error_type?: unknown;
-    limit_source?: unknown;
-  };
+  const {
+    error_type: type,
+    limit_source: limitSource,
+    content_blocked: contentBlocked,
+    message,
+  } = (error.error ?? {}) as Record<string, unknown>;
   const { code, param } = error;
   return {
     status: error.status,
     type: typeof type === 'string' ? type : undefined,
     code: typeof code === 'string' ? code : undefined,
-    message: error.message,
+    // The SDK's own message puts the status before the server's.
+    message: typeof message === 'string' ? message : error.message,
     limitSource: typeof limitSource === 'string' ? limitSource : undefined,
     field: typeof param === 'string' && !/^input\b/.test(param) ? plainName(param) : undefined,
+    ...(contentBlocked === true ? { contentBlocked } : {}),
   };
 }
 
@@ -100,21 +104,27 @@ export function fromFailure(
   const { status } = failure;
   const code = plainName(failure.type) ?? plainName(failure.code);
   const said = [status && `HTTP ${status}`, code].filter(Boolean).join(', ');
+  const { kind } = classified;
+  const hint = kind === 'blocked' || kind === 'temporary' ? classified.advice : undefined;
   const cause = Object.assign(
-    new Error(`${profile.label} failed the request${said ? ` (${said})` : ''}.`),
+    new Error(
+      `${profile.label} failed the request${said ? ` (${said})` : ''}.${hint ? ` ${hint}` : ''}`,
+    ),
     {
       name: 'ProviderError',
       status,
       code,
       requestId: details.requestId ?? undefined,
-      ...(classified.kind === 'configuration' ? { advice: classified.advice } : {}),
+      ...(kind === 'configuration' ? { advice: classified.advice } : {}),
     },
   );
-  switch (classified.kind) {
+  switch (kind) {
     case 'configuration':
       return new AskdareError('bot_unavailable', { cause });
     case 'too_long':
       return conversationTooLong(cause);
+    case 'blocked':
+      return new AskdareError('content_blocked', { cause });
     case 'temporary':
       return new AskdareError('upstream_error', {
         cause,

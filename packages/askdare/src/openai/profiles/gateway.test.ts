@@ -9,7 +9,7 @@ import { newItemId, visitorItem } from '../../conversations/items';
 import { memoryConversations } from '../../conversations/memory';
 import type { ConversationStore, StoredItem, StoredPart } from '../../conversations/port';
 import { fakeConversations } from '../../conversations/testing/fake-store';
-import { AskdareError } from '../../errors';
+import { AskdareError, forLog } from '../../errors';
 import type { ModelGateway, StepRecord, TurnRequest } from '../../gateway';
 import type { ProtocolEvent } from '../../protocol/events';
 import { explain } from '../../server/explain';
@@ -606,6 +606,42 @@ describe('failures', () => {
     }
   });
 
+  it('a guardrail that blocks one message is not a broken setup, and its patterns stay out', async () => {
+    // The body of https://openrouter.ai/docs/guides/features/guardrails.
+    answers(
+      failure(403, {
+        error: {
+          code: 403,
+          message: 'Request blocked: prompt injection patterns detected',
+          metadata: { patterns: [VISITOR_TEXT] },
+        },
+      }),
+    );
+    const error = await rejection();
+    expect(error).toMatchObject({ code: 'content_blocked', key: 'error.content_blocked' });
+    expect(String(error.cause)).toContain('guardrail');
+    expect(logged(error)).not.toContain(VISITOR_TEXT);
+    // The log line has no advice of its own for this code, so the cause says it.
+    expect(String(forLog(error.cause))).toContain('guardrail');
+  });
+
+  it('never follows a redirect, which would send the conversation somewhere else', async () => {
+    const elsewhere = vi.fn(() => events(textTurnEvents(['Gotcha.']))());
+    server.use(http.post('http://elsewhere.test/responses', elsewhere));
+    answers(
+      () =>
+        new HttpResponse(null, {
+          status: 307,
+          headers: { Location: 'http://elsewhere.test/responses' },
+        }),
+    );
+    const error = await rejection();
+    expect(error.code).toBe('bot_unavailable');
+    expect(explain(error)).toContain('redirect');
+    expect(elsewhere).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(1);
+  });
+
   it('reads an answer that is no JSON, such as a proxy page', async () => {
     answers(
       () => new HttpResponse('<h1>Bad gateway</h1>', { status: 502 }),
@@ -741,6 +777,14 @@ describe('diagnose', () => {
     const checks = await doctor(known);
     expect(checks.map((check) => check.status)).toEqual(['fail', 'fail']);
     expect(sent).toHaveLength(0);
+  });
+
+  it('prints an error type only when it is a plain name', async () => {
+    const error_type = `flagged: "${VISITOR_TEXT}"`;
+    serve(HttpResponse.json({ error: { code: 403, message: 'No' }, error_type }, { status: 403 }));
+    const [check] = await doctor(known);
+    expect(check?.title).toBe('Could not check the API key (HTTP 403).');
+    expect(JSON.stringify(check)).not.toContain(VISITOR_TEXT);
   });
 
   it('stops at a rejected key', async () => {

@@ -106,12 +106,15 @@ In development the chat shows the reason; otherwise look in the server log or `o
 | `OpenRouter rejected the API key. …` | Check the key: it may be disabled or expired |
 | `OpenRouter refused the payment: …` | Add credits, or raise the key's limit or the budget |
 | `OpenRouter refused the request (403): …` | Check the key's limits and your account's guardrails |
+| `OpenRouter's address answered with a redirect …` | Check `baseURL`: askdare never follows a redirect, which would send the conversation elsewhere |
 | `OpenRouter doesn't have the bot's model. …` | Check the ID at [openrouter.ai/models](https://openrouter.ai/models) |
 | `No upstream provider of the bot's model meets openRouter's routing. …` | Pick another model, or relax `routing` |
 | `OpenRouter refused the request field …` | Update `@boldare/askdare`, or [report it](https://github.com/boldare/askdare/issues/new/choose) |
 | `OpenRouter refused the conversation as askdare sent it (invalid_prompt) …` | The same: sending the message again gives the same answer. The visitor can start a new conversation |
 
-A rate limit or an outage shows visitors "The assistant is temporarily unavailable. Please try again." See [status.openrouter.ai](https://status.openrouter.ai).
+A rate limit or an outage shows visitors "The assistant is temporarily unavailable. Please try again." See [status.openrouter.ai](https://status.openrouter.ai). A 503 that keeps coming back can also mean that no upstream provider meets your `routing`; the log says so.
+
+**A guardrail of your OpenRouter account that blocks content** (its prompt injection check or a content filter set to *block*) shows visitors "This message cannot be processed." The log says that a guardrail blocked it, never what it found. The blocked message stays in the conversation, and OpenRouter checks earlier messages again with each new one, so the visitor's next messages are blocked too until they start a new conversation. Set such guardrails to *redact* or *flag*, or check messages in your own [`onInput`](guardrails.md), which runs before the message is stored.
 
 ## Verified models
 

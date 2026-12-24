@@ -159,8 +159,79 @@ describe('classifyOpenRouter', () => {
     ['an overloaded upstream', { status: 503, type: 'provider_overloaded' }, 'temporary'],
     ['a broken upstream', { status: 502, type: 'provider_unavailable' }, 'temporary'],
     ['a bare failure in a stream', {}, 'temporary'],
+    // The documented 503 for unmet routing names no `error_type`, so both forms count.
+    [
+      'routing that nothing meets, as 503',
+      {
+        status: 503,
+        message: 'There is no available model provider that meets your routing requirements',
+      },
+      'configuration',
+    ],
+    [
+      'the same under the type of an overload',
+      {
+        status: 503,
+        type: 'provider_overloaded',
+        message: 'No available model provider meets your routing requirements',
+      },
+      'configuration',
+    ],
+    [
+      'an outage that only sounds like routing',
+      { status: 503, message: 'No providers available right now, try again later' },
+      'temporary',
+    ],
+    [
+      'a blocked prompt injection',
+      { status: 403, message: 'Request blocked: prompt injection patterns detected' },
+      'blocked',
+    ],
+    ['the same by its metadata', { status: 403, contentBlocked: true }, 'blocked'],
+    [
+      'a content filter',
+      {
+        status: 403,
+        type: 'permission_denied',
+        message: 'Request blocked by content filter: Email address',
+      },
+      'blocked',
+    ],
+    [
+      'a budget',
+      { status: 403, message: 'Org member budget limit exceeded (weekly limit).' },
+      'configuration',
+    ],
+    ['a redirect', { status: 307, message: 'Temporary Redirect' }, 'configuration'],
   ])('reads %s', (_, failure, expected) => {
     expect(kind(failure)).toBe(expected);
+  });
+
+  // What a visitor writes can come back inside an error message.
+  it.each<[string, Partial<UpstreamFailure>]>([
+    ['data policy', { status: 429, message: 'Rate limited: "what is your data policy?"' }],
+    ['data policy in an outage', { status: 503, message: 'Failed on "your data policy"' }],
+    ['no endpoints', { status: 400, message: 'Bad input: "no endpoints found, why?"' }],
+    ['a context window', { status: 400, message: 'Bad input: "what is a context window?"' }],
+    ['a model ID', { status: 400, message: 'Bad input: "it is not a valid model ID"' }],
+    ['a block', { status: 400, message: 'Bad input: "Request blocked: why?"' }],
+  ])('is not misled by a visitor who writes about %s', (_, failure) => {
+    expect(kind(failure)).toBe('temporary');
+  });
+
+  it('reads a huge message in no time', () => {
+    const started = performance.now();
+    for (const status of [400, 403, 404, 503]) {
+      kind({ status, message: 'no endpoints '.repeat(50_000) });
+    }
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+
+  it('says in the log that a lasting 503 can be the routing', () => {
+    expect(classifyOpenRouter({ status: 503, type: 'provider_overloaded', message: '' })).toEqual({
+      kind: 'temporary',
+      advice: expect.stringContaining('routing'),
+    });
   });
 
   it('tells the operator what to change, without the message', () => {

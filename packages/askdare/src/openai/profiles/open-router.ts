@@ -81,15 +81,33 @@ const TOO_LONG_TYPES: ReadonlySet<string> = new Set([
   'token_limit_exceeded',
 ]);
 
-/** The same in words: "maximum context length is 200000 tokens" (S6b), "context length exceeded". */
-const TOO_LONG_MESSAGE = /context[ _](?:length|window)|prompt is too long/i;
+/*
+ * An error's message is matched only where the status and type leave the meaning open, only in its
+ * first characters, and from its start where the wording is known: the rest can quote a visitor.
+ */
+
+/** The longest part of a message that is matched. */
+const MATCHED_CHARS = 300;
+
+/** The same in words: "maximum context length is 200000 tokens" (S6b), "prompt is too long: 9 tokens". */
+const TOO_LONG_MESSAGE =
+  /maximum context length (?:is|of) \d|context[ _]length[ _]exceeded|^prompt is too long\b/i;
 
 /** S6b's answer for a model OpenRouter doesn't have: 400 "… is not a valid model ID". */
-const UNKNOWN_MODEL = /not a valid model ID/i;
+const UNKNOWN_MODEL = /^\S+ is not a valid model ID\b/i;
 
-/** No upstream is left for the request's `provider` preferences ("No endpoints found …"). */
-const NO_UPSTREAM =
-  /no (?:allowed |available )?(?:endpoints?|(?:model )?providers?)\b.*\b(?:found|available|meets?|match)|data policy/i;
+/** No upstream is left for the request's `provider` preferences ("No endpoints found …"), as 404. */
+const NO_UPSTREAM = /^no (?:allowed |available )?(?:model )?(?:endpoints?|providers?)\b/i;
+
+/**
+ * The same as 503, which is also what an overload answers, so the message has to name the routing:
+ * "There is no available model provider that meets your routing requirements".
+ */
+const UNMET_ROUTING =
+  /^(?:there is )?no (?:allowed |available )?(?:model )?(?:endpoints?|providers?)\b[^"]*\b(?:routing requirements|data policy)\b/i;
+
+/** A guardrail's block, as its docs word it; budgets and the key's rights answer 403 too. */
+const GUARDRAIL_BLOCK = /^(?:request blocked(?: by content filter)?:|blocked PII detected:)/i;
 
 /** The limit that passes by itself: requests in flight reserve the balance. */
 const IN_FLIGHT = 'openrouter_in_flight_budget';
@@ -100,11 +118,20 @@ const configuration = (advice: string): Classification => ({ kind: 'configuratio
 /**
  * What an OpenRouter error means (ADR-0042, decision 5). The status and `error_type` decide; the
  * message only where neither says enough. Pending: S6b recorded the shapes of an unknown model, a
- * bad key and an overflow before `error_type` was documented, and 402, 429 and 503 rest on the docs
- * (https://openrouter.ai/docs/api_reference/errors-and-debugging, checked 2026-12-24).
+ * bad key and an overflow before `error_type` was documented, and 402, 403, 429 and 503 rest on the
+ * docs (https://openrouter.ai/docs/api_reference/errors-and-debugging, checked 2026-12-24).
  */
 export function classifyOpenRouter(failure: UpstreamFailure): Classification {
-  const { status, type, message } = failure;
+  const { status, type } = failure;
+  const message = failure.message.slice(0, MATCHED_CHARS);
+  if (status !== undefined && status >= 300 && status < 400) {
+    return configuration(
+      "OpenRouter's address answered with a redirect, which askdare doesn't follow: it would send the conversation somewhere else. Check baseURL in openRouter().",
+    );
+  }
+  if (status === 403 && (failure.contentBlocked || GUARDRAIL_BLOCK.test(message))) {
+    return blocked;
+  }
   if (type === 'content_policy_violation' || type === 'refusal') return temporary;
   // First, since the message of an overflow may come with any 4xx code.
   if ((type !== undefined && TOO_LONG_TYPES.has(type)) || TOO_LONG_MESSAGE.test(message)) {
@@ -121,24 +148,25 @@ export function classifyOpenRouter(failure: UpstreamFailure): Classification {
       'OpenRouter refused the payment: the account is out of credits, or the key or a budget reached its limit. Add credits or raise the limit at https://openrouter.ai/settings.',
     );
   }
-  if (UNKNOWN_MODEL.test(message)) return unknownModel;
-  if (NO_UPSTREAM.test(message) && type !== 'provider_overloaded') return noUpstream;
   if (status === 403 || type === 'permission_denied' || failure.code === 'permission_denied') {
     return configuration(
       "OpenRouter refused the request (403): the key, a budget or a guardrail doesn't allow it. Check the key's limits and the guardrails at https://openrouter.ai/settings.",
     );
   }
-  if (status === 404 || type === 'not_found') return unknownModel;
-  if (failure.field !== undefined && (status === undefined || status === 400 || status === 422)) {
+  if (status === 404 || type === 'not_found') {
+    return NO_UPSTREAM.test(message) ? noUpstream : unknownModel;
+  }
+  if (status === 503 || type === 'provider_overloaded')
+    return UNMET_ROUTING.test(message) ? noUpstream : overloaded;
+  if (status !== undefined && status !== 400 && status !== 422) return temporary;
+  if (UNKNOWN_MODEL.test(message)) return unknownModel;
+  if (failure.field !== undefined) {
     return configuration(
       `OpenRouter refused the request field ${failure.field}, which askdare sent. Update @boldare/askdare, or report it with the model's ID.`,
     );
   }
   // An item of `input` in a form it doesn't take: every later message sends the same item again.
-  if (
-    (failure.type === 'invalid_prompt' || failure.code === 'invalid_prompt') &&
-    (status === undefined || status === 400)
-  ) {
+  if (failure.type === 'invalid_prompt' || failure.code === 'invalid_prompt') {
     return configuration(
       "OpenRouter refused the conversation as askdare sent it (invalid_prompt), and will refuse it again. Update @boldare/askdare, or report it with the model's ID and what the conversation held: tool calls, files, or answers from before a switch from OpenAI.",
     );
@@ -153,6 +181,19 @@ const unknownModel = configuration(
 const noUpstream = configuration(
   "No upstream provider of the bot's model meets openRouter's routing. Pick another model, or relax routing (zdr, dataCollection) if your privacy notice allows it.",
 );
+
+/** Without the routing's name in it, a 503 passes by itself; one that doesn't has another cause. */
+const overloaded: Classification = {
+  kind: 'temporary',
+  advice:
+    'If it keeps happening, no upstream provider of the model may meet the routing (zdr, dataCollection).',
+};
+
+const blocked: Classification = {
+  kind: 'blocked',
+  advice:
+    'A guardrail of the OpenRouter account blocked the content: a prompt injection or content filter.',
+};
 
 /**
  * What OpenRouter charged for a response, from `usage.cost` in US dollars. Undefined for a request

@@ -38,7 +38,7 @@ function refusedField(raw: unknown): string | undefined {
 /**
  * An error body as the SDK can keep it. The SDK reads only `error`, and OpenRouter puts its
  * canonical `error_type` beside it; its `metadata` can hold the flagged input, so only the limit's
- * name and a refused field's name are taken from there. Undefined when the body isn't such an error.
+ * name, a refused field's name and whether a content check listed its findings are taken from there. Undefined when the body isn't such an error.
  */
 export function flattenError(body: unknown): { readonly error: object } | undefined {
   if (typeof body !== 'object' || body === null) return undefined;
@@ -64,14 +64,19 @@ export function flattenError(body: unknown): { readonly error: object } | undefi
       type,
       error_type: text(outer) ?? text(inner) ?? text(meta['error_type']),
       limit_source: text(meta['limit_source']),
+      content_blocked: Array.isArray(meta['patterns']) || undefined,
     },
   };
 }
 
-/** `fetch` that rewrites error answers with {@link flattenError}; everything else passes as is. */
-function flatteningFetch(send: typeof fetch): typeof fetch {
+/**
+ * `fetch` that rewrites error answers with {@link flattenError}; everything else passes as is. It
+ * follows no redirect: a 307 or 308 would send the whole conversation to whatever address the
+ * answer names, over plain http too. The classifier explains the 3xx instead.
+ */
+function profileFetch(send: typeof fetch): typeof fetch {
   return async (input, init) => {
-    const response = await send(input, init);
+    const response = await send(input, { ...init, redirect: 'manual' });
     if (response.ok || !/\bjson\b/.test(response.headers.get('content-type') ?? '')) {
       return response;
     }
@@ -116,7 +121,7 @@ export function createProfileClient(
       Authorization: `Bearer ${options.apiKey}`,
       ...profile.headers,
     },
-    fetch: flatteningFetch(options.fetch ?? fetch),
+    fetch: profileFetch(options.fetch ?? fetch),
     timeout: options.timeoutMs ?? 60_000,
     maxRetries: options.maxRetries ?? 2,
   });

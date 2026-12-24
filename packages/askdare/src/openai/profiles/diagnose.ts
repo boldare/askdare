@@ -8,7 +8,7 @@ import {
 import type { DiagnoseRequest } from '../../gateway';
 import { knowledgeChecks } from '../../knowledge/diagnose';
 import type { DoctorCheck } from '../../protocol/doctor';
-import { failureOf } from '../errors';
+import { failureOf, plainName } from '../errors';
 import { modelSettingsParams } from '../model-settings';
 import type { ProviderProfile } from './profile';
 
@@ -25,7 +25,9 @@ function failed(profile: ProviderProfile, what: string, error: unknown): DoctorC
   }
   const failure = failureOf(error);
   const classified = profile.classify(failure);
-  const detail = [failure.status && `HTTP ${failure.status}`, failure.type].filter(Boolean);
+  const detail = [failure.status && `HTTP ${failure.status}`, plainName(failure.type)].filter(
+    Boolean,
+  );
   return {
     status: 'fail',
     title: `Could not ${what} (${detail.join(', ') || 'unknown error'}).`,

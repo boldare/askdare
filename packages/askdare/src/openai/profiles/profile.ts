@@ -46,18 +46,25 @@ export interface UpstreamFailure {
   readonly limitSource?: string | undefined;
   /** The request field the server refused, when it names one that isn't the input. */
   readonly field?: string | undefined;
+  /** The answer named what a content check found; what it found stays out. */
+  readonly contentBlocked?: boolean | undefined;
 }
 
 /**
  * What a failure means for the bot:
  * - `configuration`: every turn fails the same way until the operator acts (`bot_unavailable`);
  * - `too_long`: the conversation outgrew the model's context (`error.conversationTooLong`);
+ * - `blocked`: a content check of the provider's account refused this message (`content_blocked`);
  * - `temporary`: another try may work (`upstream_error`, with the server's `Retry-After`).
+ *
+ * `advice` is for the developer and says what to do. For `configuration` it is the explanation;
+ * for the other two it goes in the logged cause.
  */
 export type Classification =
   | { readonly kind: 'configuration'; readonly advice: string }
   | { readonly kind: 'too_long' }
-  | { readonly kind: 'temporary' };
+  | { readonly kind: 'blocked'; readonly advice: string }
+  | { readonly kind: 'temporary'; readonly advice?: string | undefined };
 
 /** A server that speaks the Responses API, as the gateway sees it. */
 export interface ProviderProfile {
