@@ -10,7 +10,8 @@ import type { HistoryPage, HistoryRequest } from '../conversations/provider-hist
 import { citedSourceIds } from '../knowledge/markers';
 import { PassageLookup } from '../knowledge/passages';
 import type { KnowledgeIndex } from '../knowledge/port';
-import { addSources, consultedByAnswer, type KnowledgeSources } from './citations';
+import type { KnowledgeSources } from '../turn/citation-registry';
+import { addSources, consultedByAnswer } from './citations';
 import { fromConversationItem } from './items';
 
 /** Distinct passages looked up per store page of history: about two per answer. */

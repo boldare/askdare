@@ -4,8 +4,7 @@
  * to OpenAI, exactly as before.
  */
 
-/** When a model may call `suggest_replies` (ADR-0026, decision 6), or that it never may. */
-export type RepliesMode = 'after' | 'before' | 'off';
+import type { RepliesMode } from '../../turn/port';
 
 /** How one model behaves on a provider: an entry of the app's model map, with its defaults. */
 export interface ProfileModel {

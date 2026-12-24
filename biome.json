@@ -98,6 +98,29 @@
       }
     },
     {
+      "includes": ["packages/askdare/src/turn/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "openai": "src/turn is the provider-neutral turn loop: it imports neither openai nor src/openai/ (ADR-0047, decision 1)."
+                },
+                "patterns": [
+                  {
+                    "group": ["openai/**", "../openai", "../openai/**"],
+                    "message": "src/turn is the provider-neutral turn loop: it imports neither openai nor src/openai/ (ADR-0047, decision 1)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["packages/askdare/src/widget-app/**", "packages/askdare/src/react/**"],
       "linter": {
         "rules": {

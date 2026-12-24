@@ -463,7 +463,8 @@ export interface VectorStoreFile {
 /**
  * Everything the server needs from the model provider. The OpenAI implementation lives in
  * `src/openai/`; nothing else may depend on the `openai` package (ADR-0002). Conversations live
- * in a `ConversationStore` (ADR-0024).
+ * in a `ConversationStore` (ADR-0024). The turn loop lives in `src/turn/`, and the OpenAI
+ * implementation runs it through an internal port (ADR-0047, decision 1).
  */
 export interface ModelGateway {
   /** The provider profile's ID, such as `openrouter`; absent on OpenAI (ADR-0042). */

@@ -1,0 +1,65 @@
+import type { Bot } from '../bot/define-bot';
+import { SEARCH_KNOWLEDGE } from '../knowledge/tool';
+import { HANDOFF } from '../tools/handoff';
+import { modelForms, SHOW_FORM } from '../tools/show-form';
+import { SUGGEST_REPLIES } from '../tools/suggest-replies';
+import type { RepliesMode, StepOffer } from './port';
+
+/**
+ * Whether the bot's model may call `suggest_replies`: the bot asks for it, and its model on a
+ * provider profile can (ADR-0026, decision 6).
+ */
+export function suggestsReplies(bot: Bot, replies: RepliesMode): boolean {
+  return bot.widget.replies === 'suggest' && replies !== 'off';
+}
+
+export const EVERYTHING: StepOffer = { suggest: true, handoff: true, form: true, webSearch: true };
+
+/** The functions the model may call on a step but the last. */
+export function functionNames(bot: Bot, offer: StepOffer, replies: RepliesMode): string[] {
+  return [
+    ...bot.tools.map((tool) => tool.name),
+    ...(bot.knowledge?.index ? [SEARCH_KNOWLEDGE] : []),
+    ...(offer.handoff && bot.handoff?.model ? [HANDOFF] : []),
+    ...(offer.form && modelForms(bot.forms).length > 0 ? [SHOW_FORM] : []),
+    ...(offer.suggest && suggestsReplies(bot, replies) ? [SUGGEST_REPLIES] : []),
+  ];
+}
+
+/** Whether a step may call a function, so the call after it has to be covered too. */
+export function callsFunctions(
+  bot: Bot,
+  offer: StepOffer,
+  replies: RepliesMode = 'after',
+): boolean {
+  return functionNames(bot, offer, replies).length > 0;
+}
+
+/** Tells the model on the last step that the functions it sees are out of reach. */
+export const LAST_STEP_RULE =
+  "This is the last step of the turn: no function can be called now, so write your answer to the visitor. If they asked for something only a function does, such as handing them over to a person or showing a form, say in one sentence that it can't be done in this answer and that they can ask for it again.";
+
+/** Added to `LAST_STEP_RULE` when the last step may still run a hosted search. */
+export const LAST_STEP_SEARCH_RULE =
+  'Search only for facts to answer with, never for a way to do what only a function does.';
+
+/**
+ * The rule that goes after the instructions on a last step that leaves out functions the model
+ * could call before. `allowed_tools` restricts the calls without telling the model why: asked for
+ * a person or an offer with only `file_search` left, a model searched the documents over and over
+ * until `max_output_tokens` ended the turn without an answer (live smoke, 2026-12). Hosted calls
+ * past `max_tool_calls` are only ignored, so a bound doesn't stop that either. Undefined on every
+ * other step, which keeps their instructions, and the prompt cache, as they were.
+ */
+export function lastStepRule(
+  bot: Bot,
+  lastStep: boolean,
+  offer: StepOffer,
+  replies: RepliesMode = 'after',
+): string | undefined {
+  if (!lastStep || !callsFunctions(bot, offer, replies)) return undefined;
+  const searches =
+    bot.knowledge?.vectorStoreId !== undefined ||
+    (bot.webSearch !== undefined && offer.webSearch === true);
+  return searches ? `${LAST_STEP_RULE} ${LAST_STEP_SEARCH_RULE}` : LAST_STEP_RULE;
+}

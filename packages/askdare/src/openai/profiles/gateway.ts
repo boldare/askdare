@@ -1,9 +1,10 @@
 import { AskdareError } from '../../errors';
 import type { ModelGateway } from '../../gateway';
+import { runTurn } from '../../turn/run-turn';
 import type { OpenAIClientOptions } from '../client';
 import { evalInputs } from '../eval-inputs';
 import { grade } from '../grader';
-import { runTurn } from '../turn';
+import { openaiTurnPort } from '../turn-port';
 import { createProfileClient } from './client';
 import { diagnoseProfile } from './diagnose';
 import type { ProviderProfile } from './profile';
@@ -30,7 +31,7 @@ export function createProfileGateway(options: ProfileGatewayOptions): ModelGatew
     transcribe: () => unavailable('recordings'),
     // Files from the time the app ran on OpenAI: they are out of reach here, and expire there.
     deleteFiles: async () => {},
-    runTurn: (request) => runTurn(client, request, profile),
+    runTurn: (request) => runTurn(openaiTurnPort(client, request, profile), request),
     diagnose: (request) => diagnoseProfile(client, profile, request),
     grade: (request) => grade(client, request, profile),
     evalInputs: (request) => evalInputs(request, profile),

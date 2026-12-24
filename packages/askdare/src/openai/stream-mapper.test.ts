@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { CitedSource, SearchedSource, TurnObserver } from '../gateway';
 import type { KnowledgeIndex, Passage } from '../knowledge/port';
 import type { ProtocolEvent } from '../protocol/events';
+import { CitationRegistry } from '../turn/citation-registry';
 import { ZERO_USAGE } from '../usage';
 import { resolveProvider } from './profiles/model-provider';
 import { openRouter } from './profiles/open-router';
-import { CitationRegistry, ResponseStreamMapper } from './stream-mapper';
+import { ResponseStreamMapper } from './stream-mapper';
 
 const added = (id: string, phase: 'commentary' | 'final_answer' | null): ResponseStreamEvent =>
   ({

@@ -1,5 +1,6 @@
 import { BadRequestError, toFile } from 'openai';
 import type { ModelGateway } from '../gateway';
+import { runTurn } from '../turn/run-turn';
 import { deleteFiles, FILE_TTL_SECONDS } from './attachments';
 import { createOpenAIClient, type OpenAIClientOptions } from './client';
 import { compactConversation } from './compaction';
@@ -8,7 +9,7 @@ import { fromOpenAIError } from './errors';
 import { evalInputs } from './eval-inputs';
 import { grade } from './grader';
 import { moderate } from './guardrails';
-import { runTurn } from './turn';
+import { openaiTurnPort } from './turn-port';
 import { listVectorStoreFiles } from './vector-store-files';
 
 export type OpenAIGatewayOptions = OpenAIClientOptions;
@@ -64,7 +65,7 @@ export function createOpenAIGateway(options: OpenAIGatewayOptions): ModelGateway
       }
     },
 
-    runTurn: (request) => runTurn(client, request),
+    runTurn: (request) => runTurn(openaiTurnPort(client, request), request),
 
     compact: (request) => compactConversation(client, request),
 

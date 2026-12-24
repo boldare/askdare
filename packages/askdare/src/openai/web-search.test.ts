@@ -17,9 +17,9 @@ import type { KnowledgeIndex, Passage } from '../knowledge/port';
 import { SEARCH_KNOWLEDGE } from '../knowledge/tool';
 import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
+import { WEB_FALLBACK_RULE, WEB_SEARCH_RULE } from '../turn/instructions';
 import { webSearchCheck } from './diagnose';
 import { createOpenAIGateway } from './gateway';
-import { WEB_FALLBACK_RULE, WEB_SEARCH_RULE } from './guardrails';
 import { type FixtureEvent, OPENAI_TEST_BASE_URL, sseStream, textTurnEvents } from './testing/msw';
 
 /**

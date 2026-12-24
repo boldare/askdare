@@ -1,0 +1,269 @@
+import {
+  compactionStopNote,
+  compactionStopped,
+  firstAfterCompaction,
+  floorTooHigh,
+} from '../conversations/compaction';
+import { blockedNote, withoutBlocked } from '../conversations/guard-notes';
+import { isFormValues, storedHandoffNote } from '../conversations/handoff-notes';
+import { contextWindow, newItemId, visitorItem } from '../conversations/items';
+import { conversationBusy, storeFailure } from '../conversations/owner';
+import {
+  type ConversationContext,
+  type PositionedItem,
+  type StoredItem,
+  VersionConflictError,
+} from '../conversations/port';
+import { AskdareError } from '../errors';
+import type { InlineFile, TurnRequest, TurnResult } from '../gateway';
+import { needsApproval } from '../tools/define-tool';
+import { configuredBot } from '../tools/load';
+import { APPROVAL_OUTPUTS } from '../tools/outputs';
+import { readStoredFiles, storedFileIds } from './files';
+import type { CallOutput, PortRecord, PortStep, TurnPort } from './port';
+
+/** Function call outputs as stored items. */
+export function storedOutputs(outputs: readonly CallOutput[]): StoredItem[] {
+  return outputs.map(
+    (output): StoredItem => ({
+      id: newItemId(),
+      type: 'call_output',
+      callId: output.callId,
+      output: output.output,
+    }),
+  );
+}
+
+/**
+ * The outputs for the calls of tools that need approval still waiting in an item store's window
+ * when the visitor writes instead of answering the card: `not_approved` (ADR-0038, decision 4).
+ * Only such calls can wait there: every other call is stored with its output.
+ */
+function unapproved(request: TurnRequest, items: readonly StoredItem[]): StoredItem[] {
+  const answered = new Set(
+    items.flatMap((item) => (item.type === 'call_output' ? [item.callId] : [])),
+  );
+  return items.flatMap((item): StoredItem[] =>
+    item.type === 'call' &&
+    !answered.has(item.callId) &&
+    // The configured tools: one that couldn't be loaded for this turn still waited for approval.
+    needsApproval(configuredBot(request.bot).tools.find((tool) => tool.name === item.name))
+      ? [
+          {
+            id: newItemId(),
+            type: 'call_output',
+            callId: item.callId,
+            output: APPROVAL_OUTPUTS.notApproved,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * A conversation an item store keeps (ADR-0024, decision 3): every request replays the whole
+ * history, and the turn appends what it produces in an order that never stores a call without its
+ * output.
+ */
+export class ItemTurn {
+  readonly #request: TurnRequest;
+  /** The replayed window: the stored items from the latest compaction on, and the turn's own. */
+  readonly #items: StoredItem[];
+  /** The items the turn opened with (`start`). */
+  #opening: readonly StoredItem[] = [];
+  /** The file store's files the window sends, read once per turn (ADR-0037). */
+  #files: ReadonlyMap<string, InlineFile | undefined> = new Map();
+  #version: number;
+  /**
+   * Set while the first step after a compaction is still to be stored, when the bot compacts: its
+   * input is the conversation's new floor (ADR-0029, decision 7).
+   */
+  #floorAt: number | undefined;
+  /** Whether the conversation stopped compacting (ADR-0029, decision 7). */
+  #stopped = false;
+
+  private constructor(request: TurnRequest, version: number) {
+    this.#request = request;
+    this.#items = [];
+    this.#version = version;
+  }
+
+  /**
+   * Appends the visitor's message before the first model call, at the version the context was
+   * read at: of two turns started on the same version, exactly one gets this far.
+   */
+  static async start(
+    request: TurnRequest,
+    context: Extract<ConversationContext, { kind: 'items' }>,
+    answer: () => Promise<readonly CallOutput[]>,
+    port: Pick<TurnPort, 'model' | 'inlineFiles'>,
+  ): Promise<ItemTurn> {
+    const { model } = port;
+    const replay = new ItemTurn(request, context.version);
+    // The store starts at the latest compaction item; this cut is for one that ignores `model`.
+    // Without what a provider's guardrail blocked, so neither its text nor its files are sent again.
+    const items = withoutBlocked(contextWindow(context.items, { model }));
+    const { compactAt } = request.bot.limits;
+    if (compactAt !== undefined && firstAfterCompaction(items, model)) replay.#floorAt = compactAt;
+    replay.#stopped = compactionStopped(items);
+    const visitor = request.approval ? undefined : visitorItem(request);
+    const sent = visitor ? [...items, visitor] : items;
+    // Before anything runs or is stored: the cap on the conversation's files, and the files
+    // themselves, so a store that fails neither leaves a message behind nor runs an approved tool
+    // whose output it then couldn't store (ADR-0037).
+    request.files?.admit(sent, request.attachments?.length ?? 0);
+    // A provider that reads no files gets a placeholder for those an earlier turn attached.
+    const files = port.inlineFiles ? request.files : undefined;
+    const read = await readStoredFiles(files, sent, request.signal);
+    if (visitor && storedFileIds([visitor]).some((id) => read.get(id) === undefined)) {
+      // Just attached and already gone: the visitor attaches it again, as with an expired handle.
+      throw new AskdareError('invalid_input', {
+        message: 'An attachment expired or is invalid. Please attach it again.',
+        key: 'error.attachmentExpired',
+      });
+    }
+    replay.#files = read;
+    // A visitor's answer to a card opens the turn with the call's output; a message, with the
+    // outputs of calls still waiting for approval, which it leaves unapproved (ADR-0038).
+    const opening = visitor
+      ? [...unapproved(request, items), visitor]
+      : storedOutputs(await answer());
+    replay.#items.push(...items);
+    await replay.#append(opening);
+    replay.#items.push(...opening);
+    replay.#opening = opening;
+    return replay;
+  }
+
+  /** What the turn's result says about the store: its version, and whether it stopped compacting. */
+  get state(): Pick<TurnResult, 'version' | 'compactionStopped'> {
+    return { version: this.#version, ...(this.#stopped ? { compactionStopped: true } : {}) };
+  }
+
+  /** What the next model call sends: the whole conversation so far. */
+  get items(): StoredItem[] {
+    return [...this.#items];
+  }
+
+  /** The items the turn appended first. */
+  get opening(): readonly StoredItem[] {
+    return this.#opening;
+  }
+
+  /** The file store's files the window sends, as read at the start of the turn. */
+  get files(): ReadonlyMap<string, InlineFile | undefined> {
+    return this.#files;
+  }
+
+  /**
+   * Notes that the provider blocked the visitor's message, so later turns leave it out: it checks
+   * the whole conversation again with each one. Best effort: the turn has failed anyway.
+   */
+  async block(): Promise<void> {
+    try {
+      await this.#append([blockedNote()]);
+    } catch (error) {
+      console.error(
+        `[askdare] could not note a blocked message, so it stays in the conversation: ${error instanceof AskdareError ? error.code : 'internal_error'}`,
+      );
+    }
+  }
+
+  /**
+   * Stores one step: its output items together with the outputs of its calls, in one append, so
+   * a crash loses at most the step in flight. Resolves to a lookup of each output item's stored ID.
+   */
+  async record(
+    step: PortStep,
+    stored: PortRecord,
+    outputs: readonly CallOutput[],
+  ): Promise<(providerId: string) => string | undefined> {
+    const items: StoredItem[] = [...stored.items];
+    const lastMessage = stored.items.findLast((item) => item.type === 'message')?.id;
+    items.push(...storedOutputs(outputs));
+    const compactAt = this.#floorAt;
+    this.#floorAt = undefined;
+    if (compactAt !== undefined && floorTooHigh(step.usage.inputTokens, compactAt)) {
+      // Compacting again would soon run every turn; this conversation replays in full from here.
+      items.push(compactionStopNote(step.usage.inputTokens, compactAt));
+      this.#stopped = true;
+    }
+    await this.#append(items);
+    this.#items.push(...items);
+    // A server whose streamed IDs differ from its final ones: the answer is the last message.
+    return (providerId) => stored.ids.get(providerId) ?? lastMessage;
+  }
+
+  /**
+   * Appends at the version the turn last wrote. A handoff or form note the server appended
+   * meanwhile (ADR-0030, ADR-0031) is not another turn: the turn reads it into its window, so the
+   * rest of the turn and every later one replay the same order, and appends once more after it.
+   */
+  async #append(items: readonly StoredItem[]): Promise<void> {
+    const { conversations, conversationId, signal } = this.#request;
+    for (let retried = false; ; retried = true) {
+      try {
+        this.#version = await conversations.append(conversationId, items, {
+          expect: this.#version,
+          signal,
+        });
+        return;
+      } catch (error) {
+        if (!(error instanceof VersionConflictError)) {
+          throw await storeFailure(conversations, conversationId, error, signal);
+        }
+        // A note between a call and its output would be an invalid sequence for the model.
+        const notes =
+          retried || answersEarlierCall(items) ? undefined : await notesSince(this.#request, error);
+        // Another turn wrote first: this one stores nothing more (ADR-0024, decision 3).
+        if (!notes) throw conversationBusy(error);
+        this.#items.push(...notes.items);
+        this.#version = notes.version;
+      }
+    }
+  }
+}
+
+/** Whether these items answer a call stored before them, as an approval's opening does. */
+function answersEarlierCall(items: readonly StoredItem[]): boolean {
+  const calls = new Set(items.flatMap((item) => (item.type === 'call' ? [item.callId] : [])));
+  return items.some((item) => item.type === 'call_output' && !calls.has(item.callId));
+}
+
+/** The most items `notesSince` reads: a button's two notes and a form's three, with room. */
+const MAX_NOTES = 8;
+
+/**
+ * The items appended since the turn's last write, when every one is a handoff or form note
+ * (ADR-0030, ADR-0031) or the form values that follow one, and the version they leave. Undefined
+ * when anything else landed: a visitor's message, another turn's step, or more than `MAX_NOTES`.
+ * Notes are only ever appended whole and on their own, so they never split a call from its output.
+ */
+async function notesSince(
+  request: TurnRequest,
+  conflict: VersionConflictError,
+): Promise<{ readonly items: readonly StoredItem[]; readonly version: number } | undefined> {
+  const gap = conflict.actual - conflict.expected;
+  if (gap < 1 || gap > MAX_NOTES) return undefined;
+  let items: readonly PositionedItem[];
+  try {
+    ({ items } = await request.conversations.page(request.conversationId, {
+      limit: gap,
+      signal: request.signal,
+    }));
+  } catch {
+    // The store can't say what landed: the conflict stands.
+    return undefined;
+  }
+  // Exactly the items after the turn's last write: one more since the conflict, and it's busy.
+  if (items.some((item, index) => item.seq !== conflict.expected + 1 + index)) return undefined;
+  if (items.length !== gap) return undefined;
+  let afterSent = false;
+  for (const item of items) {
+    const followsSent = afterSent;
+    const note = storedHandoffNote(item);
+    afterSent = note?.kind === 'form' && note.state === 'sent';
+    if (!note && !(followsSent && isFormValues(item))) return undefined;
+  }
+  return { items, version: conflict.actual };
+}
