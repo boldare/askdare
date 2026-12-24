@@ -178,7 +178,7 @@ With a store that keeps the items, `limits.compactAt` has askdare compact a conv
 
 What one compaction costs:
 
-- **One extra request.** It reads the turn's prompt cache, so on terra at 82k tokens it cost 0.0085 USD and wrote 862 output tokens. It takes up to about 15 s, after the answer, so nobody waits for it.
+- **One extra request.** It reads the turn's prompt cache, so on terra at 82k tokens it cost 0.0085 USD and wrote 862 output tokens. It takes up to about 15 s, after the answer, so nobody waits for it. askdare adds about 90 tokens that say what the summary must keep.
 - **One cache miss.** The first model call after it starts from a new, short prefix (a few thousand tokens) that isn't cached yet.
 - **Budgets.** askdare reserves the window as cached input plus 2,000 output tokens before it runs, and charges what it used, like a model call of the turn. It sets `max_output_tokens` to 20,000 because the API requires that for a compaction, but doesn't reserve it.
 

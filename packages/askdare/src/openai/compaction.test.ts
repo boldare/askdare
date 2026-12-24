@@ -199,7 +199,8 @@ describe('compaction (ADR-0029)', () => {
     expect(body).not.toHaveProperty('stream');
     expect(body).not.toHaveProperty('conversation');
     expect(inputOf(body).at(-1)).toEqual({ type: 'compaction_trigger' });
-    expect(inputOf(body)).toHaveLength(3);
+    // The turn's two items, the rule for the summary and the trigger.
+    expect(inputOf(body)).toHaveLength(4);
     const items = await stored(where);
     expect(items).toHaveLength(3);
     expect(items[2]).toMatchObject({
@@ -254,6 +255,26 @@ describe('compaction (ADR-0029)', () => {
       'user',
       'assistant',
     ]);
+  });
+
+  it('tells the model what the summary must keep, right before the trigger and nowhere else', async () => {
+    const where = await conversation([user('My name is Ada.'), assistant('Hi Ada.')]);
+    serve(compacted(), textTurnEvents(['Ada.']));
+    await compact(where, where.version);
+    await turn(where, { text: 'What is my name?' });
+
+    const [trigger, next] = bodies;
+    const sent = inputOf(trigger);
+    expect(sent).toHaveLength(4);
+    expect(sent[2]).toEqual({
+      role: 'developer',
+      content: expect.stringContaining('Keep every fact the user stated about themselves'),
+    });
+    expect(sent[3]).toEqual({ type: 'compaction_trigger' });
+    // The bot's own instructions stay as the turn sends them, and the rule is never replayed.
+    expect(trigger?.['instructions']).toBe('Be brief.');
+    expect(inputOf(next)).not.toContainEqual(expect.objectContaining({ role: 'developer' }));
+    expect(JSON.stringify(await stored(where))).not.toContain('Keep every fact');
   });
 
   it('sends the same instructions and tools as the turn, so its prefix matches', async () => {
