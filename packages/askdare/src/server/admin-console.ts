@@ -20,6 +20,7 @@ import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
 import { EVAL_PROTOCOL } from '../protocol/eval';
 import type { HistoryMessage } from '../protocol/history';
 import type { AdminGrant } from '../security/tokens';
+import { transcriptModels } from './admin-models';
 import type { AdminWriter } from './admin-records';
 import {
   ACTION_ROLES,
@@ -297,6 +298,8 @@ export function consoleBotView(bot: Bot): Record<string, unknown> {
     limits: { ...limits },
     attachments: attachments ? { ...attachments } : null,
     voice: voice ? { model: voice.model, maxSeconds: voice.maxSeconds } : null,
+    // ADR-0045: whether answers carry the AI mark, and whether the bot is told to say it is an AI.
+    transparency: { ...bot.transparency },
     guardrails: {
       moderation: guardrails.moderation
         ? {
@@ -1047,6 +1050,8 @@ export function createAdminConsole(
           people.set(after, list);
         }
       }
+      const modelOf = await transcriptModels(store, records, request.signal);
+      const models = records.map(modelOf);
       const first = records[0];
       const rated = await ratedAnswers(store, id, request.signal, {
         bot: first?.bot ?? '',
@@ -1057,8 +1062,9 @@ export function createAdminConsole(
         // The playground's conversations: their handoffs were previews, never delivered.
         source: first?.source ?? 'chat',
         bot: first?.bot,
-        transcript: records.map(({ conversationId: _id, visitor: _visitor, ...record }) => ({
+        transcript: records.map(({ conversationId: _id, visitor: _visitor, ...record }, index) => ({
           ...record,
+          ...(models[index] === undefined ? {} : { model: models[index] }),
           ...(record.itemId ? marked.get(record.itemId) : {}),
           ...(record.itemId ? rated.marks.get(record.itemId) : {}),
           ...(record.itemId && people.has(record.itemId)

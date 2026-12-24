@@ -46,5 +46,5 @@ data: {"type":"text.delta","messageId":"msg-2","delta":"support."}
 
 id: 12
 event: message.end
-data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"0f1e2d3c4b5a6978"}}
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"0f1e2d3c4b5a6978"},"ai":true}
 

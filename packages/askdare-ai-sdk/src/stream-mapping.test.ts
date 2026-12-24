@@ -37,6 +37,7 @@ describe('the AI SDK table (ADR-0043, decision 4)', () => {
     expect(text.message?.metadata).toEqual({
       askdare: {
         reason: 'completed',
+        ai: true,
         feedback: { handle: 'feedback-1', key: '1e2ebba68024db823b9becd6b89251b0' },
       },
     });

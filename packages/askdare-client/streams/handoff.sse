@@ -66,5 +66,5 @@ data: {"type":"text.delta","messageId":"msg-2","delta":"conv_5)"}
 
 id: 17
 event: message.end
-data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"d77e81559621b105632e50c8b4d10b8e"}}
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"d77e81559621b105632e50c8b4d10b8e"},"ai":true}
 

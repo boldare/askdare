@@ -54,5 +54,5 @@ data: {"type":"text.delta","messageId":"msg-2","delta":"here."}
 
 id: 14
 event: message.end
-data: {"type":"message.end","messageId":"msg-2","reason":"max_steps"}
+data: {"type":"message.end","messageId":"msg-2","reason":"max_steps","ai":true}
 

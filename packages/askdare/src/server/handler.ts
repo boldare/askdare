@@ -1347,6 +1347,13 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       messages,
       history.waiting,
     );
+    if (bot.transparency.marking) {
+      // The same answers as the stream marked (ADR-0045).
+      const generated = new Set(history.generated);
+      messages = messages.map((message) =>
+        generated.has(message.id) ? { ...message, ai: true } : message,
+      );
+    }
     if (feedbackOn(bot)) {
       // The same answers as the stream rated: never one a guardrail replaced (ADR-0022).
       const rated = new Set(history.rated);
@@ -1857,6 +1864,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           checks: [...checks, ...versions, ...setupChecks, ...tools, ...storeChecks],
           turnTimeoutMs: bot.limits.turnTimeoutMs,
           disclosure: bot.widget.disclosure !== false,
+          marking: bot.transparency.marking,
+          selfDisclosure: bot.transparency.selfDisclosure,
           ...(bot.embedPath === undefined
             ? {}
             : {
