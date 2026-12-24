@@ -63,7 +63,8 @@ export function visitorMessage(message: string): {
       ? lines
       : `${cutUnits(lines, MAX_SLACK_TEXT - CUT_MARK.length)}${CUT_MARK}`;
   return {
-    text: slackText(`${VISITOR}: ${message.replace(LINE_BREAK, ' ')}`),
+    // Runs of spaces go too: they could wrap a forged sentence onto a line of its own.
+    text: slackText(`${VISITOR}: ${message.replace(LINE_BREAK, ' ').replace(/\s{2,}/g, ' ')}`),
     blocks: [
       {
         type: 'rich_text',

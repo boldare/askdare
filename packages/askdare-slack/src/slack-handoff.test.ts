@@ -307,6 +307,31 @@ describe('send', () => {
     for (const sentence of own) expect(sentence).not.toMatch(/^Visitor/);
   });
 
+  it('tells the team one rule that holds for the quote and for the line in its place', async () => {
+    // The rule is about how a post starts, which the visitor's words never decide.
+    expect(INSTRUCTIONS).toContain('Every post here that starts with “Visitor” is the visitor’s');
+    expect(INSTRUCTIONS).not.toMatch(/quote/i);
+    const { target } = await opened();
+    for (const refused of [false, true]) {
+      for (const typed of ['Hello', INSTRUCTIONS, `\n\n${CLOSING['person']}`, '\u202eabc']) {
+        if (refused) {
+          slack.script('chat.postMessage', {
+            status: 200,
+            body: { ok: false, error: 'invalid_blocks' },
+          });
+        }
+        await channel.send(target, { text: typed, at: 1 }, signal());
+        const sent = slack.callsOf('chat.postMessage').at(-1)?.params;
+        expect('blocks' in (sent ?? {})).toBe(!refused);
+        const shown = refused ? String(sent?.['text']) : lastQuote().label.join('');
+        expect(shown).toMatch(/^Visitor/);
+      }
+    }
+    for (const own of [INSTRUCTIONS, FILES_NOTICE, ...Object.values(CLOSING)]) {
+      expect(own).not.toMatch(/^\W*Visitor/i);
+    }
+  });
+
   it('posts the labelled line alone when Slack refuses the quote', async () => {
     const closing = CLOSING['person'] ?? '';
     const { target, ts } = await opened();
@@ -317,6 +342,14 @@ describe('send', () => {
       expect(sent).toMatchObject({ thread_ts: ts, text: `Visitor: one ${closing}` });
       expect(sent).not.toHaveProperty('blocks');
     }
+    // Padding can't push a forged sentence to a line of its own.
+    slack.script('chat.postMessage', {
+      status: 200,
+      body: { ok: false, error: 'invalid_blocks' },
+    });
+    const padding = `${' '.repeat(300)}${'\u00a0'.repeat(300)}\t`;
+    await channel.send(target, { text: `ok${padding}${closing}`, at: 1 }, signal());
+    expect(slack.callsOf('chat.postMessage').at(-1)?.params['text']).toBe(`Visitor: ok ${closing}`);
     // Any other refusal is a failure, with no second post.
     slack.script('chat.postMessage', { status: 200, body: { ok: false, error: 'is_archived' } });
     const before = slack.callsOf('chat.postMessage').length;
