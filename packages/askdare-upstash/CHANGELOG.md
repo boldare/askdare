@@ -1,5 +1,34 @@
 # @boldare/askdare-upstash
 
+## 0.5.0
+
+### Minor Changes
+
+- 7620fda: The admin store sums what the model provider says it charged by day, and counts the turns that sum may miss a part of. A count or charge that Redis can't add is left out before anything is written, instead of failing after the turn was stored. Days recorded before have none and stay priced from your own prices.
+- d3543f4: `upstashAdminStore()` counts each turn's web searches in its daily rows, for the dashboard's web search fees. Nothing to migrate: days written before read as no searches.
+
+### Patch Changes
+
+- Updated dependencies [d3543f4]
+- Updated dependencies [1db0ae9]
+- Updated dependencies [68cf30f]
+- Updated dependencies [07a12ab]
+- Updated dependencies [b3fafa0]
+- Updated dependencies [b632d73]
+- Updated dependencies [d9496ce]
+- Updated dependencies [04af9b6]
+- Updated dependencies [11adc90]
+- Updated dependencies [178cb6b]
+- Updated dependencies [4b4a51f]
+- Updated dependencies [f7c10d9]
+- Updated dependencies [d9496ce]
+- Updated dependencies [25bd345]
+- Updated dependencies [7620fda]
+- Updated dependencies [7620fda]
+- Updated dependencies [4b4a51f]
+- Updated dependencies [86e0e1e]
+  - @boldare/askdare@0.9.0
+
 ## 0.4.0
 
 ### Minor Changes
