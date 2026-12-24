@@ -110,8 +110,7 @@ export function isStrictCompatible(schema: Record<string, unknown>): boolean {
 }
 
 export type ArgumentCheck =
-  | { readonly valid: true }
-  | { readonly valid: false; readonly message: string };
+  { readonly valid: true } | { readonly valid: false; readonly message: string };
 
 const validator = new CfWorkerJsonSchemaValidator({ shortcircuit: false });
 

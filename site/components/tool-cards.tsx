@@ -4,7 +4,13 @@ import './tool-cards.css';
 import * as Chat from '@boldare/askdare/react';
 import type { ReactElement } from 'react';
 // Types only: the tools run on the server and never reach this bundle.
-import type { issPosition, nextLaunches, spacePicture } from '@/examples/space/tools';
+import type {
+  addToWatchlist,
+  issPosition,
+  nextLaunches,
+  spacePicture,
+  watchlist,
+} from '@/examples/space/tools';
 import type { currentTime, exchangeRate } from '@/tools';
 import { spaceRenderers } from './space-cards';
 
@@ -69,5 +75,7 @@ export const toolRenderers = {
     typeof issPosition,
     typeof nextLaunches,
     typeof spacePicture,
+    typeof addToWatchlist,
+    typeof watchlist,
   ]
 >;

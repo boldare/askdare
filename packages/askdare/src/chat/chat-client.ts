@@ -79,8 +79,7 @@ export interface UploadedFile {
 }
 
 export type TranscriptionResult =
-  | { readonly ok: true; readonly text: string }
-  | { readonly ok: false; readonly message: string };
+  { readonly ok: true; readonly text: string } | { readonly ok: false; readonly message: string };
 
 export type UploadResult =
   | { readonly ok: true; readonly file: UploadedFile }

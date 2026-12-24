@@ -12,7 +12,7 @@
 set -euo pipefail
 
 # Keep in step with @playwright/test in pnpm-lock.yaml and the image in ci.yml.
-IMAGE='mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe'
+IMAGE='mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199'
 PNPM='pnpm@12.16.1'
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"

@@ -9,7 +9,7 @@ For maintainers: everything to check before and after a release, in order. Copy 
 - [ ] The size budgets are reset to the size plus 1 KiB, up or down, with a line in `BUDGETS.md` (ADR-0049); the loader's stays as it is.
 - [ ] A changed public API is on purpose: the snapshot (`packages/askdare/api/askdare.api.txt`) is updated, and ADR-0006 lists every new export.
 - [ ] Security-relevant work had `/security-review` and `/code-review`, and their findings are fixed or written down.
-- [ ] CI is green on that commit: `pnpm check` on Node 22, 24 and 26 (it type-checks the starter too), end-to-end in three browsers and on a phone (Chromium on Android, WebKit on an iPhone), the visual baselines on Linux, the starter's build, published types on every TypeScript version, CodeQL and the secret scan.
+- [ ] CI is green on that commit: `pnpm check` on Node 22, 24 and 26 (it type-checks the starter too), end-to-end in three browsers and on a phone (Chromium on Android, WebKit on an iPhone), the visual baselines on Linux, the builds of the starter and Mission Control (`examples/mission-control`), published types on every TypeScript version, CodeQL and the secret scan.
 - [ ] The last nightly canary (`.github/workflows/canary.yml`) is green: tomorrow's Next.js and today's OpenAI SDK in three browsers, and `pnpm verify:packs` (the packed packages in a fresh `create-next-app`, `init`, `doctor`, both bundlers and a chat against the mock). Red, or older than the release commit? Run it from the Actions tab (Run workflow).
 - [ ] The live smoke of `@boldare/askdare-s3` against AWS S3 and R2 (`pnpm smoke packages/askdare-s3`, [Live testing](docs/live-testing.md#the-s3-file-store-against-aws-s3-and-r2)) passed, when the add-on changed since the last release.
 - [ ] The live smoke of `@boldare/askdare-hubspot` against a HubSpot developer test account (`pnpm smoke packages/askdare-hubspot`, [Live testing](docs/live-testing.md#the-hubspot-handoff-against-a-test-account)) passed, when the add-on changed since the last release.
@@ -26,6 +26,7 @@ For maintainers: everything to check before and after a release, in order. Copy 
 - [ ] `llms.txt` and `skills/askdare/SKILL.md` know the new features.
 - [ ] `docs/adr/README.md` lists every ADR with its current status; `THREAT_MODEL.md` covers new threats.
 - [ ] `examples/starter` is still exactly what `init` writes.
+- [ ] The "Version packages" pull request moved `@boldare/askdare`'s range to the new version in both examples, `examples/starter/package.json` and `examples/mission-control/package.json`, so a copy made with `create-next-app --example` installs it.
 
 ## 3. Website
 

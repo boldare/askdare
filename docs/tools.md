@@ -118,6 +118,83 @@ Every `httpTool` call counts as a remote call: at most `limits.remoteCalls.perTu
 
 askdare never logs the filled URL (a path can hold an email), the headers, the arguments or the body. A failure is logged by its error's class only, and the [usage report](observability.md#what-the-reports-contain) gives the call's `kind` (`http`) and status code.
 
+### Before and after
+
+Where the International Space Station is, from wheretheiss.at's public API, written both ways. With `defineTool`, the tool writes the request and its checks itself:
+
+```ts
+import { defineTool } from '@boldare/askdare';
+import { z } from 'zod';
+
+/** What wheretheiss.at answers, the fields the tool keeps. */
+interface WhereTheIss {
+  latitude: number;
+  longitude: number;
+  altitude: number;
+  velocity: number;
+  timestamp: number;
+}
+
+export const issPosition = defineTool({
+  name: 'get_iss_position',
+  description: 'Where the International Space Station is right now, from wheretheiss.at.',
+  input: z.object({}),
+  kind: 'http',
+  execute: async (_input, { signal }) => {
+    const response = await fetch('https://api.wheretheiss.at/v1/satellites/25544', {
+      headers: { accept: 'application/json', 'user-agent': 'my-app/1.0 (+https://example.com)' },
+      redirect: 'error',
+      cache: 'no-store',
+      signal,
+    });
+    if (!response.ok) return { error: 'The ISS position is unavailable right now.' };
+    const text = await response.text();
+    if (text.length > 64_000) return { error: 'The ISS position is unavailable right now.' };
+    const body = JSON.parse(text) as WhereTheIss;
+    return {
+      latitude: body.latitude,
+      longitude: body.longitude,
+      altitudeKm: Math.round(body.altitude),
+      speedKmh: Math.round(body.velocity),
+      observedAt: new Date(body.timestamp * 1000).toISOString(),
+    };
+  },
+});
+```
+
+With `httpTool`, what is left is the URL, the headers and the fields to keep. Refusing redirects, skipping the framework's fetch cache, the size cap and the status and content type checks come with it:
+
+```ts
+import { httpTool } from '@boldare/askdare';
+import { z } from 'zod';
+
+export const issPosition = httpTool({
+  name: 'get_iss_position',
+  description: 'Where the International Space Station is right now, from wheretheiss.at.',
+  input: z.object({}),
+  url: 'https://api.wheretheiss.at/v1/satellites/25544',
+  headers: () => ({ 'user-agent': 'my-app/1.0 (+https://example.com)' }),
+  // WhereTheIss as above.
+  response: (body: WhereTheIss) => ({
+    latitude: body.latitude,
+    longitude: body.longitude,
+    altitudeKm: Math.round(body.altitude),
+    speedKmh: Math.round(body.velocity),
+    observedAt: new Date(body.timestamp * 1000).toISOString(),
+  }),
+});
+```
+
+A failed call now reaches the model as `{ "error": "http_error", "status": 503 }` rather than your own sentence, and the bot's instructions can say what to do then. `ui` and `replies` go on either version unchanged.
+
+[Mission Control](https://askdare.vercel.app/examples/space), the live bot on this site, keeps its `get_iss_position` on `defineTool` ([the source](../site/examples/space/tools.ts)), because `httpTool` sends its one request on every call and the live tool needs more than that:
+
+- **A cache shared by every visitor.** wheretheiss.at allows about one request a second per IP, and a host's outgoing addresses are shared with its other customers, so the live tool answers from a copy for 10 seconds, shared by all instances through the site's Upstash database, and only then asks again. `httpTool` has no step before its request where a cache could answer.
+- **An older copy when the API fails.** Within 10 minutes, the card shows the last position with its time instead of an error.
+- **Two requests.** The country below the station comes from a second endpoint, with the position's coordinates.
+
+So reach for `httpTool` when every call should reach the endpoint, as for your own API, where the answer is the visitor's and must be current. When calls may share an answer, or one call makes several requests, keep `defineTool` and your own `fetch`.
+
 ## Reply options
 
 A tool can turn its result into options the visitor clicks instead of typing, shown as buttons under the answer. You decide them in code, so they are the same every time the result is:
@@ -194,6 +271,31 @@ The rules:
 - **Elsewhere:** in the console's playground the card shows what would be approved, but can't be answered, and the tool doesn't run. In [`askdare eval`](eval.md) the turn ends at the card too: nothing is approved, and the `tools` check counts the requested call.
 
 The card is the `ToolApproval` primitive ([React](react.md#approving-a-tool-call)) in the default look, in the script-tag widget too, with its texts in [`approval.*`](texts.md).
+
+### Try it: a launch watchlist
+
+On [Mission Control](https://askdare.vercel.app/examples/space), ask "Remind me about the next Falcon 9 launch". The bot finds the launch and asks you to approve a sentence like "Add Falcon 9 Block 5 | Starlink Group 12-4 to your watchlist?" before anything is written. Approve, and the list shows as a card; decline, and the bot says it didn't add it. The tool ([the source](../site/examples/space/tools.ts)):
+
+```ts
+export const addToWatchlist = defineTool({
+  name: 'add_to_watchlist',
+  description: "Adds an upcoming launch to the visitor's watchlist when they ask to be reminded of it…",
+  input: z.object({ launch: z.string().min(3).max(120) }),
+  approval: { summary: ({ launch }) => `Add ${launch} to your watchlist?` },
+  execute: async ({ launch }, { visitorId, locale }) => {
+    const answer = await upcomingLaunches();
+    if ('error' in answer) return unavailable('The launch schedule');
+    const found = findLaunch(answer.value, launch);
+    if (!found) return { error: `No single upcoming launch is called "${launch}". …` };
+    const result = await spaceWatchlist().add(visitorId, { name: found.name /* … */ });
+    // …
+  },
+});
+```
+
+- **Whose list it is comes from the context:** `visitorId`, the pseudonymous ID askdare gives the chat. The arguments name only the launch, so a visitor can't talk the model into writing to someone else's list.
+- **What is written is checked again:** the launch must be on the schedule the tool reads itself, so the model's text never lands in the list as it is.
+- **It's a demo, and fictional:** nothing is sent to anyone, a list holds five launches and lasts a day from its first one, and nothing about the visitor is kept but that ID.
 
 ## Tools from an MCP server
 

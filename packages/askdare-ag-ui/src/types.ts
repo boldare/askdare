@@ -48,5 +48,4 @@ export type AskdareFormResult =
 
 /** What `handoff` resolves to: the handoff's state with a form to fill in first, or an error to show. */
 export type AskdareHandoffResult =
-  | { readonly state: HandoffState; readonly form?: AskdareForm }
-  | { readonly error: string };
+  { readonly state: HandoffState; readonly form?: AskdareForm } | { readonly error: string };

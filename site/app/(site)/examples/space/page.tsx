@@ -19,6 +19,8 @@ export const metadata: Metadata = {
 };
 
 const SOURCE = `${GITHUB_URL}/tree/main/site/examples/space`;
+/** The same bot as an app to clone (examples/mission-control). */
+const EXAMPLE = `${GITHUB_URL}/tree/main/examples/mission-control`;
 
 type Search = Promise<Record<string, string | string[] | undefined>>;
 
@@ -41,6 +43,12 @@ const CARDS = [
     text: 'get_space_picture reads NASA’s APOD feed. The card shows the title and credit and links to NASA’s page: APOD can’t say which pictures are free to show here.',
     feature: 'Tools',
     href: '/docs/tools',
+  },
+  {
+    title: 'A launch watchlist',
+    text: 'Ask to be reminded of a launch: add_to_watchlist waits for you to approve it in the chat before it writes anything. It’s a demo: no reminder is ever sent, and the list holds five launches for a day under your chat’s pseudonymous id, with nothing else about you.',
+    feature: 'Approving a call',
+    href: '/docs/tools#approving-a-call',
   },
   {
     title: 'Your own night sky',
@@ -98,7 +106,8 @@ export default async function SpacePage({ searchParams }: { readonly searchParam
             <p className="space-code">
               The tools, the cache and the cards are a few files of TypeScript:{' '}
               <a href={SOURCE}>the source on GitHub</a>, and <a href="/docs/tools">Tools</a> in the
-              docs.
+              docs. To run it on your machine with your own OpenAI key, clone{' '}
+              <a href={EXAMPLE}>the Mission Control example</a>.
             </p>
             <p className="space-credits">
               Data: <a href="https://wheretheiss.at/">wheretheiss.at</a>,{' '}

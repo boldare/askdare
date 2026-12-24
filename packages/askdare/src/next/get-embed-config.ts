@@ -5,8 +5,7 @@ import { getChatConfig } from './get-chat-config';
 
 /** A page's search parameters, as Next.js hands them to it or as `URLSearchParams`. */
 export type EmbedSearchParams =
-  | URLSearchParams
-  | Readonly<Record<string, string | readonly string[] | undefined>>;
+  URLSearchParams | Readonly<Record<string, string | readonly string[] | undefined>>;
 
 export interface EmbedConfigOptions {
   /** The same bots as in `createChatHandler`. */

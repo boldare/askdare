@@ -11,6 +11,7 @@ import {
   type SpacePicture,
 } from './apis';
 import { type Cached, spaceCache } from './cache';
+import { spaceWatchlist, WATCHLIST_SIZE, type WatchedLaunch } from './watchlist';
 
 /*
  * Mission Control's tools (0.9-d2): live data from wheretheiss.at, The Space Devs' Launch Library 2
@@ -46,6 +47,11 @@ const countryName = (code: string | null): string | null => {
   }
 };
 
+/*
+ * Not an `httpTool`: that sends its one request on every call, while this answers from the shared
+ * cache, falls back to an older copy and asks a second endpoint for the country (docs/tools.md,
+ * "Before and after").
+ */
 export const issPosition = defineTool({
   name: 'get_iss_position',
   description:
@@ -99,6 +105,14 @@ export const issPosition = defineTool({
       : undefined,
 });
 
+/** The launch list, shared by the launch tools: one request every 10 minutes at most. */
+const upcomingLaunches = () =>
+  spaceCache().get<readonly Launch[]>('launches', {
+    freshMs: 10 * MINUTE,
+    staleMs: 7 * DAY,
+    load: loadUpcomingLaunches,
+  });
+
 /** What the model and the card get of a launch. */
 const launchFields = (launch: Launch) => ({
   name: launch.name,
@@ -136,11 +150,7 @@ export const nextLaunches = defineTool({
   execute: async ({ provider, pad, count }, { locale }) => {
     // One request every 10 minutes at most (15 calls an hour per IP without a key); filters run
     // on the cached list. A stale list answers however old, with its time.
-    const answer = await spaceCache().get<readonly Launch[]>('launches', {
-      freshMs: 10 * MINUTE,
-      staleMs: 7 * DAY,
-      load: loadUpcomingLaunches,
-    });
+    const answer = await upcomingLaunches();
     if ('error' in answer) return unavailable('The launch schedule');
     const matching = pickLaunches(answer.value, { provider, pad });
     return {
@@ -168,6 +178,85 @@ export const nextLaunches = defineTool({
         ]
       : [...(more ? ['Show the next one'] : []), 'Where is that pad?', 'Alert me about launches'];
   },
+});
+
+/** What the visitor's watchlist card shows. */
+const watchlistUi = (launches: readonly WatchedLaunch[], lang: Lang) => ({ launches, lang });
+
+/** Said with every watchlist result, so the model never promises a reminder. */
+const WATCHLIST_NOTE =
+  'This is a demo: the watchlist lasts a day from its first launch and no reminder is ever sent.';
+
+/** One launch of the cached list by its name: exact first, else the only one containing it. */
+function findLaunch(launches: readonly Launch[], name: string): Launch | undefined {
+  const fold = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  const wanted = fold(name);
+  const exact = launches.find((launch) => fold(launch.name) === wanted);
+  if (exact) return exact;
+  const partial = launches.filter((launch) => fold(launch.name).includes(wanted));
+  return partial.length === 1 ? partial[0] : undefined;
+}
+
+/*
+ * A tool that writes (0.9-d7): the visitor approves each call in the chat before it runs
+ * (ADR-0038). The list is the visitor's by the context's pseudonymous `visitorId`, never by
+ * anything in the arguments, and it is fictional: no reminder, email or notification.
+ */
+export const addToWatchlist = defineTool({
+  name: 'add_to_watchlist',
+  description: `Adds an upcoming launch to the visitor's watchlist when they ask to be reminded of it or to keep track of it. Pass the launch's name as get_next_launches gave it. The list holds ${WATCHLIST_SIZE} launches for a day; it is a demo, so nothing is ever sent to the visitor.`,
+  input: z.object({
+    launch: z
+      .string()
+      .min(3)
+      .max(120)
+      .describe('The launch\'s name, for example "Falcon 9 Block 5 | Starlink Group 12-4"'),
+  }),
+  // Finding the launch may refresh the cached list from Launch Library 2.
+  kind: 'http',
+  timeoutMs: 12_000,
+  // What the visitor approves: the launch the model picked, in a sentence of the site's own.
+  approval: { summary: ({ launch }) => `Add ${launch} to your watchlist?` },
+  execute: async ({ launch }, { visitorId, locale }) => {
+    const answer = await upcomingLaunches();
+    if ('error' in answer) return unavailable('The launch schedule');
+    const found = findLaunch(answer.value, launch);
+    if (!found) {
+      return {
+        error: `No single upcoming launch is called "${launch}". Call get_next_launches and pass one launch's name.`,
+      };
+    }
+    const result = await spaceWatchlist().add(visitorId, {
+      name: found.name,
+      provider: found.provider,
+      net: found.net,
+      netPrecision: found.netPrecision,
+    });
+    return {
+      status: result.status,
+      launch: launchFields(found),
+      watchlist: result.launches,
+      ...(result.status === 'full'
+        ? { full: `The watchlist holds ${WATCHLIST_SIZE} launches; nothing was added.` }
+        : {}),
+      note: WATCHLIST_NOTE,
+      lang: langOf(locale),
+    };
+  },
+  ui: (result) => ('watchlist' in result ? watchlistUi(result.watchlist, result.lang) : undefined),
+});
+
+export const watchlist = defineTool({
+  name: 'get_watchlist',
+  description:
+    "The launches on the visitor's watchlist, with the times Launch Library 2 gave when each was added. Call get_next_launches for the current times.",
+  input: z.object({}),
+  execute: async (_input, { visitorId, locale }) => ({
+    watchlist: await spaceWatchlist().list(visitorId),
+    note: WATCHLIST_NOTE,
+    lang: langOf(locale),
+  }),
+  ui: (result) => watchlistUi(result.watchlist, result.lang),
 });
 
 /** The first picture, 16 June 1995. */
@@ -262,4 +351,4 @@ export const spacePicture = defineTool({
   },
 });
 
-export const spaceTools = [issPosition, nextLaunches, spacePicture];
+export const spaceTools = [issPosition, nextLaunches, spacePicture, addToWatchlist, watchlist];

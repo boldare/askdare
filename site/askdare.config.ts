@@ -224,9 +224,10 @@ export const bots = [
     },
   }),
   // Mission Control (0.9-d2, /examples/space): tools on live public APIs, with cards, reply
-  // options, attachments, a lead form and handoff. Its iframe shows the site's own page
-  // (/askdare/space, ADR-0018), which draws the tool cards (components/tool-cards.tsx) that
-  // askdare's own iframe page can't. Its headers come from proxy.ts.
+  // options, attachments, a lead form, handoff and a watchlist the visitor approves (0.9-d7). Its
+  // iframe shows the site's own page (/askdare/space, ADR-0018), which draws the tool cards
+  // (components/tool-cards.tsx) that askdare's own iframe page can't. Its headers come from
+  // proxy.ts.
   defineBot({
     id: 'space',
     embedPath: '/askdare/space',
@@ -242,7 +243,8 @@ export const bots = [
         'Times in the results are UTC; say so, or convert them when the visitor names a time zone.',
         'The visitor sees each result as a card under your answer: answer in one to three sentences and don’t repeat every field.',
         'When the visitor attaches a photo, describe what you see in the sky, and say when you are not sure.',
-        'When they want to be told about launches, show the launch alerts form instead of asking for their email.',
+        'When they ask to be reminded of a launch or to keep track of one, find it with get_next_launches if you have not, then add it with add_to_watchlist: they approve it in the chat. If they decline, say you did not add it. The watchlist is a demo: never promise a reminder.',
+        'When they want launch alerts by email, show the launch alerts form instead of asking for their email.',
         'When they ask for a person, or you cannot help, hand the conversation off.',
         `Reply in the language of the user's message; default to ${locale}.`,
       ]
@@ -257,7 +259,22 @@ export const bots = [
     // Its own share of the route's globalDailyTokens (chat.ts), which every bot draws from: a
     // turn with tools makes two or three model calls, so a busy day here leaves the Brightloop
     // demo the rest.
-    limits: { ...assistant.limits, dailyTokens: 300_000, dailyTokensPerIp: 30_000 },
+    limits: {
+      ...assistant.limits,
+      dailyTokens: 300_000,
+      dailyTokensPerIp: 30_000,
+      // Every call of the space tools counts, answered from the cache or not. The cache keeps
+      // wheretheiss.at (350 requests per 5 minutes) and Launch Library 2 (15 an hour) under their
+      // limits whatever the count, so these bound what a visitor can add to it: each older APOD
+      // day asked is a request to NASA, which publishes no limit. Three a turn is each API tool
+      // once; 30 a visitor and 300 for the bot are about what their token budgets allow.
+      // The e2e tests make all their calls from one address.
+      remoteCalls: {
+        perTurn: 3,
+        perBotPerDay: 300,
+        perVisitorPerDay: process.env.ASKDARE_E2E_LIMITS === '1' ? 1000 : 30,
+      },
+    },
     widget: {
       // The language of the page that embeds the chat; the cards and options speak English and
       // Polish, the answers any language.

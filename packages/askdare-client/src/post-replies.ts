@@ -32,8 +32,7 @@ export interface HandoffForm {
 
 /** A handoff's state with the form to fill in first, or the error to show. */
 export type HandoffReply =
-  | { readonly state: HandoffState; readonly form?: HandoffForm }
-  | { readonly error: string };
+  { readonly state: HandoffState; readonly form?: HandoffForm } | { readonly error: string };
 
 /**
  * Reads `POST /forms` as the widget's store does: `409` was sent before, `404` is a handle the

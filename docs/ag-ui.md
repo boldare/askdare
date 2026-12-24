@@ -174,7 +174,7 @@ The card's handle is good for 10 minutes. AG-UI refuses a `resolved` answer past
 
 `connectAgent()` emits `RUN_STARTED`, a `MESSAGES_SNAPSHOT` of the latest page of the stored conversation, and `RUN_FINISHED`, with the interrupt when the latest answer's card waits. Without a stored conversation, or for one that is gone, the snapshot is empty.
 
-Each stored message is a message of its own, with the IDs of a live run:
+Each stored message is a message of its own, with the ID its live run gave it. One case differs: live, the text after a tool call is a message of its own, `<messageId>:text-<n>`, and the snapshot merges it into the answer, `<messageId>`. The messages:
 
 - A user message: `{ id, role: 'user', content }`, with `metadata.askdare.attachments` when files went with it.
 - An answer: `{ id, role: 'assistant', content, toolCalls }`, with a tool call (`arguments: '{}'`) for each card and for an approval card. `metadata.askdare` holds what AG-UI's message has no place for: `citations`, `replies`, `handoff`, `forms`, `approval` and `feedback`, when there are any.

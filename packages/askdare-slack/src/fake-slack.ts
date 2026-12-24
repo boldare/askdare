@@ -21,10 +21,7 @@ export type ScriptedAnswer =
   | 'network';
 
 export type FakeMethod =
-  | 'chat.postMessage'
-  | 'conversations.history'
-  | 'conversations.replies'
-  | 'users.info';
+  'chat.postMessage' | 'conversations.history' | 'conversations.replies' | 'users.info';
 
 export interface RecordedCall {
   readonly method: FakeMethod;
