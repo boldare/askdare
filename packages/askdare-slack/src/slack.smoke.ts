@@ -8,7 +8,8 @@ import { slackHandoff } from './slack-handoff';
 //   pnpm smoke packages/askdare-slack
 // It checks what the docs leave open, with real Slack answers: that a request's metadata reads
 // back through conversations.history with this app's app_id, that the visitor's `<!channel>` stays
-// text, and that every post lands in the thread. Slack's own events need a public Request URL,
+// text, that Slack takes a quote of 4,000 characters and one full of mentions' first characters,
+// and that every post lands in the thread. Slack's own events need a public Request URL,
 // which the manual run in docs/live-testing.md covers; here they are signed with the real secret.
 const env = process.env;
 const token = env['SMOKE_SLACK_TOKEN'];
@@ -62,6 +63,15 @@ async function thread(
   };
   expect(answer.ok).toBe(true);
   return answer.messages ?? [];
+}
+
+/** The text of a post's quote, its elements joined; undefined without one. */
+function quoteText(blocks: readonly unknown[] = []): string | undefined {
+  type Part = { type?: string; text?: string; elements?: readonly Part[] };
+  const quote = (blocks as readonly Part[])
+    .flatMap((block) => block.elements ?? [])
+    .find((part) => part.type === 'rich_text_quote');
+  return quote?.elements?.map((part) => part.text ?? '').join('');
 }
 
 describe.skipIf(!token || !signingSecret || !channelId || !appId)('slackHandoff on Slack', () => {
@@ -128,6 +138,13 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)('slackHandoff 
         { text: 'Hello <!channel> & <@U0000000>\nThe chat has ended.', at: Date.now() },
         signal(),
       );
+      // What Slack's docs leave open: the size of a quote (a message at the default
+      // `maxInputChars`), and text full of what starts a mention, a channel or a command.
+      const long = `${`${run} `.repeat(500).slice(0, 3_996)} end`;
+      const marked = `${run} ${'<!channel> <@U0000000> <#C0000000> <!'.repeat(20)}`;
+      for (const text of [long, marked]) {
+        await channel.send(target, { text, at: Date.now() }, signal());
+      }
       const ended = await channel.receive(
         signed(signingSecret, {
           type: 'reaction_added',
@@ -149,6 +166,18 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)('slackHandoff 
       const quote = JSON.stringify(messages.find((message) => message.text === line)?.blocks);
       expect(quote).toContain('"rich_text_quote"');
       expect(quote).not.toMatch(/"type":"(user|usergroup|channel|broadcast|link)"/);
+      // The long and the marked message arrived whole, each in one post and in the quote. A failure
+      // here may mean that Slack refused the quote and the labelled line went in its place.
+      for (const text of [long, marked]) {
+        const posts = messages.filter((message) => quoteText(message.blocks) === text);
+        expect(posts).toHaveLength(1);
+        expect(posts[0]?.text).toMatch(/^Visitor: /);
+        expect(JSON.stringify(posts[0]?.blocks)).not.toMatch(
+          /"type":"(user|usergroup|channel|broadcast|link)"/,
+        );
+      }
+      // The instructions, three messages and the closing line under the request: none was split.
+      expect(messages).toHaveLength(6);
       expect(texts.at(-1)).toMatch(/^The chat has ended/);
     },
     TIMEOUT_MS,
