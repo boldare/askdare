@@ -3,6 +3,7 @@
 - **Status:** Proposed. The live run it needs has not happened yet: every result marked **pending** waits for the maintainer's OpenRouter and helping.io keys.
 - **Date:** 2026-12-22
 - **Extends:** [ADR-0026](0026-provider-path.md), decisions 2, 3, 6 and 7. That ADR settled the mechanism (a profile of `src/openai/`, stateless, for verified models only); this one settles what an app writes. The accepted text stays as it is.
+- **Extended by:** [ADR-0047](0047-native-adapters-and-state.md): `provider` also takes a function that picks a provider and key per bot (decision 1 here).
 - **Related:** [ADR-0002](0002-openai-only-no-leaked-types.md) (no foreign types), [ADR-0004](0004-threat-model.md) (the client chooses nothing), [ADR-0006](0006-support-matrix-and-versioning.md) (public surface), [ADR-0015](0015-reply-options.md), [ADR-0019](0019-compliance-and-guardrails.md), [ADR-0024](0024-conversation-store.md), [ADR-0025](0025-knowledge-index.md), [ADR-0029](0029-compaction-for-item-stores.md), [ADR-0032](0032-admin-store.md), [ADR-0035](0035-eval.md), [ADR-0036](0036-model-settings.md), [ADR-0037](0037-file-store.md), [ADR-0038](0038-tools.md).
 - **Evidence:** spike S6b ([findings](../../spikes/s6b-open-responses/FINDINGS.md), November 2026), helping.io's own report in [issue #323](https://github.com/boldare/askdare/issues/323) (2026-12-09, not reproduced by us), and the vendors' public pages, read on 2026-12-22 (see [Sources](#sources)).
 

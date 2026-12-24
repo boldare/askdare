@@ -5,7 +5,7 @@
 - **Extends:** [ADR-0002](0002-openai-only-no-leaked-types.md). The official `openai` SDK, the Responses wire format, `src/openai/` as the only module that imports `openai`, and no foreign types in the public API all stay. ADR-0002's "OpenAI only" becomes "OpenAI by default, other providers through profiles", from 0.9.
 - **Amends, for Claude only:** [ADR-0015](0015-reply-options.md) variant A (decision 6).
 - **Extended by:** [ADR-0042](0042-provider-profiles.md) (proposed): the profile's public API, its options and refusals, and the criteria for the verified list.
-- **Extended by:** [ADR-0047](0047-native-adapters-and-state.md) (proposed): the public port, the native Claude adapter, and a provider and key per bot. It amends decision 5.
+- **Extended by:** [ADR-0047](0047-native-adapters-and-state.md): the public port, the native Claude adapter, and a provider and key per bot. It amends decision 5.
 - **Evidence:** spikes S6a ([findings](../../spikes/s6-claude/FINDINGS.md)) and S6b ([findings](../../spikes/s6b-open-responses/FINDINGS.md)).
 
 ## Context
