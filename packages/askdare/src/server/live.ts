@@ -80,6 +80,11 @@ export function isActive(state: LiveState | undefined): state is 'waiting' | 'li
   return state === 'waiting' || state === 'live';
 }
 
+/** The visitor's message came after the chat ended: the client reads the state and asks the bot. */
+export function liveChatEnded(): AskdareError {
+  return new AskdareError('live_chat', { message: 'This chat with the team has ended.' });
+}
+
 /** A live chat's latest state, from its newest state note. */
 export interface LiveRecord {
   readonly state: LiveState;
@@ -195,12 +200,21 @@ export interface LiveChats {
   ): Promise<{ readonly target: string; readonly at: number } | undefined>;
   /** The channel's one-way post, for a bot without live chat and an app without `onHandoff`. */
   post(report: ChatHandoffReport): Promise<void>;
-  /** The visitor's message to the person: limits, then `send()`, then the conversation. */
+  /**
+   * The visitor's message to the person: limits, then the bot's checks, then `send()`, then the
+   * conversation. `check` resolves to the text to send and store, or throws what the visitor sees;
+   * it runs once a message. Absent for a bot without input checks.
+   */
   write(
     bot: Bot,
     conversationId: string,
     status: LiveStatus & { readonly record: LiveRecord },
-    message: { readonly text: string; readonly subject: string; readonly clientIp: string },
+    message: {
+      readonly text: string;
+      readonly subject: string;
+      readonly clientIp: string;
+      readonly check?: ((text: string) => Promise<string>) | undefined;
+    },
   ): Promise<void>;
   /** `POST <basePath>/handoff/<name>`: verified by the channel, applied after the response. */
   inbound(request: Request, clientIp: string): Promise<Response>;
@@ -670,19 +684,27 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       await withDeadline(HANDOFF_DEADLINE_MS, () => channel.open(report_));
     },
 
-    async write(bot, conversationId, current, message) {
-      const { record } = current;
-      const target = record.target;
-      if (!target) throw new AskdareError('internal_error');
+    async write(bot, conversationId, before, message) {
       await limits.takeLiveMessage(bot, {
         subject: message.subject,
         clientIp: message.clientIp,
         conversationId,
       });
+      let { text } = message;
+      let current: LiveStatus = before;
+      if (message.check) {
+        text = await message.check(text);
+        // A check may take as long as a turn: the chat may have ended meanwhile.
+        current = await status(bot, conversationId);
+      }
+      const { record } = current;
+      if (!record || !isActive(record.state)) throw liveChatEnded();
+      const target = record.target;
+      if (!target) throw new AskdareError('internal_error');
       const at = now();
       try {
         await withDeadline(HANDOFF_DEADLINE_MS, (signal) =>
-          channel.send(target, { text: message.text, at }, signal),
+          channel.send(target, { text, at }, signal),
         );
       } catch (error) {
         report('send a visitor’s message', error);
@@ -695,7 +717,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         current.depth >= REFRESH_DEPTH ? [liveStateNote(record.state, record.at, target)] : [];
       await appendWithin(
         conversationId,
-        [...restated, ...visitorItems(message.text, at)],
+        [...restated, ...visitorItems(text, at)],
         VISITOR_RETRY_MS,
       );
     },

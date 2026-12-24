@@ -1282,6 +1282,235 @@ describe('POST /live', () => {
   });
 });
 
+describe("the bot's input checks on the visitor's live messages", () => {
+  const sent = () => channel.calls.flatMap((call) => (call.kind === 'send' ? [call.text] : []));
+  const stored = async (visitor: Visitor): Promise<string> =>
+    JSON.stringify(await everything(visitor.conversationId));
+  /** The fake gateway with moderation, which flags what `flag` matches. */
+  const moderated = (flag: RegExp, seen: string[][] = []) => ({
+    gateway: (): ModelGateway => ({
+      ...gateway,
+      moderate: async ({ input }) => {
+        seen.push([...input]);
+        const flagged = input.some((text) => flag.test(text));
+        return { flagged, categories: flagged ? ['harassment'] : [] };
+      },
+    }),
+  });
+
+  it('neither sends nor stores a blocked message, and explains it as /messages does', async () => {
+    const onInput = vi.fn((text: string) =>
+      text.includes(VISITOR_TEXT)
+        ? ({ action: 'block', message: 'No card numbers, please.' } as const)
+        : undefined,
+    );
+    const handler = makeHandler([define({ onInput })]);
+    const visitor = await waiting(handler);
+    onInput.mockClear();
+    const response = await live(handler, visitor, { text: VISITOR_TEXT });
+    expect(response.status).toBe(422);
+    const { error } = (await response.json()) as { error: { code: string; message: string } };
+    expect(error).toMatchObject({ code: 'content_blocked', message: 'No card numbers, please.' });
+    expect(onInput).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual([]);
+    expect(await stored(visitor)).not.toContain(VISITOR_TEXT);
+    // Reported as a blocked turn is, by what blocked it and never by its content.
+    expect(errors).toEqual(['content_blocked: No card numbers, please.']);
+    expectNoValues(VISITOR_TEXT);
+    // The chat goes on: another message reaches the person.
+    expect((await live(handler, visitor, { text: 'Fine now' })).status).toBe(200);
+    expect(sent()).toEqual(['Fine now']);
+    // The same explanation as a turn's.
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    const turn = await streamed(await message(handler, visitor, VISITOR_TEXT));
+    expect(turn.at(-1)).toMatchObject({ type: 'error', ...error });
+  });
+
+  it('sends and stores the redacted text only', async () => {
+    const onInput = (text: string) => ({
+      action: 'redact' as const,
+      text: text.replace(VISITOR_TEXT, '[removed]'),
+    });
+    const handler = makeHandler([define({ onInput })]);
+    const visitor = await waiting(handler);
+    expect((await live(handler, visitor, { text: `My card: ${VISITOR_TEXT}` })).status).toBe(200);
+    expect(sent()).toEqual(['My card: [removed]']);
+    expect(await stored(visitor)).toContain('My card: [removed]');
+    expect(await stored(visitor)).not.toContain(VISITOR_TEXT);
+  });
+
+  it('moderates what onInput left, in that order, with the localized text by default', async () => {
+    const seen: string[][] = [];
+    const handler = makeHandler(
+      [
+        define({
+          onInput: (text) => ({ action: 'redact', text: text.replace('secret', 'gone') }),
+          moderation: { model: 'moderation-model' },
+        }),
+      ],
+      moderated(/awful/, seen),
+    );
+    const visitor = await waiting(handler);
+    seen.length = 0;
+    const refused = await live(handler, visitor, { text: 'secret awful' });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ error: { key: 'error.content_blocked' } });
+    expect(seen).toEqual([['gone awful']]);
+    expect(sent()).toEqual([]);
+  });
+
+  it("gives the hook the visitor's language, as a turn does", async () => {
+    const locales: string[] = [];
+    const handler = makeHandler([
+      define({
+        onInput: (_, { locale }) => {
+          locales.push(locale);
+          return undefined;
+        },
+      }),
+    ]);
+    const visitor = await waiting(handler);
+    locales.length = 0;
+    const say = (fields: Record<string, unknown>) =>
+      handler(
+        post(
+          '/live',
+          { botId: 'support', resumeToken: visitor.resumeToken, text: 'Hej', ...fields },
+          visitor.auth,
+        ),
+      );
+    expect((await say({ locale: 'pl' })).status).toBe(200);
+    // A client that sends none, such as one from before the field.
+    expect((await say({})).status).toBe(200);
+    expect(locales).toEqual(['pl', 'en']);
+    expect((await say({ locale: 'not a tag' })).status).toBe(400);
+  });
+
+  it('lets the message through when a check fails, and times out with the turn deadline', async () => {
+    const failing = makeHandler(
+      [
+        define({
+          onInput: () => {
+            throw new RangeError(VISITOR_TEXT);
+          },
+          moderation: { model: 'moderation-model' },
+        }),
+      ],
+      {
+        gateway: () => ({
+          ...gateway,
+          moderate: async () => {
+            throw new AskdareError('upstream_error');
+          },
+        }),
+      },
+    );
+    const visitor = await waiting(failing);
+    expect((await live(failing, visitor, { text: 'Hello' })).status).toBe(200);
+    expect(sent()).toEqual(['Hello']);
+    expectNoValues(VISITOR_TEXT);
+
+    let hang = false;
+    const slow = makeHandler([
+      define({
+        limits: { turnTimeoutMs: 1_000 },
+        onInput: () => (hang ? new Promise(() => {}) : undefined),
+      }),
+    ]);
+    const other = await waiting(slow);
+    hang = true;
+    const late = await live(slow, other, { text: 'Hello again' });
+    expect(late.status).toBe(504);
+    expect(await late.json()).toMatchObject({ error: { code: 'timeout' } });
+    expect(sent()).toEqual(['Hello']);
+  });
+
+  it('checks a message once, only when it may go, and not again when the store is busy', async () => {
+    const onInput = vi.fn(() => undefined);
+    const bot = define({ onInput, handoff: { live: { limits: { perMinute: 1 } } } });
+    const base = conversations;
+    let conflicts = 0;
+    conversations = {
+      ...base,
+      append: async (id, items, options) => {
+        if (JSON.stringify(items).includes('Once') && conflicts < 2) {
+          conflicts += 1;
+          throw new VersionConflictError(1, 2);
+        }
+        return base.append(id, items, options);
+      },
+    };
+    const handler = makeHandler([bot]);
+    const visitor = await waiting(handler);
+    onInput.mockClear();
+    // Refused by its length: no check.
+    expect((await live(handler, visitor, { text: 'x'.repeat(4_001) })).status).toBe(400);
+    expect(onInput).not.toHaveBeenCalled();
+    expect((await live(handler, visitor, { text: 'Once' })).status).toBe(200);
+    expect(conflicts).toBe(2);
+    expect(onInput).toHaveBeenCalledTimes(1);
+    // Over the limit, or in a chat that is over: no check either.
+    expect((await live(handler, visitor, { text: 'Twice' })).status).toBe(429);
+    clock += 61_000;
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    expect((await live(handler, visitor, { text: 'Late' })).status).toBe(409);
+    // Reads run none.
+    await read(handler, visitor);
+    expect(onInput).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(['Once']);
+  });
+
+  it("doesn't send a message whose chat ended, or whose visitor left, during the check", async () => {
+    let during: (() => Promise<void> | void) | undefined;
+    const handler = makeHandler([
+      define({
+        onInput: async () => {
+          await during?.();
+          return undefined;
+        },
+      }),
+    ]);
+    const visitor = await waiting(handler);
+    const controller = new AbortController();
+    during = () => controller.abort();
+    const request = post(
+      '/live',
+      { botId: 'support', resumeToken: visitor.resumeToken, text: 'Gone' },
+      visitor.auth,
+    );
+    // The chat puts a message that got no answer back in the field: sent here, it would go twice.
+    await handler(new Request(request, { signal: controller.signal }));
+    expect(sent()).toEqual([]);
+
+    during = async () => {
+      during = undefined;
+      await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    };
+    const response = await live(handler, visitor, { text: 'Too late' });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'live_chat' } });
+    expect(sent()).toEqual([]);
+    expect(await stored(visitor)).not.toContain('Too late');
+  });
+
+  it('costs a bot without input checks no call, not even with output checks', async () => {
+    const calls: string[] = [];
+    const handler = makeHandler([define({ onOutput: () => undefined })], {
+      gateway: () => {
+        calls.push('gateway');
+        return gateway;
+      },
+    });
+    const visitor = await waiting(handler);
+    calls.length = 0;
+    const pages = vi.spyOn(conversations, 'page');
+    expect((await live(handler, visitor, { text: 'Hello' })).status).toBe(200);
+    expect(calls).toEqual([]);
+    // One read for the state and one for the answer, as before.
+    expect(pages).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('the inbound route', () => {
   it('needs no origin or access token, only the channel signature', async () => {
     const handler = makeHandler([define()]);

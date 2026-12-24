@@ -442,6 +442,39 @@ describe('a live chat', () => {
     expect(store.getSnapshot().error).toBeUndefined();
   });
 
+  it('puts a message the checks blocked back in the field, with their explanation', async () => {
+    const asked: Record<string, unknown>[] = [];
+    const { server, store, seen } = await ready({
+      history: handedOff('live'),
+      live: (body) => {
+        if (body['text'] === undefined) return { state: 'live', messages: [] };
+        asked.push(body);
+        return asked.length === 1
+          ? Response.json(
+              { error: { code: 'content_blocked', message: 'No card numbers, please.' } },
+              { status: 422 },
+            )
+          : { state: 'live', messages: [] };
+      },
+    });
+    store.actions.setDraft('4111 1111 1111 1111');
+    await store.actions.send();
+    const state = store.getSnapshot();
+    expect(state.error).toBe('No card numbers, please.');
+    expect(state.draft).toBe('4111 1111 1111 1111');
+    // Not shown as delivered, and not sent to the bot instead.
+    expect(state.messages.map((message) => message.id)).toEqual(['h1', 'h2']);
+    expect(server.requests.filter((request) => request.path === '/messages')).toEqual([]);
+    expect(seen.some((event) => event.type === 'message.received')).toBe(false);
+    // The hook gets the language the visitor chats in.
+    expect(asked[0]).toMatchObject({ locale: 'en' });
+    // Edited, it goes.
+    store.actions.setDraft('My card doesn’t work');
+    await store.actions.send();
+    expect(store.getSnapshot().error).toBeUndefined();
+    expect(store.getSnapshot().messages.at(-1)).toMatchObject({ text: 'My card doesn’t work' });
+  });
+
   it('keeps what the visitor typed meanwhile when a message comes back after a lost connection', async () => {
     let fail = (): void => {};
     const { store } = await ready({

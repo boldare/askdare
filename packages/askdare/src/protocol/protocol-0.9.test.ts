@@ -156,6 +156,9 @@ describe('the 0.9 server', () => {
       text: 'Hi',
     });
     expect(
+      liveRequestSchema.safeParse({ botId: 'support', resumeToken: 'r', locale: 'x y' }).success,
+    ).toBe(false);
+    expect(
       liveRequestSchema.safeParse({ botId: 'support', resumeToken: 'r', after: '' }).success,
     ).toBe(false);
     const answer = { state: 'live', messages: [PERSON], after: 'item_2' };

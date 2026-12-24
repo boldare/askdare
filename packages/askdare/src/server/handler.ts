@@ -8,7 +8,7 @@ import {
 } from '../attachments/files';
 import { isInside } from '../base-path';
 import { type Bot, DEFAULT_LOOK_NAME, offersForms } from '../bot/define-bot';
-import { checksOutput } from '../bot/guardrails';
+import { checksInput, checksOutput } from '../bot/guardrails';
 import { assignVersion, instructionsFor } from '../bot/versions';
 import { type FormOrigin, itemHistory } from '../conversations/history';
 import { conversationGone, ownerOf, ownsConversation } from '../conversations/owner';
@@ -86,6 +86,7 @@ import {
 } from './embed-page';
 import { createEvalRoute, type EvalOptions } from './eval';
 import type { ChatFeedbackReport } from './feedback-report';
+import { guardInput } from './guardrails';
 import { createHandoffs, type HandoffsConfig, type HandoffVisitor } from './handoff';
 import {
   assertSameOrigin,
@@ -97,7 +98,14 @@ import {
   readJson,
 } from './http';
 import { loaderWithLook } from './launcher';
-import { createLiveChats, isActive, type LiveChats, type LiveStatus, personMessage } from './live';
+import {
+  createLiveChats,
+  isActive,
+  type LiveChats,
+  type LiveStatus,
+  liveChatEnded,
+  personMessage,
+} from './live';
 import { publicConfig } from './public-config';
 import { resumeStream } from './resume-stream';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
@@ -1535,12 +1543,48 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     );
 
   /**
+   * The bot's input checks for one live message (ADR-0044, amended): `onInput`, then moderation,
+   * as a turn runs them, with a turn's deadline and failures. A blocked message is reported as a
+   * blocked turn is.
+   */
+  const liveCheck = async (
+    request: Request,
+    bot: Bot,
+    tokens: TokenService,
+    locale: string | undefined,
+  ): Promise<(text: string) => Promise<string>> => {
+    const { identity } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
+    const gateway = config.gateway();
+    const context = { locale: locale ?? botLocale(bot), identity: identity?.identity };
+    return async (text) => {
+      const signal = AbortSignal.timeout(bot.limits.turnTimeoutMs);
+      let checked: string;
+      try {
+        checked = await guardInput(text, undefined, { bot, gateway, context, signal });
+      } catch (error) {
+        const failure = signal.aborted
+          ? new AskdareError('timeout', { cause: error })
+          : toAskdareError(error);
+        // The route reports the others.
+        if (failure.status < 500) report(failure);
+        throw failure;
+      }
+      // The visitor left, or lost the connection: the chat puts the message back in the field, so
+      // sending it now would send it twice.
+      if (request.signal.aborted) {
+        throw new AskdareError('invalid_input', { message: 'The request was cancelled.' });
+      }
+      return checked;
+    };
+  };
+
+  /**
    * `POST /live` (ADR-0044, decisions 4 and 6): the live state and the person's messages after
    * the cursor, and the visitor's message to the person. Only the resume token's conversation;
    * the target comes from the conversation's own notes, never from the request.
    */
   const readLive = async (request: Request): Promise<Response> => {
-    const { body, bot, conversationId, grant, owner } = await ownedConversation(
+    const { body, bot, conversationId, grant, tokens, owner } = await ownedConversation(
       request,
       liveRequestSchema,
       async (bot, visitorId) => {
@@ -1562,9 +1606,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         });
       }
       if (!record || !isActive(record.state)) {
-        throw new AskdareError('live_chat', {
-          message: 'This chat with the team has ended.',
-        });
+        throw liveChatEnded();
       }
       const text = body.text.trim();
       if (text.length === 0 || text.length > bot.limits.maxInputChars) {
@@ -1582,6 +1624,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           text,
           subject: owner.key ?? owner.visitorId,
           clientIp: config.clientIp(request),
+          check: checksInput(bot.guardrails)
+            ? await liveCheck(request, bot, tokens, body.locale)
+            : undefined,
         },
       );
     }

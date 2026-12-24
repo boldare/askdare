@@ -332,7 +332,13 @@ export function createChatStore(
    */
   const talk = async (text?: string, loaded = false): Promise<LiveOutcome> => {
     const { signal } = live;
-    const { status, body, error } = await client.post('/live', { after: cursor, text }, signal);
+    // The language is for the bot's own check of the message (`onInput`).
+    const locale = text === undefined ? undefined : config.widget.locale;
+    const { status, body, error } = await client.post(
+      '/live',
+      { after: cursor, text, locale },
+      signal,
+    );
     // Stopped, or another conversation shows: the answer isn't for this one.
     if (signal.aborted) return { kind: 'dropped' };
     const reply = error ? undefined : parseLive(body);

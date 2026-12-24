@@ -8,6 +8,8 @@ A public chat can be pushed to say things you don't want on your site, and tool 
 | [`onInput` and `onOutput`](#your-own-rules-oninput-and-onoutput) | Your own rules: allow, block or redact a message or an answer | off |
 | [`toolResults: 'untrusted'`](#untrusted-tool-results) | Tool results go to the model marked as third-party data | off |
 
+**Live chat:** while a person from your team is asked or writing ([Handoff](handoff.md#live-chat)), the visitor's messages go through the same input checks, `onInput` and then moderation, before they reach your team's tool or the conversation. A person's own messages aren't checked.
+
 A bot that sets none of them behaves exactly as before 0.5: no extra calls, and answers stream as they are written ([ADR-0019](adr/0019-compliance-and-guardrails.md), [ADR-0022](adr/0022-guardrails-implementation.md)). OpenAI's own safety systems apply either way.
 
 ## Moderation
@@ -71,7 +73,7 @@ Each hook gets the text and a context (`bot`, `locale` and the signed-in `identi
 | --- | --- |
 | `{ action: 'allow' }`, or `undefined` | The text passes. |
 | `{ action: 'block', message? }` | The turn ends with the `content_blocked` error. The visitor sees `message` (at most 300 characters), or the translated `error.content_blocked` text without one. |
-| `{ action: 'redact', text }` | `onInput`: the model gets `text` instead of what the visitor typed, and the conversation stores `text`. `onOutput`: the visitor sees `text` instead of the answer, without the answer's tool cards, reply options or rating buttons. A text that is empty after trimming blocks. |
+| `{ action: 'redact', text }` | `onInput`: the model (or, in a live chat, your team) gets `text` instead of what the visitor typed, and the conversation stores `text`. `onOutput`: the visitor sees `text` instead of the answer, without the answer's tool cards, reply options or rating buttons. A text that is empty after trimming blocks. |
 
 - **`onInput`** runs before the model, and before a new conversation is created: a blocked first message leaves nothing behind. It gets the visitor's text only: **attached files are never passed to it,** and it isn't called for a message with only files.
 - **`onOutput`** runs once the answer is finished and gets its whole text. It doesn't see the tool cards or reply options; on redact, askdare drops them, since they came with the answer your rule rejected. Setting it holds answers back ([Streaming](#streaming-while-answers-are-checked)).
@@ -90,7 +92,7 @@ askdare doesn't stream an answer and retract it afterwards: whatever reached the
 ## What is stored and logged
 
 - **Nothing blocked or redacted is logged as content.** A blocked turn is reported to `onError` (or the server log) as `content_blocked` with a cause such as `input blocked by onInput` or `output blocked by moderation (harassment)`: the check and the category names, never the text. `onUsage` reports it as a failed turn with `errorCode: 'content_blocked'`.
-- **A blocked message isn't stored.** It never reaches OpenAI's model or the conversation.
+- **A blocked message isn't stored.** It never reaches OpenAI's model or the conversation, nor your team's tool in a live chat, where the chat shows the same explanation and puts the message back in the message field.
 - **A redacted message is stored redacted.** Only the replacement reaches the model and the conversation.
 - **Every answer is in the conversation before it is checked,** because OpenAI stores each answer as it is written. So for bots with output checks, askdare settles each answer with a fixed note (a developer message without content) once the checks are done: `allowed`, `withheld`, or `replaced` followed by the replacement, stored as an assistant message.
 - **The history fails closed for these bots.** It shows an answer only once a note settles it: an allowed answer as it was, a replaced one as its replacement, a withheld one not at all. An answer still being checked, one whose check timed out, or one from a turn that failed halfway stays hidden, so reloading or polling the history never shows what the checks haven't passed. If storing the note fails, the server logs one line and a reload hides the answer, even one the visitor was shown. Conversations from before output checks were turned on lose their earlier answers in the history the same way.

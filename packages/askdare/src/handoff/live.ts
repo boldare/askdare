@@ -80,8 +80,8 @@ export interface LiveChannel {
   /**
    * Posts the visitor's message to the target. Throws on failure, and the visitor can resend.
    *
-   * `text` is the visitor's raw text, trimmed and nothing more: askdare doesn't know the vendor's
-   * markup. The adapter must escape it before posting, so the visitor can't mention, link or
+   * `text` is the visitor's raw text, trimmed, after the bot's input checks (`onInput`,
+   * moderation) if it has any, and nothing more: askdare doesn't know the vendor's markup. The adapter must escape it before posting, so the visitor can't mention, link or
    * format as the vendor reads it (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which
    * defuses `<!channel>`, `<@U123>` and `<https://example.com|label>`). The same goes for the
    * report's texts in `open`.
