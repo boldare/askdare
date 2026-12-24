@@ -42,6 +42,11 @@ export interface StepOutcome {
   /** The provider's ID of the step's last message of any phase, commentary included. */
   readonly textItemId: string | undefined;
   readonly usage: TokenUsage;
+  /**
+   * False when another provider reported no usage, or one that can't be true: `usage` is then zero,
+   * and the turn keeps its reservation. Always true on OpenAI.
+   */
+  readonly usageKnown: boolean;
   /** What the provider says it charged, in US dollars; undefined when it doesn't (ADR-0042). */
   readonly costUsd: number | undefined;
   readonly functionCalls: readonly FunctionCall[];
@@ -154,20 +159,27 @@ export class CitationRegistry {
   }
 }
 
+/** A token count a budget can add up: anything else would break the day's counter. */
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
+
 /**
- * A response's usage as askdare counts it; zero when it reports none. Optional chains: servers other
- * than OpenAI may leave the details out (spike S6b).
+ * A response's usage as askdare counts it; undefined when it reports none, or no counts that can be
+ * true. The details are optional: servers other than OpenAI may leave them out (spike S6b), and one
+ * larger than the whole reads as zero.
  */
-export function tokenUsage(usage: ResponseUsage | null | undefined): TokenUsage {
-  return usage
-    ? {
-        inputTokens: usage.input_tokens,
-        cachedInputTokens: usage.input_tokens_details?.cached_tokens ?? 0,
-        cacheWriteTokens: usage.input_tokens_details?.cache_write_tokens ?? 0,
-        outputTokens: usage.output_tokens,
-        reasoningTokens: usage.output_tokens_details?.reasoning_tokens ?? 0,
-      }
-    : ZERO_USAGE;
+export function tokenUsage(usage: ResponseUsage | null | undefined): TokenUsage | undefined {
+  const { input_tokens: inputTokens, output_tokens: outputTokens } = usage ?? {};
+  if (!isCount(inputTokens) || !isCount(outputTokens)) return undefined;
+  const part = (value: unknown, whole: number): number =>
+    isCount(value) && value <= whole ? value : 0;
+  return {
+    inputTokens,
+    cachedInputTokens: part(usage?.input_tokens_details?.cached_tokens, inputTokens),
+    cacheWriteTokens: part(usage?.input_tokens_details?.cache_write_tokens, inputTokens),
+    outputTokens,
+    reasoningTokens: part(usage?.output_tokens_details?.reasoning_tokens, outputTokens),
+  };
 }
 
 /** What the turn hears of a step's web searches (ADR-0038). */
@@ -209,8 +221,11 @@ export class ResponseStreamMapper {
   readonly #emit: (event: ProtocolEvent) => void;
   readonly #citations: CitationRegistry;
   readonly #functionCalls: FunctionCall[] = [];
-  /** Finished output items by position, for servers whose terminal event leaves them out. */
-  readonly #done: ResponseOutputItem[] = [];
+  /**
+   * Finished output items by position, for servers whose terminal event leaves them out. A map: the
+   * position is the server's word, and a list would grow to it.
+   */
+  readonly #done = new Map<number, ResponseOutputItem>();
   readonly #markers: MarkerMerger;
   /** Rewrites `[id]` markers of the bot's own index into `[n]`; undefined without one. */
   readonly #rewriter: MarkerRewriter | undefined;
@@ -287,9 +302,11 @@ export class ResponseStreamMapper {
         }
         return;
       case 'response.output_item.done':
-        // By position; in arrival order from a server that leaves the position out.
-        if (typeof event.output_index === 'number') this.#done[event.output_index] = event.item;
-        else this.#done.push(event.item);
+        // By position; after the last one from a server that leaves the position out.
+        this.#done.set(
+          isCount(event.output_index) ? event.output_index : Math.max(-1, ...this.#done.keys()) + 1,
+          event.item,
+        );
         if (event.item.type === 'reasoning') {
           this.#emit({ type: 'reasoning', messageId: this.#messageId, state: 'done' });
         } else if (event.item.type === 'file_search_call') {
@@ -363,11 +380,11 @@ export class ResponseStreamMapper {
     event: Extract<ResponseStreamEvent, { type: 'response.completed' | 'response.incomplete' }>,
   ): void {
     this.#emitText(this.#markers.flush());
-    const usage = event.response.usage;
+    const usage = tokenUsage(event.response.usage);
     const items =
       event.response.output?.length > 0
         ? event.response.output
-        : this.#done.filter((item) => item !== undefined);
+        : [...this.#done].sort(([a], [b]) => a - b).map(([, item]) => item);
     const output = this.#profile ? withoutMarkers(items) : items;
     this.#outcome = {
       status: event.type === 'response.completed' ? 'completed' : 'incomplete',
@@ -375,8 +392,9 @@ export class ResponseStreamMapper {
       model: event.response.model || undefined,
       answerItemId: this.#answerItemId,
       textItemId: this.#textItemId,
-      usage: tokenUsage(usage),
-      costUsd: this.#profile?.costUsd(usage),
+      usage: usage ?? ZERO_USAGE,
+      usageKnown: usage !== undefined || this.#profile === undefined,
+      costUsd: this.#profile?.costUsd(event.response.usage),
       functionCalls: this.#functionCalls,
       webSearchCalls: billedSearches(event.response) ?? this.#webSearchCalls,
       output,

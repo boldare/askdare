@@ -2,8 +2,10 @@ import type OpenAI from 'openai';
 import type { Response } from 'openai/resources/responses/responses';
 import { z } from 'zod';
 import type { GradeRequest, GradeResult, GradeVerdict } from '../gateway';
+import { ZERO_USAGE } from '../usage';
 import { fromFailure, fromOpenAIError, streamFailure } from './errors';
 import { modelSettingsParams, serviceTierParams } from './model-settings';
+import { watchAttempts } from './profiles/client';
 import type { ProviderProfile } from './profiles/profile';
 import { tokenUsage } from './stream-mapper';
 
@@ -95,6 +97,7 @@ export async function grade(
   const deadline = AbortSignal.timeout(GRADER_DEADLINE_MS);
   const signal = AbortSignal.any([request.signal, deadline]);
   const settings = modelSettingsParams(request.modelSettings);
+  const attempts = profile ? watchAttempts() : undefined;
   let response: Response;
   try {
     response = await client.responses.create(
@@ -120,7 +123,7 @@ export async function grade(
         ...serviceTierParams(request.serviceTier),
         ...profile?.graderFields(request.model),
       },
-      { signal, timeout: GRADER_TIMEOUT_MS, maxRetries: GRADER_MAX_RETRIES },
+      { signal, timeout: GRADER_TIMEOUT_MS, maxRetries: GRADER_MAX_RETRIES, ...attempts?.options },
     );
   } catch (error) {
     // Redacted for logs, as in a turn: OpenAI's message may quote the input. The deadline is a
@@ -134,8 +137,14 @@ export async function grade(
   }
   const usage = tokenUsage(response.usage);
   const model = response.model || undefined;
-  const costUsd = profile?.costUsd(response.usage);
-  const spent = { model, usage, ...(costUsd === undefined ? {} : { costUsd }) };
+  // Never a part of what was charged: an attempt without an answer may have been billed too.
+  const costUsd = attempts?.lost() ? undefined : profile?.costUsd(response.usage);
+  const spent = {
+    model,
+    usage: usage ?? ZERO_USAGE,
+    ...(costUsd === undefined ? {} : { costUsd }),
+    ...(profile && !usage ? { usageMissing: true as const } : {}),
+  };
   const { refused, text } = readOutput(response);
   if (refused) return { outcome: 'refused', verdicts: [], ...spent };
   if (response.status === 'incomplete') return { outcome: 'incomplete', verdicts: [], ...spent };

@@ -582,7 +582,8 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         // The CLI went away: nobody reads the result, but the call may have been billed.
         const stopped = request.signal.aborted;
         const used = outcome?.usage ?? ZERO_USAGE;
-        if (outcome) {
+        // Without usage the reservation stays, as a turn's does.
+        if (outcome && !outcome.usageMissing) {
           await reservation.settle(used).catch((error: unknown) => report(toAskdareError(error)));
         }
         const model = outcome?.model ?? grader.model;

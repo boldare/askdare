@@ -38,7 +38,8 @@ function refusedField(raw: unknown): string | undefined {
 /**
  * An error body as the SDK can keep it. The SDK reads only `error`, and OpenRouter puts its
  * canonical `error_type` beside it; its `metadata` can hold the flagged input, so only the limit's
- * name, a refused field's name and whether a content check listed its findings are taken from there. Undefined when the body isn't such an error.
+ * name, a refused field's name and whether a content check listed its findings are taken from
+ * there. Undefined when the body isn't such an error.
  */
 export function flattenError(body: unknown): { readonly error: object } | undefined {
   if (typeof body !== 'object' || body === null) return undefined;
@@ -69,6 +70,35 @@ export function flattenError(body: unknown): { readonly error: object } | undefi
   };
 }
 
+/** Where a request carries its {@link watchAttempts}: the SDK copies `fetchOptions` to its `fetch`. */
+const ATTEMPTS = Symbol('askdare.attempts');
+
+interface Attempts {
+  /** An attempt got no answer, or only part of one. */
+  lost: boolean;
+  /** The last attempt was answered. */
+  answered: boolean;
+}
+
+/** Gateways and proxies that gave up waiting: what they passed on may have run to its end. */
+const GAVE_UP: ReadonlySet<number> = new Set([408, 504, 522, 524]);
+
+/**
+ * Watches one call for attempts that got no answer. The SDK tries again after a lost connection or
+ * `timeoutMs` without headers, and the server may have run and billed the attempt it gave up on,
+ * while the answer reports only its own charge. An attempt answered with an error isn't billed.
+ */
+export function watchAttempts(): {
+  readonly options: { readonly fetchOptions: object };
+  lost(): boolean;
+} {
+  const attempts: Attempts = { lost: false, answered: false };
+  return {
+    options: { fetchOptions: { [ATTEMPTS]: attempts } },
+    lost: () => attempts.lost,
+  };
+}
+
 /**
  * `fetch` that rewrites error answers with {@link flattenError}; everything else passes as is. It
  * follows no redirect: a 307 or 308 would send the whole conversation to whatever address the
@@ -76,7 +106,22 @@ export function flattenError(body: unknown): { readonly error: object } | undefi
  */
 function profileFetch(send: typeof fetch): typeof fetch {
   return async (input, init) => {
-    const response = await send(input, { ...init, redirect: 'manual' });
+    const { [ATTEMPTS]: attempts, ...rest } = (init ?? {}) as RequestInit & {
+      [ATTEMPTS]?: Attempts;
+    };
+    // Tried again although the last attempt answered: its body took longer than the timeout.
+    if (attempts?.answered) attempts.lost = true;
+    let response: Response;
+    try {
+      response = await send(input, { ...rest, redirect: 'manual' });
+    } catch (error) {
+      if (attempts) attempts.lost = true;
+      throw error;
+    }
+    if (attempts) {
+      attempts.answered = response.ok;
+      if (GAVE_UP.has(response.status)) attempts.lost = true;
+    }
     if (response.ok || !/\bjson\b/.test(response.headers.get('content-type') ?? '')) {
       return response;
     }

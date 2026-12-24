@@ -17,6 +17,7 @@ import type {
   TurnSource,
   TurnWebSearch,
 } from '../gateway';
+import type { SettledUsage } from '../limits/limits';
 import type {
   ErrorCode,
   FeedbackHandle,
@@ -99,10 +100,11 @@ export interface StreamTurnOptions {
   readonly issueResumeToken: (conversationId: string) => Promise<string>;
   /**
    * Settles the budget after a completed turn, with real usage, its conversation and the input of
-   * its last model call (the history the next turn replays).
+   * its last model call (the history the next turn replays). `partial` when a call's usage is
+   * missing.
    */
   readonly settle?:
-    | ((usage: TokenUsage, conversationId: string, historyTokens: number) => void)
+    | ((usage: SettledUsage, conversationId: string, historyTokens: number) => void)
     | undefined;
   /**
    * Receives the turn's report once the stream has ended, for the `onUsage` hook. Awaited inside
@@ -359,6 +361,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       /** What the model calls so far cost, while every one of them said so (ADR-0042). */
       let costUsd: number | undefined = 0;
       let lastInput: number | undefined;
+      let usageMissing = false;
       const tools: ToolCallRecord[] = [];
       let finishReason: MessageEndReason | undefined;
       let outcome: ChatUsageReport['outcome'] = 'completed';
@@ -519,6 +522,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             steps += 1;
             model = step.model ?? model;
             usage = addUsage(usage, step.usage);
+            if (step.usageMissing) usageMissing = true;
             webSearchCalls += step.webSearchCalls ?? 0;
             costUsd =
               costUsd === undefined || step.costUsd === undefined
@@ -531,7 +535,11 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         finishReason = result.reason;
         answerItemId = result.answerItemId;
         version = result.version;
-        options.settle?.(result.usage, conversationId, lastInput ?? result.usage.inputTokens);
+        options.settle?.(
+          usageMissing ? { ...result.usage, partial: true } : result.usage,
+          conversationId,
+          lastInput ?? result.usage.inputTokens,
+        );
         const proposed = result.replies && normalizeReplies(result.replies);
         const released = holding ? await releaseAnswer(conversationId, proposed ?? []) : 'allowed';
         // Only an item store reports a version, so only its conversations compact.

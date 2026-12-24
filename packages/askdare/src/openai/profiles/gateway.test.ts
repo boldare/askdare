@@ -48,7 +48,7 @@ afterEach(() => {
 afterAll(() => server.close());
 
 /** Answers the turn's model calls in order; the last answer repeats. */
-function answers(...replies: readonly (() => Response)[]): void {
+function answers(...replies: readonly (() => Response | Promise<Response>)[]): void {
   server.use(
     http.post(`${BASE_URL}/responses`, async ({ request }) => {
       sent.push({ body: (await request.json()) as Body, headers: request.headers });
@@ -99,9 +99,9 @@ function callEvents(name: string, args: unknown, text?: string): FixtureEvent[] 
   ];
 }
 
-function gatewayFor(options: OpenRouterOptions = {}): ModelGateway {
+function gatewayFor(options: OpenRouterOptions = {}, client: object = {}): ModelGateway {
   const { profile } = resolveProvider(openRouter({ baseURL: BASE_URL, ...options }));
-  return createProfileGateway({ profile, apiKey: KEY, maxRetries: 0 });
+  return createProfileGateway({ profile, apiKey: KEY, maxRetries: 0, ...client });
 }
 
 const clock = defineTool({
@@ -652,6 +652,46 @@ describe('failures', () => {
         }),
     );
     for (const _ of [1, 2]) expect((await rejection()).code).toBe('upstream_error');
+  });
+});
+
+describe('an attempt the SDK gave up on', () => {
+  const paid = () => events(charged(textTurnEvents(['Hello.']), { cost: 0.002 }))();
+  const stepOf = async (client: object): Promise<StepRecord | undefined> => {
+    const steps: StepRecord[] = [];
+    const store = memoryConversations();
+    await gatewayFor({}, { maxRetries: 1, ...client }).runTurn({
+      bot: createBot({ id: 'support', model: MODEL, instructions: 'Be brief.' }),
+      conversationId: await store.create({ botId: 'support', owner: 'visitor:test' }),
+      conversations: store,
+      text: VISITOR_TEXT,
+      context: { locale: 'en' },
+      safetyIdentifier: 'a'.repeat(64),
+      visitorId: `v_${'0f'.repeat(16)}`,
+      messageId: 'msg_local',
+      signal: new AbortController().signal,
+      emit: () => {},
+      onStep: (step) => steps.push(step),
+    });
+    expect(sent).toHaveLength(2);
+    return steps[0];
+  };
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ['a lost connection', () => HttpResponse.error()],
+    ['a timeout', () => new Promise(() => {})],
+    ['a proxy that gave up', failure(504, {}, { 'retry-after-ms': '1' })],
+  ])('makes the charge a part after %s', async (_, first) => {
+    answers(first, paid);
+    const step = await stepOf({ timeoutMs: 100 });
+    expect(step).toMatchObject({ costUsd: 0.002, costPartial: true });
+  });
+
+  it('leaves the charge whole after an attempt that was refused', async () => {
+    answers(failure(429, {}, { 'retry-after-ms': '1' }), paid);
+    const step = await stepOf({});
+    expect(step?.costUsd).toBe(0.002);
+    expect(step).not.toHaveProperty('costPartial');
   });
 });
 

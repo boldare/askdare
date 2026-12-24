@@ -84,7 +84,7 @@ export async function compactConversation(
     .catch((error: unknown) => {
       throw fromOpenAIError(error, signal.aborted, request.serviceTier);
     });
-  const usage = tokenUsage(response.usage);
+  const usage = tokenUsage(response.usage) ?? ZERO_USAGE;
   const output = response.output.find(
     (item): item is ResponseCompactionItem => item.type === 'compaction',
   );

@@ -42,6 +42,7 @@ import { fromOpenAIError, missingFileError } from './errors';
 import { guardedInstructions } from './guardrails';
 import { type InlineFiles, toResponseInput } from './items';
 import { modelSettingsParams, serviceTierParams } from './model-settings';
+import { watchAttempts } from './profiles/client';
 import type { ProviderProfile } from './profiles/profile';
 import { compactionModel, fromResponseOutput, promptCacheKey, replayInput } from './replay';
 import {
@@ -403,6 +404,9 @@ export function evalServiceTier(request: {
   return request.source === 'eval' ? request.serviceTier : undefined;
 }
 
+/** A step's outcome, and whether an attempt before it got no answer (`watchAttempts`). */
+type ModelCall = StepOutcome & { readonly lostAttempt: boolean };
+
 async function runStep(
   client: OpenAI,
   request: TurnRequest,
@@ -413,7 +417,7 @@ async function runStep(
   rule: string | undefined,
   web: WebSearchSteps,
   profile: ProviderProfile | undefined,
-): Promise<StepOutcome> {
+): Promise<ModelCall> {
   const { bot } = request;
   const tools = responseTools(bot, profile?.model(bot.model).replies);
   const maxCalls = maxToolCalls(bot, web.allowed);
@@ -421,6 +425,8 @@ async function runStep(
     bot,
     instructionsFor(bot, request.promptVersion)(request.context),
   );
+  const attempts = profile ? watchAttempts() : undefined;
+  request.onModelCall?.();
   const stream = await client.responses.create(
     {
       model: bot.model,
@@ -463,7 +469,7 @@ async function runStep(
       // What only this provider takes, such as OpenRouter's routing (ADR-0042).
       ...profile?.turnFields(bot.model),
     },
-    { signal: request.signal },
+    { signal: request.signal, ...attempts?.options },
   );
   const mapper = new ResponseStreamMapper(
     request.messageId,
@@ -480,7 +486,7 @@ async function runStep(
   for await (const event of stream) await mapper.handle(event);
   // The SDK ends iteration quietly when the signal aborts, so check it explicitly.
   if (request.signal.aborted) throw request.signal.reason;
-  return mapper.outcome();
+  return { ...mapper.outcome(), lostAttempt: attempts?.lost() ?? false };
 }
 
 /**
@@ -715,7 +721,7 @@ async function turn(
       const last =
         step === bot.limits.maxSteps ||
         (callsFunctions(bot, offer, mode) && !(await covers(step + 1)));
-      let outcome: StepOutcome;
+      let outcome: ModelCall;
       try {
         outcome = await runStep(
           client,
@@ -766,6 +772,8 @@ async function turn(
         usage: outcome.usage,
         ...(outcome.webSearchCalls > 0 ? { webSearchCalls: outcome.webSearchCalls } : {}),
         ...(outcome.costUsd === undefined ? {} : { costUsd: outcome.costUsd }),
+        ...(outcome.lostAttempt ? { costPartial: true } : {}),
+        ...(outcome.usageKnown ? {} : { usageMissing: true }),
       });
       const suggestions: FunctionCall[] = [];
       const shows: FunctionCall[] = [];

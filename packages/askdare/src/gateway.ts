@@ -28,6 +28,10 @@ export interface StepRecord {
   readonly webSearchCalls?: number | undefined;
   /** What the provider says it charged for the call, in US dollars; absent on OpenAI (ADR-0042). */
   readonly costUsd?: number | undefined;
+  /** An earlier attempt of the call got no answer and may have been billed too: `costUsd` is a part. */
+  readonly costPartial?: true | undefined;
+  /** Another provider reported no usage that can be true: `usage` is zero, not what was used. */
+  readonly usageMissing?: true | undefined;
 }
 
 /**
@@ -154,6 +158,8 @@ export interface TurnRequest {
    * the step then answers without tools. Absent means every call is covered.
    */
   readonly reserveCall?: (() => Promise<boolean>) | undefined;
+  /** Called as each model call starts: one without its `onStep` may have been billed all the same. */
+  readonly onModelCall?: (() => void) | undefined;
   /** Called after each model call, so a turn that fails later still reports what it spent. */
   readonly onStep?: ((step: StepRecord) => void) | undefined;
   /** Called after each function call. */
@@ -414,6 +420,8 @@ export interface GradeResult {
   readonly usage: TokenUsage;
   /** What the provider says it charged, in US dollars; absent on OpenAI (ADR-0042). */
   readonly costUsd?: number | undefined;
+  /** As in {@link StepRecord}. */
+  readonly usageMissing?: true | undefined;
 }
 
 /** What `askdare doctor` checks for one bot: the features it uses, with the server's key. */

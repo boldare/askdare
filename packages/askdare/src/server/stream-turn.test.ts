@@ -436,6 +436,22 @@ describe('streamTurn', () => {
     expect(failed).not.toHaveProperty('costUsd');
   });
 
+  it('settles as partial when the usage of any model call is missing', async () => {
+    const settled = async (missing: boolean): Promise<unknown> => {
+      const settle = vi.fn();
+      const gateway = fakeGateway(async (request) => {
+        const { usage } = COMPLETED;
+        request.onStep?.({ model: 'm', usage, ...(missing ? { usageMissing: true } : {}) });
+        request.onStep?.({ model: 'm', usage });
+        return COMPLETED;
+      });
+      await collect(streamTurn(options({ gateway, settle })));
+      return settle.mock.calls[0]?.[0];
+    };
+    expect(await settled(true)).toEqual({ ...COMPLETED.usage, partial: true });
+    expect(await settled(false)).toEqual(COMPLETED.usage);
+  });
+
   it('limits remote calls per turn before taking them from the day (ADR-0038)', async () => {
     let answers: boolean[] = [];
     const gateway = fakeGateway(async (request) => {
