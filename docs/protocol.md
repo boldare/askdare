@@ -385,7 +385,7 @@ These codes are stable and safe to branch on in the UI:
 | `rate_limited` | Too many requests; wait `retryAfterMs` |
 | `budget_exceeded` | The bot's daily budget is spent |
 | `bot_unavailable` | The bot is disabled (kill switch) or misconfigured |
-| `content_blocked` | Reserved for moderation; this version never sends it |
+| `content_blocked` | Your input checks, or a guardrail of the model provider's account, refused the message |
 | `timeout` | The turn exceeded the server deadline |
 | `upstream_error` | OpenAI failed, or a live chat's tool refused the visitor's message |
 | `internal_error` | Unexpected server error |
