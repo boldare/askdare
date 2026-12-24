@@ -51,6 +51,8 @@ export interface FakeServerOptions {
   readonly resume?: (body: Record<string, unknown>) => readonly ProtocolEvent[] | Response;
   /** Streams the answer's events but ends the stream only on `release()`. */
   readonly holdAnswer?: boolean;
+  /** Holds `DELETE /conversation` until it resolves. */
+  readonly holdDelete?: Promise<void>;
   /** Answers `/messages` with this instead, once it is there. */
   readonly holdMessages?: Promise<Response>;
   /** Answers `GET /config/<bot>` with an error, as an unreachable route would. */
@@ -202,6 +204,7 @@ export function fakeServer(options: FakeServerOptions = {}): FakeServer {
         return answer instanceof Response ? answer : Response.json(answer);
       }
       case '/conversation':
+        await options.holdDelete;
         return new Response(null, { status: 204 });
       case '/transcriptions':
         return Response.json({ text: options.transcript ?? 'Dictated text' });

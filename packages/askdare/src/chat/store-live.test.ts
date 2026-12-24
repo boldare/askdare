@@ -3,6 +3,7 @@ import type { ProtocolEvent } from '../protocol/events';
 import type { HistoryMessage } from '../protocol/history';
 import type { LiveResponse } from '../protocol/live';
 import type { ChatEvent } from './events';
+import type { Recording } from './recorder';
 import type { ChatState } from './state';
 import { memoryStorage } from './storage';
 import { createChatStore } from './store';
@@ -408,6 +409,205 @@ describe('whose message it is', () => {
       await shows(token);
       expect(sent()).toEqual([]);
       expect(JSON.stringify(store.getSnapshot())).not.toContain(SECRET);
+    });
+  });
+
+  describe.each([
+    ['someone else signs in', 'b'],
+    ['they sign out', null],
+  ])('when %s, with no conversation of their own,', (_, next) => {
+    /** The next session waits for `open`, and the next person has no conversation yet. */
+    async function switching(options: FakeServerOptions = {}) {
+      let open = (): void => {};
+      const chat = await signedIn({
+        session: (body) =>
+          body['identityToken'] === next
+            ? new Promise((resolve) => {
+                open = () => resolve(undefined);
+              })
+            : undefined,
+        ...options,
+      });
+      chat.storage.remove(B);
+      chat.storage.remove('askdare:support:resume');
+      return { ...chat, open: () => open() };
+    }
+
+    it('a reply button pressed before is not sent as them', async () => {
+      const { store, server, sent, open } = await switching();
+      store.identify(next);
+      const picked = store.actions.send(SECRET);
+      await settle();
+      open();
+      await picked;
+      await settle();
+      expect(sent()).toEqual([]);
+      expect(server.requests.some((request) => request.path === '/messages')).toBe(false);
+      expect(JSON.stringify(store.getSnapshot())).not.toContain(SECRET);
+    });
+
+    it('a comment that waits for an earlier rating is not sent as them', async () => {
+      let rate = (): void => {};
+      const { store, sent, open } = await switching({
+        historyPage: () => ({
+          messages: [
+            {
+              id: 'a0',
+              role: 'assistant',
+              text: 'Hi',
+              citations: [],
+              attachments: 0,
+              feedback: { handle: 'handle-1', key: 'a1b2c3d4e5f60718' },
+            },
+          ],
+        }),
+        feedback: () =>
+          new Promise((resolve) => {
+            rate = () => resolve(true);
+          }),
+      });
+      const down = store.actions.rate('a0', 'down');
+      await settle();
+      const comment = store.actions.rate('a0', 'down', SECRET);
+      store.identify(next);
+      await settle();
+      open();
+      await settle();
+      rate();
+      await Promise.all([down, comment]);
+      expect(sent()).toEqual([]);
+      expect(store.getSnapshot().error).toBeUndefined();
+    });
+
+    it('a dictation under way is neither sent nor shown as theirs, nor does one start', async () => {
+      let stop = (): void => {};
+      let allow = (): void => {};
+      const cancel = vi.fn();
+      const storage = memoryStorage();
+      storage.set(A, 'resume-a');
+      const server = fakeServer({ identityKey: (token) => `user-${token}`, transcript: SECRET });
+      const recording = (held: boolean): Recording => ({
+        level: () => 0.5,
+        stop: async () => {
+          if (held) {
+            await new Promise<void>((resolve) => {
+              stop = resolve;
+            });
+          }
+          return new Blob([new Uint8Array(2_000)]);
+        },
+        cancel,
+      });
+      let first = true;
+      const store = createChatStore(testConfig({ voice: { maxSeconds: 60 } }), {
+        client: testClient(server, storage),
+        recorder: {
+          canRecord: () => true,
+          startRecording: async () => {
+            if (first) {
+              first = false;
+              return recording(true);
+            }
+            await new Promise<void>((resolve) => {
+              allow = resolve;
+            });
+            return recording(false);
+          },
+        },
+      });
+      store.identify('a');
+      store.start();
+      await until(store, (state) => state.phase === 'ready');
+      await store.actions.startDictation();
+      const finishing = store.actions.finishDictation();
+      store.identify(next);
+      await settle();
+      stop();
+      await finishing;
+      expect(server.requests.some((request) => request.path === '/transcriptions')).toBe(false);
+      expect(store.getSnapshot()).toMatchObject({ draft: '', dictation: 'idle', error: undefined });
+
+      // The microphone asked for by one person never opens for another.
+      store.identify('c');
+      await settle();
+      const starting = store.actions.startDictation();
+      store.identify(next);
+      await settle();
+      allow();
+      await starting;
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(store.getSnapshot().dictation).toBe('idle');
+    });
+
+    it('a form, an approval and a handoff request don’t go out as them', async () => {
+      const { store, server, open } = await switching({
+        historyPage: (_page, token) => ({
+          messages:
+            token === 'resume-a'
+              ? [
+                  {
+                    id: 'a0',
+                    role: 'assistant',
+                    text: 'Hi',
+                    citations: [],
+                    attachments: 0,
+                    forms: [
+                      {
+                        handle: 'form-1',
+                        name: 'contact',
+                        title: 'Contact',
+                        fields: [],
+                        submit: 'Send',
+                        state: 'open',
+                      },
+                    ],
+                    approval: { handle: 'approval-1', summary: 'Cancel it', state: 'pending' },
+                  } as unknown as HistoryMessage,
+                ]
+              : [],
+        }),
+      });
+      store.identify(next);
+      const acts = [
+        store.actions.submitForm('form-1', { name: SECRET }),
+        store.actions.handoff(),
+        store.actions.approve('approval-1', true),
+      ];
+      await settle();
+      const before = server.requests.length;
+      open();
+      await Promise.all(acts);
+      await settle();
+      const paths = server.requests.slice(before).map((request) => request.path);
+      expect(paths.filter((path) => !['/session', '/history'].includes(path))).toEqual([]);
+      expect(store.getSnapshot()).toMatchObject({ messages: [], error: undefined, busy: false });
+    });
+
+    it('a new conversation of theirs that ends late leaves the next chat alone', async () => {
+      let deleted = (): void => {};
+      const { store, server, storage } = await signedIn({
+        historyPage: (_page, token) => ({
+          messages: [
+            { id: `of-${token}`, role: 'user', text: `${token}`, citations: [], attachments: 0 },
+          ],
+        }),
+        holdDelete: new Promise((resolve) => {
+          deleted = resolve;
+        }),
+      });
+      const starting = store.actions.newConversation();
+      await settle();
+      store.identify(next);
+      const token = next ? 'resume-b' : 'resume-nobody';
+      await until(store, (state) => state.messages.at(-1)?.id === `of-${token}`);
+      store.actions.setDraft('Mine');
+      deleted();
+      await starting;
+      expect(store.getSnapshot().messages.at(-1)?.id).toBe(`of-${token}`);
+      expect(store.getSnapshot()).toMatchObject({ busy: false, draft: 'Mine' });
+      expect(storage.get(A)).toBeUndefined();
+      await store.actions.send();
+      expect(server.requests.at(-1)?.body).toMatchObject({ resumeToken: token });
     });
   });
 

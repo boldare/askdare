@@ -319,12 +319,24 @@ export function createChatStore(
   let cursor: string | undefined;
   /** Aborted, and replaced, when the chat stops or shows another conversation. */
   let live = new AbortController();
-  /** Stands for the conversation shown: another object once another one shows. */
-  let conversation = {};
+  /**
+   * Stands for the conversation shown: another object once another one shows. `over` when its texts
+   * must not go back to the field: a new one began, or a signed-in person left.
+   */
+  let conversation: { over?: boolean } = {};
   /** Whose conversation it is, as an opaque key; undefined while anonymous. */
   let user: string | undefined;
-  /** Whose texts may still go back to the field: another object once they must not. */
-  let author = {};
+  /** Stands for the person here: another object once a signed-in one left. */
+  let person = {};
+  /**
+   * Ties what the visitor does to them. An action that waits before it sends or shows something
+   * asks whether they are still here: what a signed-in person did is never the next one's. An
+   * anonymous visitor who signs in is still the same.
+   */
+  const present = (): (() => boolean) => {
+    const who = person;
+    return () => who === person;
+  };
   /** Identity changes under way: what the visitor sends waits to learn whose it is. */
   let switching = 0;
   /** What the draft starts with since messages came back to it, unless the visitor changed it. */
@@ -697,6 +709,7 @@ export function createChatStore(
     turn?.abort();
     turn = undefined;
     loaded = false;
+    if (user) conversation.over = true;
     forgetEarlier();
     // What a signed-in person typed, said or attached is theirs alone. An anonymous visitor who
     // signs in keeps it, as they keep the conversation.
@@ -704,7 +717,7 @@ export function createChatStore(
       discardRecording();
       cancelUploads(uploads.keys());
       revokePreviews(state.files);
-      author = {};
+      person = {};
       set({ draft: '', files: [] });
     }
     ({ user } = client);
@@ -723,8 +736,10 @@ export function createChatStore(
     async send(picked) {
       // Until it is known whose conversation this is, the text stays in the field.
       if (state.phase === 'ready' && (switching > 0 || client.unsettled)) {
+        const here = present();
         await identities;
         const problem = await client.settle();
+        if (!here()) return;
         if (problem) {
           set({ error: problem });
           return;
@@ -739,11 +754,11 @@ export function createChatStore(
         return;
       }
       // While a person is asked or writing, the message goes to them, with no turn (ADR-0044).
-      const person = liveChat(state.messages);
+      const toTeam = liveChat(state.messages) !== undefined;
       // A picked text goes on its own: the files and the draft wait for the visitor's own message.
       // Files never go to a person: they stay for the bot.
       const ready =
-        picked === undefined && !person
+        picked === undefined && !toTeam
           ? state.files.filter((file) => file.status === 'ready')
           : [];
       const files: SentFile[] = ready.flatMap(({ name, kind, previewUrl }) =>
@@ -757,17 +772,16 @@ export function createChatStore(
           : latest?.role === 'assistant' && latest.replies?.includes(text)
             ? 'reply'
             : 'starter';
-      if (picked === undefined && !person)
+      if (picked === undefined && !toTeam)
         revokePreviews(state.files.filter((file) => file.status !== 'ready'));
       const id = nextLocalId();
       const mine = conversation;
-      const by = author;
       const { place } = client;
       if (picked === undefined) returned = '';
       set({
-        ...(picked === undefined ? { draft: '', ...(person ? {} : { files: [] }) } : {}),
+        ...(picked === undefined ? { draft: '', ...(toTeam ? {} : { files: [] }) } : {}),
         error: undefined,
-        busy: !person,
+        busy: !toTeam,
         messages: [
           ...state.messages,
           {
@@ -788,19 +802,13 @@ export function createChatStore(
         attachments: files.length,
         source,
       });
-      const toBot = (attachments: readonly string[]) =>
-        converse({
-          text,
-          attachments,
-          context: config.pageContext ? state.page.context : undefined,
-        });
       /**
        * Nothing was stored: the message leaves the list and goes back to the field, before what
        * the visitor typed meanwhile and after the messages that came back before it. Never
        * after a new conversation began or a signed-in person left.
        */
       const takeBack = (error: string): void => {
-        if (by !== author) return;
+        if (mine.over) return;
         const { draft } = state;
         const earlier = returned && `${draft}\n`.startsWith(`${returned}\n`) ? returned : '';
         const typed = earlier ? draft.slice(earlier.length + 1) : draft;
@@ -811,12 +819,18 @@ export function createChatStore(
           draft: typed ? `${returned}\n${typed}` : returned,
         });
       };
+      const toBot = (attachments: readonly string[]) =>
+        converse({
+          text,
+          attachments,
+          context: config.pageContext ? state.page.context : undefined,
+        });
       await inOrder(async (next) => {
         if (mine !== conversation) {
           takeBack(t('error.connection'));
           return;
         }
-        if (!person) {
+        if (!toTeam) {
           // The bot may just have answered an earlier message whose live chat ended.
           if (!state.busy) set({ busy: true });
           // The server may know of a live chat the chat didn't (another tab opened it, or its
@@ -837,7 +851,7 @@ export function createChatStore(
         // answers the message instead. Not when it was the bot that sent it here, nobody is there
         // to read the answer, or later messages went ahead: the visitor sends it once more.
         const here = (): boolean => run !== undefined && mine === conversation;
-        if (person && !late && here()) {
+        if (toTeam && !late && here()) {
           await talk();
           if (here()) {
             set({ busy: true });
@@ -873,6 +887,7 @@ export function createChatStore(
       if (!voice || recording || starting || state.dictation !== 'idle') return;
       set({ error: undefined });
       starting = true;
+      const here = present();
       let started: Recording;
       try {
         started = await recorder.startRecording(voice.maxSeconds);
@@ -884,8 +899,8 @@ export function createChatStore(
       } finally {
         starting = false;
       }
-      // Stopped while the browser asked for the microphone: never leave it on.
-      if (!run) {
+      // Stopped, or someone else is here, since the browser asked for the microphone.
+      if (!run || !here()) {
         started.cancel();
         return;
       }
@@ -907,16 +922,16 @@ export function createChatStore(
       clearTimeout(limit);
       clearInterval(clock);
       set({ dictation: 'transcribing' });
-      const speaker = user;
+      const here = present();
       const audio = await current.stop();
+      if (!here()) return;
       if (audio.size < 1_000) {
         set({ dictation: 'idle', error: t('dictation.empty') });
         return;
       }
       const languages = [...navigator.languages.slice(0, 2), config.widget.locale];
       const result = await client.transcribe(audio, languages);
-      // Someone else is here now: what a signed-in person said isn't for them.
-      if (speaker && speaker !== user) return;
+      if (!here()) return;
       set({ dictation: 'idle' });
       if (!result.ok) {
         set({ error: result.message });
@@ -936,9 +951,12 @@ export function createChatStore(
     async newConversation() {
       set({ busy: true });
       // What is on its way belongs to the old one from here on.
+      conversation.over = true;
       forgetEarlier();
-      author = {};
+      const mine = conversation;
       await client.deleteConversation().catch(() => undefined);
+      // Someone signed in or out meanwhile: their conversation shows, not this one.
+      if (mine !== conversation) return;
       revokePreviews(state.messages.flatMap((message) => message.files ?? []));
       cancelUploads(uploads.keys());
       revokePreviews(state.files);
@@ -977,11 +995,13 @@ export function createChatStore(
         // any other rating ends it.
         commenting: commented || (rating === 'down' && before !== 'down') ? messageId : undefined,
       });
+      const here = present();
       const sent = entry.queue.then(() =>
-        client.rate(feedback.handle, rating, rating === null ? undefined : text),
+        here() ? client.rate(feedback.handle, rating, rating === null ? undefined : text) : '',
       );
       entry.queue = sent;
       const problem = await sent;
+      if (!here()) return;
       if (!problem) {
         entry.confirmed = rating ?? undefined;
         client.rememberRating(key, rating);
@@ -1050,7 +1070,9 @@ export function createChatStore(
       const messageId = answer.id;
       apply({ type: 'handoff', messageId, state: 'requested' });
       set({ error: undefined });
+      const here = present();
       const { body, error } = await client.post('/handoff');
+      if (!here()) return;
       // Checked as the stream's own events would be.
       const reply = body as { state?: unknown; form?: object } | undefined;
       const final = error

@@ -276,9 +276,10 @@ export class ChatClient {
 
   /** Forgets the stored conversation so the next message starts a new one. */
   reset(key: string = this.#resumeKey()): void {
+    this.#options.storage.remove(key);
+    if (key !== this.#resumeKey()) return;
     this.#sentContext = undefined;
     this.#shown = undefined;
-    this.#options.storage.remove(key);
   }
 
   /** Whose conversation shows now. */
