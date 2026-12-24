@@ -86,7 +86,7 @@ const HANDSHAKE_TIMEOUT_MS = 3_000;
 export interface HostBridge {
   /** False when the app is opened directly instead of inside the loader's iframe. */
   readonly embedded: boolean;
-  /** Asks the host page to close the panel. */
+  /** Asks the host page to close the panel, as soon as the loader connects. */
   close(): void;
   /** Passes a chat event on to the host page; dropped before the loader connects. */
   emit(event: ChatEvent): void;
@@ -124,6 +124,8 @@ export function connectToHost(
 ): HostBridge {
   const embedded = window.parent !== window;
   let port: MessagePort | undefined;
+  /** The visitor closed the chat before the loader connected. */
+  let closing = false;
   const hiddenListeners = new Set<() => void>();
   const configureListeners = new Set<(options: PageOptions) => void>();
   let latest: PageOptions | undefined;
@@ -175,6 +177,8 @@ export function connectToHost(
     };
     port.start();
     port.postMessage({ v: 1, type: 'ready' } satisfies HostMessage);
+    if (closing) port.postMessage({ v: 1, type: 'close' } satisfies HostMessage);
+    closing = false;
     // With `hello`, a later handshake from the loader replaces this one, so keep listening.
     if (!options.hello) window.removeEventListener('message', onMessage);
     setIdentity(identityToken((data as { identity?: unknown }).identity));
@@ -195,7 +199,8 @@ export function connectToHost(
   return {
     embedded,
     close() {
-      port?.postMessage({ v: 1, type: 'close' } satisfies HostMessage);
+      if (port) port.postMessage({ v: 1, type: 'close' } satisfies HostMessage);
+      else closing = true;
     },
     emit(event) {
       port?.postMessage({ v: 1, type: 'event', event } satisfies HostMessage);
