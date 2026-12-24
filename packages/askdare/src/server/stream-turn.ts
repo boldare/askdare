@@ -376,8 +376,6 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       // What the visitor sent, after `onInput`, and what the checks did with the answer.
       let input = '';
       let verdict: ChatTranscriptReport['check'];
-      /** The model wrote the answer; a replacement is the app's own text (ADR-0045). */
-      const generated = (): boolean => verdict !== 'replaced';
       let answerItemId: string | undefined;
       // A compaction after the turn (ADR-0029): due once the turn's last model call read
       // `compactAt` tokens, at the conversation's version after everything the turn wrote.
@@ -561,7 +559,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           reason: result.reason,
           ...(resumeToken ? { resumeToken } : {}),
           ...(feedback ? { feedback } : {}),
-          ...(bot.transparency.marking && wrote && generated() ? { ai: true } : {}),
+          ...(bot.transparency.marking && wrote ? { ai: true } : {}),
         });
       };
 
@@ -753,7 +751,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           input,
           attachments: options.attachments?.length ?? 0,
           answer: withheld ? undefined : shown.join(''),
-          ai: generated(),
+          ai: wrote && !withheld,
           citations: withheld ? [] : citations,
           ...(check ? { check } : {}),
           reason: finishReason,

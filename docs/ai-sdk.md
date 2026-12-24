@@ -101,7 +101,7 @@ Each askdare event becomes UI message chunks, so `useChat` builds the parts you 
 - `data-askdare-form`: `{ callId, name, handle?, purpose, state }`. The fields are in `config.forms`, by `name`. `handle` is there while the form is `open`.
 - `metadata.askdare.reason`: why an answer streamed in this page ended. The history doesn't keep it.
 - `metadata.askdare.feedback`: `{ handle, key }` on answers the visitor may rate. Pass `handle` to `rate`. `key` stays the same after a reload. The transport keeps no record of ratings: to show one again after a reload, keep it in your app by `key`.
-- `metadata.askdare.ai`: `true` on answers the model wrote, after a reload too; absent on an answer output checks replaced and for a bot with `transparency.marking: false`. Your markup carries the mark on: put `ai-disclosure="ai-autonomous"` on the answer's element when it is `true` ([Compliance](compliance.md#marking-of-generated-content)).
+- `metadata.askdare.ai`: `true` on answers the model wrote, redacted ones included, after a reload too; absent for a bot with `transparency.marking: false`. Your markup carries the mark on: put `ai-disclosure="ai-autonomous"` on the answer's element when it is `true` ([Compliance](compliance.md#marking-of-generated-content)).
 - `metadata.askdare.attachments`: after a reload, how many files went with a visitor's message. Their content never comes back.
 
 ### Errors
