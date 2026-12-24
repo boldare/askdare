@@ -506,7 +506,7 @@ Without `onError`, askdare logs one `console.error` line with the code, what wen
 | `message` | `string` | What went wrong, for you: a missing key, a model the project can't use. Never shown to visitors. |
 | `cause` | `unknown` | The underlying error, with any API key cut down to its prefix. Optional. |
 
-`code` is one of `invalid_input`, `unauthorized`, `session_expired`, `not_found`, `rate_limited`, `budget_exceeded`, `bot_unavailable`, `content_blocked` (reserved, not sent yet), `timeout`, `upstream_error` or `internal_error`. The codes at status 500 and up are `internal_error` (500), `upstream_error` (502), `bot_unavailable` (503) and `timeout` (504). [Protocol](protocol.md#error-codes) explains each one.
+`code` is one of `invalid_input`, `unauthorized`, `session_expired`, `not_found`, `rate_limited`, `budget_exceeded`, `bot_unavailable`, `content_blocked`, `timeout`, `upstream_error` or `internal_error`. The codes at status 500 and up are `internal_error` (500), `upstream_error` (502), `bot_unavailable` (503) and `timeout` (504). [Protocol](protocol.md#error-codes) explains each one.
 
 ### `onUsage`
 
@@ -677,7 +677,7 @@ It must be a literal in the route file. It is the longest a streamed answer may 
 | `IDENTITY_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `identitySecret`. Optional: without it, identity is off. |
 | `TURNSTILE_SECRET_KEY` | `turnstile()` | Default for `secretKey`, read at the first human check. Needed only for a bot with `security.humanVerifier: turnstile(…)`. |
 | `ADMIN_SECRET` | `createChatHandler` | Signs in to the [admin console](admin.md#3-sign-in) as an `owner` on every bot. At least 32 random characters, different from `CHAT_SECRET` and `IDENTITY_SECRET`. Needed only for `admin.console` without `allow`. Read on the first console request. |
-| `ASKDARE_DISABLED` | `createChatHandler` | The kill switch. When it is exactly `true`, every bot answers `bot_unavailable`. askdare reads it on every request. |
+| `ASKDARE_DISABLED` | `createChatHandler` | The kill switch. When it is exactly `true`, every bot answers `bot_unavailable`, and so does the live channel's inbound route. askdare reads it on every request. |
 | `KB_VECTOR_STORE_ID` | `npx @boldare/askdare kb sync` | The vector store to sync, unless you pass `--store`. |
 | `ASKDARE_MODEL` | `npx @boldare/askdare doctor` | `doctor` reports it when it is missing or empty and your `askdare.config` uses it. The server doesn't read it; your config does. |
 | `VERCEL` | `createChatHandler` | Set by Vercel. With `trustProxy: 'auto'`, askdare then reads the client IP the Vercel way. |

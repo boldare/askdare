@@ -219,14 +219,16 @@ A live handoff ends `waiting` where a one-way one ends `sent`: the model's call,
 
 ### `POST /live`
 
-Takes `{ "botId", "resumeToken", "after"?, "text"? }` with the `Bearer` token, and the same-origin check of every endpoint. It answers `200` with `{ "state", "messages", "after"? }`:
+Takes `{ "botId", "resumeToken", "after"?, "text"?, "locale"? }` with the `Bearer` token, and the same-origin check of every endpoint. It answers `200` with `{ "state", "messages", "after"? }`:
 
 - **`state`** is the conversation's live state, the timeouts applied: `waiting`, `live`, `ended` or `missed`. A conversation without a live chat answers `ended`.
 - **`messages`** are the person's messages after `after`, oldest first, as history messages with `author: "person"`: `{ "id", "role": "assistant", "text", "citations": [], "attachments": 0, "author": "person", "name"?, "avatar"? }`. Without `after`, those of the current live chat. The visitor's own messages aren't echoed back. `text` is untrusted Markdown of at most 4,000 UTF-16 code units (JavaScript's `length`), rendered through the answers' sanitizer; `name` is plain text on one line, 1 to 64 characters, sent only when the bot shows names. `avatar` is the person's picture, sent only when the bot shows names and the live channel sent one from its `avatarOrigins`: an `https:` URL of at most 512 characters, of letters, digits and `-._~/%?=&+:` after the host. Show it with no referrer, and only on a person's message; any other message with `name` or `avatar` is refused.
-- **`after`** is the newest item's ID: send it back as `after` on the next read. Opaque, at most 256 characters; absent while the conversation is empty.
-- **`text`** is the visitor's message to the person, sent to the team's tool and stored, answered without a turn. Trimmed, it must have 1 to the bot's `maxInputChars` characters (`400`, key `error.messageLength`). Outside `waiting` and `live` it is refused with `409` and the code `live_chat`. When the team's tool refuses it, the answer is `502` with `upstream_error` and nothing is stored: send it again.
+- **`after`** is the newest item's ID: send it back as `after` on the next read. An answer holds the newest 100 messages, and an old cursor is looked for in about 250 items, so a client that didn't read for longer loads the history instead. Opaque, at most 256 characters; absent while the conversation is empty.
+- **`text`** is the visitor's message to the person, sent to the team's tool and stored, answered without a turn. Trimmed, it must have 1 to the bot's `maxInputChars` characters (`400`, key `error.messageLength`). Outside `waiting` and `live` it is refused with `409` and the code `live_chat`. When the team's tool refuses it, the answer is `502` with `upstream_error` and nothing is stored: send it again. A bot's input checks run first, as for `POST /messages`: a blocked message answers `422` with `content_blocked`, and one whose check outlasts the turn's deadline `504` with `timeout`; either way it was neither sent nor stored, so take it out of the conversation and show the error. Once the server has the request, the message is delivered although the client disconnects: a client that got no answer can't know, and sending it again may deliver it twice. In a browser, send it with `keepalive: true` (up to 64 KB), so it outlives the page.
+- **Send one `text` at a time.** The server promises no order between two requests that run at once: a bot's input checks take varying time, so the later message may reach the person first. Show each message at once, but wait for the answer to one, whatever it is, before you send the next.
+- **`locale`** is the visitor's language for the bot's `onInput`, as in `POST /messages`. Only read with `text`; the bot's own language without it.
 
-A bot without live chat answers `404`. Reads and messages have their own limits: about 60 requests a minute per visitor, and the bot's `handoff.live.limits` for messages per visitor, per IP and per conversation. Over a limit, the answer is `429` with `rate_limited`. The chat reads every 3 seconds while the state is `waiting` or `live` and the page is visible, and every 15 seconds after 20 quiet reads in a row.
+A bot without live chat answers `404`. Reads and messages have their own limits: about 60 requests a minute per visitor and 600 per IP address, and the bot's `handoff.live.limits` for messages per visitor, per IP and per conversation. Over a limit, the answer is `429` with `rate_limited`. The chat reads every 3 seconds while the state is `waiting` or `live` and the page is visible, and every 15 seconds after 20 quiet reads in a row.
 
 ```json
 { "state": "live", "messages": [{ "id": "item_7", "role": "assistant", "text": "Hi, I'm here to help.", "citations": [], "attachments": 0, "author": "person" }], "after": "item_7" }
@@ -240,7 +242,7 @@ For a bot with live chat, one writer holds a conversation at a time: `POST /hand
 
 ### The inbound route
 
-`POST <basePath>/handoff/<name>` belongs to the live channel named `<name>`, such as Slack's, and is called by its vendor, never by the chat. It has none of the chat's checks: only the channel verifies the vendor's signature, and answers as the vendor expects. A refused request answers `401` and applies nothing. The body is capped at 64 KB and requests are limited per IP. The adapter's README documents it.
+`POST <basePath>/handoff/<name>` belongs to the live channel named `<name>`, such as Slack's, and is called by its vendor, never by the chat. It has none of the chat's checks: only the channel verifies the vendor's signature, and answers as the vendor expects. A refused request answers `401` and applies nothing. The body is capped at 64 KB and requests are limited per IP. While the kill switch is on, every request answers `503` with `bot_unavailable` and applies nothing, so the vendor sends the event again. The adapter's README documents it.
 
 ### Older clients
 
@@ -385,7 +387,7 @@ These codes are stable and safe to branch on in the UI:
 | `rate_limited` | Too many requests; wait `retryAfterMs` |
 | `budget_exceeded` | The bot's daily budget is spent |
 | `bot_unavailable` | The bot is disabled (kill switch) or misconfigured |
-| `content_blocked` | Your input checks, or a guardrail of the model provider's account, refused the message |
+| `content_blocked` | The bot's [guardrails](guardrails.md), or a guardrail of the model provider's account, blocked the message |
 | `timeout` | The turn exceeded the server deadline |
 | `upstream_error` | OpenAI failed, or a live chat's tool refused the visitor's message |
 | `internal_error` | Unexpected server error |
@@ -433,12 +435,13 @@ Error responses outside the stream have the same fields, inside `error`, and a r
 | `404` | `not_found` | An unknown path, bot or asset; a resume token that is invalid or belongs to someone else; a conversation that no longer exists; an answer that can't be resumed; a bot without handoff or without live chat (`POST /live`); a form handle that isn't the visitor's; an approval handle that isn't the visitor's, has expired or no longer matches its call |
 | `409` | `invalid_input` | The form was already sent (`POST /forms`, key `error.form.sent`), or the approval card was already answered (`POST /messages`, key `error.approvalAnswered`) |
 | `409` | `live_chat` | A person is asked or writing (`POST /messages`), or the live chat has ended (`POST /live` with `text`) |
+| `422` | `content_blocked` | The bot's input checks blocked a message to a person (`POST /live` with `text`). A blocked turn ends its stream with an `error` event instead |
 | `429` | `rate_limited` | A rate limit was reached, the conversation reached `maxTurns`, or another dictation is still being transcribed |
 | `429` | `budget_exceeded` | A daily token or speech budget is spent |
 | `500` | `internal_error` | Unexpected server error |
 | `502` | `upstream_error` | OpenAI failed or could not be reached |
 | `503` | `bot_unavailable` | The kill switch (`ASKDARE_DISABLED=true`) is on, a secret or `OPENAI_API_KEY` is missing or invalid, or OpenAI refused the key or the model |
-| `504` | `timeout` | OpenAI did not answer in time |
+| `504` | `timeout` | OpenAI, or a check of the visitor's message, did not answer in time |
 
 An error response with `retryAfterMs` also has a `Retry-After` header, in whole seconds rounded up. For `budget_exceeded`, it lasts until the next midnight UTC.
 
@@ -452,8 +455,8 @@ An error response with `retryAfterMs` also has a `Retry-After` header, in whole 
 | `POST /resume` | `200`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /handoff` | `200`, `400`, `401`, `404`, `429`, `503` |
 | `POST /forms` | `200`, `400`, `401`, `404`, `409`, `429`, `503` |
-| `POST /live` | `200`, `400`, `401`, `404`, `409`, `429`, `502`, `503` |
-| `POST /handoff/<name>` | what the channel answers, `400`, `401`, `404`, `429` |
+| `POST /live` | `200`, `400`, `401`, `404`, `409`, `422`, `429`, `502`, `503`, `504` |
+| `POST /handoff/<name>` | what the channel answers, `400`, `401`, `404`, `429`, `503` |
 | `DELETE /conversation` | `204`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /attachments`, `POST /transcriptions` | `200`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /doctor` | `200`, `401`, `429`, `503` |

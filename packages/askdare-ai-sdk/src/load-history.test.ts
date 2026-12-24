@@ -64,7 +64,54 @@ const OLDER: HistoryResponse = {
   ],
 };
 
+/** A page after a live chat (ADR-0044): what the team wrote, around the bot's own answers. */
+const LIVE: HistoryResponse = {
+  messages: [
+    message({ id: 'q1', role: 'user', text: 'Book us a call' }),
+    message({
+      id: 'a1',
+      role: 'assistant',
+      text: 'Please approve it below.',
+      approval: { callId: 'call_1', name: 'book_call', summary: SUMMARY, state: 'expired' },
+      feedback: { handle: 'feedback-1', key: 'a1a1a1a1a1a1a1a1' },
+    }),
+    message({
+      id: 'p1',
+      role: 'assistant',
+      text: 'Hi, Anna here.',
+      author: 'person',
+      name: 'Anna',
+    }),
+    message({ id: 'p2', role: 'assistant', text: 'Still there?', author: 'person' }),
+    message({ id: 'q2', role: 'user', text: 'Yes, thanks.' }),
+    message({ id: 'a2', role: 'assistant', text: 'Anything else?' }),
+  ],
+};
+
 describe('loadHistory', () => {
+  it("marks a team member's messages, each its own message, after a live chat", async () => {
+    const { transport, storage } = setup(fakeServer({ historyPage: () => LIVE }));
+    storage.set('askdare:support:resume', 'resume-1');
+    const { messages } = await transport.loadHistory();
+    expect(messages.map((item) => [item.id, item.role, item.metadata])).toEqual([
+      ['q1', 'user', undefined],
+      // The card's message keeps its own handle and none of the person's words.
+      [
+        'a1',
+        'assistant',
+        { askdare: { feedback: { handle: 'feedback-1', key: 'a1a1a1a1a1a1a1a1' } } },
+      ],
+      ['p1', 'assistant', { askdare: { author: 'person', name: 'Anna' } }],
+      ['p2', 'assistant', { askdare: { author: 'person' } }],
+      ['q2', 'user', undefined],
+      ['a2', 'assistant', undefined],
+    ]);
+    expect(messages[2]?.parts).toEqual([
+      { type: 'step-start' },
+      { type: 'text', text: 'Hi, Anna here.', state: 'done' },
+    ]);
+  });
+
   it('rebuilds the latest page and an older one (before), with an approval’s answer in its card’s message', async () => {
     const { transport, server, storage } = setup(
       fakeServer({ historyPage: (before) => (before === 'cursor-1' ? OLDER : LATEST) }),

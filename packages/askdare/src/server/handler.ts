@@ -8,7 +8,7 @@ import {
 } from '../attachments/files';
 import { isInside } from '../base-path';
 import { type Bot, DEFAULT_LOOK_NAME, offersForms } from '../bot/define-bot';
-import { checksOutput } from '../bot/guardrails';
+import { checksInput, checksOutput } from '../bot/guardrails';
 import { assignVersion, instructionsFor } from '../bot/versions';
 import { type FormOrigin, itemHistory } from '../conversations/history';
 import { conversationGone, ownerOf, ownsConversation } from '../conversations/owner';
@@ -86,6 +86,7 @@ import {
 } from './embed-page';
 import { createEvalRoute, type EvalOptions } from './eval';
 import type { ChatFeedbackReport } from './feedback-report';
+import { guardInput } from './guardrails';
 import { createHandoffs, type HandoffsConfig, type HandoffVisitor } from './handoff';
 import {
   assertSameOrigin,
@@ -97,7 +98,14 @@ import {
   readJson,
 } from './http';
 import { loaderWithLook } from './launcher';
-import { createLiveChats, isActive, type LiveChats, type LiveStatus, personMessage } from './live';
+import {
+  createLiveChats,
+  isActive,
+  type LiveChats,
+  type LiveStatus,
+  liveChatEnded,
+  personMessage,
+} from './live';
 import { publicConfig } from './public-config';
 import { resumeStream } from './resume-stream';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
@@ -374,6 +382,16 @@ function uiReader(bot: Bot): UiReader | undefined {
     readToolUi(bot.tools, calls, (tool) =>
       console.error(`[askdare] ui of tool "${tool.name}" failed while reading the history.`),
     );
+}
+
+/** What an endpoint about one stored conversation knows once the visitor proved it is theirs. */
+interface OwnedConversation<Body> {
+  readonly body: Body;
+  readonly bot: Bot;
+  readonly conversationId: string;
+  readonly grant: ResumeGrant;
+  readonly tokens: TokenService;
+  readonly owner: { readonly visitorId: string; readonly key: string | undefined };
 }
 
 /**
@@ -889,7 +907,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     // While a person is asked or writing, the bot is silent: the message goes through POST /live
     // (ADR-0044, decision 6). Limited like those reads, since this one costs a store read too.
     if (grant && bot.handoff?.live && live) {
-      await config.limits.checkLive(bot, visitorId);
+      await config.limits.checkLive(bot, { visitorId, clientIp: config.clientIp(request) });
       const info = await config.conversations.info(grant.conversationId, request.signal);
       if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
       if (liveSilent(await liveStatus(bot, grant.conversationId, request.signal))) {
@@ -1256,14 +1274,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     schema: z.ZodType<Body>,
     limit: (bot: Bot, visitorId: string) => Promise<void> = (bot, visitorId) =>
       config.limits.checkConversationAccess(bot, visitorId),
-  ): Promise<{
-    body: Body;
-    bot: Bot;
-    conversationId: string;
-    grant: ResumeGrant;
-    tokens: TokenService;
-    owner: { readonly visitorId: string; readonly key: string | undefined };
-  }> => {
+  ): Promise<OwnedConversation<Body>> => {
     assertSameOrigin(request);
     const body = await readJson(request, schema);
     const bot = findBot(body.botId);
@@ -1544,25 +1555,47 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     );
 
   /**
-   * `POST /live` (ADR-0044, decisions 4 and 6): the live state and the person's messages after
-   * the cursor, and the visitor's message to the person. Only the resume token's conversation;
-   * the target comes from the conversation's own notes, never from the request.
+   * The bot's input checks for one live message (ADR-0044, amended): `onInput`, then moderation,
+   * as a turn runs them, with a turn's deadline and failures. A blocked message is reported as a
+   * blocked turn is.
    */
-  const readLive = async (request: Request): Promise<Response> => {
-    const { body, bot, conversationId, grant, owner } = await ownedConversation(
-      request,
-      liveRequestSchema,
-      async (bot, visitorId) => {
-        if (!bot.handoff?.live || !live) throw new AskdareError('not_found');
-        await config.limits.checkLive(bot, visitorId);
-      },
-    );
+  const liveCheck = async (
+    request: Request,
+    bot: Bot,
+    tokens: TokenService,
+    locale: string | undefined,
+  ): Promise<(text: string) => Promise<string>> => {
+    const { identity } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
+    const gateway = config.gateway();
+    const context = { locale: locale ?? botLocale(bot), identity: identity?.identity };
+    return async (text) => {
+      const signal = AbortSignal.timeout(bot.limits.turnTimeoutMs);
+      try {
+        return await guardInput(text, undefined, { bot, gateway, context, signal });
+      } catch (error) {
+        const failure = signal.aborted
+          ? new AskdareError('timeout', { cause: error })
+          : toAskdareError(error);
+        // The route reports the others.
+        if (failure.status < 500) report(failure);
+        throw failure;
+      }
+    };
+  };
+
+  /** Sends the visitor's message, if any, and answers with the state and the replies. */
+  const answerLive = async (
+    request: Request,
+    owned: OwnedConversation<z.infer<typeof liveRequestSchema>>,
+    signal: AbortSignal | undefined,
+  ): Promise<Response> => {
+    const { body, bot, conversationId, grant, tokens, owner } = owned;
     if (!live) throw new AskdareError('not_found');
-    const info = await config.conversations.info(conversationId, request.signal);
+    const info = await config.conversations.info(conversationId, signal);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
     const names = bot.handoff?.live?.names === true;
     if (body.text !== undefined) {
-      const current = await live.status(bot, conversationId, request.signal);
+      const current = await live.status(bot, conversationId, signal);
       const { record } = current;
       if (current.unknown) {
         // A chat whose state is out of reach has no target to send to, until the person writes.
@@ -1571,9 +1604,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         });
       }
       if (!record || !isActive(record.state)) {
-        throw new AskdareError('live_chat', {
-          message: 'This chat with the team has ended.',
-        });
+        throw liveChatEnded();
       }
       const text = body.text.trim();
       if (text.length === 0 || text.length > bot.limits.maxInputChars) {
@@ -1591,12 +1622,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           text,
           subject: owner.key ?? owner.visitorId,
           clientIp: config.clientIp(request),
+          check: checksInput(bot.guardrails)
+            ? await liveCheck(request, bot, tokens, body.locale)
+            : undefined,
         },
       );
     }
     const { found, status } = await live.read(bot, conversationId, {
       after: body.after,
-      signal: request.signal,
+      signal,
     });
     return jsonResponse({
       // Out of reach, the chat is taken as going on: the bot is silent meanwhile.
@@ -1604,6 +1638,27 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       messages: found.messages.map((message) => personMessage(message, names)),
       ...(found.newest ? { after: found.newest } : {}),
     });
+  };
+
+  /**
+   * `POST /live` (ADR-0044, decisions 4 and 6): the live state and the person's messages after
+   * the cursor, and the visitor's message to the person. Only the resume token's conversation;
+   * the target comes from the conversation's own notes, never from the request.
+   */
+  const readLive = async (request: Request): Promise<Response> => {
+    const owned = await ownedConversation(request, liveRequestSchema, async (bot, visitorId) => {
+      if (!bot.handoff?.live || !live) throw new AskdareError('not_found');
+      await config.limits.checkLive(bot, { visitorId, clientIp: config.clientIp(request) });
+    });
+    // The server has the whole message: a visitor who left the page meanwhile, by a link say,
+    // expects it to arrive, so nothing below stops with their request.
+    const work = answerLive(
+      request,
+      owned,
+      owned.body.text === undefined ? request.signal : undefined,
+    );
+    if (owned.body.text !== undefined) config.waitUntil?.(work.catch(() => undefined));
+    return work;
   };
 
   /** `POST <basePath>/handoff/<name>`: the live channel's vendor, verified by `receive` only. */

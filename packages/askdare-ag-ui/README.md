@@ -58,6 +58,7 @@ export function HelpChat({ config }: { config: ChatConfig }) {
 - **Errors as `RUN_ERROR`:** the message in the visitor's language when askdare has a text for it, the `code`, and `key`, `params` and `retryAfterMs` in `metadata.askdare`.
 - **`connectAgent()` restores the thread** after a reload, with the interrupt of a card that waits.
 - **Resume inside the run:** a dropped connection picks the answer up where it stopped while the server still has it.
+- **No live chat:** when a bot with `handoff.live` hands off, the visitor's messages fail with `live_chat` (`409`) until that chat ends. Use a bot without `live` here ([Bots with live chat](https://askdare.vercel.app/docs/ag-ui#bots-with-live-chat)). What a person wrote in one comes back from `loadHistory` with `metadata.askdare.author: 'person'`, and their `name` when the bot shows names.
 - **Methods:** `loadHistory({ before })`, `rate`, `submitForm`, `handoff`, `identify`, `setLocale` and `deleteConversation`. The agent keeps no ratings: to show one again after a reload, keep it by its `feedback.key`.
 
 Regenerating an answer, editing a sent message, client tools, AG-UI state and several threads aren't available: askdare's server keeps one linear conversation and runs every tool itself. The first `threadId` keeps the stored conversation, and another `threadId` starts a new one.

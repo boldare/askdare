@@ -58,6 +58,7 @@ export function HelpChat({ config }: { config: ChatConfig }) {
 - **Approvals as the AI SDK's own:** a card is a tool part in `approval-requested`. Answer it with `addToolApprovalResponse`.
 - **Errors as `AskdareError`:** `useChat`'s `error`, with `code`, the message in the visitor's language when askdare has a text for it, and `key`, `params` and `retryAfterMs` when the error has them.
 - **Resume inside the stream:** a dropped connection picks the answer up where it stopped while the server still has it, so `reconnectToStream` answers `null`.
+- **No live chat:** when a bot with `handoff.live` hands off, the visitor's messages fail with `live_chat` (`409`) until that chat ends. Use a bot without `live` here ([Bots with live chat](https://askdare.vercel.app/docs/ai-sdk#bots-with-live-chat)). What a person wrote in one comes back from `loadHistory` with `metadata.askdare.author: 'person'`, and their `name` when the bot shows names.
 - **Methods:** `loadHistory({ before })`, `rate`, `submitForm`, `handoff`, `identify`, `setLocale` and `deleteConversation`. The transport keeps no ratings: to show one again after a reload, keep it by its `feedback.key`.
 
 Regenerating an answer, editing a sent message, client tools and several conversations aren't available: askdare's server keeps one linear conversation and runs every tool itself.

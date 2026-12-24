@@ -335,7 +335,7 @@ Your tools may send data to further services of your own.
 
 There is no previous-secret setting for `IDENTITY_SECRET`. When you change it:
 
-- Identity tokens signed with the old secret are refused, and those visitors continue anonymously. Change the secret in your site's backend and in the askdare app at the same time.
+- Identity tokens signed with the old secret are refused: a chat already open asks its visitor to reload the page, and a new one is anonymous. Change the secret in your site's backend and in the askdare app at the same time.
 - Signed-in visitors with an open chat become anonymous at the next session renewal, within about 15 minutes.
 - Conversations started while signed in are bound to the old secret. Their users can't resume, read or delete them in the chat any more, and they stay in your OpenAI project.
 

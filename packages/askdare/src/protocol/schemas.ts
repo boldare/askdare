@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { canonicalLocale } from '../i18n/locale';
 import {
   APPROVAL_STATES,
   type ApprovalAnswer,
@@ -324,6 +325,11 @@ export const liveRequestSchema: z.ZodType<LiveRequest> = z.object({
   after: z.string().min(1).max(LIVE_CURSOR_MAX).optional(),
   // Checked against the bot's `maxInputChars` once trimmed; this only bounds the body.
   text: z.string().max(100_000).optional(),
+  locale: z
+    .string()
+    .max(35)
+    .refine((value) => canonicalLocale(value) !== undefined)
+    .optional(),
 });
 
 /** The answer of `POST /live`: only a person's messages, with text up to 4,000 characters. */

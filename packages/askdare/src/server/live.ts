@@ -59,6 +59,12 @@ const NEXT_PAGE = 100;
 const MAX_SCAN = 1_000;
 /** How far back the state note may be before a write copies it forward. */
 const REFRESH_DEPTH = 200;
+/**
+ * How far past the newest state note (or past the bot's items after a chat) a read looks for an
+ * `after` cursor it hasn't met: the `MAX_MESSAGES` replies one answer holds, with their notes, and
+ * room for the visitor's messages and state notes between them. An unknown cursor costs no more.
+ */
+const CURSOR_REACH = 250;
 /** How often `status` and `read` scan again when a timeout's note met a newer write. */
 const SETTLE_ATTEMPTS = 3;
 /** A person's messages one answer returns at most. */
@@ -78,6 +84,11 @@ interface Known {
 /** The states in which a person is asked or writing and the bot is silent. */
 export function isActive(state: LiveState | undefined): state is 'waiting' | 'live' {
   return state === 'waiting' || state === 'live';
+}
+
+/** The visitor's message came after the chat ended: the client reads the state and asks the bot. */
+export function liveChatEnded(): AskdareError {
+  return new AskdareError('live_chat', { message: 'This chat with the team has ended.' });
 }
 
 /** A live chat's latest state, from its newest state note. */
@@ -195,12 +206,21 @@ export interface LiveChats {
   ): Promise<{ readonly target: string; readonly at: number } | undefined>;
   /** The channel's one-way post, for a bot without live chat and an app without `onHandoff`. */
   post(report: ChatHandoffReport): Promise<void>;
-  /** The visitor's message to the person: limits, then `send()`, then the conversation. */
+  /**
+   * The visitor's message to the person: limits, then the bot's checks, then `send()`, then the
+   * conversation. `check` resolves to the text to send and store, or throws what the visitor sees;
+   * it runs once a message. Absent for a bot without input checks.
+   */
   write(
     bot: Bot,
     conversationId: string,
     status: LiveStatus & { readonly record: LiveRecord },
-    message: { readonly text: string; readonly subject: string; readonly clientIp: string },
+    message: {
+      readonly text: string;
+      readonly subject: string;
+      readonly clientIp: string;
+      readonly check?: ((text: string) => Promise<string>) | undefined;
+    },
   ): Promise<void>;
   /** `POST <basePath>/handoff/<name>`: verified by the channel, applied after the response. */
   inbound(request: Request, clientIp: string): Promise<Response>;
@@ -318,11 +338,19 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     let before: string | undefined;
     let read = 0;
     let done = false;
+    // How many items were considered when the bot's newest one was met before any state note: no
+    // chat is going on. The read goes on only for a cursor, whose chat came before that item.
+    let over: number | undefined;
     // Whether the read reached the conversation's first item.
     let exhausted = false;
     // Items considered, newest first, and how many were newer than the record's note.
     let considered = 0;
     let depth = 0;
+    /** An item of the bot's turns, not of a live chat. */
+    const outside = (): void => {
+      if (record === undefined) over ??= considered;
+      if (cursorFound) done = true;
+    };
     const consider = (item: PositionedItem): void => {
       considered += 1;
       const note = storedLiveNote(item);
@@ -333,9 +361,8 @@ export function createLiveChats(config: LiveConfig): LiveChats {
           (note?.kind === 'person' && isMessage(owner, 'assistant')) ||
           (note?.kind === 'visitor' && isMessage(owner, 'user'));
         if (!theirs) {
-          // Something the bot answered, newer than any live state: no chat is going on.
-          done = true;
-          return;
+          outside();
+          if (done) return;
         }
         if (note?.kind === 'person' && collecting && found.length < MAX_MESSAGES) {
           const text = textOf(owner);
@@ -353,7 +380,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         cursorFound = true;
         collecting = false;
       }
-      if (record === undefined && cached && item.id === cached.upTo) {
+      if (record === undefined && over === undefined && cached && item.id === cached.upTo) {
         // Nothing changed the state since this instance last read it.
         record = cached.record;
         activity = Math.max(activity, cached.activity);
@@ -364,14 +391,16 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         }
       }
       if (note) {
-        if (record === undefined) activity = Math.max(activity, note.at);
-        if (note.kind === 'state' && record === undefined) {
-          record = { state: note.state, at: note.at, target: note.target };
-          depth = considered - 1;
-          // Without a cursor, the person's messages of this chat are the ones after its state.
-          if (after === undefined) collecting = false;
+        if (record === undefined && over === undefined) {
+          activity = Math.max(activity, note.at);
+          if (note.kind === 'state') {
+            record = { state: note.state, at: note.at, target: note.target };
+            depth = considered - 1;
+            // Without a cursor, the person's messages of this chat are the ones after its state.
+            if (after === undefined) collecting = false;
+          }
         }
-        if (record !== undefined && cursorFound) done = true;
+        if ((record !== undefined || over !== undefined) && cursorFound) done = true;
         return;
       }
       // Other notes, and a form's values after its note (a form sent during the chat), say nothing.
@@ -384,9 +413,18 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         return;
       }
       // A tool call, its output or provider state: a turn ran here.
-      done = true;
+      outside();
     };
-    while (!done && read < MAX_SCAN) {
+    /**
+     * Whether a cursor not met by now is too old, or unknown. Counted in items, not in state notes:
+     * `ended`, a long chat's copied note and another chat's notes may all be newer than replies the
+     * visitor hasn't seen.
+     */
+    const pastReach = (): boolean => {
+      const from = record ? depth + 1 : over;
+      return !cursorFound && from !== undefined && considered - from >= CURSOR_REACH;
+    };
+    while (!done && !pastReach() && read < MAX_SCAN) {
       const limit = read === 0 ? FIRST_PAGE : NEXT_PAGE;
       const page = await conversations.page(conversationId, { before, limit, signal });
       const items = page.items.toReversed();
@@ -414,7 +452,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       messages: found.toReversed(),
       ...(newest ? { newest } : {}),
       depth: record ? depth : considered,
-      capped: record === undefined && !done && !exhausted,
+      capped: record === undefined && over === undefined && !exhausted,
     };
   };
 
@@ -542,6 +580,23 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     );
   };
 
+  /**
+   * Counts stored live messages, their notes included, toward the next turn's reservation. A
+   * failure is reported, never thrown: the message is stored and sent, and a retry would double it.
+   */
+  const count = async (conversationId: string, items: readonly StoredItem[]): Promise<void> => {
+    const chars = items.reduce((sum, item) => sum + textOf(item).length, 0);
+    try {
+      await limits.countLiveText(conversationId, chars);
+    } catch (error) {
+      config.onError(
+        new AskdareError('internal_error', {
+          message: `A live message could not be counted for the token budgets: ${hookError(error)}.`,
+        }),
+      );
+    }
+  };
+
   /** Applies one inbound event, retrying while the conversation is busy or not noted yet. */
   const apply = async (event: LiveEvent): Promise<void> => {
     const tokens = await config.tokens();
@@ -589,6 +644,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
                 : [restated, ...personItems(event.text, time, ...identity(event))];
             await conversations.append(conversationId, items, { expect: info.version });
             if (event.kind === 'end') await close(event.target, 'person');
+            else await count(conversationId, items);
             return;
           }
           if (record === undefined || record.target !== event.target) {
@@ -618,6 +674,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             ...personItems(event.text, time, ...identity(event)),
           ];
           await conversations.append(conversationId, items, { expect: info.version });
+          await count(conversationId, items);
         },
         deadline,
         now,
@@ -670,19 +727,27 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       await withDeadline(HANDOFF_DEADLINE_MS, () => channel.open(report_));
     },
 
-    async write(bot, conversationId, current, message) {
-      const { record } = current;
-      const target = record.target;
-      if (!target) throw new AskdareError('internal_error');
+    async write(bot, conversationId, before, message) {
       await limits.takeLiveMessage(bot, {
         subject: message.subject,
         clientIp: message.clientIp,
         conversationId,
       });
+      let { text } = message;
+      let current: LiveStatus = before;
+      if (message.check) {
+        text = await message.check(text);
+        // A check may take as long as a turn: the chat may have ended meanwhile.
+        current = await status(bot, conversationId);
+      }
+      const { record } = current;
+      if (!record || !isActive(record.state)) throw liveChatEnded();
+      const target = record.target;
+      if (!target) throw new AskdareError('internal_error');
       const at = now();
       try {
         await withDeadline(HANDOFF_DEADLINE_MS, (signal) =>
-          channel.send(target, { text: message.text, at }, signal),
+          channel.send(target, { text, at }, signal),
         );
       } catch (error) {
         report('send a visitor’s message', error);
@@ -693,11 +758,9 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       // In a long chat, the state note comes forward with the message (see `MAX_SCAN`).
       const restated =
         current.depth >= REFRESH_DEPTH ? [liveStateNote(record.state, record.at, target)] : [];
-      await appendWithin(
-        conversationId,
-        [...restated, ...visitorItems(message.text, at)],
-        VISITOR_RETRY_MS,
-      );
+      const items = [...restated, ...visitorItems(text, at)];
+      await appendWithin(conversationId, items, VISITOR_RETRY_MS);
+      await count(conversationId, items);
     },
 
     async inbound(request, clientIp) {

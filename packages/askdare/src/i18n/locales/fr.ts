@@ -97,6 +97,7 @@ export const FR: Dictionary = {
   'launcher.unread': 'nouveaux messages',
   'humanCheck.label': 'Vérification que vous êtes humain',
   'error.humanCheck': 'Nous n’avons pas pu confirmer que vous êtes humain. Veuillez réessayer.',
+  'error.signInExpired': 'Votre connexion a expiré. Veuillez recharger la page.',
   'error.connection': 'Problème de connexion. Veuillez réessayer.',
   'error.history': 'Impossible de charger la conversation précédente.',
   'error.earlier': 'Impossible de charger les messages précédents.',

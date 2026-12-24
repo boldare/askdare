@@ -415,8 +415,8 @@ if (process.env['ASKDARE_POSTGRES_TEST_URL']) {
 }
 
 /** Runs a describe's tests on each store of `STORES`. */
-function onEachStore(title: string, tests: () => void): void {
-  describe.each(STORES)(`${title} (%s)`, (_name, setup) => {
+function onEachStore(title: string, tests: (store: string) => void): void {
+  describe.each(STORES)(`${title} (%s)`, (name, setup) => {
     let stores: StoreSetup | undefined;
     beforeAll(async () => {
       stores = await setup();
@@ -427,7 +427,7 @@ function onEachStore(title: string, tests: () => void): void {
     beforeEach(() => {
       if (stores) conversations = stores.store();
     });
-    tests();
+    tests(name);
   });
 }
 
@@ -1140,7 +1140,7 @@ onEachStore('a live chat beside turns and timeouts', () => {
   });
 });
 
-onEachStore('a long live chat', () => {
+onEachStore('a long live chat', (store) => {
   it('keeps its state within reach on a cold instance, however many messages it has', async () => {
     const handler = makeHandler([define()]);
     const visitor = await waiting(handler);
@@ -1157,6 +1157,148 @@ onEachStore('a long live chat', () => {
     await inbound(cold, [{ kind: 'message', ref: visitor.ref, id: 'Ev-last', text: 'Last' }]);
     expect(closes()).toEqual([]);
   }, 60_000);
+
+  it('reads a bounded number of items for a cursor it does not know', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await personWrites(handler, visitor.ref, 600, 'Long');
+    let items = 0;
+    const base = conversations;
+    conversations = {
+      ...base,
+      page: async (id, options) => {
+        const page = await base.page(id, options);
+        items += page.items.length;
+        return page;
+      },
+    };
+    // On an instance that remembers the chat, and on a cold one.
+    for (const reader of [makeHandler([define()]), makeHandler([define()])]) {
+      for (const after of ['item_unknown', 'x'.repeat(256)]) {
+        items = 0;
+        const answer = await read(reader, visitor, { after });
+        expect(answer.state).toBe('live');
+        // The newest messages, and a cursor to go on from.
+        expect(answer.messages.at(-1)?.text).toBe('Reply 599');
+        // The state note, 250 items past it and the rest of a page, not the 1,000 a scan may read.
+        expect(items).toBeLessThanOrEqual(600);
+        items = 0;
+        const next = await read(reader, visitor, { after: answer.after ?? '' });
+        expect(next.messages).toEqual([]);
+        expect(items).toBeLessThanOrEqual(50);
+      }
+    }
+  }, 60_000);
+
+  it('still finds every message after a cursor that newer state notes follow', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await personWrites(handler, visitor.ref, 95, 'Long');
+    const { after } = await read(handler, visitor);
+    // The state note comes forward among these, and the person ends the chat after the last one.
+    await personWrites(handler, visitor.ref, 40, 'Hidden');
+    expect(
+      states(await everything(visitor.conversationId)).filter((s) => s === 'live'),
+    ).toHaveLength(2);
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    for (const reader of [handler, makeHandler([define()])]) {
+      const back = await read(reader, visitor, { after: after ?? '' });
+      expect(back.state).toBe('ended');
+      expect(back.messages.map((message) => message.text)).toEqual(
+        Array.from({ length: 40 }, (_, index) => `Reply ${index}`),
+      );
+    }
+  }, 60_000);
+
+  it('brings a hidden tab every reply it missed, in order and once, whatever came after', async () => {
+    // What another tab, the person or time did after the last reply the hidden tab missed.
+    const afterwards = {
+      nothing: async () => {},
+      ended: async ({ handler, visitor, id }: Hidden) => {
+        await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: `${id}-end` }]);
+      },
+      'gone quiet': async ({ handler, visitor }: Hidden) => {
+        clock += 6 * 60_000;
+        await read(handler, visitor);
+      },
+      'ended, then the bot answered': async (hidden: Hidden) => {
+        await afterwards.ended(hidden);
+        await streamed(await message(hidden.handler, hidden.visitor));
+      },
+      'ended, then a second chat': async (hidden: Hidden) => {
+        await afterwards.ended(hidden);
+        await askForPerson(hidden.handler, hidden.visitor);
+        await replies(hidden, 3, channel.refOf(channel.latestTarget() ?? ''));
+      },
+      'ended, the bot answered, then a second chat': async (hidden: Hidden) => {
+        await afterwards['ended, then the bot answered'](hidden);
+        await askForPerson(hidden.handler, hidden.visitor);
+        await replies(hidden, 3, channel.refOf(channel.latestTarget() ?? ''));
+      },
+    };
+    interface Hidden {
+      readonly handler: RequestHandler;
+      readonly visitor: Awaited<ReturnType<typeof waiting>>;
+      readonly id: string;
+      readonly texts: string[];
+    }
+    const replies = async (hidden: Hidden, count: number, ref = hidden.visitor.ref) => {
+      for (let sent = 0; sent < count; sent += 20) {
+        const events = Array.from({ length: Math.min(20, count - sent) }, () => {
+          const text = `${hidden.id}-${hidden.texts.length}`;
+          hidden.texts.push(text);
+          return { kind: 'message' as const, ref, id: text, text };
+        });
+        await inbound(hidden.handler, events);
+      }
+    };
+    const wrong: string[] = [];
+    let run = 0;
+    // Around the pages of 50 and 100 items and the state note's copy every 200; a reply is 2 items.
+    // All of them in memory. A database pages the same way, slower: there, the edges of each.
+    const [seens, unreads] =
+      store === 'memory'
+        ? [
+            [0, 1, 24, 25, 49, 60, 74, 75, 98, 99, 100, 101, 125],
+            [1, 24, 25, 26, 50, 74, 75, 97],
+          ]
+        : [
+            [0, 25, 99, 100],
+            [1, 25, 50, 97],
+          ];
+    for (const seen of seens) {
+      for (const unread of unreads) {
+        for (const [name, then] of Object.entries(afterwards)) {
+          run += 1;
+          const bot = define({
+            handoff: { live: { idleMinutes: 5 }, limits: { perConversation: 5 } },
+          });
+          const handler = makeHandler([bot]);
+          const visitor = await waiting(handler);
+          const hidden: Hidden = { handler, visitor, id: `r${run}`, texts: [] };
+          await replies(hidden, seen);
+          const { after } = await read(handler, visitor);
+          await replies(hidden, unread);
+          await then(hidden);
+          const expected = hidden.texts.slice(seen);
+          for (const reader of [handler, makeHandler([bot])]) {
+            const back = await read(reader, visitor, { after: after ?? '' });
+            const got = back.messages.map((each) => each.text);
+            if (got.join() !== expected.join()) {
+              wrong.push(
+                `${seen} read, ${unread} unread, ${name}: ${got.length} of ${expected.length}`,
+              );
+            }
+            // The cursor moved past them: nothing comes twice.
+            const next = await read(reader, visitor, { after: back.after ?? '' });
+            if (next.messages.length > 0) wrong.push(`${seen}, ${unread}, ${name}: again`);
+          }
+        }
+      }
+    }
+    expect(run).toBe(seens.length * unreads.length * 6);
+    expect(wrong).toEqual([]);
+  }, 120_000);
 
   it('fails closed when its state is out of reach, until the person writes or it goes quiet', async () => {
     const handler = makeHandler([define({ handoff: { live: { idleMinutes: 5 } } })]);
@@ -1282,6 +1424,387 @@ describe('POST /live', () => {
       status = (await live(handler, visitor)).status;
     }
     expect(status).toBe(429);
+  });
+
+  it('limits reads by IP across visitors, at 30 open chats that all read every 3 seconds', async () => {
+    const handler = makeHandler([define({ limits: { sessionsPerIpPerHour: 1_000 } })]);
+    const visitors: Visitor[] = [];
+    // Their own addresses, so only the reads below count for the shared one.
+    for (let index = 0; index < 31; index += 1) {
+      visitors.push(await converse(handler, `198.51.100.${index}`));
+    }
+    const poll = async (visitor: Visitor, ip = '203.0.113.7') =>
+      (
+        await handler(
+          post(
+            '/live',
+            { botId: 'support', resumeToken: visitor.resumeToken },
+            { ...visitor.auth, 'x-test-ip': ip },
+          ),
+        )
+      ).status;
+    for (const visitor of visitors.slice(0, 30)) {
+      for (let index = 0; index < 20; index += 1) expect(await poll(visitor)).toBe(200);
+    }
+    const [last] = visitors.slice(-1);
+    if (!last) throw new Error('no visitor');
+    expect(await poll(last)).toBe(429);
+    // Another address reads on, and a minute later this one does too.
+    expect(await poll(last, '203.0.113.8')).toBe(200);
+    clock += 61_000;
+    expect(await poll(last)).toBe(200);
+  });
+});
+
+describe('the token reservation after a live chat', () => {
+  it("counts the visitor's and the person's messages, once each, and never fails on it", async () => {
+    const store = memoryStore();
+    let broken = false;
+    const handler = makeHandler([define()], {
+      limits: createLimits({
+        store: {
+          shared: true,
+          hit: async (key, windowMs, amount) => {
+            if (broken && key.startsWith('ask:ci:')) throw new Error(`down ${VISITOR_TEXT}`);
+            return store.hit(key, windowMs, amount);
+          },
+        },
+      }),
+    });
+    const visitor = await waiting(handler);
+    const size = async () => (await store.hit(`ask:ci:${visitor.conversationId}`, 60_000, 0)).count;
+    const before = await size();
+    expect((await live(handler, visitor, { text: 'v'.repeat(2_000) })).status).toBe(200);
+    const visitors = (await size()) - before;
+    // The text at the estimate's 2 characters a token, and its short note.
+    expect(visitors).toBeGreaterThanOrEqual(1_000);
+    expect(visitors).toBeLessThan(1_200);
+    const event = {
+      kind: 'message' as const,
+      ref: visitor.ref,
+      id: 'Ev-long',
+      text: 'p'.repeat(3_000),
+    };
+    await inbound(handler, [event]);
+    const persons = (await size()) - before - visitors;
+    expect(persons).toBeGreaterThanOrEqual(1_500);
+    expect(persons).toBeLessThan(1_800);
+    // The vendor's retry, a read, and a message that wasn't stored add nothing.
+    const total = await size();
+    await inbound(handler, [event]);
+    await read(handler, visitor);
+    channel.failNext('send');
+    expect((await live(handler, visitor, { text: 'x'.repeat(2_000) })).status).toBe(502);
+    expect(await size()).toBe(total);
+
+    // A counter that fails doesn't fail the message, which would make the sender send it twice.
+    errors.length = 0;
+    broken = true;
+    expect((await live(handler, visitor, { text: VISITOR_TEXT })).status).toBe(200);
+    await inbound(handler, [{ ...event, id: 'Ev-again', text: 'Once' }]);
+    broken = false;
+    expect(errors).toHaveLength(2);
+    expectNoValues(VISITOR_TEXT);
+    const items = JSON.stringify(await everything(visitor.conversationId));
+    expect(items.split('Once')).toHaveLength(2);
+    // The bot's next turn reserves it, and settles it to what the model really read.
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    await streamed(await message(handler, visitor));
+    await settled();
+    expect(await size()).toBe(before);
+  });
+
+  it('counts the message that notes a chat out of reach again', async () => {
+    const store = memoryStore();
+    const handler = makeHandler([define()], { limits: createLimits({ store }) });
+    const visitor = await waiting(handler);
+    const filler: StoredItem[] = [];
+    for (let index = 0; index < 600; index += 1) filler.push(...personItems('Old', Date.now()));
+    for (let index = 0; index < filler.length; index += 200) {
+      await conversations.append(visitor.conversationId, filler.slice(index, index + 200));
+    }
+    const cold = makeHandler([define()], { limits: createLimits({ store }) });
+    const size = async () => (await store.hit(`ask:ci:${visitor.conversationId}`, 60_000, 0)).count;
+    const before = await size();
+    await inbound(cold, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev-back', text: 'b'.repeat(2_000) },
+    ]);
+    expect((await size()) - before).toBeGreaterThanOrEqual(1_000);
+  }, 60_000);
+});
+
+describe("the bot's input checks on the visitor's live messages", () => {
+  const sent = () => channel.calls.flatMap((call) => (call.kind === 'send' ? [call.text] : []));
+  const stored = async (visitor: Visitor): Promise<string> =>
+    JSON.stringify(await everything(visitor.conversationId));
+  /** The fake gateway with moderation, which flags what `flag` matches. */
+  const moderated = (flag: RegExp, seen: string[][] = []) => ({
+    gateway: (): ModelGateway => ({
+      ...gateway,
+      moderate: async ({ input }) => {
+        seen.push([...input]);
+        const flagged = input.some((text) => flag.test(text));
+        return { flagged, categories: flagged ? ['harassment'] : [] };
+      },
+    }),
+  });
+
+  it('neither sends nor stores a blocked message, and explains it as /messages does', async () => {
+    const onInput = vi.fn((text: string) =>
+      text.includes(VISITOR_TEXT)
+        ? ({ action: 'block', message: 'No card numbers, please.' } as const)
+        : undefined,
+    );
+    const handler = makeHandler([define({ onInput })]);
+    const visitor = await waiting(handler);
+    onInput.mockClear();
+    const response = await live(handler, visitor, { text: VISITOR_TEXT });
+    expect(response.status).toBe(422);
+    const { error } = (await response.json()) as { error: { code: string; message: string } };
+    expect(error).toMatchObject({ code: 'content_blocked', message: 'No card numbers, please.' });
+    expect(onInput).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual([]);
+    expect(await stored(visitor)).not.toContain(VISITOR_TEXT);
+    // Reported as a blocked turn is, by what blocked it and never by its content.
+    expect(errors).toEqual(['content_blocked: No card numbers, please.']);
+    expectNoValues(VISITOR_TEXT);
+    // The chat goes on: another message reaches the person.
+    expect((await live(handler, visitor, { text: 'Fine now' })).status).toBe(200);
+    expect(sent()).toEqual(['Fine now']);
+    // The same explanation as a turn's.
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    const turn = await streamed(await message(handler, visitor, VISITOR_TEXT));
+    expect(turn.at(-1)).toMatchObject({ type: 'error', ...error });
+  });
+
+  it('sends and stores the redacted text only', async () => {
+    const onInput = (text: string) => ({
+      action: 'redact' as const,
+      text: text.replace(VISITOR_TEXT, '[removed]'),
+    });
+    const handler = makeHandler([define({ onInput })]);
+    const visitor = await waiting(handler);
+    expect((await live(handler, visitor, { text: `My card: ${VISITOR_TEXT}` })).status).toBe(200);
+    expect(sent()).toEqual(['My card: [removed]']);
+    expect(await stored(visitor)).toContain('My card: [removed]');
+    expect(await stored(visitor)).not.toContain(VISITOR_TEXT);
+  });
+
+  it('moderates what onInput left, in that order, with the localized text by default', async () => {
+    const seen: string[][] = [];
+    const handler = makeHandler(
+      [
+        define({
+          onInput: (text) => ({ action: 'redact', text: text.replace('secret', 'gone') }),
+          moderation: { model: 'moderation-model' },
+        }),
+      ],
+      moderated(/awful/, seen),
+    );
+    const visitor = await waiting(handler);
+    seen.length = 0;
+    const refused = await live(handler, visitor, { text: 'secret awful' });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ error: { key: 'error.content_blocked' } });
+    expect(seen).toEqual([['gone awful']]);
+    expect(sent()).toEqual([]);
+  });
+
+  it("gives the hook the visitor's language, as a turn does", async () => {
+    const locales: string[] = [];
+    const handler = makeHandler([
+      define({
+        onInput: (_, { locale }) => {
+          locales.push(locale);
+          return undefined;
+        },
+      }),
+    ]);
+    const visitor = await waiting(handler);
+    locales.length = 0;
+    const say = (fields: Record<string, unknown>) =>
+      handler(
+        post(
+          '/live',
+          { botId: 'support', resumeToken: visitor.resumeToken, text: 'Hej', ...fields },
+          visitor.auth,
+        ),
+      );
+    expect((await say({ locale: 'pl' })).status).toBe(200);
+    // A client that sends none, such as one from before the field.
+    expect((await say({})).status).toBe(200);
+    expect(locales).toEqual(['pl', 'en']);
+    expect((await say({ locale: 'not a tag' })).status).toBe(400);
+  });
+
+  it('lets the message through when a check fails, and times out with the turn deadline', async () => {
+    const failing = makeHandler(
+      [
+        define({
+          onInput: () => {
+            throw new RangeError(VISITOR_TEXT);
+          },
+          moderation: { model: 'moderation-model' },
+        }),
+      ],
+      {
+        gateway: () => ({
+          ...gateway,
+          moderate: async () => {
+            throw new AskdareError('upstream_error');
+          },
+        }),
+      },
+    );
+    const visitor = await waiting(failing);
+    expect((await live(failing, visitor, { text: 'Hello' })).status).toBe(200);
+    expect(sent()).toEqual(['Hello']);
+    expectNoValues(VISITOR_TEXT);
+
+    let hang = false;
+    const slow = makeHandler([
+      define({
+        limits: { turnTimeoutMs: 1_000 },
+        onInput: () => (hang ? new Promise(() => {}) : undefined),
+      }),
+    ]);
+    const other = await waiting(slow);
+    hang = true;
+    const late = await live(slow, other, { text: 'Hello again' });
+    expect(late.status).toBe(504);
+    expect(await late.json()).toMatchObject({ error: { code: 'timeout' } });
+    expect(sent()).toEqual(['Hello']);
+  });
+
+  it('checks a message once, only when it may go, and not again when the store is busy', async () => {
+    const onInput = vi.fn(() => undefined);
+    const bot = define({ onInput, handoff: { live: { limits: { perMinute: 1 } } } });
+    const base = conversations;
+    let conflicts = 0;
+    conversations = {
+      ...base,
+      append: async (id, items, options) => {
+        if (JSON.stringify(items).includes('Once') && conflicts < 2) {
+          conflicts += 1;
+          throw new VersionConflictError(1, 2);
+        }
+        return base.append(id, items, options);
+      },
+    };
+    const handler = makeHandler([bot]);
+    const visitor = await waiting(handler);
+    onInput.mockClear();
+    // Refused by its length: no check.
+    expect((await live(handler, visitor, { text: 'x'.repeat(4_001) })).status).toBe(400);
+    expect(onInput).not.toHaveBeenCalled();
+    expect((await live(handler, visitor, { text: 'Once' })).status).toBe(200);
+    expect(conflicts).toBe(2);
+    expect(onInput).toHaveBeenCalledTimes(1);
+    // Over the limit, or in a chat that is over: no check either.
+    expect((await live(handler, visitor, { text: 'Twice' })).status).toBe(429);
+    clock += 61_000;
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    expect((await live(handler, visitor, { text: 'Late' })).status).toBe(409);
+    // Reads run none.
+    await read(handler, visitor);
+    expect(onInput).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(['Once']);
+  });
+
+  it("doesn't send a message whose chat ended during the check", async () => {
+    let during: (() => Promise<void>) | undefined;
+    const handler = makeHandler([
+      define({
+        onInput: async () => {
+          await during?.();
+          return undefined;
+        },
+      }),
+    ]);
+    const visitor = await waiting(handler);
+    during = async () => {
+      during = undefined;
+      // `inbound` waits for the work kept alive, which holds this very message by now.
+      pending.length = 0;
+      await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    };
+    const response = await live(handler, visitor, { text: 'Too late' });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'live_chat' } });
+    expect(sent()).toEqual([]);
+    expect(await stored(visitor)).not.toContain('Too late');
+  });
+
+  it.each(['before the check', 'during the check', 'while it is sent'] as const)(
+    'delivers a message whose visitor left the page %s, once, and keeps the work alive',
+    async (moment) => {
+      const controller = new AbortController();
+      const leave = (now: typeof moment): void => {
+        if (now === moment) controller.abort();
+      };
+      const visitor = await waiting(makeHandler([define()]));
+      // A store that gives up with the request, as one over HTTP does.
+      const base = conversations;
+      conversations = {
+        ...base,
+        info: async (id, signal) => {
+          leave('before the check');
+          signal?.throwIfAborted();
+          return base.info(id, signal);
+        },
+        page: async (id, options) => {
+          options?.signal?.throwIfAborted();
+          return base.page(id, options);
+        },
+      };
+      const send = channel.send.bind(channel);
+      vi.spyOn(channel, 'send').mockImplementation(async (...args) => {
+        leave('while it is sent');
+        await send(...args);
+      });
+      errors.length = 0;
+      pending.length = 0;
+      const request = post(
+        '/live',
+        { botId: 'support', resumeToken: visitor.resumeToken, text: 'My card is 4111' },
+        visitor.auth,
+      );
+      const handler = makeHandler([
+        define({
+          onInput: async (text) => {
+            leave('during the check');
+            return { action: 'redact', text: text.replace('4111', '[card]') };
+          },
+        }),
+      ]);
+      await handler(new Request(request, { signal: controller.signal })).catch(() => undefined);
+      expect(controller.signal.aborted).toBe(true);
+      // A serverless host may stop a function whose client is gone, unless it is told to wait.
+      expect(pending.length).toBeGreaterThan(0);
+      await settled();
+      expect(sent()).toEqual(['My card is [card]']);
+      expect(await stored(visitor)).toContain('My card is [card]');
+      expect(await stored(visitor)).not.toContain('4111');
+      expect(errors).toEqual([]);
+      expect((await read(makeHandler([define()]), visitor)).state).toBe('waiting');
+    },
+  );
+
+  it('costs a bot without input checks no call, not even with output checks', async () => {
+    const calls: string[] = [];
+    const handler = makeHandler([define({ onOutput: () => undefined })], {
+      gateway: () => {
+        calls.push('gateway');
+        return gateway;
+      },
+    });
+    const visitor = await waiting(handler);
+    calls.length = 0;
+    const pages = vi.spyOn(conversations, 'page');
+    expect((await live(handler, visitor, { text: 'Hello' })).status).toBe(200);
+    expect(calls).toEqual([]);
+    // One read for the state and one for the answer, as before.
+    expect(pages).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -1411,6 +1934,35 @@ describe('the inbound route', () => {
       ).status;
     }
     expect(status).toBe(429);
+  });
+
+  it('refuses events with 503 while the kill switch is on, and applies the retry after it', async () => {
+    let disabled = false;
+    const handler = makeHandler([define()], {
+      limits: createLimits({ store: memoryStore(), disabled: () => disabled }),
+    });
+    const visitor = await waiting(handler);
+    const event = {
+      kind: 'message' as const,
+      ref: visitor.ref,
+      id: 'Ev-off',
+      text: 'While off',
+    };
+    disabled = true;
+    const received = vi.spyOn(channel, 'receive');
+    const refused = await inbound(handler, [event]);
+    // 503, not 2xx: the vendor sends the event again. Not 4xx: the request itself was fine.
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ error: { code: 'bot_unavailable' } });
+    expect(received).not.toHaveBeenCalled();
+    expect(JSON.stringify(await everything(visitor.conversationId))).not.toContain('While off');
+    expect(closes()).toEqual([]);
+    // Switched back on within the vendor's retries, nothing is lost.
+    disabled = false;
+    expect((await inbound(handler, [event])).status).toBe(200);
+    const back = await read(handler, visitor);
+    expect(back.state).toBe('live');
+    expect(back.messages.map((message) => message.text)).toEqual(['While off']);
   });
 
   it('answers 404 at another name, and without a channel', async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureStore } from '../chat/fixture-store';
 import type { ChatMessage, ChatNotice, ChatState } from '../chat/state';
 import type { ChatStore } from '../chat/store';
@@ -11,6 +11,7 @@ import {
   Disclosure,
   HandoffButton,
   HandoffStatus,
+  Input,
   Message,
   MessageAuthor,
   MessageList,
@@ -90,6 +91,38 @@ function liveStore(messages: readonly ChatMessage[], config = testConfig()) {
 
 const announcement = (): string =>
   document.querySelector('[data-ask-part="announcement"]')?.textContent ?? '';
+
+describe('the message field', () => {
+  it('fits its placeholder whenever that changes, as a live chat waits and ends', () => {
+    // As browsers do: an empty field is as tall as its placeholder, here a line per 20 characters.
+    const height = vi
+      .spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get')
+      .mockImplementation(function (this: HTMLTextAreaElement) {
+        return 20 * Math.ceil((this.value || this.placeholder).length / 20);
+      });
+    const { store, show } = liveStore([visitor, asked('live')]);
+    const field = (): HTMLTextAreaElement => screen.getByRole('textbox');
+    const { rerender } = render(
+      <ChatProvider store={store}>
+        <Input />
+      </ChatProvider>,
+    );
+    const usual = field().style.height;
+    act(() => show([visitor, asked('waiting')]));
+    expect(field().placeholder).toBe('Waiting for a person to join. You can write to them here.');
+    expect(field().style.height).toBe('60px');
+    act(() => show([visitor, asked('ended')]));
+    expect(field().style.height).toBe(usual);
+    // Your own placeholder too.
+    rerender(
+      <ChatProvider store={store}>
+        <Input placeholder="Ask about orders, deliveries, returns or anything else in the shop" />
+      </ChatProvider>,
+    );
+    expect(field().style.height).toBe('80px');
+    height.mockRestore();
+  });
+});
 
 describe('the state of a live chat', () => {
   it.each(['waiting', 'live', 'ended', 'missed'] as const)(

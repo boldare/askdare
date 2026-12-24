@@ -47,17 +47,30 @@ export type InputProps = Omit<ComponentProps<'textarea'>, 'value'>;
  * The message field. Enter sends, Shift+Enter starts a new line, pasted files are attached, and
  * it grows with its text. It takes focus when the chat moves it here.
  */
-export function Input({ ref, onKeyDown, onPaste, onChange, ...props }: InputProps): ReactElement {
+export function Input({
+  ref,
+  onKeyDown,
+  onPaste,
+  onChange,
+  placeholder,
+  ...props
+}: InputProps): ReactElement {
   const own = useRef<HTMLTextAreaElement>(null);
   const { state, actions, bot, t } = useChat();
   const store = useStore();
   const { draft } = state;
 
-  // Fit the field to its text whenever it changes, typed or not (a transcript, a restored draft).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the field shows draft, which sets its height
+  // While a live chat waits for a person, the visitor learns they can write to them (ADR-0044).
+  const hint =
+    placeholder ??
+    (liveChat(state.messages) === 'waiting' ? t('handoff.waiting') : bot.placeholder);
+
+  // Fit the field to its text whenever it changes, typed or not (a transcript, a restored draft),
+  // and to its placeholder, which may take more than one line.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the field shows both, which set its height
   useLayoutEffect(() => {
     if (own.current) fitToContent(own.current);
-  }, [draft]);
+  }, [draft, hint]);
 
   // Text typed into the server-rendered field before the page hydrated is in the DOM only: take it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the field first mounts
@@ -76,8 +89,7 @@ export function Input({ ref, onKeyDown, onPaste, onChange, ...props }: InputProp
     <textarea
       data-ask-part="input"
       rows={1}
-      // While a live chat waits for a person, the visitor learns they can write to them (ADR-0044).
-      placeholder={liveChat(state.messages) === 'waiting' ? t('handoff.waiting') : bot.placeholder}
+      placeholder={hint}
       aria-label={bot.placeholder}
       {...props}
       ref={useMergedRef(own, ref)}

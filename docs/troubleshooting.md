@@ -371,7 +371,9 @@ Related errors:
 
 `ASKDARE_DISABLED=true` switches off every bot of the app. The value must be exactly `true`.
 
-**What it does:** sessions, messages, history, uploads, dictations and `doctor` runs are refused with `bot_unavailable`. Visitors see "The assistant is currently unavailable." The launcher still shows. Answers that already started finish.
+**What it does:** sessions, messages, history, uploads, dictations, `doctor` runs and a live channel's events (`/handoff/<name>`) are refused with `bot_unavailable`. Visitors see "The assistant is currently unavailable." The launcher still shows. Answers that already started finish.
+
+**With live chat,** a reply your team writes in Slack while the switch is on doesn't reach the visitor, and nothing tells the person so. askdare answers `503`, and Slack sends the event again at once, after about 1 minute and after about 5 more. Switched back on in time, the reply arrives; after that it is lost, and the person has to write it again. Slack can also turn off the events of an app whose deliveries keep failing: it does so on its own only for apps with 1,000 events an hour or more, and you turn them back on in the app's **Event Subscriptions**.
 
 **Why it seems not to work:** askdare reads the variable on every request, but most hosts only pass a changed variable to the app after a restart. On Vercel, redeploy. On Heroku, changing a config var restarts the dynos. Locally, restart `next dev`.
 
