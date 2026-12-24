@@ -5,7 +5,9 @@
  *   OPENROUTER_API_KEY=… pnpm smoke openrouter
  *
  * `SMOKE_OPENROUTER_MODEL` picks another model; `SMOKE_OPENROUTER_REPLIES=before` or `off` its mode
- * for `suggest_replies`, and `SMOKE_OPENROUTER_CACHE=0` leaves out `cache_control`. A run makes about
+ * for `suggest_replies`, `SMOKE_OPENROUTER_CACHE=0` leaves out `cache_control`,
+ * `SMOKE_OPENROUTER_EFFORT=low` sets the reasoning effort, and `SMOKE_OPENROUTER_FILES=0` skips the
+ * image and the PDF, for a model that takes text only. A run makes about
  * 10 short calls. Estimated from list prices, not measured: under 0.01 USD on Claude Haiku 5.5, 0.03
  * to 0.10 USD on Claude Sonnet 5.6. It prints what OpenRouter says it charged, never the key or the
  * answers.
@@ -16,6 +18,7 @@
 import { rm, writeFile } from 'node:fs/promises';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { BotDefinition } from '../bot/define-bot';
+import type { ReasoningEffort } from '../bot/model-settings';
 import { memoryConversations } from '../conversations/memory';
 import { AskdareError } from '../errors';
 import { putAttachment, turnFiles } from '../files/attachments';
@@ -45,6 +48,8 @@ const replies = (process.env['SMOKE_OPENROUTER_REPLIES'] || 'after') as NonNulla
   OpenRouterModel['replies']
 >;
 const promptCache = process.env['SMOKE_OPENROUTER_CACHE'] !== '0';
+const effort = process.env['SMOKE_OPENROUTER_EFFORT'] as ReasoningEffort | undefined;
+const readsFiles = process.env['SMOKE_OPENROUTER_FILES'] !== '0';
 const record = process.env['SMOKE_RECORD'] === '1';
 
 /** Everything the run was charged, in US dollars. */
@@ -102,7 +107,10 @@ async function turn(
   const steps: StepRecord[] = [];
   const tools: string[] = [];
   const result = await using.runTurn({
-    bot: openRouterBot(id, definition),
+    bot: openRouterBot(id, {
+      ...(effort ? { model: { id, reasoning: { effort } } } : {}),
+      ...definition,
+    }),
     conversationId,
     conversations,
     text,
@@ -194,32 +202,40 @@ describe.skipIf(!apiKey)(`OpenRouter (live, ${model})`, () => {
     expect(answer).not.toMatch(/get_current_time|get_exchange_rate|"timeZone"|<function/);
   }, 120_000);
 
-  // Decides OPENROUTER_CAPABILITIES.inlineFiles: true once both pass for every listed model.
-  it('reads an image and a PDF sent inline', async () => {
-    const files = memoryFiles();
-    const reader = gatewayWith(apiKey ?? '', { ...OPENROUTER_CAPABILITIES, inlineFiles: true });
-    const definition = { attachments: {}, tools: [], widget: {} } satisfies Partial<BotDefinition>;
-    const put = (bytes: Uint8Array, mime: 'image/png' | 'application/pdf', name: string) =>
-      putAttachment(files, { bytes, mime, name }, AbortSignal.timeout(10_000));
-    const image = await put(solidPng(64, [220, 20, 20]), 'image/png', 'a.png');
-    const pdf = await put(textPdf('The secret word is HERON.'), 'application/pdf', 'b.pdf');
-    const { answer } = await turn(
-      await conversation(),
-      'Name the color of the image, and the secret word in the PDF.',
-      definition,
-      reader,
-      model,
-      {
-        files: turnFiles(files, openRouterBot(model, definition)),
-        attachments: [
-          { fileId: image, kind: 'image', location: 'file-store' },
-          { fileId: pdf, kind: 'pdf', location: 'file-store' },
-        ],
-      },
-    );
-    expect(answer).toMatch(/red/i);
-    expect(answer).toMatch(/heron/i);
-  }, 120_000);
+  // OPENROUTER_CAPABILITIES.inlineFiles stays false while a listed model fails this (GLM 5.3).
+  it.skipIf(!readsFiles)(
+    'reads an image and a PDF sent inline',
+    async () => {
+      const files = memoryFiles();
+      const reader = gatewayWith(apiKey ?? '', { ...OPENROUTER_CAPABILITIES, inlineFiles: true });
+      const definition = {
+        attachments: {},
+        tools: [],
+        widget: {},
+      } satisfies Partial<BotDefinition>;
+      const put = (bytes: Uint8Array, mime: 'image/png' | 'application/pdf', name: string) =>
+        putAttachment(files, { bytes, mime, name }, AbortSignal.timeout(10_000));
+      const image = await put(solidPng(64, [220, 20, 20]), 'image/png', 'a.png');
+      const pdf = await put(textPdf('The secret word is HERON.'), 'application/pdf', 'b.pdf');
+      const { answer } = await turn(
+        await conversation(),
+        'Name the color of the image, and the secret word in the PDF.',
+        definition,
+        reader,
+        model,
+        {
+          files: turnFiles(files, openRouterBot(model, definition)),
+          attachments: [
+            { fileId: image, kind: 'image', location: 'file-store' },
+            { fileId: pdf, kind: 'pdf', location: 'file-store' },
+          ],
+        },
+      );
+      expect(answer).toMatch(/red/i);
+      expect(answer).toMatch(/heron/i);
+    },
+    120_000,
+  );
 
   it('grades with a strict schema', async () => {
     const graded = await gateway.grade?.({

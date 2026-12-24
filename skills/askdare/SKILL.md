@@ -47,7 +47,7 @@ By default there is no database: OpenAI keeps the conversations, and the knowled
 - Resume after a dropped connection is on by default, in memory, which is enough for one server. On Vercel or several instances: `createChatHandler({ resume: { log: upstashTurnLog() } })`. See `docs/configuration.md#resume`.
 - Compaction: `limits: { compactAt: 40_000 }` in `defineBot` (20,000–272,000 tokens), only with a store that keeps the items, such as `postgresConversations()`; the default store never compacts. See `docs/configuration.md#compaction`.
 - Transcripts: askdare stores none. `createChatHandler({ onTranscript })` receives each finished turn's message and answer, for the app to save. See `docs/configuration.md#ontranscript`.
-- Another model provider: `createChatHandler({ provider: openRouter({ models }) })` with `OPENROUTER_API_KEY` runs the handler's bots on OpenRouter; it needs a store that keeps the items. It is a preview: no model is verified yet, so say so, and don't suggest it for production. Never relax `routing` without the owner's decision. See `docs/providers.md`.
+- Another model provider: `createChatHandler({ provider: openRouter({ models }) })` with `OPENROUTER_API_KEY` runs the handler's bots on OpenRouter; it needs a store that keeps the items. Suggest only a model from the verified list in `docs/providers.md`, with its settings copied: GLM 5.3 needs `reasoning: { effort: 'low' }`. Never relax `routing` without the owner's decision. See `docs/providers.md`.
 - After the move, `doctor` checks the store's schema and the index's sync; fix what it reports.
 
 Never import from `@boldare/askdare/dist/…` or other internal paths.

@@ -13,7 +13,7 @@ const HOLD_LIMIT = 200;
 
 /**
  * A path into a tool result, by the key askdare wraps every result in, as S6b recorded; or OpenAI's
- * form, such as 【4:0†source】. Pending: extend it with what the live run records.
+ * form, such as 【4:0†source】.
  */
 const MARKER = /^【(?:untrusted_tool_result(?:\.\w+|\[\d+\])*|\d+(?::\d+)*†[^【】`\n]*)】$/;
 

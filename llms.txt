@@ -28,7 +28,7 @@ Set it up with `npx @boldare/askdare init` and verify it with `npx @boldare/askd
 - [Themes](docs/themes.md): Halo, Aura, Sage and Care, tokens and variants
 - [Deployment](docs/deployment.md): Vercel, Heroku, proxies, shared limits, resuming answers
 - [Own your data](docs/own-your-data.md): moving a bot to your own Postgres: `postgresConversations`, `pgvectorIndex` with `kb sync --index`, `migrate`, `doctor`, resume with `upstashTurnLog`, `limits.compactAt`, `onTranscript`, sweeping old conversations, what stays at OpenAI (ZDR, data residency), costs
-- [Model providers](docs/providers.md): OpenAI by default, or `createChatHandler({ provider: openRouter() })` with `OPENROUTER_API_KEY` (a preview: no model is verified yet): options, what is refused at startup, where messages go (`routing`), costs (`costUsd`), errors, and what a provider must pass to be listed as verified
+- [Model providers](docs/providers.md): OpenAI by default, or `createChatHandler({ provider: openRouter() })` with `OPENROUTER_API_KEY`: options, what is refused at startup, where messages go (`routing`), costs (`costUsd`), errors, and what a provider must pass to be listed as verified
 - [Going public](docs/going-public.md): OpenAI project, secrets, limits, privacy checklist
 - [Guardrails](docs/guardrails.md): opt-in OpenAI moderation (`moderation`), your own `onInput` and `onOutput` rules to allow, block or redact, answers held back while they are checked, `toolResults: 'untrusted'`
 - [Costs](docs/costs.md): the worst case under the default limits, how to keep it bounded, long conversations and compaction

@@ -2,7 +2,7 @@
 
 askdare runs on OpenAI unless you say otherwise. From 0.10, a chat handler can run its bots through [OpenRouter](https://openrouter.ai) instead, which serves models of many companies behind one API and one key ([ADR-0042](adr/0042-provider-profiles.md)).
 
-**No model on OpenRouter is verified yet.** A short live test passed on Claude Haiku 5.5 and Claude Sonnet 5.6 (24 December 2026), but the probes that decide the list haven't run, so treat it as a preview: try it, but don't put it in front of customers until the model you want is [on the list](#verified-models).
+Use a model [on the list](#verified-models): we tested Claude Haiku 5.5, Claude Sonnet 5.6 and GLM 5.3. Others may work, but some fail in ways a visitor sees.
 
 ## Set it up
 
@@ -63,7 +63,8 @@ Answers, your tools, MCP tools, your own knowledge index, reply options, handoff
 | `eval.serviceTier: 'flex'` | — |
 | `eval.grader` on a model without `structuredOutputs: true` | A model that has it |
 | A model ID ending in `:online`, a preset (`@preset/…`) or a router (`openrouter/…`), for a bot or `eval.grader` | The model's own ID; see below |
-| `attachments`, `model.reasoning.effort`, `model.verbosity` | Off until we have tested them on OpenRouter |
+| `attachments` | Off: Claude reads images and PDFs here, but not every listed model does |
+| `model.verbosity` | Ask for shorter answers in the instructions: on Claude the setting changed nothing. `model.reasoning.effort` works |
 
 **Which model IDs work.** Use the ID of one model. It may end in `:nitro`, `:floor` or `:exacto`, which only change which of the allowed upstream providers comes first (`:nitro` can pick a dearer priority tier, `:floor` a slower cheap one), or in `:free`, a model of its own with lower rate limits. All of them stay within your [routing](#where-messages-go). An entry in `models` is for the exact ID, suffix included. askdare refuses the rest: `:online` sends what visitors write to a web search company, a preset can bring its own instructions, tools and routing, a router picks another model each time, and an unknown suffix could do any of that. Routers of other companies have ordinary-looking IDs, so askdare can't refuse them at startup; `doctor` warns when a model has no price of its own, which is how they are listed. A `~vendor/family-latest` alias works, but the model behind it changes without notice, so what you tested may not be what answers.
 
@@ -121,11 +122,26 @@ A rate limit or an outage shows visitors "The assistant is temporarily unavailab
 
 ## Verified models
 
-None yet. "It speaks the Responses API" isn't enough: in our tests, one model leaked internal markers into its answers, and another endpoint hid every error behind HTTP 200. So we list single models on single providers, each with the date we tested it.
+"It speaks the Responses API" isn't enough: in our tests, one model leaked internal markers into its answers, and another endpoint hid every error behind HTTP 200. So we list single models on single providers, each with the date we tested it.
 
 | Provider | Model | Tested on | Settings to copy |
 | --- | --- | --- | --- |
-| — | — | — | — |
+| OpenRouter | `anthropic/claude-haiku-5.5` | 24 December 2026 | `{ replies: 'after', promptCache: true, structuredOutputs: true }` |
+| OpenRouter | `anthropic/claude-sonnet-5.6` | 24 December 2026 | `{ replies: 'after', promptCache: true, structuredOutputs: true }` |
+| OpenRouter | `z-ai/glm-5.3` | 24 December 2026 | `{ replies: 'after' }`, and on the bot `model: { id: 'z-ai/glm-5.3', reasoning: { effort: 'low' } }` |
+
+What we measured, over a conversation of 20 turns with tools and documents, on the default [routing](#where-messages-go):
+
+| Model | Cost per turn | First text (median) | Input read from the cache |
+| --- | --- | --- | --- |
+| Claude Haiku 5.5 | 0.0003 USD | 0.9 s | 94 % |
+| Claude Sonnet 5.6 | 0.0059 USD | 2.2 s | 91 % |
+| GLM 5.3, effort `low` | 0.0007 USD | 0.5 s | 93 % |
+
+- It is one run per model, so expect other numbers on your bot.
+- **Don't leave out GLM's effort.** At its own default it often spends the whole `limits.maxOutputTokens` on reasoning and answers nothing: 6 of 8 requests with a limit of 1,500 tokens. With `low`, all of them finished within 1,024.
+- **GLM 5.3 takes text only,** and we don't list it for grading evals.
+- The full numbers are in [ADR-0042](adr/0042-provider-profiles.md#9-the-verified-list-and-the-criteria-for-it).
 
 ## What a provider must pass
 
