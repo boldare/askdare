@@ -8,7 +8,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const BASE = process.argv[2] ?? 'http://localhost:3100/api/chat';
-const BOT = 'support';
+const BOT = 'demo';
 const STREAMS = join(import.meta.dirname, '..', 'streams');
 
 /** One conversation: its session, and the resume token its answers hand back. */

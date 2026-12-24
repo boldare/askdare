@@ -26,5 +26,5 @@ data: {"type":"text.delta","messageId":"msg-2","delta":"this"}
 
 id: 7
 event: message.end
-data: {"type":"message.end","messageId":"msg-2","reason":"aborted"}
+data: {"type":"message.end","messageId":"msg-2","reason":"aborted","ai":true}
 

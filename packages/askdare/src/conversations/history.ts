@@ -585,7 +585,8 @@ export function historyFromItems(
 /**
  * `historyFromItems` with the answers that may be rated: as while it streamed, only each turn's
  * final answer, and not one a guardrail replaced (ADR-0022): the visitor never saw the original,
- * and the replacement isn't the model's.
+ * and the replacement isn't the model's own. `generated` has every answer with the model's text, a
+ * redacted one included (ADR-0045).
  */
 export function historyPageFromItems(
   oldestFirst: readonly StoredItem[],
@@ -601,6 +602,7 @@ export function historyPageFromItems(
 ): {
   readonly messages: HistoryMessage[];
   readonly rated: string[];
+  readonly generated: string[];
   readonly origins?: ReadonlyMap<string, FormOrigin> | undefined;
   readonly waiting?: ReadonlyMap<string, string> | undefined;
 } {
@@ -643,6 +645,10 @@ export function historyPageFromItems(
     const message = answer === undefined || !plain || card ? undefined : messages[answer];
     return message ? [message.id] : [];
   });
+  // A redacted answer is still the model's (ADR-0045); a card without text has nothing to mark.
+  const generated = messages.flatMap(({ id, role, author, text }) =>
+    role === 'assistant' && !author && text !== '' ? [id] : [],
+  );
   // Every answer shows its turn's cards (ADR-0017).
   if (ui) {
     for (const { answer, calls, plain } of turns) {
@@ -676,6 +682,7 @@ export function historyPageFromItems(
   return {
     messages,
     rated,
+    generated,
     ...(handoffs.origins.size > 0 ? { origins: handoffs.origins } : {}),
     ...(waiting.size > 0 ? { waiting } : {}),
   };

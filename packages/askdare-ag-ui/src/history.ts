@@ -35,6 +35,7 @@ function answerMetadata(message: HistoryMessage): Record<string, unknown> | unde
       : {}),
     ...(message.approval ? { approval: message.approval } : {}),
     ...(message.feedback ? { feedback: message.feedback } : {}),
+    ...(message.ai ? { ai: message.ai } : {}),
   };
   return Object.keys(askdare).length > 0 ? { askdare } : undefined;
 }

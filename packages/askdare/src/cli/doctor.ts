@@ -572,6 +572,16 @@ async function live(
               ),
             ]
           : []),
+        ...(bot.marking === false
+          ? [info("Answers aren't marked as AI-generated (transparency.marking: false).")]
+          : []),
+        ...(bot.selfDisclosure === false
+          ? [
+              info(
+                "The bot isn't told to say it is an AI when asked (transparency.selfDisclosure: false).",
+              ),
+            ]
+          : []),
       ],
     });
   }

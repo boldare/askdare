@@ -62,5 +62,5 @@ data: {"type":"tool.approval","messageId":"msg-2","callId":"call_1","name":"book
 
 id: 16
 event: message.end
-data: {"type":"message.end","messageId":"msg-2","reason":"completed"}
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","ai":true}
 

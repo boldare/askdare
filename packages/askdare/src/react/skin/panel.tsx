@@ -13,7 +13,7 @@ import {
   type ComponentType,
   type ReactElement,
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -89,7 +89,8 @@ export function DefaultPanel({
     else if (state.dictation === 'recording') actions.cancelDictation();
     else onClose?.();
   };
-  useEffect(() => {
+  // A layout effect: the message field takes keys from its first paint, and Escape is one of them.
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       // Not when a handler already used it, or while an input method composes text.
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;

@@ -688,6 +688,9 @@ onEachStore('a live chat', () => {
       { role: 'user', text: 'Great.', author: undefined },
     ]);
     expect(messages[1]?.handoff).toEqual({ state: 'live' });
+    // Only what the model wrote is marked (ADR-0045).
+    expect(messages[1]?.ai).toBe(true);
+    expect(messages[3]).not.toHaveProperty('ai');
     // A person's message is not rated and offers nothing.
     expect(messages[3]).not.toHaveProperty('feedback');
     expect(messages[3]).not.toHaveProperty('replies');

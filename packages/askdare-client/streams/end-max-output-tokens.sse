@@ -46,5 +46,5 @@ data: {"type":"text.delta","messageId":"msg-2","delta":"stops"}
 
 id: 12
 event: message.end
-data: {"type":"message.end","messageId":"msg-2","reason":"max_output_tokens"}
+data: {"type":"message.end","messageId":"msg-2","reason":"max_output_tokens","ai":true}
 

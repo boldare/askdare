@@ -72,6 +72,17 @@ export class TurnAbortedError extends Error {
   override readonly name: 'TurnAbortedError' = 'TurnAbortedError';
 }
 
+/**
+ * Whether a request failed only because its client left (a closed tab, a page change). Nobody is
+ * there to answer and nothing is broken, so it isn't reported. A real failure still is.
+ */
+export function clientLeft(request: Request, error: unknown): boolean {
+  return (
+    request.signal.aborted &&
+    (error instanceof TurnAbortedError || (error instanceof Error && error.name === 'AbortError'))
+  );
+}
+
 /** Normalizes anything thrown into a {@link AskdareError} without exposing its details. */
 export function toAskdareError(error: unknown): AskdareError {
   return error instanceof AskdareError

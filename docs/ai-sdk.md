@@ -87,7 +87,7 @@ Each askdare event becomes UI message chunks, so `useChat` builds the parts you 
 | `handoff` | `data-askdare-handoff` | `{ state }`. A later state replaces `requested` in the same part. |
 | `form` | `data-askdare-form` | `{ callId, name, handle, purpose, state: 'open' }`. |
 | `tool.approval` | `tool-input-available`, `tool-approval-request` | A `tool-<name>` part in `approval-requested`, with the card's handle as `approval.id` and its summary as `approval.requestReason`. When the visitor's answer is refused or lost before anything starts, the part goes back to `approval-requested`, so they can answer again, or to `output-error` once the card has expired. |
-| `message.end` | `finish-step`, `finish` | `finishReason`: `stop` for `completed`, `length` for `max_output_tokens`, `content-filter` for `content_filter`, `other` for the rest. `metadata.askdare` gets `reason`, and `feedback` when the answer may be rated. |
+| `message.end` | `finish-step`, `finish` | `finishReason`: `stop` for `completed`, `length` for `max_output_tokens`, `content-filter` for `content_filter`, `other` for the rest. `metadata.askdare` gets `reason`, `ai` when the model wrote the answer, and `feedback` when it may be rated. |
 | `error`, a refused request, a lost answer | the stream fails | `useChat`'s `error` is an `AskdareError`. |
 | a dropped connection | none | askdare resumes the answer inside the same stream ([ADR-0027](adr/0027-stream-resume.md)). |
 | an event type this version doesn't know | none | Ignored. |
@@ -101,6 +101,7 @@ Each askdare event becomes UI message chunks, so `useChat` builds the parts you 
 - `data-askdare-form`: `{ callId, name, handle?, purpose, state }`. The fields are in `config.forms`, by `name`. `handle` is there while the form is `open`.
 - `metadata.askdare.reason`: why an answer streamed in this page ended. The history doesn't keep it.
 - `metadata.askdare.feedback`: `{ handle, key }` on answers the visitor may rate. Pass `handle` to `rate`. `key` stays the same after a reload. The transport keeps no record of ratings: to show one again after a reload, keep it in your app by `key`.
+- `metadata.askdare.ai`: `true` on answers the model wrote, redacted ones included, after a reload too; absent for a bot with `transparency.marking: false`. Your markup carries the mark on: put `ai-disclosure="ai-autonomous"` on the answer's element when it is `true` ([Compliance](compliance.md#marking-of-generated-content)).
 - `metadata.askdare.attachments`: after a reload, how many files went with a visitor's message. Their content never comes back.
 - `metadata.askdare.author`: `'person'`, after a reload, on an `assistant` message that someone from your team wrote in a live chat, with `metadata.askdare.name` when the bot shows names. Show who wrote it, so it doesn't read as the bot's. The name is plain text.
 

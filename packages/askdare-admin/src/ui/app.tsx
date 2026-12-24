@@ -729,6 +729,11 @@ function Review({
               <p class="ad-text">
                 {turn.answer ?? <span class="ad-muted">No answer ({turn.reason})</span>}
               </p>
+              {turn.ai || turn.model ? (
+                <p class="ad-muted">
+                  {[turn.ai && 'AI-generated', turn.model].filter(Boolean).join(' · ')}
+                </p>
+              ) : null}
               {turn.check && turn.check !== 'allowed' ? (
                 <p class="ad-muted">Output check: {turn.check}</p>
               ) : null}

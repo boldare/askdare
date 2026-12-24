@@ -54,5 +54,5 @@ data: {"type":"replies","messageId":"msg-2","items":["**Show** prices","Talk to 
 
 id: 14
 event: message.end
-data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"1e2ebba68024db823b9becd6b89251b0"}}
+data: {"type":"message.end","messageId":"msg-2","reason":"completed","feedback":{"handle":"feedback-1","key":"1e2ebba68024db823b9becd6b89251b0"},"ai":true}
 

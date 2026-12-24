@@ -162,7 +162,16 @@ export function historyMessages(
     }
     addAnswer(target.parts, message, expired);
     // A card carries no rating handle. The answer that follows it, merged here, may.
-    if (message.feedback) target.message.metadata = { askdare: { feedback: message.feedback } };
+    const { feedback, ai } = message;
+    if (feedback || ai) {
+      target.message.metadata = {
+        askdare: {
+          ...target.message.metadata?.askdare,
+          ...(feedback ? { feedback } : {}),
+          ...(ai ? { ai } : {}),
+        },
+      };
+    }
     open = message.approval ? target : undefined;
   }
   return result;

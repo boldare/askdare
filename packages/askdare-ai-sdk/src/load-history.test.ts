@@ -28,6 +28,7 @@ const LATEST: HistoryResponse = {
       ui: [{ callId: 'call_1', name: 'book_call', data: { booked: true } }],
       feedback: { handle: 'feedback-3', key: 'a3a3a3a3a3a3a3a3' },
       replies: ['Thanks'],
+      ai: true,
     }),
   ],
   before: 'cursor-1',
@@ -143,7 +144,7 @@ describe('loadHistory', () => {
       { type: 'data-askdare-replies', id: 'a3:replies', data: { items: ['Thanks'] } },
     ]);
     expect(latest.messages[1]?.metadata).toEqual({
-      askdare: { feedback: { handle: 'feedback-3', key: 'a3a3a3a3a3a3a3a3' } },
+      askdare: { ai: true, feedback: { handle: 'feedback-3', key: 'a3a3a3a3a3a3a3a3' } },
     });
 
     const older = await transport.loadHistory({ before: 'cursor-1' });

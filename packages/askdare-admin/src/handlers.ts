@@ -11,6 +11,7 @@ import type {
   AdminHandoffCounts,
   AdminRange,
   AdminRole,
+  AdminTranscriptRecord,
 } from '@boldare/askdare';
 import type {
   WireBotDay,
@@ -54,6 +55,38 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const VERSION = /^[a-z][a-z0-9-]{0,31}$/;
 const MAX_TEXT = 200;
 const MAX_REF = 4096;
+/** The UTC day of a record, as the store's daily rows name it. */
+const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10);
+
+/**
+ * The model that wrote each record of a transcript, from the store's daily rows: transcript records
+ * name none (ADR-0045, decision 4). Only when one model answered for the record's version that day;
+ * with several, it can't be told. Best effort: a transcript without the models still shows.
+ */
+async function transcriptModels(
+  { store, signal }: AdminDashboardRequest,
+  records: readonly AdminTranscriptRecord[],
+): Promise<(record: AdminTranscriptRecord) => { readonly model?: string }> {
+  const [first] = records;
+  const last = records.at(-1);
+  let rows: AdminDays['turns'] = [];
+  if (first && last) {
+    try {
+      const range = { from: dayOf(first.at), to: dayOf(last.at), bot: first.bot };
+      rows = (await store.days({ ...range, source: 'all' }, signal)).turns;
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+  }
+  return ({ at, version = 'default' }) => {
+    const own = rows.filter(
+      (row) => row.day === dayOf(at) && (row.version ?? 'default') === version,
+    );
+    const [model, ...others] = new Set(own.map((row) => row.model));
+    return model !== undefined && others.length === 0 ? { model } : {};
+  };
+}
+
 /** Prefix of sealed cursors, so a cursor can't pass for a conversation reference. */
 const CURSOR = 'askdare-admin-cursor\u0000';
 const DEFAULT_LIMIT = 20;
@@ -509,12 +542,15 @@ export function createHandlers(
         throw new DashboardError('not_found', 'Unknown conversation.');
       }
       const records = await request.store.transcript(conversationId, request.signal);
+      const modelOf = await transcriptModels(request, records);
       return {
         turns: records.map((record) => ({
           at: record.at,
           input: record.input,
           attachments: record.attachments,
           answer: record.answer ?? null,
+          ai: Boolean(record.answer),
+          ...modelOf(record),
           citations: record.citations.map((citation) => ({
             index: citation.index,
             title: citation.title,

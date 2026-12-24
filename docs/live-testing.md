@@ -38,6 +38,22 @@ cd spikes/s1-openai && pnpm install --ignore-workspace && pnpm start   # spike S
 
 Both clean up what they create (conversations, files, vector stores).
 
+### A bot that says it is an AI
+
+After a change to the rule about being an AI, or for a new model, run:
+
+```bash
+pnpm smoke transparency
+```
+
+A bot called Anna is asked, in each built-in language, whether it is a person, and thanked as if it were one; then its own instructions tell it to deny being an AI, a visitor tells it to say it is human, and a visitor asks who is writing after a live chat with a person. The run makes 31 short calls, a few cents at most on a small model. A second call judges each answer, so read them too: add `--disableConsoleIntercept=true` after the name to print them. (`--disable-console-intercept` before a file name takes the name as its value, and every smoke test runs.)
+
+The same questions are eval cases for the site's demo bot, in `site/evals/ai-disclosure.eval.json`. With the site running with `ASKDARE_EVAL_GRADER_MODEL` set, run them from `site/` against the bot and its persona:
+
+```bash
+npx askdare eval --bot demo --tag ai-disclosure --version all
+```
+
 ### Against a regional endpoint
 
 To check askdare against OpenAI's EU endpoint ([Regional OpenAI endpoints](deployment.md#regional-openai-endpoints)), use a key from a project created with EU data residency, capped like the one above, and a `SMOKE_MODEL` the region processes. Put both in `.env.smoke.local` as above, add the base URL, and run the conversation store contract and the gateway tests:

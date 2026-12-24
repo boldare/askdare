@@ -14,7 +14,7 @@ import { type FormOrigin, itemHistory } from '../conversations/history';
 import { conversationGone, ownerOf, ownsConversation } from '../conversations/owner';
 import type { ConversationStore } from '../conversations/port';
 import { type HistoryPosition, historyReader } from '../conversations/provider-history';
-import { AskdareError, forLog, toAskdareError } from '../errors';
+import { AskdareError, clientLeft, forLog, toAskdareError } from '../errors';
 import { deleteAttachmentFiles, putAttachment, turnFiles } from '../files/attachments';
 import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
@@ -1358,6 +1358,13 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       messages,
       history.waiting,
     );
+    if (bot.transparency.marking) {
+      // The same answers as the stream marked (ADR-0045).
+      const generated = new Set(history.generated);
+      messages = messages.map((message) =>
+        generated.has(message.id) ? { ...message, ai: true } : message,
+      );
+    }
     if (feedbackOn(bot)) {
       // The same answers as the stream rated: never one a guardrail replaced (ADR-0022).
       const rated = new Set(history.rated);
@@ -1912,6 +1919,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           checks: [...checks, ...versions, ...setupChecks, ...tools, ...storeChecks],
           turnTimeoutMs: bot.limits.turnTimeoutMs,
           disclosure: bot.widget.disclosure !== false,
+          marking: bot.transparency.marking,
+          selfDisclosure: bot.transparency.selfDisclosure,
           ...(bot.embedPath === undefined
             ? {}
             : {
@@ -2010,7 +2019,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       return await route(request);
     } catch (error) {
       const failure = toAskdareError(error);
-      if (failure.status >= 500) report(failure);
+      if (failure.status >= 500 && !clientLeft(request, error)) report(failure);
       return errorResponse(failure, config.explain?.(failure));
     }
   };
