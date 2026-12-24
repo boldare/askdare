@@ -130,7 +130,8 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)(
             kind: 'message',
             ref,
             target,
-            text: 'Hello from the team <3 [docs](https://example.com/)',
+            // Markdown, so what the person typed is escaped.
+            text: 'Hello from the team \\<3 [docs](https://example.com/)',
             ...(userId ? { name: expect.any(String) } : {}),
           }),
         ]);
