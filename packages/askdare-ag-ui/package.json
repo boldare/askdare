@@ -61,7 +61,7 @@
     "@boldare/askdare-client": "workspace:*",
     "publint": "^0.3.25",
     "rxjs": "7.8.1",
-    "tsdown": "^0.23.10",
+    "tsdown": "^0.23.11",
     "zod": "^4.6.7"
   }
 }
