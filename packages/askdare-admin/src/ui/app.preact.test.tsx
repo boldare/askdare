@@ -219,6 +219,60 @@ describe('dashboard app', () => {
     render(null, root);
   });
 
+  it('shows the cache writes of each bot and model, summed over the days', async () => {
+    const row = {
+      day: '2026-11-25',
+      bot: 'support',
+      model: 'model-a',
+      turns: 3,
+      failed: 0,
+      unanswered: 0,
+      tokens: { input: 4000, cachedInput: 1000, cacheWrite: 1000, output: 100 },
+      cost: 2,
+      webSearchCalls: 0,
+      webSearchCost: 0,
+    };
+    const days = answers['days'] as { totals: object };
+    const host: DashboardHost = {
+      call: async (action) =>
+        action === 'days'
+          ? {
+              ...days,
+              models: [
+                row,
+                { ...row, day: '2026-11-24', tokens: { ...row.tokens, cacheWrite: 500 } },
+              ],
+              totals: { ...days.totals, turns: 6, cost: 4 },
+            }
+          : answers[action],
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={host} />, root));
+    await flush();
+    await act(() => click(root, 'Overview'));
+    await flush();
+    const headers = [...(root.querySelectorAll('thead')[1]?.querySelectorAll('th') ?? [])].map(
+      (cell) => cell.textContent,
+    );
+    expect(headers).toEqual([
+      'Bot',
+      'Model',
+      'Turns',
+      'Input tokens',
+      'Cached',
+      'Cache writes',
+      'Output tokens',
+      'Cost',
+      'Web search',
+    ]);
+    const rows = [...(root.querySelectorAll('tbody')[1]?.querySelectorAll('tr') ?? [])];
+    expect(rows).toHaveLength(1);
+    const cells = [...(rows[0]?.children ?? [])].map((cell) => cell.textContent);
+    expect(cells[headers.indexOf('Cache writes')]).toBe('1,500');
+    render(null, root);
+  });
+
   it('opens the console review when it has one, and comes back to the same view', async () => {
     const reviewed: string[] = [];
     const withReview: DashboardHost = { ...host, review: (ref) => reviewed.push(ref) };

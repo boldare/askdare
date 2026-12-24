@@ -28,11 +28,13 @@ import type {
 
 /**
  * What one model costs, per million tokens, in the app's own currency. `cachedInput` is the price
- * of input tokens read from the prompt cache; without it they cost as much as other input.
+ * of input tokens read from the prompt cache, and `cacheWrite` the price of input tokens written to
+ * it. Without its price, each costs as much as other input.
  */
 export interface AdminModelPrice {
   readonly input: number;
   readonly cachedInput?: number | undefined;
+  readonly cacheWrite?: number | undefined;
   readonly output: number;
 }
 
@@ -184,21 +186,34 @@ const sealCursor = async (
 const tokens = (usage: Usage): WireTokens => ({
   input: usage.inputTokens,
   cachedInput: usage.cachedInputTokens,
+  cacheWrite: usage.cacheWriteTokens,
   output: usage.outputTokens,
 });
 
 const addTokens = (a: WireTokens, b: WireTokens): WireTokens => ({
   input: a.input + b.input,
   cachedInput: a.cachedInput + b.cachedInput,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
   output: a.output + b.output,
 });
 
-const NO_TOKENS: WireTokens = { input: 0, cachedInput: 0, output: 0 };
+const NO_TOKENS: WireTokens = { input: 0, cachedInput: 0, cacheWrite: 0, output: 0 };
 
 /** The cost of the tokens at `price`, or `null` without a price. */
 export function cost(usage: WireTokens, price: AdminModelPrice | undefined): number | null {
   if (price === undefined) return null;
   const cached = Math.min(usage.cachedInput, usage.input);
+  if (price.cacheWrite !== undefined) {
+    // Clamped, so a token a provider counts as both read and written is priced once.
+    const writes = Math.min(usage.cacheWrite, usage.input - cached);
+    return (
+      ((usage.input - cached - writes) * price.input +
+        cached * (price.cachedInput ?? price.input) +
+        writes * price.cacheWrite +
+        usage.output * price.output) /
+      1_000_000
+    );
+  }
   return (
     ((usage.input - cached) * price.input +
       cached * (price.cachedInput ?? price.input) +

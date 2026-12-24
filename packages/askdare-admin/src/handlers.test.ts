@@ -18,10 +18,15 @@ import type {
 const DAY1 = Date.UTC(2026, 10, 24, 12);
 const DAY2 = Date.UTC(2026, 10, 25, 12);
 
-const usage = (inputTokens: number, outputTokens: number, cachedInputTokens = 0) => ({
+const usage = (
+  inputTokens: number,
+  outputTokens: number,
+  cachedInputTokens = 0,
+  cacheWriteTokens = 0,
+) => ({
   inputTokens,
   cachedInputTokens,
-  cacheWriteTokens: 0,
+  cacheWriteTokens,
   outputTokens,
   reasoningTokens: 0,
 });
@@ -664,11 +669,32 @@ describe('webSearchCost', () => {
 
 describe('cost', () => {
   it('prices cached input at its own price, or as input without one', () => {
-    expect(cost({ input: 1e6, cachedInput: 1e6, output: 0 }, { input: 2, output: 8 })).toBe(2);
     expect(
-      cost({ input: 1e6, cachedInput: 1e6, output: 0 }, { input: 2, cachedInput: 0.5, output: 8 }),
+      cost({ input: 1e6, cachedInput: 1e6, cacheWrite: 0, output: 0 }, { input: 2, output: 8 }),
+    ).toBe(2);
+    expect(
+      cost(
+        { input: 1e6, cachedInput: 1e6, cacheWrite: 0, output: 0 },
+        { input: 2, cachedInput: 0.5, output: 8 },
+      ),
     ).toBe(0.5);
-    expect(cost({ input: 0, cachedInput: 0, output: 1e6 }, undefined)).toBeNull();
+    expect(cost({ input: 0, cachedInput: 0, cacheWrite: 0, output: 1e6 }, undefined)).toBeNull();
+  });
+
+  it('prices cache writes at their own price, or as input without one', () => {
+    const writes = { input: 1e6, cachedInput: 0, cacheWrite: 1e6, output: 0 };
+    expect(cost(writes, { input: 1, cacheWrite: 1.25, output: 5 })).toBeCloseTo(1.25);
+    expect(cost(writes, { input: 1, output: 5 })).toBe(1);
+    const price = { input: 2, cachedInput: 0.5, cacheWrite: 2.5, output: 8 };
+    // 250k plain input at 2, 500k read at 0.5 and 250k written at 2.5.
+    expect(cost({ input: 1e6, cachedInput: 5e5, cacheWrite: 2.5e5, output: 0 }, price)).toBeCloseTo(
+      1.375,
+    );
+    // Counts that overlap: only the 200k input left after the reads can be writes.
+    expect(cost({ input: 1e6, cachedInput: 8e5, cacheWrite: 5e5, output: 0 }, price)).toBeCloseTo(
+      0.9,
+    );
+    expect(cost(writes, undefined)).toBeNull();
   });
 });
 
@@ -750,5 +776,66 @@ describe('costs the provider reports (ADR-0042)', () => {
       const { versions } = await call<WireVersions>(store, prices, 'versions');
       expect(versions[0]).toMatchObject({ cost: 0.75, costAtLeast: true });
     }
+  });
+});
+
+describe('cache writes', () => {
+  const range = { from: '2026-11-24', to: '2026-11-25', bot: 'support' };
+  // At 2 per million input and 2.5 per million written to the cache: c1 is 1M in, 400k of it
+  // written (0.6 × 2 + 0.4 × 2.5 = 2.2), c2 on version v2 is 2M in, 1M of it written (2 + 2.5).
+  const prices = { 'model-a': { input: 2, cacheWrite: 2.5, output: 8 } };
+  const call = async <T>(store: AdminStore, action: string): Promise<T> => {
+    const keys = sealer();
+    const handler = createHandlers(prices)[action];
+    if (!handler) throw new Error(`no handler ${action}`);
+    const { seal, open } = keys;
+    const { signal } = new AbortController();
+    return (await handler({ store, input: range, seal, open, signal })) as T;
+  };
+  async function seeded(): Promise<AdminStore> {
+    const store = memoryAdminStore();
+    await store.recordTurn(turn({ usage: usage(1_000_000, 0, 0, 400_000) }));
+    await store.recordTurn(
+      turn({
+        conversationId: 'c2',
+        at: DAY2,
+        version: 'v2',
+        usage: usage(2_000_000, 0, 0, 1_000_000),
+      }),
+    );
+    return store;
+  }
+
+  it('carries them on each model row, sums them and prices them at cacheWrite', async () => {
+    const days = await call<WireDays>(await seeded(), 'days');
+    expect(days.models.map((row) => [row.day, row.tokens.cacheWrite])).toEqual([
+      ['2026-11-24', 400_000],
+      ['2026-11-25', 1_000_000],
+    ]);
+    expect(days.models[0]?.cost).toBeCloseTo(2.2);
+    expect(days.models[1]?.cost).toBeCloseTo(4.5);
+    expect(days.totals.tokens.cacheWrite).toBe(1_400_000);
+    expect(days.totals.cost).toBeCloseTo(6.7);
+  });
+
+  it('prices them at cacheWrite in the versions and conversations costs', async () => {
+    const store = await seeded();
+    const { versions } = await call<WireVersions>(store, 'versions');
+    const byName = Object.fromEntries(versions.map((row) => [row.version, row.cost]));
+    expect(byName['default']).toBeCloseTo(2.2);
+    expect(byName['v2']).toBeCloseTo(4.5);
+    const page = await call<WirePage<WireConversation>>(store, 'conversations');
+    expect(page.items.map((item) => [item.tokens.cacheWrite, item.cost])).toEqual([
+      [1_000_000, expect.closeTo(4.5)],
+      [400_000, expect.closeTo(2.2)],
+    ]);
+  });
+
+  it("keep a cost the provider reported, though the model's price has cacheWrite", async () => {
+    const store = memoryAdminStore();
+    // 2.5 at the app's price.
+    await store.recordTurn(turn({ usage: usage(1_000_000, 0, 0, 1_000_000), costUsd: 0.3 }));
+    const days = await call<WireDays>(store, 'days');
+    expect(days.models[0]).toMatchObject({ tokens: { cacheWrite: 1_000_000 }, cost: 0.3 });
   });
 });
