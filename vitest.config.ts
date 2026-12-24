@@ -39,6 +39,13 @@ export default defineConfig({
           exclude: [...configDefaults.exclude, 'site/.next/**'],
         },
       },
+      {
+        // The release tooling: its list of packages against the workspace.
+        test: {
+          name: 'scripts',
+          include: ['scripts/**/*.test.mjs'],
+        },
+      },
     ],
   },
 });

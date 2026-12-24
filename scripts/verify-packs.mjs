@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
+import { PUBLISHED_PACKAGES } from './published-packages.mjs';
 
 const repo = join(import.meta.dirname, '..');
 // The create-next-app of the Next.js version the repository tests against.
@@ -213,20 +214,8 @@ let ok = false;
 try {
   // 1. The packages, packed as npm would publish them (workspace: ranges become versions).
   run('npx', ['-y', PNPM, '--filter', './packages/*', 'run', 'build'], repo);
-  for (const name of [
-    'askdare',
-    'askdare-upstash',
-    'askdare-otel',
-    'askdare-postgres',
-    'askdare-admin',
-    'askdare-s3',
-    'askdare-mcp',
-    'askdare-hubspot',
-    'askdare-slack',
-    'askdare-ai-sdk',
-    'askdare-ag-ui',
-  ]) {
-    run('npx', ['-y', PNPM, 'pack', '--pack-destination', work], join(repo, 'packages', name));
+  for (const { dir } of PUBLISHED_PACKAGES) {
+    run('npx', ['-y', PNPM, 'pack', '--pack-destination', work], join(repo, dir));
   }
   const tarballs = readdirSync(work)
     .filter((file) => file.endsWith('.tgz'))
@@ -269,15 +258,11 @@ try {
     'OPENAI_API_KEY=sk-verify-packs-not-a-real-key',
   );
   writeFileSync(envFile, `${values}OPENAI_BASE_URL=http://127.0.0.1:${MOCK_PORT}/v1\n`);
-  run(
-    'node',
-    [
-      '--input-type=module',
-      '-e',
-      "const { upstashStore } = await import('@boldare/askdare-upstash'); const { otelUsage } = await import('@boldare/askdare-otel'); const { migrate } = await import('@boldare/askdare-postgres'); const { adminDashboard } = await import('@boldare/askdare-admin'); const { s3Files } = await import('@boldare/askdare-s3'); const { mcpTools } = await import('@boldare/askdare-mcp'); const { hubspotHandoff } = await import('@boldare/askdare-hubspot'); const { slackHandoff } = await import('@boldare/askdare-slack'); const { askdareTransport } = await import('@boldare/askdare-ai-sdk'); const { AskdareAgent } = await import('@boldare/askdare-ag-ui'); if (typeof upstashStore !== 'function' || typeof otelUsage !== 'function' || typeof migrate !== 'function' || typeof adminDashboard !== 'function' || typeof s3Files !== 'function' || typeof mcpTools !== 'function' || typeof hubspotHandoff !== 'function' || typeof slackHandoff !== 'function' || typeof askdareTransport !== 'function' || typeof AskdareAgent !== 'function') process.exit(1);",
-    ],
-    app,
+  const imports = PUBLISHED_PACKAGES.map(
+    ({ name, provides }) =>
+      `if (typeof (await import('${name}')).${provides} !== 'function') throw new Error('${name} has no ${provides}');`,
   );
+  run('node', ['--input-type=module', '-e', imports.join('\n')], app);
 
   // 4. The default look as the app's own code, and a page that renders it.
   run(join(app, 'node_modules/.bin/askdare'), ['add', 'ui'], app);
