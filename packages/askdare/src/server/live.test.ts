@@ -1158,6 +1158,53 @@ onEachStore('a long live chat', (store) => {
     expect(closes()).toEqual([]);
   }, 60_000);
 
+  it('stays over when it ends while the channel takes a message', async () => {
+    const endings = {
+      person: async (handler: RequestHandler, ref: string, id: string) => {
+        await inbound(handler, [{ kind: 'end', ref, id }]);
+      },
+      quiet: async (handler: RequestHandler, _ref: string, _id: string, visitor: Visitor) => {
+        clock += 6 * 60_000;
+        expect((await read(handler, visitor)).state).toBe('ended');
+      },
+    };
+    for (const [name, end] of Object.entries(endings)) {
+      const bot = define({ handoff: { live: { idleMinutes: 5 } } });
+      const handler = makeHandler([bot]);
+      const visitor = await waiting(handler);
+      // 200 items since the state note: the visitor's next message brings it forward.
+      await personWrites(handler, visitor.ref, 100, `Long-${name}`);
+      const before = states(await everything(visitor.conversationId)).length;
+      const send = channel.send.bind(channel);
+      const spy = vi.spyOn(channel, 'send').mockImplementationOnce(async (...args) => {
+        await send(...args);
+        // `inbound` waits for the work kept alive, which holds this very message by now.
+        pending.length = 0;
+        await end(handler, visitor.ref, `Ev-end-${name}`, visitor);
+      });
+      // The team has it, so it is stored, though the chat is over.
+      expect((await live(handler, visitor, { text: 'One more thing' })).status).toBe(200);
+      spy.mockRestore();
+      const after = states(await everything(visitor.conversationId));
+      expect(after.slice(before)).toEqual(['ended']);
+      for (const reader of [handler, makeHandler([bot])]) {
+        expect((await read(reader, visitor)).state).toBe('ended');
+      }
+      expect((await live(handler, visitor, { text: 'Again' })).status).toBe(409);
+    }
+  }, 60_000);
+
+  it('brings its state note forward with the visitor’s messages too', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await personWrites(handler, visitor.ref, 100, 'Long');
+    const before = states(await everything(visitor.conversationId)).length;
+    expect((await live(handler, visitor, { text: 'Still here' })).status).toBe(200);
+    const items = await everything(visitor.conversationId);
+    expect(states(items).slice(before)).toEqual(['live']);
+    expect((await read(makeHandler([define()]), visitor)).state).toBe('live');
+  }, 60_000);
+
   it('reads a bounded number of items for a cursor it does not know', async () => {
     const handler = makeHandler([define()]);
     const visitor = await waiting(handler);

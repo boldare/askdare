@@ -302,11 +302,11 @@ export class ChatClient {
   }
 
   /** Opens the session of an unsettled identity. Resolves to what to show when it can't. */
-  async settle(): Promise<string | undefined> {
+  async settle(): Promise<ErrorEvent | undefined> {
     try {
       if (this.#identityChanged) await this.#ensureSession(false);
     } catch (error) {
-      return this.#failure(error).message;
+      return this.#failure(error);
     }
     return undefined;
   }

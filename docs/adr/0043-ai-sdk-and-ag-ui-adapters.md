@@ -215,3 +215,11 @@ Amended on 2026-12-16 (task i2, `@boldare/askdare-ag-ui`), where the code differ
 Amended on 2026-12-24, before the first publish (decision 8):
 - **The same names in both packages:** `AskdareForm`, a form under an answer (it was `AskdareFormData` in `@boldare/askdare-ai-sdk`), and the results of the public methods, `AskdareFormResult` for `submitForm` and `AskdareHandoffResult` for `handoff`. Both packages now export all three; before, an app could name none of them.
 - **The errors stay different, on purpose.** `@boldare/askdare-ai-sdk` has the class `AskdareError`, since `useChat`'s `error` is the very error the stream failed with, and its `loadHistory` rejects with it too. `@boldare/askdare-ag-ui` has no error class: a failed run is a `RUN_ERROR` event with `code` and `metadata.askdare`, and `loadHistory` rejects with a plain `Error` whose message is the text to show.
+
+## The security review of 0.9
+
+Amended on 2026-12-24, before the first publish:
+- **`identify` when its session request fails** (both packages): it resolves to true and ends what is under way, since nobody can say yet whose conversation it is. Before, it resolved to false, so an app kept the previous visitor's messages on the screen and their answer went on. The cost: a failed renewal of the same visitor's token clears the view too, until the app loads the history again. The next message, run or history load opens that session first, so it goes out as the person who is there now, or fails with the reason.
+- **A message that never went out fails** in `@boldare/askdare-ai-sdk` too. Its stream closed with nothing in it, which read as sent.
+- **`pendingInterrupts`** (`@boldare/askdare-ag-ui`) is emptied, on the agent and its clones, when the conversation is gone. It still held the previous visitor's approval card with its summary.
+- **A new thread ends what the previous one had under way.** The end of the old answer stored the old conversation's token again, so the new thread's next message went to it.
