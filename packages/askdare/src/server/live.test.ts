@@ -415,8 +415,8 @@ if (process.env['ASKDARE_POSTGRES_TEST_URL']) {
 }
 
 /** Runs a describe's tests on each store of `STORES`. */
-function onEachStore(title: string, tests: () => void): void {
-  describe.each(STORES)(`${title} (%s)`, (_name, setup) => {
+function onEachStore(title: string, tests: (store: string) => void): void {
+  describe.each(STORES)(`${title} (%s)`, (name, setup) => {
     let stores: StoreSetup | undefined;
     beforeAll(async () => {
       stores = await setup();
@@ -427,7 +427,7 @@ function onEachStore(title: string, tests: () => void): void {
     beforeEach(() => {
       if (stores) conversations = stores.store();
     });
-    tests();
+    tests(name);
   });
 }
 
@@ -1137,7 +1137,7 @@ onEachStore('a live chat beside turns and timeouts', () => {
   });
 });
 
-onEachStore('a long live chat', () => {
+onEachStore('a long live chat', (store) => {
   it('keeps its state within reach on a cold instance, however many messages it has', async () => {
     const handler = makeHandler([define()]);
     const visitor = await waiting(handler);
@@ -1252,8 +1252,19 @@ onEachStore('a long live chat', () => {
     const wrong: string[] = [];
     let run = 0;
     // Around the pages of 50 and 100 items and the state note's copy every 200; a reply is 2 items.
-    for (const seen of [0, 1, 24, 25, 49, 60, 74, 75, 98, 99, 100, 101, 125]) {
-      for (const unread of [1, 24, 25, 26, 50, 74, 75, 97]) {
+    // All of them in memory. A database pages the same way, slower: there, the edges of each.
+    const [seens, unreads] =
+      store === 'memory'
+        ? [
+            [0, 1, 24, 25, 49, 60, 74, 75, 98, 99, 100, 101, 125],
+            [1, 24, 25, 26, 50, 74, 75, 97],
+          ]
+        : [
+            [0, 25, 99, 100],
+            [1, 25, 50, 97],
+          ];
+    for (const seen of seens) {
+      for (const unread of unreads) {
         for (const [name, then] of Object.entries(afterwards)) {
           run += 1;
           const bot = define({
@@ -1282,7 +1293,7 @@ onEachStore('a long live chat', () => {
         }
       }
     }
-    expect(run).toBeGreaterThan(600);
+    expect(run).toBe(seens.length * unreads.length * 6);
     expect(wrong).toEqual([]);
   }, 120_000);
 
