@@ -87,9 +87,8 @@ HubSpot's data privacy settings (Settings, Privacy & Consent) are on by default 
 
 ## Check it
 
-- **`doctor` doesn't reach HubSpot.** Core has no check for an `onHandoff` transport, so `npx @boldare/askdare doctor` can't see the key or the property. Check by hand:
-  1. In HubSpot's ticket properties, find `askdare_handoff_id` and confirm that it requires unique values.
-  2. Open the chat, press **Talk to a person**, fill in the form with your own email, and find the ticket in HubSpot. It is associated with your contact, unless HubSpot asked for a legal basis that you didn't set ([above](#accounts-with-data-privacy-settings-on)).
+- **With `doctor`.** `npx @boldare/askdare doctor` asks HubSpot whether it takes the key, and whether `askdare_handoff_id` exists and requires unique values. It reads that one property and creates nothing. It doesn't check the pipeline, the status, the owner or the contact scopes, and a function of your own around `hubspotHandoff()` hides the check.
+- **By hand.** Open the chat, press **Talk to a person**, fill in the form with your own email, and find the ticket in HubSpot. It is associated with your contact, unless HubSpot asked for a legal basis that you didn't set ([above](#accounts-with-data-privacy-settings-on)).
 - **When it fails,** the visitor sees "failed" (or "saved", with `onLead`), and `onError` gets `internal_error` with the class name `HubSpotHandoffError`, never its message. If you log the error yourself, its message names the step (`contact` or `ticket`) and what went wrong: a timeout, a broken connection, a redirect, or HubSpot's status. With a status come HubSpot's category and correlation ID when its answer has them. The correlation ID identifies the request at HubSpot. The message never holds the token, the report or HubSpot's own message.
 
 ## Failures, retries, duplicates and rate limits

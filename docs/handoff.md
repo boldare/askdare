@@ -165,6 +165,8 @@ While nobody is available, a bot with a form takes a message (see above), and on
 
 askdare ships two transports in `@boldare/askdare/next`. Neither adds a dependency. The add-on `@boldare/askdare-hubspot` adds a third. The add-on `@boldare/askdare-zendesk` creates a Zendesk ticket.
 
+A transport may check itself for [`doctor`](cli.md#doctor), as the two add-ons do: give the function a `diagnose({ signal })` that resolves to a few findings, `{ status: 'ok' | 'warn' | 'fail', title, fix? }`, and delivers nothing. `doctor` shows the first three. The types are `HandoffTransport` and `HandoffCheck`, from `@boldare/askdare/next`. Never put a secret or a visitor's data in a finding.
+
 ### Webhook
 
 `webhookHandoff({ url, secret, timeoutMs?, headers? })` posts the report as JSON, signed with [Standard Webhooks](https://www.standardwebhooks.com/) headers, so the receiver can use an existing verifier.

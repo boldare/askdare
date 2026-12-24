@@ -27,7 +27,7 @@ import type {
   UiReader,
 } from '../gateway';
 import { AVATAR_ORIGIN, LIVE_CHANNEL_NAME, type LiveChannel } from '../handoff/live';
-import type { ChatHandoffReport } from '../handoff/report';
+import type { HandoffTransport } from '../handoff/report';
 import { canonicalLocale } from '../i18n/texts';
 import type { Limits } from '../limits/limits';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
@@ -147,7 +147,7 @@ export interface HandlerConfig {
    * Receives requests for a person (ADR-0030), awaited with a 10-second deadline; a throw is a
    * failed delivery. Required when a bot turns handoff on.
    */
-  readonly onHandoff?: ((report: ChatHandoffReport) => void | Promise<void>) | undefined;
+  readonly onHandoff?: HandoffTransport | undefined;
   /**
    * Where live chats happen (ADR-0044): required by a bot with `handoff.live`. Bots without it
    * use `onHandoff` when it is set, and the channel's one-way post otherwise.
@@ -206,6 +206,8 @@ const HUMAN_CHECK_TIMEOUT_MS = 10_000;
 const DELETE_TIMEOUT_MS = 60_000;
 /** Bounds the conversation store's own checks in `askdare doctor`. */
 const DOCTOR_STORE_TIMEOUT_MS = 10_000;
+/** The findings of a handoff transport that `askdare doctor` shows. */
+const MAX_HANDOFF_CHECKS = 3;
 /**
  * How long one passed human check lets a visitor renew sessions (ADR-0023). After it, or for a
  * session that never passed one, the bot asks again.
@@ -360,6 +362,25 @@ async function fileStoreChecks(files: FileStore): Promise<DoctorCheck[]> {
         },
       ])),
   ];
+}
+
+/** The handoff transport's own checks for `askdare doctor` (ADR-0044), never its errors. */
+async function handoffChecks(transport: HandoffTransport | undefined): Promise<DoctorCheck[]> {
+  if (!transport?.diagnose) return [];
+  try {
+    const checks = await transport.diagnose({
+      signal: AbortSignal.timeout(DOCTOR_STORE_TIMEOUT_MS),
+    });
+    return checks.slice(0, MAX_HANDOFF_CHECKS);
+  } catch {
+    return [
+      {
+        status: 'fail',
+        title: 'The handoff transport could not be checked.',
+        fix: 'Check its key and its settings.',
+      },
+    ];
+  }
 }
 
 /**
@@ -1849,6 +1870,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         });
       }
       onProgress?.({ type: 'stores', checks: storeChecks });
+      // The transport is shared too, but it is only the bots' whose requests it gets.
+      const usesTransport = (bot: Bot): boolean =>
+        bot.handoff !== undefined && !bot.handoff.live && (only?.(bot.id) ?? true);
+      const transportChecks = config.bots.some(usesTransport)
+        ? await handoffChecks(config.onHandoff)
+        : [];
       const bots: DoctorReport['bots'][number][] = [];
       for (const bot of config.bots) {
         if (only && !only(bot.id)) continue;
@@ -1894,6 +1921,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 },
               ]
             : []),
+          ...(usesTransport(bot) ? transportChecks : []),
           ...(offersForms(bot)
             ? [
                 {

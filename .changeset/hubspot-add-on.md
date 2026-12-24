@@ -11,5 +11,6 @@ New package `@boldare/askdare-hubspot`: each handoff to a person becomes a HubSp
 - Each report's `id` goes in the ticket property `askdare_handoff_id`, which you create with unique values. HubSpot refuses a retry of the same handoff as a duplicate, which counts as delivered, so a handoff makes one ticket.
 - A `429` gets one retry. Any other failure throws within the handoff's ten seconds, so the visitor sees `failed`, or `saved` through `onLead`.
 - `token` is a HubSpot service key, or an existing private app token, with the `tickets`, `crm.objects.contacts.read` and `crm.objects.contacts.write` scopes. It never appears in an error.
+- `npx @boldare/askdare doctor` checks the key and the property, and creates nothing.
 
 It calls HubSpot's dated API version 2026-09.

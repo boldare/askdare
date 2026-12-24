@@ -17,9 +17,10 @@ import type {
   TranscriptionRequest,
   TurnRequest,
 } from '../gateway';
+import type { HandoffTransport } from '../handoff/report';
 import { createLimits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
-import { doctorReportSchema } from '../protocol/doctor';
+import { type DoctorReport, doctorReportSchema } from '../protocol/doctor';
 import type { ProtocolEvent } from '../protocol/events';
 import type { HistoryResponse } from '../protocol/history';
 import { historyResponseSchema } from '../protocol/schemas';
@@ -866,6 +867,76 @@ describe('doctor: tool checks', () => {
       { status: 'warn', title: 'MCP server "crm" does not list "gone".' },
     ]);
     expect(diagnose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('doctor: the handoff transport', () => {
+  const reportWith = async (onHandoff: HandoffTransport) => {
+    const own = createRequestHandler({
+      bots: [
+        createBot({ id: 'first', model: 'test-model', instructions: 'x', handoff: true }),
+        createBot({ id: 'second', model: 'test-model', instructions: 'x', handoff: true }),
+        createBot({ id: 'plain', model: 'test-model', instructions: 'x' }),
+      ],
+      basePath: '/api/chat',
+      assets,
+      gateway: () => gateway,
+      conversations,
+      tokens: async () => tokens,
+      limits: createLimits({ store: memoryStore() }),
+      clientIp: () => 'test',
+      onError: () => {},
+      identity: () => identityVerifier,
+      onHandoff,
+    });
+    const response = await own(
+      new Request(`${BASE}/doctor`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${(await tokens.issueDoctor()).token}` },
+      }),
+    );
+    return doctorReportSchema.parse(await response.json());
+  };
+  const titles = (report: DoctorReport, bot: number) =>
+    report.bots[bot]?.checks.map(({ title }) => title);
+
+  it("adds the transport's checks to the bots with handoff, and asks it once", async () => {
+    const deliver = vi.fn(async () => {});
+    const diagnose = vi.fn(async () =>
+      ['one', 'two', 'three', 'four'].map((title) => ({ status: 'ok' as const, title })),
+    );
+    const report = await reportWith(Object.assign(deliver, { diagnose }));
+    for (const bot of [0, 1]) {
+      expect(titles(report, bot)?.slice(-4)).toEqual([
+        'Handoff is on, and onHandoff receives the requests.',
+        'one',
+        'two',
+        'three',
+      ]);
+    }
+    expect(titles(report, 2)).not.toContain('one');
+    expect(diagnose).toHaveBeenCalledOnce();
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it('reports a check that throws as a failure, without its message', async () => {
+    const report = await reportWith(
+      Object.assign(async () => {}, {
+        diagnose: async () => {
+          throw new Error('secret-in-a-message');
+        },
+      }),
+    );
+    expect(report.bots[0]?.checks.at(-1)).toMatchObject({
+      status: 'fail',
+      title: 'The handoff transport could not be checked.',
+    });
+    expect(JSON.stringify(report)).not.toContain('secret-in-a-message');
+  });
+
+  it('adds nothing for a plain function', async () => {
+    const report = await reportWith(async () => {});
+    expect(titles(report, 0)?.at(-1)).toBe('Handoff is on, and onHandoff receives the requests.');
   });
 });
 

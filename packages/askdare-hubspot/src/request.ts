@@ -10,14 +10,15 @@ const REQUEST_TIMEOUT_MS = 4000;
 const MIN_REQUEST_MS = 1000;
 const RETRY_DELAY_MS = 1000;
 
-export type HubSpotStep = 'contact' | 'ticket';
+export type HubSpotStep = 'contact' | 'ticket' | 'property';
 
 export interface HubSpotRequest {
   readonly token: string;
   readonly step: HubSpotStep;
   /** The path after the API's origin, with the dated version in it. */
   readonly path: string;
-  readonly body: unknown;
+  /** Sent as JSON with a `POST`. Without it, the request is a `GET`. */
+  readonly body?: unknown;
   /** When the handoff's call started, from `Date.now()`. Every request shares its budget. */
   readonly startedAt: number;
   /** Parse a 2xx answer's body as JSON. Otherwise it is cancelled unread. */
@@ -53,13 +54,12 @@ async function send(request: HubSpotRequest, ms: number): Promise<HubSpotAnswer>
   let response: Response;
   try {
     response = await fetch(`${HUBSPOT_API}${request.path}`, {
-      method: 'POST',
       headers: {
         authorization: `Bearer ${request.token}`,
-        'content-type': 'application/json',
         accept: 'application/json',
+        ...(request.body === undefined ? {} : { 'content-type': 'application/json' }),
       },
-      body: JSON.stringify(request.body),
+      ...(request.body === undefined ? {} : { method: 'POST', body: JSON.stringify(request.body) }),
       redirect: 'manual',
       signal,
     });
