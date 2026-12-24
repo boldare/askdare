@@ -1,6 +1,6 @@
 # ADR-0042: Provider profiles in the public API: `openRouter()`, and what a provider must pass to be listed
 
-- **Status:** Proposed. The live run it needs has not happened yet: every result marked **pending** waits for the maintainer's OpenRouter and helping.io keys.
+- **Status:** Proposed, for 0.10 (moved from 0.9 on 2026-12-24). The live smoke test passed that day on Claude Haiku 5.5 and Claude Sonnet 5.6. The probes have not run yet: every result marked **pending** waits for them, and helping.io's for a key.
 - **Date:** 2026-12-22
 - **Extends:** [ADR-0026](0026-provider-path.md), decisions 2, 3, 6 and 7. That ADR settled the mechanism (a profile of `src/openai/`, stateless, for verified models only); this one settles what an app writes. The accepted text stays as it is.
 - **Extended by:** [ADR-0047](0047-native-adapters-and-state.md): `provider` also takes a function that picks a provider and key per bot (decision 1 here).

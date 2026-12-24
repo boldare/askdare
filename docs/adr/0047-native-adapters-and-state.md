@@ -1,6 +1,6 @@
 # ADR-0047: Claude directly from Anthropic, a provider and key per bot, and where conversation state lives
 
-- **Status:** Accepted on 2026-12-24 by the maintainer, with every recommendation. Decisions 3 and 4 come from Anthropic's docs, not from a run: the spike in decision 9 confirms or amends them before task 4 is built. ADR-0042 is still Proposed (see [What depends on ADR-0042](#what-depends-on-adr-0042)); its code is on `release/0.10`.
+- **Status:** Accepted on 2026-12-24 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-24)). Decisions 3 and 4 come from Anthropic's docs, not from a run: the spike in decision 9 confirms or amends them before task 4 is built. ADR-0042 is still Proposed (see [What depends on ADR-0042](#what-depends-on-adr-0042)); its code is on `release/0.10`.
 - **Date:** 2026-12-24
 - **Extends:** [ADR-0024](0024-conversation-store.md) (native content in stored items), [ADR-0026](0026-provider-path.md) (its conditions for a native adapter) and [ADR-0042](0042-provider-profiles.md), decision 1 (one provider per handler). Their texts stay as they are.
 - **Amends:** ADR-0026, decision 5, in five points: the public port is one model call, not `ModelGateway` (decision 1); a bot's instructions go in `system` even when they change between turns (decision 3); knowledge keeps askdare's own citation markers instead of `search_result` blocks, unless the spike says otherwise; server-side fallback after a refusal is opt-in (both decision 4); and voice and moderation may come from another provider (decision 6).
@@ -278,7 +278,7 @@ And for any provider like it:
 
 ## What depends on ADR-0042
 
-ADR-0042 is still Proposed: it waits for a live run with an OpenRouter key. It moved from 0.9 to 0.10 on 2026-12-24.
+ADR-0042 is still Proposed: it waits for its probes, to verify models. The smoke test passed on 2026-12-24. It moved from 0.9 to 0.10 on 2026-12-24.
 
 | Part of this ADR | Depends on ADR-0042? | If ADR-0042 is rejected |
 | --- | --- | --- |
@@ -306,6 +306,19 @@ If the live run changes ADR-0042 without rejecting it, for example a model that 
 2. That Anthropic never returns a charged amount: the API reference shows no such field, but no page says so outright.
 3. The wording of Anthropic's error for a prompt that is too long. The classifier needs a recorded one.
 4. Legal questions, such as whether Anthropic's DPA suits a given site. This is a developer's reading.
+
+## Settled with the maintainer (2026-12-24)
+
+Accepted with every recommendation. So:
+
+1. The public port is one model call, and the turn loop moves to core.
+2. A bot without a key is an error, never a silent move to OpenAI.
+3. No third mode for state at a provider.
+4. Anthropic directly has no EU option, and 0.10 ships with that. Bedrock or Google Cloud can come later.
+5. Voice and moderation from another provider run only when the app names them.
+6. The retry on another Claude model after a refusal is off by default and set per model.
+7. The fallback model is 0.10's last task, and may slip.
+8. The paid spike, for less than 10 USD, runs before task 4. Task 2 changes no behavior and task 8 doesn't touch Claude, so neither waits for it.
 
 ## Alternatives considered
 

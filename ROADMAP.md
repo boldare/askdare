@@ -123,7 +123,7 @@ everything → z1 → y1
 ## 0.10: open models
 
 Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done (2026-12-24): [ADR-0047](docs/adr/0047-native-adapters-and-state.md). It covers:
-- **OpenRouter as a provider profile** ([ADR-0042](docs/adr/0042-provider-profiles.md), still Proposed), moved here from 0.9 on 2026-12-24. The code is on `release/0.10`. Before the release it needs a live run with a key, and ADR-0042's pending values;
+- **OpenRouter as a provider profile** ([ADR-0042](docs/adr/0042-provider-profiles.md), still Proposed), moved here from 0.9 on 2026-12-24. The code is on `release/0.10`. The live smoke test passed that day. Before the release it needs the probes, for ADR-0042's pending values;
 - **Claude through Anthropic directly:** `@boldare/askdare-anthropic` on Anthropic's official SDK. It meets ADR-0026's conditions and builds on spike S6a's findings:
   - a public port for one model call, `ModelAdapter`, with the turn loop in core (ADR-0047 decision 1);
   - an item store that keeps native content, and its own retrieval;
