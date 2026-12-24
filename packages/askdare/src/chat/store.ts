@@ -347,20 +347,22 @@ export function createChatStore(
   };
   /**
    * Sends one message after the ones before it, delivered or not: the server's checks take
-   * varying time, so two at once could reach the person in the wrong order.
+   * varying time, so two at once could reach the person in the wrong order. `next` lets the
+   * following one go before this one is done.
    */
-  const inOrder = async (send: () => Promise<void>): Promise<void> => {
+  const inOrder = async (send: (next: () => void) => Promise<void>): Promise<void> => {
     const earlier = sending;
-    const work = (async () => {
-      if (earlier) await Promise.race([earlier, hurried]);
-      await send();
-    })();
-    const settled = work.catch(() => undefined);
-    sending = settled;
+    let next = (): void => {};
+    const mine = new Promise<void>((resolve) => {
+      next = resolve;
+    });
+    sending = mine;
     try {
-      await work;
+      if (earlier) await Promise.race([earlier, hurried]);
+      await send(next);
     } finally {
-      if (sending === settled) sending = undefined;
+      next();
+      if (sending === mine) sending = undefined;
     }
   };
   const endLive = (): void => {
@@ -815,19 +817,31 @@ export function createChatStore(
           draft: typed ? `${returned}\n${typed}` : returned,
         });
       };
-      await inOrder(async () => {
+      await inOrder(async (next) => {
+        let late = false;
+        /** A request that may never settle holds the others back for 15 s: most checks take less. */
+        const toPerson = async (): Promise<LiveOutcome> => {
+          const timer = setTimeout(() => {
+            late = true;
+            next();
+          }, 15_000);
+          const outcome = await talk(text, false, place);
+          clearTimeout(timer);
+          return outcome;
+        };
         if (mine !== conversation) {
           takeBack(t('error.connection'));
           return;
         }
         if (person) {
-          const outcome = await talk(text, false, place);
+          const outcome = await toPerson();
           if (outcome.kind === 'failed') takeBack(outcome.error);
           if (outcome.kind !== 'ended') return;
           // The chat ended before the message reached the person: the chat shows how, and the bot
-          // answers the message instead, unless nobody is there to read it.
+          // answers the message instead, unless nobody is there to read it or later messages went
+          // ahead.
           if (run && mine === conversation) await talk();
-          if (!run || mine !== conversation) {
+          if (late || !run || mine !== conversation) {
             takeBack(t('handoff.ended'));
             return;
           }
@@ -840,7 +854,7 @@ export function createChatStore(
         // The server knows of a live chat the chat didn't (another tab opened it, or its request
         // is on an older page): the message goes to the person after all.
         if ((await toBot(handles))?.code !== 'live_chat' || mine !== conversation) return;
-        const outcome = await talk(text, false, place);
+        const outcome = await toPerson();
         if (outcome.kind === 'failed') takeBack(outcome.error);
         // It ended again in between: the visitor sends it once more, to the bot.
         if (outcome.kind === 'ended') takeBack(t('handoff.ended'));

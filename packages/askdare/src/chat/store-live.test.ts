@@ -196,6 +196,45 @@ describe('the order of messages to a person', () => {
     expect(store.getSnapshot()).toMatchObject({ busy: false, draft: '' });
   });
 
+  it('waits 15 s at most for a message that never settles, and still keeps the rest in order', async () => {
+    const { arrived, live } = checked({ stuck: 86_400_000, second: 4_000 });
+    const { store } = await ready({ history: handedOff('live'), live });
+    for (const text of ['stuck', 'second', 'third']) void store.actions.send(text);
+    await vi.advanceTimersByTimeAsync(14_900);
+    expect(arrived).toEqual([]);
+    // The second goes, once; the third waits for it, not for the first one's 15 s.
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(arrived).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(arrived).toEqual(['second', 'third']);
+    // A stuck message holds nothing back that is sent later.
+    const next = store.actions.send('fourth');
+    await vi.advanceTimersByTimeAsync(0);
+    await next;
+    expect(arrived).toEqual(['second', 'third', 'fourth']);
+  });
+
+  it('gives a message back that finds the chat over after others went before it', async () => {
+    let first = true;
+    const { store, server } = await ready({
+      history: handedOff('live'),
+      live: async (body) => {
+        if (body['text'] === undefined) return { state: 'live', messages: [] };
+        if (first) {
+          first = false;
+          await new Promise((resolve) => setTimeout(resolve, 20_000));
+          return refused(409, 'live_chat', 'Over.')();
+        }
+        return { state: 'live', messages: [] };
+      },
+    });
+    const sends = [store.actions.send('slow'), store.actions.send('second')];
+    await vi.advanceTimersByTimeAsync(21_000);
+    await Promise.all(sends);
+    expect(server.requests.some((request) => request.path === '/messages')).toBe(false);
+    expect(store.getSnapshot().draft).toBe('slow');
+  });
+
   it('gives way to delivery when the visitor leaves the page: what waits goes at once', async () => {
     for (const leave of ['the page', 'the chat'] as const) {
       const { arrived, live } = checked({ first: 5_000 });
