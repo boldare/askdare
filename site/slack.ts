@@ -1,4 +1,4 @@
-import { slackHandoff } from '@boldare/askdare-slack';
+import { slackLiveChannel } from '@boldare/askdare-slack';
 
 /**
  * Live chat in a Slack thread (ADR-0044, docs/handoff.md): each "Talk to a person" opens a thread in
@@ -11,7 +11,7 @@ const token = process.env.SLACK_BOT_TOKEN;
 const signingSecret = process.env.SLACK_SIGNING_SECRET;
 const channel = process.env.SLACK_HANDOFF_CHANNEL;
 
-export const slackLiveChannel =
+export const teamSlack =
   token && signingSecret && channel
-    ? slackHandoff({ token, signingSecret, channel, names: true, avatars: true })
+    ? slackLiveChannel({ token, signingSecret, channel, names: true, avatars: true })
     : undefined;

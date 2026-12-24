@@ -9,7 +9,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0003](0003-conversation-state.md) | Conversation state without a database | Accepted (spike S1; extended by ADR-0024) |
 | [0004](0004-threat-model.md) | Threat model for a public, anonymous chatbot | Accepted |
 | [0005](0005-embedding-model.md) | Embedding model (loader + iframe served by the route handler) | Accepted for 0.1 (storage rule and loader budget amended by ADR-0033) |
-| [0006](0006-support-matrix-and-versioning.md) | Support matrix and versioning policy | Accepted (React budget superseded by ADR-0023 and ADR-0028; 0.6 surface added 2026-11-25, 0.7 surface 2026-11-27, 0.8 surface 2026-11-30) |
+| [0006](0006-support-matrix-and-versioning.md) | Support matrix and versioning policy | Accepted (0.6 surface added 2026-11-25, 0.7 surface 2026-11-27, 0.8 surface 2026-11-30, 0.9 surface 2026-12-24; size budgets superseded by ADR-0049) |
 | [0007](0007-tooling.md) | Tooling | Accepted |
 | [0008](0008-ui-customization-and-themes.md) | UI customization layers and built-in themes | Accepted |
 | [0009](0009-visitor-identity.md) | Visitor identity with identify() | Accepted |
@@ -43,15 +43,16 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0037](0037-file-store.md) | Attachments in your own storage: the `FileStore` port and `@boldare/askdare-s3` | Accepted (task 0.8-x4; built in 0.8 by f1 to f3; amended as built) |
 | [0038](0038-tools.md) | More tools: remote MCP, `httpTool`, web search, and approving a call | Accepted (task 0.8-x5; built in 0.8 by t1 to t4; amended as built and by z1) |
 | [0039](0039-prompt-versions.md) | Prompt versions and A/B tests in `defineBot` | Accepted (task 0.8-x6; built in 0.8 by v1 to v4; amended as built) |
-| [0040](0040-studio.md) | Bots managed in a database: `@boldare/askdare-studio` | Proposed (waits on spike s12) |
-| [0041](0041-runtime-themes.md) | Themes switched at runtime | Accepted (task 0.9-x1; built by r1a to r1c and r2) |
-| [0042](0042-provider-profiles.md) | Provider profiles in the public API: `openRouter()`, and what a provider must pass to be listed | Accepted (task 0.9-x2, spike S6b; built for 0.10 by o1) |
-| [0043](0043-ai-sdk-and-ag-ui-adapters.md) | AI SDK UI and AG-UI on askdare's backend: adapters in the browser | Accepted (task 0.9-x3, spike s13; built in 0.9 by i1 and i2) |
-| [0044](0044-live-chat.md) | Live chat after a handoff, and the vendor adapters | Accepted (task 0.9-x4; decision 7's budget amended by ADR-0049) |
-| [0045](0045-ai-transparency.md) | AI Act Article 50: answers marked as AI-generated, and an honest "I'm an AI" | Accepted |
+| [0040](0040-studio.md) | Bots managed in a database: `@boldare/askdare-studio` | Accepted (spike s12; not built) |
+| [0041](0041-runtime-themes.md) | Themes switched at runtime | Accepted (task 0.9-x1; built in 0.9 by r1a to r1c and r2; amended as built) |
+| [0042](0042-provider-profiles.md) | Provider profiles in the public API: `openRouter()`, and what a provider must pass to be listed | Accepted (task 0.9-x2, spike S6b; built in 0.9 by o1) |
+| [0043](0043-ai-sdk-and-ag-ui-adapters.md) | AI SDK UI and AG-UI on askdare's backend: adapters in the browser | Accepted (task 0.9-x3, spike s13; built in 0.9 by i1 and i2; amended as built and by z1) |
+| [0044](0044-live-chat.md) | Live chat after a handoff, and the vendor adapters | Accepted (task 0.9-x4; built in 0.9 by h1 to h5; amended as built and by z1; decision 7's budget amended by ADR-0049) |
+| [0045](0045-ai-transparency.md) | AI Act Article 50: answers marked as AI-generated, and an honest "I'm an AI" | Accepted (task 0.9-x5; built in 0.9 by t1; amended as built) |
 | [0047](0047-native-adapters-and-state.md) | Claude directly from Anthropic, a provider and key per bot, and where conversation state lives | Accepted (decisions 3 and 4 wait on a spike) |
 | [0048](0048-agents-as-visitors.md) | Agents as visitors: the bot as an MCP server, and WebMCP from the loader | Proposed (for 0.15; waits on spike s14) |
 | [0049](0049-size-budgets.md) | Size budgets with headroom, and a hard budget for the loader | Accepted |
+| [0050](0050-consent-settings.md) | Consent before the chat, and chat events that wait for consent to analytics | Accepted (for 0.11) |
 
 ## Template
 

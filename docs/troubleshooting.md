@@ -26,6 +26,7 @@ The codes are stable. The texts are the English defaults; the widget shows them 
 | `unauthorized` | 401 | "Authentication is required.", or "We couldn’t confirm you’re human. Please try again." | [Session expired](#session-expired), [The human check fails](#the-human-check-fails) |
 | `session_expired` | 401 | "Your session has expired. Please try again." | [Session expired](#session-expired) |
 | `not_found` | 404 | "Not found.", or "This conversation is no longer available." | [The conversation is gone](#the-conversation-is-gone) |
+| `live_chat` | 409 | Nothing in askdare's own chat: the message goes to the person instead | [While a person is asked or writing](handoff.md#while-a-person-is-asked-or-writing). A chat built with the [AI SDK](ai-sdk.md#bots-with-live-chat) or [AG-UI](ag-ui.md#bots-with-live-chat) shows it as an error: give it a bot without `handoff.live` |
 | `content_blocked` | 422 | "This message cannot be processed.", or your own text | [Guardrails](guardrails.md): moderation or a hook blocked the message or the answer |
 | `rate_limited` | 429 | "Too many messages. Please wait a moment.", or a specific text | [Too many messages](#too-many-messages) |
 | `budget_exceeded` | 429 | "The assistant is unavailable for the rest of the day." | [Unavailable for the rest of the day](#unavailable-for-the-rest-of-the-day) |

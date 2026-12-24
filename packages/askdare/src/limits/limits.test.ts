@@ -768,10 +768,67 @@ describe('lockConversation', () => {
     await (await limits.lockConversation(bot, 'conv_2'))();
     await release();
     const again = await limits.lockConversation(bot, 'conv_1');
-    // A process that died mid-turn never releases: the hold ends after the deadline.
-    advance(bot.limits.turnTimeoutMs + 60_001);
+    // A process that died mid-turn never releases: the hold ends within twice the deadline.
+    advance(2 * (bot.limits.turnTimeoutMs + 60_000));
     await expect(limits.lockConversation(bot, 'conv_1')).resolves.toBeTypeOf('function');
     await again();
+  });
+
+  it('holds a turn for its whole deadline, whenever an earlier one began', async () => {
+    const holdMs = bot.limits.turnTimeoutMs + 60_000;
+    for (let start = 0; start < 2 * holdMs; start += holdMs / 6) {
+      const { limits, advance } = setup();
+      await (await limits.lockConversation(bot, 'conv_1'))();
+      advance(start);
+      const release = await limits.lockConversation(bot, 'conv_1');
+      for (let held = 0; held < 5; held += 1) {
+        advance(holdMs / 6);
+        await expect(limits.lockConversation(bot, 'conv_1')).rejects.toMatchObject({
+          code: 'rate_limited',
+        });
+      }
+      await release();
+      await expect(limits.lockConversation(bot, 'conv_1')).resolves.toBeTypeOf('function');
+    }
+  });
+
+  it('lets one of the turns that start together through', async () => {
+    const { limits } = setup();
+    const results = await Promise.allSettled(
+      [1, 2, 3].map(() => limits.lockConversation(bot, 'conv_1')),
+    );
+    expect(results.map(({ status }) => status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+      'rejected',
+    ]);
+  });
+
+  it('a release long after the hold expired lets no two later turns in', async () => {
+    const { limits, advance } = setup();
+    const late = await limits.lockConversation(bot, 'conv_1');
+    advance(3 * (bot.limits.turnTimeoutMs + 60_000));
+    await late();
+    await limits.lockConversation(bot, 'conv_1');
+    await expect(limits.lockConversation(bot, 'conv_1')).rejects.toMatchObject({
+      code: 'rate_limited',
+    });
+  });
+
+  it('holds nothing when the store fails halfway', async () => {
+    const memory = memoryStore();
+    let hits = 0;
+    const limits = createLimits({
+      store: {
+        shared: false,
+        hit: (...args) => {
+          hits += 1;
+          return hits === 2 ? Promise.reject(new Error('down')) : memory.hit(...args);
+        },
+      },
+    });
+    await expect(limits.lockConversation(bot, 'conv_1')).rejects.toThrow('down');
+    await expect(limits.lockConversation(bot, 'conv_1')).resolves.toBeTypeOf('function');
   });
 });
 

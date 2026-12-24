@@ -52,6 +52,14 @@ describe.skipIf(!token)('hubspotHandoff against HubSpot', () => {
     }
   }, 30_000);
 
+  it('passes the checks of askdare doctor', async () => {
+    expect(await hubspotHandoff({ token: token ?? '' }).diagnose()).toEqual([
+      expect.objectContaining({ status: 'ok' }),
+    ]);
+    const wrong = await hubspotHandoff({ token: 'pat-na1-not-a-key' }).diagnose();
+    expect(wrong).toEqual([expect.objectContaining({ status: 'fail' })]);
+  }, 20_000);
+
   it('creates the ticket, and takes the same report again as delivered', async () => {
     const send = hubspotHandoff({ token: token ?? '', owner, legalBasis });
     await send(report);

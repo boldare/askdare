@@ -18,6 +18,8 @@ export interface AccessToken {
 export interface TokenCache {
   /** A valid token, from the cache or a new exchange that handoffs at the same time share. */
   readonly get: (ms: number) => Promise<AccessToken | Failure>;
+  /** A new exchange, whatever the cache holds: whether Zendesk still takes the credentials. */
+  readonly renew: (ms: number) => Promise<AccessToken | Failure>;
   /** Forgets the token if it is still the cached one. */
   readonly drop: (value: string) => void;
 }
@@ -99,15 +101,20 @@ export function tokenCache(
     return issued;
   }
 
+  async function renew(ms: number): Promise<AccessToken | Failure> {
+    inFlight ??= exchange(ms).finally(() => {
+      inFlight = undefined;
+    });
+    const issued = await inFlight;
+    return isFailure(issued) ? issued : { value: issued.value, cached: false };
+  }
+
   return {
     async get(ms) {
       if (cached && Date.now() < cached.refreshAt) return { value: cached.value, cached: true };
-      inFlight ??= exchange(ms).finally(() => {
-        inFlight = undefined;
-      });
-      const issued = await inFlight;
-      return isFailure(issued) ? issued : { value: issued.value, cached: false };
+      return renew(ms);
     },
+    renew,
     drop(value) {
       if (cached?.value === value) cached = undefined;
     },

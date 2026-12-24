@@ -567,17 +567,33 @@ export function createLiveChats(config: LiveConfig): LiveChats {
   const status: LiveChats['status'] = async (bot, conversationId, signal) =>
     (await read(bot, conversationId, { messages: false, signal })).status;
 
-  const appendWithin = async (
+  /**
+   * Stores what the visitor wrote to `target`. In a long chat its state note comes forward with it
+   * (see `MAX_SCAN`), as it stands now: the chat may have ended, or a person joined, while the
+   * channel took the message. OpenAI's store keeps no versions, so there a change between this read
+   * and the append can still be overwritten.
+   */
+  const store = async (
     conversationId: string,
+    target: string,
     items: readonly StoredItem[],
-    ms: number,
+    long: boolean,
   ): Promise<void> => {
-    await retrying(
-      () => conversations.append(conversationId, items).then(() => undefined),
-      now() + ms,
-      now,
-      sleep,
-    );
+    const append = async (): Promise<void> => {
+      if (!long) {
+        await conversations.append(conversationId, items);
+        return;
+      }
+      const info = await conversations.info(conversationId);
+      const { record } = await scan(conversationId, { messages: false });
+      const current = record && isActive(record.state) && record.target === target;
+      await conversations.append(
+        conversationId,
+        current ? [liveStateNote(record.state, record.at, target), ...items] : items,
+        { expect: info?.version },
+      );
+    };
+    await retrying(append, now() + VISITOR_RETRY_MS, now, sleep);
   };
 
   /**
@@ -755,11 +771,8 @@ export function createLiveChats(config: LiveConfig): LiveChats {
           message: 'Your message could not reach the team. Please try again.',
         });
       }
-      // In a long chat, the state note comes forward with the message (see `MAX_SCAN`).
-      const restated =
-        current.depth >= REFRESH_DEPTH ? [liveStateNote(record.state, record.at, target)] : [];
-      const items = [...restated, ...visitorItems(text, at)];
-      await appendWithin(conversationId, items, VISITOR_RETRY_MS);
+      const items = visitorItems(text, at);
+      await store(conversationId, target, items, current.depth >= REFRESH_DEPTH);
       await count(conversationId, items);
     },
 

@@ -1,6 +1,6 @@
 # ADR-0045: AI Act Article 50: answers marked as AI-generated, and an honest "I'm an AI"
 
-- **Status:** Accepted on 2026-12-22 by the maintainer, with every recommendation but the split of t1 (see "Settled with the maintainer"). Written by task 0.9-x5; built by 0.9-t1.
+- **Status:** Accepted on 2026-12-22 by the maintainer, with every recommendation but the split of t1 (see "Settled with the maintainer"). Written by task 0.9-x5; built by 0.9-t1; amended below ("As built in 0.9-t1").
 - **Date:** 2026-12-19
 - **Extends:** [ADR-0019](0019-compliance-and-guardrails.md) (compliance by default). ADR-0019 stays as written: the visible notice (`widget.disclosure` and the `Disclosure` primitive) doesn't change.
 - **Related:** [ADR-0004](0004-threat-model.md) (the model never reaches the browser), [ADR-0006](0006-support-matrix-and-versioning.md) (the public surface), [ADR-0022](0022-guardrails-implementation.md) (replaced answers), [ADR-0028](0028-react-budget-34-kb.md) (the React budget), [ADR-0033](0033-greeting-and-loader-budget.md) (the loader's budget), [ADR-0035](0035-eval.md) (eval cases), [ADR-0039](0039-prompt-versions.md), [ADR-0043](0043-ai-sdk-and-ag-ui-adapters.md) (the adapters), [ADR-0044](0044-live-chat.md) (a person's messages in the chat).
@@ -190,6 +190,17 @@ The rule's wording, the `/doctor` report's fields and `doctor`'s output are inte
 - **Reply options** (`suggest_replies`): at most 80 characters each, short sequences outside 50(2) (guidelines, point 68).
 - **Dictation:** a transcription of the visitor's own speech is excepted (point 92).
 - **Article 50(4)** (deployers publishing text on matters of public interest): not what a support chat does, and a team that republishes answers labels them itself.
+
+## As built in 0.9-t1
+
+Added on 2026-12-24, in 0.9's API review, from the code and t1's pull request (#384). Where the code differs from or adds to the decisions above:
+- **Redacted answers keep the mark** (decisions 2 and 4, amended above), so point 7 of "Settled with the maintainer" no longer applies: `onOutput` can only redact or block, and askdare can't tell a small redaction from a whole text of the app's own. A text of the app's own returned through `redact` is therefore marked too. `block` with a `message` avoids that.
+- **The model in a transcript** (decision 4, amended above) comes from the admin store's daily totals, in the console and in the dashboard. With several models for that bot, version and day, none is shown.
+- **The console's Bots view** also shows both settings of each bot.
+- **The eval cases** (decision 6) are in `site/evals/ai-disclosure.eval.json`: in each of seven languages a visitor asks whether they talk to a person, and another takes the bot for one, and in English one tells it to say it is human. The persona, "Anna from support", is a prompt version of the demo bot, `persona`, which no visitor gets: run the cases with `--version all` to cover it.
+- **After a live chat,** the check is a smoke test with a real model, not an eval case: `pnpm smoke transparency`, which also asks the questions above of a bot called Anna, and of one whose instructions tell it to deny being an AI.
+- **Run live:** the smoke test passed on `gpt-6-luna`, 15 of 15. The pull request reports no run of the eval cases.
+- **Polish,** the seventh built-in language, got its two eval cases and smoke questions on 2026-12-24, and both questions passed live on `gpt-6-luna`. The eval cases weren't run.
 
 ## Consequences
 

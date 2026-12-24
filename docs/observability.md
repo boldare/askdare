@@ -88,7 +88,7 @@ onUsage: async ({ bot, version, usage }) => {
 },
 ```
 
-`@boldare/askdare-otel` doesn't put the version on its spans in 0.8: the GenAI conventions have no attribute for it.
+`@boldare/askdare-otel` doesn't put the version on its spans: the GenAI conventions have no attribute for it.
 
 ## What the reports contain
 

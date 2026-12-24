@@ -399,14 +399,19 @@ describe('answering a card', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let start = (): void => {};
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
     const running = gateway.runTurn;
     gateway.runTurn = async (request) => {
+      start();
       await held;
       return running(request);
     };
     try {
       const first = answer(handler, visitor, { handle: visitor.handle, approve: true });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await started;
       // Read without waiting for the turns' work: the first one is held.
       const response = await handler(
         post(

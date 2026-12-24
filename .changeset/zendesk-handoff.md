@@ -10,5 +10,6 @@ New package `@boldare/askdare-zendesk`: a handoff transport that turns each requ
 - It signs in with OAuth client credentials, since Zendesk's API tokens stop working on 2027-04-30. It asks for a 30-minute token with the `tickets:write` scope and keeps it in memory until shortly before it expires.
 - Each ticket request sends the handoff's `id` as `Idempotency-Key`, so a retry within two hours returns the first ticket. A `429`, a `5xx` or a network error gets one retry within the handoff's ten seconds. Any other failure throws, so the handoff ends `failed` or `saved`.
 - It logs nothing, and its errors carry no visitor text, client secret or token. It has no dependencies.
+- `npx @boldare/askdare doctor` checks the subdomain, the client and its scope by asking for a token, and creates no ticket.
 
 The README shows how to create the OAuth client with a dedicated agent. See [Handoff to a person](https://askdare.vercel.app/docs/handoff#zendesk).

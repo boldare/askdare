@@ -1,6 +1,6 @@
 # ADR-0042: Provider profiles in the public API: `openRouter()`, and what a provider must pass to be listed
 
-- **Status:** Accepted, for 0.10 (moved from 0.9 on 2026-12-24). The probes ran that day on OpenRouter; helping.io's wait for a key, and it isn't listed whatever they show (decision 9).
+- **Status:** Accepted, for 0.9. The probes ran on OpenRouter on 2026-12-24; helping.io's wait for a key, and it isn't listed whatever they show (decision 9).
 - **Date:** 2026-12-22
 - **Extends:** [ADR-0026](0026-provider-path.md), decisions 2, 3, 6 and 7. That ADR settled the mechanism (a profile of `src/openai/`, stateless, for verified models only); this one settles what an app writes. The accepted text stays as it is.
 - **Extended by:** [ADR-0047](0047-native-adapters-and-state.md): `provider` also takes a function that picks a provider and key per bot (decision 1 here).
@@ -33,7 +33,7 @@ What an app writes:
 ```ts
 import { createChatHandler, openRouter } from '@boldare/askdare/next';
 
-export const { GET, POST, DELETE, OPTIONS } = createChatHandler({
+export const { GET, POST, DELETE } = createChatHandler({
   bots: [support],
   conversations: postgresConversations(),
   provider: openRouter({

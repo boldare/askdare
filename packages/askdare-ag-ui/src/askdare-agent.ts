@@ -1,6 +1,6 @@
 import { AbstractAgent, type BaseEvent, type Message, type RunAgentInput } from '@ag-ui/client';
 import type { ChatConfig } from '@boldare/askdare/next';
-import { readFormReply, readHandoffReply } from '@boldare/askdare-client';
+import { readFormReply, readHandoffReply, SessionRefused } from '@boldare/askdare-client';
 import { Observable } from 'rxjs';
 import { type Core, createCore, historyError, textFor } from './core';
 import { historyMessages } from './history';
@@ -38,7 +38,7 @@ function stoppable(
       subscriber.complete();
     };
     running.add(stop);
-    core.running.add(stop);
+    core.running.set(controller.signal, stop);
     work((event) => {
       if (!controller.signal.aborted) subscriber.next(event);
     }, controller.signal).then(
@@ -47,16 +47,27 @@ function stoppable(
     );
     return () => {
       running.delete(stop);
-      core.running.delete(stop);
+      core.running.delete(controller.signal);
       controller.abort();
     };
   });
 }
 
-/** Ends what is under way: it belongs to a conversation that is gone. */
+/** Makes `agent` one of those that share `core`. */
+function share(agent: AbstractAgent, core: Core): void {
+  cores.set(agent, core);
+  core.agents.add(new WeakRef(agent));
+}
+
+/** Ends what is under way: it belongs to a conversation that is gone, as do its approval cards. */
 function drop(core: Core, running: Iterable<() => void>): void {
   core.card = undefined;
   for (const stop of running) stop();
+  for (const reference of core.agents) {
+    const agent = reference.deref();
+    if (agent) agent.pendingInterrupts = [];
+    else core.agents.delete(reference);
+  }
 }
 
 /**
@@ -76,7 +87,7 @@ export class AskdareAgent extends AbstractAgent {
     } = options;
     const core = createCore(options);
     super(agent);
-    cores.set(this, core);
+    share(this, core);
   }
 
   run(input: RunAgentInput): Run {
@@ -100,7 +111,7 @@ export class AskdareAgent extends AbstractAgent {
   /** A copy on the same conversation, thread and record of sent messages. */
   override clone(): AskdareAgent {
     const clone: AskdareAgent = super.clone();
-    cores.set(clone, coreOf(this));
+    share(clone, coreOf(this));
     return clone;
   }
 
@@ -119,9 +130,11 @@ export class AskdareAgent extends AbstractAgent {
     if (options.signal?.aborted) abort();
     options.signal?.addEventListener('abort', abort, { once: true });
     const stop = (): void => controller.abort();
-    core.running.add(stop);
+    core.running.set(controller.signal, stop);
     const dropped = (): boolean => controller.signal.aborted && !options.signal?.aborted;
     try {
+      const problem = await core.client.settle();
+      if (problem) throw new SessionRefused(problem);
       const page = await core.client.loadHistory(controller.signal, options.before);
       if (dropped()) throw controller.signal.reason;
       for (const message of page.messages) {
@@ -135,7 +148,7 @@ export class AskdareAgent extends AbstractAgent {
       if (dropped()) throw controller.signal.reason;
       throw new Error(historyError(core, error).message, { cause: error });
     } finally {
-      core.running.delete(stop);
+      core.running.delete(controller.signal);
       options.signal?.removeEventListener('abort', abort);
     }
   }
@@ -178,14 +191,16 @@ export class AskdareAgent extends AbstractAgent {
 
   /**
    * Signs the visitor in with a token from the app's backend, or out with null. Resolves to true
-   * when the stored conversation is gone from this browser: clear the messages then. Runs and
+   * when the stored conversation is gone from this browser, or the session request failed and
+   * nobody knows yet whose it is: clear the messages then, and load the history again. Runs and
    * history loads under way belonged to it, so they have ended with no further event.
    */
   async identify(token: string | null): Promise<boolean> {
     const core = coreOf(this);
     // What starts while the session changes already goes out as the next person.
-    const previous = [...core.running];
-    const gone = await core.client.identify(token);
+    const previous = [...core.running.values()];
+    // While the session request fails, nobody knows whose conversation it is: gone, to be safe.
+    const gone = (await core.client.identify(token)) || core.client.unsettled;
     if (gone) drop(core, previous);
     return gone;
   }
@@ -216,7 +231,7 @@ export class AskdareAgent extends AbstractAgent {
   deleteConversation(): Promise<void> {
     const core = coreOf(this);
     // Before the request: an answer's end would store the conversation's token again.
-    drop(core, core.running);
+    drop(core, [...core.running.values()]);
     return core.client.deleteConversation();
   }
 }

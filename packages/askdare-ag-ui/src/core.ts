@@ -1,4 +1,4 @@
-import { type BaseEvent, EventType } from '@ag-ui/client';
+import { type AbstractAgent, type BaseEvent, EventType } from '@ag-ui/client';
 import type { ChatConfig } from '@boldare/askdare/next';
 import {
   browserStorage,
@@ -26,7 +26,9 @@ export interface Core {
   /** The latest answer's card while it waits. */
   card: PendingCard | undefined;
   /** Runs and history loads under way: what they bring belongs to the conversation they began in. */
-  readonly running: Set<() => void>;
+  readonly running: Map<AbortSignal, () => void>;
+  /** The agent and its clones, each with its own `pendingInterrupts`. */
+  readonly agents: Set<WeakRef<AbstractAgent>>;
   warned: boolean;
   handoffs: number;
   switches: number;
@@ -51,7 +53,8 @@ export function createCore(options: AskdareAgentOptions): Core {
     threadId: undefined,
     sent: new Set(),
     card: undefined,
-    running: new Set(),
+    running: new Map(),
+    agents: new Set(),
     warned: false,
     handoffs: 0,
     switches: 0,
@@ -70,14 +73,33 @@ export function createCore(options: AskdareAgentOptions): Core {
 
 /**
  * Makes `threadId` the conversation's thread (ADR-0043, settled question 6). The first one keeps
- * the stored conversation. Any other starts a new one, as "New chat" does in the widget.
+ * the stored conversation. Any other starts a new one, as "New chat" does in the widget, and ends
+ * what else is under way: its end would store the previous conversation's token again. `own` is
+ * the signal of the run that names the thread.
  */
-export function adoptThread(core: Core, threadId: string): void {
+export function adoptThread(core: Core, threadId: string, own: AbortSignal): void {
   if (core.threadId !== undefined && core.threadId !== threadId) {
+    for (const [signal, stop] of [...core.running]) if (signal !== own) stop();
     core.client.reset();
     core.card = undefined;
   }
   core.threadId = threadId;
+}
+
+/**
+ * After an `identify` whose session request failed: opens that session first, since a request
+ * begun under the previous visitor goes nowhere. Resolves to false when the run ended here.
+ */
+export async function settled(
+  core: Core,
+  emit: (event: BaseEvent) => void,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (!core.client.unsettled) return true;
+  const problem = await core.client.settle();
+  if (signal.aborted) return false;
+  if (problem) emit(runError(problem));
+  return !problem;
 }
 
 /** The error a failed `POST /history` shows, as the widget words it. */

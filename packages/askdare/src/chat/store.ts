@@ -746,7 +746,7 @@ export function createChatStore(
         const problem = await client.settle();
         if (!here()) return;
         if (problem) {
-          set({ error: problem });
+          set({ error: problem.message });
           return;
         }
       }

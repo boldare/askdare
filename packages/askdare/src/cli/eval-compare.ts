@@ -46,7 +46,7 @@ export type CaseStatus = 'pass' | 'fail' | 'flaky' | 'error' | 'skipped';
  */
 export type CaseChange = 'regression' | 'fix' | 'new' | 'changed';
 
-/** The graded checks against the baseline; they inform and never gate in 0.8 (decision 3). */
+/** The graded checks against the baseline; they inform and never gate (ADR-0035, decision 3). */
 export type GradedChange = 'regression' | 'fix' | 'grader changed';
 
 export interface CaseVerdict {
@@ -315,7 +315,7 @@ export interface ExitRules {
 /**
  * The exit code (ADR-0035, decision 4): 2 when the run couldn't run or finish; 1 on a regression,
  * a forbidden string, or a case that fails every run without a baseline (or with `--fail-on fail`);
- * else 0. Graded checks count towards none of these in 0.8.
+ * else 0. Graded checks count towards none of these.
  */
 export function exitCode(verdicts: readonly CaseVerdict[], rules: ExitRules): 0 | 1 | 2 {
   if (rules.incomplete) return 2;

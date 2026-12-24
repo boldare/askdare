@@ -141,7 +141,7 @@ What the model passes to a tool, which can include what the visitor typed, goes 
 
 ## Requirements
 
-`@boldare/askdare` 0.8 or later, `zod` 4, Node.js 22 or later, on the Node.js runtime.
+`@boldare/askdare` of the same minor, `zod` 4, Node.js 22 or later, on the Node.js runtime.
 
 ## License
 

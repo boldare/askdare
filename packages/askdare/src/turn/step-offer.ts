@@ -39,6 +39,10 @@ export function callsFunctions(
 export const LAST_STEP_RULE =
   "This is the last step of the turn: no function can be called now, so write your answer to the visitor. If they asked for something only a function does, such as handing them over to a person or showing a form, say in one sentence that it can't be done in this answer and that they can ask for it again.";
 
+/** The stored output of a call the model made on the last step anyway: it never ran. */
+export const LAST_STEP_REFUSED =
+  'Not run: no function could be called on the last step of the turn.';
+
 /** Added to `LAST_STEP_RULE` when the last step may still run a hosted search. */
 export const LAST_STEP_SEARCH_RULE =
   'Search only for facts to answer with, never for a way to do what only a function does.';

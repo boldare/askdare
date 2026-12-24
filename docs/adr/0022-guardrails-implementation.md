@@ -36,7 +36,7 @@ With `store: true`, a turn is written to the OpenAI conversation as it runs.
    - For these bots, history shows an answer only when a note settles it: allowed answers as they were, the replacement instead of a replaced answer, nothing for a withheld one. Answers no note settled stay hidden, including the latest turn while it is checked. A replaced or withheld turn shows no tool cards or reply options.
    - Only developer items count as notes, and only with their exact fixed text, so neither visitors nor the model can forge one.
    - Bots without output checks write no notes and read history exactly as before (withheld and replaced notes left by an earlier configuration still apply).
-6. **One turn at a time per conversation, for bots with output checks.** Each note settles the answers before it in its turn, so two concurrent turns on one conversation could settle each other's answers. A turn takes a hold on its conversation in the rate-limit store (key per conversation, window `turnTimeoutMs` plus a minute so a dead process can't keep it) before it starts, or right after creating a new conversation and before its handle leaves the server. A second turn gets `rate_limited` with the existing `error.rate_limited` text. The hold is released when the turn ends.
+6. **One turn at a time per conversation, for bots with output checks.** Each note settles the answers before it in its turn, so two concurrent turns on one conversation could settle each other's answers. A turn takes a hold on its conversation in the rate-limit store (for `turnTimeoutMs` plus a minute at least and twice that at most, so a dead process can't keep it; amended on 2026-12-24, see below) before it starts, or right after creating a new conversation and before its handle leaves the server. A second turn gets `rate_limited` with the existing `error.rate_limited` text. The hold is released when the turn ends.
 7. **`toolResults: 'untrusted'`** wraps successful tool results as `{"untrusted_tool_result": …}` and adds one rule to the instructions of bots with tools. History unwraps them. File search results are not wrapped.
 
 ## Consequences
@@ -57,3 +57,7 @@ With `store: true`, a turn is written to the OpenAI conversation as it runs.
 - **Notes only for withheld or replaced answers (fail open):** an answer still being checked, or whose check never finished, would show in the history.
 - **The replacement inside the developer note:** model-derived text would gain developer authority on later turns.
 - **Passing cards and reply options to `onOutput`:** a larger hook contract for little gain; dropping them on redact is simpler and safe.
+
+## Amended on 2026-12-24 (the security review of 0.9)
+
+- **Decision 6, the hold:** one counter per conversation didn't hold a turn for its whole deadline. A counter's window starts at its first hit and outlives the release, so a turn that began near the end of an earlier turn's window lost its hold within seconds, and a release after the window left the count at -1, which let two later turns in. A turn now holds two counters, one for the current stretch of `turnTimeoutMs` plus a minute and one for the next, and releases exactly those. It costs one more store call to take and one more to release. A process that dies mid-turn keeps its conversation for up to twice that time, 6 minutes by default, instead of 3.

@@ -25,7 +25,7 @@ import { CitationRegistry, storedCitation } from './citation-registry';
 import { guardedInstructions } from './instructions';
 import { ItemTurn, storedOutputs } from './item-turn';
 import type { CallOutput, FunctionCall, PortStep, StepOffer, TurnPort } from './port';
-import { callsFunctions, lastStepRule } from './step-offer';
+import { callsFunctions, LAST_STEP_REFUSED, lastStepRule } from './step-offer';
 import { WebSearchSteps } from './web-search-steps';
 
 /** A provider store's calls send no file store's files. */
@@ -243,6 +243,19 @@ async function turn<Step extends PortStep>(
         ...(outcome.lostAttempt ? { costPartial: true } : {}),
         ...(outcome.usageKnown ? {} : { usageMissing: true }),
       });
+      // The last step allows no function, but a provider may not hold its model to that. Such a call
+      // never runs, and no step follows, so the turn stays within its limits and budget (T51).
+      if (
+        last &&
+        outcome.functionCalls.some((call) => call.name !== SUGGEST_REPLIES || !outcome.textItemId)
+      ) {
+        const refused = outcome.functionCalls.map(
+          (call): CallOutput => ({ callId: call.callId, output: LAST_STEP_REFUSED }),
+        );
+        if (replay) await replay.record(outcome, port.stored(outcome, undefined), refused);
+        else await storeOutputs(request, refused);
+        return { reason: 'max_steps', usage, ...replay?.state };
+      }
       const suggestions: FunctionCall[] = [];
       const shows: FunctionCall[] = [];
       const handoffs: FunctionCall[] = [];

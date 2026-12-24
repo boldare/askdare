@@ -1,4 +1,4 @@
-import type { ChatHandoffReport } from '@boldare/askdare/next';
+import type { ChatHandoffReport, HandoffTransport } from '@boldare/askdare/next';
 import {
   commonFailure,
   discard,
@@ -142,7 +142,7 @@ async function refusal(
 export function createZendeskHandoff(
   options: ZendeskHandoffOptions,
   timings: ZendeskTimings,
-): (report: ChatHandoffReport) => Promise<void> {
+): ((report: ChatHandoffReport) => Promise<void>) & Required<Pick<HandoffTransport, 'diagnose'>> {
   const origin = `https://${parseSubdomain(options.subdomain)}.zendesk.com`;
   const clientId = parseCredential('clientId', options.clientId);
   const clientSecret = parseCredential('clientSecret', options.clientSecret);
@@ -150,7 +150,7 @@ export function createZendeskHandoff(
   const tags = parseTags(options.tags);
   const tokens = tokenCache(origin, clientId, clientSecret, timings.retryDelayMs);
 
-  return async (report) => {
+  const deliver = async (report: ChatHandoffReport): Promise<void> => {
     const deadline = Date.now() + timings.budgetMs;
     const body = ticketJson(report, { tags, groupId });
 
@@ -199,16 +199,36 @@ export function createZendeskHandoff(
       if (pause > 0) await wait(pause);
     }
   };
+
+  // What `askdare doctor` asks Zendesk: a token, which only the right subdomain, credentials and
+  // scope get. It creates no ticket, and the scope can't read groups, so `groupId` isn't checked.
+  const diagnose: HandoffTransport['diagnose'] = async () => {
+    const token = await tokens.renew(timings.timeoutMs);
+    if (!isFailure(token)) {
+      return [
+        {
+          status: 'ok',
+          title: `Zendesk gives the OAuth client a token with the scope ${ZENDESK_SCOPE}.`,
+        },
+      ];
+    }
+    // Only an outage or a rate limit is worth another try: the rest is the setup.
+    const passing = token.retryAfterMs !== undefined;
+    return [{ status: passing ? 'warn' : 'fail', title: token.error.message }];
+  };
+
+  return Object.assign(deliver, { diagnose });
 }
 
 /**
  * A handoff transport that creates a Zendesk ticket per report, with the visitor as requester
  * and the report in a private note. It signs in with OAuth client credentials. A network error,
  * a `429` or a `5xx` gets one retry within the handoff's ten seconds, under the same
- * `Idempotency-Key`. Throws when no ticket was created.
+ * `Idempotency-Key`. Throws when no ticket was created. `askdare doctor` checks the subdomain, the
+ * client and its scope through its `diagnose`.
  */
 export function zendeskHandoff(
   options: ZendeskHandoffOptions,
-): (report: ChatHandoffReport) => Promise<void> {
+): ((report: ChatHandoffReport) => Promise<void>) & Required<Pick<HandoffTransport, 'diagnose'>> {
   return createZendeskHandoff(options, TIMINGS);
 }

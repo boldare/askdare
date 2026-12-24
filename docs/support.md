@@ -11,6 +11,7 @@ What askdare is tested with and promises to keep working. The reasoning is in [A
 | React | 19 (only for `@boldare/askdare/react`, an optional peer) | 18 |
 | OpenTelemetry | `@opentelemetry/api` 1.3 or later, for `@boldare/askdare-otel` | |
 | zod | 4.1 or later | 3 |
+| Model provider | OpenAI, or [OpenRouter](providers.md) for the models listed there, with a conversation store of your own | Other endpoints |
 | AI SDK | `ai` 7.1 or later within 7, for `@boldare/askdare-ai-sdk` | 6 and older |
 | AG-UI | `@ag-ui/client` 1.0.5 or later within 1, with `rxjs` 7.8.1 or later within 7 (the `rxjs` that `@ag-ui/client` pins keeps one copy), for `@boldare/askdare-ag-ui` | 0.x |
 | TypeScript | 5.9, 6.0 and 7.0 | |
@@ -34,9 +35,9 @@ Every release is tested automatically in Chromium, Firefox and WebKit, and on tw
 
 | | Gzipped | Budget |
 | --- | --- | --- |
-| The loader (`widget.js`), on every page | about 5.3 KB, plus the bot's launcher look | 5.5 KB |
-| The chat itself, when the visitor opens it | about 38 KB, plus 6 KB of styles | 50 KB and 8 KB |
-| `@boldare/askdare/react` in your app's bundle, without React itself | about 28 KB; about 8 KB with only `Root` and the hooks | 34 KB and 12 KB |
+| The loader (`widget.js`), on every page | about 5.4 KB, plus the bot's launcher look | 5.5 KB |
+| The chat itself, when the visitor opens it | about 48 KB, plus 7 KB of styles | 51 KB and 9 KB |
+| `@boldare/askdare/react` in your app's bundle, without React itself | about 38 KB; about 14 KB with only `Root` and the hooks | 39 KB and 15 KB |
 | One theme's fonts, from your app | up to 82 KB | 82 KB |
 
 The build fails when one of these grows past its budget.

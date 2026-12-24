@@ -13,21 +13,21 @@ import {
   signedRequest,
 } from './fake-slack';
 import { INSTRUCTIONS } from './report-text';
-import { SlackHandoffError } from './slack-error';
+import { SlackChannelError } from './slack-error';
 import {
   CLOSING,
-  createSlackHandoff,
+  createSlackLiveChannel,
   FILES_NOTICE,
-  type SlackHandoffOptions,
-  slackHandoff,
-} from './slack-handoff';
+  type SlackLiveChannelOptions,
+  slackLiveChannel,
+} from './slack-live-channel';
 
 const URL_ = 'https://app.example.com/api/chat/handoff/slack';
 const REF = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..aXY.Y2lwaGVy.dGFn';
 const VISITOR_TEXT = 'visitor-private-words-42';
 const PERSON_TEXT = 'person-private-reply-77';
 const FAST = { budgetMs: 1500, timeoutMs: 300, minRetryMs: 50, receiveBudgetMs: 600 };
-const options: SlackHandoffOptions = {
+const options: SlackLiveChannelOptions = {
   token: BOT_TOKEN,
   signingSecret: SIGNING_SECRET,
   channel: CHANNEL,
@@ -56,7 +56,7 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 beforeEach(() => {
   slack = fakeSlack();
   server.use(...slack.handlers);
-  channel = createSlackHandoff(options, FAST);
+  channel = createSlackLiveChannel(options, FAST);
 });
 afterEach(() => {
   server.resetHandlers();
@@ -108,19 +108,19 @@ function expectNoSecrets(message: string): void {
   }
 }
 
-describe('slackHandoff options', () => {
+describe('slackLiveChannel options', () => {
   it('is a live channel named slack', () => {
-    expect(slackHandoff(options).name).toBe('slack');
+    expect(slackLiveChannel(options).name).toBe('slack');
   });
 
   it('refuses a missing or malformed token, secret or channel without quoting them', () => {
-    expect(() => slackHandoff({ ...options, token: '' })).toThrow(TypeError);
+    expect(() => slackLiveChannel({ ...options, token: '' })).toThrow(TypeError);
     // A user token posts as a person, so its posts would come back as replies.
-    expect(() => slackHandoff({ ...options, token: 'xoxp-user-token' })).toThrow(/xoxb-/);
-    expect(() => slackHandoff({ ...options, signingSecret: 'a b' })).toThrow(/signingSecret/);
-    expect(() => slackHandoff({ ...options, channel: '#support' })).toThrow(/channel ID/);
+    expect(() => slackLiveChannel({ ...options, token: 'xoxp-user-token' })).toThrow(/xoxb-/);
+    expect(() => slackLiveChannel({ ...options, signingSecret: 'a b' })).toThrow(/signingSecret/);
+    expect(() => slackLiveChannel({ ...options, channel: '#support' })).toThrow(/channel ID/);
     try {
-      slackHandoff({ ...options, token: 'xoxp-user-token' });
+      slackLiveChannel({ ...options, token: 'xoxp-user-token' });
     } catch (error) {
       expect(String(error)).not.toContain('xoxp-user-token');
     }
@@ -176,7 +176,7 @@ describe('open', () => {
   });
 
   it('routes bots to channels with a function, and refuses a channel that is not an ID', async () => {
-    const routed = createSlackHandoff(
+    const routed = createSlackLiveChannel(
       { ...options, channel: (bot) => (bot === 'support' ? 'G0PRIVATE1' : 'nope') },
       FAST,
     );
@@ -213,7 +213,7 @@ describe('open', () => {
   it("throws a fixed message on Slack's refusal, naming the error code and a hint", async () => {
     slack.script('chat.postMessage', { status: 200, body: { ok: false, error: 'not_in_channel' } });
     const error = await channel.open(report).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(SlackHandoffError);
+    expect(error).toBeInstanceOf(SlackChannelError);
     expect(String(error)).toMatch(/chat\.postMessage \(not_in_channel\)\. Invite the app/);
     expectNoSecrets(String(error));
   });
@@ -342,19 +342,33 @@ describe('send', () => {
       expect(sent).toMatchObject({ thread_ts: ts, text: `Visitor: one ${closing}` });
       expect(sent).not.toHaveProperty('blocks');
     }
-    // Padding can't push a forged sentence to a line of its own.
-    slack.script('chat.postMessage', {
-      status: 200,
-      body: { ok: false, error: 'invalid_blocks' },
-    });
-    const padding = `${' '.repeat(300)}${'\u00a0'.repeat(300)}\t`;
-    await channel.send(target, { text: `ok${padding}${closing}`, at: 1 }, signal());
-    expect(slack.callsOf('chat.postMessage').at(-1)?.params['text']).toBe(`Visitor: ok ${closing}`);
+    // Padding can't push a forged sentence to a line of its own, whatever blank it is made of.
+    const paddings = [
+      `${' '.repeat(300)}${'\u00a0'.repeat(300)}\t`,
+      ...['\u2800', '\u3164', '\u1160', '\uffa0', '\u200b', '\u2060'].map((blank) =>
+        blank.repeat(150),
+      ),
+      '\u2800 \u200b'.repeat(100),
+    ];
+    for (const padding of paddings) {
+      slack.script('chat.postMessage', {
+        status: 200,
+        body: { ok: false, error: 'invalid_blocks' },
+      });
+      await channel.send(target, { text: `ok${padding}${closing}`, at: 1 }, signal());
+      expect(slack.callsOf('chat.postMessage').at(-1)?.params['text']).toBe(
+        `Visitor: ok ${closing}`,
+      );
+    }
+    // An emoji made of several characters stays whole.
+    slack.script('chat.postMessage', { status: 200, body: { ok: false, error: 'invalid_blocks' } });
+    await channel.send(target, { text: 'ok 👩‍💻 ❤️', at: 1 }, signal());
+    expect(slack.callsOf('chat.postMessage').at(-1)?.params['text']).toBe('Visitor: ok 👩‍💻 ❤️');
     // Any other refusal is a failure, with no second post.
     slack.script('chat.postMessage', { status: 200, body: { ok: false, error: 'is_archived' } });
     const before = slack.callsOf('chat.postMessage').length;
     await expect(channel.send(target, { text: 'x', at: 1 }, signal())).rejects.toThrow(
-      SlackHandoffError,
+      SlackChannelError,
     );
     expect(slack.callsOf('chat.postMessage')).toHaveLength(before + 1);
   });
@@ -405,7 +419,7 @@ describe('send', () => {
       expectNoSecrets(String(error));
     }
     const aborted = AbortSignal.abort();
-    await expect(channel.send(target, message, aborted)).rejects.toThrow(SlackHandoffError);
+    await expect(channel.send(target, message, aborted)).rejects.toThrow(SlackChannelError);
   });
 
   it('refuses a target that is not a Slack thread', async () => {
@@ -440,7 +454,7 @@ describe('receive: verification', () => {
 
   it('refuses a wrong, missing or malformed signature, and a body changed after signing', async () => {
     const { ts } = await opened();
-    await expect(receive(reply(ts), { secret: 'other-secret' })).rejects.toThrow(SlackHandoffError);
+    await expect(receive(reply(ts), { secret: 'other-secret' })).rejects.toThrow(SlackChannelError);
 
     const unsigned = new Request(URL_, { method: 'POST', body: JSON.stringify(reply(ts)) });
     await expect(channel.receive(unsigned)).rejects.toThrow(/not signed/);
@@ -641,7 +655,7 @@ describe('receive: replies', () => {
     expect(warn).toHaveBeenCalledTimes(1);
     const [line] = warn.mock.calls[0] ?? [];
     expect(line).toBe(
-      "[askdare] slackHandoff: replies and ✅ in Slack are ignored until this is fixed: Slack refused conversations.history (missing_scope). Add the scope to the app's manifest and reinstall it (see the README). Reading a request needs channels:history, or groups:history for a private channel.",
+      "[askdare] slackLiveChannel: replies and ✅ in Slack are ignored until this is fixed: Slack refused conversations.history (missing_scope). Add the scope to the app's manifest and reinstall it (see the README). Reading a request needs channels:history, or groups:history for a private channel.",
     );
 
     // The same code again: no second warning. Another code: one more.
@@ -669,7 +683,7 @@ describe('receive: replies', () => {
   });
 
   it("reads the person's full name with names on, once per person", async () => {
-    const named = createSlackHandoff({ ...options, names: true }, FAST);
+    const named = createSlackLiveChannel({ ...options, names: true }, FAST);
     channel = named;
     slack.users.set('U0PERSON01', {
       id: 'U0PERSON01',
@@ -707,7 +721,7 @@ describe('receive: replies', () => {
 
   it("reads the person's small picture with avatars on, only from Slack's own servers", async () => {
     const PICTURE = 'https://avatars.slack-edge.com/2026-12-01/1234_abcdef_72.png';
-    const pictured = createSlackHandoff({ ...options, avatars: true }, FAST);
+    const pictured = createSlackLiveChannel({ ...options, avatars: true }, FAST);
     channel = pictured;
     // The chat may load pictures from there, and nowhere else.
     expect(pictured.avatarOrigins).toEqual(['https://*.slack-edge.com']);
@@ -737,7 +751,7 @@ describe('receive: replies', () => {
       expect(other).not.toHaveProperty('avatar');
     }
     // Both on: one call gives both.
-    channel = createSlackHandoff({ ...options, names: true, avatars: true }, FAST);
+    channel = createSlackLiveChannel({ ...options, names: true, avatars: true }, FAST);
     const both = await opened();
     expect((await receive(reply(both.ts))).events[0]).toMatchObject({
       name: 'Anna K',
@@ -746,7 +760,7 @@ describe('receive: replies', () => {
   });
 
   it('reads no pictures by default, and lets the chat load none', async () => {
-    channel = createSlackHandoff({ ...options, names: true }, FAST);
+    channel = createSlackLiveChannel({ ...options, names: true }, FAST);
     slack.users.set('U0PERSON01', {
       id: 'U0PERSON01',
       profile: {
@@ -763,7 +777,7 @@ describe('receive: replies', () => {
 describe('receive: ending by reaction', () => {
   /** The same Slack, read by another instance that has seen nothing of the chat. */
   const fresh = (): LiveChannel => {
-    channel = createSlackHandoff(options, FAST);
+    channel = createSlackLiveChannel(options, FAST);
     return channel;
   };
   const end = (payload: Record<string, unknown>, target: string) => ({

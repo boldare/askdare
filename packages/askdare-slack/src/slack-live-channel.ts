@@ -7,10 +7,10 @@ import type {
 import { type CallContext, slackCall } from './api';
 import { INSTRUCTIONS, reportText } from './report-text';
 import { verifySlackSignature } from './signature';
-import { SlackHandoffError } from './slack-error';
+import { SlackChannelError } from './slack-error';
 import { fromSlack, visitorMessage } from './text';
 
-export interface SlackHandoffOptions {
+export interface SlackLiveChannelOptions {
   /** The app's bot token (`xoxb-…`), from your app's environment. */
   readonly token: string;
   /** The app's signing secret, from your app's environment: it verifies Slack's requests. */
@@ -21,8 +21,9 @@ export interface SlackHandoffOptions {
    */
   readonly channel: string | ((bot: string) => string);
   /**
-   * Read each person's display name with `users.info`, which needs the `users:read` scope. The
-   * chat shows it only for a bot with `handoff.live.names`. Default `false`.
+   * Read each person's full name (or, without one, their display name) with `users.info`, which
+   * needs the `users:read` scope. The chat shows it only for a bot with `handoff.live.names`.
+   * Default `false`.
    */
   readonly names?: boolean | undefined;
   /**
@@ -52,7 +53,7 @@ const TIMINGS: SlackTimings = {
   receiveBudgetMs: 2200,
 };
 
-const PREFIX = '[askdare] slackHandoff:';
+const PREFIX = '[askdare] slackLiveChannel:';
 /** The route segment: `POST <basePath>/handoff/slack`. */
 const NAME = 'slack';
 /** The metadata's event type, and how a request message is told from other messages. */
@@ -170,7 +171,7 @@ class Bounded<V> {
 /** Reads at most `MAX_BODY_BYTES` of the body, as bytes. */
 async function rawBody(request: Request): Promise<Uint8Array> {
   const declared = Number(request.headers.get('content-length') ?? '0');
-  if (declared > MAX_BODY_BYTES) throw new SlackHandoffError('The request is too large.');
+  if (declared > MAX_BODY_BYTES) throw new SlackChannelError('The request is too large.');
   const reader = request.body?.getReader();
   if (!reader) return new Uint8Array();
   const chunks: Uint8Array[] = [];
@@ -181,7 +182,7 @@ async function rawBody(request: Request): Promise<Uint8Array> {
     size += value.byteLength;
     if (size > MAX_BODY_BYTES) {
       await reader.cancel().catch(() => undefined);
-      throw new SlackHandoffError('The request is too large.');
+      throw new SlackChannelError('The request is too large.');
     }
     chunks.push(value);
   }
@@ -197,7 +198,7 @@ async function rawBody(request: Request): Promise<Uint8Array> {
 function parseTarget(target: string): { readonly channel: string; readonly ts: string } {
   const match = TARGET.exec(target);
   if (!match?.[1] || !match[2]) {
-    throw new SlackHandoffError('The target is not a Slack thread (<channel>:<ts>).');
+    throw new SlackChannelError('The target is not a Slack thread (<channel>:<ts>).');
   }
   return { channel: match[1], ts: match[2] };
 }
@@ -215,9 +216,9 @@ const BLOCKS_REFUSED: ReadonlySet<string> = new Set([
   'msg_blocks_too_long',
 ]);
 
-/** `slackHandoff` with its timings as a parameter, for the tests. */
-export function createSlackHandoff(
-  options: SlackHandoffOptions,
+/** `slackLiveChannel` with its timings as a parameter, for the tests. */
+export function createSlackLiveChannel(
+  options: SlackLiveChannelOptions,
   timings: SlackTimings,
 ): LiveChannel {
   const token = parseToken(options.token);
@@ -245,10 +246,10 @@ export function createSlackHandoff(
    * hint, never a token, a channel, a message's text or a person.
    */
   function warnOnce(error: unknown): void {
-    const code = error instanceof SlackHandoffError ? (error.code ?? error.message) : 'unknown';
+    const code = error instanceof SlackChannelError ? (error.code ?? error.message) : 'unknown';
     if (warned.has(code)) return;
     warned.add(code);
-    const reason = error instanceof SlackHandoffError ? error.message : 'Slack could not be read.';
+    const reason = error instanceof SlackChannelError ? error.message : 'Slack could not be read.';
     const scopes =
       code === 'missing_scope'
         ? ' Reading a request needs channels:history, or groups:history for a private channel.'
@@ -274,7 +275,7 @@ export function createSlackHandoff(
   function channelFor(bot: string): string {
     const channel = typeof channelOption === 'function' ? channelOption(bot) : channelOption;
     if (typeof channel !== 'string' || !CHANNEL.test(channel)) {
-      throw new SlackHandoffError(
+      throw new SlackChannelError(
         `\`channel\` gave no channel ID for the bot ${JSON.stringify(bot)}: it takes an ID such as C0123456789.`,
       );
     }
@@ -290,7 +291,7 @@ export function createSlackHandoff(
     const ts = text(answer['ts'], TS);
     const channel = text(answer['channel'], CHANNEL) ?? (fields['channel'] as string);
     if (ts === undefined) {
-      throw new SlackHandoffError("Slack's answer to chat.postMessage had no message timestamp.");
+      throw new SlackChannelError("Slack's answer to chat.postMessage had no message timestamp.");
     }
     return { channel, ts };
   }
@@ -318,7 +319,7 @@ export function createSlackHandoff(
         call,
       );
     } catch (error) {
-      if (error instanceof SlackHandoffError && error.transient) return 'failed';
+      if (error instanceof SlackChannelError && error.transient) return 'failed';
       warnOnce(error);
       return 'none';
     }
@@ -353,8 +354,8 @@ export function createSlackHandoff(
           call,
         );
       } catch (error) {
-        if (error instanceof SlackHandoffError && error.transient) return 'failed';
-        if (!(error instanceof SlackHandoffError && GONE.has(error.code ?? ''))) warnOnce(error);
+        if (error instanceof SlackChannelError && error.transient) return 'failed';
+        if (!(error instanceof SlackChannelError && GONE.has(error.code ?? ''))) warnOnce(error);
         return 'none';
       }
       const first = firstMessage(answer);
@@ -449,7 +450,7 @@ export function createSlackHandoff(
       const fields = { channel: thread.channel, thread_ts: thread.ts, text };
       const posted = await post({ ...fields, blocks }, call).catch((error: unknown) => {
         // Slack documents no size limit for a quote: one it refuses goes as its labelled line.
-        if (error instanceof SlackHandoffError && BLOCKS_REFUSED.has(error.code ?? '')) {
+        if (error instanceof SlackChannelError && BLOCKS_REFUSED.has(error.code ?? '')) {
           return post(fields, call);
         }
         throw error;
@@ -475,18 +476,18 @@ export function createSlackHandoff(
         Date.now(),
       );
       if (!verified)
-        throw new SlackHandoffError('The request is not signed by Slack, or is too old.');
+        throw new SlackChannelError('The request is not signed by Slack, or is too old.');
       let envelope: unknown;
       try {
         envelope = JSON.parse(new TextDecoder().decode(body));
       } catch {
-        throw new SlackHandoffError('The request is not JSON.');
+        throw new SlackChannelError('The request is not JSON.');
       }
-      if (!isObject(envelope)) throw new SlackHandoffError('The request is not an object.');
+      if (!isObject(envelope)) throw new SlackChannelError('The request is not an object.');
 
       if (envelope['type'] === 'url_verification') {
         const challenge = text(envelope['challenge'], CHALLENGE);
-        if (challenge === undefined) throw new SlackHandoffError('The challenge is not readable.');
+        if (challenge === undefined) throw new SlackChannelError('The challenge is not readable.');
         return {
           response: new Response(challenge, {
             status: 200,
@@ -601,6 +602,6 @@ export function createSlackHandoff(
  * `node:crypto`, with no Slack SDK. It logs only a setup mistake that makes replies do nothing,
  * once per Slack error code, with no token, channel, text or person in it.
  */
-export function slackHandoff(options: SlackHandoffOptions): LiveChannel {
-  return createSlackHandoff(options, TIMINGS);
+export function slackLiveChannel(options: SlackLiveChannelOptions): LiveChannel {
+  return createSlackLiveChannel(options, TIMINGS);
 }

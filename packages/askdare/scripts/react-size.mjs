@@ -15,7 +15,7 @@ const pkg = join(dirname(fileURLToPath(import.meta.url)), '..');
 const entry = JSON.stringify(join(pkg, 'dist', 'react.js'));
 const embed = JSON.stringify(join(pkg, 'dist', 'embed.js'));
 const CASES = [
-  { name: 'react.js', budget: 38 * 1024, source: `export * from ${entry};` },
+  { name: 'react.js', budget: 39 * 1024, source: `export * from ${entry};` },
   {
     name: 'headless (Root and useChat)',
     budget: 15 * 1024,

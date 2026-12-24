@@ -799,15 +799,32 @@ export function createLimits(options: LimitsOptions): Limits {
     },
 
     async lockConversation(bot, conversationId) {
-      const key = `ask:cf:${conversationId}`;
       // Past the deadline, in case a process dies mid-turn and never releases it.
-      const windowMs = bot.limits.turnTimeoutMs + MINUTE;
+      const holdMs = bot.limits.turnTimeoutMs + MINUTE;
+      // A counter's window starts at its first hit and stays, so one key would protect a turn only
+      // for what an earlier turn left of it. A turn holds the key of this stretch of time and the
+      // next one's instead: it is held for `holdMs` at least and twice that at most, and a late
+      // release can't reach the keys of turns after it.
+      const stretch = Math.floor(now() / holdMs);
+      const hit = (index: number, amount: number) =>
+        store.hit(`ask:cf:${conversationId}:${index}`, 2 * holdMs, amount);
       const release = async (): Promise<void> => {
-        await store.hit(key, windowMs, -1);
+        await Promise.all([hit(stretch, -1), hit(stretch + 1, -1)]);
       };
-      const { count } = await store.hit(key, windowMs, 1);
-      if (count > 1) {
-        await release();
+      // One after the other: of two turns that start together, the first key picks one.
+      let held = (await hit(stretch, 1)).count > 1;
+      if (held) {
+        await hit(stretch, -1);
+      } else {
+        try {
+          held = (await hit(stretch + 1, 1)).count > 1;
+        } catch (error) {
+          await hit(stretch, -1).catch(() => undefined);
+          throw error;
+        }
+        if (held) await release();
+      }
+      if (held) {
         throw new AskdareError('rate_limited', {
           retryAfterMs: 5_000,
           message:

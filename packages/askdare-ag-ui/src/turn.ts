@@ -1,6 +1,6 @@
 import { type BaseEvent, EventType, type Interrupt, type RunAgentInput } from '@ag-ui/client';
 import { type ErrorEvent, prepareUploads, UploadRefused } from '@boldare/askdare-client';
-import { adoptThread, type Core, clientError, runError } from './core';
+import { adoptThread, type Core, clientError, runError, settled } from './core';
 import { EventMapper } from './event-mapper';
 import { DECLINED, EXPIRED, resultId } from './interrupt';
 import { pickOutgoing, uploadSources } from './outgoing';
@@ -55,7 +55,8 @@ export async function runTurn(turn: Turn): Promise<void> {
   const { core, input, emit, signal } = turn;
   const ids = { threadId: input.threadId, runId: input.runId };
   emit({ type: EventType.RUN_STARTED, ...ids });
-  adoptThread(core, input.threadId);
+  if (!(await settled(core, emit, signal))) return;
+  adoptThread(core, input.threadId, signal);
   // Once compiled, this is the literal `process.env.NODE_ENV`, the only form bundlers replace: a
   // browser has no `process`.
   if (

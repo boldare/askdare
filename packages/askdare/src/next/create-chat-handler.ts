@@ -25,7 +25,7 @@ import {
   WIDGET_JS_FILE,
 } from '../generated/assets';
 import type { LiveChannel } from '../handoff/live';
-import type { ChatHandoffReport } from '../handoff/report';
+import type { HandoffTransport } from '../handoff/report';
 import { getClientIp, type TrustProxy } from '../limits/client-ip';
 import { createLimits } from '../limits/limits';
 import { memoryStore, type RateLimitStore } from '../limits/store';
@@ -127,9 +127,9 @@ export interface ChatHandlerOptions {
    * the deadline means the request failed (`onError` gets the error's name only). Required when a
    * bot turns `handoff` on. The report carries contact details: treat it as personal data.
    */
-  readonly onHandoff?: (report: ChatHandoffReport) => void | Promise<void>;
+  readonly onHandoff?: HandoffTransport;
   /**
-   * Where live chats happen (ADR-0044), such as `slackHandoff()` from `@boldare/askdare-slack`.
+   * Where live chats happen (ADR-0044), such as `slackLiveChannel()` from `@boldare/askdare-slack`.
    * Required when a bot sets `handoff.live`. Its vendor calls `POST <basePath>/handoff/<name>`,
    * which only the channel's `receive` authenticates. Bots without `live` use `onHandoff` when
    * it is set, and this channel's one-way post otherwise.

@@ -103,40 +103,46 @@ const NEW: readonly {
   readonly demo?: true;
 }[] = [
   {
-    title: 'Tests for your answers',
-    text: 'npx @boldare/askdare eval runs your test cases against the running app: facts, citations, handoffs and tools, a baseline, and regressions per case, with exit codes for CI.',
-    href: '/docs/eval',
-    more: 'Testing answers',
+    title: 'Live chat from Slack',
+    text: 'After a handoff, your team answers the visitor in the same chat from a Slack thread. The bot stays silent until a ✅ ends the chat.',
+    href: '/docs/handoff#live-chat',
+    more: 'Live chat',
   },
   {
-    title: 'Prompt versions and A/B tests',
-    text: "Named versions of a bot's instructions and a split of new conversations between them. Every report says which version answered, and the dashboard compares them.",
-    href: '/docs/prompt-versions',
-    more: 'Prompt versions',
+    title: 'Tickets in HubSpot and Zendesk',
+    text: 'Each request for a person becomes a ticket, with @boldare/askdare-hubspot or @boldare/askdare-zendesk. Your team answers the visitor by email.',
+    href: '/docs/handoff#hubspot',
+    more: 'Ticket add-ons',
   },
   {
-    title: 'More tools',
-    text: 'httpTool calls your own API behind a fixed URL, web search steps in when your documents have nothing, and the visitor approves a call before it runs.',
-    href: '/docs/tools',
-    more: 'Tools',
+    title: 'Open about being an AI',
+    text: 'Answers the model wrote are marked as AI-generated for software, and the bot is told to say it is an AI when a visitor asks. Both are on by default.',
+    href: '/docs/configuration#transparency',
+    more: 'Transparency',
   },
   {
-    title: 'Tools from an MCP server',
-    text: 'Add @boldare/askdare-mcp and a bot uses the tools you allow from a remote MCP server, pinned by fingerprint, with approval for any tool that may write.',
-    href: '/docs/tools#tools-from-an-mcp-server',
-    more: 'MCP tools',
+    title: 'Looks that switch in place',
+    text: "Give one bot up to 8 more looks and switch them from your page, or follow your site's own dark-mode switch. The conversation goes on.",
+    href: '/docs/themes#several-looks-for-one-bot',
+    more: 'Several looks',
   },
   {
-    title: 'Attachments in your bucket',
-    text: "With @boldare/askdare-s3, visitors' images and PDFs stay in your own S3, R2 or MinIO bucket and are sent inline, so nothing is kept at OpenAI.",
-    href: '/docs/attachments#in-your-own-storage',
-    more: 'Your own storage',
+    title: 'Your AI SDK chat, our backend',
+    text: "Keep your useChat components and put askdare's backend behind them with @boldare/askdare-ai-sdk. For assistant-ui's AG-UI runtime or CopilotKit, add @boldare/askdare-ag-ui.",
+    href: '/docs/ai-sdk',
+    more: 'AI SDK UI',
   },
   {
-    title: 'The console for teams',
-    text: "For the site's owner and their team, not visitors: roles from viewer to owner, each limited to some bots if you like, tests, prompt versions and the conversations. Two minutes to try locally, or open the demo: a read-only console on made-up conversations.",
-    href: '/docs/admin#roles',
-    more: 'Roles',
+    title: 'Tests that skip unchanged cases',
+    text: 'askdare eval takes a case from the baseline when neither the case nor the bot changed, so a run spends tokens only on what may answer differently.',
+    href: '/docs/eval#unchanged-cases',
+    more: 'Unchanged cases',
+  },
+  {
+    title: 'Search fees in the console',
+    text: "For the site's owner and their team, not visitors: the dashboard counts web searches and adds their fee to the costs, and transcripts say which answers are AI-generated. Two minutes to try locally, or open the demo: a read-only console on made-up conversations.",
+    href: '/docs/admin',
+    more: 'Admin console',
     demo: true,
     media: (
       <LoopVideo
@@ -289,7 +295,7 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
 
         <section id="new" className="section features" aria-labelledby="new-title">
           <h2 id="new-title">
-            <span>New in 0.8:</span> <strong>quality and reach</strong>
+            <span>New in 0.9:</span> <strong>more ways in</strong>
           </h2>
           <ul className="features-list">
             {NEW.map((feature) => (
