@@ -19,12 +19,20 @@ import {
  * writing, and the visitor's messages go to them there.
  */
 
-type Page = EventTarget & { hidden: boolean; visibilityState: 'visible' | 'hidden' };
+type Page = EventTarget & {
+  hidden: boolean;
+  visibilityState: 'visible' | 'hidden';
+  defaultView: EventTarget;
+};
 let page: Page;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-  page = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' as const });
+  page = Object.assign(new EventTarget(), {
+    hidden: false,
+    visibilityState: 'visible' as const,
+    defaultView: new EventTarget(),
+  });
   vi.stubGlobal('document', page);
 });
 
@@ -97,6 +105,134 @@ function answers(...list: LiveResponse[]) {
     return answer as LiveResponse;
   };
 }
+
+/**
+ * A `POST /live` whose check takes a time of its own for each text, as `onInput` does: what
+ * reached the person, in the order it did. `outcomes` answers a text instead of delivering it.
+ */
+function checked(
+  delays: Readonly<Record<string, number>>,
+  outcomes: Readonly<Record<string, () => Response>> = {},
+) {
+  const arrived: string[] = [];
+  const live = async (body: Record<string, unknown>): Promise<unknown> => {
+    const text = body['text'];
+    if (typeof text !== 'string') return { state: 'live', messages: [] };
+    await new Promise((resolve) => setTimeout(resolve, delays[text] ?? 0));
+    const outcome = outcomes[text];
+    if (outcome) return outcome();
+    arrived.push(text);
+    return { state: 'live', messages: [] };
+  };
+  return { arrived, live };
+}
+
+const refused = (status: number, code: string, message: string) => () =>
+  Response.json({ error: { code, message } }, { status });
+
+describe('the order of messages to a person', () => {
+  const texts = (store: { getSnapshot(): ChatState }) =>
+    store
+      .getSnapshot()
+      .messages.filter((message) => message.role === 'user')
+      .map((message) => message.text);
+
+  it('is the visitor’s, however long each check takes, and typing never waits', async () => {
+    const { arrived, live } = checked({ first: 150, third: 40 });
+    const { store } = await ready({ history: handedOff('live'), live });
+    const sends = [store.actions.send('first')];
+    await vi.advanceTimersByTimeAsync(30);
+    // Shown at once, with the field free, although the first is still on its way.
+    store.actions.setDraft('second');
+    sends.push(store.actions.send());
+    expect(texts(store)).toEqual(['I want a person', 'first', 'second']);
+    expect(store.getSnapshot()).toMatchObject({ busy: false, draft: '' });
+    sends.push(store.actions.send('third'), store.actions.send('fourth'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    await Promise.all(sends);
+    expect(arrived).toEqual(['first', 'second', 'third', 'fourth']);
+    expect(texts(store)).toEqual(['I want a person', 'first', 'second', 'third', 'fourth']);
+    // Nothing on its way: the next one goes at once.
+    const next = store.actions.send('fifth');
+    await vi.advanceTimersByTimeAsync(0);
+    await next;
+    expect(arrived.at(-1)).toBe('fifth');
+  });
+
+  it.each([
+    ['blocked', refused(422, 'content_blocked', 'No card numbers, please.')],
+    ['not delivered', refused(502, 'upstream_error', 'It could not reach the team.')],
+    ['lost', () => Promise.reject(new TypeError('Failed to fetch')) as unknown as Response],
+  ])('goes on after a message that was %s, which comes back', async (_, outcome) => {
+    const { arrived, live } = checked({ first: 150 }, { first: outcome });
+    const { store } = await ready({ history: handedOff('live'), live });
+    const sends = [store.actions.send('first'), store.actions.send('second')];
+    await vi.advanceTimersByTimeAsync(1_000);
+    await Promise.all(sends);
+    expect(arrived).toEqual(['second']);
+    expect(texts(store)).toEqual(['I want a person', 'second']);
+    expect(store.getSnapshot().draft).toBe('first');
+    expect(store.getSnapshot().error).toBeTruthy();
+  });
+
+  it('holds when the chat ends meanwhile: the bot answers each in turn', async () => {
+    let over = false;
+    const { store, server } = await ready({
+      history: handedOff('live'),
+      live: async (body) => {
+        if (body['text'] === undefined) return { state: over ? 'ended' : 'live', messages: [] };
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        over = true;
+        return refused(409, 'live_chat', 'Over.')();
+      },
+    });
+    const sends = [store.actions.send('first')];
+    await vi.advanceTimersByTimeAsync(100);
+    sends.push(store.actions.send('second'));
+    await vi.advanceTimersByTimeAsync(30_000);
+    await Promise.all(sends);
+    const asked = server.requests.filter((request) => request.path === '/messages');
+    expect(asked.map((request) => request.body['text'])).toEqual(['first', 'second']);
+    expect(store.getSnapshot()).toMatchObject({ busy: false, draft: '' });
+  });
+
+  it('gives way to delivery when the visitor leaves the page: what waits goes at once', async () => {
+    for (const leave of ['the page', 'the chat'] as const) {
+      const { arrived, live } = checked({ first: 5_000 });
+      const { store, reads } = await ready({ history: handedOff('live'), live });
+      void store.actions.send('first');
+      void store.actions.send('second');
+      void store.actions.send('third');
+      await settle();
+      expect(arrived).toEqual([]);
+      if (leave === 'the page') page.defaultView.dispatchEvent(new Event('pagehide'));
+      else store.stop();
+      // Without time passing: a page that is going away has none.
+      await settle();
+      expect(arrived).toEqual(['second', 'third']);
+      expect(reads().filter((request) => request.body['text'])).toHaveLength(3);
+      store.stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+  });
+
+  it('never carries a waiting message over to another conversation, nor makes one wait there', async () => {
+    const { arrived, live } = checked({ first: 5_000 });
+    const { store, server } = await ready({ history: handedOff('live'), live });
+    const sends = [store.actions.send('first'), store.actions.send('second')];
+    await settle();
+    await store.actions.newConversation();
+    await store.actions.send('Hello, bot');
+    expect(server.requests.at(-1)).toMatchObject({
+      path: '/messages',
+      body: { text: 'Hello, bot' },
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await Promise.all(sends);
+    expect(arrived).toEqual(['first']);
+    expect(texts(store)).toEqual(['Hello, bot']);
+  });
+});
 
 describe('a live chat', () => {
   it('reads every 3 s while waiting, shows each reply once and stops when the chat ends', async () => {

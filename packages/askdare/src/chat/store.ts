@@ -321,6 +321,42 @@ export function createChatStore(
   let live = new AbortController();
   /** Stands for the conversation shown: another object once another one shows. */
   let conversation = {};
+  /** The visitor's last message on its way, while there is one. */
+  let sending: Promise<void> | undefined;
+  /** Lets the messages that wait for an earlier one go at once. */
+  let hurry = (): void => {};
+  let hurried = Promise.resolve();
+  const resetHurry = (): void => {
+    hurried = new Promise((resolve) => {
+      hurry = resolve;
+    });
+  };
+  resetHurry();
+  /** The page or the chat goes away: a message arriving out of order is better than none. */
+  const onLeave = (): void => {
+    hurry();
+    resetHurry();
+  };
+  /**
+   * Sends one message after the ones before it, delivered or not: the server's checks take
+   * varying time, so two at once could reach the person in the wrong order. One that waits when
+   * another conversation shows is dropped with the conversation it belongs to.
+   */
+  const inOrder = async (send: () => Promise<void>): Promise<void> => {
+    const mine = conversation;
+    const earlier = sending;
+    const work = (async () => {
+      if (earlier) await Promise.race([earlier, hurried]);
+      if (mine === conversation) await send();
+    })();
+    const settled = work.catch(() => undefined);
+    sending = settled;
+    try {
+      await work;
+    } finally {
+      if (sending === settled) sending = undefined;
+    }
+  };
   const endLive = (): void => {
     live.abort();
     live = new AbortController();
@@ -408,6 +444,7 @@ export function createChatStore(
     before = undefined;
     endLive();
     conversation = {};
+    sending = undefined;
     cursor = undefined;
   };
   /** The turn being answered, aborted when the chat stops. */
@@ -721,28 +758,32 @@ export function createChatStore(
           messages: state.messages.filter((message) => message.id !== id),
           draft: state.draft === '' ? text : state.draft,
         });
-      if (person) {
-        const outcome = await talk(text);
-        if (outcome.kind === 'failed') takeBack(outcome.error);
-        if (outcome.kind !== 'ended') return;
-        if (!run) {
-          takeBack(t('handoff.ended'));
+      await inOrder(async () => {
+        if (person) {
+          const outcome = await talk(text);
+          if (outcome.kind === 'failed') takeBack(outcome.error);
+          if (outcome.kind !== 'ended') return;
+          if (!run) {
+            takeBack(t('handoff.ended'));
+            return;
+          }
+          // The chat ended before the message reached the person: the chat shows how, and the bot
+          // answers the message instead.
+          await talk();
+          set({ busy: true });
+          await toBot([]);
           return;
         }
-        // The chat ended before the message reached the person: the chat shows how, and the bot
-        // answers the message instead.
-        await talk();
-        set({ busy: true });
-        await toBot([]);
-        return;
-      }
-      // The server knows of a live chat the chat didn't (another tab opened it, or its request is
-      // on an older page): the message goes to the person after all.
-      if ((await toBot(handles))?.code !== 'live_chat') return;
-      const outcome = await talk(text);
-      if (outcome.kind === 'failed') takeBack(outcome.error);
-      // It ended again in between: the visitor sends it once more, to the bot.
-      if (outcome.kind === 'ended') takeBack(t('handoff.ended'));
+        // The bot may just have answered an earlier message whose live chat ended.
+        if (!state.busy) set({ busy: true });
+        // The server knows of a live chat the chat didn't (another tab opened it, or its request
+        // is on an older page): the message goes to the person after all.
+        if ((await toBot(handles))?.code !== 'live_chat') return;
+        const outcome = await talk(text);
+        if (outcome.kind === 'failed') takeBack(outcome.error);
+        // It ended again in between: the visitor sends it once more, to the bot.
+        if (outcome.kind === 'ended') takeBack(t('handoff.ended'));
+      });
     },
 
     setDraft(text) {
@@ -1059,6 +1100,7 @@ export function createChatStore(
           : {}),
       });
       document.addEventListener('visibilitychange', onVisibility);
+      document.defaultView?.addEventListener('pagehide', onLeave);
       // The first request waits for the page's identity, so a signed-in visitor gets theirs.
       void (startOptions.handshake ?? Promise.resolve())
         // A handshake that fails is like none: the chat starts without the page's identity.
@@ -1081,6 +1123,8 @@ export function createChatStore(
       if (!run) return;
       run = undefined;
       document.removeEventListener('visibilitychange', onVisibility);
+      document.defaultView?.removeEventListener('pagehide', onLeave);
+      onLeave();
       history?.abort();
       history = undefined;
       // The cursor stays: the same page can load after start().
