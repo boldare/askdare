@@ -62,7 +62,10 @@ Answers, your tools, MCP tools, your own knowledge index, reply options, handoff
 | `limits.compactAt` | `limits.maxTurns` |
 | `eval.serviceTier: 'flex'` | — |
 | `eval.grader` on a model without `structuredOutputs: true` | A model that has it |
+| A model ID ending in `:online`, a preset (`@preset/…`) or a router (`openrouter/…`), for a bot or `eval.grader` | The model's own ID; see below |
 | `attachments`, `model.reasoning.effort`, `model.verbosity` | Off until we have tested them on OpenRouter |
+
+**Which model IDs work.** Use the ID of one model. It may end in `:nitro`, `:floor` or `:exacto`, which only change which of the allowed upstream providers comes first (`:nitro` can pick a dearer priority tier, `:floor` a slower cheap one), or in `:free`, a model of its own with lower rate limits. All of them stay within your [routing](#where-messages-go). An entry in `models` is for the exact ID, suffix included. askdare refuses the rest: `:online` sends what visitors write to a web search company, a preset can bring its own instructions, tools and routing, a router picks another model each time, and an unknown suffix could do any of that. Routers of other companies have ordinary-looking IDs, so askdare can't refuse them at startup; `doctor` warns when a model has no price of its own, which is how they are listed. A `~vendor/family-latest` alias works, but the model behind it changes without notice, so what you tested may not be what answers.
 
 **Switching an existing site.** Conversations in your own store go on: the new model gets their text, tool calls and results. The old model's hidden reasoning stays behind, since only the provider that wrote it can read it. A file an earlier message sent to OpenAI Files is replaced with a note; it expires at OpenAI within 30 days, and deleting the conversation no longer deletes it there.
 

@@ -1,5 +1,10 @@
 import { type ModelProvider, modelProvider } from './model-provider';
 import {
+  isOpenRouterRouter,
+  listedOpenRouterModel,
+  refusedOpenRouterModel,
+} from './open-router-models';
+import {
   type Classification,
   openResponses,
   type ProfileCapabilities,
@@ -326,6 +331,9 @@ export function openRouterWith(
       headers: attributionHeaders(options.attribution),
       capabilities,
       models: checkedModels(options.models ?? {}),
+      refusedModel: refusedOpenRouterModel,
+      listedModel: listedOpenRouterModel,
+      isRouter: isOpenRouterRouter,
       turnFields: (model) => ({
         provider: routing,
         ...(OPENROUTER_INCLUDE.length > 0 ? { include: [...OPENROUTER_INCLUDE] } : {}),

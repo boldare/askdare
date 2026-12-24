@@ -66,6 +66,12 @@ export type Classification =
   | { readonly kind: 'blocked'; readonly advice: string }
   | { readonly kind: 'temporary'; readonly advice?: string | undefined };
 
+/** Why a model ID is refused at startup, after "its model …", and what to do instead. */
+export interface RefusedModel {
+  readonly problem: string;
+  readonly fix: string;
+}
+
 /** A server that speaks the Responses API, as the gateway sees it. */
 export interface ProviderProfile {
   /** Marks the native items it wrote, so none is replayed to another provider; also in reports. */
@@ -80,6 +86,12 @@ export interface ProviderProfile {
   readonly capabilities: ProfileCapabilities;
   /** Whether the app's model map has this model. */
   configures(model: string): boolean;
+  /** Why bots and the grader may not use this ID; undefined when they may. */
+  refusedModel(id: string): RefusedModel | undefined;
+  /** The ID the provider's list of models has for it. */
+  listedModel(id: string): string;
+  /** Whether an entry of that list picks another model for each request. */
+  isRouter(entry: unknown): boolean;
   /** How the model behaves, from the app's map or the defaults. */
   model(id: string): ProfileModel;
   /** Fields a turn's request sends besides those of the Responses API that askdare sends. */

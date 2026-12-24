@@ -739,13 +739,13 @@ describe('the rest of the gateway', () => {
 });
 
 describe('diagnose', () => {
-  const doctor = (options?: OpenRouterOptions) =>
-    gatewayFor(options).diagnose({ model: MODEL } as Parameters<ModelGateway['diagnose']>[0]);
-  const serve = (key: Response, models: readonly string[] = [MODEL]) => {
+  const doctor = (options?: OpenRouterOptions, model = MODEL) =>
+    gatewayFor(options).diagnose({ model } as Parameters<ModelGateway['diagnose']>[0]);
+  const serve = (key: Response, models: readonly string[] = [MODEL], prompt = '0.000001') => {
     server.use(
       http.get(`${BASE_URL}/key`, () => key),
       http.get(`${BASE_URL}/models`, () =>
-        HttpResponse.json({ data: models.map((id) => ({ id })) }),
+        HttpResponse.json({ data: models.map((id) => ({ id, pricing: { prompt } })) }),
       ),
     );
     answers(() =>
@@ -777,6 +777,23 @@ describe('diagnose', () => {
     const checks = await doctor(known);
     expect(checks.map((check) => check.status)).toEqual(['fail', 'fail']);
     expect(sent).toHaveLength(0);
+  });
+
+  it('looks a model up without its routing variants, but not without its own entry', async () => {
+    const limited = () => HttpResponse.json({ data: { limit: 10, limit_remaining: 7.5 } });
+    const listed = async (model: string) => {
+      serve(limited());
+      return (await doctor(known, model))[1]?.status;
+    };
+    expect(await listed(`${MODEL}:nitro:exacto`)).toBe('ok');
+    // `:free` is another model to OpenRouter, with endpoints of its own.
+    expect(await listed(`${MODEL}:free`)).toBe('fail');
+  });
+
+  it('warns about a router under another name, which lists no price', async () => {
+    serve(HttpResponse.json({ data: { limit: 10, limit_remaining: 7.5 } }), [MODEL], '-1');
+    const checks = await doctor(known);
+    expect(checks[1]).toMatchObject({ status: 'warn', title: expect.stringContaining('router') });
   });
 
   it('prints an error type only when it is a plain name', async () => {

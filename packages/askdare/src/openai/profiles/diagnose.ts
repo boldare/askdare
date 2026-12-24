@@ -78,15 +78,22 @@ async function modelCheck(
       '/models',
       OPTIONS,
     );
-    // A variant, such as `:nitro`, is the same model routed another way.
-    const id = model.replace(/:[a-z-]+$/, '');
-    return list.data?.some((each) => each.id === model || each.id === id)
-      ? { status: 'ok', title: `${profile.label} has the model ${model}.` }
-      : {
-          status: 'fail',
-          title: `${profile.label} doesn't list the model ${model}.`,
-          fix: 'Check model in defineBot: it takes the provider’s own model ID.',
-        };
+    const id = profile.listedModel(model);
+    const entry = list.data?.find((each) => each.id === model || each.id === id);
+    if (!entry) {
+      return {
+        status: 'fail',
+        title: `${profile.label} doesn't list the model ${model}.`,
+        fix: 'Check model in defineBot: it takes the provider’s own model ID.',
+      };
+    }
+    return profile.isRouter(entry)
+      ? {
+          status: 'warn',
+          title: `${model} looks like a router at ${profile.label}: it has no price of its own.`,
+          fix: 'A router picks another model for each request. Use the ID of one model.',
+        }
+      : { status: 'ok', title: `${profile.label} has the model ${model}.` };
   } catch (error) {
     return failed(profile, 'list the models', error);
   }

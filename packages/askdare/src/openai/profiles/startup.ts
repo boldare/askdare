@@ -79,6 +79,11 @@ export function checkBotOnProvider(bot: Bot, profile: ProviderProfile, setup: Pr
       'Remove it, and bound conversations with limits.maxTurns.',
     );
   }
+  const checkModel = (model: string, whose: string): void => {
+    const refused = profile.refusedModel(model);
+    if (refused) refuse(`but ${whose} model "${model}" ${refused.problem}`, refused.fix);
+  };
+  checkModel(bot.model, 'its');
   const setting = unsupportedSetting(bot.modelSettings, profile);
   if (setting !== undefined) {
     refuse(`where askdare hasn't verified ${setting}`, 'Remove it from defineBot.');
@@ -88,6 +93,7 @@ export function checkBotOnProvider(bot: Bot, profile: ProviderProfile, setup: Pr
   }
   const grader = setup.eval?.grader;
   if (grader) {
+    checkModel(grader.model, "eval.grader's");
     if (!profile.model(grader.model).structuredOutputs) {
       refuse(
         `but eval.grader's model "${grader.model}" isn't marked structuredOutputs: true in the provider's models`,

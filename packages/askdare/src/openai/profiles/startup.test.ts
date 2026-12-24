@@ -99,6 +99,36 @@ describe('checkBotOnProvider', () => {
     expect(() => check(definition, setup)).toThrow(/Bot "support"/);
   });
 
+  // https://openrouter.ai/docs/guides/routing/model-variants/overview, read 2026-12-24.
+  it.each([
+    ['the web search variant', 'vendor/model:online', /web search/],
+    ['the same among others', 'vendor/model:nitro:online', /web search/],
+    ['a preset', '@preset/support', /preset/],
+    ['a model with a preset', 'vendor/model@preset/support', /preset/],
+    ['a router', 'openrouter/auto', /router/],
+    ['an alias of a router', '~openrouter/auto-latest', /router/],
+    ['the batch variant', 'vendor/model:batch', /:batch/],
+    ['a variant askdare does not know', 'vendor/model:Online', /:Online/],
+  ])('refuses %s, for bots and the grader', (_, model, message) => {
+    expect(() => check({ model })).toThrow(message);
+    expect(() => check({ model: { id: model } })).toThrow(/its model/);
+    const options = { models: { [model]: { structuredOutputs: true } } };
+    const { profile } = resolveProvider(openRouter(options));
+    const bot = createBot({ id: 'support', model: MODEL, instructions: 'Be brief.' });
+    const setup = { ...SETUP, ...grader(model) };
+    expect(() => checkBotOnProvider(bot, profile, setup)).toThrow(message);
+    expect(() => checkBotOnProvider(bot, profile, setup)).toThrow(/eval\.grader's model/);
+  });
+
+  it.each([
+    'vendor/model:free',
+    'vendor/model:nitro:exacto',
+    'vendor/model:floor',
+    '~vendor/latest',
+  ])('accepts %s, which stays within the routing', (model) => {
+    expect(() => check({ model })).not.toThrow();
+  });
+
   it('refuses hosted web search', () => {
     expect(() => check({ webSearch: { when: 'always' } })).toThrow(/no hosted web search/);
   });
