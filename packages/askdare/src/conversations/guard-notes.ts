@@ -1,4 +1,5 @@
 import type { AnswerVerdict } from '../gateway';
+import { isFormValues, storedHandoffNote } from './handoff-notes';
 import { newItemId } from './items';
 import type { StoredItem } from './port';
 
@@ -51,12 +52,55 @@ export function settledAnswerItems(verdict: AnswerVerdict): StoredItem[] {
 }
 
 /**
+ * The fixed developer note after a visitor's message that the model provider's own guardrail
+ * blocked (ADR-0042). Its sentence is for a version of askdare that doesn't know the note.
+ */
+const BLOCKED =
+  "[askdare:blocked]\nThe model provider blocked the visitor's previous message. Don't answer it.";
+
+/** The note that keeps the visitor's message before it out of later model calls. */
+export function blockedNote(): StoredItem {
+  return {
+    id: newItemId(),
+    type: 'message',
+    role: 'developer',
+    parts: [{ type: 'text', text: BLOCKED }],
+  };
+}
+
+/**
+ * The items a model may see: without each {@link blockedNote} and the visitor's message before it.
+ * A form sent while that turn ran stands between the two, and its values are a `user` item but not
+ * the visitor's message. They count as values only after the form's note: a visitor can type their
+ * marker.
+ */
+export function withoutBlocked<T extends StoredItem>(items: readonly T[]): readonly T[] {
+  const left = new Set<number>();
+  let message: number | undefined;
+  let afterSent = false;
+  for (const [index, item] of items.entries()) {
+    const values = afterSent && isFormValues(item);
+    const note = storedHandoffNote(item);
+    afterSent = note?.kind === 'form' && note.state === 'sent';
+    if (item.type !== 'message' || values) continue;
+    if (item.role === 'user') message = index;
+    else if (item.role === 'developer' && textOf(item) === BLOCKED) {
+      left.add(index);
+      if (message !== undefined) left.add(message);
+      message = undefined;
+    }
+  }
+  return left.size === 0 ? items : items.filter((_, index) => !left.has(index));
+}
+
+const textOf = (item: Extract<StoredItem, { type: 'message' }>): string =>
+  item.parts.map((part) => (part.type === 'text' ? part.text : '')).join('');
+
+/**
  * The verdict a stored note records (ADR-0022). Only developer messages count, which only the
  * server writes; neither a visitor nor the model can forge one.
  */
 export function storedGuardNote(item: StoredItem): AnswerVerdict['action'] | undefined {
   if (item.type !== 'message' || item.role !== 'developer') return undefined;
-  let text = '';
-  for (const part of item.parts) if (part.type === 'text') text += part.text;
-  return guardNoteAction(text);
+  return guardNoteAction(textOf(item));
 }

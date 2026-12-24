@@ -117,7 +117,7 @@ In development the chat shows the reason; otherwise look in the server log or `o
 
 A rate limit or an outage shows visitors "The assistant is temporarily unavailable. Please try again." See [status.openrouter.ai](https://status.openrouter.ai). A 503 that keeps coming back can also mean that no upstream provider meets your `routing`; the log says so.
 
-**A guardrail of your OpenRouter account that blocks content** (its prompt injection check or a content filter set to *block*) shows visitors "This message cannot be processed." The log says that a guardrail blocked it, never what it found. The blocked message stays in the conversation, and OpenRouter checks earlier messages again with each new one, so the visitor's next messages are blocked too until they start a new conversation. Set such guardrails to *redact* or *flag*, or check messages in your own [`onInput`](guardrails.md), which runs before the message is stored.
+**A guardrail of your OpenRouter account that blocks content** (its prompt injection check or a content filter set to *block*) shows visitors "This message cannot be processed." The log says that a guardrail blocked it, never what it found. The blocked message stays in the history, but askdare leaves it, with its page description and files, out of every later request: OpenRouter checks the whole conversation again each time, and it would block the rest. The conversation goes on with the visitor's next message. A block after a tool call is different, since it can be about what the tool returned: then nothing is left out, and if the next messages are blocked too, the visitor needs a new conversation. If your tools or knowledge return text that trips the check, set the guardrail to *redact* or *flag*.
 
 ## Verified models
 

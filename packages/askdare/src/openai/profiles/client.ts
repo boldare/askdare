@@ -65,7 +65,9 @@ export function flattenError(body: unknown): { readonly error: object } | undefi
       type,
       error_type: text(outer) ?? text(inner) ?? text(meta['error_type']),
       limit_source: text(meta['limit_source']),
-      content_blocked: Array.isArray(meta['patterns']) || undefined,
+      // A guardrail's findings, or a moderation's: what was found stays out.
+      content_blocked:
+        Array.isArray(meta['patterns']) || Array.isArray(meta['reasons']) || undefined,
     },
   };
 }
@@ -76,8 +78,8 @@ const ATTEMPTS = Symbol('askdare.attempts');
 interface Attempts {
   /** An attempt got no answer, or only part of one. */
   lost: boolean;
-  /** The last attempt was answered. */
-  answered: boolean;
+  /** The last attempt went out and wasn't answered with an error. */
+  open: boolean;
 }
 
 /** Gateways and proxies that gave up waiting: what they passed on may have run to its end. */
@@ -91,11 +93,14 @@ const GAVE_UP: ReadonlySet<number> = new Set([408, 504, 522, 524]);
 export function watchAttempts(): {
   readonly options: { readonly fetchOptions: object };
   lost(): boolean;
+  /** Whether any attempt may have been billed: false when each was answered with an error. */
+  mayBeBilled(): boolean;
 } {
-  const attempts: Attempts = { lost: false, answered: false };
+  const attempts: Attempts = { lost: false, open: false };
   return {
     options: { fetchOptions: { [ATTEMPTS]: attempts } },
     lost: () => attempts.lost,
+    mayBeBilled: () => attempts.lost || attempts.open,
   };
 }
 
@@ -110,7 +115,7 @@ function profileFetch(send: typeof fetch): typeof fetch {
       [ATTEMPTS]?: Attempts;
     };
     // Tried again although the last attempt answered: its body took longer than the timeout.
-    if (attempts?.answered) attempts.lost = true;
+    if (attempts?.open) attempts.lost = true;
     let response: Response;
     try {
       response = await send(input, { ...rest, redirect: 'manual' });
@@ -119,7 +124,7 @@ function profileFetch(send: typeof fetch): typeof fetch {
       throw error;
     }
     if (attempts) {
-      attempts.answered = response.ok;
+      attempts.open = response.ok;
       if (GAVE_UP.has(response.status)) attempts.lost = true;
     }
     if (response.ok || !/\bjson\b/.test(response.headers.get('content-type') ?? '')) {

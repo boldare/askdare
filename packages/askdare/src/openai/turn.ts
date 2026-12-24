@@ -7,6 +7,7 @@ import {
   firstAfterCompaction,
   floorTooHigh,
 } from '../conversations/compaction';
+import { blockedNote, withoutBlocked } from '../conversations/guard-notes';
 import { isFormValues, storedHandoffNote } from '../conversations/handoff-notes';
 import { contextWindow, newItemId, visitorItem } from '../conversations/items';
 import { conversationBusy, conversationGone, storeFailure } from '../conversations/owner';
@@ -71,6 +72,13 @@ function isDeadline(signal: AbortSignal): boolean {
   return (
     signal.aborted && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError'
   );
+}
+
+/** Whether the provider refused the content of a model call, not the setup (ADR-0042). */
+function isBlocked(error: unknown, profile: ProviderProfile | undefined): boolean {
+  if (!profile) return false;
+  const failure = fromOpenAIError(error, false, undefined, profile);
+  return failure instanceof AskdareError && failure.code === 'content_blocked';
 }
 
 function endReason(outcome: StepOutcome): MessageEndReason {
@@ -229,7 +237,8 @@ class Replay {
     const model = compactionModel(request.bot.model, profile);
     const replay = new Replay(request, context.version, model);
     // The store starts at the latest compaction item; this cut is for one that ignores `model`.
-    const items = contextWindow(context.items, { model });
+    // Without what a provider's guardrail blocked, so neither its text nor its files are sent again.
+    const items = withoutBlocked(contextWindow(context.items, { model }));
     const { compactAt } = request.bot.limits;
     if (compactAt !== undefined && firstAfterCompaction(items, model)) replay.#floorAt = compactAt;
     replay.#stopped = compactionStopped(items);
@@ -272,6 +281,20 @@ class Replay {
   /** The input of the next model call: the whole conversation so far. */
   get input(): ResponseInputItem[] {
     return replayInput(this.#items, this.#model, this.#missing, this.#inline);
+  }
+
+  /**
+   * Notes that the provider blocked the visitor's message, so later turns leave it out: it checks
+   * the whole conversation again with each one. Best effort: the turn has failed anyway.
+   */
+  async block(): Promise<void> {
+    try {
+      await this.#append([blockedNote()]);
+    } catch (error) {
+      console.error(
+        `[askdare] could not note a blocked message, so it stays in the conversation: ${error instanceof AskdareError ? error.code : 'internal_error'}`,
+      );
+    }
   }
 
   /** The earlier turns' OpenAI files that the input still sends, which may have expired. */
@@ -426,8 +449,10 @@ async function runStep(
     instructionsFor(bot, request.promptVersion)(request.context),
   );
   const attempts = profile ? watchAttempts() : undefined;
-  request.onModelCall?.();
-  const stream = await client.responses.create(
+  const called = () => {
+    if (attempts?.mayBeBilled() !== false) request.onModelCall?.();
+  };
+  const creating = client.responses.create(
     {
       model: bot.model,
       // A last step that takes functions away says so at the very end, after everything the
@@ -471,6 +496,8 @@ async function runStep(
     },
     { signal: request.signal, ...attempts?.options },
   );
+  // Either way: a call that was lost may have been billed, one answered with an error isn't.
+  const stream = await creating.finally(called);
   const mapper = new ResponseStreamMapper(
     request.messageId,
     request.emit,
@@ -735,6 +762,10 @@ async function turn(
           profile,
         );
       } catch (error) {
+        // Only the visitor's own message: after a tool call, the block can be about its result, and
+        // the tool may have acted.
+        if (replay && step === 1 && !request.approval && isBlocked(error, profile))
+          await replay.block();
         if (replay && !forgotFiles) {
           // A replayed attachment expired at OpenAI (30 days) while the conversation lives on.
           const missing = await missingFiles(client, error, replay.fileIds, request.signal);
