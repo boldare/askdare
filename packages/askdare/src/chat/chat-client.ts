@@ -166,10 +166,15 @@ export class ChatClient {
   #identityKey: string | undefined;
   /** The conversation this chat shows: another tab may have put its own in the storage since. */
   #shown: Place | undefined;
+  /**
+   * The signed-in user's token ran out and the page gave no other: nothing goes out until it calls
+   * `identify`.
+   */
+  lapsed = false;
   /** Called when the session is for someone else, before anything is sent with it. */
   onPerson: (() => void) | undefined;
-  /** The previous user's access token while their identity is replaced: renews the visitor only. */
-  #renewal: string | undefined;
+  /** The token `#identityKey` came with. Refused later, that person's sign-in has lapsed. */
+  #signedWith: string | undefined;
 
   constructor(options: ChatClientOptions) {
     this.#options = options;
@@ -238,6 +243,7 @@ export class ChatClient {
     // Single-page apps may repeat it on every route change: only a change costs a request.
     if (token === this.#identity) return false;
     this.#identity = token;
+    this.lapsed = false;
     // Signing out with no session: nothing to replace, and a bot with a human check shouldn't
     // challenge before the visitor does anything. The next session carries the sign-out.
     if (
@@ -245,18 +251,15 @@ export class ChatClient {
       this.#options.humanToken &&
       !this.#session &&
       !this.#opening &&
-      !this.#renewal &&
       !this.#identityKey
     ) {
       return false;
     }
-    this.#identityChanged = true;
-    await this.#opening?.catch(() => undefined);
-    const before = this.#resumeKey();
     // Fail closed: nothing goes out with the previous user's session from here on. If this request
     // fails, the next one opens a session with the new identity instead.
-    this.#renewal = this.#session?.accessToken ?? this.#renewal;
-    this.#session = undefined;
+    this.#identityChanged = true;
+    const before = this.#resumeKey();
+    await this.#opening?.catch(() => undefined);
     try {
       await this.#ensureSession(false);
     } catch {
@@ -655,6 +658,7 @@ export class ChatClient {
   }
 
   async #ensureSession(renew: boolean): Promise<Session> {
+    if (this.lapsed) throw this.#signInExpired();
     const now = Date.now() / 1000;
     if (
       !renew &&
@@ -670,11 +674,15 @@ export class ChatClient {
     return this.#opening;
   }
 
+  #signInExpired(): SessionRefused {
+    return new SessionRefused(this.#error('unauthorized', 'error.signInExpired'));
+  }
+
   /** Not tied to one caller's signal, because other callers may be waiting for the same session. */
   async #openSession(stale?: string): Promise<Session> {
     const resumeToken = this.#options.storage.get(this.#resumeKey());
     // The previous access token keeps the same visitor, so files uploaded before a renewal stay theirs.
-    const accessToken = stale ?? this.#session?.accessToken ?? this.#renewal;
+    const accessToken = stale ?? this.#session?.accessToken;
     const identityToken = this.#identity;
     const sentFrom = this.#resumeKey();
     // A renewal needs no human check; a new session, or one the server won't renew, does (ADR-0023).
@@ -693,12 +701,13 @@ export class ChatClient {
         humanToken: humanToken || undefined,
       }),
     });
+    // The page changed the identity meanwhile: this session is for a token it replaced.
+    if (this.#identity !== identityToken) return this.#openSession();
     if (response.status === 401 && accessToken && !stale && this.#options.humanToken) {
       // The server won't renew this session without a new human check (too old, or the check
       // too long ago). Drop the token now, so no later attempt sends it again, and check once,
       // still with it, so the server can keep the visitor.
       this.#session = undefined;
-      this.#renewal = undefined;
       return this.#openSession(accessToken);
     }
     // A refused session says nothing about the stored conversation: keep it.
@@ -712,15 +721,20 @@ export class ChatClient {
       identityKey?: string;
       identityProblem?: string;
     };
-    if (this.#identity === identityToken) this.#identityChanged = false;
-    this.#renewal = undefined;
-    this.#identityKey = body.identified ? body.identityKey : undefined;
+    this.#identityChanged = false;
+    // Accepted before, refused now: it ran out, and the page hasn't said who is here instead. The
+    // chat stays this person's, and waits for the page rather than go on as nobody.
+    this.lapsed =
+      identityToken !== undefined && identityToken === this.#signedWith && !body.identified;
     if (identityToken && !body.identified && this.#refused !== identityToken) {
       this.#refused = identityToken;
       console.warn(
-        `[askdare] askdare('identify') was refused (${body.identityProblem ?? 'unknown'}); the chat continues anonymously.`,
+        `[askdare] askdare('identify') was refused (${body.identityProblem ?? 'unknown'}); the chat ${this.lapsed ? 'waits for a new token' : 'continues anonymously'}.`,
       );
     }
+    if (this.lapsed) throw this.#signInExpired();
+    this.#identityKey = body.identified ? body.identityKey : undefined;
+    this.#signedWith = (this.#identityKey && identityToken) || undefined;
     if (body.resumeToken) {
       // Signed in during an anonymous conversation: it is now this user's, kept in their place.
       this.#options.storage.set(this.#resumeKey(), body.resumeToken);

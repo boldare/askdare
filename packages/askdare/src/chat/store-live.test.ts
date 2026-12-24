@@ -412,6 +412,203 @@ describe('whose message it is', () => {
     });
   });
 
+  describe('when their sign-in lapses without a word from the page', () => {
+    const EXPIRED = 'Your sign-in has expired. Please reload the page.';
+
+    /** A's token `a` lapses once `lapse()` was called; `a2` is A's next one. */
+    async function lapsing(options: FakeServerOptions = {}) {
+      let lapsed = false;
+      let hold: Promise<void> | undefined;
+      const chat = await signedIn({
+        identityKey: (token) => `user-${token.charAt(0)}`,
+        session: async (body) => {
+          if (!lapsed || body['identityToken'] !== 'a') return undefined;
+          await hold;
+          return Response.json({
+            accessToken: 'access-nobody',
+            expiresAt: Date.now() / 1000 + 900,
+            resumable: false,
+            identified: false,
+            identityProblem: 'expired',
+          });
+        },
+        ...options,
+      });
+      const sessions = () =>
+        chat.server.requests.filter((request) => request.path === '/session').length;
+      return {
+        ...chat,
+        sessions,
+        lapse: (until?: Promise<void>) => {
+          lapsed = true;
+          hold = until;
+          vi.setSystemTime(Date.now() + 900_000);
+        },
+      };
+    }
+    const toBot = {
+      historyPage: (_: unknown, token: unknown) => ({
+        messages: [
+          { id: `of-${token}`, role: 'user', text: `${token}`, citations: [], attachments: 0 },
+        ],
+      }),
+    } as FakeServerOptions;
+
+    it.each([
+      ['the bot', toBot],
+      ['a person', { live: () => ({ state: 'live', messages: [] }) }],
+    ])(
+      'keeps a message to %s in the field, says why, and goes on after a refresh',
+      async (_, options) => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { store, sent, shows, lapse, sessions, storage } = await lapsing(options);
+        lapse();
+        store.actions.setDraft(SECRET);
+        await store.actions.send();
+        const before = store.getSnapshot();
+        expect(before).toMatchObject({ draft: SECRET, error: EXPIRED, busy: false });
+        // Still their conversation, and nothing went out as anyone.
+        expect(before.messages.at(-1)?.id).toBe('of-resume-a');
+        expect(sent()).toEqual([]);
+        expect(storage.get(A)).toBe('resume-a');
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('waits for a new token'));
+        // Trying again costs no request: only another token can help.
+        const asked = sessions();
+        await store.actions.send();
+        expect(sessions()).toBe(asked);
+        expect(store.getSnapshot().draft).toBe(SECRET);
+
+        store.identify('a2');
+        await settle();
+        expect(store.getSnapshot()).toMatchObject({ draft: SECRET, error: undefined });
+        await shows('resume-a');
+        await store.actions.send();
+        expect(sent()).toHaveLength(1);
+        expect(sent()[0]).toContain('resume-a');
+        warn.mockRestore();
+      },
+    );
+
+    it.each([
+      ['another person', 'b', 'resume-b'],
+      ['a sign-out', null, 'resume-nobody'],
+    ])('drops the draft when %s follows', async (_, next, token) => {
+      const { store, sent, shows, lapse } = await lapsing();
+      lapse();
+      store.actions.setDraft(SECRET);
+      await store.actions.send();
+      store.identify(next);
+      await shows(token);
+      expect(JSON.stringify(store.getSnapshot())).not.toContain(SECRET);
+      expect(store.getSnapshot().error).toBeUndefined();
+      expect(sent()).toEqual([]);
+    });
+
+    it('survives reads of a live chat, and says so only when no refresh comes', async () => {
+      const { store, lapse, sessions } = await lapsing({
+        live: () => ({ state: 'live', messages: [] }),
+      });
+      store.actions.setDraft('Half-typed');
+      lapse();
+      await vi.advanceTimersByTimeAsync(3_000);
+      // The page may be a moment late.
+      expect(store.getSnapshot()).toMatchObject({ draft: 'Half-typed', error: undefined });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(store.getSnapshot()).toMatchObject({ draft: 'Half-typed', error: EXPIRED });
+      const asked = sessions();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sessions()).toBe(asked);
+      store.identify('a2');
+      await settle();
+      expect(store.getSnapshot()).toMatchObject({ draft: 'Half-typed', error: undefined });
+      expect(store.getSnapshot().messages.at(-1)?.id).toBe('of-resume-a');
+    });
+
+    it('gives the message back with its files when the server ends the session first', async () => {
+      let refuse = false;
+      const { store, storage, server, lapse } = await lapsing({
+        ...toBot,
+        answer: (text) => (refuse ? denied() : echo(text)),
+      });
+      const allowed = {
+        images: true,
+        pdf: true,
+        maxBytes: 1_000_000,
+        maxPerMessage: 2,
+        maxPdfPages: 50,
+      };
+      const withFiles = createChatStore(testConfig({ attachments: allowed }), {
+        client: testClient(server, storage),
+      });
+      withFiles.identify('a');
+      withFiles.start();
+      await until(withFiles, (state) => state.phase === 'ready');
+      withFiles.actions.addFiles([new File(['%PDF-1.4'], 'a.pdf', { type: 'application/pdf' })]);
+      await until(withFiles, (state) => state.files[0]?.status === 'ready');
+      lapse();
+      // This browser's clock is behind, so its session still looks good.
+      vi.setSystemTime(Date.now() - 900_000);
+      refuse = true;
+      withFiles.actions.setDraft(SECRET);
+      await withFiles.actions.send();
+      expect(withFiles.getSnapshot()).toMatchObject({
+        draft: SECRET,
+        error: EXPIRED,
+        busy: false,
+        files: [{ name: 'doc.pdf', status: 'ready', handle: 'file-handle' }],
+      });
+      refuse = false;
+      withFiles.identify('a2');
+      await settle();
+      await withFiles.actions.send();
+      expect(server.requests.at(-1)?.body).toMatchObject({
+        text: SECRET,
+        attachments: ['file-handle'],
+        resumeToken: 'resume-a',
+      });
+      store.stop();
+    });
+
+    it('is over once the page names someone, even with a token that lapsed before', async () => {
+      const { store, shows, lapse } = await lapsing();
+      lapse();
+      store.actions.setDraft(SECRET);
+      await store.actions.send();
+      store.identify('b');
+      await shows('resume-b');
+      store.actions.setDraft("B's draft");
+      store.identify('a');
+      // Refused, so nobody: B's chat doesn't stay on screen for whoever that is.
+      await shows('resume-nobody');
+      expect(store.getSnapshot()).toMatchObject({ draft: '', error: undefined });
+    });
+
+    it('takes no session opened with a token the page replaced meanwhile', async () => {
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { store, server, lapse, sessions } = await lapsing({
+        live: () => ({ state: 'live', messages: [] }),
+      });
+      store.actions.setDraft('Half-typed');
+      lapse(held);
+      const asked = sessions();
+      await vi.advanceTimersByTimeAsync(3_000);
+      store.identify('a2');
+      release();
+      await settle();
+      expect(store.getSnapshot()).toMatchObject({ draft: 'Half-typed', error: undefined });
+      expect(store.getSnapshot().messages.at(-1)?.id).toBe('of-resume-a');
+      expect(sessions()).toBe(asked + 2);
+      // The read that waited went out as A.
+      expect(server.requests.at(-1)).toMatchObject({
+        path: '/live',
+        body: { resumeToken: 'resume-a' },
+      });
+    });
+  });
+
   describe.each([
     ['someone else signs in', 'b'],
     ['they sign out', null],

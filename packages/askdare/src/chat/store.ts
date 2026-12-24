@@ -337,6 +337,8 @@ export function createChatStore(
     const who = person;
     return () => who === person;
   };
+  /** Reads of a live chat in a row that found the sign-in lapsed. */
+  let lapses = 0;
   /** Identity changes under way: what the visitor sends waits to learn whose it is. */
   let switching = 0;
   /** What the draft starts with since messages came back to it, unless the visitor changed it. */
@@ -432,6 +434,9 @@ export function createChatStore(
     reading = true;
     await talk();
     reading = false;
+    // The page may renew the sign-in a moment late, so the first one says nothing.
+    lapses = client.lapsed ? lapses + 1 : 0;
+    if (lapses === 2) set({ error: t('error.signInExpired') });
     sync();
   };
   /**
@@ -807,7 +812,7 @@ export function createChatStore(
        * the visitor typed meanwhile and after the messages that came back before it. Never
        * after a new conversation began or a signed-in person left.
        */
-      const takeBack = (error: string): void => {
+      const takeBack = (error: string, back: readonly PendingFile[] = []): void => {
         if (mine.over) return;
         const { draft } = state;
         const earlier = returned && `${draft}\n`.startsWith(`${returned}\n`) ? returned : '';
@@ -816,15 +821,20 @@ export function createChatStore(
         set({
           error,
           messages: state.messages.filter((message) => message.id !== id),
+          files: [...back, ...state.files],
           draft: typed ? `${returned}\n${typed}` : returned,
         });
       };
-      const toBot = (attachments: readonly string[]) =>
-        converse({
+      const toBot = async (attachments: readonly string[]) => {
+        const failed = await converse({
           text,
           attachments,
           context: config.pageContext ? state.page.context : undefined,
         });
+        // Refused before anything went out: the files go back too.
+        if (failed?.key === 'error.signInExpired') takeBack(t(failed.key), ready);
+        return failed;
+      };
       await inOrder(async (next) => {
         if (mine !== conversation) {
           takeBack(t('error.connection'));
@@ -1242,6 +1252,11 @@ export function createChatStore(
       identities = identities.then(async () => {
         await client.identify(token);
         switching -= 1;
+        // The same person's next token: the chat goes on where it stopped.
+        if (client.lapsed || client.unsettled || state.error !== t('error.signInExpired')) return;
+        set({ error: undefined });
+        if (run && !loaded) loadHistory();
+        sync(true);
       });
     },
 

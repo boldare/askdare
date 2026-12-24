@@ -34,3 +34,7 @@ The identity has to come from the site's backend, which knows who is signed in, 
 - **An HMAC of the user ID, without expiry** (as some chat products do). Simpler for sites, but it never expires and carries no audience; a leaked value works forever, for every bot.
 - **Asymmetric keys (RS256 or EdDSA), or the site's own OAuth tokens.** Better when the signer and verifier are different organizations; here both are the same site. Can be added later as another algorithm.
 - **Passing identity through `askdare('configure')`.** Anyone can call it from the browser console, so it can't be trusted.
+
+## Amended on 2026-12-24: a token that runs out
+
+The server is unchanged: a token past `exp` gives an anonymous session. The chat no longer takes that session for a user it knew. It would have to send their next message as nobody, or drop it, and a page that refreshes its token two seconds late would lose the draft. So the chat keeps the user's conversation, sends and reads nothing, and says that the sign-in has expired until the page calls `identify`: the same user goes on with the draft in place, anyone else gets their own chat. The price is that a page which never refreshes its token has a chat that waits for a reload, and that the conversation stays on screen until then, so a site whose own session ends should call `identify` with `null`.
