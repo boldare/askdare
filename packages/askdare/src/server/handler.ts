@@ -14,7 +14,7 @@ import { type FormOrigin, itemHistory } from '../conversations/history';
 import { conversationGone, ownerOf, ownsConversation } from '../conversations/owner';
 import type { ConversationStore } from '../conversations/port';
 import { type HistoryPosition, historyReader } from '../conversations/provider-history';
-import { AskdareError, forLog, toAskdareError } from '../errors';
+import { AskdareError, clientLeft, forLog, toAskdareError } from '../errors';
 import { deleteAttachmentFiles, putAttachment, turnFiles } from '../files/attachments';
 import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
@@ -1955,7 +1955,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       return await route(request);
     } catch (error) {
       const failure = toAskdareError(error);
-      if (failure.status >= 500) report(failure);
+      if (failure.status >= 500 && !clientLeft(request, error)) report(failure);
       return errorResponse(failure, config.explain?.(failure));
     }
   };
