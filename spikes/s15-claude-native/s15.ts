@@ -92,6 +92,11 @@ async function preflight(): Promise<boolean> {
         console.log(`ok   ${alias}: ${title}`);
       } catch (error) {
         if (attempt === attempts[0]![1]) ready = false;
+        // Without credits even token counting is refused, for every model.
+        if (error instanceof Anthropic.APIError && error.message.includes('credit balance is too low')) {
+          console.log(`STOP ${alias}: the key is valid, but its account has no credits. Add some in the Claude Console, under Billing.`);
+          return false;
+        }
         console.log(`FAIL ${alias}: ${title}: ${JSON.stringify(errorInfo(error))}`);
       }
     }

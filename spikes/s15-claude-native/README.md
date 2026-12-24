@@ -2,7 +2,7 @@
 
 Answers the four questions of [ADR-0047](../../docs/adr/0047-native-adapters-and-state.md), decision 9, on Haiku 5.5, Sonnet 5.6 and Opus 5.6. It is throwaway code: nothing in the library imports it. `FINDINGS.md` follows after the live run.
 
-**State:** the code is ready and passes its self-test against a local fake. No request has been sent to Anthropic yet.
+**State:** the code is ready and passes its self-test against a local fake. On 2026-12-24 the free checks ran with a real key: it reads all three models, but its account had no credits, so nothing paid was sent.
 
 ## Run it
 
@@ -52,6 +52,7 @@ To check in the live run, then to settle in ADR-0047:
 2. **Another model and back.** The docs don't say whether a thinking block remembers the one before it as sent or as read. If as read, rule 2 breaks: Haiku can't read Sonnet's thinking, so its own no longer fits when the bot returns to Sonnet. The experiment runs both ways: send another model's thinking (marked `OPEN`), or leave it out.
 3. **The oldest thinking may go.** After the one retry (rule 6), later blocks still name a block that is no longer sent. The docs allow it, so the hash compares the chain only while an earlier block is still there.
 4. **An answer cut off in a tool call** has to be stored without that call, or the next request is refused.
+5. **An account without credits answers 400** `invalid_request_error` ("Your credit balance is too low…"), not 402, and refuses token counting too (seen live). ADR-0047's error table has to know it as a configuration error, and `doctor` can't find it with the models endpoint alone, which still answers 200.
 
 ## Files
 
