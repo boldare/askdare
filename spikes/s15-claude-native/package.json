@@ -5,7 +5,8 @@
   "description": "Spike S15: ADR-0047's rules for Claude (prefix check, reply options, last step, citations, refusals, output limit) on a throwaway adapter.",
   "scripts": {
     "typecheck": "../../node_modules/.bin/tsc -p tsconfig.json",
-    "selftest": "node selftest.ts",
+    "selftest": "node --test selftest.ts",
+    "dry": "node s15.ts --fake",
     "preflight": "node --env-file=.env s15.ts --preflight",
     "start": "node --env-file=.env s15.ts"
   },
