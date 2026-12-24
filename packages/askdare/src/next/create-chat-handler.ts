@@ -120,7 +120,7 @@ export interface ChatHandlerOptions {
    */
   readonly onHandoff?: (report: ChatHandoffReport) => void | Promise<void>;
   /**
-   * Where live chats happen (ADR-0044), such as `slackHandoff()` from `@boldare/askdare-slack`.
+   * Where live chats happen (ADR-0044), such as `slackLiveChannel()` from `@boldare/askdare-slack`.
    * Required when a bot sets `handoff.live`. Its vendor calls `POST <basePath>/handoff/<name>`,
    * which only the channel's `receive` authenticates. Bots without `live` use `onHandoff` when
    * it is set, and this channel's one-way post otherwise.

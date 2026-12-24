@@ -5,13 +5,13 @@ A visitor can ask for a person, and the bot can decide on its own that a person 
 | | |
 | --- | --- |
 | Who can ask | The visitor, with "Talk to a person" in the chat's header, and the model, through a built-in `handoff` tool. Each can be turned off. |
-| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot`, `zendeskHandoff()` from `@boldare/askdare-zendesk` or a function of your own; with live chat, a live channel such as `slackHandoff()` from `@boldare/askdare-slack` |
+| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot`, `zendeskHandoff()` from `@boldare/askdare-zendesk` or a function of your own; with live chat, a live channel such as `slackLiveChannel()` from `@boldare/askdare-slack` |
 | What a request carries | The reason, the bot, the language, the visitor's contact details from a form, and, only if you turn it on, a summary or the conversation's messages |
 | What askdare keeps | Nothing of the request. The conversation gets a short note with the outcome and no content |
 
 ## Turn it on
 
-A bot turns handoff on in `defineBot`, and the route says where requests go. Both are needed: a bot with `handoff` and a handler without `onHandoff` stops the route from loading, since the visitor would be told a request was sent that nobody receives.
+A bot turns handoff on in `defineBot`, and the route says where requests go. Both are needed: a bot with `handoff` and a handler with neither `onHandoff` nor `liveChannel` ([Live chat](#live-chat)) stops the route from loading, since the visitor would be told a request was sent that nobody receives.
 
 This setup asks for an email address before the request goes out, and posts each request to a webhook of yours:
 
@@ -427,7 +427,7 @@ defineBot({
 // app/api/chat/[...path]/route.ts
 export const { GET, POST, DELETE } = createChatHandler({
   bots,
-  // A LiveChannel: slackHandoff() from @boldare/askdare-slack (below), or your own.
+  // A LiveChannel: slackLiveChannel() from @boldare/askdare-slack (below), or your own.
   liveChannel: helpdeskChannel,
 });
 ```
@@ -465,7 +465,7 @@ If the channel can't open the chat, the request ends as `saved` (with `onLead` a
 
 ### Slack
 
-`slackHandoff({ token, signingSecret, channel, names?, avatars? })` from the add-on [`@boldare/askdare-slack`](../packages/askdare-slack/README.md) is the live channel for a team on Slack. Each request opens a thread in a channel, your team replies to the visitor in the thread, and a ✅ reaction on any message of the thread ends the chat ([ADR-0044](adr/0044-live-chat.md), decision 8). It has no dependencies and no Slack SDK.
+`slackLiveChannel({ token, signingSecret, channel, names?, avatars? })` from the add-on [`@boldare/askdare-slack`](../packages/askdare-slack/README.md) is the live channel for a team on Slack. Each request opens a thread in a channel, your team replies to the visitor in the thread, and a ✅ reaction on any message of the thread ends the chat ([ADR-0044](adr/0044-live-chat.md), decision 8). It has no dependencies and no Slack SDK.
 
 ```bash
 npm install @boldare/askdare-slack
@@ -474,14 +474,14 @@ npm install @boldare/askdare-slack
 ```ts
 // app/api/chat/[...path]/route.ts
 import { createChatHandler } from '@boldare/askdare/next';
-import { slackHandoff } from '@boldare/askdare-slack';
+import { slackLiveChannel } from '@boldare/askdare-slack';
 import { bots } from '@/askdare.config';
 
 export const maxDuration = 300;
 
 export const { GET, POST, DELETE } = createChatHandler({
   bots,
-  liveChannel: slackHandoff({
+  liveChannel: slackLiveChannel({
     token: process.env.SLACK_BOT_TOKEN ?? '', // the bot token, xoxb-…
     signingSecret: process.env.SLACK_SIGNING_SECRET ?? '',
     channel: process.env.SLACK_HANDOFF_CHANNEL ?? '', // a channel ID, or (bot) => channel ID

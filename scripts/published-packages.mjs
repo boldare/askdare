@@ -12,7 +12,7 @@ export const PUBLISHED_PACKAGES = [
   { dir: 'packages/askdare-mcp', name: '@boldare/askdare-mcp', provides: 'mcpTools' },
   { dir: 'packages/askdare-hubspot', name: '@boldare/askdare-hubspot', provides: 'hubspotHandoff' },
   { dir: 'packages/askdare-zendesk', name: '@boldare/askdare-zendesk', provides: 'zendeskHandoff' },
-  { dir: 'packages/askdare-slack', name: '@boldare/askdare-slack', provides: 'slackHandoff' },
+  { dir: 'packages/askdare-slack', name: '@boldare/askdare-slack', provides: 'slackLiveChannel' },
   { dir: 'packages/askdare-ai-sdk', name: '@boldare/askdare-ai-sdk', provides: 'askdareTransport' },
   { dir: 'packages/askdare-ag-ui', name: '@boldare/askdare-ag-ui', provides: 'AskdareAgent' },
 ];

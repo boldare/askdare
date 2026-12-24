@@ -410,7 +410,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     // A live chat nobody can join would leave the bot silent until it is missed (ADR-0044).
     if (bot.handoff?.live && !config.liveChannel) {
       throw new TypeError(
-        `[askdare] Bot "${bot.id}" turns live chat on (handoff.live), but createChatHandler has no liveChannel. Pass one, such as slackHandoff().`,
+        `[askdare] Bot "${bot.id}" turns live chat on (handoff.live), but createChatHandler has no liveChannel. Pass one, such as slackLiveChannel().`,
       );
     }
     // A request nobody receives would tell the visitor it was sent (ADR-0030, ADR-0031).

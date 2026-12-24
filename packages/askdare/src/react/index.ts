@@ -1,5 +1,5 @@
 // @boldare/askdare/react (ADR-0011): flat named exports; write `import * as Chat from …`.
-export type { ChatStyles } from '../chat/config';
+export type { ChatLook, ChatStyles } from '../chat/config';
 export type { DefaultChatProps } from './default-chat';
 export { DefaultChat } from './default-chat';
 export type {
