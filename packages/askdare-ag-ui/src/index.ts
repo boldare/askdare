@@ -1,2 +1,7 @@
 export { AskdareAgent } from './askdare-agent';
-export type { AskdareAgentOptions } from './types';
+export type {
+  AskdareAgentOptions,
+  AskdareForm,
+  AskdareFormResult,
+  AskdareHandoffResult,
+} from './types';

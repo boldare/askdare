@@ -135,6 +135,16 @@ describe.skipIf(!subdomain || !clientId || !clientSecret)('zendeskHandoff on Zen
     return { requester, note };
   }
 
+  it('passes the checks of askdare doctor', async () => {
+    const options = { subdomain: subdomain ?? '', clientId: clientId ?? '' };
+    expect(
+      await zendeskHandoff({ ...options, clientSecret: clientSecret ?? '' }).diagnose(),
+    ).toEqual([expect.objectContaining({ status: 'ok' })]);
+    expect(await zendeskHandoff({ ...options, clientSecret: 'not-the-secret' }).diagnose()).toEqual(
+      [expect.objectContaining({ status: 'fail' })],
+    );
+  }, 20_000);
+
   it('creates one ticket per handoff and reads them back', async () => {
     const startedAt = performance.now();
     await send(withContact);

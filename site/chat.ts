@@ -8,7 +8,7 @@ import consoleCases from '@/console-cases/demo.eval.json';
 import { onHandoff, onLead } from '@/demo-hooks';
 import docsCases from '@/evals/docs.eval.json';
 import docsPlCases from '@/evals/docs-pl.eval.json';
-import { slackLiveChannel } from '@/slack';
+import { teamSlack } from '@/slack';
 
 // The demo's chat handlers, in a module of their own: a route file may export only HTTP methods,
 // and the cron route (app/api/cron/sweep) needs `sweep()` too (docs/admin.md, step 5).
@@ -41,7 +41,7 @@ export const chat: ChatHandlers = createChatHandler({
   onLead,
   // With SLACK_* set, the demo bot's handoffs become live chats in a Slack thread, and the other
   // bots' requests are posted there one way (slack.ts).
-  ...(slackLiveChannel ? { liveChannel: slackLiveChannel } : {}),
+  ...(teamSlack ? { liveChannel: teamSlack } : {}),
   // All bots of the demo together, per UTC day.
   limits: { globalDailyTokens: 2_000_000, ...(shared ? { store: upstashStore() } : {}) },
   // A visitor whose connection drops resumes the answer on any instance; without Upstash, only on

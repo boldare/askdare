@@ -61,6 +61,28 @@ How task 4 built the decisions, and where it had to choose:
 - **Decision 7, amended:** the floor is the first model call after a compaction, which only that turn knows: its window holds the compaction item and no visitor message after it. A stateless replay has nowhere else to keep the verdict, so that turn appends a `native` note of provider `askdare` (`{ compaction: 'stopped', inputTokens, compactAt }`, token counts only) with its first step. No model is sent it, and history doesn't show it. A turn that replays it reports the conversation as stopped, so nothing is reserved or requested after it; a compaction that finds it in the window anyway makes no request (`skipped`). Errors from the request are redacted like a turn's (`fromOpenAIError`) before they reach logs or `onError`. The note stays for the conversation: raising `compactAt` later doesn't restart compaction.
 - **Startup:** `createChatHandler` warns once per bot that sets `compactAt` with a store whose provider keeps the items (`openaiConversations()`).
 
+### Facts the visitor stated (2026-12-24)
+
+Decision 3's request gained one item: a fixed `developer` message (`COMPACTION_RULE`, about 90 tokens) between the replayed window and the trigger. It says that rules about the length or style of answers don't apply to the summary, and that the summary keeps what the user stated about themselves and their request, what was answered with its sources, and what is still open. The decision itself stands: same model, instructions, tools and cache key, one request, one stored item, the same window.
+
+- **Why:** the live smoke test failed on `gpt-6-luna`, on 0.9 and on `main` (0.8): after the compaction the bot no longer knew the visitor's name. OpenAI's [compaction guide](https://developers.openai.com/api/docs/guides/compaction) (checked 2026-12-24) documents nothing that steers the summary and doesn't say what it keeps. The model writes it under the request's instructions, and those say how to answer visitors, not what to remember.
+- **Where the fact was lost:** in the summary, not in the replay. Changing only the compaction request brought the name back, with the next turn's request unchanged.
+- **Measured on `gpt-6-luna`,** a fact asked for after the compaction:
+
+  | Conversation | Without the message | With it |
+  | --- | --- | --- |
+  | The smoke test's window (name and a 22k-token manual in one message, "Answer in one short sentence.") | name kept in 0 of 3 | 5 of 5 |
+  | The same, with ordinary support instructions | 2 of 5 | not run |
+  | The same, with instructions to remember what visitors say about themselves | 3 of 3 | not needed |
+  | The name in a short message of its own; a 3k-token manual | 0 of 3 each | not run |
+  | Search results with `[id]` citations | name in 0 of 4, both cited IDs in 3 of 4 | 4 of 4, both IDs in 4 of 4 |
+  | Eleven stated facts and the warranty over nine messages, compacted twice, with short and with ordinary instructions | all kept in 6 of 10 | 10 of 10 |
+
+- **Cost:** about 90 uncached input tokens per compaction, and a summary about 50–75 tokens longer. The turn's cache still holds, because the message comes after the window: 22,232 of 22,360 input tokens were cached.
+- **Not covered:** the summary is still the model's, so a fact can still be lost, only less often. Conversations compacted before this change keep their old summary. Only `gpt-6-luna` was measured.
+- **Rejected, visitor messages verbatim beside the compaction item** (what `/responses/compact` returns): with messages up to 2,000 characters kept, the twice-compacted conversation recalled everything too (5 of 5). But it can't help when the fact stands in a long message, as in the smoke test; its tokens are replayed on every later call and grow with each message, which raises the floor decision 7 guards; and it changes decision 5's window, for every store.
+- **Rejected, the rule in `instructions`:** as good (3 of 3), but it changes the start of the prompt, so the request would miss the turn's cache.
+
 ## Evidence
 
 - Unit tests: the window per family and with `maxItems`, in the contract suite (memory and Postgres stores); the request's fields against the turn's; conflicts before and during the request; a response without a compaction item; the floor guard; the budget estimate and its settlement; the report; nothing without `compactAt` or with a provider store.

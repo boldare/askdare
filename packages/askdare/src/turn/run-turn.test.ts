@@ -10,7 +10,7 @@ import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
 import type { FunctionCall, PortCall, PortStep, TurnPort } from './port';
 import { runTurn } from './run-turn';
-import { LAST_STEP_RULE } from './step-offer';
+import { LAST_STEP_REFUSED, LAST_STEP_RULE } from './step-offer';
 
 /**
  * Core's turn loop against a provider written here (ADR-0047, decision 1): what the loop decides
@@ -282,6 +282,27 @@ describe('runTurn', () => {
     expect(calls.map((call) => call.last)).toEqual([false, true]);
     expect(calls.map((call) => call.rule)).toEqual([undefined, LAST_STEP_RULE]);
     expect(result.reason).toBe('max_steps');
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('never runs a function the model calls on the last step anyway, and stores why', async () => {
+    const execute = vi.fn(() => ({ tempC: 12 }));
+    const { request, stored } = await setup(
+      { tools: [weatherTool(execute)] },
+      { reserveCall: async () => false },
+    );
+    const { port, calls } = fakePort(request, [
+      () => calling({ callId: 'call_1', name: 'get_weather', arguments: '{"city":"Oslo"}' }),
+    ]);
+
+    const result = await runTurn(port, request);
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(result.reason).toBe('max_steps');
+    const items = await stored();
+    expect(shapes(items)).toEqual(['user: Hi', 'call', 'call_output']);
+    expect(items[2]).toMatchObject({ callId: 'call_1', output: LAST_STEP_REFUSED });
   });
 
   it('makes step 1 the last when the budget refuses the call after it', async () => {

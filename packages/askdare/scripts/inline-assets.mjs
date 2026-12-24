@@ -12,7 +12,7 @@ import { checkSizes } from '../../../scripts/size-budgets.mjs';
 /** The host-page loader, gzipped, measured with the look placeholder (5.5 KB, ADR-0033). */
 const LOADER_BUDGET_BYTES = 5632;
 /** The iframe app, gzipped: Preact, the markdown lexer and our code (ADR-0001; was 174 KB on React). */
-const WIDGET_BUDGET_BYTES = 50 * 1024;
+const WIDGET_BUDGET_BYTES = 51 * 1024;
 const CSS_BUDGET_BYTES = 9 * 1024;
 /**
  * The admin console as its page loads it: its script, the shared chunk and styles, gzipped

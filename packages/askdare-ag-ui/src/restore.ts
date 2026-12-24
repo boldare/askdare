@@ -1,6 +1,6 @@
 import { type BaseEvent, EventType, type RunAgentInput } from '@ag-ui/client';
 import type { HistoryResponse } from '@boldare/askdare-client';
-import { adoptThread, type Core, historyError, runError } from './core';
+import { adoptThread, type Core, historyError, runError, settled } from './core';
 import { historyMessages, pendingCard } from './history';
 import { cardInterrupt } from './interrupt';
 
@@ -17,7 +17,8 @@ export async function restore(
 ): Promise<void> {
   const ids = { threadId: input.threadId, runId: input.runId };
   emit({ type: EventType.RUN_STARTED, ...ids });
-  adoptThread(core, input.threadId);
+  if (!(await settled(core, emit, signal))) return;
+  adoptThread(core, input.threadId, signal);
   let page: HistoryResponse;
   try {
     page = await core.client.loadHistory(signal);

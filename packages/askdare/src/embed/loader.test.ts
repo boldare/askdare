@@ -619,11 +619,11 @@ describe('askdare("configure", { theme, colorScheme }) (ADR-0041)', () => {
       { theme: 'constructor' },
       { theme: 42 },
       { colorScheme: 'sepia' },
-      { theme: 'sage', colorScheme: 'sepia' },
+      { theme: 'bldr', colorScheme: 'sepia' },
     ]) {
       api('configure', options);
     }
-    expect(warn).toHaveBeenCalledTimes(5);
+    expect(warn).toHaveBeenCalledTimes(6);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('"support"'));
     expect(themes()).toEqual([]);
     expect(launcher().className).toBe('orb');
@@ -641,6 +641,18 @@ describe('askdare("configure", { theme, colorScheme }) (ADR-0041)', () => {
     plain('configure', { theme: 'default', colorScheme: 'light' });
     expect(warn).toHaveBeenCalledOnce();
     expect(host().dataset['askdareScheme']).toBe('light');
+  });
+
+  it('takes the look or the scheme that the bot has when the other one is unknown', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const api = load(looking);
+    openChat(api);
+    api('configure', { theme: 'bldr', colorScheme: 'dark' });
+    expect(themes()).toEqual([{ v: 1, type: 'theme', theme: undefined, scheme: 'dark' }]);
+    expect(host().dataset['askdareScheme']).toBe('dark');
+    api('configure', { theme: 'sage', colorScheme: 'sepia' });
+    expect(themes().at(-1)).toEqual({ v: 1, type: 'theme', theme: 'sage', scheme: 'dark' });
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the page options set before for a call with only the look', () => {

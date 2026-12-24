@@ -36,7 +36,7 @@ export interface FakeHubSpot {
   readonly contacts: Map<string, string>;
   /** Tickets by `askdare_handoff_id`. */
   readonly tickets: Map<string, FakeTicket>;
-  queue(step: 'contact' | 'ticket', ...answers: FakeAnswer[]): void;
+  queue(step: 'contact' | 'ticket' | 'property', ...answers: FakeAnswer[]): void;
 }
 
 export interface FakeHubSpotOptions {
@@ -44,6 +44,8 @@ export interface FakeHubSpotOptions {
   readonly token: string;
   /** Whether the account has the `askdare_handoff_id` property. Default: true. */
   readonly handoffIdProperty?: boolean;
+  /** Whether that property requires unique values. Default: true. */
+  readonly uniqueValues?: boolean;
   /**
    * Whether the account's data privacy settings are on, so a new contact needs `hs_legal_basis`.
    * Default: false.
@@ -53,6 +55,7 @@ export interface FakeHubSpotOptions {
 
 export const FAKE_CORRELATION_ID = 'a1b2c3d4-0000-4000-8000-123456789abc';
 export const CONTACTS_UPSERT_URL: string = `${HUBSPOT_API}/crm/objects/${HUBSPOT_API_VERSION}/contacts/batch/upsert`;
+export const HANDOFF_ID_PROPERTY_URL: string = `${HUBSPOT_API}/crm/properties/${HUBSPOT_API_VERSION}/tickets/askdare_handoff_id`;
 export const TICKETS_URL: string = `${HUBSPOT_API}/crm/objects/${HUBSPOT_API_VERSION}/tickets`;
 
 const failure = (status: number, category: string, message: string, extra = {}): Response =>
@@ -102,7 +105,11 @@ export function fakeHubSpot(options: FakeHubSpotOptions): FakeHubSpot {
   const requests: FakeHubSpotRequest[] = [];
   const contacts = new Map<string, string>();
   const tickets = new Map<string, FakeTicket>();
-  const queued = { contact: [] as FakeAnswer[], ticket: [] as FakeAnswer[] };
+  const queued = {
+    contact: [] as FakeAnswer[],
+    ticket: [] as FakeAnswer[],
+    property: [] as FakeAnswer[],
+  };
   let lastId = 1000;
   const newId = (): string => {
     lastId += 1;
@@ -130,6 +137,25 @@ export function fakeHubSpot(options: FakeHubSpotOptions): FakeHubSpot {
     failure(401, 'INVALID_AUTHENTICATION', 'Authentication credentials not found.');
 
   const handlers = [
+    // The shapes a live account answered with on 2026-12-24.
+    http.get(HANDOFF_ID_PROPERTY_URL, async ({ request }) => {
+      const { body, authorized } = await receive(request);
+      if (!authorized) return unauthorized();
+      const answer = queued.property.shift();
+      if (answer) return oneOff(answer, body);
+      if (options.handoffIdProperty === false) {
+        return failure(404, 'OBJECT_NOT_FOUND', 'Property askdare_handoff_id does not exist.', {
+          subCategory: 'Properties.PROPERTY_NOT_FOUND',
+        });
+      }
+      return HttpResponse.json({
+        name: 'askdare_handoff_id',
+        type: 'string',
+        fieldType: 'text',
+        hasUniqueValue: options.uniqueValues !== false,
+        archived: false,
+      });
+    }),
     http.post(CONTACTS_UPSERT_URL, async ({ request }) => {
       const { body, authorized } = await receive(request);
       if (!authorized) return unauthorized();

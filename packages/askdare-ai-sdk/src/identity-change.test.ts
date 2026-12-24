@@ -1,5 +1,9 @@
 import type { ProtocolEvent } from '@boldare/askdare-client';
-import { fakeServer, streamResponse } from '@boldare/askdare-client/testing';
+import {
+  type FakeServerOptions,
+  fakeServer,
+  streamResponse,
+} from '@boldare/askdare-client/testing';
 import { AbstractChat, type ChatState, type ChatStatus } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { collect, pause, send, setup, user } from './test-support';
@@ -28,11 +32,12 @@ class PlainChat extends AbstractChat<AskdareUIMessage> {
 }
 
 /** A chat route whose answers are written by the test, one event at a time. */
-function live() {
+function live(options: Pick<FakeServerOptions, 'session'> = {}) {
   const encoder = new TextEncoder();
   let body: ReadableStreamDefaultController<Uint8Array> | undefined;
   let id = 0;
   const server = fakeServer({
+    ...options,
     identityKey: (token) => `key-${token}`,
     answer: () =>
       new Response(
@@ -122,6 +127,84 @@ describe('when the conversation is gone from the browser', () => {
     end();
     await sending;
     expect(JSON.stringify(chat.messages)).toContain('Hello');
+  });
+
+  describe('and the session request of identify fails', () => {
+    const refused = (): Response =>
+      Response.json({ error: { code: 'rate_limited', message: 'Wait' } }, { status: 429 });
+
+    it('says the conversation is gone and ends its answer', async () => {
+      let fail = false;
+      const { server, push } = live({ session: () => (fail ? refused() : undefined) });
+      const { transport } = setup(server);
+      await transport.identify('alice');
+      const reading = collect(await send(transport, [user('What do I earn?')]));
+      await pause(20);
+      push({ type: 'message.start', messageId: 'm1' });
+      await pause(20);
+      fail = true;
+      expect(await transport.identify(null)).toBe(true);
+      push(text('100k'));
+      const { chunks, error } = await reading;
+      expect(error).toMatchObject({ name: 'AbortError' });
+      expect(JSON.stringify(chunks)).not.toContain('100k');
+      // Still unknown: a repeated call says so again.
+      expect(await transport.identify(null)).toBe(true);
+    });
+
+    it('sends the next message as the next person, or says why it can’t', async () => {
+      let fail = false;
+      const server = fakeServer({
+        identityKey: (token) => `key-${token}`,
+        session: () => (fail ? refused() : undefined),
+      });
+      const { transport, storage } = setup(server);
+      await transport.identify('alice');
+      await collect(await send(transport, [user('What do I earn?')]));
+      fail = true;
+      await transport.identify(null);
+      await expect(send(transport, [user('Hello', 'user-2')])).rejects.toMatchObject({
+        name: 'AskdareError',
+        code: 'rate_limited',
+      });
+      await expect(transport.loadHistory()).rejects.toMatchObject({ code: 'rate_limited' });
+      expect(server.requests.filter(({ path }) => path === '/messages')).toHaveLength(1);
+
+      fail = false;
+      const { chunks, error } = await collect(await send(transport, [user('Hello', 'user-2')]));
+      expect(error).toBeUndefined();
+      expect(JSON.stringify(chunks)).toContain('You said: Hello');
+      const sent = server.requests.filter(({ path }) => path === '/messages');
+      expect(sent.at(-1)?.body['resumeToken']).toBeUndefined();
+      expect(storage.get('askdare:support:resume:key-alice')).toBe('resume-1');
+      expect(await transport.identify(null)).toBe(false);
+    });
+  });
+
+  it('a message that never went out, since someone else signed in, fails', async () => {
+    let answer = (_response: Response | undefined): void => {};
+    let hold = false;
+    const server = fakeServer({
+      identityKey: (token) => `key-${token}`,
+      session: () =>
+        hold
+          ? new Promise<Response | undefined>((resolve) => {
+              answer = resolve;
+            })
+          : undefined,
+    });
+    const { transport } = setup(server);
+    // The first session is opened by the message, and the visitor signs in before it is there.
+    hold = true;
+    const stream = await send(transport, [user('Hi')]);
+    await pause(10);
+    const signingIn = transport.identify('alice');
+    hold = false;
+    answer(undefined);
+    const { error } = await collect(stream);
+    expect(await signingIn).toBe(true);
+    expect(error).toBeDefined();
+    expect(server.requests.some(({ path }) => path === '/messages')).toBe(false);
   });
 
   it('a history load under way rejects as an abort, not with the previous visitor’s messages', async () => {

@@ -24,7 +24,7 @@ type AskdareMetadata = {
 };
 
 /** A form under an answer (ADR-0031): its fields are in `config.forms`, by `name`. */
-type AskdareFormData = {
+export type AskdareForm = {
   readonly callId: string;
   readonly name: string;
   /** What `submitForm` takes, while the form is open. */
@@ -39,7 +39,7 @@ type AskdareDataParts = {
   readonly 'askdare-replies': { readonly items: readonly string[] };
   /** Where a handoff to a person stands (ADR-0030). */
   readonly 'askdare-handoff': { readonly state: HandoffState };
-  readonly 'askdare-form': AskdareFormData;
+  readonly 'askdare-form': AskdareForm;
 };
 
 /**
@@ -74,7 +74,7 @@ export interface AskdareTransportOptions {
 }
 
 /** What `submitForm` resolves to: sent, still open with what to fix, or past its time. */
-type AskdareFormResult =
+export type AskdareFormResult =
   | { readonly state: 'sent'; readonly handoff?: HandoffState }
   | {
       readonly state: 'open';
@@ -86,8 +86,8 @@ type AskdareFormResult =
   | { readonly state: 'expired' };
 
 /** What `handoff` resolves to: the handoff's state with a form to fill in first, or an error to show. */
-type AskdareHandoffResult =
-  { readonly state: HandoffState; readonly form?: AskdareFormData } | { readonly error: string };
+export type AskdareHandoffResult =
+  { readonly state: HandoffState; readonly form?: AskdareForm } | { readonly error: string };
 
 /** A `ChatTransport` for `useChat`, with what askdare's own chat can do beside sending. */
 export interface AskdareTransport<TOOLS extends UITools = UITools>
@@ -116,7 +116,8 @@ export interface AskdareTransport<TOOLS extends UITools = UITools>
   handoff(): Promise<AskdareHandoffResult>;
   /**
    * Signs the visitor in with a token from the app's backend, or out with null. Resolves to true
-   * when the stored conversation is gone from this browser: clear the messages then. An answer or a
+   * when the stored conversation is gone from this browser, or the session request failed and nobody
+   * knows yet whose it is: clear the messages then, and load the history again. An answer or a
    * `loadHistory` under way has ended as an abort by then.
    */
   identify(token: string | null): Promise<boolean>;

@@ -728,3 +728,31 @@ describe('no leaks', () => {
     }
   });
 });
+
+describe('the Zendesk checks of askdare doctor', () => {
+  it('confirms the client with a new token, and creates no ticket', async () => {
+    const transport = handoff();
+    await transport(report);
+    expect(await transport.diagnose()).toEqual([
+      {
+        status: 'ok',
+        title: `Zendesk gives the OAuth client a token with the scope ${ZENDESK_SCOPE}.`,
+      },
+    ]);
+    expect(zendesk.tokenRequests).toHaveLength(2);
+    expect(zendesk.tickets).toHaveLength(1);
+  });
+
+  it('fails for refused credentials, without quoting them', async () => {
+    const checks = await handoff({ clientSecret: 'zd-wrong-secret' }).diagnose();
+    expect(checks).toEqual([
+      { status: 'fail', title: expect.stringContaining('Check clientId and clientSecret') },
+    ]);
+    expect(JSON.stringify(checks)).not.toContain('zd-wrong-secret');
+  });
+
+  it('only warns when Zendesk has trouble', async () => {
+    zendesk.script('token', { status: 503 });
+    expect(await handoff().diagnose()).toEqual([{ status: 'warn', title: expect.any(String) }]);
+  });
+});

@@ -232,6 +232,13 @@ describe('out of Slack: links and mentions', () => {
     expect(fromSlack('Done! See <https://example.com|this>')).toBe(
       'Done! See [this](https://example.com/)',
     );
+    // The `!` ends another reference's text, or a control character the chat drops follows it.
+    for (const start of ['<tel:+48123|Call!>', 'Call!\u0001', 'Call!\u007f']) {
+      expect(rendered(fromSlack(`${start}<https://example.com/p.png|x>`))).toBe(
+        '<p>Call!<a href="https://example.com/p.png">x</a></p>',
+      );
+    }
+    expect(fromSlack('\u0001# Not a heading')).toBe('\\# Not a heading');
   });
 
   it("keeps a label's brackets and an address's parentheses from ending the link early", () => {

@@ -1,11 +1,11 @@
 # ADR-0047: Claude directly from Anthropic, a provider and key per bot, and where conversation state lives
 
-- **Status:** Accepted on 2026-12-24 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-24)). Decisions 3 and 4 come from Anthropic's docs, not from a run: the spike in decision 9 confirms or amends them before task 4 is built. ADR-0042 is still Proposed (see [What depends on ADR-0042](#what-depends-on-adr-0042)); its code is on `release/0.10`.
+- **Status:** Accepted on 2026-12-24 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-24)). Decisions 3 and 4 come from Anthropic's docs, not from a run: the spike in decision 9 confirms or amends them before task 4 is built. What this ADR takes from ADR-0042 is listed below (see [What depends on ADR-0042](#what-depends-on-adr-0042)); its code ships in 0.9.
 - **Date:** 2026-12-24
 - **Extends:** [ADR-0024](0024-conversation-store.md) (native content in stored items), [ADR-0026](0026-provider-path.md) (its conditions for a native adapter) and [ADR-0042](0042-provider-profiles.md), decision 1 (one provider per handler). Their texts stay as they are.
 - **Amends:** ADR-0026, decision 5, in five points: the public port is one model call, not `ModelGateway` (decision 1); a bot's instructions go in `system` even when they change between turns (decision 3); knowledge keeps askdare's own citation markers instead of `search_result` blocks, unless the spike says otherwise; server-side fallback after a refusal is opt-in (both decision 4); and voice and moderation may come from another provider (decision 6).
 - **Related:** [ADR-0002](0002-openai-only-no-leaked-types.md), [ADR-0004](0004-threat-model.md), [ADR-0006](0006-support-matrix-and-versioning.md), [ADR-0015](0015-reply-options.md), [ADR-0025](0025-knowledge-index.md), [ADR-0029](0029-compaction-for-item-stores.md), [ADR-0036](0036-model-settings.md), [ADR-0037](0037-file-store.md), [ADR-0039](0039-prompt-versions.md).
-- **Evidence:** spike S6a ([findings](../../spikes/s6-claude/FINDINGS.md), 2026-11-23, on `claude-opus-5-5`), the code on `feat/openrouter-profile`, and Anthropic's and helping.io's public pages, read on 2026-12-24 (see [Sources](#sources)). No request was sent to any API for this ADR.
+- **Evidence:** spike S6a ([findings](../../spikes/s6-claude/FINDINGS.md), 2026-11-23, on `claude-opus-5-5`), ADR-0042's code, and Anthropic's and helping.io's public pages, read on 2026-12-24 (see [Sources](#sources)). No request was sent to any API for this ADR.
 
 ## Context
 
@@ -46,7 +46,7 @@ What an app writes for Claude on every bot:
 import { anthropic } from '@boldare/askdare-anthropic';
 import { createChatHandler } from '@boldare/askdare/next';
 
-export const { GET, POST, DELETE, OPTIONS } = createChatHandler({
+export const { GET, POST, DELETE } = createChatHandler({
   bots: [support],
   conversations: postgresConversations(),
   provider: anthropic(), // ANTHROPIC_API_KEY, read on the first request
@@ -191,7 +191,7 @@ askdare changes what comes before a thinking block in these places:
 - Keys live in the closure behind an opaque handle, as in ADR-0042: printing the handle or an error shows none. They never enter the browser's configuration, the protocol, usage reports, admin records, `doctor`'s output or the console.
 - **Anthropic's SDK reads environment variables that could undo this,** so the adapter sets each one itself: the key, no auth token, the address, `logLevel: 'off'` and `openTelemetry: false`. Otherwise one variable could send every customer's key to another address, or write conversations to a log or a trace.
 - `ANTHROPIC_CUSTOM_HEADERS` can't be turned off by an option: the SDK always merges it, after the key, so it could replace the key. The adapter's own `fetch` lets only known headers through and sets the key's header last. Tests run with all these variables set.
-- The address must be `https`, and redirects are refused, as in T50.
+- The address must be `https`, and redirects are refused, as in T51.
 - Errors are logged as provider, bot, kind, status and request ID, never the message: Anthropic's validation errors can quote the request.
 - A test sends a marked key through every failure and looks for it in logs, reports and responses.
 - [THREAT_MODEL.md](../../THREAT_MODEL.md) gets an entry when this is built: keys of several customers in one process, a resolver that picks the wrong one, and a second company through `services`.
@@ -278,12 +278,12 @@ And for any provider like it:
 
 ## What depends on ADR-0042
 
-ADR-0042 is still Proposed: it waits for its probes, to verify models. The smoke test passed on 2026-12-24. It moved from 0.9 to 0.10 on 2026-12-24.
+ADR-0042 is accepted, and OpenRouter ships in 0.9. Its probes passed on 2026-12-24.
 
 | Part of this ADR | Depends on ADR-0042? | If ADR-0042 is rejected |
 | --- | --- | --- |
-| The `provider` option and the opaque `ModelProvider` (decision 5) | **Yes** | 0.10 introduces both, with the same shape. They don't need OpenRouter |
-| Startup checks per bot and provider, the four error kinds, `costUsd` | **Yes**; the code is on `feat/openrouter-profile` | That code moves here, without the OpenRouter preset: about one more medium task |
+| The `provider` option and the opaque `ModelProvider` (decision 5) | **Yes** | 0.9 introduces both, with OpenRouter |
+| Startup checks per bot and provider, the four error kinds, `costUsd` | **Yes**; the code ships in 0.9 | That code moves here, without the OpenRouter preset: about one more medium task |
 | `openRouter()` in a resolver or as a fallback | **Yes** | Left out. OpenAI and Anthropic remain |
 | The port, native items, the prefix rule, the Claude adapter (1 to 4) | No: they rest on ADR-0024 and ADR-0026, both accepted | Nothing changes |
 | Services, the fallback (6, 10) | Only through the `provider` type | As in the first row |

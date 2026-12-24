@@ -1,4 +1,4 @@
-import { SlackHandoffError } from './slack-error';
+import { SlackChannelError } from './slack-error';
 
 /** Slack's Web API. Requests go here and nowhere else. */
 export const SLACK_API = 'https://slack.com/api/';
@@ -91,7 +91,7 @@ async function attempt(
 ): Promise<Response> {
   const left = context.deadline - Date.now();
   if (left <= 0 || context.signal?.aborted) {
-    throw new SlackHandoffError(`Slack did not answer ${method} in time.`, { transient: true });
+    throw new SlackChannelError(`Slack did not answer ${method} in time.`, { transient: true });
   }
   const ms = Math.min(context.timeoutMs, left);
   const signals = [AbortSignal.timeout(ms), ...(context.signal ? [context.signal] : [])];
@@ -110,7 +110,7 @@ async function attempt(
   } catch (cause) {
     const timedOut =
       cause instanceof Error && (cause.name === 'TimeoutError' || cause.name === 'AbortError');
-    throw new SlackHandoffError(
+    throw new SlackChannelError(
       timedOut
         ? `Slack did not answer ${method} within ${ms} ms.`
         : `Slack could not be reached for ${method}.`,
@@ -121,7 +121,7 @@ async function attempt(
 
 /**
  * One call of Slack's Web API with the bot token in the `Authorization` header, never in a URL.
- * Resolves with Slack's answer when it says `ok: true`; throws a {@link SlackHandoffError}
+ * Resolves with Slack's answer when it says `ok: true`; throws a {@link SlackChannelError}
  * otherwise, naming the method, the status and at most Slack's error code.
  */
 export async function slackCall(
@@ -143,17 +143,17 @@ export async function slackCall(
         await wait(pause, context.signal);
         continue;
       }
-      throw new SlackHandoffError(`Slack limited ${method} (429).`, { transient: true });
+      throw new SlackChannelError(`Slack limited ${method} (429).`, { transient: true });
     }
     if (status >= 300 && status < 400) {
       await discard(response);
-      throw new SlackHandoffError(
+      throw new SlackChannelError(
         `Slack answered ${method} with a redirect (${status}), which is not followed.`,
       );
     }
     if (!response.ok) {
       await discard(response);
-      throw new SlackHandoffError(`Slack answered ${status} to ${method}.`, {
+      throw new SlackChannelError(`Slack answered ${status} to ${method}.`, {
         transient: status >= 500,
       });
     }
@@ -161,10 +161,10 @@ export async function slackCall(
     try {
       parsed = await response.json();
     } catch {
-      throw new SlackHandoffError(`Slack's answer to ${method} wasn't JSON.`, { transient: true });
+      throw new SlackChannelError(`Slack's answer to ${method} wasn't JSON.`, { transient: true });
     }
     if (typeof parsed !== 'object' || parsed === null) {
-      throw new SlackHandoffError(`Slack's answer to ${method} wasn't an object.`);
+      throw new SlackChannelError(`Slack's answer to ${method} wasn't an object.`);
     }
     const answer = parsed as Readonly<Record<string, unknown>>;
     if (answer['ok'] === true) return answer;
@@ -173,7 +173,7 @@ export async function slackCall(
         ? answer['error']
         : undefined;
     const hint = code !== undefined && Object.hasOwn(HINTS, code) ? HINTS[code] : undefined;
-    throw new SlackHandoffError(
+    throw new SlackChannelError(
       `Slack refused ${method}${code === undefined ? '' : ` (${code})`}.${hint ? ` ${hint}` : ''}`,
       {
         transient: code === 'ratelimited' || code === 'internal_error' || code === 'fatal_error',
