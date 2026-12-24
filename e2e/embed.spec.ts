@@ -210,9 +210,18 @@ test('closes from inside the iframe with Escape and returns focus', async ({
   test.fixme(browserName === 'webkit', 'focus after a cross-origin iframe, in WebKit');
   await page.goto(ALLOWED_HOST);
   const chat = await openChat(page);
+  // Once the chat has connected to the page; the next test presses it before that.
+  await expect(page.locator('[part="launcher"][data-ready]')).toHaveCount(1);
   await chat.getByRole('textbox').press('Escape');
   await expect(page.locator('[part="panel"]')).toBeHidden();
   await expect(page.locator('[part="launcher"]')).toBeFocused();
+});
+
+test('closes with Escape pressed as soon as the message field shows', async ({ page }) => {
+  await page.goto(ALLOWED_HOST);
+  const chat = await openChat(page);
+  await chat.getByRole('textbox').press('Escape');
+  await expect(page.locator('[part="panel"]')).toBeHidden();
 });
 
 test('opens and closes without motion when the visitor asks for reduced motion', async ({
