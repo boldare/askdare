@@ -231,7 +231,7 @@ Added on 2026-12-24, in 0.9's API review, from the code and the pull requests of
   | Iframe app | +391 | +503 |
   | `widget.js`, per extra look | 66 | 61 |
 
-- **Decision 2, a call the loader refuses:** one check covers both fields. `configure({ theme, colorScheme })` with an unknown name and a valid scheme changes neither, and the warning names the bot, not the field. A field left out keeps its value, as decided.
+- **Decision 2, a call the loader refuses:** one check covers both fields. `configure({ theme, colorScheme })` with an unknown name and a valid scheme changes neither, and the warning names the bot, not the field. A field left out keeps its value, as decided. Amended on 2026-12-24: each field is checked on its own, so a valid scheme applies beside an unknown name, and a listed look beside an unknown scheme. A site's dark-mode switch shouldn't stop working because a look was renamed.
 - **Decision 4, the loader** sends the current look again with every handshake, so a chat that reloads itself, for a language for example, keeps it.
 - **Decision 4, the iframe:** when the page switches again before a stylesheet has loaded, the latest look wins. A stylesheet that fails to load is removed, and the old look stays.
 - **Decision 5, `data-ask-theme`** is set only for a bot with several looks, where the bot's own look is `default`. `Root` also refuses a configuration whose look has a stylesheet outside the chat route.
