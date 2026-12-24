@@ -13,7 +13,7 @@ import { hasVersion, instructionsFor, versionNames } from '../bot/versions';
 import { itemHistory } from '../conversations/history';
 import type { ConversationInfo, ConversationStoreCheck } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
-import { AskdareError, toAskdareError } from '../errors';
+import { AskdareError, clientLeft, toAskdareError } from '../errors';
 import type { EvalCase } from '../eval/format';
 import type { ChatHandoffReport } from '../handoff/report';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
@@ -1324,7 +1324,7 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
       return await route(request, path, method);
     } catch (error) {
       const failure = toAskdareError(error);
-      if (failure.status >= 500) report(failure);
+      if (failure.status >= 500 && !clientLeft(request, error)) report(failure);
       const response = errorResponse(failure);
       for (const [name, value] of Object.entries(CONSOLE_HEADERS)) {
         response.headers.set(name, value);
