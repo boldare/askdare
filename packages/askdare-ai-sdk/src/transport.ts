@@ -6,10 +6,11 @@ import {
   formatText,
   isBasePath,
   type ProtocolEvent,
-  parseEvent,
-  parseFormFieldErrors,
-  prepareFile,
+  prepareUploads,
+  readFormReply,
+  readHandoffReply,
   SessionRefused,
+  UploadRefused,
 } from '@boldare/askdare-client';
 import type { FileUIPart, UIMessageChunk, UITools } from 'ai';
 import { AskdareError } from './askdare-error';
@@ -19,20 +20,6 @@ import { pickOutgoing } from './outgoing';
 import type { AskdareTransport, AskdareTransportOptions, AskdareUIMessage } from './types';
 
 type Params = Readonly<Record<string, string | number>>;
-
-/**
- * A file part's content, only from what the page holds itself: never a URL elsewhere. A `data:` URL
- * is decoded here, since fetching one needs `data:` in the page's `connect-src`.
- */
-async function readFile(url: string): Promise<Blob> {
-  if (url.startsWith('blob:')) return (await fetch(url)).blob();
-  const [, base64, content] = /^data:[^,]*?(;base64)?,(.*)$/s.exec(url) ?? [];
-  if (content === undefined) throw new TypeError('Not a data: or blob: URL');
-  const decoded = decodeURIComponent(content);
-  return new Blob([base64 ? Uint8Array.from(atob(decoded), (c) => c.charCodeAt(0)) : decoded]);
-}
-
-const megabytes = (bytes: number): string => `${Math.floor(bytes / 100_000) / 10} MB`;
 
 /**
  * askdare's backend behind `useChat` (ADR-0043): pass what `getChatConfig` returns. Each request
@@ -109,27 +96,16 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
     parts: readonly FileUIPart[],
     signal: AbortSignal | undefined,
   ): Promise<string[]> => {
-    if (parts.length === 0) return [];
-    const allowed = config.attachments;
-    if (!allowed) throw refuse('attachment.unsupported');
-    if (parts.length > allowed.maxPerMessage) {
-      throw refuse('attachment.tooMany', { count: allowed.maxPerMessage });
-    }
-    const files: { readonly blob: Blob; readonly name: string }[] = [];
-    for (const part of parts) {
-      let prepared: Awaited<ReturnType<typeof prepareFile>>;
-      try {
-        const blob = await readFile(part.url);
-        const name = part.filename ?? 'file';
-        prepared = await prepareFile(new File([blob], name, { type: part.mediaType }), allowed);
-      } catch {
-        throw refuse('attachment.unsupported');
-      }
-      if (prepared.blob.size > allowed.maxBytes) {
-        throw refuse('attachment.tooLarge', { size: megabytes(allowed.maxBytes) });
-      }
-      files.push(prepared);
-    }
+    const files = await prepareUploads(
+      parts.map((part) => ({
+        url: part.url,
+        name: part.filename ?? 'file',
+        mediaType: part.mediaType,
+      })),
+      config.attachments,
+    ).catch((error: unknown) => {
+      throw error instanceof UploadRefused ? refuse(error.key, error.params) : error;
+    });
     const handles: string[] = [];
     for (const file of files) {
       const result = await client.upload(file.blob, file.name, signal);
@@ -281,56 +257,15 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
     rate: (handle, rating, comment) => client.rate(handle, rating, comment),
 
     async submitForm(handle, values) {
-      const { status, body, error } = await client.post('/forms', { form: handle, values });
-      const reply = body as
-        | { state?: unknown; handoff?: unknown; error?: { fields?: unknown } }
-        | undefined;
-      if (!error && reply?.state === 'sent') {
-        const handoff = parseEvent({ type: 'handoff', messageId: 'form', state: reply.handoff });
-        return handoff?.type === 'handoff'
-          ? { state: 'sent', handoff: handoff.state }
-          : { state: 'sent' };
-      }
-      // Sent before (409), or a handle the server no longer takes (404).
-      if (status === 409) return { state: 'sent' };
-      if (status === 404) return { state: 'expired' };
-      const fields = parseFormFieldErrors(reply?.error?.fields);
-      return fields
-        ? { state: 'open', errors: fields }
-        : { state: 'open', error: error ?? t('error.upstream_error') };
+      const reply = await client.post('/forms', { form: handle, values });
+      return readFormReply(reply, t('error.upstream_error'));
     },
 
     async handoff() {
-      const { body, error } = await client.post('/handoff');
-      if (error) return { error };
-      // Checked as the stream's own events would be.
-      const reply = body as { state?: unknown; form?: object } | undefined;
-      const final = parseEvent({ type: 'handoff', messageId: 'handoff', state: reply?.state });
+      const reply = await client.post('/handoff');
       // The form has no call: an id of its own, for the app's data part.
       handoffs += 1;
-      const form =
-        reply?.form &&
-        parseEvent({
-          ...reply.form,
-          type: 'form',
-          messageId: 'handoff',
-          callId: `handoff-${handoffs}`,
-        });
-      if (final?.type !== 'handoff' || (reply?.form && form?.type !== 'form')) {
-        return { error: t('error.upstream_error') };
-      }
-      return form?.type === 'form'
-        ? {
-            state: final.state,
-            form: {
-              callId: form.callId,
-              name: form.name,
-              handle: form.handle,
-              purpose: form.purpose,
-              state: 'open',
-            },
-          }
-        : { state: final.state };
+      return readHandoffReply(reply, `handoff-${handoffs}`, t('error.upstream_error'));
     },
 
     async identify(token) {

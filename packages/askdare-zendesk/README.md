@@ -63,6 +63,8 @@ In a live test on a trial account (2026-12-15), `tickets:write` alone was enough
 
 The add-on asks for a token that lasts 30 minutes, so a client created before 2026-04-30 doesn't get one that never expires. There is no refresh token: it exchanges the credentials again when the token is about to expire.
 
+Then run the app and `npx @boldare/askdare doctor`: it asks Zendesk for a token, which proves the subdomain, the client, its secret and its scope, and creates no ticket. It doesn't check `groupId`, and a function of your own around `zendeskHandoff()` hides the check.
+
 ## What the ticket holds
 
 | Field | Value |

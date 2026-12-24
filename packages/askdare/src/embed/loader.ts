@@ -554,17 +554,18 @@ function boot(): void {
           colorScheme: askedScheme,
           ...page
         } = ((typeof options === 'object' && options) || {}) as Record<string, unknown>;
-        const name = asked ?? theme;
-        const next = askedScheme ?? scheme;
-        // Only a look the bot lists and a known scheme; else the current look stays (ADR-0041).
-        if (
-          !['default', ...Object.keys(look.looks ?? {}), undefined].includes(name as string) ||
-          !['auto', 'light', 'dark', undefined].includes(next as string)
-        ) {
+        // Only a look the bot lists and a known scheme, each on its own: else the current one stays
+        // (ADR-0041).
+        const known = (value: unknown, names: string[], current?: string): string | undefined => {
+          if (value == null || names.includes(value as string)) return (value as string) ?? current;
           console.warn(`[askdare] The bot "${botId}" has no such theme or colorScheme.`);
-        } else if (name !== theme || next !== scheme) {
-          theme = name as string;
-          scheme = next as string;
+          return current;
+        };
+        const name = known(asked, ['default', ...Object.keys(look.looks ?? {})], theme);
+        const next = known(askedScheme, ['auto', 'light', 'dark'], scheme);
+        if (name !== theme || next !== scheme) {
+          theme = name;
+          scheme = next;
           paint();
           themed = { v: 1, type: 'theme', theme, scheme };
           send(themed);

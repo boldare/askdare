@@ -1,10 +1,11 @@
-import type { ChatHandoffReport } from '@boldare/askdare/next';
+import type { ChatHandoffReport, HandoffTransport } from '@boldare/askdare/next';
 import {
   contactRefusal,
   type HubSpotLegalBasis,
   LEGAL_BASES,
   LEGAL_BASIS_PROPERTY,
 } from './contact-refusal';
+import { diagnoseHubSpot } from './diagnose';
 import { HubSpotHandoffError } from './error';
 import { HUBSPOT_API_VERSION, hubspotRequest, statusError } from './request';
 import { HANDOFF_ID_PROPERTY, ticketRefusal } from './ticket-refusal';
@@ -73,11 +74,12 @@ function contactId(result: unknown): string | undefined {
  * contact, found or created by email. One ticket per report `id`. Only a `429` is retried, once.
  * On an account that requires a legal basis for new contacts, the contact is created with
  * `legalBasis`, or left out without it.
- * Throws a `HubSpotHandoffError` when HubSpot did not take the ticket.
+ * Throws a `HubSpotHandoffError` when HubSpot did not take the ticket. `askdare doctor` checks the
+ * key and the `askdare_handoff_id` property through its `diagnose`.
  */
 export function hubspotHandoff(
   options: HubSpotHandoffOptions,
-): (report: ChatHandoffReport) => Promise<void> {
+): ((report: ChatHandoffReport) => Promise<void>) & Required<Pick<HandoffTransport, 'diagnose'>> {
   const token = typeof options.token === 'string' ? options.token.trim() : '';
   if (!token || UNSAFE_TOKEN.test(token)) {
     throw invalid('`token` must be a HubSpot service key, with no spaces or control characters.');
@@ -116,7 +118,7 @@ export function hubspotHandoff(
       readResult: true,
     });
 
-  return async (report) => {
+  const deliver = async (report: ChatHandoffReport): Promise<void> => {
     const startedAt = Date.now();
     const email = visitorEmail(report);
 
@@ -181,4 +183,5 @@ export function hubspotHandoff(
         throw statusError('ticket', answer.status, answer.body);
     }
   };
+  return Object.assign(deliver, { diagnose: () => diagnoseHubSpot(token) });
 }
