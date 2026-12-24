@@ -30,7 +30,7 @@ Distilled from community TypeScript best practices and adapted to this repo: TS 
 - Library code uses **named exports only**. Default exports appear only where Next.js requires them (`page.tsx`, `layout.tsx`) and in config files.
 - No `export *` barrel files. Each package entry (`src/index.ts`, `src/next/index.ts`) re-exports explicitly, which keeps the public API reviewable.
 - One concept per file. File names are `kebab-case.ts`.
-- Respect module boundaries (Biome import restrictions): `openai/` is the only importer of `openai`, `turn/` (the turn loop) imports neither `openai` nor `openai/`, and `protocol/` is shared by server and client.
+- Respect module boundaries (Biome import restrictions): `openai/` is the only importer of `openai`, and `protocol/` is shared by server and client.
 
 ## Errors
 
