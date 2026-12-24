@@ -3,6 +3,7 @@
 - **Status:** Accepted on 2026-11-30 by the maintainer, with every open question settled as recommended ("Settled with the maintainer"). Built in 0.8 by v1 to v4; each task's "As built" section below amends it where the code differs.
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0012](0012-server-hooks-and-telemetry.md) (`onUsage` and the other reports gain a `version`) and [ADR-0032](0032-admin-store.md) (the admin records, daily rows and the dashboard gain one, with a Postgres migration and new Upstash keys). Both stay accepted.
+- **Extended by:** [ADR-0040](0040-studio.md) (accepted 2026-12-24, not built): a published studio revision is a prompt version.
 - **Lines up with:** ADR-0035 (`askdare eval`), Proposed at the same time. What this ADR needs from eval is under "How this fits `askdare eval`".
 
 ## Context

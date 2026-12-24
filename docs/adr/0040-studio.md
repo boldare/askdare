@@ -1,6 +1,6 @@
 # ADR-0040: Bots managed in a database: `@boldare/askdare-studio`
 
-- **Status:** Proposed. Planned in the roadmap ("The studio", own track), not started. Scheduled on 2026-12-11. Waiting on the audit and spike s12 ([its task](../../tasks/studio-s12-audit-and-spike.md)), and then the maintainer's answers to "Open questions", which stay open until s12 has gathered evidence for each.
+- **Status:** Accepted on 2026-12-24 by the maintainer, after the audit and spike s12 ([audit](../../spikes/s12-studio/AUDIT.md), [findings](../../spikes/s12-studio/FINDINGS.md)), with every open question settled as s12 recommended ("Settled with the maintainer"). Not built. The scope is the port and studio 0.1; clients wait for ADR-0046 and the core changes it names.
 - **Date:** 2026-11-30
 - **Extends:** [ADR-0016](0016-admin.md) (a second add-on with storage, beside `@boldare/askdare-admin`), [ADR-0034](0034-console-roles.md) (decision 6: in an app that uses the studio, users and roles are managed in the console), [ADR-0039](0039-prompt-versions.md) (a published revision is a prompt version). All stay accepted.
 - **Touches:** [ADR-0004](0004-threat-model.md) (a new way to change what a bot does: an authenticated write from the console), [ADR-0006](0006-support-matrix-and-versioning.md) (a new package, and a new port in core's public API).
@@ -22,7 +22,7 @@ So this is a separate, opt-in product: a module that keeps bot configuration, co
 
 ### 1. A separate, opt-in package with its own releases
 
-- **`@boldare/askdare-studio`** (name to settle, question 1), in `packages/askdare-studio/`. It versions on its own, starting at 0.1.0, as `@boldare/askdare-admin` did in 0.7. Core gains only the port of decision 4.
+- **`@boldare/askdare-studio`** (question 1), in `packages/askdare-studio/`. It versions on its own, starting at 0.1.0, as `@boldare/askdare-admin` did in 0.7. Core gains only the port of decision 4.
 - **Self-hosted, in the app.** It runs in the app's Next.js server against the app's database. Boldare hosts nothing and sees nothing, so ADR-0016's rejection of a hosted dashboard stands.
 - **Core stays database-free.** An app without the studio changes nothing and pays nothing for it, in bundle size or setup.
 
@@ -31,7 +31,7 @@ So this is a separate, opt-in product: a module that keeps bot configuration, co
 A bot is either **in code** (`defineBot`, as today) or **in the studio**. Never both.
 
 - One handler may mix them (question 5): `createChatHandler({ bots: [supportBot, studio.bots()] })`.
-- **The same ID in both is a setup error** on the first request, not a merge with an order of precedence.
+- **The same ID in both is an error, never a merge.** The code bot runs, the studio bot doesn't, and `onError` hears about it. The studio refuses to create a bot whose ID code uses.
 - **Code bots show in the studio read-only,** as the console's Bots view shows them today, marked "defined in code".
 - **Moving a bot** from code to the studio is an import: the studio reads the code bot's data fields (decision 3) into a draft, and the developer removes the `defineBot` once the draft is published. The reverse is an export to a `defineBot` snippet.
 
@@ -43,7 +43,7 @@ What the database may hold is limited to data. Anything that runs code, holds a 
 |---|---|
 | Instructions, per language (strings only, question 4) | Database |
 | Versions and the experiment's split (ADR-0039) | Database: each published revision is a version |
-| Widget texts, greeting, theme choice | Database |
+| Widget texts, greeting, theme choice | Database, except `widget.css`, which restyles the page around an inline chat |
 | Model and its settings (ADR-0036) | Database, picked from **`models`, a list the app passes in code.** The library still names no model (CLAUDE.md). |
 | Limits and budgets | Database, **within ceilings set in code** (`limits` in the studio's options). A stolen owner session can't lift a budget above them. |
 | Forms whose fields are data (ADR-0031) | Database |
@@ -51,30 +51,39 @@ What the database may hold is limited to data. Anything that runs code, holds a 
 | A per-bot off switch | Database, beside the app-wide kill switch, which stays an environment variable (ADR-0004) |
 | Tools (`httpTool`, MCP servers, custom tools) | **Registered in code by name;** the database only turns them on per bot. No URL, header or MCP server address is typed in the console (SSRF, ADR-0038). |
 | Knowledge | **Registered in code** (a vector store ID or a `KnowledgeIndex`), picked by name. Uploading documents from the console is later (decision 8). |
-| Guardrails, hooks (`onUsage`, `onLead`, `onHandoff`), stores, secrets, allowed origins, identity | **Code only** |
+| Allowed origins, the privacy link's origin | Database, **within a list set in code** |
+| Guardrails, hooks (`onUsage`, `onLead`, `onHandoff`), stores, secrets, identity, `embedPath`, `widget.css`, the AI disclosure and `transparency` (ADR-0045) | **Code only** |
 
-The studio validates a draft with the same schema `defineBot` uses, plus the registry and ceiling checks, so a bot that would fail `defineBot` can't be published.
+The studio validates a draft with the same schema `defineBot` uses, plus the registry and ceiling checks, so a bot that would fail `defineBot` can't be published. It builds the definition key by key and refuses a key it doesn't know, since `defineBot` ignores unknown ones. s12's audit lists [every field](../../spikes/s12-studio/AUDIT.md#2-each-botdefinition-field).
 
 ### 4. Core gains a bot source port
 
 `createChatHandler`'s `bots` accepts, beside `BotHandle`s, a **bot source**: an object core asks for bots by ID and for the list, asynchronously. The studio is one implementation. A headless CMS or the app's own table could be another.
 
-- **Shape, to settle in spike s12:** `list()` and `get(id)` resolve published bot data, which core validates as `defineBot` does and caches per revision. Every bot core receives carries a revision ID, so a cache can tell an old bot from a new one.
-- **Freshness:** a short time-to-live plus a revision check (question 6), measured in s12. A change takes effect for **new turns** within that window. A turn in progress finishes with the bot it started with.
-- **Failure:** if the source is unreachable, core keeps the last bot it validated. Without one, the bot answers `bot_unavailable`, as a misconfigured model does today. It never falls back to defaults.
-- **What s12 must check,** because today they assume a fixed array:
-  - `getChatConfig` and `getEmbedConfig` are synchronous; a studio bot needs async variants, or the page reads the bot's public part through the handler;
-  - `proxy.ts` matches each bot's `embedPath` (ADR-0018) from the array;
+- **Shape, settled by s12:**
+  - `list(signal)` resolves what is live: each bot's `id`, its `revision` and whether it is `off`;
+  - `get(entry, signal)` resolves one bot at one revision, made with `defineBot`. The source hands core bots, not raw data, so what a database may hold stays the source's business;
+  - a revision never changes, so each is read once per instance.
+- **Every startup check runs on each revision as it loads,** the same checks a code bot passes.
+- **Unknown IDs are answered from the list in memory,** so a loop over random IDs never reaches the database.
+- **Off isn't unknown:** a bot that is off answers `bot_unavailable`, a deleted one `not_found`.
+- **Freshness:** the list is read at most every 30 seconds per instance (question 6). A change takes effect for **new turns** within that window. A turn in progress finishes with the bot it started with.
+- **Failure:** if the source is unreachable, or a new revision doesn't load, core keeps the last bot it validated. Without one, the bot answers `bot_unavailable`, as a misconfigured model does today. It never falls back to defaults.
+- **What assumed a fixed array,** and what s12 found ([audit](../../spikes/s12-studio/AUDIT.md)):
+  - `getChatConfig` and `getEmbedConfig` are synchronous; a studio bot uses the iframe the handler serves until async variants come, in a task after the port;
+  - `proxy.ts` matches each bot's `embedPath` (ADR-0018) from the array, so `embedPath` stays in code;
   - grants are sealed with the bot's ID (ADR-0004). A bot deleted in the studio must answer as an unknown bot, and a conversation must keep its version (ADR-0039) across a new revision;
-  - limits and budgets keyed by bot keep counting across revisions;
+  - limits and budgets keyed by bot keep counting across revisions (they do);
   - `askdare eval` (ADR-0035) runs a named revision, including a draft, so a change can be tested before it is published;
-  - the cost of one database read per cache miss on a serverless cold start.
-- **Public API:** the source's type and the async config helpers, from `@boldare/askdare/next`, in a core minor (ADR-0006). The array keeps working unchanged.
+  - the cost of a serverless cold start: the list and one bot, five round trips in the prototype. 0.1 puts them in fewer.
+- **Public API:** the source's two types and `allow` as a function, and later the async config helpers, from `@boldare/askdare/next`, in a core minor (ADR-0006). The array keeps working unchanged.
 
 ### 5. Drafts, published revisions and rollback
 
 - **A bot has one draft and a history of published revisions.** A revision never changes once published.
-- **Publishing makes the draft the bot's revision for new conversations.** The revision's name is its ADR-0039 version name, so reports, the admin store, the dashboard and `askdare eval --version` compare revisions with nothing new.
+- **Publishing makes the draft the bot's revision.** New conversations take all of it. An open one keeps its instructions while they are among the bot's last ten, then continues on the current ones. Its model, limits and tools change at once, and the studio says so before publishing. The revision's name is its ADR-0039 version name, so reports, the admin store, the dashboard and `askdare eval --version` compare revisions with nothing new.
+- **A bot's ID is used once.** Sealed grants, counters and records are keyed by it, so a bot created again under a deleted one's ID would continue its conversations. A deleted bot keeps its ID taken.
+- **Deleting is switching off first,** then deleting the bot's conversations and records or letting them expire. Meanwhile a visitor can still delete their own.
 - **Rollback publishes an older revision again** under a new revision name, so the history stays linear.
 - **An experiment** (ADR-0039) splits new conversations between published revisions.
 - **The playground runs the draft** for its user only. This is where "the console tries a change before it ships" lives, outside core.
@@ -84,7 +93,7 @@ The studio validates a draft with the same schema `defineBot` uses, plus the reg
 In an app that uses the studio, the console manages who may sign in. This extends ADR-0034, decision 6 for these apps only; an app without the studio keeps `allow` in code.
 
 - **Identity still comes from the app's sign-in,** as the `sub` of the admin identity token (ADR-0032, decision 8). The studio stores no passwords. An invitation is a pending grant for an email or a `sub`, claimed at the first sign-in that matches it.
-- **The studio supplies `allow` as a function** (ADR-0034, decision 4, "a function form of `allow`"), so the check stays in core and the fingerprint still ends a session when its grant changes.
+- **The studio supplies `allow` as a function** (ADR-0034, decision 4, "a function form of `allow`"), so the check stays in core and the fingerprint still ends a session when its role changes. It is asked on every request; when it fails, nobody gets in except with `ADMIN_SECRET`. The bots of a scope are read each time, not kept in the session, so a new bot signs nobody out.
 - **Roles stay ADR-0034's four** (question 3):
   - `developer` edits drafts and runs them in the playground;
   - `owner` publishes, rolls back, manages users and changes limits and budgets (within code's ceilings).
@@ -99,15 +108,16 @@ ADR-0004's rule stands: **the chat's client never chooses** the model, instructi
 - publishing needs `owner`, and every publish is in the audit log, with rollback one click away;
 - instructions written by staff are untrusted for rendering, like model output: shown as text in the console, never as HTML;
 - size caps on every field, checked on the server;
-- THREAT_MODEL.md gains the case "a console account rewrites a bot" when this is accepted.
+- THREAT_MODEL.md has the case "a console account rewrites a bot" (T53).
+- **`IDENTITY_SECRET` stays with the team that owns every bot.** It signs visitors of all bots and console sign-ins, so its holder can become the owner. No client gets it before ADR-0046 gives each its own.
 
 ### 8. Storage and order of work
 
-- **A `StudioStore` port** with a contract test suite, `memoryStudioStore()` for tests and the e2e mock, and **Postgres first** (question 7). The data is relational (revisions, users, grants, the log), and Postgres is already an official add-on.
+- **A `StudioStore` port** with a contract test suite, `memoryStudioStore()` for tests and the e2e mock, and **Postgres first** (question 7). Its schema has a `tenant_id` from the start, with composite foreign keys, forced Row Level Security and a check that its role can't bypass it, so clients need no rewrite. The data is relational (revisions, users, grants, the log), and Postgres is already an official add-on.
 - **The studio's views mount in the console,** as the dashboard add-on does (ADR-0032, `host`), so sign-in, roles, assets and the look are shared (question 2).
 - **Order:**
-  1. the audit and spike s12: first an audit of everything in askdare that assumes bots are fixed code, then a prototype of what it marks as risky (a bot source backed by Postgres, the cache, and the checks in decision 4);
-  2. the bot source in core, in a core minor (0.9 or 0.10, decided with the roadmap);
+  1. the audit and spike s12 (done);
+  2. the bot source and `allow` as a function in core ([p1](../../tasks/studio-p1-bot-source.md), [p2](../../tasks/studio-p2-console-access.md)), in the first core minor after 0.9;
   3. studio 0.1.0: bots (instructions, texts, greeting, model and settings, limits, off switch), drafts, publish and rollback, users and roles, the audit log, memory and Postgres stores;
   4. later, each with its own task: forms, tools and knowledge picked from the registry, experiments in the UI, uploading documents to knowledge (through ADR-0037's `FileStore` and a server-side `kb sync`), Upstash if asked.
 
@@ -130,15 +140,24 @@ ADR-0004's rule stands: **the chat's client never chooses** the model, instructi
 - **Only a headless CMS integration** (the app's CMS holds the instructions). The bot source of decision 4 allows it, but leaves users, roles, drafts and the audit log to every app.
 - **Instructions as code functions stored by name** in the database. Gives back `BotContext`, but turns the registry into a second `defineBot`. Strings per language first (question 4).
 
-## Open questions
+## Settled with the maintainer
 
-Each has a recommendation; the maintainer settles them before this is accepted.
+On 2026-12-24, on s12's evidence. The questions were open while this ADR was Proposed.
 
-1. **Name.** Recommended: `@boldare/askdare-studio`. Alternatives: `askdare-cms`, `askdare-manage`.
-2. **Where the UI lives.** Recommended: views in the console, mounted like the dashboard. Alternative: a page of its own, which duplicates sign-in and the look.
-3. **Who publishes.** Recommended: `owner` only, with drafts at `developer`, and no new role in 0.1. Alternative: a fifth role, `editor`, between `reviewer` and `developer`, who edits texts and drafts but spends no tokens; that changes ADR-0034's fixed set.
-4. **Instructions.** Recommended: strings per language, no templating in 0.1. Alternative: a few placeholders (`{{locale}}`, the signed-in user's name), each a small injection surface to review.
-5. **Mixing code and studio bots in one handler.** Recommended: allowed, with no shared IDs. Alternative: a handler is all code or all studio, which is simpler but forces a migration all at once.
-6. **Freshness.** Recommended: a time-to-live of about 30 seconds plus a revision check, tuned by s12. Alternative: invalidation pushed on publish, which a serverless deployment can't deliver to every instance.
-7. **Stores.** Recommended: memory and Postgres in 0.1. Alternative: Upstash too, which needs a key layout for revisions, users and the log with no queries.
-8. **Knowledge in 0.1.** Recommended: no; picked by name from code only. Uploading documents from the console waits for the file store (ADR-0037) and its own task.
+1. **Name:** `@boldare/askdare-studio`. Turned down: `askdare-cms`, `askdare-manage`.
+2. **Where the UI lives:** views in the console, mounted like the dashboard. A page of its own would duplicate sign-in and the look.
+3. **Who publishes:** `owner` only, with drafts at `developer`, and no new role in 0.1. A fifth role, `editor`, can come later without changing stored data.
+4. **Instructions:** strings per language, no templating in 0.1. Each placeholder would be a small injection surface to review.
+5. **Mixing code and studio bots in one handler:** allowed, with no shared IDs. **Changed from the proposal:** with the same ID in both, the code bot runs and the error is reported. A setup error would let a console account stop the whole app by naming a bot.
+6. **Freshness:** a time-to-live of 30 seconds plus a revision check. **Added:** a list up to 60 seconds old is served while a new one is read; past that, a request waits for the new one. When the read fails, the old list goes on.
+7. **Stores:** memory and Postgres in 0.1. Upstash has no Row Level Security, which clients will rest on.
+8. **Knowledge in 0.1:** picked by name from code only. Uploading documents waits for its own task.
+9. **What a conversation keeps when a new revision is published** (raised by s12): its instructions only, as ADR-0039 has it. Decision 5 says how. Turned down: keeping the whole revision, since a fix such as a lower budget or a removed tool wouldn't reach open conversations for up to 30 days.
+
+## Evidence
+
+From s12's prototype, on a laptop with Postgres in Docker and a fake model:
+- **The port costs a request nothing measurable** once the bot is in memory. A new instance takes 4 ms with a local database, and 105 ms with a simulated 20 ms per round trip.
+- **An outage** left instances that knew a bot answering, with new ones at `bot_unavailable`. Code bots always answered.
+- **All existing core tests passed unchanged** with the port in place.
+- **Not tried:** a real serverless host, a connection pooler, live chat across a publish, any screen, and import or export.
