@@ -70,6 +70,30 @@ const OLDER: HistoryResponse = {
   ],
 };
 
+/** A page after a live chat (ADR-0044): what the team wrote, around the bot's own answers. */
+const LIVE: HistoryResponse = {
+  messages: [
+    message({ id: 'q1', role: 'user', text: 'Book us a call' }),
+    message({
+      id: 'a1',
+      role: 'assistant',
+      text: 'Please approve it below.',
+      approval: { callId: 'call_1', name: 'book_call', summary: SUMMARY, state: 'expired' },
+      feedback: { handle: 'feedback-1', key: 'a1a1a1a1a1a1a1a1' },
+    }),
+    message({
+      id: 'p1',
+      role: 'assistant',
+      text: 'Hi, Anna here.',
+      author: 'person',
+      name: 'Anna',
+    }),
+    message({ id: 'p2', role: 'assistant', text: 'Still there?', author: 'person' }),
+    message({ id: 'q2', role: 'user', text: 'Yes, thanks.' }),
+    message({ id: 'a2', role: 'assistant', text: 'Anything else?' }),
+  ],
+};
+
 const call = (id: string, name: string) => ({
   id,
   type: 'function',
@@ -77,6 +101,27 @@ const call = (id: string, name: string) => ({
 });
 
 describe('loadHistory and the snapshot’s messages (ADR-0043, decision 4)', () => {
+  it("marks a team member's messages after a live chat, and no other", async () => {
+    const { agent, storage } = setup(fakeServer({ historyPage: () => LIVE }));
+    storage.set('askdare:support:resume', 'resume-1');
+    const { messages } = await agent.loadHistory();
+    expect(messages.filter((item) => ['p1', 'p2'].includes(item.id))).toEqual([
+      {
+        id: 'p1',
+        role: 'assistant',
+        content: 'Hi, Anna here.',
+        metadata: { askdare: { author: 'person', name: 'Anna' } },
+      },
+      {
+        id: 'p2',
+        role: 'assistant',
+        content: 'Still there?',
+        metadata: { askdare: { author: 'person' } },
+      },
+    ]);
+    expect(messages.filter((item) => JSON.stringify(item).includes('person'))).toHaveLength(2);
+  });
+
   it('maps each stored message to its own message, with tool messages under the live IDs', async () => {
     const { agent, server, storage } = setup(
       fakeServer({ historyPage: (before) => (before === 'cursor-1' ? OLDER : LATEST) }),

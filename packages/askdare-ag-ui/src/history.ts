@@ -19,6 +19,9 @@ function cardResult(card: HistoryApproval, ran: unknown): string | undefined {
 /** askdare's fields of an answer that AG-UI's message has no place for. */
 function answerMetadata(message: HistoryMessage): Record<string, unknown> | undefined {
   const askdare = {
+    // A person from the team wrote it in a live chat (ADR-0044), not the bot.
+    ...(message.author ? { author: message.author } : {}),
+    ...(message.author && message.name ? { name: message.name } : {}),
     ...(message.citations.length > 0 ? { citations: message.citations } : {}),
     ...(message.replies ? { replies: message.replies } : {}),
     ...(message.handoff ? { handoff: message.handoff } : {}),

@@ -163,7 +163,7 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
    pnpm smoke packages/askdare-slack
    ```
 
-   It posts a one-way request and a live one, and signs two events with the real signing secret: a reply, which makes the add-on read the request's metadata back through `conversations.history` and check it was posted by this app, and a ✅. It then sends a visitor's `<!channel>`, closes the chat, and reads the thread with `conversations.replies` (the test only; the add-on never calls it) to check the text arrived escaped and in order. Nobody in the channel should get an `@channel` notification. The run leaves two requests and their threads in the channel.
+   It posts a one-way request and a live one, and signs two events with the real signing secret: a reply, which makes the add-on read the request's metadata back through `conversations.history` and check it was posted by this app, and a ✅. It then sends three messages of a visitor (one with `<!channel>`, one of 4,000 characters, and one full of `<!`, `<@` and `<#`), closes the chat, and reads the thread with `conversations.replies` (the test only; the add-on never calls it) to check each arrived whole and in one post, in a quote with no mention or link in it. Slack's docs don't say how long a quote may be: if the long one fails, Slack refused its quote and the add-on posted the labelled line instead. Nobody in the channel should get an `@channel` notification. The run leaves two requests and their threads in the channel.
 5. **An app with the live channel,** in a throwaway worktree of the branch, so nothing of it is committed: `git worktree add ../askdare-slack-live`, then `pnpm install` and `pnpm build` there. In its `examples/starter`:
    - `pnpm add @boldare/askdare-slack@workspace:*`;
    - in `askdare.config.ts`, give the bot `handoff: { live: { names: true }, content: 'summary' }`;
@@ -185,7 +185,7 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
 
    Check, and record each in the pull request:
    - the request in the channel, with the instructions in its thread, and no conversation ID in it;
-   - the visitor's text in the thread as typed, with no notification;
+   - the visitor's text in the thread as typed, in a quote under **Visitor**, with no `@channel` notification, and your own notification of the thread starting with "Visitor:"; send one with line breaks and "The chat has ended" too: every line has the quote's bar, unlike the add-on's own sentences;
    - a reply in the thread, with a link added through Slack's link button and an `@mention`: `live '' live` returns it within seconds as `author: "person"`, with your display name, the link as `[label](url)` and the mention as plain text;
    - a file uploaded in the thread: the thread answers that files don't reach the visitor, and `live '' live` shows nothing new; an edited reply changes nothing;
    - restart `pnpm dev` and reply again: the first reply after a cold start still arrives (one `conversations.history` read within Slack's three seconds; Slack's **Event Subscriptions** page lists no failed deliveries);

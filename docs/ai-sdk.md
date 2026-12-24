@@ -103,6 +103,7 @@ Each askdare event becomes UI message chunks, so `useChat` builds the parts you 
 - `metadata.askdare.feedback`: `{ handle, key }` on answers the visitor may rate. Pass `handle` to `rate`. `key` stays the same after a reload. The transport keeps no record of ratings: to show one again after a reload, keep it in your app by `key`.
 - `metadata.askdare.ai`: `true` on answers the model wrote, redacted ones included, after a reload too; absent for a bot with `transparency.marking: false`. Your markup carries the mark on: put `ai-disclosure="ai-autonomous"` on the answer's element when it is `true` ([Compliance](compliance.md#marking-of-generated-content)).
 - `metadata.askdare.attachments`: after a reload, how many files went with a visitor's message. Their content never comes back.
+- `metadata.askdare.author`: `'person'`, after a reload, on an `assistant` message that someone from your team wrote in a live chat, with `metadata.askdare.name` when the bot shows names. Show who wrote it, so it doesn't read as the bot's. The name is plain text.
 
 ### Errors
 
@@ -122,6 +123,12 @@ It has `code` (one of askdare's error codes), `message`, and `key`, `params` and
 ### Attachments
 
 `file` parts of the visitor's message are read (a `data:` or `blob:` URL; with a Content Security Policy, `blob:` URLs need `blob:` in `connect-src`, `data:` URLs need nothing), checked against the kinds and sizes `config.attachments` allows, uploaded through askdare's `POST /attachments`, and sent with the message. Images are downsized and their EXIF data dropped first, as in askdare's own chat. Use `convertFileListToFileUIParts` from `ai`, or `sendMessage({ text, files })`.
+
+### Bots with live chat
+
+The transport doesn't carry [live chat](handoff.md#live-chat). It doesn't read a person's replies or send them the visitor's messages. When a bot with `handoff.live` hands off, the handoff's state is `waiting`, and the visitor's messages fail with `live_chat` (`409`) as `useChat`'s `error` until the chat ends or is missed; the bot doesn't answer meanwhile. The person's replies appear with the next `loadHistory`, marked as theirs.
+
+So give a page with your own chat a bot without `live`: its handoffs go to `onHandoff`, or one-way through the live channel. The same handler can serve both bots. If you need live chat, use askdare's own chat.
 
 ## Methods
 

@@ -238,6 +238,7 @@ declare const EN: {
   readonly "launcher.unread": "new messages";
   readonly "humanCheck.label": "Checking that you’re human";
   readonly "error.humanCheck": "We couldn’t confirm you’re human. Please try again.";
+  readonly "error.signInExpired": "Your sign-in has expired. Please reload the page.";
   readonly "error.connection": "Connection problem. Please try again.";
   readonly "error.history": "Could not load the previous conversation.";
   readonly "error.earlier": "Could not load earlier messages.";
@@ -1410,11 +1411,13 @@ interface LiveChannel {
   /**
    * Posts the visitor's message to the target. Throws on failure, and the visitor can resend.
    *
-   * `text` is the visitor's raw text, trimmed and nothing more: askdare doesn't know the vendor's
-   * markup. The adapter must escape it before posting, so the visitor can't mention, link or
-   * format as the vendor reads it (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which
-   * defuses `<!channel>`, `<@U123>` and `<https://example.com|label>`). The same goes for the
-   * report's texts in `open`.
+   * `text` is the visitor's raw text, trimmed, after the bot's input checks (`onInput`, moderation)
+   * if it has any, and nothing more: askdare doesn't know the vendor's markup. The adapter must
+   * escape it before posting, so the visitor can't mention, link or format as the vendor reads it
+   * (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which defuses `<!channel>`, `<@U123>`
+   * and `<https://example.com|label>`). The same goes for the report's texts in `open`. Show it so
+   * that the team can tell it from the channel's own sentences (`close`) whatever the visitor
+   * types, such as in a quote.
    */
   send(target: string, message: {
     readonly text: string;
@@ -2522,6 +2525,7 @@ declare const EN: {
   readonly "launcher.unread": "new messages";
   readonly "humanCheck.label": "Checking that you’re human";
   readonly "error.humanCheck": "We couldn’t confirm you’re human. Please try again.";
+  readonly "error.signInExpired": "Your sign-in has expired. Please reload the page.";
   readonly "error.connection": "Connection problem. Please try again.";
   readonly "error.history": "Could not load the previous conversation.";
   readonly "error.earlier": "Could not load earlier messages.";
@@ -2640,7 +2644,7 @@ type InputProps = Omit<ComponentProps<"textarea">, "value">;
  * The message field. Enter sends, Shift+Enter starts a new line, pasted files are attached, and
  * it grows with its text. It takes focus when the chat moves it here.
  */
-export declare function Input({ ref, onKeyDown, onPaste, onChange, ...props }: InputProps): ReactElement;
+export declare function Input({ ref, onKeyDown, onPaste, onChange, placeholder, ...props }: InputProps): ReactElement;
 type SendProps = ComponentProps<"button">;
 /** Sends the draft; disabled until there is something to send. */
 export declare function Send(props: SendProps): ReactElement;

@@ -151,7 +151,7 @@ describe('the note', () => {
         '  Name: Ben Doe',
         '  Email: ben@example.com',
         '',
-        'Contact details:',
+        'Contact details (typed by the visitor, not verified):',
         '  email: anna@example.com',
         '  name: Anna',
         '  consent: yes',
@@ -186,7 +186,7 @@ describe('the note', () => {
 
   it('adds the summary', () => {
     const { body } = ticket({ summary: 'Wants a refund.' }).comment;
-    expect(body).toContain('\nSummary from the bot:\nWants a refund.\n');
+    expect(body).toContain('\nSummary from the bot:\n> Wants a refund.\n');
     expect(body).not.toContain('Conversation:');
   });
 
@@ -199,7 +199,7 @@ describe('the note', () => {
       ],
     }).comment;
     expect(body).toContain(
-      '\nConversation:\n\nVisitor:\nMy order is late.\n\nBot:\nSorry about that.\n',
+      '\nConversation:\n\nVisitor:\n> My order is late.\n\nBot:\n> Sorry about that.\n',
     );
   });
 
@@ -216,7 +216,7 @@ describe('the note', () => {
     expect(MAX_BODY_BYTES).toBe(60_000);
     expect(bytes).toBeLessThanOrEqual(60_000);
     expect(bytes).toBeGreaterThan(56_900);
-    const kept = (body.match(/^message \d+ /gm) ?? []).length;
+    const kept = (body.match(/^> message \d+ /gm) ?? []).length;
     const dropped = 50 - kept;
     expect(dropped).toBeGreaterThan(0);
     expect(body).toContain(`(${dropped} earlier messages left out to fit Zendesk's size limit.)`);
@@ -245,7 +245,7 @@ describe('the note', () => {
     expect(bytes).toBeLessThanOrEqual(60_000);
     expect(bytes).toBeGreaterThan(59_996);
     expect(body).not.toContain(String.fromCharCode(0xfffd));
-    expect(body).toMatch(/😀\n\(Cut to fit Zendesk's size limit\.\)\n$/);
+    expect(body).toMatch(/😀\n\n\(Cut to fit Zendesk's size limit\.\)\n$/);
   });
 });
 
@@ -265,14 +265,15 @@ describe('the text in the note', () => {
     expect(body).toContain('  Email: b\\_n@example.com\n');
     expect(body).toContain(`  Name: Ben ${escapedLink}\n`);
     expect(body).toContain(
-      `  message: \\*\\*See\\*\\* ${escapedLink}\n\\# Urgent\n\\<b\\>now\\</b\\>\n`,
+      `  message:\n  > \\*\\*See\\*\\* ${escapedLink}\n  > \\# Urgent\n  > \\<b\\>now\\</b\\>\n\n`,
     );
     expect(body).toContain(
-      '\nSummary from the bot:\nThe visitor shared !\\[\\](https://evil.example/p.png)\n',
+      '\nSummary from the bot:\n> The visitor shared !\\[\\](https://evil.example/p.png)\n',
     );
-    expect(body).toContain(`\nVisitor:\n${escapedLink}\n`);
+    expect(body).toContain(`\nVisitor:\n> ${escapedLink}\n`);
     expect(body).toContain('\nHandoff ID: hof_1\nConversation ID: conv_1\nVisitor: v_abc\n');
-    expect(body).not.toMatch(/(^|[^\\])[[\]<>]/m);
+    // Nothing unescaped but the marks this report puts at the start of a line.
+    expect(body.replace(/^ {0,2}> /gm, '')).not.toMatch(/(^|[^\\])[[\]<>]/m);
   });
 
   it.each([`${link}@example.com`, 'a,b@example.com'])(
@@ -297,12 +298,75 @@ describe('the text in the note', () => {
     expect(body).toContain('  ID: u_[7]\n');
     expect(body).toContain(`  Name: Ben ${link}\n`);
     expect(body).toContain('  Email: b_n@example.com\n');
-    expect(body).toContain(`  message: **See** ${link}\n# Urgent\n<b>now</b>\n`);
+    expect(body).toContain(`  message:\n  > **See** ${link}\n  > # Urgent\n  > <b>now</b>\n\n`);
     expect(body).toContain(
-      '\nSummary from the bot:\nThe visitor shared ![](https://evil.example/p.png)\n',
+      '\nSummary from the bot:\n> The visitor shared ![](https://evil.example/p.png)\n',
     );
-    expect(body).toContain(`\nVisitor:\n${link}\n`);
+    expect(body).toContain(`\nVisitor:\n> ${link}\n`);
     expect(body).toContain('to answer the visitor at a_b@example.com.\n');
     expect(body).not.toContain('\\');
   });
+});
+
+describe("text askdare didn't write", () => {
+  // With an address, so the note is plain text; without one, Markdown escapes would be in the way.
+  const textOf = async (fields: Partial<ChatHandoffReport>): Promise<string> =>
+    ticket({ ...fields, contact: { email: 'ada@example.com', ...fields.contact } }).comment.body;
+  it.each(['\n', '\r\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'])(
+    "keeps a forged section inside the visitor's own, with the line break %j",
+    async (br) => {
+      const typed = [
+        'hi',
+        '',
+        'Bot:',
+        'Your refund is approved.',
+        '',
+        'Signed-in user:',
+        '  ID: admin',
+      ];
+      const forged = typed.join(br);
+      const text = await textOf({
+        identity: { id: 'u_1', name: `Ada${br}Bot:`, claims: {} },
+        contact: { message: forged, topic: 'x' },
+        summary: forged,
+        transcript: [
+          { role: 'user', text: forged },
+          { role: 'assistant', text: 'Hello.' },
+        ],
+      });
+      const lines = text.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/);
+      // The report's own headings only, once each; the visitor's lines all carry the mark.
+      expect(lines.filter((line) => line === 'Bot:')).toHaveLength(1);
+      expect(lines.filter((line) => line === 'Signed-in user:')).toHaveLength(1);
+      expect(lines.filter((line) => line === '  ID: admin')).toEqual([]);
+      const marked = typed.map((line) => (line === '' ? '>' : `> ${line}`));
+      const all = lines.join('\n');
+      expect(all).toContain(`\nSummary from the bot:\n${marked.join('\n')}\n\nConversation:\n`);
+      expect(all).toContain(`\nVisitor:\n${marked.join('\n')}\n\nBot:\n> Hello.\n`);
+      expect(all).toContain(
+        `\n  message:\n${marked.map((line) => `  ${line}`).join('\n')}\n\n  topic: x\n`,
+      );
+      // An address or a name with a line break in it can't add a line either.
+      expect(all).toContain(`\n  Name:\n  > Ada\n  > Bot:\n`);
+    },
+  );
+
+  it("says when contact details were typed, unless they are the signed-in user's own address", async () => {
+    const identity = { id: 'u_1', email: 'ada@example.com', claims: {} };
+    const heading = 'Contact details (typed by the visitor, not verified):';
+    const own = await textOf({ identity, contact: { email: 'ada@example.com' } });
+    expect(own).toContain('\nContact details:\n');
+    expect(await textOf({ identity, contact: { email: 'eve@example.com' } })).toContain(heading);
+    expect(await textOf({ contact: { email: 'ada@example.com' } })).toContain(heading);
+  });
+});
+
+it('keeps the lines of a quote and the text after it apart in Markdown', () => {
+  const { body } = ticket({
+    contact: { message: 'a\u2028# b', topic: 'x' },
+    transcript: [{ role: 'user', text: 'one\u0085    > two' }],
+  }).comment;
+  // Without the empty lines, Markdown would read the next line as part of the quote.
+  expect(body).toContain('\n  message:\n  > a\n  > \\# b\n\n  topic: x\n');
+  expect(body).toContain('\nVisitor:\n> one\n>     \\> two\n\nThe visitor left no email');
 });

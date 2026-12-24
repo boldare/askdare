@@ -30,11 +30,41 @@ const REASONS: Readonly<Record<ChatHandoffReport['reason'], string>> = {
   sensitive: 'a sensitive topic',
   sales: 'a sales question',
 };
+/** Everything that a mail client, a help desk or a terminal may show as a new line. */
+const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
+
+const oneLine = (value: string): string =>
+  value
+    .split(LINE_BREAK)
+    .filter((line) => line !== '')
+    .join(' ')
+    .trim();
+
+/**
+ * Text that askdare didn't write, with a mark on every line, so none of it can pass for a heading,
+ * a field or another message of the report.
+ */
+const quoted = (value: string, indent = ''): string[] =>
+  value.split(LINE_BREAK).map((line) => `${indent}>${line === '' ? '' : ` ${line}`}`);
+
+/** Adds a field on one line, or its lines quoted under its name, set off from the next field. */
+function addField(lines: string[], name: string, value: string): void {
+  if (lines.at(-1)?.startsWith('  >')) lines.push('');
+  if (LINE_BREAK.test(value)) lines.push(`  ${name}:`, ...quoted(value, '  '));
+  else lines.push(`  ${name}: ${value}`);
+}
+
+/** The contact's heading. A signed-in user's own address comes from your app, not a form. */
+const contactHeading = ({ contact, identity }: ChatHandoffReport): string =>
+  Object.keys(contact ?? {}).join() === 'email' && contact?.['email'] === identity?.email
+    ? 'Contact details:'
+    : 'Contact details (typed by the visitor, not verified):';
+
 /** A plain address with no display name or anything a header could be bent with. */
-const EMAIL = /^[^\s<>",;:@()[\]\\]+@[^\s<>",;:@()[\]\\]+$/;
+const EMAIL = /^[^\s\u0085<>",;:@()[\]\\]+@[^\s\u0085<>",;:@()[\]\\]+$/;
 
 /** Every header value goes through this, as a second guard after the fixed texts. */
-const header = (value: string): string => value.replace(/[\r\n\u2028\u2029]+/g, ' ').trim();
+const header = (value: string): string => oneLine(value);
 
 function checkAddresses(name: string, value: string | readonly string[]): void {
   const list = typeof value === 'string' ? [value] : value;
@@ -67,22 +97,23 @@ function body(report: ChatHandoffReport): string {
   ];
   if (report.identity) {
     const { id, name, email } = report.identity;
-    lines.push('', 'Signed-in user:', `  ID: ${id}`);
-    if (name) lines.push(`  Name: ${name}`);
-    if (email) lines.push(`  Email: ${email}`);
+    lines.push('', 'Signed-in user:');
+    addField(lines, 'ID', id);
+    if (name) addField(lines, 'Name', name);
+    if (email) addField(lines, 'Email', email);
   }
   const contact = Object.entries(report.contact ?? {});
   if (contact.length > 0) {
-    lines.push('', 'Contact details:');
-    for (const [field, value] of contact) {
-      lines.push(`  ${field}: ${typeof value === 'boolean' ? (value ? 'yes' : 'no') : value}`);
+    lines.push('', contactHeading(report));
+    for (const [name, value] of contact) {
+      addField(lines, name, typeof value === 'boolean' ? (value ? 'yes' : 'no') : value);
     }
   }
-  if (report.summary) lines.push('', 'Summary from the bot:', report.summary);
+  if (report.summary) lines.push('', 'Summary from the bot:', ...quoted(report.summary));
   if (report.transcript && report.transcript.length > 0) {
     lines.push('', 'Conversation:');
     for (const message of report.transcript) {
-      lines.push('', message.role === 'user' ? 'Visitor:' : 'Bot:', message.text);
+      lines.push('', message.role === 'user' ? 'Visitor:' : 'Bot:', ...quoted(message.text));
     }
   }
   const reply = replyTo(report);

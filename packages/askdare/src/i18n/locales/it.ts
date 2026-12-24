@@ -92,6 +92,7 @@ export const IT: Dictionary = {
   'launcher.unread': 'nuovi messaggi',
   'humanCheck.label': 'Verifichiamo che tu sia una persona',
   'error.humanCheck': 'Non è stato possibile verificare che tu sia una persona. Riprova.',
+  'error.signInExpired': 'Il tuo accesso è scaduto. Ricarica la pagina.',
   'error.connection': 'Problema di connessione. Riprova.',
   'error.history': 'Impossibile caricare la conversazione precedente.',
   'error.earlier': 'Impossibile caricare i messaggi precedenti.',

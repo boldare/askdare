@@ -178,9 +178,16 @@ Each stored message is a message of its own, with the ID its live run gave it. O
 
 - A user message: `{ id, role: 'user', content }`, with `metadata.askdare.attachments` when files went with it.
 - An answer: `{ id, role: 'assistant', content, toolCalls }`, with a tool call (`arguments: '{}'`) for each card and for an approval card. `metadata.askdare` holds what AG-UI's message has no place for: `citations`, `replies`, `handoff`, `forms`, `approval`, `feedback` and `ai`, when there are any. Your markup carries the mark on: put `ai-disclosure="ai-autonomous"` on the element of an answer whose `ai` is `true` ([Compliance](compliance.md#marking-of-generated-content)).
+- A message that someone from your team wrote in a live chat: an answer with `metadata.askdare.author` `'person'`, and `name` when the bot shows names. Show who wrote it, so it doesn't read as the bot's. The name is plain text.
 - A tool message `<callId>:result` for each settled call: the card's data, or for an approval card the run's data or `null` when approved, `{"status":"declined"}` or `{"status":"expired"}`. A card that waits has none.
 
 The history keeps no reasoning and no tool without a card. assistant-ui puts `metadata.askdare` in `metadata.custom.askdare`.
+
+### Bots with live chat
+
+The agent doesn't carry [live chat](handoff.md#live-chat). It doesn't read a person's replies or send them the visitor's messages. When a bot with `handoff.live` hands off, the handoff's state is `waiting`, and the visitor's messages fail with `live_chat` (`409`) as a `RUN_ERROR` until the chat ends or is missed; the bot doesn't answer meanwhile. The person's replies appear with the next `loadHistory`, marked as theirs.
+
+So give a page with your own chat a bot without `live`: its handoffs go to `onHandoff`, or one-way through the live channel. The same handler can serve both bots. If you need live chat, use askdare's own chat.
 
 ## Methods
 

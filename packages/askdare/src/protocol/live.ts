@@ -21,6 +21,8 @@ export interface LiveRequest {
   readonly after?: string | undefined;
   /** The visitor's message to the person; refused with `409` unless the state is active. */
   readonly text?: string | undefined;
+  /** The language the visitor chats in, for the bot's `onInput`, as `POST /messages` sends it. */
+  readonly locale?: string | undefined;
 }
 
 /** The answer of `POST /live`. */

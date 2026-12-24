@@ -4,7 +4,8 @@ import { escapeMarkdown } from './markdown';
 /** Zendesk cuts longer comment bodies at 64 kB without an error, so the note stays under it. */
 export const MAX_BODY_BYTES = 60_000;
 const MAX_NAME_LENGTH = 255;
-const CUT_NOTE = "\n(Cut to fit Zendesk's size limit.)\n";
+/** After an empty line, or Markdown would read it as part of a quote that was cut. */
+const CUT_NOTE = "\n\n(Cut to fit Zendesk's size limit.)\n";
 
 const REASONS: Readonly<Record<ChatHandoffReport['reason'], string>> = {
   visitor_asked: 'the visitor asked for a person',
@@ -14,8 +15,7 @@ const REASONS: Readonly<Record<ChatHandoffReport['reason'], string>> = {
   sales: 'a sales question',
 };
 /** The same plain-address check as core's `emailHandoff`. */
-const EMAIL = /^[^\s<>",;:@()[\]\\]+@[^\s<>",;:@()[\]\\]+$/;
-const LINE_BREAKS = /[\r\n\p{Zl}\p{Zp}]+/gu;
+const EMAIL = /^[^\s\u0085<>",;:@()[\]\\]+@[^\s\u0085<>",;:@()[\]\\]+$/;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -29,7 +29,37 @@ interface Requester {
   readonly email: string;
 }
 
-const oneLine = (value: string): string => value.replace(LINE_BREAKS, ' ').trim();
+type Escape = (value: string) => string;
+
+/** Everything that a mail client, a help desk or a terminal may show as a new line. */
+const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
+
+const oneLine = (value: string): string =>
+  value
+    .split(LINE_BREAK)
+    .filter((line) => line !== '')
+    .join(' ')
+    .trim();
+
+/**
+ * Text that askdare didn't write, with a mark on every line, so none of it can pass for a heading,
+ * a field or another message of the report.
+ */
+const quoted = (value: string, text: Escape, indent = ''): string[] =>
+  value.split(LINE_BREAK).map((line) => `${indent}>${line === '' ? '' : ` ${text(line)}`}`);
+
+/** Adds a field on one line, or its lines quoted under its name, set off from the next field. */
+function addField(lines: string[], name: string, value: string, text: Escape): void {
+  if (lines.at(-1)?.startsWith('  >')) lines.push('');
+  if (LINE_BREAK.test(value)) lines.push(`  ${name}:`, ...quoted(value, text, '  '));
+  else lines.push(`  ${name}: ${text(value)}`);
+}
+
+/** The contact's heading. A signed-in user's own address comes from your app, not a form. */
+const contactHeading = ({ contact, identity }: ChatHandoffReport): string =>
+  Object.keys(contact ?? {}).join() === 'email' && contact?.['email'] === identity?.email
+    ? 'Contact details:'
+    : 'Contact details (typed by the visitor, not verified):';
 
 /** The address the visitor gave, from the form or the signed-in user, valid or not. */
 function givenEmail(report: ChatHandoffReport): string | undefined {
@@ -83,23 +113,23 @@ function body(report: ChatHandoffReport, email: string | undefined, dropped: num
   // agent's and Zendesk renders the note as Markdown, so everything the visitor, the model or the
   // signed-in user supplied is escaped there. The bot ID, the language, the field names and the
   // server's IDs match fixed patterns and stay as they are.
-  const text = email === undefined ? escapeMarkdown : (value: string): string => value;
+  const text: Escape = email === undefined ? escapeMarkdown : (value) => value;
   if (report.identity) {
     const { id, name, email: identityEmail } = report.identity;
-    lines.push('', 'Signed-in user:', `  ID: ${text(id)}`);
-    if (name) lines.push(`  Name: ${text(name)}`);
-    if (identityEmail) lines.push(`  Email: ${text(identityEmail)}`);
+    lines.push('', 'Signed-in user:');
+    addField(lines, 'ID', id, text);
+    if (name) addField(lines, 'Name', name, text);
+    if (identityEmail) addField(lines, 'Email', identityEmail, text);
   }
   const contact = Object.entries(report.contact ?? {});
   if (contact.length > 0) {
-    lines.push('', 'Contact details:');
-    for (const [field, value] of contact) {
-      lines.push(
-        `  ${field}: ${typeof value === 'boolean' ? (value ? 'yes' : 'no') : text(value)}`,
-      );
+    lines.push('', contactHeading(report));
+    for (const [name, value] of contact) {
+      const given = typeof value === 'boolean' ? (value ? 'yes' : 'no') : value;
+      addField(lines, name, given, text);
     }
   }
-  if (report.summary) lines.push('', 'Summary from the bot:', text(report.summary));
+  if (report.summary) lines.push('', 'Summary from the bot:', ...quoted(report.summary, text));
   const transcript = report.transcript ?? [];
   if (transcript.length > 0) {
     lines.push('', 'Conversation:');
@@ -110,7 +140,7 @@ function body(report: ChatHandoffReport, email: string | undefined, dropped: num
       );
     }
     for (const message of transcript.slice(dropped)) {
-      lines.push('', message.role === 'user' ? 'Visitor:' : 'Bot:', text(message.text));
+      lines.push('', message.role === 'user' ? 'Visitor:' : 'Bot:', ...quoted(message.text, text));
     }
   }
   lines.push('', replyLine(report, email));

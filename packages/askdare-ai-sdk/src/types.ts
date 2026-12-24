@@ -13,6 +13,13 @@ type AskdareMetadata = {
     readonly ai?: true;
     /** On the visitor's messages after a reload: how many files went with it. */
     readonly attachments?: number;
+    /**
+     * After a reload, on a message a person from the team wrote in a live chat (ADR-0044), which
+     * is an `assistant` message too. Absent on the bot's answers.
+     */
+    readonly author?: 'person';
+    /** With `author`, the person's display name when the bot shows names. Plain text. */
+    readonly name?: string;
   };
 };
 

@@ -36,6 +36,55 @@ export function slackText(text: string, max: number = MAX_SLACK_TEXT): string {
   return `${out}${CUT_MARK}`;
 }
 
+/** Everything that Slack, a mail client or a terminal may show as a new line. */
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
+
+/** Who wrote it, over the quote in the thread and first in the notification. */
+const VISITOR = 'Visitor';
+
+/**
+ * A visitor's message as Slack gets it. The thread shows `blocks`: the text in a quote, whose bar
+ * Slack draws beside every line, so nothing typed in it can look like one of the add-on's own
+ * posts, which have none. `text` is what notifications and screen readers get instead: on one
+ * line, after a label the visitor can't move from the start.
+ *
+ * A rich text element's `text` is literal, as mentions, links and emoji are elements of their own,
+ * so it isn't escaped: an entity would show as typed. Slack's docs don't say so outright, so a
+ * mention's `<!`, `<@` or `<#` is also split over two elements, which read the same and hold no
+ * whole mention.
+ */
+export function visitorMessage(message: string): {
+  readonly text: string;
+  readonly blocks: readonly unknown[];
+} {
+  const lines = message.replace(LINE_BREAK, '\n');
+  const shown =
+    lines.length <= MAX_SLACK_TEXT
+      ? lines
+      : `${cutUnits(lines, MAX_SLACK_TEXT - CUT_MARK.length)}${CUT_MARK}`;
+  return {
+    // Runs of spaces go too: they could wrap a forged sentence onto a line of its own.
+    text: slackText(`${VISITOR}: ${message.replace(LINE_BREAK, ' ').replace(/\s{2,}/g, ' ')}`),
+    blocks: [
+      {
+        type: 'rich_text',
+        elements: [
+          {
+            type: 'rich_text_section',
+            elements: [{ type: 'text', text: VISITOR, style: { bold: true } }],
+          },
+          {
+            type: 'rich_text_quote',
+            elements: shown
+              .split(/(?<=<)(?=[!@#])/)
+              .map((text) => ({ type: 'text', text, style: { unlink: true } })),
+          },
+        ],
+      },
+    ],
+  };
+}
+
 /** Cut at `max` UTF-16 code units, never inside a surrogate pair. */
 function cutUnits(text: string, max: number): string {
   if (text.length <= max) return text;

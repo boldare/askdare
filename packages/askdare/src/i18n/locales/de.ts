@@ -95,6 +95,7 @@ export const DE: Dictionary = {
   'humanCheck.label': 'Wir prüfen, ob du ein Mensch bist',
   'error.humanCheck':
     'Wir konnten nicht bestätigen, dass du ein Mensch bist. Bitte versuche es erneut.',
+  'error.signInExpired': 'Deine Anmeldung ist abgelaufen. Bitte lade die Seite neu.',
   'error.connection': 'Verbindungsproblem. Bitte versuche es erneut.',
   'error.history': 'Das vorherige Gespräch konnte nicht geladen werden.',
   'error.earlier': 'Frühere Nachrichten konnten nicht geladen werden.',

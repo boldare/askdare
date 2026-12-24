@@ -97,6 +97,7 @@ export const CS: Dictionary = {
   'launcher.unread': 'nové zprávy',
   'humanCheck.label': 'Ověřujeme, že jste člověk',
   'error.humanCheck': 'Nepodařilo se ověřit, že jste člověk. Zkuste to prosím znovu.',
+  'error.signInExpired': 'Platnost vašeho přihlášení vypršela. Načtěte prosím stránku znovu.',
   'error.connection': 'Problém s připojením. Zkuste to znovu.',
   'error.history': 'Předchozí konverzaci se nepodařilo načíst.',
   'error.earlier': 'Starší zprávy se nepodařilo načíst.',
