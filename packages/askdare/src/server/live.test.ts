@@ -1155,7 +1155,7 @@ onEachStore('a long live chat', () => {
     expect(closes()).toEqual([]);
   }, 60_000);
 
-  it('reads no further for a cursor it does not know than to the state note before the last', async () => {
+  it('reads a bounded number of items for a cursor it does not know', async () => {
     const handler = makeHandler([define()]);
     const visitor = await waiting(handler);
     await personWrites(handler, visitor.ref, 600, 'Long');
@@ -1177,7 +1177,7 @@ onEachStore('a long live chat', () => {
         expect(answer.state).toBe('live');
         // The newest messages, and a cursor to go on from.
         expect(answer.messages.at(-1)?.text).toBe('Reply 599');
-        // Two stretches of 200 items and the rest of a page, not the 1,000 a scan may read.
+        // The state note, 250 items past it and the rest of a page, not the 1,000 a scan may read.
         expect(items).toBeLessThanOrEqual(600);
         items = 0;
         const next = await read(reader, visitor, { after: answer.after ?? '' });
@@ -1206,6 +1206,85 @@ onEachStore('a long live chat', () => {
       );
     }
   }, 60_000);
+
+  it('brings a hidden tab every reply it missed, in order and once, whatever came after', async () => {
+    // What another tab, the person or time did after the last reply the hidden tab missed.
+    const afterwards = {
+      nothing: async () => {},
+      ended: async ({ handler, visitor, id }: Hidden) => {
+        await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: `${id}-end` }]);
+      },
+      'gone quiet': async ({ handler, visitor }: Hidden) => {
+        clock += 6 * 60_000;
+        await read(handler, visitor);
+      },
+      'ended, then the bot answered': async (hidden: Hidden) => {
+        await afterwards.ended(hidden);
+        await streamed(await message(hidden.handler, hidden.visitor));
+      },
+      'ended, then a second chat': async (hidden: Hidden) => {
+        await afterwards.ended(hidden);
+        await askForPerson(hidden.handler, hidden.visitor);
+        await replies(hidden, 3, channel.refOf(channel.latestTarget() ?? ''));
+      },
+      'ended, the bot answered, then a second chat': async (hidden: Hidden) => {
+        await afterwards['ended, then the bot answered'](hidden);
+        await askForPerson(hidden.handler, hidden.visitor);
+        await replies(hidden, 3, channel.refOf(channel.latestTarget() ?? ''));
+      },
+    };
+    interface Hidden {
+      readonly handler: RequestHandler;
+      readonly visitor: Awaited<ReturnType<typeof waiting>>;
+      readonly id: string;
+      readonly texts: string[];
+    }
+    const replies = async (hidden: Hidden, count: number, ref = hidden.visitor.ref) => {
+      for (let sent = 0; sent < count; sent += 20) {
+        const events = Array.from({ length: Math.min(20, count - sent) }, () => {
+          const text = `${hidden.id}-${hidden.texts.length}`;
+          hidden.texts.push(text);
+          return { kind: 'message' as const, ref, id: text, text };
+        });
+        await inbound(hidden.handler, events);
+      }
+    };
+    const wrong: string[] = [];
+    let run = 0;
+    // Around the pages of 50 and 100 items and the state note's copy every 200; a reply is 2 items.
+    for (const seen of [0, 1, 24, 25, 49, 60, 74, 75, 98, 99, 100, 101, 125]) {
+      for (const unread of [1, 24, 25, 26, 50, 74, 75, 97]) {
+        for (const [name, then] of Object.entries(afterwards)) {
+          run += 1;
+          const bot = define({
+            handoff: { live: { idleMinutes: 5 }, limits: { perConversation: 5 } },
+          });
+          const handler = makeHandler([bot]);
+          const visitor = await waiting(handler);
+          const hidden: Hidden = { handler, visitor, id: `r${run}`, texts: [] };
+          await replies(hidden, seen);
+          const { after } = await read(handler, visitor);
+          await replies(hidden, unread);
+          await then(hidden);
+          const expected = hidden.texts.slice(seen);
+          for (const reader of [handler, makeHandler([bot])]) {
+            const back = await read(reader, visitor, { after: after ?? '' });
+            const got = back.messages.map((each) => each.text);
+            if (got.join() !== expected.join()) {
+              wrong.push(
+                `${seen} read, ${unread} unread, ${name}: ${got.length} of ${expected.length}`,
+              );
+            }
+            // The cursor moved past them: nothing comes twice.
+            const next = await read(reader, visitor, { after: back.after ?? '' });
+            if (next.messages.length > 0) wrong.push(`${seen}, ${unread}, ${name}: again`);
+          }
+        }
+      }
+    }
+    expect(run).toBeGreaterThan(600);
+    expect(wrong).toEqual([]);
+  }, 120_000);
 
   it('fails closed when its state is out of reach, until the person writes or it goes quiet', async () => {
     const handler = makeHandler([define({ handoff: { live: { idleMinutes: 5 } } })]);
