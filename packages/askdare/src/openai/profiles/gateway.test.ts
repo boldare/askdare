@@ -204,9 +204,7 @@ describe('a turn on OpenRouter', () => {
   });
 
   it('replays a recorded turn: parallel calls, then the answer, with what each step cost', async () => {
-    // Recorded from OpenRouter in spike S6b (2026-11-21), before this profile existed: its events
-    // as they came, in SSE frames written anew. A recording of this gateway replaces nothing here;
-    // see openrouter.recorded.test.ts.
+    // Recorded in spike S6b; see openrouter.recorded.test.ts for what that proves.
     answers(fixture('openrouter-function-calls'), fixture('openrouter-text-after-tools'));
     const { result, emitted, steps, store, conversationId } = await run({
       definition: { tools: [clock, rates] },
