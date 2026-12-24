@@ -94,8 +94,8 @@ function threadOf(review: Review): Message[] {
       {
         role: 'assistant',
         text: turn.answer ?? '',
-        // A replacement is the app's own text (ADR-0022), not the model's.
-        ai: Boolean(turn.answer) && turn.check !== 'replaced',
+        // Redacted answers too (ADR-0045); a withheld one has no text.
+        ai: Boolean(turn.answer),
         model: turn.model,
         citations: turn.citations,
         handoff: turn.handoff,

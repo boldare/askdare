@@ -1968,9 +1968,9 @@ describe('an item store (stateless turns)', () => {
     const end = (turn: ProtocolEvent[]) => turn.find((event) => event.type === 'message.end');
     expect(end(first)).toHaveProperty('feedback');
     expect(end(second)).not.toHaveProperty('feedback');
-    // Nor marked as the model's (ADR-0045), here or in the history.
+    // Both are marked as the model's (ADR-0045), here and in the history.
     expect(end(first)).toHaveProperty('ai', true);
-    expect(end(second)).not.toHaveProperty('ai');
+    expect(end(second)).toHaveProperty('ai', true);
 
     const history = await guarded(
       post('/history', { botId: 'guarded', resumeToken: created.resumeToken }, headers),
@@ -1984,7 +1984,7 @@ describe('an item store (stateless turns)', () => {
       ['user', 'Hi', false, undefined],
       ['assistant', 'Hello!', true, true],
       ['user', 'Your phone?', false, undefined],
-      ['assistant', 'Call [phone].', false, undefined],
+      ['assistant', 'Call [phone].', false, true],
     ]);
   });
 });

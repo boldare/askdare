@@ -108,7 +108,8 @@ Older clients ignore the `id:` field, and the endpoint is new, so resuming is ad
 
 `ai: true` says that the model wrote the answer's text ([ADR-0045](adr/0045-ai-transparency.md)). It comes on `message.end` while the answer streams, and on the same answers in `POST /history`. `true` is its only value, and it names neither the model nor the provider.
 
-- **No mark** on an answer that output checks replaced, an `onOutput` redaction included; on an answer without text; on a message a person wrote in a [live chat](#live-chat); or on anything of a bot with `transparency.marking: false`. A missing mark therefore doesn't say that a person wrote the text.
+- **A redacted answer keeps the mark** (`onOutput` with `redact`).
+- **No mark** on an answer without text; on one that ended with `error` instead of `message.end`; on a message a person wrote in a [live chat](#live-chat); or on anything of a bot with `transparency.marking: false`. A missing mark therefore doesn't say that a person wrote the text.
 - **Clients** ignore any other value of `ai` and keep the event or the message. askdare's own sets `ai-disclosure="ai-autonomous"` on the answer's element.
 
 Older clients ignore the field, so it is additive in protocol version 1.

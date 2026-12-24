@@ -121,7 +121,7 @@ Their values are askdare's protocol events without `type` ([Protocol](protocol.m
 
 ### `RUN_FINISHED.result`
 
-`{ reason, ai?, feedback? }`: why the answer ended (`completed`, `max_output_tokens`, `max_steps`, `content_filter`, `timeout` or `aborted`); `ai: true` when the model wrote it, absent on an answer output checks replaced and for a bot with `transparency.marking: false`; and `{ handle, key }` when the visitor may rate it. Pass `handle` to `rate`. `key` stays the same after a reload. The agent keeps no record of ratings: to show one again after a reload, keep it in your app by `key`.
+`{ reason, ai?, feedback? }`: why the answer ended (`completed`, `max_output_tokens`, `max_steps`, `content_filter`, `timeout` or `aborted`); `ai: true` when the model wrote it, a redacted answer included, and absent for a bot with `transparency.marking: false`; and `{ handle, key }` when the visitor may rate it. Pass `handle` to `rate`. `key` stays the same after a reload. The agent keeps no record of ratings: to show one again after a reload, keep it in your app by `key`.
 
 ### Errors
 

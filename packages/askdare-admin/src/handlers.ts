@@ -558,7 +558,7 @@ export function createHandlers(
           input: record.input,
           attachments: record.attachments,
           answer: record.answer ?? null,
-          ai: Boolean(record.answer) && record.check !== 'replaced',
+          ai: Boolean(record.answer),
           ...modelOf(record),
           citations: record.citations.map((citation) => ({
             index: citation.index,

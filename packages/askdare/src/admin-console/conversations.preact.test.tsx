@@ -89,8 +89,8 @@ describe('the review of an answer', () => {
   it('says which answers are AI-generated, and names the model when known (ADR-0045)', async () => {
     transcript = [
       { input: 'One', answer: 'Mine.', model: 'model-a', at: 1 },
-      { input: 'Two', answer: 'Replaced.', check: 'replaced', at: 2 },
-      { input: 'Three', answer: 'Unknown model.', at: 3 },
+      { input: 'Two', answer: 'Call [phone].', check: 'replaced', at: 2 },
+      { input: 'Three', check: 'withheld', at: 3 },
     ];
     await show(false);
     await click(root.querySelectorAll<HTMLButtonElement>('tbody button')[0]);

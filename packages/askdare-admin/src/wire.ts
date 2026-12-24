@@ -116,7 +116,7 @@ export interface WireTranscriptTurn {
   readonly input: string;
   readonly attachments: number;
   readonly answer: string | null;
-  /** The model wrote the answer shown: not one that output checks replaced (ADR-0045). */
+  /** The answer has the model's text, a redacted one included (ADR-0045); false without an answer. */
   readonly ai: boolean;
   /** The model that answered, when the bot's version used only one that day. */
   readonly model?: string | undefined;

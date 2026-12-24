@@ -26,8 +26,8 @@ export interface HistoryPage {
    */
   readonly rated?: readonly string[] | undefined;
   /**
-   * The IDs of the answers whose text the model wrote (ADR-0045): not a person's messages, nor what
-   * output checks replaced an answer with. Absent: none.
+   * The IDs of the answers whose text the model wrote (ADR-0045), redacted ones included: not a
+   * person's messages. Absent: none.
    */
   readonly generated?: readonly string[] | undefined;
   /** Absent on the oldest page. */

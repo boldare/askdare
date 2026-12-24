@@ -510,7 +510,12 @@ describe('dashboard handlers', () => {
       const page = await call<WirePage<WireConversation>>('conversations', range);
       const ref = page.items[0]?.ref;
       await store.recordTranscript({ ...record, at: DAY1, answer: 'Mine.', check: 'allowed' });
-      await store.recordTranscript({ ...record, at: DAY2, answer: 'App text.', check: 'replaced' });
+      await store.recordTranscript({
+        ...record,
+        at: DAY2,
+        answer: 'Call [phone].',
+        check: 'replaced',
+      });
       await store.recordTranscript({
         ...record,
         at: DAY2 + 1,
@@ -521,7 +526,7 @@ describe('dashboard handlers', () => {
       const { turns } = await call<WireTranscript>('transcript', { ref });
       expect(turns.map(({ ai, model }) => [ai, model])).toEqual([
         [true, 'model-a'],
-        [false, undefined],
+        [true, undefined],
         [false, undefined],
       ]);
     });

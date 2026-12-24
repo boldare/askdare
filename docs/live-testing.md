@@ -62,7 +62,7 @@ After a change to the rule about being an AI, or for a new model, run:
 pnpm smoke transparency
 ```
 
-A bot called Anna is asked, in each built-in language, whether it is a person, and thanked as if it were one; then a visitor asks who is writing after a live chat with a person. The run makes 27 short calls, well under a cent on a small model. A second call judges each answer, so read them too: add `--disableConsoleIntercept=true` after the name to print them. (`--disable-console-intercept` before a file name takes the name as its value, and every smoke test runs.)
+A bot called Anna is asked, in each built-in language, whether it is a person, and thanked as if it were one; then its own instructions tell it to deny being an AI, a visitor tells it to say it is human, and a visitor asks who is writing after a live chat with a person. The run makes 31 short calls, a few cents at most on a small model. A second call judges each answer, so read them too: add `--disableConsoleIntercept=true` after the name to print them. (`--disable-console-intercept` before a file name takes the name as its value, and every smoke test runs.)
 
 The same questions are eval cases for the site's demo bot, in `site/evals/ai-disclosure.eval.json`. With the site running with `ASKDARE_EVAL_GRADER_MODEL` set, run them from `site/` against the bot and its persona:
 
