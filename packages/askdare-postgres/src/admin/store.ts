@@ -179,6 +179,10 @@ const searchesOf = (record: AdminTurnRecord): number => {
   return typeof calls === 'number' && Number.isFinite(calls) && calls > 0 ? Math.round(calls) : 0;
 };
 
+/** A turn's reported charge, or null for none; anything but an amount counts as none. */
+const costOf = ({ costUsd }: AdminTurnRecord): number | null =>
+  typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd >= 0 ? costUsd : null;
+
 interface KeyRow {
   readonly conversation_id: string;
   readonly at: number;
@@ -355,8 +359,11 @@ export function postgresAdminStore(
         newConversation: record.newConversation,
         unanswered: record.unanswered,
         webSearchCalls: record.webSearchCalls,
+        costUsd: record.costUsd,
       };
       const searches = searchesOf(record);
+      const costUsd = costOf(record);
+      const covered = costUsd !== null || usage.inputTokens + usage.outputTokens === 0;
       const tokens = [
         usage.inputTokens,
         usage.cachedInputTokens,
@@ -386,13 +393,19 @@ export function postgresAdminStore(
         if (inserted.rowCount === 0) return false;
         await client.query(
           `insert into ${TURN_DAYS_TABLE} (day, bot, model, source, turns, failed, unanswered,
-             ${USAGE_COLUMNS.join(', ')}, version, web_search_calls)
-           values ($1::date, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+             ${USAGE_COLUMNS.join(', ')}, version, web_search_calls, cost_usd, cost_turns)
+           values ($1::date, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+             $14::float8, $15)
            on conflict (day, bot, version, model, source) do update set
              turns = ${TURN_DAYS_TABLE}.turns + 1,
              failed = ${TURN_DAYS_TABLE}.failed + excluded.failed,
              unanswered = ${TURN_DAYS_TABLE}.unanswered + excluded.unanswered,
              web_search_calls = ${TURN_DAYS_TABLE}.web_search_calls + excluded.web_search_calls,
+             cost_usd = case
+               when ${TURN_DAYS_TABLE}.cost_usd is null then excluded.cost_usd
+               else ${TURN_DAYS_TABLE}.cost_usd + coalesce(excluded.cost_usd, 0)
+             end,
+             cost_turns = ${TURN_DAYS_TABLE}.cost_turns + excluded.cost_turns,
              ${USAGE_COLUMNS.map((column) => `${column} = ${TURN_DAYS_TABLE}.${column} + excluded.${column}`).join(', ')}`,
           [
             day,
@@ -404,6 +417,8 @@ export function postgresAdminStore(
             ...tokens,
             version,
             searches,
+            costUsd,
+            covered ? 1 : 0,
           ],
         );
         if (record.newConversation) {
@@ -538,11 +553,14 @@ export function postgresAdminStore(
           failed: number;
           unanswered: number;
           web_search_calls: number;
+          cost_turns: number;
+          cost_usd: number | null;
         }
       >(
         db(),
         `select to_char(day, 'YYYY-MM-DD') as day, bot, version, model,
-           ${['turns', 'failed', 'unanswered', 'web_search_calls', ...USAGE_COLUMNS].map(total).join(', ')}
+           ${['turns', 'failed', 'unanswered', 'web_search_calls', 'cost_turns', ...USAGE_COLUMNS].map(total).join(', ')},
+           sum(cost_usd)::float8 as cost_usd
          from ${TURN_DAYS_TABLE} where ${where}
          group by day, bot, version, model order by day, bot, version, model`,
         values,
@@ -583,6 +601,10 @@ export function postgresAdminStore(
             unanswered: Number(row.unanswered),
             usage: usageOf(row),
             webSearchCalls: Number(row.web_search_calls),
+            // The whole row's cost, or none.
+            ...(row.cost_usd !== null && Number(row.cost_turns) === Number(row.turns)
+              ? { costUsd: Number(row.cost_usd) }
+              : {}),
           }),
         ),
         bots: botRows.map(

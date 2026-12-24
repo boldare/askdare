@@ -17,7 +17,10 @@ export interface WireWebSearch {
   readonly cost: number | null;
 }
 
-/** One bot, day and model. `cost` is `null` when the app passed no price for the model. */
+/**
+ * One bot, day and model. `cost` is what the provider charged when it reported it, else the tokens
+ * at the app's price; `null` when the app passed none for the model.
+ */
 export interface WireModelDay {
   readonly day: string;
   readonly bot: string;

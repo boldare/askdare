@@ -21,6 +21,8 @@ interface TurnRow extends Mutable<AdminDayRow> {
   readonly version: string;
   readonly source: AdminSource;
   webSearchCalls: number;
+  /** Turns whose whole cost is in `costUsd`: those that reported one, or used no tokens. */
+  covered: number;
 }
 interface BotRow extends Mutable<AdminBotDayRow> {
   readonly version: string;
@@ -41,6 +43,9 @@ const addUsage = (into: Mutable<ChatTokenUsage>, usage: ChatTokenUsage): void =>
   into.outputTokens += usage.outputTokens;
   into.reasoningTokens += usage.reasoningTokens;
 };
+/** A turn's reported charge, or undefined for none; anything but an amount counts as none. */
+const costOf = ({ costUsd }: AdminTurnRecord): number | undefined =>
+  typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd >= 0 ? costUsd : undefined;
 const tokens = (usage: ChatTokenUsage): number => usage.inputTokens + usage.outputTokens;
 const key = (...parts: readonly (string | number)[]): string => parts.join('\u0000');
 // Copies in and out, so nobody changes a stored record behind the store's back.
@@ -94,6 +99,7 @@ export function memoryAdminStore(): AdminStore {
         unanswered: 0,
         usage: zeroUsage(),
         webSearchCalls: 0,
+        covered: 0,
       };
       turnRows.set(id, row);
     }
@@ -155,6 +161,9 @@ export function memoryAdminStore(): AdminStore {
       if (record.unanswered) row.unanswered += 1;
       addUsage(row.usage, record.usage);
       row.webSearchCalls += record.webSearchCalls ?? 0;
+      const costUsd = costOf(record);
+      if (costUsd !== undefined) row.costUsd = (row.costUsd ?? 0) + costUsd;
+      if (costUsd !== undefined || tokens(record.usage) === 0) row.covered += 1;
       if (record.newConversation) {
         botRow(record.bot, versionOf(record), record.at, record.source).conversations += 1;
       }
@@ -196,7 +205,7 @@ export function memoryAdminStore(): AdminStore {
         version(row) &&
         (range.bot === undefined || row.bot === range.bot);
 
-      const turnTotals = new Map<string, Mutable<AdminDayRow> & { webSearchCalls: number }>();
+      const turnTotals = new Map<string, Omit<TurnRow, 'source'>>();
       for (const row of turnRows.values()) {
         if (!wanted(row)) continue;
         const id = key(row.day, row.bot, row.version, row.model);
@@ -212,6 +221,7 @@ export function memoryAdminStore(): AdminStore {
             unanswered: 0,
             usage: zeroUsage(),
             webSearchCalls: 0,
+            covered: 0,
           };
           turnTotals.set(id, total);
         }
@@ -220,6 +230,8 @@ export function memoryAdminStore(): AdminStore {
         total.unanswered += row.unanswered;
         addUsage(total.usage, row.usage);
         total.webSearchCalls += row.webSearchCalls;
+        if (row.costUsd !== undefined) total.costUsd = (total.costUsd ?? 0) + row.costUsd;
+        total.covered += row.covered;
       }
       const botTotals = new Map<string, Mutable<AdminBotDayRow>>();
       for (const row of botRows.values()) {
@@ -248,13 +260,18 @@ export function memoryAdminStore(): AdminStore {
         }
       }
       return {
-        turns: [...turnTotals.values()].sort(
-          (a, b) =>
-            by(a.day, b.day) ||
-            by(a.bot, b.bot) ||
-            by(versionOf(a), versionOf(b)) ||
-            by(a.model, b.model),
-        ),
+        turns: [...turnTotals.values()]
+          .map(({ covered, costUsd, ...row }) =>
+            // The whole row's cost, or none.
+            costUsd !== undefined && covered === row.turns ? { ...row, costUsd } : row,
+          )
+          .sort(
+            (a, b) =>
+              by(a.day, b.day) ||
+              by(a.bot, b.bot) ||
+              by(versionOf(a), versionOf(b)) ||
+              by(a.model, b.model),
+          ),
         bots: [...botTotals.values()].sort(
           (a, b) => by(a.day, b.day) || by(a.bot, b.bot) || by(versionOf(a), versionOf(b)),
         ),

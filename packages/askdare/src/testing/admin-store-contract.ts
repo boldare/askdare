@@ -282,6 +282,38 @@ export function adminStoreContract(
       expect(turnRow(turns, day(6), support, 'contract-model')?.webSearchCalls).toBe(0);
     });
 
+    test('sums what the provider charged, only for a row whose turns all reported it', async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      const nothing = usage(0, 0);
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 1), costUsd: 0.0012 }));
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 2), costUsd: 0 }));
+      // A turn that used no tokens, such as one that failed first, has nothing to report.
+      await store.recordTurn(
+        turn(a, { bot: support, at: at(5, 3), outcome: 'failed', usage: nothing }),
+      );
+      // The same turn again adds nothing.
+      await store.recordTurn(turn(a, { bot: support, at: at(5, 1), costUsd: 0.0012 }));
+      // One turn without a cost: the row's sum would be partial, so there is none.
+      const partial = { bot: support, model: 'contract-partial' };
+      await store.recordTurn(turn(a, { ...partial, at: at(5, 4), costUsd: 0.5 }));
+      await store.recordTurn(turn(a, { ...partial, at: at(5, 5) }));
+      // No turn reported one, as on OpenAI.
+      const none = { bot: support, model: 'contract-none', usage: nothing };
+      await store.recordTurn(turn(a, { ...none, at: at(5, 6) }));
+      const { turns } = await store.days({ from: day(5), to: day(5), bot: support });
+      const costOf = (model: string) => turnRow(turns, day(5), support, model)?.costUsd;
+      // In whole nano-dollars, for a store that adds floating-point numbers.
+      expect(Math.round((costOf('contract-model') ?? -1) * 1e9)).toBe(1_200_000);
+      expect(costOf('contract-partial')).toBe(undefined);
+      expect(costOf('contract-none')).toBe(undefined);
+    });
+
     test('counts a turn written twice once', async ({ store, bot, conversation, turn }) => {
       const support = bot();
       const record = turn(conversation(), { bot: support, at: at(3), newConversation: true });

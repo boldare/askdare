@@ -181,6 +181,11 @@ const usageOf = (values: Record<string, number>): ChatTokenUsage => ({
   outputTokens: values['o'] ?? 0,
   reasoningTokens: values['r'] ?? 0,
 });
+/** Counters are whole numbers, so charges are kept in billionths of a US dollar. */
+const NANO = 1_000_000_000;
+/** A turn's reported charge, or undefined for none; anything but an amount counts as none. */
+const costOf = ({ costUsd }: AdminTurnRecord): number | undefined =>
+  typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd >= 0 ? costUsd : undefined;
 const by = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -270,6 +275,7 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       const version = versionOf(record);
       const row = turnRow(record.source, record.bot, record.model, version);
       const u = record.usage;
+      const costUsd = costOf(record);
       const counters: [string, number][] = [
         ['turns', 1],
         ['failed', record.outcome === 'failed' ? 1 : 0],
@@ -281,12 +287,18 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
         ['r', u.reasoningTokens],
         // Web searches (0.9); a day's field without it, written before, reads as 0.
         ['ws', record.webSearchCalls ?? 0],
+        // Turns whose whole cost is in `cn`: those that reported a charge, or used no tokens.
+        ['ct', costUsd !== undefined || u.inputTokens + u.outputTokens === 0 ? 1 : 0],
       ];
       const increments: (string | number)[] = [];
       for (const [metric, value] of counters) {
         if (Number.isFinite(value) && value !== 0) {
           increments.push(`${row}${SEP}${metric}`, Math.round(value));
         }
+      }
+      // Also when it is 0: the field's presence says that a turn reported a charge.
+      if (costUsd !== undefined) {
+        increments.push(`${row}${SEP}cn`, Math.round(costUsd * NANO));
       }
       if (record.newConversation) {
         increments.push(`${botRow(record.source, record.bot, version)}${SEP}conversations`, 1);
@@ -369,6 +381,8 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       const { days, sources } = checkRange(range);
       const reply = await run<unknown[][]>(DAYS_SCRIPT, days, signal);
       const turns = new Map<string, Mutable<AdminDayRow>>();
+      /** Per row, its reported charges and the turns they cover. */
+      const costs = new Map<string, { nano: number | undefined; covered: number }>();
       const bots = new Map<string, Mutable<AdminBotDayRow>>();
       for (const [n, ...fields] of reply) {
         const day = dayString(num(n));
@@ -410,6 +424,11 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
               row[metric] += value;
             } else if (metric === 'ws') {
               row.webSearchCalls = (row.webSearchCalls ?? 0) + value;
+            } else if (metric === 'cn' || metric === 'ct') {
+              const cost = costs.get(id) ?? { nano: undefined, covered: 0 };
+              if (metric === 'cn') cost.nano = (cost.nano ?? 0) + value;
+              else cost.covered += value;
+              costs.set(id, cost);
             } else {
               const usage = usageOf({ [metric]: value });
               row.usage.inputTokens += usage.inputTokens;
@@ -447,6 +466,11 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
             }
           }
         }
+      }
+      // The whole row's cost, or none (`AdminDayRow.costUsd`).
+      for (const [id, { nano, covered }] of costs) {
+        const row = turns.get(id);
+        if (row && nano !== undefined && covered === row.turns) row.costUsd = nano / NANO;
       }
       const result: AdminDays = {
         turns: [...turns.values()].sort(

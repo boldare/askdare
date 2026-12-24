@@ -207,6 +207,15 @@ export function cost(usage: WireTokens, price: AdminModelPrice | undefined): num
   );
 }
 
+/**
+ * A daily row's token cost: what the provider charged when it reported every turn's, else its
+ * tokens at the app's price (ADR-0042, decision 6). An open-weight model has no single price: it
+ * depends on which upstream answered.
+ */
+function rowCost(row: AdminDays['turns'][number], prices: AdminPrices): number | null {
+  return row.costUsd ?? cost(tokens(row.usage), priceOf(prices, row.model));
+}
+
 /** The fee of `calls` web searches: 0 for none, `null` for some without a price. */
 export function webSearchCost(calls: number, prices: AdminToolPrices): number | null {
   if (calls === 0) return 0;
@@ -249,7 +258,7 @@ function daysAnswer(days: AdminDays, from: string, to: string, pricing: Pricing)
       failed: row.failed,
       unanswered: row.unanswered,
       tokens: rowTokens,
-      cost: cost(rowTokens, priceOf(prices, row.model)),
+      cost: rowCost(row, prices),
       webSearchCalls: searches,
       webSearchCost: webSearchCost(searches, pricing.tools),
     };
@@ -356,12 +365,12 @@ function versionsAnswer(
   };
   for (const row of days.turns) {
     const sums = of(row);
-    const rowCost = cost(tokens(row.usage), priceOf(pricing.models, row.model));
+    const spent = rowCost(row, pricing.models);
     sums.webSearchCalls += row.webSearchCalls ?? 0;
     sums.turns += row.turns;
     sums.failed += row.failed;
     sums.unanswered += row.unanswered;
-    sums.cost = sums.cost === null || rowCost === null ? null : sums.cost + rowCost;
+    sums.cost = sums.cost === null || spent === null ? null : sums.cost + spent;
     if (row.turns > 0 && (sums.firstDay === null || row.day < sums.firstDay)) {
       sums.firstDay = row.day;
     }

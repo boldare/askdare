@@ -5,7 +5,7 @@ import {
   memoryAdminStore,
 } from '@boldare/askdare';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cost, createHandlers, resolution, webSearchCost } from './handlers';
+import { type AdminPrices, cost, createHandlers, resolution, webSearchCost } from './handlers';
 import type {
   WireConversation,
   WireDays,
@@ -672,5 +672,48 @@ describe('resolution', () => {
     expect(resolution(4, 1)).toBe(0.75);
     expect(resolution(1, 3)).toBe(0);
     expect(resolution(0, 2)).toBeNull();
+  });
+});
+
+describe('costs the provider reports (ADR-0042)', () => {
+  const range = { from: '2026-11-24', to: '2026-11-25', bot: 'support' };
+  const call = async <T>(store: AdminStore, prices: AdminPrices, action: string): Promise<T> => {
+    const keys = sealer();
+    const handler = createHandlers(prices)[action];
+    if (!handler) throw new Error(`no handler ${action}`);
+    const { seal, open } = keys;
+    const { signal } = new AbortController();
+    return (await handler({ store, input: range, seal, open, signal })) as T;
+  };
+  async function seeded(): Promise<AdminStore> {
+    const store = memoryAdminStore();
+    // 2.0 at the app's price for model-a.
+    await store.recordTurn(turn({ usage: usage(1_000_000, 0), costUsd: 0.5 }));
+    await store.recordTurn(
+      turn({ conversationId: 'c2', at: DAY2, model: 'open-weight', costUsd: 0.25 }),
+    );
+    return store;
+  }
+
+  it("come before the app's prices, and need none", async () => {
+    const store = await seeded();
+    const prices = { 'model-a': { input: 2, output: 8 } };
+    const days = await call<WireDays>(store, prices, 'days');
+    expect(days.models.map((row) => [row.model, row.cost])).toEqual([
+      ['model-a', 0.5],
+      ['open-weight', 0.25],
+    ]);
+    expect(days.totals).toMatchObject({ cost: 0.75, unpriced: [] });
+    const { versions } = await call<WireVersions>(store, prices, 'versions');
+    expect(versions[0]).toMatchObject({ cost: 0.75 });
+  });
+
+  it("leave a row that they don't cover to the app's prices", async () => {
+    const store = await seeded();
+    await store.recordTurn(turn({ at: DAY1 + 60_000, usage: usage(1_000_000, 0) }));
+    const days = await call<WireDays>(store, { 'model-a': { input: 2, output: 8 } }, 'days');
+    expect(days.models.find((row) => row.model === 'model-a')?.cost).toBe(4);
+    const unpriced = await call<WireDays>(store, {}, 'days');
+    expect(unpriced.totals.unpriced).toEqual(['model-a']);
   });
 });

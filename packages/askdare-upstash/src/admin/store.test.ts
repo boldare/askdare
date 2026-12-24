@@ -2,6 +2,7 @@ import { adminStoreContract } from '@boldare/askdare/testing';
 import { Redis } from '@upstash/redis';
 import { describe, expect, it } from 'vitest';
 import type { RedisEval } from '../index';
+import { DAYS_SCRIPT } from './scripts';
 import { upstashAdminStore } from './store';
 
 /** A client that fails the test if the store reaches Redis. */
@@ -100,6 +101,66 @@ describe('upstashAdminStore', () => {
     expect(args?.[0]).toBe('app1:admin:');
     expect(args?.[3]).toMatch(/^[0-9a-f]{40}$/);
     expect(JSON.stringify(args)).not.toContain('conv_secret');
+  });
+
+  it('sums what the provider charged in whole counters, and reads back only a full sum', async () => {
+    // The daily rows alone, as the scripts keep them; the contract runs on a real Redis in CI.
+    const fields = new Map<string, number>();
+    const redis: RedisEval = {
+      async eval<TArgs extends unknown[], TData>(script: string, _keys: string[], args: TArgs) {
+        if (script === DAYS_SCRIPT) {
+          const row = [...fields].flatMap(([field, value]) => [`~${field}`, value]);
+          return [[args[3], ...row]] as TData;
+        }
+        // After the prefix, the time, the time to live and 11 arguments of the turn.
+        for (let i = 14; i < args.length; i += 2) {
+          const value = Number(args[i + 1]);
+          expect(Number.isSafeInteger(value)).toBe(true);
+          fields.set(String(args[i]), (fields.get(String(args[i])) ?? 0) + value);
+        }
+        return 1 as TData;
+      },
+    };
+    const store = upstashAdminStore({ redis });
+    const turn = (model: string, inputTokens: number, costUsd?: number) =>
+      store.recordTurn({
+        bot: 'support',
+        conversationId: 'conv_1',
+        visitor: 'visitor',
+        at: Date.UTC(2026, 11, 4, 12),
+        source: 'chat',
+        version: 'default',
+        model,
+        durationMs: 1,
+        outcome: 'completed',
+        usage: {
+          inputTokens,
+          cachedInputTokens: 0,
+          cacheWriteTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+        steps: 1,
+        tools: [],
+        citations: 0,
+        newConversation: false,
+        unanswered: false,
+        ...(costUsd === undefined ? {} : { costUsd }),
+      });
+    await turn('whole', 10, 0.0002385);
+    await turn('whole', 10, 0.000159);
+    await turn('whole', 0);
+    await turn('free', 10, 0);
+    await turn('partial', 10, 0.5);
+    await turn('partial', 10);
+    await turn('none', 10);
+    const { turns } = await store.days({ from: '2026-12-04', to: '2026-12-04' });
+    expect(Object.fromEntries(turns.map((row) => [row.model, row.costUsd]))).toEqual({
+      whole: 0.0003975,
+      free: 0,
+      partial: undefined,
+      none: undefined,
+    });
   });
 
   it('counts a turn’s web searches in its daily row, and nothing for a turn without', async () => {

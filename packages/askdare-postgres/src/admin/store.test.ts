@@ -272,6 +272,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.6 database', () => {
       { part: 'admin', version: 1, name: 'create the admin store' },
       { part: 'admin', version: 2, name: 'add prompt versions' },
       { part: 'admin', version: 3, name: 'add web search calls' },
+      { part: 'admin', version: 4, name: 'add provider costs' },
     ]);
     expect((await conversations.info(conversationId))?.botId).toBe('support');
     const rows = await schema.pool.query(`select 1 from ${CONVERSATIONS_TABLE}`);
@@ -326,6 +327,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.7 database', () => {
     expect(report.applied).toEqual([
       { part: 'admin', version: 2, name: 'add prompt versions' },
       { part: 'admin', version: 3, name: 'add web search calls' },
+      { part: 'admin', version: 4, name: 'add provider costs' },
     ]);
     for (const table of [
       TURNS_TABLE,
@@ -413,7 +415,10 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.8 database', () => {
 
   it('upgrades without a backfill: old rows read as no web searches, and new turns add theirs', async () => {
     const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
-    expect(report.applied).toEqual([{ part: 'admin', version: 3, name: 'add web search calls' }]);
+    expect(report.applied).toEqual([
+      { part: 'admin', version: 3, name: 'add web search calls' },
+      { part: 'admin', version: 4, name: 'add provider costs' },
+    ]);
 
     const admin = postgresAdminStore({ pool: schema.pool });
     const range = { from: day(AT), to: day(AT), bot: 'support' };
@@ -428,5 +433,39 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.8 database', () => {
       `select detail from ${TURNS_TABLE} where conversation_id = 'a'`,
     );
     expect(stored.rows.map((row) => row.detail.webSearchCalls)).toEqual([4]);
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)('the admin part before provider costs', () => {
+  let schema: TestSchema;
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const AT = NOW - DAY_MS;
+
+  beforeAll(async () => {
+    schema = await createTestSchema();
+    const released = { ...ADMIN_PART, migrations: ADMIN_PART.migrations.slice(0, 3) };
+    await migrateParts(schema.pool, [CONVERSATIONS_PART, released]);
+    await schema.pool.query(`
+      insert into ${TURN_DAYS_TABLE} (day, bot, version, model, source, turns, input_tokens,
+        output_tokens)
+      values ('${day(AT)}', 'support', 'default', 'model-a', 'chat', 2, 200, 20)`);
+  });
+
+  afterAll(async () => {
+    await schema.drop();
+  });
+
+  it('upgrades without a backfill: a row that holds older turns never claims a whole cost', async () => {
+    const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
+    expect(report.applied).toEqual([{ part: 'admin', version: 4, name: 'add provider costs' }]);
+
+    const admin = postgresAdminStore({ pool: schema.pool });
+    await admin.recordTurn(turn({ conversationId: 'a', at: AT + 1, costUsd: 0.002 }));
+    await admin.recordTurn(turn({ conversationId: 'b', at: AT + DAY_MS, costUsd: 0.002 }));
+    const { turns } = await admin.days({ from: day(AT), to: day(AT + DAY_MS), bot: 'support' });
+    expect(turns.map((row) => [row.turns, row.costUsd])).toEqual([
+      [3, undefined],
+      [1, 0.002],
+    ]);
   });
 });

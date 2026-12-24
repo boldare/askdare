@@ -51,6 +51,11 @@ export interface AdminTurnRecord extends AdminRecordKey {
    * Absent when there were none, and in records written before 0.9: a store reads it as 0.
    */
   readonly webSearchCalls?: number | undefined;
+  /**
+   * What the provider says it charged for the turn, in US dollars (ADR-0042), as `onUsage` reports
+   * it. Absent on OpenAI, and whenever a model call of the turn reported none.
+   */
+  readonly costUsd?: number | undefined;
   readonly steps: number;
   /** Names and outcomes only, as `ChatToolCallReport` without timings. */
   readonly tools: readonly {
@@ -166,6 +171,12 @@ export interface AdminDayRow {
    * absent, as from a store written before, it reads as 0.
    */
   readonly webSearchCalls?: number | undefined;
+  /**
+   * The sum of the turns' `AdminTurnRecord.costUsd`. Set only when at least one turn has one and
+   * every turn that used tokens does, so it is the row's whole cost; absent otherwise, and from a
+   * store that doesn't keep it.
+   */
+  readonly costUsd?: number | undefined;
 }
 
 /** Handoffs per final state. */
