@@ -61,6 +61,7 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
     pages: [
       'deployment',
       'own-your-data',
+      'providers',
       'going-public',
       'guardrails',
       'costs',

@@ -127,6 +127,8 @@ export interface HandlerConfig {
    * with a conversation store that keeps items, which `createChatHandler` checks.
    */
   readonly files?: FileStore | undefined;
+  /** The provider the bots run on, for the doctor's words; OpenAI when undefined (ADR-0042). */
+  readonly provider?: { readonly label: string; readonly keyVariable: string } | undefined;
   readonly tokens: () => Promise<TokenService>;
   readonly limits: Limits;
   /** Best-effort client IP for rate-limit keys. */
@@ -1891,8 +1893,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           : [
               {
                 status: 'fail' as const,
-                title: 'OPENAI_API_KEY is not set where the app runs.',
-                fix: "Add the key of the bot's OpenAI project to the app's environment.",
+                title: `${config.provider?.keyVariable ?? 'OPENAI_API_KEY'} is not set where the app runs.`,
+                fix: config.provider
+                  ? `Add a key of your ${config.provider.label} account to the app's environment.`
+                  : "Add the key of the bot's OpenAI project to the app's environment.",
               },
             ];
         // The handler refuses to start without them, so these only confirm the setup.

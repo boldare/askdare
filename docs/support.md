@@ -11,6 +11,7 @@ What askdare is tested with and promises to keep working. The reasoning is in [A
 | React | 19 (only for `@boldare/askdare/react`, an optional peer) | 18 |
 | OpenTelemetry | `@opentelemetry/api` 1.3 or later, for `@boldare/askdare-otel` | |
 | zod | 4.1 or later | 3 |
+| Model provider | OpenAI, or [OpenRouter](providers.md) for the models listed there, with a conversation store of your own | Other endpoints |
 | AI SDK | `ai` 7.1 or later within 7, for `@boldare/askdare-ai-sdk` | 6 and older |
 | AG-UI | `@ag-ui/client` 1.0.5 or later within 1, with `rxjs` 7.8.1 or later within 7 (the `rxjs` that `@ag-ui/client` pins keeps one copy), for `@boldare/askdare-ag-ui` | 0.x |
 | TypeScript | 5.9, 6.0 and 7.0 | |

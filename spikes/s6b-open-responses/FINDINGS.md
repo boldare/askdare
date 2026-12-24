@@ -15,12 +15,41 @@
   | `ollama` | local Ollama 0.40.17 `http://localhost:11434/v1` | `qwen3:4b` |
   | `openai-terra` | OpenAI (baseline, same stateless request) | `gpt-6.1-terra` |
 
-- **Run:** `pnpm install --ignore-workspace`, keys in `.env` (see `.env.example`), then `pnpm start <endpoint|all> [experiment…]`. Experiments: `stream`, `tools`, `finalStep`, `strict`, `errors`, `overflow`, `conversation`. `probe-none.ts` is the follow-up on Claude's empty forced last step.
+- **Run:** `pnpm install --ignore-workspace`, keys in `.env` (see `.env.example`), then `pnpm start <endpoint|all> [experiment…]`. Experiments of this run: `stream`, `tools`, `finalStep`, `strict`, `errors`, `overflow`, `conversation`. `probe-none.ts` is the follow-up on Claude's empty forced last step.
 - **Cost:** about **0.066 USD** in total: OpenAI 0.032 USD (list prices × reported usage), OpenRouter 0.033 USD (its own `usage.cost`), Hugging Face and Ollama 0.
 - **What didn't run:**
   - Hugging Face: the token works, but every model call answered 402 "Purchase pre-paid credits", so only its request validation and error shapes are measured.
   - Ollama: `gpt-oss:20b` didn't fit in the 16 GB M1 (0.3 tokens/s; the server dropped the stream after 7.5 min). `qwen3:4b` ran only `stream` before the laptop froze and the user stopped it.
   - Rate limits (429) were not provoked.
+
+## Second run for ADR-0042 (task 0.9-x2): OpenRouter, 2026-12-24
+
+The verified list and what follows for the library are in [ADR-0042](../../docs/adr/0042-provider-profiles.md#what-the-run-decided). This section keeps what the numbers rest on; everything below it is the November run, unchanged. helping.io wasn't run (no key).
+
+- **Files:** `results-openrouter.json`, `fixtures/openrouter/`. `or-glm` is GLM 5.3 at its own default effort, `or-glm-low` the same with `reasoning.effort: 'low'`.
+- **Cost:** 0.55 USD by the key's own usage, with the repeats and the library's live tests. The guard's ledger counted more, since it keeps the worst case of a request that reports no cost.
+- **Routing:** `zdr: true` and `data_collection: 'deny'` on every request. Claude was served by Amazon Bedrock, Google and Claude Platform on AWS, GLM by many upstreams.
+- **`include` for encrypted reasoning:** Haiku's reasoning item had the same fields with and without it (`signature`, no `encrypted_content`), Sonnet returned none in either run, GLM only in the run with it. One conversation each, so this doesn't settle it.
+- **Settings, five runs each on Haiku and Sonnet** (the first is in the results file):
+
+  | Mean answer, characters | default | effort low | effort high | verbosity low | verbosity high |
+  |---|---|---|---|---|---|
+  | Haiku 5.5 | 2,363 | 2,195 | 2,150 | 2,119 | 2,059 |
+  | Sonnet 5.6 | 1,827 | 1,840 | 2,071 | 1,745 | 1,977 |
+  | Runs with reasoning tokens, of 10 | 1 | 0 | 10 | 1 | 10 |
+
+- **GLM 5.3 and the output limit,** the `settings` question sent directly:
+
+  | Limit | Effort | Finished | Empty answer |
+  |---|---|---|---|
+  | 1,024 | default | 0 of 4 | 4 |
+  | 1,500 | default | 0 of 8 | 6 |
+  | 4,000 | default | 7 of 8 | 0 |
+  | 1,024 | low | 8 of 8 | 0 |
+
+- **`tool_choice: 'required'`** is refused for Sonnet 5.6 (400, "does not support forced tool use"), on all five upstreams. askdare never sends it.
+- **Not covered:** 402 and 429, which the probes don't provoke, and the overflow on Sonnet and GLM (only on Haiku).
+- **To run it again:** `pnpm install --ignore-workspace` here, the key in `.env`, `pnpm preflight`, then `pnpm probe:openrouter` (about 0.40 USD). `pnpm start <endpoint,…> --plan` sends nothing. The guard (`guard.ts`) refuses a request before it can pass 4.50 USD; its ledger, `spend-openrouter.json`, covers all runs.
 
 ## Verdict: go, with conditions, for OpenRouter as the second-provider path. No-go for Hugging Face and local servers as supported targets in 0.6
 
@@ -169,6 +198,7 @@ The split along the module boundary is about conversation state, not the wire pr
 - `turn.ts`: the stateless copy of the library's turn, mapper, tools and error mapping; same bot as S6a.
 - `s6b.ts`: the experiments, conformance check and budget; `results.json` is its merged output.
 - `probe-none.ts`, `results-none.json`: Claude's empty forced last step and the fix.
+- `guard.ts`: the spend guard; `selftest.ts`: the tests that need no key (both for the second run).
 - `fixtures/`: raw stream events (`*-stream.json`, `*-tools.json`) and replayed histories (`*-conversation-history.json`). Encrypted reasoning and signatures are replaced with `<redacted>`; no keys or request headers were recorded. The texts are the spike's own test prompts.
 
 ## Sources

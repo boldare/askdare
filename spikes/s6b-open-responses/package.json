@@ -2,10 +2,14 @@
   "name": "askdare-spike-s6b-open-responses",
   "private": true,
   "type": "module",
-  "description": "Spike S6b: askdare turns through the openai SDK against Open Responses endpoints (OpenRouter, Hugging Face) with another baseURL.",
+  "description": "Spike S6b: askdare turns through the openai SDK against Open Responses endpoints (OpenRouter, helping.io, Hugging Face) with another baseURL.",
   "scripts": {
     "typecheck": "../../node_modules/.bin/tsc -p tsconfig.json",
-    "start": "node --env-file-if-exists=.env s6b.ts"
+    "test": "node --test selftest.ts",
+    "start": "node --env-file-if-exists=.env s6b.ts",
+    "preflight": "node --env-file-if-exists=.env preflight.ts",
+    "probe:openrouter": "node --env-file-if-exists=.env s6b.ts or-haiku,or-sonnet,or-glm-low",
+    "probe:helpingio": "node --env-file-if-exists=.env s6b.ts helpingio-haiku"
   },
   "dependencies": {
     "openai": "7.56.0",

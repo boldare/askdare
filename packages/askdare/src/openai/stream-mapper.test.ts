@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { CitedSource, SearchedSource, TurnObserver } from '../gateway';
 import type { KnowledgeIndex, Passage } from '../knowledge/port';
 import type { ProtocolEvent } from '../protocol/events';
+import { ZERO_USAGE } from '../usage';
+import { resolveProvider } from './profiles/model-provider';
+import { openRouter } from './profiles/open-router';
 import { CitationRegistry, ResponseStreamMapper } from './stream-mapper';
 
 const added = (id: string, phase: 'commentary' | 'final_answer' | null): ResponseStreamEvent =>
@@ -56,6 +59,94 @@ describe('ResponseStreamMapper', () => {
       outputTokens: 13,
       reasoningTokens: 0,
     });
+  });
+});
+
+describe('what another provider may send', () => {
+  const { profile } = resolveProvider(openRouter());
+  const outcomeOf = (usage: unknown, provider: typeof profile | undefined = profile) => {
+    const args = ['msg_local', () => {}, new CitationRegistry(), undefined, undefined] as const;
+    const mapper = new ResponseStreamMapper(...args, provider);
+    mapper.handle({ type: 'response.completed', response: { usage } } as ResponseStreamEvent);
+    return mapper.outcome();
+  };
+
+  it.each<[string, unknown]>([
+    ['nothing', undefined],
+    ['null', null],
+    ['no counts', { cost: 0.01 }],
+    ['a negative count', { input_tokens: -5_000, output_tokens: 3 }],
+    ['a count as text', { input_tokens: '21', output_tokens: 3 }],
+    ['a fraction', { input_tokens: 21, output_tokens: 0.5 }],
+    ['a count past exact numbers', { input_tokens: 1e300, output_tokens: 3 }],
+    ['a count no single call can use', { input_tokens: 9_007_199_254_740_991, output_tokens: 3 }],
+    ['the same for the output', { input_tokens: 21, output_tokens: 2_500_001 }],
+    ['NaN', { input_tokens: Number.NaN, output_tokens: 3 }],
+  ])('takes %s for unknown usage, not for zero', (_, usage) => {
+    expect(outcomeOf(usage)).toMatchObject({ usage: ZERO_USAGE, usageKnown: false });
+  });
+
+  it('keeps an OpenAI turn without usage as it was: nothing used', () => {
+    const mapper = new ResponseStreamMapper('msg_local', () => {}, new CitationRegistry());
+    mapper.handle(completed);
+    expect(mapper.outcome()).toMatchObject({ usage: ZERO_USAGE, usageKnown: true });
+  });
+
+  it('leaves out only the details that make no sense', () => {
+    const usage = {
+      input_tokens: 100,
+      output_tokens: 10,
+      input_tokens_details: { cached_tokens: 5_000, cache_write_tokens: -1 },
+      output_tokens_details: { reasoning_tokens: '4' },
+    };
+    expect(outcomeOf(usage)).toMatchObject({
+      usage: { ...ZERO_USAGE, inputTokens: 100, outputTokens: 10 },
+      usageKnown: true,
+    });
+  });
+
+  it('reads each message from its start when it takes markers out', () => {
+    const texts: string[] = [];
+    const mapper = new ResponseStreamMapper(
+      'msg_local',
+      (event) => {
+        if (event.type === 'text.delta') texts.push(event.delta);
+      },
+      new CitationRegistry(),
+      undefined,
+      undefined,
+      profile,
+    );
+    const say = (item_id: string, delta: string) =>
+      mapper.handle({
+        type: 'response.output_text.delta',
+        item_id,
+        content_index: 0,
+        delta,
+      } as ResponseStreamEvent);
+    // The first message leaves a code span open, which the second one is not in.
+    say('msg_1', 'Checking `a. ');
+    say('msg_2', 'Yes【4†source】.');
+    mapper.handle(completed);
+    expect(texts.join('')).toBe('Checking `a. Yes.');
+  });
+
+  it('keeps output items by position, however far apart the positions are', () => {
+    const mapper = new ResponseStreamMapper('msg_local', () => {}, new CitationRegistry());
+    const done = (id: string, output_index?: number) =>
+      mapper.handle({
+        type: 'response.output_item.done',
+        ...(output_index === undefined ? {} : { output_index }),
+        item: { type: 'reasoning', id, summary: [] },
+      } as unknown as ResponseStreamEvent);
+    const started = performance.now();
+    done('rs_last', 50_000_000);
+    done('rs_first', 0);
+    done('rs_after');
+    mapper.handle(completed);
+    const items = mapper.outcome().output as readonly { id: string }[];
+    expect(items.map((item) => item.id)).toEqual(['rs_first', 'rs_last', 'rs_after']);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });
 

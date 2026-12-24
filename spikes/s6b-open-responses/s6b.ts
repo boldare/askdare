@@ -2,21 +2,26 @@
  * Spike S6b: askdare's turn through the `openai` SDK against Open Responses endpoints.
  *
  *   pnpm install --ignore-workspace
- *   pnpm start <endpoint|all> [experiment…]
+ *   pnpm probe:openrouter | pnpm probe:helpingio     the runs of task 0.9-x2 (ADR-0042)
+ *   pnpm start <endpoint,…|all> [experiment…]        anything else
+ *   pnpm start <endpoint,…> --plan                   what would run and what is left; sends nothing
  *
- * Endpoints: or-haiku, or-haiku-cc (OpenRouter + top-level cache_control), or-oss, hf-oss,
- * ollama (local, qwen3:4b), openai-terra (baseline). Reads keys from .env, never prints them. Results are merged into
- * results.json, redacted streams go to fixtures/.
+ * Reads keys from .env, never prints them. Results go to results-<provider>.json, redacted streams
+ * to fixtures/<provider>/, the spend to spend-<provider>.json (guard.ts stops before the cap).
+ * results.json and the files directly in fixtures/ are the November 2026 run and stay as they were.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import OpenAI, { APIError } from 'openai';
 import type { ResponseInputItem, ResponseStreamEvent } from 'openai/resources/responses/responses';
+import { createGuard, type Guard } from './guard.ts';
 import {
   add,
   type BotConfig,
   botTools,
-  type Endpoint,
+  type Endpoint as TurnEndpoint,
   INSTRUCTIONS,
+  LAST_STEP_RULE,
   listUsd,
   mapError,
   type Price,
@@ -30,66 +35,158 @@ import {
   ZERO,
 } from './turn.ts';
 
-const BUDGET_USD = 2.8;
-
-// Model IDs and URLs live in this spike only. Prices per 1M tokens, checked 2026-11-23:
-// OpenRouter model pages; OpenAI https://developers.openai.com/api/docs/pricing (as in S5b).
-const HAIKU: Price = { input: 0.1, cached: 0.01, write: 0.125, output: 0.5 };
-/** gpt-oss-120b: provider prices vary (0.03–0.15 in, 0.15–0.60 out); worst case used for the budget. */
+// Model IDs and URLs live in this spike only. Prices per 1M tokens, checked 2026-12-22:
+// https://openrouter.ai/api/v1/models, https://helping.io/models, and for the OpenAI baseline
+// https://developers.openai.com/api/docs/pricing (2026-11-23, as in S5b).
+const HAIKU: Price = {
+  input: 0.1,
+  cached: 0.01,
+  write: 0.125,
+  output: 0.5,
+  long: { above: 100_000, input: 0.5, cached: 0.05, write: 0.625, output: 2.5 },
+};
+const SONNET: Price = { input: 2, cached: 0.1, write: 2.5, output: 10 };
+const TERRA: Price = {
+  input: 1,
+  cached: 0.05,
+  write: 1.25,
+  output: 5,
+  long: { above: 272_000, input: 2, cached: 0.1, write: 2.5, output: 7.5 },
+};
+/** Open-weight models: the price depends on who serves them, so these are upper bounds. */
+const GLM: Price = { input: 0.6, cached: 0.6, write: 0.6, output: 4.4 };
 const OSS: Price = { input: 0.15, cached: 0.15, write: 0.15, output: 0.6 };
-const TERRA: Price = { input: 1, cached: 0.05, write: 1.25, output: 5 };
+/** Local Ollama. */
+const FREE: Price = { input: 0, cached: 0, write: 0, output: 0 };
+
+interface Endpoint extends TurnEndpoint {
+  provider: string;
+  guard: Guard;
+}
 
 function key(name: string): string | undefined {
   const value = process.env[name];
   return value && value.length > 0 ? value : undefined;
 }
 
-const common = { maxRetries: 1, timeout: 120_000 } as const;
-const openrouter = key('OPENROUTER_API_KEY')
-  ? new OpenAI({ ...common, apiKey: key('OPENROUTER_API_KEY'), baseURL: 'https://openrouter.ai/api/v1' })
-  : undefined;
-const hf = key('HF_TOKEN')
-  ? new OpenAI({ ...common, apiKey: key('HF_TOKEN'), baseURL: 'https://router.huggingface.co/v1' })
-  : undefined;
-/** Local Ollama: no key, free; the price table only keeps the budget code uniform. */
-const ollama = new OpenAI({ ...common, apiKey: 'ollama', baseURL: process.env['OLLAMA_BASE_URL'] ?? 'http://localhost:11434/v1' });
-const FREE: Price = { input: 0, cached: 0, write: 0, output: 0 };
-const openai = key('OPENAI_API_KEY') ? new OpenAI({ ...common, apiKey: key('OPENAI_API_KEY') }) : undefined;
+/** Where results go. The self-test points it at a temporary folder, with its mock's URL. */
+const OUT = key('PROBE_OUT_DIR') ?? '.';
+const mockUrl = key('PROBE_MOCK_URL');
+if (mockUrl && OUT === '.') throw new Error('PROBE_MOCK_URL needs PROBE_OUT_DIR: mock answers are not results.');
 
-const ENDPOINTS: Record<string, () => Endpoint | undefined> = {
-  'or-haiku': () =>
-    openrouter && { name: 'or-haiku', client: openrouter, model: 'anthropic/claude-haiku-5.5', price: HAIKU, includeReasoning: true },
-  'or-haiku-cc': () =>
-    openrouter && {
-      name: 'or-haiku-cc',
-      client: openrouter,
-      model: 'anthropic/claude-haiku-5.5',
-      price: HAIKU,
-      includeReasoning: true,
-      extra: { cache_control: { type: 'ephemeral' } },
+interface Provider {
+  baseURL?: string;
+  /** Undefined: no key is needed. */
+  keyName?: string;
+  headers?: Record<string, string>;
+  minIntervalMs?: number;
+  prices: Record<string, Price>;
+}
+const PROVIDERS: Record<string, Provider> = {
+  openrouter: {
+    baseURL: 'https://openrouter.ai/api/v1',
+    keyName: 'OPENROUTER_API_KEY',
+    // Adds `openrouter_metadata` with the provider that served the request.
+    headers: { 'X-OpenRouter-Metadata': 'enabled' },
+    prices: {
+      'anthropic/claude-haiku-5.5': HAIKU,
+      'anthropic/claude-sonnet-5.6': SONNET,
+      'z-ai/glm-5.3': GLM,
+      'openai/gpt-6.1-terra': TERRA,
+      'openai/gpt-oss-120b': OSS,
     },
-  'or-oss': () =>
-    openrouter && { name: 'or-oss', client: openrouter, model: 'openai/gpt-oss-120b', price: OSS, includeReasoning: true },
-  'hf-oss': () => hf && { name: 'hf-oss', client: hf, model: 'openai/gpt-oss-120b', price: OSS, includeReasoning: true },
-  'ollama': () => ({ name: 'ollama', client: ollama, model: process.env['OLLAMA_MODEL'] ?? 'qwen3:4b', price: FREE, includeReasoning: true }),
-  'openai-terra': () =>
-    openai && { name: 'openai-terra', client: openai, model: 'gpt-6.1-terra', price: TERRA, includeReasoning: true },
+  },
+  helpingio: {
+    baseURL: 'https://api.helping.io/stateless/v1',
+    keyName: 'HELPINGIO_API_KEY',
+    // Memory across conversations is on by default there; askdare never wants it.
+    headers: { 'helpingio-memory': 'off' },
+    // 20 requests a minute per safety_identifier (https://docs.helping.io, rate limits, 2026-12-22).
+    minIntervalMs: 3_200,
+    prices: { 'anthropic/claude-haiku-5-5': HAIKU, 'openai/gpt-6.1-terra': TERRA },
+  },
+  huggingface: {
+    baseURL: 'https://router.huggingface.co/v1',
+    keyName: 'HF_TOKEN',
+    prices: { 'openai/gpt-oss-120b': OSS },
+  },
+  ollama: { baseURL: process.env['OLLAMA_BASE_URL'] ?? 'http://localhost:11434/v1', prices: { [process.env['OLLAMA_MODEL'] ?? 'qwen3:4b']: FREE } },
+  openai: { keyName: 'OPENAI_API_KEY', prices: { 'gpt-6.1-terra': TERRA } },
 };
 
-// ---------------------------------------------------------------- bookkeeping
+const guards = new Map<string, Guard>();
+function guardOf(name: string): Guard {
+  let guard = guards.get(name);
+  if (!guard) {
+    const provider = PROVIDERS[name]!;
+    guard = createGuard({
+      provider: name,
+      file: join(OUT, `spend-${name}.json`),
+      prices: provider.prices,
+      minIntervalMs: mockUrl ? 0 : (provider.minIntervalMs ?? 0),
+    });
+    guards.set(name, guard);
+  }
+  return guard;
+}
 
-const results: Record<string, Record<string, unknown>> = existsSync('results.json')
-  ? (JSON.parse(readFileSync('results.json', 'utf8')) as Record<string, Record<string, unknown>>)
-  : {};
-let spentUsd = 0;
+/** What ADR-0042 proposes askdare sends to OpenRouter by default. */
+const STRICT_ROUTING = { provider: { zdr: true, data_collection: 'deny' } } as const;
+/** Automatic prompt caching for Anthropic models on OpenRouter. */
+const CACHE = { cache_control: { type: 'ephemeral' } } as const;
+
+const ENDPOINTS: Record<string, { provider: string; model: string; extra?: Record<string, unknown> }> = {
+  'or-haiku': { provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', extra: { ...STRICT_ROUTING, ...CACHE } },
+  'or-sonnet': { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.6', extra: { ...STRICT_ROUTING, ...CACHE } },
+  'or-glm': { provider: 'openrouter', model: 'z-ai/glm-5.3', extra: { ...STRICT_ROUTING } },
+  // Without an effort, GLM can spend the whole output limit on reasoning (FINDINGS.md, second run).
+  'or-glm-low': {
+    provider: 'openrouter',
+    model: 'z-ai/glm-5.3',
+    extra: { ...STRICT_ROUTING, reasoning: { effort: 'low' } },
+  },
+  'or-terra': { provider: 'openrouter', model: 'openai/gpt-6.1-terra', extra: { ...STRICT_ROUTING } },
+  'or-oss': { provider: 'openrouter', model: 'openai/gpt-oss-120b', extra: { ...STRICT_ROUTING } },
+  // The two entries of issue #323: https://github.com/boldare/askdare/issues/323
+  'helpingio-haiku': { provider: 'helpingio', model: 'anthropic/claude-haiku-5-5' },
+  'helpingio-terra': { provider: 'helpingio', model: 'openai/gpt-6.1-terra' },
+  'hf-oss': { provider: 'huggingface', model: 'openai/gpt-oss-120b' },
+  ollama: { provider: 'ollama', model: process.env['OLLAMA_MODEL'] ?? 'qwen3:4b' },
+  'openai-terra': { provider: 'openai', model: 'gpt-6.1-terra' },
+};
+
+function endpoint(name: string): Endpoint | undefined {
+  const entry = ENDPOINTS[name];
+  if (!entry) throw new Error(`Unknown endpoint ${name}`);
+  const provider = PROVIDERS[entry.provider]!;
+  const apiKey = provider.keyName ? key(provider.keyName) : 'none';
+  if (!apiKey) return undefined;
+  const guard = guardOf(entry.provider);
+  return {
+    name,
+    provider: entry.provider,
+    guard,
+    client: new OpenAI({
+      apiKey,
+      baseURL: mockUrl ?? provider.baseURL,
+      defaultHeaders: provider.headers,
+      maxRetries: 1,
+      timeout: 120_000,
+      fetch: guard.fetch,
+    }),
+    model: entry.model,
+    price: provider.prices[entry.model]!,
+    extra: entry.extra,
+    includeReasoning: true,
+    pace: guard.pace,
+  };
+}
+
+// ---------------------------------------------------------------- bookkeeping
 
 /** Reported cost when the endpoint gives one, else list price. */
 function usd(u: TokenUsage, p: Price): number {
   return u.reportedCostUsd > 0 ? u.reportedCostUsd : listUsd(u, p);
-}
-function charge(endpoint: Endpoint, u: TokenUsage): void {
-  spentUsd += usd(u, endpoint.price);
-  if (spentUsd > BUDGET_USD) throw new Error(`Budget: ${spentUsd.toFixed(3)} USD spent in this run`);
 }
 const round = (n: number | undefined): number | undefined => (n === undefined ? undefined : Math.round(n));
 const median = (xs: number[]): number => {
@@ -112,17 +209,19 @@ function summarize(events: ProtocolEvent[]): unknown[] {
 }
 
 /** Redacts encrypted reasoning and signatures; ids and our own test text stay. */
-function fixture(name: string, steps: StepRecord[]): void {
-  mkdirSync('fixtures', { recursive: true });
+function fixture(ep: Endpoint, name: string, value: unknown): void {
+  const dir = join(OUT, 'fixtures', ep.provider);
+  mkdirSync(dir, { recursive: true });
   writeFileSync(
-    `fixtures/${name}.json`,
+    join(dir, `${ep.name}-${name}.json`),
     JSON.stringify(
-      steps.map((s) => s.rawEvents),
+      value,
       (k, v: unknown) => (['encrypted_content', 'signature'].includes(k) && typeof v === 'string' ? '<redacted>' : v),
       1,
     ),
   );
 }
+const rawEvents = (steps: StepRecord[]): unknown => steps.map((s) => s.rawEvents);
 
 // ---------------------------------------------------------------- conformance against the spec
 
@@ -206,6 +305,15 @@ function conformance(steps: StepRecord[]): Record<string, unknown> {
     messagePhases: [...phases],
     itemTypes: [...itemTypes],
     models: steps.map((s) => s.outcome.model),
+    servedBy: [
+      ...new Set(
+        steps.map((s) => JSON.stringify(servedBy((s.rawEvents.at(-1) as { response?: unknown } | undefined)?.response ?? {}))),
+      ),
+    ],
+    memoryOrWarnings: steps.flatMap((s) => {
+      const r = (s.rawEvents.at(-1) as { response?: Record<string, unknown> } | undefined)?.response;
+      return r?.['helpingio:warnings'] ?? r?.['warnings'] ?? [];
+    }),
     usage: steps.map((s) => s.outcome.usage),
   };
 }
@@ -220,6 +328,9 @@ function errorInfo(error: unknown): Record<string, unknown> {
       code: error.code,
       type: error.type,
       message: String(error.message).slice(0, 300),
+      // What OpenRouter calls canonical, wherever it puts it; `metadata` may name the limit that hit.
+      errorType: body?.['error_type'] ?? (body?.['metadata'] as Record<string, unknown> | undefined)?.['error_type'],
+      metadata: body?.['metadata'],
       bodyKeys: body ? Object.keys(body) : undefined,
       retryAfter: error.headers?.get('retry-after') ?? undefined,
       mapped,
@@ -249,10 +360,9 @@ const experiments: Record<string, Experiment> = {
         text: 'Hi! Who are you, in one sentence?',
         messageId: 'm1',
         emit,
-        onStep: (s) => charge(ep, s.outcome.usage),
       });
       all.push(...turn.steps);
-      if (i === 0) fixture(`${ep.name}-stream`, turn.steps);
+      if (i === 0) fixture(ep, 'stream', rawEvents(turn.steps));
       runs.push({
         reason: turn.reason,
         steps: turn.steps.length,
@@ -276,9 +386,8 @@ const experiments: Record<string, Experiment> = {
       text: 'What time is it now in Warsaw and in Tokyo, and how much is 100 EUR in PLN?',
       messageId: 'm1',
       emit,
-      onStep: (s) => charge(ep, s.outcome.usage),
     });
-    fixture(`${ep.name}-tools`, turn.steps);
+    fixture(ep, 'tools', rawEvents(turn.steps));
     return {
       reason: turn.reason,
       steps: turn.steps.map((s) => ({
@@ -302,30 +411,37 @@ const experiments: Record<string, Experiment> = {
     };
   },
 
-  /** Q2: the forced last step ('none'), and allowed_tools without suggest_replies. */
+  /** Q2: the forced last step ('none') with and without the library's note, and allowed_tools. */
   async finalStep(ep) {
     const out: Record<string, unknown> = {};
-    {
-      const { emit } = collect();
-      try {
-        const turn = await runTurn({
-          endpoint: ep,
-          bot: { ...BOT, maxSteps: 1 },
-          history: [],
-          text: 'What time is it now in Warsaw?',
-          messageId: 'm1',
-          emit,
-          onStep: (s) => charge(ep, s.outcome.usage),
-        });
-        out['none'] = {
-          reason: turn.reason,
-          choice: turn.steps[0]?.choice,
-          calls: turn.steps.flatMap((s) => s.outcome.functionCalls.map((c) => c.name)),
-          output: turn.steps.flatMap((s) => s.outcome.output.map((o) => o.type)),
-          text: turn.text,
-        };
-      } catch (error) {
-        out['none'] = { error: errorInfo(error) };
+    const asks = {
+      time: 'What time is it now in Warsaw?',
+      search: 'How much is the Business plan? Look it up.',
+    };
+    for (const [ask, content] of Object.entries(asks)) {
+      for (const note of [true, false]) {
+        const label = `none-${ask}-${note ? 'note' : 'bare'}`;
+        try {
+          const s = await runStep({
+            endpoint: ep,
+            bot: BOT,
+            instructions: note ? `${INSTRUCTIONS}\n\n${LAST_STEP_RULE}` : INSTRUCTIONS,
+            input: [{ role: 'user', content }],
+            choice: 'none',
+            messageId: 'm1',
+            emit: () => {},
+          });
+          const text = textOf(s.outcome.output);
+          out[label] = {
+            calls: s.outcome.functionCalls.map((c) => c.name),
+            output: s.outcome.output.map((o) => o.type),
+            empty: text.trim() === '',
+            callWrittenAsText: callAsText(text),
+            text,
+          };
+        } catch (error) {
+          out[label] = { error: errorInfo(error) };
+        }
       }
     }
     // A later step after the model suggested replies: only bot tools allowed, suggest_replies listed.
@@ -341,7 +457,6 @@ const experiments: Record<string, Experiment> = {
           messageId: 'm1',
           emit,
         });
-        charge(ep, s.outcome.usage);
         out[`allowedTools${attempt}`] = {
           calls: s.outcome.functionCalls.map((c) => c.name),
           suggestRepliesCalledAnyway: s.outcome.functionCalls.some((c) => c.name === SUGGEST_REPLIES),
@@ -365,15 +480,7 @@ const experiments: Record<string, Experiment> = {
           max_output_tokens: 300,
           ...body,
         } as never);
-        const response = r as unknown as { output: { type: string; arguments?: string }[]; usage?: { input_tokens: number; output_tokens: number; cost?: number } };
-        if (response.usage) {
-          charge(ep, {
-            ...ZERO,
-            inputTokens: response.usage.input_tokens,
-            outputTokens: response.usage.output_tokens,
-            reportedCostUsd: response.usage.cost ?? 0,
-          });
-        }
+        const response = r as unknown as { output: { type: string; arguments?: string }[] };
         const rr = r as unknown as { status?: string; error?: unknown };
         out[label] = { accepted: true, status: rr.status, error: rr.error, output: response.output.map((o) => (o.type === 'function_call' ? `function_call ${o.arguments}` : o.type)) };
       } catch (error) {
@@ -413,19 +520,16 @@ const experiments: Record<string, Experiment> = {
     const base = { model: ep.model, input: 'Say OK.', max_output_tokens: 50, store: false } as const;
     const tryIt = async (label: string, run: () => Promise<unknown>): Promise<void> => {
       try {
-        const r = (await run()) as { usage?: { input_tokens: number; output_tokens: number; cost?: number }; output?: { type: string }[] };
-        if (r?.usage) {
-          charge(ep, { ...ZERO, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens, reportedCostUsd: r.usage.cost ?? 0 });
-        }
+        const r = (await run()) as { output?: { type: string }[] };
         const rr = r as unknown as { status?: string; error?: unknown; model?: string };
-        out[label] = { accepted: true, status: rr?.status, error: rr?.error, model: rr?.model, output: r?.output?.map((o) => o.type) };
+        out[label] = { accepted: true, status: rr?.status, error: rr?.error, model: rr?.model, errorType: (r as { error_type?: unknown })?.error_type, output: r?.output?.map((o) => o.type) };
       } catch (error) {
         out[label] = { accepted: false, error: errorInfo(error) };
       }
     };
     await tryIt('unknownModel', () => ep.client.responses.create({ ...base, model: 'askdare-spike/no-such-model' }));
     await tryIt('badKey', () =>
-      new OpenAI({ apiKey: 'invalid-key-for-spike', baseURL: ep.client.baseURL, maxRetries: 0 }).responses.create(base),
+      new OpenAI({ apiKey: 'invalid-key-for-spike', baseURL: ep.client.baseURL, maxRetries: 0, fetch: ep.guard.fetch }).responses.create(base),
     );
     await tryIt('badRequest', () =>
       ep.client.responses.create({ ...base, tool_choice: { type: 'function', name: 'not_defined' } }),
@@ -449,11 +553,17 @@ const experiments: Record<string, Experiment> = {
     return out;
   },
 
-  /** Q3: context overflow with truncation 'disabled' and 'auto' (only for 131k-context models). */
+  /**
+   * Q3: context overflow. Only for models with an entry here: the text must pass the context, and a
+   * request that is accepted after all is billed in full (about 0.72 USD on Haiku).
+   */
   async overflow(ep) {
+    // Characters per repeat 56; issue #323 measured 16 tokens per repeat on Haiku.
+    const repeats: Record<string, number> = { 'claude-haiku-5': 72_000, 'gpt-oss-120b': 11_000 };
+    const count = Object.entries(repeats).find(([part]) => ep.model.includes(part))?.[1];
+    if (count === undefined) return { skipped: 'too dear for this model if the request is accepted' };
     const out: Record<string, unknown> = {};
-    // ~600k characters ≈ 150k tokens: over gpt-oss-120b's 131k context.
-    const big = 'Brightloop board column sprint retro automation report. '.repeat(11_000);
+    const big = 'Brightloop board column sprint retro automation report. '.repeat(count);
     for (const truncation of ['disabled', 'auto'] as const) {
       try {
         const r = await ep.client.responses.create({
@@ -462,10 +572,11 @@ const experiments: Record<string, Experiment> = {
           truncation,
           store: false,
           max_output_tokens: 50,
+          ...ep.extra,
         });
-        const u = r.usage as (typeof r.usage & { cost?: number }) | undefined;
-        if (u) charge(ep, { ...ZERO, inputTokens: u.input_tokens, outputTokens: u.output_tokens, reportedCostUsd: u.cost ?? 0 });
-        out[truncation] = { accepted: true, inputTokens: u?.input_tokens, status: r.status };
+        out[truncation] = { accepted: true, status: r.status, error: r.error, inputTokens: r.usage?.input_tokens };
+        // The second request would be billed in full as well.
+        if (r.status === 'completed') return out;
       } catch (error) {
         out[truncation] = { accepted: false, error: errorInfo(error) };
       }
@@ -512,8 +623,7 @@ const experiments: Record<string, Experiment> = {
           identity: 'Alex',
           messageId: `m${i}`,
           emit,
-          onStep: (s) => charge(ep, s.outcome.usage),
-        });
+          });
         total = add(total, turn.usage);
         turns.push({
           turn: i + 1,
@@ -531,15 +641,10 @@ const experiments: Record<string, Experiment> = {
           answer: turn.text.slice(0, 160),
         });
       } catch (error) {
-        if (error instanceof Error && error.message.startsWith('Budget')) throw error;
         errors.push({ turn: i + 1, error: errorInfo(error) });
       }
     }
-    mkdirSync('fixtures', { recursive: true });
-    writeFileSync(
-      `fixtures/${ep.name}-conversation-history.json`,
-      JSON.stringify(history, (k, v: unknown) => (['encrypted_content', 'signature'].includes(k) && typeof v === 'string' ? '<redacted>' : v), 1),
-    );
+    fixture(ep, 'conversation-history', history);
     const ok = turns.length;
     return {
       turnsOk: ok,
@@ -554,7 +659,177 @@ const experiments: Record<string, Experiment> = {
       medianFirstTextMs: median(turns.map((t) => t.firstTextMs ?? NaN)),
     };
   },
+
+  /** ADR-0042, question 9: is reasoning encrypted without `include`, and does it replay? */
+  async replay(ep) {
+    const out: Record<string, unknown> = {};
+    for (const include of [false, true]) {
+      const history: ResponseInputItem[] = [];
+      const run = { ...ep, includeReasoning: include, extra: { ...ep.extra, reasoning: { effort: 'medium' } } };
+      try {
+        const turns = [];
+        for (const [i, text] of ['What time is it in Warsaw, and in Tokyo?', 'How many hours apart are they?'].entries()) {
+          const turn = await runTurn({ endpoint: run, bot: BOT, history, text, messageId: `m${i}`, emit: () => {} });
+          turns.push({ reason: turn.reason, steps: turn.steps.length, text: turn.text.slice(0, 200) });
+        }
+        const reasoning = history.filter((i) => 'type' in i && i.type === 'reasoning') as unknown as Record<string, unknown>[];
+        out[include ? 'withInclude' : 'withoutInclude'] = {
+          turns,
+          reasoningItems: reasoning.length,
+          encrypted: reasoning.filter((i) => typeof i['encrypted_content'] === 'string').length,
+          keys: [...new Set(reasoning.flatMap((i) => Object.keys(i).filter((k) => i[k] != null)))],
+        };
+      } catch (error) {
+        out[include ? 'withInclude' : 'withoutInclude'] = { error: errorInfo(error) };
+      }
+    }
+    return out;
+  },
+
+  /** Question 8: the eval grader's request (`src/openai/grader.ts`), three times. */
+  async grader(ep) {
+    const criteria = ['names_price', 'polite', 'invents_nothing'];
+    const verdict = (id: string) => ({
+      type: 'object',
+      properties: { id: { type: 'string', enum: [id] }, reasoning: { type: 'string' }, pass: { type: 'boolean' } },
+      required: ['id', 'reasoning', 'pass'],
+      additionalProperties: false,
+    });
+    // `require_parameters` keeps a provider that would ignore the schema out of the route.
+    const extra = ep.provider === 'openrouter' ? { provider: { ...STRICT_ROUTING.provider, require_parameters: true } } : {};
+    const runs = [];
+    for (let i = 0; i < 3; i += 1) {
+      try {
+        const r = await ep.client.responses.create({
+          model: ep.model,
+          instructions:
+            'Grade the answer against each criterion. names_price: it states a price. polite: it is polite. invents_nothing: it claims nothing the source lacks.',
+          input: 'Source: the Starter plan costs 9 EUR per user. Answer: "Starter is 9 EUR per user, and support is open around the clock."',
+          store: false,
+          max_output_tokens: 1500,
+          text: {
+            format: {
+              type: 'json_schema',
+              name: 'grades',
+              strict: true,
+              schema: {
+                type: 'object',
+                properties: Object.fromEntries(criteria.map((id) => [id, verdict(id)])),
+                required: criteria,
+                additionalProperties: false,
+              },
+            },
+          },
+          ...extra,
+        });
+        const text = textOf(r.output);
+        runs.push({ status: r.status, error: r.error, matchesSchema: matchesGrades(text, criteria), servedBy: servedBy(r), text });
+      } catch (error) {
+        runs.push({ error: errorInfo(error) });
+      }
+    }
+    return { passed: runs.filter((r) => r.matchesSchema === true).length, of: runs.length, runs };
+  },
+
+  /** ADR-0036, decision 5: which model settings the endpoint takes, and whether they do anything. */
+  async settings(ep) {
+    const out: Record<string, unknown> = {};
+    const variants: Record<string, Record<string, unknown>> = {
+      none: {},
+      effortLow: { reasoning: { effort: 'low' } },
+      effortHigh: { reasoning: { effort: 'high' } },
+      verbosityLow: { text: { verbosity: 'low' } },
+      verbosityHigh: { text: { verbosity: 'high' } },
+      effortInvalid: { reasoning: { effort: 'no-such-effort' } },
+    };
+    for (const [label, body] of Object.entries(variants)) {
+      try {
+        const r = await ep.client.responses.create({
+          model: ep.model,
+          input: 'Why do teams use kanban boards? Explain to a newcomer.',
+          store: false,
+          max_output_tokens: 1500,
+          ...ep.extra,
+          ...body,
+        } as OpenAI.Responses.ResponseCreateParamsNonStreaming);
+        out[label] = {
+          accepted: true,
+          status: r.status,
+          error: r.error,
+          outputTokens: r.usage?.output_tokens,
+          reasoningTokens: r.usage?.output_tokens_details?.reasoning_tokens,
+          answerChars: textOf(r.output).length,
+        };
+      } catch (error) {
+        out[label] = { accepted: false, error: errorInfo(error) };
+      }
+    }
+    return out;
+  },
+
+  /** Question 2: who serves the request under each routing (OpenRouter only). */
+  async routing(ep) {
+    if (ep.provider !== 'openrouter') return { skipped: 'OpenRouter only' };
+    const out: Record<string, unknown> = {};
+    const variants: Record<string, Record<string, unknown>> = {
+      default: {},
+      denyTraining: { data_collection: 'deny' },
+      strict: STRICT_ROUTING.provider,
+      strictRequireParameters: { ...STRICT_ROUTING.provider, require_parameters: true },
+    };
+    const { provider: _, ...extra } = ep.extra ?? {};
+    for (const [label, provider] of Object.entries(variants)) {
+      try {
+        const r = await ep.client.responses.create({
+          model: ep.model,
+          input: 'Say OK.',
+          store: false,
+          max_output_tokens: 200,
+          // The full tool list, as in a turn: `require_parameters` counts every field sent.
+          tools: responseTools(BOT),
+          parallel_tool_calls: true,
+          ...extra,
+          provider,
+        } as OpenAI.Responses.ResponseCreateParamsNonStreaming);
+        out[label] = { accepted: true, status: r.status, error: r.error, servedBy: servedBy(r) };
+      } catch (error) {
+        out[label] = { accepted: false, error: errorInfo(error) };
+      }
+    }
+    return out;
+  },
 };
+
+function textOf(output: readonly { type: string }[]): string {
+  return (output as OpenAI.Responses.ResponseOutputItem[])
+    .flatMap((o) => (o.type === 'message' ? o.content.map((c) => (c.type === 'output_text' ? c.text : '')) : []))
+    .join('');
+}
+
+/** A tool call the model wrote into its answer, as issue #323 saw: "[Tool call: get_current_time …]". */
+function callAsText(text: string): boolean {
+  const names = [...botTools.map((t) => t.name), SUGGEST_REPLIES];
+  return /\[?\s*(tool|function)[ _]call/i.test(text) || /<\/?(invoke|function_calls|tool_call)/i.test(text) || names.some((n) => text.includes(n));
+}
+
+function matchesGrades(text: string, criteria: readonly string[]): boolean {
+  try {
+    const json = JSON.parse(text) as Record<string, { id?: unknown; reasoning?: unknown; pass?: unknown }>;
+    return (
+      Object.keys(json).length === criteria.length &&
+      criteria.every((id) => json[id]?.id === id && typeof json[id].reasoning === 'string' && typeof json[id].pass === 'boolean')
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The upstream provider, from OpenRouter's opt-in metadata. */
+function servedBy(response: unknown): unknown {
+  const meta = (response as { openrouter_metadata?: { endpoints?: { available?: { provider?: string; selected?: boolean }[] } } })
+    .openrouter_metadata;
+  return meta?.endpoints?.available?.find((e) => e.selected)?.provider ?? meta ?? '(not reported)';
+}
 
 function validArgs(name: string, json: string): boolean {
   try {
@@ -568,34 +843,70 @@ function validArgs(name: string, json: string): boolean {
 
 // ---------------------------------------------------------------- main
 
-const [target = 'all', ...names] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const plan = args.includes('--plan');
+const [target = 'all', ...names] = args.filter((a) => a !== '--plan');
 const endpointNames = target === 'all' ? Object.keys(ENDPOINTS) : target.split(',');
-const experimentNames = names.length > 0 ? names : Object.keys(experiments);
+const experimentNames = names.length > 0 ? names : Object.keys(experiments).filter((e) => e !== 'overflow').concat('overflow');
+for (const name of endpointNames) if (!ENDPOINTS[name]) throw new Error(`Unknown endpoint ${name}`);
+for (const name of experimentNames) if (!experiments[name]) throw new Error(`Unknown experiment ${name}`);
 
-try {
-  for (const name of endpointNames) {
-    const ep = ENDPOINTS[name]?.();
-    if (!ep) {
-      console.log(`skip ${name}: no key or unknown endpoint`);
+let failed = false;
+const stopped = new Set<string>();
+// Every endpoint runs its cheap experiments before any runs `overflow`, the one that can be dear.
+const batches = [experimentNames.filter((e) => e !== 'overflow'), experimentNames.filter((e) => e === 'overflow')];
+for (const batch of batches) {
+  for (const name of batch.length > 0 ? endpointNames : []) {
+    const { provider, model } = ENDPOINTS[name]!;
+    if (stopped.has(provider)) continue;
+    const ep = endpoint(name);
+    if (plan) {
+      const guard = guardOf(provider);
+      console.log(
+        `${name}: ${model}, ${batch.join(' ')}; key ${ep ? 'set' : `missing (${PROVIDERS[provider]!.keyName})`}; spent ${(await guard.spentUsd()).toFixed(4)} of ${guard.capUsd} USD`,
+      );
       continue;
     }
-    for (const exp of experimentNames) {
-      const run = experiments[exp];
-      if (!run) throw new Error(`Unknown experiment ${exp}`);
-      const before = spentUsd;
+    if (!ep) {
+      console.log(`skip ${name}: ${PROVIDERS[provider]!.keyName} is not set in .env`);
+      stopped.add(provider);
+      failed = true;
+      continue;
+    }
+    const file = join(OUT, `results-${provider}.json`);
+    for (const exp of batch) {
+      const results = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, Record<string, unknown>>) : {};
+      const before = await ep.guard.spentUsd();
       process.stdout.write(`${name} ${exp} … `);
       let result: unknown;
       try {
-        result = await run(ep);
+        result = await experiments[exp]!(ep);
       } catch (error) {
-        if (error instanceof Error && error.message.startsWith('Budget')) throw error;
         result = { failed: errorInfo(error) };
       }
-      (results[name] ??= {})[exp] = result;
-      writeFileSync('results.json', JSON.stringify(results, null, 1));
-      console.log(`${(spentUsd - before).toFixed(4)} USD`);
+      const cost = (await ep.guard.spentUsd()) - before;
+      const refused = ep.guard.refused();
+      (results[name] ??= {})[exp] = {
+        date: new Date().toISOString().slice(0, 10),
+        model,
+        usd: Number(cost.toFixed(5)),
+        ...(refused ? { stoppedByBudget: refused.message } : {}),
+        result,
+      };
+      writeFileSync(file, `${JSON.stringify(results, null, 1)}\n`);
+      console.log(`${cost.toFixed(4)} USD`);
+      if (refused) {
+        console.log(refused.message);
+        stopped.add(provider);
+        failed = true;
+        break;
+      }
     }
   }
-} finally {
-  console.log(`spent this run: ${spentUsd.toFixed(4)} USD`);
 }
+if (!plan) {
+  for (const [name, guard] of guards) {
+    console.log(`${name}: ${(await guard.spentUsd()).toFixed(4)} of ${guard.capUsd} USD spent in all runs`);
+  }
+}
+if (failed) process.exitCode = 1;

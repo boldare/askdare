@@ -45,9 +45,11 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0039](0039-prompt-versions.md) | Prompt versions and A/B tests in `defineBot` | Accepted (task 0.8-x6; built in 0.8 by v1 to v4; amended as built) |
 | [0040](0040-studio.md) | Bots managed in a database: `@boldare/askdare-studio` | Accepted (spike s12; not built) |
 | [0041](0041-runtime-themes.md) | Themes switched at runtime | Accepted (task 0.9-x1; built in 0.9 by r1a to r1c and r2; amended as built) |
+| [0042](0042-provider-profiles.md) | Provider profiles in the public API: `openRouter()`, and what a provider must pass to be listed | Accepted (task 0.9-x2, spike S6b; built in 0.9 by o1) |
 | [0043](0043-ai-sdk-and-ag-ui-adapters.md) | AI SDK UI and AG-UI on askdare's backend: adapters in the browser | Accepted (task 0.9-x3, spike s13; built in 0.9 by i1 and i2; amended as built and by z1) |
 | [0044](0044-live-chat.md) | Live chat after a handoff, and the vendor adapters | Accepted (task 0.9-x4; built in 0.9 by h1 to h5; amended as built and by z1; decision 7's budget amended by ADR-0049) |
 | [0045](0045-ai-transparency.md) | AI Act Article 50: answers marked as AI-generated, and an honest "I'm an AI" | Accepted (task 0.9-x5; built in 0.9 by t1; amended as built) |
+| [0047](0047-native-adapters-and-state.md) | Claude directly from Anthropic, a provider and key per bot, and where conversation state lives | Accepted (decisions 3 and 4 wait on a spike) |
 | [0048](0048-agents-as-visitors.md) | Agents as visitors: the bot as an MCP server, and WebMCP from the loader | Proposed (for 0.15; waits on spike s14) |
 | [0049](0049-size-budgets.md) | Size budgets with headroom, and a hard budget for the loader | Accepted |
 | [0050](0050-consent-settings.md) | Consent before the chat, and chat events that wait for consent to analytics | Accepted (for 0.11) |

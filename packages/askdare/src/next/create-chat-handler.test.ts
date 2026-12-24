@@ -7,6 +7,7 @@ import { AskdareError } from '../errors';
 import { memoryFiles } from '../files/memory';
 import type { ModelGateway, TurnRequest } from '../gateway';
 import { memoryStore } from '../limits/store';
+import { openRouter } from '../openai/profiles/open-router';
 import type { ProtocolEvent } from '../protocol/events';
 import { decodeEvent, SseParser } from '../protocol/sse';
 import { memoryTurnLog } from '../resume/memory-turn-log';
@@ -745,5 +746,81 @@ describe('the admin option', () => {
   it('returns sweep() with the handlers', async () => {
     const handlers = createChatHandler({ bots: [bot], conversations: memoryConversations() });
     expect(await handlers.sweep()).toEqual({ conversations: 0, files: 0, records: 0, more: false });
+  });
+});
+
+describe('the provider option (ADR-0042)', () => {
+  const model = { 'vendor/model': {} };
+  const orBot = defineBot({ id: 'support', model: 'vendor/model', instructions: 'Be brief.' });
+  const conversations = memoryConversations();
+
+  it('runs the bots on the provider, with its own key', async () => {
+    const fetched = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () =>
+        Response.json({ error: { code: 401, message: 'User not found.' } }, { status: 401 }),
+      );
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-or-test');
+    const reports: ChatErrorReport[] = [];
+    const { POST } = createChatHandler({
+      bots: [orBot],
+      conversations,
+      provider: openRouter({ models: model }),
+      onError: (report) => void reports.push(report),
+    });
+    await chat(POST, await accessToken(POST));
+    await settle();
+
+    expect(mocks.createOpenAIGateway).not.toHaveBeenCalled();
+    const [url, init] = fetched.mock.calls[0] ?? [];
+    expect(String(url)).toBe('https://openrouter.ai/api/v1/responses');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-or-test');
+    expect(reports).toContainEqual(
+      expect.objectContaining({
+        code: 'bot_unavailable',
+        message: expect.stringContaining('OpenRouter rejected the API key'),
+      }),
+    );
+    expect(warnLog).not.toHaveBeenCalled();
+    fetched.mockRestore();
+  });
+
+  it('names OPENROUTER_API_KEY when it is missing', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+    const reports: ChatErrorReport[] = [];
+    const { POST } = createChatHandler({
+      bots: [orBot],
+      conversations,
+      provider: openRouter({ models: model }),
+      onError: (report) => void reports.push(report),
+    });
+    await chat(POST, await accessToken(POST));
+    await settle();
+    expect(reports[0]?.message).toContain('OPENROUTER_API_KEY is not set');
+  });
+
+  it('warns once about a model without an entry', () => {
+    createChatHandler({ bots: [orBot], conversations, provider: openRouter() });
+    expect(warnLog).toHaveBeenCalledOnce();
+    expect(String(warnLog.mock.calls[0])).toContain('"vendor/model" isn\'t in');
+  });
+
+  it('refuses at startup what the provider cannot run', () => {
+    const provider = openRouter({ models: model });
+    expect(() => createChatHandler({ bots: [orBot], provider })).toThrow(/conversation store/);
+    expect(() =>
+      createChatHandler({ bots: [orBot], conversations, provider, openaiApiKey: 'sk-test' }),
+    ).toThrow(/openaiApiKey and provider/);
+    expect(() =>
+      createChatHandler({
+        bots: [orBot],
+        conversations,
+        provider,
+        eval: { grader: { model: 'vendor/model' } },
+      }),
+    ).toThrow(/structuredOutputs/);
+    expect(() =>
+      createChatHandler({ bots: [orBot], conversations, provider: 'openrouter' as never }),
+    ).toThrow(/openRouter\(\)/);
   });
 });

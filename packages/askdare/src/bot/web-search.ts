@@ -125,8 +125,8 @@ export interface HostedTools {
 }
 
 /**
- * Refuses, at startup, bots that turn on a hosted tool the provider doesn't have. Every bot runs
- * on OpenAI today, which has web search; ADR-0026's provider profiles pass their own capabilities.
+ * Refuses, at startup, bots that turn on a hosted tool the provider doesn't have. OpenAI has web
+ * search; a provider profile doesn't (ADR-0042, decision 4).
  */
 export function checkHostedTools(
   bots: readonly { readonly id: string; readonly webSearch: ResolvedWebSearch | undefined }[],

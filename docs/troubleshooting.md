@@ -88,6 +88,7 @@ The same check reports every invalid setting as `Invalid bot "<id>": <setting> <
 | `OpenAI rejected the API key (401). Check OPENAI_API_KEY and the key's project permissions.` (or `403`) | The key is wrong, revoked, or a restricted key lacks a permission. With `OPENAI_BASE_URL` set to a regional endpoint, the key isn't from a project with data residency in that region ([Regional OpenAI endpoints](deployment.md#regional-openai-endpoints)) |
 | `The bot's model doesn't exist or this OpenAI project can't use it: …` | A typo in the model, a retired model, or a model outside the project's allowlist |
 | `The bot's model rejected model.reasoning.effort (model_setting_rejected). …` (or `model.verbosity`) | The model doesn't take that [model setting](configuration.md#model-settings): models support different values, and older ones only `verbosity: 'medium'` and no effort. Every turn fails the same way until it changes |
+| `OPENROUTER_API_KEY is not set. …`, or one that names OpenRouter | The handler runs on OpenRouter; see [When something fails](providers.md#when-something-fails) |
 | No explanation | `ASKDARE_DISABLED` is `true`; see [The kill switch](#the-kill-switch) |
 
 **Fix:**

@@ -1,3 +1,4 @@
+import type { AdminTurnRecord } from '../admin/port';
 import type { Bot, BotContext } from '../bot/define-bot';
 import { checksInput, checksOutput } from '../bot/guardrails';
 import { settledAnswerItems } from '../conversations/guard-notes';
@@ -17,6 +18,7 @@ import type {
   TurnSource,
   TurnWebSearch,
 } from '../gateway';
+import type { SettledUsage } from '../limits/limits';
 import type {
   ErrorCode,
   FeedbackHandle,
@@ -34,7 +36,7 @@ import { loadTurnTools } from '../tools/load';
 import { addUsage, ZERO_USAGE } from '../usage';
 import { blockedError, type GuardOptions, guardInput, guardOutput } from './guardrails';
 import type { ChatTranscriptCitation, ChatTranscriptReport } from './transcript-report';
-import type { ChatCompactionReport, ChatUsageReport } from './usage-report';
+import { type ChatCompactionReport, type ChatUsageReport, providerField } from './usage-report';
 
 export interface StreamTurnOptions {
   readonly gateway: ModelGateway;
@@ -99,10 +101,11 @@ export interface StreamTurnOptions {
   readonly issueResumeToken: (conversationId: string) => Promise<string>;
   /**
    * Settles the budget after a completed turn, with real usage, its conversation and the input of
-   * its last model call (the history the next turn replays).
+   * its last model call (the history the next turn replays). `partial` when a call's usage is
+   * missing.
    */
   readonly settle?:
-    | ((usage: TokenUsage, conversationId: string, historyTokens: number) => void)
+    | ((usage: SettledUsage, conversationId: string, historyTokens: number) => void)
     | undefined;
   /**
    * Receives the turn's report once the stream has ended, for the `onUsage` hook. Awaited inside
@@ -193,6 +196,11 @@ export interface StreamTurnOptions {
 /** One turn, as the admin store's writer receives it (ADR-0032, decision 3). */
 export interface TurnRecordInput {
   readonly usage: ChatUsageReport;
+  /**
+   * What a provider that reports its charges took for the turn, as far as it is known: unlike
+   * `usage.costUsd`, also of a turn that broke off. Undefined on OpenAI.
+   */
+  readonly charged?: Pick<AdminTurnRecord, 'costUsd' | 'costPartial'> | undefined;
   /** The conversation store's ID; undefined when the turn failed before creating one. */
   readonly conversationId: string | undefined;
   /** The turn created the conversation. */
@@ -356,7 +364,13 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       let model: string | undefined;
       let usage = ZERO_USAGE;
       let webSearchCalls = 0;
+      /** What the model calls so far cost, as far as they said so (ADR-0042). */
+      let costUsd: number | undefined;
+      /** Whether every ended call said so in full, and the calls started, ended or not. */
+      let costWhole = true;
+      let calls = 0;
       let lastInput: number | undefined;
+      let usageMissing = false;
       const tools: ToolCallRecord[] = [];
       let finishReason: MessageEndReason | undefined;
       let outcome: ChatUsageReport['outcome'] = 'completed';
@@ -513,11 +527,17 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           reserveCall: options.reserveCall,
           remoteCall,
           ...(options.webSearch ? { webSearch: options.webSearch } : {}),
+          onModelCall: () => {
+            calls += 1;
+          },
           onStep: (step) => {
             steps += 1;
             model = step.model ?? model;
             usage = addUsage(usage, step.usage);
+            if (step.usageMissing) usageMissing = true;
             webSearchCalls += step.webSearchCalls ?? 0;
+            if (step.costUsd !== undefined) costUsd = (costUsd ?? 0) + step.costUsd;
+            if (step.costUsd === undefined || step.costPartial) costWhole = false;
             lastInput = step.usage.inputTokens;
           },
           onToolCall: (call) => tools.push(call),
@@ -525,7 +545,11 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         finishReason = result.reason;
         answerItemId = result.answerItemId;
         version = result.version;
-        options.settle?.(result.usage, conversationId, lastInput ?? result.usage.inputTokens);
+        options.settle?.(
+          usageMissing ? { ...result.usage, partial: true } : result.usage,
+          conversationId,
+          lastInput ?? result.usage.inputTokens,
+        );
         const proposed = result.replies && normalizeReplies(result.replies);
         const released = holding ? await releaseAnswer(conversationId, proposed ?? []) : 'allowed';
         // Only an item store reports a version, so only its conversations compact.
@@ -709,6 +733,10 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           steps,
           tools,
           webSearchCalls,
+          // Never a partial sum: a turn that broke off may have been billed for a call that never
+          // reported (ADR-0042, decision 6).
+          ...(costUsd !== undefined && costWhole && finishReason !== undefined ? { costUsd } : {}),
+          ...providerField(gateway),
           ...(compaction ? { compaction } : {}),
         };
         if (!options.report) return;
@@ -767,6 +795,15 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         }
       };
 
+      /**
+       * The known part of the turn's charge, and whether it may be only a part: a call that broke
+       * off may have been billed without saying so.
+       */
+      const charged = (): NonNullable<TurnRecordInput['charged']> => ({
+        ...(costUsd === undefined ? {} : { costUsd }),
+        ...(calls > steps || (costUsd !== undefined && !costWhole) ? { costPartial: true } : {}),
+      });
+
       /** Hands the turn to the admin store's writer, once the hooks have theirs (ADR-0032). */
       const sendRecord = async (): Promise<void> => {
         if (!options.record || !usageReport) return;
@@ -774,6 +811,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         try {
           await options.record({
             usage: usageReport,
+            ...(gateway.provider ? { charged: charged() } : {}),
             conversationId,
             newConversation: options.conversationId === undefined && conversationId !== undefined,
             citations: check === 'withheld' ? 0 : citations.length,

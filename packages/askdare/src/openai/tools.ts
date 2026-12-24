@@ -42,23 +42,38 @@ import { modelForms, SHOW_FORM, showFormDescription, showFormParameters } from '
 import {
   SUGGEST_REPLIES,
   SUGGEST_REPLIES_DESCRIPTION,
+  SUGGEST_REPLIES_FIRST_DESCRIPTION,
   SUGGEST_REPLIES_OUTPUT,
   SUGGEST_REPLIES_PARAMETERS,
 } from '../tools/suggest-replies';
+import type { RepliesMode } from './profiles/profile';
 import type { FunctionCall } from './stream-mapper';
 
 /** Larger tool results are replaced by an error so one call can't flood the context. */
 const MAX_OUTPUT_CHARS = 16_000;
 
-const definitions = new WeakMap<Bot, ResponseTool[]>();
+const definitions = new WeakMap<Bot, Map<RepliesMode, ResponseTool[]>>();
 
 /** Ends the description of a tool that needs approval (ADR-0038, decision 4). */
 export const APPROVAL_SENTENCE =
   'The visitor approves each call in the chat before it runs; the output says whether they did.';
 
-/** The bot's tools as the Responses API expects them, converted once per bot. */
-export function responseTools(bot: Bot): ResponseTool[] {
-  let tools = definitions.get(bot);
+/**
+ * Whether the bot's model may call `suggest_replies`: the bot asks for it, and its model on a
+ * provider profile can (ADR-0026, decision 6).
+ */
+function suggestsReplies(bot: Bot, replies: RepliesMode): boolean {
+  return bot.widget.replies === 'suggest' && replies !== 'off';
+}
+
+/**
+ * The bot's tools as the Responses API expects them, converted once per bot. `replies` says how the
+ * bot's model handles `suggest_replies`: `after` on OpenAI, the model map's value on a profile.
+ */
+export function responseTools(bot: Bot, replies: RepliesMode = 'after'): ResponseTool[] {
+  const perMode = definitions.get(bot) ?? new Map<RepliesMode, ResponseTool[]>();
+  definitions.set(bot, perMode);
+  let tools = perMode.get(replies);
   if (!tools) {
     tools = bot.tools.map((tool): ResponseTool => {
       const description = tool.approval
@@ -88,11 +103,12 @@ export function responseTools(bot: Bot): ResponseTool[] {
         strict: true,
       };
     });
-    if (bot.widget.replies === 'suggest') {
+    if (suggestsReplies(bot, replies)) {
       tools.push({
         type: 'function',
         name: SUGGEST_REPLIES,
-        description: SUGGEST_REPLIES_DESCRIPTION,
+        description:
+          replies === 'before' ? SUGGEST_REPLIES_FIRST_DESCRIPTION : SUGGEST_REPLIES_DESCRIPTION,
         parameters: SUGGEST_REPLIES_PARAMETERS,
         strict: true,
       });
@@ -145,7 +161,7 @@ export function responseTools(bot: Bot): ResponseTool[] {
         external_web_access: web.liveAccess,
       });
     }
-    definitions.set(bot, tools);
+    perMode.set(replies, tools);
   }
   return tools;
 }
@@ -167,19 +183,23 @@ export interface StepOffer {
 const EVERYTHING: StepOffer = { suggest: true, handoff: true, form: true, webSearch: true };
 
 /** The functions the model may call on a step but the last. */
-function functionNames(bot: Bot, offer: StepOffer): string[] {
+function functionNames(bot: Bot, offer: StepOffer, replies: RepliesMode): string[] {
   return [
     ...bot.tools.map((tool) => tool.name),
     ...(bot.knowledge?.index ? [SEARCH_KNOWLEDGE] : []),
     ...(offer.handoff && bot.handoff?.model ? [HANDOFF] : []),
     ...(offer.form && modelForms(bot.forms).length > 0 ? [SHOW_FORM] : []),
-    ...(offer.suggest && bot.widget.replies === 'suggest' ? [SUGGEST_REPLIES] : []),
+    ...(offer.suggest && suggestsReplies(bot, replies) ? [SUGGEST_REPLIES] : []),
   ];
 }
 
 /** Whether a step may call a function, so the call after it has to be covered too. */
-export function callsFunctions(bot: Bot, offer: StepOffer): boolean {
-  return functionNames(bot, offer).length > 0;
+export function callsFunctions(
+  bot: Bot,
+  offer: StepOffer,
+  replies: RepliesMode = 'after',
+): boolean {
+  return functionNames(bot, offer, replies).length > 0;
 }
 
 /**
@@ -192,9 +212,10 @@ export function toolChoice(
   bot: Bot,
   lastStep: boolean,
   offer: StepOffer,
+  replies: RepliesMode = 'after',
 ): ToolChoiceOptions | ToolChoiceAllowed {
-  const everything = functionNames(bot, EVERYTHING);
-  const functions = lastStep ? [] : functionNames(bot, offer);
+  const everything = functionNames(bot, EVERYTHING, replies);
+  const functions = lastStep ? [] : functionNames(bot, offer, replies);
   const web = bot.webSearch !== undefined && offer.webSearch === true;
   if (functions.length === everything.length && (bot.webSearch === undefined || web)) return 'auto';
   const allowed: ToolChoiceAllowed['tools'] = [
@@ -209,6 +230,10 @@ export function toolChoice(
 export const LAST_STEP_RULE =
   "This is the last step of the turn: no function can be called now, so write your answer to the visitor. If they asked for something only a function does, such as handing them over to a person or showing a form, say in one sentence that it can't be done in this answer and that they can ask for it again.";
 
+/** The stored output of a call that a provider's model made on the last step anyway: it never ran. */
+export const LAST_STEP_REFUSED =
+  'Not run: no function could be called on the last step of the turn.';
+
 /** Added to `LAST_STEP_RULE` when the last step may still run a hosted search. */
 export const LAST_STEP_SEARCH_RULE =
   'Search only for facts to answer with, never for a way to do what only a function does.';
@@ -221,8 +246,13 @@ export const LAST_STEP_SEARCH_RULE =
  * past `max_tool_calls` are only ignored, so a bound doesn't stop that either. Undefined on every
  * other step, which keeps their instructions, and the prompt cache, as they were.
  */
-export function lastStepRule(bot: Bot, lastStep: boolean, offer: StepOffer): string | undefined {
-  if (!lastStep || !callsFunctions(bot, offer)) return undefined;
+export function lastStepRule(
+  bot: Bot,
+  lastStep: boolean,
+  offer: StepOffer,
+  replies: RepliesMode = 'after',
+): string | undefined {
+  if (!lastStep || !callsFunctions(bot, offer, replies)) return undefined;
   const searches =
     bot.knowledge?.vectorStoreId !== undefined ||
     (bot.webSearch !== undefined && offer.webSearch === true);

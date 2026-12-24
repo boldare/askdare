@@ -176,5 +176,18 @@ create index ${SUMMARIES_VERSION_INDEX}
       sql: `
 alter table ${TURN_DAYS_TABLE} add column web_search_calls bigint not null default 0`,
     },
+    {
+      version: 4,
+      name: 'add provider costs',
+      // ADR-0042, decision 6. The daily rows sum what the provider charged, and count the turns that
+      // sum covers in full: the dashboard shows a row with others as "at least". Rows written before
+      // have no sum, so they stay priced from the app's own prices, without a backfill. The turns that
+      // broke off are counted too, for a row where no turn has a cost. A turn's own cost goes in its
+      // `detail`.
+      sql: `
+alter table ${TURN_DAYS_TABLE} add column cost_usd double precision;
+alter table ${TURN_DAYS_TABLE} add column cost_turns bigint not null default 0;
+alter table ${TURN_DAYS_TABLE} add column cost_partial_turns bigint not null default 0`,
+    },
   ],
 };

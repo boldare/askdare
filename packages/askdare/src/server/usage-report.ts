@@ -101,8 +101,25 @@ export interface ChatUsageReport {
    */
   readonly webSearchCalls?: number | undefined;
   /**
+   * What the provider says it charged for the turn, in US dollars (ADR-0042). Set only when every
+   * model call of the turn reported a charge, so it is never a partial sum. Absent on OpenAI, which
+   * reports none, for a turn whose call was tried again because the first attempt got no answer,
+   * and for calls on your own upstream key at OpenRouter.
+   */
+  readonly costUsd?: number | undefined;
+  /**
    * The compaction after the turn, when one was due (`limits.compactAt`). The report then comes
    * once it has ended, up to a minute and a half after the turn.
    */
   readonly compaction?: ChatCompactionReport | undefined;
 }
+
+/**
+ * The provider's ID on the reports of a handler that runs on a provider profile, for
+ * `@boldare/askdare-otel`'s `gen_ai.provider.name`. Absent on OpenAI. Not in the public type:
+ * ADR-0042, decision 10 lists no name for it.
+ */
+export const providerField = (gateway: {
+  readonly provider?: string | undefined;
+}): { readonly provider?: string } =>
+  gateway.provider === undefined ? {} : { provider: gateway.provider };

@@ -207,6 +207,28 @@ export function cost(usage: WireTokens, price: AdminModelPrice | undefined): num
   );
 }
 
+/** Whether the provider may have charged more for the row's turns than it said. */
+const missesTurns = (row: AdminDays['turns'][number]): boolean => (row.costUncoveredTurns ?? 0) > 0;
+
+/**
+ * A daily row's token cost: what the provider charged when it reported that, else its tokens at the
+ * app's price (ADR-0042, decision 6). An open-weight model has no single price: it depends on which
+ * upstream answered. A charge that misses a turn stays, as a lower bound (`atLeast`): the turn's
+ * tokens are unknown too, so no price could fill it in.
+ */
+function rowCost(row: AdminDays['turns'][number], prices: AdminPrices): number | null {
+  if (row.costUsd !== undefined) return row.costUsd;
+  const used = tokens(row.usage);
+  const priced = cost(used, priceOf(prices, row.model));
+  // Only turns that broke off in their first call: no tokens to price, and maybe a charge.
+  if (priced === null && missesTurns(row) && used.input + used.output === 0) return 0;
+  return priced;
+}
+
+/** Marks a cost of rows whose provider's charge may miss a part. */
+const atLeast = (rows: readonly AdminDays['turns'][number][]): { readonly costAtLeast?: true } =>
+  rows.some(missesTurns) ? { costAtLeast: true } : {};
+
 /** The fee of `calls` web searches: 0 for none, `null` for some without a price. */
 export function webSearchCost(calls: number, prices: AdminToolPrices): number | null {
   if (calls === 0) return 0;
@@ -249,7 +271,8 @@ function daysAnswer(days: AdminDays, from: string, to: string, pricing: Pricing)
       failed: row.failed,
       unanswered: row.unanswered,
       tokens: rowTokens,
-      cost: cost(rowTokens, priceOf(prices, row.model)),
+      cost: rowCost(row, prices),
+      ...atLeast([row]),
       webSearchCalls: searches,
       webSearchCost: webSearchCost(searches, pricing.tools),
     };
@@ -298,6 +321,7 @@ function daysAnswer(days: AdminDays, from: string, to: string, pricing: Pricing)
       resolution: resolution(conversations, handoffs),
       tokens: models.reduce((total, row) => addTokens(total, row.tokens), NO_TOKENS),
       cost: sum(models, (row) => row.cost ?? 0) + (searchCost ?? 0),
+      ...atLeast(days.turns),
       unpriced,
       webSearch: { calls: searches, cost: searchCost },
     },
@@ -356,12 +380,12 @@ function versionsAnswer(
   };
   for (const row of days.turns) {
     const sums = of(row);
-    const rowCost = cost(tokens(row.usage), priceOf(pricing.models, row.model));
+    const spent = rowCost(row, pricing.models);
     sums.webSearchCalls += row.webSearchCalls ?? 0;
     sums.turns += row.turns;
     sums.failed += row.failed;
     sums.unanswered += row.unanswered;
-    sums.cost = sums.cost === null || rowCost === null ? null : sums.cost + rowCost;
+    sums.cost = sums.cost === null || spent === null ? null : sums.cost + spent;
     if (row.turns > 0 && (sums.firstDay === null || row.day < sums.firstDay)) {
       sums.firstDay = row.day;
     }
@@ -385,6 +409,7 @@ function versionsAnswer(
       failed: sums.failed,
       // No turn, nothing priced: not a cost of zero.
       cost: sums.turns === 0 ? null : total,
+      ...atLeast(days.turns.filter((row) => (row.version ?? 'default') === version)),
       costPerConversation:
         total === null || sums.conversations === 0 ? null : total / sums.conversations,
       webSearch: { calls: sums.webSearchCalls, cost: searchCost },
