@@ -159,9 +159,18 @@ export class CitationRegistry {
   }
 }
 
-/** A token count a budget can add up: anything else would break the day's counter. */
-const isCount = (value: unknown): value is number =>
+/** A position the server gave, or anything else it counts. */
+const isIndex = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
+
+/**
+ * More than any one model call can use: the largest context windows hold about 2 million tokens. A
+ * higher count is a broken answer, and settling it would use up the day's budgets.
+ */
+const MAX_CALL_TOKENS = 2_500_000;
+
+/** A token count a budget can add up: anything else would break the day's counter. */
+const isCount = (value: unknown): value is number => isIndex(value) && value <= MAX_CALL_TOKENS;
 
 /**
  * A response's usage as askdare counts it; undefined when it reports none, or no counts that can be
@@ -306,7 +315,7 @@ export class ResponseStreamMapper {
       case 'response.output_item.done':
         // By position; after the last one from a server that leaves the position out.
         this.#done.set(
-          isCount(event.output_index) ? event.output_index : Math.max(-1, ...this.#done.keys()) + 1,
+          isIndex(event.output_index) ? event.output_index : Math.max(-1, ...this.#done.keys()) + 1,
           event.item,
         );
         if (event.item.type === 'reasoning') {
