@@ -192,7 +192,7 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
 
 ## The studio: bots managed in a database (own track)
 
-An opt-in package, `@boldare/askdare-studio`, released on its own from 0.1.0. It keeps bots, console users, roles and an audit log in the app's own database, edited in the console. Code still decides which tools, knowledge, models and budget ceilings a bot may use. Core stays database-free and gains one port. Proposed in [ADR-0040](docs/adr/0040-studio.md); its eight open questions stay open until the audit and spike report.
+An opt-in package, `@boldare/askdare-studio`, released on its own from 0.1.0. It keeps bots, console users, roles and an audit log in the app's own database, edited in the console. Code still decides which tools, knowledge, models and budget ceilings a bot may use. Core stays database-free and gains one port. Decided in [ADR-0040](docs/adr/0040-studio.md), accepted on 2026-12-24 after s12.
 
 Scheduled on 2026-12-11: the track runs from now, beside the core releases. It is an overlay, not a rebuild. An app built only in code installs nothing new and pays nothing in bytes, and a bot moves both ways: import one from code, or export one from the studio as a `defineBot` snippet. The maintainer's decisions of 2026-12-04, which the studio's x1 writes down:
 - **Clients exist only in the studio.** Each maps onto what core already has per bot: bot IDs in the client's space (`acme/support`), embed origins, limits and daily budgets, and console roles scoped to bots (ADR-0034). Core never learns about clients.
@@ -213,7 +213,7 @@ In this order:
 
   The spike then prototypes only what the audit ranks as risky, on a branch that is never merged. It measures the cache's latency, publishing during a live conversation, a database outage, and access through a function form of `allow`. `FINDINGS.md` gives evidence for each open question and a go or no-go for the port.
 - [**x1**](tasks/studio-x1-clients-adr.md), ADR-0046: clients in the studio. It extends ADR-0040 with the decisions above, plus embed origins per client from the database within what code allows, as a new case in the threat model.
-- **The bot source port in core,** in the first core minor after s12, before 1.0 freezes the API. 0.10 adds the provider and key per bot.
+- **The bot source port in core,** in the first core minor after 0.9, before 1.0 freezes the API: [p1](tasks/studio-p1-bot-source.md), the source, then [p2](tasks/studio-p2-console-access.md), `allow` as a function. Both change hot files, so neither starts before 0.9 is on `main`. 0.10 adds the provider and key per bot.
 - **studio 0.1.0:** instructions, texts, greeting, model and settings, limits and an off switch per bot; drafts, publish and rollback as prompt versions (ADR-0039); users, invitations and roles (ADR-0034's four); the audit log; memory and Postgres stores. It has one default space, with a data model ready for clients.
 - **studio 0.2, for agencies:**
   - a space per client, with invitations and roles limited to that space;

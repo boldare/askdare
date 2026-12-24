@@ -1,12 +1,12 @@
 # x1. Decision: clients in the studio (ADR-0046)
 
-- **Status:** blocked
+- **Status:** ready
 - **Release:** studio track (before studio 0.2)
 - **Lane:** Decisions
 - **Branch:** from `main` (for example `docs/adr-0046-studio-clients`); the pull request targets `main` and deletes this file
 - **Touches hot files:** No: an ADR
 - **Changes the public API or the protocol:** No (the ADR plans the studio's and the port's API)
-- **Depends on:** studio-s12 (its findings), and ADR-0040 accepted. ADR number **0046** is reserved for this task.
+- **Depends on:** none: s12 is done and ADR-0040 is accepted. ADR number **0046** is reserved for this task.
 
 ## Goal
 

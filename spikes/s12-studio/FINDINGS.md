@@ -1,6 +1,6 @@
 # Spike s12: bots from a database
 
-- **Brief:** `tasks/studio-s12-audit-and-spike.md` (deleted by the branch that finishes it; see git history). Feeds [ADR-0040](../../docs/adr/0040-studio.md), which stays Proposed until the maintainer decides.
+- **Brief:** `tasks/studio-s12-audit-and-spike.md` (deleted by the branch that finishes it; see git history). Feeds [ADR-0040](../../docs/adr/0040-studio.md), accepted on 2026-12-24 with these recommendations.
 - **Audit first:** [AUDIT.md](AUDIT.md) ranks the risks (R1–R17 below).
 - **Prototype:** the local branch `spike/s12-studio-prototype`, never merged. Its `spikes/s12-studio/README.md` says how to run it, and `results.txt` holds every observation quoted here.
 - **Setup:** core as 0.9 will ship it, the real request handler with a fake model, and Postgres 17 in Docker on the same laptop. Date: 2026-12-24. **Cost:** nothing; no provider was called.
@@ -13,7 +13,7 @@
 - **Studio 0.1, for one team:** go, after the port.
 - **Clients (0.2):** not yet. Four things must exist first, and three of them are in core. Until then, an agency that needs isolation runs one deployment per client.
 
-**Decided by the maintainer on 2026-12-24:** the port and studio 0.1. ADR-0040's open questions are still to be answered in its acceptance pull request.
+**Decided by the maintainer on 2026-12-24:** the port and studio 0.1, and every recommendation below on ADR-0040's questions.
 
 **Conditions for the port:**
 1. The source hands core bots made with `defineBot`, not raw data.
