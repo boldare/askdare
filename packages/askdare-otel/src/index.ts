@@ -33,6 +33,15 @@ const TOOL_TYPES: Readonly<Record<ChatToolCallReport['kind'], string>> = {
   web_search: 'datastore',
 };
 
+/**
+ * Who answered: `openai`, or the ID of the provider profile that askdare puts on the report
+ * (ADR-0042). Read with care, since the report's public type doesn't have the field.
+ */
+function providerOf(report: ChatUsageReport): string {
+  const { provider } = report as { readonly provider?: unknown };
+  return typeof provider === 'string' && provider !== '' ? provider : 'openai';
+}
+
 /** Sets counters the conventions record only "when available and non-zero". */
 function nonZero(attributes: Attributes, name: string, value: number): void {
   if (value > 0) attributes[name] = value;
@@ -55,7 +64,7 @@ function toolAttributes(report: ChatUsageReport, tool: ChatToolCallReport): Attr
 function turnAttributes(report: ChatUsageReport): Attributes {
   const attributes: Attributes = {
     'gen_ai.operation.name': 'chat',
-    'gen_ai.provider.name': 'openai',
+    'gen_ai.provider.name': providerOf(report),
     'gen_ai.request.model': report.model,
     'gen_ai.response.model': report.model,
     'gen_ai.request.stream': true,

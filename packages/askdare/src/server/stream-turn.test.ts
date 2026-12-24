@@ -8,7 +8,12 @@ import { decodeEvent, SseParser } from '../protocol/sse';
 import { memoryTurnLog } from '../resume/memory-turn-log';
 import { turnKey } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
-import { STREAM_HEADERS, type StreamTurnOptions, streamTurn } from './stream-turn';
+import {
+  STREAM_HEADERS,
+  type StreamTurnOptions,
+  streamTurn,
+  type TurnRecordInput,
+} from './stream-turn';
 import type { ChatTranscriptReport } from './transcript-report';
 import type { ChatUsageReport } from './usage-report';
 
@@ -389,6 +394,135 @@ describe('streamTurn', () => {
         webSearchCalls: 3,
       },
     ]);
+  });
+
+  it('reports what the provider charged only when the whole turn is covered (ADR-0042)', async () => {
+    const charged = async (
+      costs: readonly (number | undefined)[],
+      end: () => TurnResult = () => COMPLETED,
+    ): Promise<ChatUsageReport | undefined> => {
+      const gateway: ModelGateway = {
+        ...fakeGateway(async (request) => {
+          for (const costUsd of costs) {
+            request.onStep?.({ model: 'test-model', usage: COMPLETED.usage, costUsd });
+          }
+          return end();
+        }),
+        provider: 'openrouter',
+      };
+      let reported: ChatUsageReport | undefined;
+      let work: Promise<unknown> | undefined;
+      await collect(
+        streamTurn(
+          options({
+            gateway,
+            report: (report) => {
+              reported = report;
+            },
+            waitUntil: (promise) => {
+              work = promise;
+            },
+          }),
+        ),
+      );
+      await work;
+      return reported;
+    };
+
+    const whole = await charged([0.25, 0.5]);
+    expect(whole).toMatchObject({ costUsd: 0.75, provider: 'openrouter' });
+    expect(await charged([0, 0])).toMatchObject({ costUsd: 0 });
+    // A call that says nothing would make it a partial sum, and so could a turn that broke off.
+    expect(await charged([0.25, undefined, 0.5])).not.toHaveProperty('costUsd');
+    const failed = await charged([0.25], () => {
+      throw new AskdareError('upstream_error');
+    });
+    expect(failed).toMatchObject({ outcome: 'failed', steps: 1 });
+    expect(failed).not.toHaveProperty('costUsd');
+  });
+
+  it('records what is known of a turn that broke off, as a part (code review)', async () => {
+    const recorded = async (
+      play: (request: TurnRequest) => TurnResult,
+      provider: string | undefined = 'openrouter',
+    ) => {
+      const records: TurnRecordInput[] = [];
+      let work: Promise<unknown> | undefined;
+      const gateway = {
+        ...fakeGateway(async (request) => play(request)),
+        ...(provider ? { provider } : {}),
+      };
+      await collect(
+        streamTurn(
+          options({
+            gateway,
+            record: async (turn) => {
+              records.push(turn);
+            },
+            waitUntil: (promise) => {
+              work = promise;
+            },
+          }),
+        ),
+      );
+      await work;
+      return records[0];
+    };
+    const call = (request: TurnRequest, costUsd?: number, more: object = {}) => {
+      request.onModelCall?.();
+      request.onStep?.({ model: 'test-model', usage: COMPLETED.usage, costUsd, ...more });
+    };
+    const breakOff = (request: TurnRequest): never => {
+      request.onModelCall?.();
+      throw new AskdareError('upstream_error');
+    };
+
+    const whole = await recorded((request) => {
+      call(request, 0.25);
+      return COMPLETED;
+    });
+    expect(whole?.charged).toEqual({ costUsd: 0.25 });
+    expect((await recorded(breakOff))?.charged).toEqual({ costPartial: true });
+    const second = await recorded((request) => {
+      call(request, 0.25);
+      return breakOff(request);
+    });
+    expect(second?.charged).toEqual({ costUsd: 0.25, costPartial: true });
+    expect(second?.usage).not.toHaveProperty('costUsd');
+    const retried = await recorded((request) => {
+      call(request, 0.25, { costPartial: true });
+      return COMPLETED;
+    });
+    expect(retried?.charged).toEqual({ costUsd: 0.25, costPartial: true });
+    expect(retried?.usage).not.toHaveProperty('costUsd');
+    // Failed before any model call: there is nothing it could have been billed for.
+    const early = await recorded(() => {
+      throw new AskdareError('bot_unavailable');
+    });
+    expect(early?.charged).toEqual({});
+    // On a key of the app's own at the upstream, no call reports a charge: the app's prices apply.
+    const own = await recorded((request) => {
+      call(request);
+      return COMPLETED;
+    });
+    expect(own?.charged).toEqual({});
+    expect((await recorded(breakOff, ''))?.charged).toBeUndefined();
+  });
+
+  it('settles as partial when the usage of any model call is missing', async () => {
+    const settled = async (missing: boolean): Promise<unknown> => {
+      const settle = vi.fn();
+      const gateway = fakeGateway(async (request) => {
+        const { usage } = COMPLETED;
+        request.onStep?.({ model: 'm', usage, ...(missing ? { usageMissing: true } : {}) });
+        request.onStep?.({ model: 'm', usage });
+        return COMPLETED;
+      });
+      await collect(streamTurn(options({ gateway, settle })));
+      return settle.mock.calls[0]?.[0];
+    };
+    expect(await settled(true)).toEqual({ ...COMPLETED.usage, partial: true });
+    expect(await settled(false)).toEqual(COMPLETED.usage);
   });
 
   it('limits remote calls per turn before taking them from the day (ADR-0038)', async () => {

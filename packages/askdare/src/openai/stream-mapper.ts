@@ -22,6 +22,9 @@ import {
   consultedSources,
   type KnowledgeSources,
 } from './citations';
+import { fromFailure, streamFailure } from './errors';
+import { MarkerStripper, stripMarkers } from './profiles/markers';
+import type { ProviderProfile } from './profiles/profile';
 
 export interface FunctionCall {
   readonly callId: string;
@@ -39,6 +42,13 @@ export interface StepOutcome {
   /** The provider's ID of the step's last message of any phase, commentary included. */
   readonly textItemId: string | undefined;
   readonly usage: TokenUsage;
+  /**
+   * False when another provider reported no usage, or one that can't be true: `usage` is then zero,
+   * and the turn keeps its reservation. Always true on OpenAI.
+   */
+  readonly usageKnown: boolean;
+  /** What the provider says it charged, in US dollars; undefined when it doesn't (ADR-0042). */
+  readonly costUsd: number | undefined;
   readonly functionCalls: readonly FunctionCall[];
   /**
    * Web searches of the step as OpenAI bills them: the response's `tool_usage`, else its `search`
@@ -149,20 +159,36 @@ export class CitationRegistry {
   }
 }
 
+/** A position the server gave, or anything else it counts. */
+const isIndex = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
+
 /**
- * A response's usage as askdare counts it; zero when it reports none. Optional chains: servers other
- * than OpenAI may leave the details out (spike S6b).
+ * More than any one model call can use: the largest context windows hold about 2 million tokens. A
+ * higher count is a broken answer, and settling it would use up the day's budgets.
  */
-export function tokenUsage(usage: ResponseUsage | null | undefined): TokenUsage {
-  return usage
-    ? {
-        inputTokens: usage.input_tokens,
-        cachedInputTokens: usage.input_tokens_details?.cached_tokens ?? 0,
-        cacheWriteTokens: usage.input_tokens_details?.cache_write_tokens ?? 0,
-        outputTokens: usage.output_tokens,
-        reasoningTokens: usage.output_tokens_details?.reasoning_tokens ?? 0,
-      }
-    : ZERO_USAGE;
+const MAX_CALL_TOKENS = 2_500_000;
+
+/** A token count a budget can add up: anything else would break the day's counter. */
+const isCount = (value: unknown): value is number => isIndex(value) && value <= MAX_CALL_TOKENS;
+
+/**
+ * A response's usage as askdare counts it; undefined when it reports none, or no counts that can be
+ * true. The details are optional: servers other than OpenAI may leave them out (spike S6b), and one
+ * larger than the whole reads as zero.
+ */
+export function tokenUsage(usage: ResponseUsage | null | undefined): TokenUsage | undefined {
+  const { input_tokens: inputTokens, output_tokens: outputTokens } = usage ?? {};
+  if (!isCount(inputTokens) || !isCount(outputTokens)) return undefined;
+  const part = (value: unknown, whole: number): number =>
+    isCount(value) && value <= whole ? value : 0;
+  return {
+    inputTokens,
+    cachedInputTokens: part(usage?.input_tokens_details?.cached_tokens, inputTokens),
+    cacheWriteTokens: part(usage?.input_tokens_details?.cache_write_tokens, inputTokens),
+    outputTokens,
+    reasoningTokens: part(usage?.output_tokens_details?.reasoning_tokens, outputTokens),
+  };
 }
 
 /** What the turn hears of a step's web searches (ADR-0038). */
@@ -171,6 +197,20 @@ export interface WebSearchHooks {
   started(): void;
   /** A search ended, for the usage report's `tools`. */
   ended(call: ToolCallRecord): void;
+}
+
+/** Output items without the markers {@link MarkerStripper} took out of the streamed text. */
+function withoutMarkers(output: readonly ResponseOutputItem[]): ResponseOutputItem[] {
+  return output.map((item) =>
+    item.type === 'message'
+      ? {
+          ...item,
+          content: item.content.map((part) =>
+            part.type === 'output_text' ? { ...part, text: stripMarkers(part.text) } : part,
+          ),
+        }
+      : item,
+  );
 }
 
 /** The billable searches a response reports; undefined from a server that leaves them out. */
@@ -190,11 +230,19 @@ export class ResponseStreamMapper {
   readonly #emit: (event: ProtocolEvent) => void;
   readonly #citations: CitationRegistry;
   readonly #functionCalls: FunctionCall[] = [];
-  /** Finished output items by position, for servers whose terminal event leaves them out. */
-  readonly #done: ResponseOutputItem[] = [];
+  /**
+   * Finished output items by position, for servers whose terminal event leaves them out. A map: the
+   * position is the server's word, and a list would grow to it.
+   */
+  readonly #done = new Map<number, ResponseOutputItem>();
   readonly #markers: MarkerMerger;
   /** Rewrites `[id]` markers of the bot's own index into `[n]`; undefined without one. */
   readonly #rewriter: MarkerRewriter | undefined;
+  readonly #profile: ProviderProfile | undefined;
+  /** Takes 【…】 markers out of the text; only on a provider profile. */
+  readonly #stripper: MarkerStripper | undefined;
+  /** The part of a message the stripper is in: the next one is a text of its own. */
+  #strippedPart: string | undefined;
   readonly #signal: AbortSignal | undefined;
   readonly #webSearch: WebSearchHooks | undefined;
   /** When each web search of the step started, by item ID, for its report. */
@@ -213,12 +261,16 @@ export class ResponseStreamMapper {
     signal?: AbortSignal,
     /** Told as each web search starts and ends (ADR-0038). */
     webSearch?: WebSearchHooks,
+    /** The provider that answers; OpenAI when undefined (ADR-0042). */
+    profile?: ProviderProfile,
   ) {
     this.#messageId = messageId;
     this.#emit = emit;
     this.#citations = citations;
     this.#signal = signal;
     this.#webSearch = webSearch;
+    this.#profile = profile;
+    this.#stripper = profile ? new MarkerStripper() : undefined;
     this.#markers = new MarkerMerger((index) => citations.has(index));
     const passages = citations.passages;
     this.#rewriter = passages
@@ -234,12 +286,7 @@ export class ResponseStreamMapper {
     switch (event.type) {
       case 'response.output_text.delta':
       case 'response.refusal.delta':
-        // Rewritten markers are registered before the merger sees them, so their repeats merge.
-        if (this.#rewriter) {
-          return this.#rewriter.push(event.delta).then((text) => this.#pushText(text));
-        }
-        this.#pushText(event.delta);
-        return;
+        return this.#rewrite(this.#strip(event));
       case 'response.output_text.annotation.added':
         this.#handleAnnotation(event.annotation);
         return;
@@ -266,9 +313,11 @@ export class ResponseStreamMapper {
         }
         return;
       case 'response.output_item.done':
-        // By position; in arrival order from a server that leaves the position out.
-        if (typeof event.output_index === 'number') this.#done[event.output_index] = event.item;
-        else this.#done.push(event.item);
+        // By position; after the last one from a server that leaves the position out.
+        this.#done.set(
+          isIndex(event.output_index) ? event.output_index : Math.max(-1, ...this.#done.keys()) + 1,
+          event.item,
+        );
         if (event.item.type === 'reasoning') {
           this.#emit({ type: 'reasoning', messageId: this.#messageId, state: 'done' });
         } else if (event.item.type === 'file_search_call') {
@@ -303,19 +352,25 @@ export class ResponseStreamMapper {
         return;
       case 'response.completed':
       case 'response.incomplete': {
-        if (this.#rewriter) {
+        const held = this.#rewrite(this.#stripper?.flush() ?? '');
+        const rewriter = this.#rewriter;
+        if (rewriter) {
           const terminal = event;
-          return this.#rewriter.flush().then((text) => {
-            this.#pushText(text);
-            this.#finish(terminal);
-          });
+          return Promise.resolve(held)
+            .then(() => rewriter.flush())
+            .then((text) => {
+              this.#pushText(text);
+              this.#finish(terminal);
+            });
         }
         this.#finish(event);
         return;
       }
       case 'response.failed':
+        if (this.#profile) throw fromFailure(this.#profile, streamFailure(event.response));
         throw new AskdareError('upstream_error', { cause: event.response.error });
       case 'error':
+        if (this.#profile) throw fromFailure(this.#profile, streamFailure({ error: event }));
         throw new AskdareError('upstream_error', {
           cause: { code: event.code, message: event.message },
         });
@@ -324,22 +379,46 @@ export class ResponseStreamMapper {
     }
   }
 
+  /** The delta without a provider's markers. Each part is read from its start, as it is stored. */
+  #strip(event: {
+    readonly item_id: string;
+    readonly content_index: number;
+    readonly delta: string;
+  }): string {
+    if (!this.#stripper) return event.delta;
+    const part = `${event.item_id}:${event.content_index}`;
+    const held = part === this.#strippedPart ? '' : this.#stripper.flush();
+    this.#strippedPart = part;
+    return held + this.#stripper.push(event.delta);
+  }
+
+  /** Rewritten markers are registered before the merger sees them, so their repeats merge. */
+  #rewrite(delta: string): void | Promise<void> {
+    if (this.#rewriter) {
+      return this.#rewriter.push(delta).then((text) => this.#pushText(text));
+    }
+    this.#pushText(delta);
+  }
+
   #finish(
     event: Extract<ResponseStreamEvent, { type: 'response.completed' | 'response.incomplete' }>,
   ): void {
     this.#emitText(this.#markers.flush());
-    const usage = event.response.usage;
-    const output =
+    const usage = tokenUsage(event.response.usage);
+    const items =
       event.response.output?.length > 0
         ? event.response.output
-        : this.#done.filter((item) => item !== undefined);
+        : [...this.#done].sort(([a], [b]) => a - b).map(([, item]) => item);
+    const output = this.#profile ? withoutMarkers(items) : items;
     this.#outcome = {
       status: event.type === 'response.completed' ? 'completed' : 'incomplete',
       incompleteReason: event.response.incomplete_details?.reason,
       model: event.response.model || undefined,
       answerItemId: this.#answerItemId,
       textItemId: this.#textItemId,
-      usage: tokenUsage(usage),
+      usage: usage ?? ZERO_USAGE,
+      usageKnown: usage !== undefined || this.#profile === undefined,
+      costUsd: this.#profile?.costUsd(event.response.usage),
       functionCalls: this.#functionCalls,
       webSearchCalls: billedSearches(event.response) ?? this.#webSearchCalls,
       output,

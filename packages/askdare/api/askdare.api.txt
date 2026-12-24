@@ -1710,6 +1710,77 @@ interface OpenAIConversationsOptions {
  * ```
  */
 export declare function openaiConversations(options?: OpenAIConversationsOptions): ConversationStore;
+declare const MODEL_PROVIDER: unique symbol;
+/**
+ * A model provider other than OpenAI, for `createChatHandler({ provider })` (ADR-0042). Made by a
+ * factory such as `openRouter()`; an app passes it on and can't read or build one.
+ */
+interface ModelProvider {
+  readonly [MODEL_PROVIDER]: true;
+}
+/** How one model behaves on OpenRouter. Copy a verified model's entry from the docs. */
+interface OpenRouterModel {
+  /**
+   * When the model may offer reply options, for a bot with `widget.replies: 'suggest'`: `after` its
+   * answer (the default), `before` it, for a model that drops the call otherwise, or `off`.
+   */
+  readonly replies?: "after" | "before" | "off";
+  /**
+   * Asks for prompt caching with top-level `cache_control`, which Claude models need. Default
+   * `false`: other models cache by themselves, or not at all.
+   */
+  readonly promptCache?: boolean;
+  /** Whether the model follows a JSON schema, so `eval.grader` may use it. Default `false`. */
+  readonly structuredOutputs?: boolean;
+}
+/** Which upstream providers OpenRouter may send a conversation to. Strict by default. */
+interface OpenRouterRouting {
+  /**
+   * Only upstreams with zero data retention. Default `true`. Some of them still keep content that
+   * their safety checks flag: see the docs on model providers.
+   */
+  readonly zdr?: boolean;
+  /** `deny` (the default) skips upstreams that may store prompts or train on them. */
+  readonly dataCollection?: "deny" | "allow";
+}
+interface OpenRouterOptions {
+  /** Default `process.env.OPENROUTER_API_KEY`, read on the first request. */
+  readonly apiKey?: string;
+  /**
+   * Default `https://openrouter.ai/api/v1`. `https://eu.openrouter.ai/api/v1` keeps processing in
+   * the EU, on OpenRouter's Business and Enterprise plans.
+   */
+  readonly baseURL?: string;
+  /**
+   * How each model behaves, by its OpenRouter ID. A bot's model that isn't here runs with the
+   * defaults, and `createChatHandler` warns once.
+   */
+  readonly models?: Readonly<Record<string, OpenRouterModel>>;
+  readonly routing?: OpenRouterRouting;
+  /**
+   * Names your app to OpenRouter, which gives it a public page on openrouter.ai. Off unless set.
+   */
+  readonly attribution?: {
+    readonly url: string;
+    readonly title?: string;
+  };
+}
+/**
+ * Runs the handler's bots on OpenRouter instead of OpenAI (ADR-0042):
+ *
+ * ```ts
+ * createChatHandler({
+ *   bots,
+ *   conversations: postgresConversations(),
+ *   provider: openRouter({ models: { '<model ID>': { promptCache: true } } }),
+ * });
+ * ```
+ *
+ * It needs a conversation store of your own, and `createChatHandler` refuses bots that use what
+ * only OpenAI has. By default, conversations go only to upstream providers that neither keep them
+ * nor train on them. See docs/providers.md.
+ */
+export declare function openRouter(options?: OpenRouterOptions): ModelProvider;
 /** One source of an answer, as the visitor saw it under the answer. */
 interface ChatTranscriptCitation {
   /** The 1-based marker shown in the answer's text as `[n]`. */
@@ -1857,6 +1928,12 @@ interface ChatHandlerOptions {
   readonly basePath?: string;
   /** Default `process.env.OPENAI_API_KEY`. */
   readonly openaiApiKey?: string;
+  /**
+   * The model provider the handler's bots run on, such as `openRouter()` (ADR-0042). OpenAI when
+   * unset. Another provider needs a `conversations` store that keeps items, and bots that use what
+   * only OpenAI has are refused here: see docs/providers.md. Not together with `openaiApiKey`.
+   */
+  readonly provider?: ModelProvider;
   /** Token secret, at least 32 characters. Default `process.env.CHAT_SECRET`. */
   readonly secret?: string;
   /** Former secrets still accepted during rotation. Default: comma-separated `process.env.CHAT_SECRET_PREVIOUS`. */
@@ -2131,7 +2208,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffEmail, LiveChannel, LiveEndReason, LiveEvent, OpenAIConversationsOptions, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffEmail, LiveChannel, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { _ as ChatFormOption, a as ToolResults, b as FormPurpose, c as ChatConfig, d as ChatWidget, g as ChatFormField, h as ChatForm, i as ToolRenderers, l as ChatHumanCheck, m as ThemeVariants, n as LinkProps, o as ToolResultsProps, p as PresetName, r as ToolRendererProps, s as ChatAttachments, t as Link, u as ChatStyles, v as FormFieldErrors, y as FormFieldType } from "./tool-results.js";
@@ -3885,6 +3962,13 @@ interface ChatUsageReport {
    */
   readonly webSearchCalls?: number | undefined;
   /**
+   * What the provider says it charged for the turn, in US dollars (ADR-0042). Set only when every
+   * model call of the turn reported a charge, so it is never a partial sum. Absent on OpenAI, which
+   * reports none, for a turn whose call was tried again because the first attempt got no answer,
+   * and for calls on your own upstream key at OpenRouter.
+   */
+  readonly costUsd?: number | undefined;
+  /**
    * The compaction after the turn, when one was due (`limits.compactAt`). The report then comes
    * once it has ended, up to a minute and a half after the turn.
    */
@@ -3925,6 +4009,17 @@ interface AdminTurnRecord extends AdminRecordKey {
    * Absent when there were none, and in records written before 0.9: a store reads it as 0.
    */
   readonly webSearchCalls?: number | undefined;
+  /**
+   * What the provider says it charged for the turn, in US dollars (ADR-0042); with `costPartial`,
+   * the part of it that is known. Absent on OpenAI, and when no model call reported a charge. A
+   * store treats anything but an amount from 0 to 1,000,000 as absent, before it writes.
+   */
+  readonly costUsd?: number | undefined;
+  /**
+   * The turn may have cost more than `costUsd`, or something without one: a model call that was
+   * stopped, failed or tried again reported no charge, and may have been billed.
+   */
+  readonly costPartial?: true | undefined;
   readonly steps: number;
   /** Names and outcomes only, as `ChatToolCallReport` without timings. */
   readonly tools: readonly {
@@ -4032,6 +4127,17 @@ interface AdminDayRow {
    * absent, as from a store written before, it reads as 0.
    */
   readonly webSearchCalls?: number | undefined;
+  /**
+   * The sum of the turns' `AdminTurnRecord.costUsd`. Absent when no turn has one, and from a store
+   * that doesn't keep it. It is the row's whole cost unless `costUncoveredTurns` is set.
+   */
+  readonly costUsd?: number | undefined;
+  /**
+   * How many of the turns `costUsd` may miss a part of: those with `costPartial`, and those that
+   * used tokens without a `costUsd`. Without `costUsd`, only those with `costPartial`: the others
+   * say nothing, as on OpenAI. Set only when there are any.
+   */
+  readonly costUncoveredTurns?: number | undefined;
 }
 /** Handoffs per final state. */
 type AdminHandoffCounts = { readonly [State in AdminHandoffState]: number; };

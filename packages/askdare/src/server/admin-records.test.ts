@@ -3,6 +3,8 @@ import { memoryAdminStore } from '../admin/memory';
 import type { AdminStore, AdminTurnRecord, AdminWriteOptions } from '../admin/port';
 import { createBot } from '../bot/define-bot';
 import { adminWriter } from './admin-records';
+import type { TurnRecordInput } from './stream-turn';
+import type { ChatUsageReport } from './usage-report';
 
 const usage = {
   inputTokens: 10,
@@ -134,5 +136,48 @@ describe('adminWriter', () => {
     expect(written.filter((record) => 'webSearchCalls' in record)).toHaveLength(1);
     const { turns } = await memory.days({ from: '2026-12-04', to: '2026-12-04' });
     expect(turns.map((row) => [row.turns, row.webSearchCalls])).toEqual([[3, 3]]);
+  });
+
+  it("keeps the provider's charge, except for a turn whose compaction it leaves out", async () => {
+    const written: AdminTurnRecord[] = [];
+    const memory = memoryAdminStore();
+    const store: AdminStore = {
+      ...memory,
+      recordTurn: async (record) => void written.push(record),
+    };
+    const writer = adminWriter(store, { transcripts: false, retentionDays: 30, onError: () => {} });
+    const bot = createBot({ id: 'support', model: 'test-model', instructions: 'Help.' });
+    const turn = (charged: TurnRecordInput['charged'], fields: Partial<ChatUsageReport> = {}) =>
+      writer.turn(bot, 'chat', {
+        usage: {
+          bot: 'support',
+          version: 'default',
+          model: 'test-model',
+          conversation: 'pseudonym',
+          visitor: 'visitor',
+          startedAt: Date.UTC(2026, 11, 4, 12),
+          durationMs: 100,
+          outcome: 'completed',
+          usage,
+          steps: 1,
+          tools: [],
+          ...fields,
+        },
+        charged,
+        conversationId: 'conv_1',
+        newConversation: false,
+        citations: 1,
+        check: undefined,
+        transcript: undefined,
+      });
+
+    await turn({ costUsd: 0 });
+    await turn(undefined);
+    await turn({ costUsd: 0.5 }, { compaction: { model: 'test-model', usage } as never });
+    expect(written.map((record) => record.costUsd)).toEqual([0, undefined, undefined]);
+    expect(written.filter((record) => 'costUsd' in record)).toHaveLength(1);
+    // The known part of a turn that broke off, marked as a part.
+    await turn({ costUsd: 0.25, costPartial: true }, { outcome: 'stopped' });
+    expect(written.at(-1)).toMatchObject({ costUsd: 0.25, costPartial: true });
   });
 });

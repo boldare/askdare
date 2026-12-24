@@ -1,0 +1,1170 @@
+{
+  "$comment": "What askdare sends, cut out of OpenRouter's public OpenAPI description (https://openrouter.ai/openapi.json, MIT licence), fetched 2026-12-24: ResponsesRequest with the request fields, input item types and tool type askdare uses, without descriptions and examples. additionalProperties: false on the top level is ours, so a new request field has to be looked up and added here. To update, compare with the file at that address.",
+  "type": "object",
+  "properties": {
+    "cache_control": {
+      "$ref": "#/$defs/AnthropicCacheControlDirective"
+    },
+    "include": {
+      "items": {
+        "$ref": "#/$defs/ResponseIncludesEnum"
+      },
+      "type": ["array", "null"]
+    },
+    "input": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ReasoningItem"
+              },
+              {
+                "$ref": "#/$defs/EasyInputMessage"
+              },
+              {
+                "$ref": "#/$defs/InputMessageItem"
+              },
+              {
+                "$ref": "#/$defs/FunctionCallItem"
+              },
+              {
+                "$ref": "#/$defs/FunctionCallOutputItem"
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/OutputMessageItem"
+                  },
+                  {
+                    "properties": {
+                      "content": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "$ref": "#/$defs/ResponseOutputText"
+                                },
+                                {
+                                  "$ref": "#/$defs/OpenAIResponsesRefusalContent"
+                                }
+                              ]
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": {
+                        "enum": ["message"],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/OutputReasoningItem"
+                  },
+                  {
+                    "properties": {
+                      "format": {
+                        "type": ["string", "null"]
+                      },
+                      "summary": {
+                        "items": {
+                          "$ref": "#/$defs/ReasoningSummaryText"
+                        },
+                        "type": ["array", "null"]
+                      }
+                    },
+                    "type": "object"
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "instructions": {
+      "type": ["string", "null"]
+    },
+    "max_output_tokens": {
+      "type": ["integer", "null"]
+    },
+    "max_tool_calls": {
+      "type": ["integer", "null"]
+    },
+    "model": {
+      "type": "string"
+    },
+    "parallel_tool_calls": {
+      "type": ["boolean", "null"]
+    },
+    "prompt_cache_key": {
+      "type": ["string", "null"]
+    },
+    "provider": {
+      "additionalProperties": false,
+      "properties": {
+        "zdr": {
+          "type": ["boolean", "null"]
+        },
+        "data_collection": {
+          "enum": ["deny", "allow", null],
+          "type": ["string", "null"]
+        },
+        "require_parameters": {
+          "type": ["boolean", "null"]
+        }
+      },
+      "type": ["object", "null"]
+    },
+    "reasoning": {
+      "$ref": "#/$defs/ReasoningConfig"
+    },
+    "safety_identifier": {
+      "type": ["string", "null"]
+    },
+    "store": {
+      "const": false,
+      "type": "boolean"
+    },
+    "stream": {
+      "type": "boolean"
+    },
+    "text": {
+      "$ref": "#/$defs/TextExtendedConfig"
+    },
+    "tool_choice": {
+      "anyOf": [
+        {
+          "enum": ["auto"],
+          "type": "string"
+        },
+        {
+          "enum": ["none"],
+          "type": "string"
+        },
+        {
+          "enum": ["required"],
+          "type": "string"
+        },
+        {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": ["function"],
+              "type": "string"
+            }
+          },
+          "required": ["type", "name"],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/ToolChoiceAllowed"
+        }
+      ]
+    },
+    "tools": {
+      "items": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/$defs/FunctionTool"
+              },
+              {
+                "properties": {
+                  "allowed_callers": {
+                    "items": {
+                      "enum": ["direct", "programmatic"],
+                      "type": "string"
+                    },
+                    "type": ["array", "null"]
+                  },
+                  "async": {
+                    "type": "boolean"
+                  },
+                  "defer_loading": {
+                    "type": "boolean"
+                  },
+                  "output_schema": {
+                    "additionalProperties": {},
+                    "type": ["object", "null"]
+                  }
+                },
+                "type": "object"
+              }
+            ]
+          }
+        ]
+      },
+      "type": "array"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "AnthropicCacheControlDirective": {
+      "properties": {
+        "ttl": {
+          "$ref": "#/$defs/AnthropicCacheControlTtl"
+        },
+        "type": {
+          "enum": ["ephemeral"],
+          "type": "string"
+        }
+      },
+      "required": ["type"],
+      "type": "object"
+    },
+    "AnthropicCacheControlTtl": {
+      "enum": ["5m", "1h"],
+      "type": "string"
+    },
+    "BaseReasoningConfig": {
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/ReasoningContext"
+        },
+        "effort": {
+          "$ref": "#/$defs/ReasoningEffort"
+        },
+        "experimental": {
+          "$ref": "#/$defs/ExperimentalReasoning"
+        },
+        "mode": {
+          "$ref": "#/$defs/ReasoningMode"
+        },
+        "summary": {
+          "$ref": "#/$defs/ReasoningSummaryVerbosity"
+        }
+      },
+      "type": ["object", "null"]
+    },
+    "EasyInputMessage": {
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/InputText"
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "$ref": "#/$defs/InputImage"
+                      },
+                      {
+                        "properties": {},
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  {
+                    "$ref": "#/$defs/InputFile"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "enum": ["commentary"],
+              "type": "string"
+            },
+            {
+              "enum": ["final_answer"],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "anyOf": [
+            {
+              "enum": ["user"],
+              "type": "string"
+            },
+            {
+              "enum": ["system"],
+              "type": "string"
+            },
+            {
+              "enum": ["assistant"],
+              "type": "string"
+            },
+            {
+              "enum": ["developer"],
+              "type": "string"
+            }
+          ]
+        },
+        "type": {
+          "enum": ["message"],
+          "type": "string"
+        }
+      },
+      "required": ["role"],
+      "type": "object"
+    },
+    "ExperimentalReasoning": {
+      "additionalProperties": false,
+      "properties": {
+        "persistent": {
+          "$ref": "#/$defs/PersistentReasoning"
+        }
+      },
+      "required": ["persistent"],
+      "type": ["object", "null"]
+    },
+    "FileCitation": {
+      "properties": {
+        "file_id": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "type": {
+          "enum": ["file_citation"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "file_id", "filename", "index"],
+      "type": "object"
+    },
+    "FilePath": {
+      "properties": {
+        "file_id": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "type": {
+          "enum": ["file_path"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "file_id", "index"],
+      "type": "object"
+    },
+    "FormatJsonObjectConfig": {
+      "properties": {
+        "type": {
+          "enum": ["json_object"],
+          "type": "string"
+        }
+      },
+      "required": ["type"],
+      "type": "object"
+    },
+    "FormatJsonSchemaConfig": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "schema": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "strict": {
+          "type": ["boolean", "null"]
+        },
+        "type": {
+          "enum": ["json_schema"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "name", "schema"],
+      "type": "object"
+    },
+    "FormatTextConfig": {
+      "properties": {
+        "type": {
+          "enum": ["text"],
+          "type": "string"
+        }
+      },
+      "required": ["type"],
+      "type": "object"
+    },
+    "Formats": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FormatTextConfig"
+        },
+        {
+          "$ref": "#/$defs/FormatJsonObjectConfig"
+        },
+        {
+          "$ref": "#/$defs/FormatJsonSchemaConfig"
+        }
+      ]
+    },
+    "FunctionCallItem": {
+      "properties": {
+        "arguments": {
+          "type": "string"
+        },
+        "async": {
+          "type": ["boolean", "null"]
+        },
+        "call_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": ["string", "null"]
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": ["string", "null"]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolCallStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subagent_id": {
+          "type": ["string", "null"]
+        },
+        "subagent_items": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": ["type"],
+            "type": "object"
+          },
+          "type": ["array", "null"]
+        },
+        "type": {
+          "enum": ["function_call"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "call_id", "name", "arguments"],
+      "type": "object"
+    },
+    "FunctionCallOutputItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/OpenAIResponseFunctionToolCallOutput"
+        },
+        {
+          "properties": {
+            "output": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/InputText"
+                      },
+                      {
+                        "allOf": [
+                          {
+                            "$ref": "#/$defs/InputImage"
+                          },
+                          {
+                            "properties": {},
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      {
+                        "$ref": "#/$defs/InputFile"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "FunctionTool": {
+      "properties": {
+        "description": {
+          "type": ["string", "null"]
+        },
+        "name": {
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {},
+          "type": ["object", "null"]
+        },
+        "strict": {
+          "type": ["boolean", "null"]
+        },
+        "type": {
+          "enum": ["function"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "name", "parameters"],
+      "type": "object"
+    },
+    "InputFile": {
+      "properties": {
+        "file_data": {
+          "type": "string"
+        },
+        "file_id": {
+          "type": ["string", "null"]
+        },
+        "file_url": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "type": {
+          "enum": ["input_file"],
+          "type": "string"
+        }
+      },
+      "required": ["type"],
+      "type": "object"
+    },
+    "InputImage": {
+      "properties": {
+        "detail": {
+          "enum": ["auto", "high", "low", "original"],
+          "type": "string"
+        },
+        "file_id": {
+          "type": ["string", "null"]
+        },
+        "image_url": {
+          "type": ["string", "null"]
+        },
+        "prompt_cache_breakpoint": {
+          "$ref": "#/$defs/PromptCacheBreakpoint"
+        },
+        "type": {
+          "enum": ["input_image"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "detail"],
+      "type": "object"
+    },
+    "InputMessageItem": {
+      "properties": {
+        "content": {
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InputText"
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/InputImage"
+                  },
+                  {
+                    "properties": {},
+                    "type": "object"
+                  }
+                ]
+              },
+              {
+                "$ref": "#/$defs/InputFile"
+              }
+            ]
+          },
+          "type": ["array", "null"]
+        },
+        "id": {
+          "type": "string"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "enum": ["user"],
+              "type": "string"
+            },
+            {
+              "enum": ["system"],
+              "type": "string"
+            },
+            {
+              "enum": ["developer"],
+              "type": "string"
+            }
+          ]
+        },
+        "type": {
+          "enum": ["message"],
+          "type": "string"
+        }
+      },
+      "required": ["role"],
+      "type": "object"
+    },
+    "InputText": {
+      "properties": {
+        "prompt_cache_breakpoint": {
+          "$ref": "#/$defs/PromptCacheBreakpoint"
+        },
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "enum": ["input_text"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "text"],
+      "type": "object"
+    },
+    "OpenAIResponseFunctionToolCallOutput": {
+      "properties": {
+        "call_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": ["string", "null"]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/InputText"
+                  },
+                  {
+                    "$ref": "#/$defs/InputImage"
+                  },
+                  {
+                    "$ref": "#/$defs/InputFile"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolCallStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "enum": ["function_call_output"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "call_id", "output"],
+      "type": "object"
+    },
+    "OpenAIResponsesAnnotation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FileCitation"
+        },
+        {
+          "$ref": "#/$defs/URLCitation"
+        },
+        {
+          "$ref": "#/$defs/FilePath"
+        }
+      ]
+    },
+    "OpenAIResponsesRefusalContent": {
+      "properties": {
+        "refusal": {
+          "type": "string"
+        },
+        "type": {
+          "enum": ["refusal"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "refusal"],
+      "type": "object"
+    },
+    "OutputItemReasoning": {
+      "properties": {
+        "content": {
+          "items": {
+            "$ref": "#/$defs/ReasoningTextContent"
+          },
+          "type": "array"
+        },
+        "encrypted_content": {
+          "type": ["string", "null"]
+        },
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": ["completed"],
+              "type": "string"
+            },
+            {
+              "enum": ["incomplete"],
+              "type": "string"
+            },
+            {
+              "enum": ["in_progress"],
+              "type": "string"
+            }
+          ]
+        },
+        "summary": {
+          "items": {
+            "$ref": "#/$defs/ReasoningSummaryText"
+          },
+          "type": "array"
+        },
+        "type": {
+          "enum": ["reasoning"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "id", "summary"],
+      "type": "object"
+    },
+    "OutputMessage": {
+      "properties": {
+        "content": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseOutputText"
+              },
+              {
+                "$ref": "#/$defs/OpenAIResponsesRefusalContent"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "enum": ["commentary"],
+              "type": "string"
+            },
+            {
+              "enum": ["final_answer"],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "enum": ["assistant"],
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": ["completed"],
+              "type": "string"
+            },
+            {
+              "enum": ["incomplete"],
+              "type": "string"
+            },
+            {
+              "enum": ["in_progress"],
+              "type": "string"
+            }
+          ]
+        },
+        "type": {
+          "enum": ["message"],
+          "type": "string"
+        }
+      },
+      "required": ["id", "role", "type", "content"],
+      "type": "object"
+    },
+    "OutputMessageItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/OutputMessage"
+        },
+        {
+          "properties": {},
+          "type": "object"
+        }
+      ]
+    },
+    "OutputReasoningItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/OutputItemReasoning"
+        },
+        {
+          "properties": {
+            "content": {
+              "items": {
+                "$ref": "#/$defs/ReasoningTextContent"
+              },
+              "type": ["array", "null"]
+            },
+            "signature": {
+              "type": ["string", "null"]
+            }
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "PersistentReasoning": {
+      "additionalProperties": false,
+      "properties": {
+        "deadline": {
+          "enum": ["24h"],
+          "type": "string"
+        }
+      },
+      "required": ["deadline"],
+      "type": "object"
+    },
+    "PromptCacheBreakpoint": {
+      "properties": {
+        "mode": {
+          "enum": ["explicit"],
+          "type": "string"
+        },
+        "ttl": {
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["mode"],
+      "type": ["object", "null"]
+    },
+    "ReasoningConfig": {
+      "anyOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/BaseReasoningConfig"
+            },
+            {
+              "properties": {
+                "enabled": {
+                  "type": ["boolean", "null"]
+                },
+                "max_tokens": {
+                  "type": ["integer", "null"]
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ReasoningContext": {
+      "enum": ["auto", "all_turns", "current_turn", null],
+      "type": ["string", "null"]
+    },
+    "ReasoningEffort": {
+      "enum": ["max", "xhigh", "high", "medium", "low", "minimal", "none", null],
+      "type": ["string", "null"]
+    },
+    "ReasoningItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/OutputItemReasoning"
+        },
+        {
+          "properties": {
+            "content": {
+              "items": {
+                "$ref": "#/$defs/ReasoningTextContent"
+              },
+              "type": ["array", "null"]
+            },
+            "format": {
+              "type": ["string", "null"]
+            },
+            "signature": {
+              "type": ["string", "null"]
+            }
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "ReasoningMode": {
+      "enum": ["standard", "pro", null],
+      "type": ["string", "null"]
+    },
+    "ReasoningSummaryText": {
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "enum": ["summary_text"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "text"],
+      "type": "object"
+    },
+    "ReasoningSummaryVerbosity": {
+      "enum": ["auto", "concise", "detailed", null],
+      "type": ["string", "null"]
+    },
+    "ReasoningTextContent": {
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "enum": ["reasoning_text"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "text"],
+      "type": "object"
+    },
+    "ResponseIncludesEnum": {
+      "enum": [
+        "file_search_call.results",
+        "message.input_image.image_url",
+        "computer_call_output.output.image_url",
+        "reasoning.encrypted_content",
+        "output.encrypted_content",
+        "code_interpreter_call.outputs",
+        "web_search_call.results",
+        "web_search_call.action.sources",
+        "message.output_text.logprobs"
+      ],
+      "type": "string"
+    },
+    "ResponseOutputText": {
+      "properties": {
+        "annotations": {
+          "items": {
+            "$ref": "#/$defs/OpenAIResponsesAnnotation"
+          },
+          "type": "array"
+        },
+        "logprobs": {
+          "items": {
+            "properties": {
+              "bytes": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "logprob": {
+                "format": "double",
+                "type": "number"
+              },
+              "token": {
+                "type": "string"
+              },
+              "top_logprobs": {
+                "items": {
+                  "properties": {
+                    "bytes": {
+                      "items": {
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "logprob": {
+                      "format": "double",
+                      "type": "number"
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["token", "bytes", "logprob"],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": ["token", "bytes", "logprob", "top_logprobs"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "enum": ["output_text"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "text"],
+      "type": "object"
+    },
+    "TextConfig": {
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/Formats"
+        },
+        "verbosity": {
+          "enum": ["high", "low", "medium", null],
+          "type": ["string", "null"]
+        }
+      },
+      "type": "object"
+    },
+    "TextExtendedConfig": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/TextConfig"
+        },
+        {
+          "properties": {
+            "verbosity": {
+              "enum": ["low", "medium", "high", "xhigh", "max", null],
+              "type": ["string", "null"]
+            }
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "ToolCallStatus": {
+      "enum": ["in_progress", "completed", "incomplete"],
+      "type": "string"
+    },
+    "ToolChoiceAllowed": {
+      "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "enum": ["auto"],
+              "type": "string"
+            },
+            {
+              "enum": ["required"],
+              "type": "string"
+            }
+          ]
+        },
+        "tools": {
+          "items": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "type": {
+          "enum": ["allowed_tools"],
+          "type": "string"
+        }
+      },
+      "required": ["type", "mode", "tools"],
+      "type": "object"
+    },
+    "URLCitation": {
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "end_index": {
+          "type": "integer"
+        },
+        "start_index": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "enum": ["url_citation"],
+          "type": "string"
+        },
+        "uncited": {
+          "const": true,
+          "type": "boolean"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": ["type", "url", "title", "start_index", "end_index"],
+      "type": "object"
+    }
+  }
+}

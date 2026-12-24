@@ -3,6 +3,7 @@ import { toResponseInputItem } from 'openai/lib/responses/ResponseInputItems';
 import type { ResponseCompactionItem } from 'openai/resources/responses/responses';
 import { instructionsFor } from '../bot/versions';
 import { compactionStopped } from '../conversations/compaction';
+import { withoutBlocked } from '../conversations/guard-notes';
 import { contextWindow, newItemId } from '../conversations/items';
 import { type StoredItem, VersionConflictError } from '../conversations/port';
 import type { CompactionRequest, CompactionResult } from '../gateway';
@@ -41,7 +42,7 @@ export async function compactConversation(
   // Anything written since the turn belongs to a turn that the compaction would race.
   if (context.version !== request.version) return { outcome: 'conflict', usage: ZERO_USAGE };
   // Again here, for a custom store that ignores `model`.
-  const items = contextWindow(context.items, { model });
+  const items = withoutBlocked(contextWindow(context.items, { model }));
   if (compactionStopped(items)) return { outcome: 'skipped', usage: ZERO_USAGE };
 
   const tools = responseTools(bot);
@@ -55,10 +56,7 @@ export async function compactConversation(
           bot,
           instructionsFor(bot, request.promptVersion)(request.context),
         ),
-        input: [
-          ...replayInput(items, model.family, missing, inline),
-          { type: 'compaction_trigger' },
-        ],
+        input: [...replayInput(items, model, missing, inline), { type: 'compaction_trigger' }],
         // Nothing of the conversation stays at OpenAI, as in the turn (ADR-0024).
         store: false,
         max_output_tokens: COMPACTION_MAX_OUTPUT_TOKENS,
@@ -87,7 +85,7 @@ export async function compactConversation(
     .catch((error: unknown) => {
       throw fromOpenAIError(error, signal.aborted, request.serviceTier);
     });
-  const usage = tokenUsage(response.usage);
+  const usage = tokenUsage(response.usage) ?? ZERO_USAGE;
   const output = response.output.find(
     (item): item is ResponseCompactionItem => item.type === 'compaction',
   );

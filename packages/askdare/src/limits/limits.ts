@@ -129,6 +129,9 @@ export interface CompactionReservation {
   settle(usage: TokenUsage): Promise<void>;
 }
 
+/** A turn's usage; `partial` when a model call's is missing, so the real one is higher. */
+export type SettledUsage = TokenUsage & { readonly partial?: true | undefined };
+
 /** Budget held for a turn in flight. Without `settle`, the estimate stays charged. */
 export interface TurnReservation {
   /**
@@ -140,8 +143,11 @@ export interface TurnReservation {
    * Replaces the estimate with real usage once the turn completed, and remembers the history the
    * next turn replays: the input of the turn's last model call (`usage.inputTokens` when absent).
    * `usage` sums every call, so after a tool round it counts the history more than once.
+   *
+   * With partial usage, or one that isn't a number a counter can add, the estimate stays charged,
+   * and so does more when the known part is higher.
    */
-  settle(usage: TokenUsage, conversationId: string, historyTokens?: number): Promise<void>;
+  settle(usage: SettledUsage, conversationId: string, historyTokens?: number): Promise<void>;
   /**
    * Holds the budget for a compaction of the conversation after the turn (ADR-0029): the window
    * it rereads, `inputTokens`, as cached input (it reads the cache the turn just wrote), plus about
@@ -417,16 +423,22 @@ export function createLimits(options: LimitsOptions): Limits {
         return true;
       },
       async settle(usage, conversationId, historyTokens = usage.inputTokens) {
-        const actual = budgetTokens(usage);
+        const counted = budgetTokens(usage);
+        const valid = Number.isSafeInteger(counted) && counted >= 0;
+        const known = valid && usage.partial !== true;
+        // Unknown or partial usage keeps at least what the turn holds of each budget.
+        const charged = (held: number): number =>
+          known ? counted : Math.max(held, valid ? counted : 0);
         // Read first: a live message counted from here on (`countLiveText`) stays in the sum.
         const inputKey = historyKey(conversationId);
         const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
         await Promise.all(
-          Array.from(reserved, ([{ key }, held]) => store.hit(key, 2 * DAY, actual - held)),
+          Array.from(reserved, ([{ key }, held]) => store.hit(key, 2 * DAY, charged(held) - held)),
         );
         // Remember the conversation's size so the next turn's estimate includes its history. The
         // estimate charges it at full weight, so it holds enough when the cache has gone cold.
-        await store.hit(inputKey, CONVERSATION_TTL, historyTokens - previous);
+        const history = known ? historyTokens : Math.max(perCall, valid ? historyTokens : 0);
+        await store.hit(inputKey, CONVERSATION_TTL, history - previous);
         if (!keys.conversationId) await store.hit(`ask:c:${conversationId}`, CONVERSATION_TTL, 1);
       },
       async compaction(inputTokens) {

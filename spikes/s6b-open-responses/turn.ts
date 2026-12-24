@@ -35,7 +35,7 @@ export interface TokenUsage {
   cacheWriteTokens: number;
   outputTokens: number;
   reasoningTokens: number;
-  /** What the endpoint says it charged (OpenRouter `usage.cost`), in USD. */
+  /** What the endpoint says it charged (OpenRouter `usage.cost`, helping.io `helpingio:cost`), in USD. */
   reportedCostUsd: number;
 }
 
@@ -63,10 +63,13 @@ export interface Price {
   cached: number;
   write: number;
   output: number;
+  /** Prices of the whole request once its input passes `above` tokens. */
+  long?: { above: number; input: number; cached: number; write: number; output: number };
 }
 
 /** Cost from token counts: uncached, cached and cache-write input priced separately. */
-export function listUsd(u: TokenUsage, p: Price): number {
+export function listUsd(u: TokenUsage, price: Price): number {
+  const p = price.long && u.inputTokens > price.long.above ? price.long : price;
   const uncached = Math.max(0, u.inputTokens - u.cachedInputTokens - u.cacheWriteTokens);
   return (
     (uncached * p.input +
@@ -207,6 +210,19 @@ export const botTools: BotTool[] = [
   },
 ];
 
+/** The library's note on a forced last step, word for word (`src/openai/tools.ts` on release/0.9). */
+export const LAST_STEP_RULE =
+  "This is the last step of the turn: no function can be called now, so write your answer to the visitor. If they asked for something only a function does, such as handing them over to a person or showing a form, say in one sentence that it can't be done in this answer and that they can ask for it again.";
+
+/** The charged cost of a response, in USD, where the endpoint reports one. */
+export function reportedUsd(response: unknown): number | undefined {
+  const r = response as { usage?: { cost?: unknown } | null; 'helpingio:cost'?: { credits?: unknown } } | null;
+  if (typeof r?.usage?.cost === 'number') return r.usage.cost;
+  // One helping.io credit is one US dollar; the amount is a decimal string.
+  const credits = Number(r?.['helpingio:cost']?.credits ?? Number.NaN);
+  return Number.isFinite(credits) ? credits : undefined;
+}
+
 export interface BotConfig {
   suggest: boolean;
   maxSteps: number;
@@ -320,10 +336,7 @@ export class ResponseStreamMapper {
         return;
       case 'response.completed':
       case 'response.incomplete': {
-        const usage = event.response.usage as
-          | (NonNullable<typeof event.response.usage> & { cost?: number })
-          | null
-          | undefined;
+        const usage = event.response.usage;
         this.#outcome = {
           status: event.type === 'response.completed' ? 'completed' : 'incomplete',
           incompleteReason: event.response.incomplete_details?.reason,
@@ -339,7 +352,7 @@ export class ResponseStreamMapper {
                 cacheWriteTokens: usage.input_tokens_details.cache_write_tokens ?? 0,
                 outputTokens: usage.output_tokens,
                 reasoningTokens: usage.output_tokens_details?.reasoning_tokens ?? 0,
-                reportedCostUsd: typeof usage.cost === 'number' ? usage.cost : 0,
+                reportedCostUsd: reportedUsd(event.response) ?? 0,
               }
             : ZERO,
           functionCalls: this.#functionCalls,
@@ -450,6 +463,8 @@ export interface Endpoint {
   extra?: Record<string, unknown>;
   /** Whether to ask for encrypted reasoning so it can be replayed statelessly. */
   includeReasoning: boolean;
+  /** Waits until the endpoint's own rate limit allows another request, before the clock starts. */
+  pace?: () => Promise<void>;
 }
 
 export interface StepRecord {
@@ -474,6 +489,7 @@ export interface StepInput {
 
 export async function runStep(s: StepInput): Promise<StepRecord> {
   const tools = responseTools(s.bot);
+  await s.endpoint.pace?.();
   const start = performance.now();
   const rawEvents: unknown[] = [];
   const eventTypes: string[] = [];
@@ -565,7 +581,8 @@ export async function runTurn(t: TurnInput): Promise<TurnOutput> {
     const record = await runStep({
       endpoint: t.endpoint,
       bot: t.bot,
-      instructions,
+      // As the library since 0.9: the forced last step says that no function can be called.
+      instructions: last ? `${instructions}\n\n${LAST_STEP_RULE}` : instructions,
       input: [...t.history, ...turnItems],
       choice: toolChoice(last, suggest && t.bot.suggest),
       messageId: t.messageId,
