@@ -411,6 +411,30 @@ describe('whose message it is', () => {
     });
   });
 
+  it('stays in this tab’s conversation after older messages loaded, too', async () => {
+    const message = (id: string): HistoryMessage => ({
+      id,
+      role: 'user',
+      text: id,
+      citations: [],
+      attachments: 0,
+    });
+    const { store, storage, sent, server } = await signedIn({
+      historyPage: (before) =>
+        before
+          ? { messages: [message('older')] }
+          : { messages: [...handedOff('live'), message('latest')], before: 'c1' },
+      live: () => ({ state: 'live', messages: [] }),
+    });
+    storage.set(A, 'resume-other-tab');
+    await store.actions.loadEarlier();
+    expect(store.getSnapshot().messages[0]?.id).toBe('older');
+    // The cursor is this conversation's, so the page is asked for with its token.
+    expect(server.requests.at(-1)?.body).toMatchObject({ before: 'c1', resumeToken: 'resume-a' });
+    await store.actions.send(SECRET);
+    expect(sent()).toEqual(['/live resume-a']);
+  });
+
   it('never goes to the bot as someone else either', async () => {
     let open = (): void => {};
     let refuse = (): void => {};

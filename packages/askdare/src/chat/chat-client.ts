@@ -320,9 +320,11 @@ export class ChatClient {
    */
   async loadHistory(signal?: AbortSignal, before?: string): Promise<HistoryResponse> {
     const key = this.#resumeKey();
-    const resumeToken = this.#options.storage.get(key);
+    const stored = this.#options.storage.get(key);
+    // An older page belongs to what shows, though another tab may have moved on.
+    const resumeToken = before ? this.place.token : stored;
     if (!resumeToken) return { messages: [] };
-    this.#shown = { key, token: resumeToken };
+    if (!before) this.#shown = { key, token: resumeToken };
     const response = await this.#authorized(
       'POST',
       '/history',
@@ -330,7 +332,7 @@ export class ChatClient {
       () => json({ botId: this.#options.botId, resumeToken, before }),
       signal,
     );
-    if (response.status === 404) this.reset();
+    if (response.status === 404 && resumeToken === stored) this.reset(key);
     // Gone while older messages show: the caller must say so, not show an empty start.
     if (response.status === 404 && !before) return { messages: [] };
     if (!response.ok) {
