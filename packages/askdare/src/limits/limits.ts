@@ -237,7 +237,10 @@ export interface Limits {
    * sides at once all count. It charges no budget by itself.
    */
   countLiveText(conversationId: string, chars: number): Promise<void>;
-  /** The inbound route of a live channel, per IP, before its signature is checked. */
+  /**
+   * The inbound route of a live channel, before its signature is checked: the kill switch, whose
+   * `503` makes a vendor such as Slack send the event again, then a limit per IP.
+   */
   checkInbound(clientIp: string): Promise<void>;
   /**
    * Claims an inbound event's one use for 10 minutes; undefined when it was claimed already.
@@ -684,6 +687,7 @@ export function createLimits(options: LimitsOptions): Limits {
       await store.hit(historyKey(conversationId), CONVERSATION_TTL, textTokens(chars));
     },
     async checkInbound(clientIp) {
+      assertEnabled();
       await enforce(`ask:ib:${clientIp}`, MINUTE, INBOUND_PER_IP_PER_MINUTE);
     },
     claimLiveEvent: (key) => claimOnce(`ask:le:${key}`, LIVE_EVENT_WINDOW),

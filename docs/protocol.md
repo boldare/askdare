@@ -231,7 +231,7 @@ For a bot with live chat, one writer holds a conversation at a time: `POST /hand
 
 ### The inbound route
 
-`POST <basePath>/handoff/<name>` belongs to the live channel named `<name>`, such as Slack's, and is called by its vendor, never by the chat. It has none of the chat's checks: only the channel verifies the vendor's signature, and answers as the vendor expects. A refused request answers `401` and applies nothing. The body is capped at 64 KB and requests are limited per IP. The adapter's README documents it.
+`POST <basePath>/handoff/<name>` belongs to the live channel named `<name>`, such as Slack's, and is called by its vendor, never by the chat. It has none of the chat's checks: only the channel verifies the vendor's signature, and answers as the vendor expects. A refused request answers `401` and applies nothing. The body is capped at 64 KB and requests are limited per IP. While the kill switch is on, every request answers `503` with `bot_unavailable` and applies nothing, so the vendor sends the event again. The adapter's README documents it.
 
 ### Older clients
 
@@ -445,7 +445,7 @@ An error response with `retryAfterMs` also has a `Retry-After` header, in whole 
 | `POST /handoff` | `200`, `400`, `401`, `404`, `429`, `503` |
 | `POST /forms` | `200`, `400`, `401`, `404`, `409`, `429`, `503` |
 | `POST /live` | `200`, `400`, `401`, `404`, `409`, `422`, `429`, `502`, `503`, `504` |
-| `POST /handoff/<name>` | what the channel answers, `400`, `401`, `404`, `429` |
+| `POST /handoff/<name>` | what the channel answers, `400`, `401`, `404`, `429`, `503` |
 | `DELETE /conversation` | `204`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /attachments`, `POST /transcriptions` | `200`, `400`, `401`, `404`, `429`, `502`, `503`, `504` |
 | `POST /doctor` | `200`, `401`, `429`, `503` |

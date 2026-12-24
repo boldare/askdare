@@ -1797,6 +1797,35 @@ describe('the inbound route', () => {
     expect(status).toBe(429);
   });
 
+  it('refuses events with 503 while the kill switch is on, and applies the retry after it', async () => {
+    let disabled = false;
+    const handler = makeHandler([define()], {
+      limits: createLimits({ store: memoryStore(), disabled: () => disabled }),
+    });
+    const visitor = await waiting(handler);
+    const event = {
+      kind: 'message' as const,
+      ref: visitor.ref,
+      id: 'Ev-off',
+      text: 'While off',
+    };
+    disabled = true;
+    const received = vi.spyOn(channel, 'receive');
+    const refused = await inbound(handler, [event]);
+    // 503, not 2xx: the vendor sends the event again. Not 4xx: the request itself was fine.
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ error: { code: 'bot_unavailable' } });
+    expect(received).not.toHaveBeenCalled();
+    expect(JSON.stringify(await everything(visitor.conversationId))).not.toContain('While off');
+    expect(closes()).toEqual([]);
+    // Switched back on within the vendor's retries, nothing is lost.
+    disabled = false;
+    expect((await inbound(handler, [event])).status).toBe(200);
+    const back = await read(handler, visitor);
+    expect(back.state).toBe('live');
+    expect(back.messages.map((message) => message.text)).toEqual(['While off']);
+  });
+
   it('answers 404 at another name, and without a channel', async () => {
     const handler = makeHandler([define()]);
     const response = await handler(
