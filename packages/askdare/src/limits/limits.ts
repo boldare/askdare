@@ -389,24 +389,31 @@ export function createLimits(options: LimitsOptions): Limits {
     // The content of every search the turn may run, once: `perTurn` bounds them across its calls
     // (ADR-0038, decision 3). Settled with the rest on real usage.
     const searches = bot.webSearch ? bot.webSearch.limits.perTurn * WEB_SEARCH_TOKENS : 0;
-    // A long history can be more than a whole day's budget (a live chat of 100 long messages, or
-    // a low budget). Held in full it would refuse every turn, and only a turn's real usage
-    // corrects it. So it brings a turn to three quarters of the smallest budget at most: a day
-    // that others began still has room for it, and never for two such turns at once.
-    const most = Math.floor(Math.min(...list.map((budget) => budget.limit)) * 0.75);
-    const perCall = own + Math.min(historyTokens, Math.max(0, most - own - searches));
-    await reserve(list, perCall + searches);
-    let reserved = perCall + searches;
+    const perCall = historyTokens + own;
+    /**
+     * What one call holds of a budget. A long history can be more than a whole day's budget (a
+     * live chat of 100 long messages, or a low budget). Held in full it would refuse every turn,
+     * and only a turn's real usage corrects it. So it brings a turn to three quarters of each
+     * budget at most: a day that others began still has room for it, and never for two such turns
+     * at once. By each budget's own size, so the share of one address doesn't shrink what the
+     * bot's budget holds for many.
+     */
+    const callShare = ({ limit }: Budget): number =>
+      Math.min(perCall, Math.max(own, Math.floor(limit * 0.75) - searches));
+    const first = (budget: Budget): number => callShare(budget) + searches;
+    await reserve(list, first);
+    /** What the turn holds of each budget, until its real usage replaces it. */
+    const reserved = new Map(list.map((budget) => [budget, first(budget)]));
 
     return {
       async extend() {
         try {
-          await reserve(list, perCall);
+          await reserve(list, callShare);
         } catch (error) {
           if (error instanceof AskdareError && error.code === 'budget_exceeded') return false;
           throw error;
         }
-        reserved += perCall;
+        for (const [budget, held] of reserved) reserved.set(budget, held + callShare(budget));
         return true;
       },
       async settle(usage, conversationId, historyTokens = usage.inputTokens) {
@@ -414,7 +421,9 @@ export function createLimits(options: LimitsOptions): Limits {
         // Read first: a live message counted from here on (`countLiveText`) stays in the sum.
         const inputKey = historyKey(conversationId);
         const previous = (await store.hit(inputKey, CONVERSATION_TTL, 0)).count;
-        await Promise.all(list.map((budget) => store.hit(budget.key, 2 * DAY, actual - reserved)));
+        await Promise.all(
+          Array.from(reserved, ([{ key }, held]) => store.hit(key, 2 * DAY, actual - held)),
+        );
         // Remember the conversation's size so the next turn's estimate includes its history. The
         // estimate charges it at full weight, so it holds enough when the cache has gone cold.
         await store.hit(inputKey, CONVERSATION_TTL, historyTokens - previous);
@@ -429,7 +438,7 @@ export function createLimits(options: LimitsOptions): Limits {
           reasoningTokens: 0,
         });
         try {
-          await reserve(list, estimate);
+          await reserve(list, () => estimate);
         } catch (error) {
           if (error instanceof AskdareError && error.code === 'budget_exceeded') return undefined;
           throw error;
@@ -472,13 +481,17 @@ export function createLimits(options: LimitsOptions): Limits {
     reported.add(key);
     options.onExhausted?.(message);
   };
-  const reserve = async (list: readonly Budget[], amount: number): Promise<void> => {
+  /** Takes each budget's `share` from all of them, or from none when one hasn't got it. */
+  const reserve = async (
+    list: readonly Budget[],
+    share: (budget: Budget) => number,
+  ): Promise<void> => {
     const charged: Budget[] = [];
     for (const budget of list) {
-      const { count } = await store.hit(budget.key, 2 * DAY, amount);
+      const { count } = await store.hit(budget.key, 2 * DAY, share(budget));
       charged.push(budget);
       if (count > budget.limit) {
-        await Promise.all(charged.map((item) => store.hit(item.key, 2 * DAY, -amount)));
+        await Promise.all(charged.map((item) => store.hit(item.key, 2 * DAY, -share(item))));
         if (budget.exhausted) report(budget.key, budget.exhausted);
         throw new AskdareError('budget_exceeded', {
           retryAfterMs: Math.max(untilMidnight(), 1000),
@@ -748,7 +761,7 @@ export function createLimits(options: LimitsOptions): Limits {
         },
       ];
       try {
-        await reserve(list, reserved);
+        await reserve(list, () => reserved);
       } catch (error) {
         await release();
         // Only speech is used up: typing still works, so say that rather than "unavailable".
@@ -829,7 +842,7 @@ export function createLimits(options: LimitsOptions): Limits {
       assertEnabled();
       const list = budgets(bot, undefined);
       const estimate = Math.ceil(keys.inputChars / 2) + keys.maxOutputTokens;
-      await reserve(list, estimate);
+      await reserve(list, () => estimate);
       return {
         async settle(usage) {
           const actual = budgetTokens(usage);

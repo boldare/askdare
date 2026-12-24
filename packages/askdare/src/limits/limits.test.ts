@@ -310,13 +310,67 @@ describe('budgets', () => {
       ['conv_1', 'conv_2', 'conv_3'].map((id) => limits.beginTurn(bot, turn('ip', id, id))),
     );
     expect(starts.map((start) => start.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
-    expect(await spent()).toBe(450);
+    // Three quarters of the bot's 1,000 and of the address's 600.
+    expect(await spent()).toBe(750);
+    expect(await spent('ask:ti:support:ip:2026-10-29')).toBe(450);
     advance(24 * 60 * 60_000);
     const alone = await limits.beginTurn(bot, turn('ip', 'conv_1', 'conv_1'));
     await alone.settle(usage(200_000, 50), 'conv_1');
     await expect(limits.beginTurn(bot, turn('ip', 'conv_2', 'conv_2'))).rejects.toMatchObject({
       code: 'budget_exceeded',
     });
+  });
+
+  it("caps the history by each budget's own size, so many addresses can't pass the bot's", async () => {
+    const { limits, spent } = setup();
+    const wide = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: { maxOutputTokens: 500, dailyTokens: 2_000_000, dailyTokensPerIp: 200_000 },
+    });
+    const ids = Array.from({ length: 13 }, (_, index) => index);
+    for (const id of ids) await limits.countLiveText(`conv_${id}`, 400_000);
+    const starts = await Promise.allSettled(
+      ids.map((id) => limits.beginTurn(wide, turn(`ip-${id}`, `v-${id}`, `conv_${id}`))),
+    );
+    const begun = starts.flatMap((start) => (start.status === 'fulfilled' ? [start.value] : []));
+    // Each holds all of its 200,510 tokens of the bot's 2M, and 150,000 of its address's 200,000.
+    expect(begun).toHaveLength(9);
+    const ip = (id: number) => `ask:ti:support:ip-${id}:2026-10-29`;
+    expect(await spent()).toBe(9 * 200_510);
+    expect(await spent(ip(0))).toBe(150_000);
+    // A refused one gave back what it held.
+    expect(await spent(ip(12))).toBe(0);
+    // Each budget gets back its own share, and is charged the same real usage.
+    await Promise.all(begun.map((each, id) => each.settle(usage(199_000, 100), `conv_${id}`)));
+    expect(await spent()).toBe(9 * 199_100);
+    expect(await spent(ip(0))).toBe(199_100);
+  });
+
+  it('holds and gives back each budget its own share across tool rounds', async () => {
+    const { limits, spent } = setup();
+    const some = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: { maxOutputTokens: 90, dailyTokens: 10_000, dailyTokensPerIp: 2_000 },
+    });
+    const ip = 'ask:ti:support:ip:2026-10-29';
+    await limits.countLiveText('conv_1', 5_800);
+    const begun = await limits.beginTurn(some, turn('ip', 'v', 'conv_1'));
+    expect([await spent(), await spent(ip)]).toEqual([3_000, 1_500]);
+    // The address has no room for another round of 1,500: neither budget keeps any of it.
+    expect(await begun.extend()).toBe(false);
+    expect([await spent(), await spent(ip)]).toEqual([3_000, 1_500]);
+    await begun.settle(usage(700, 100), 'conv_1');
+    expect([await spent(), await spent(ip)]).toEqual([800, 800]);
+    // A short history is below every cap: both hold the same, a round included.
+    const next = await limits.beginTurn(some, turn('ip', 'w', 'conv_2'));
+    expect(await next.extend()).toBe(true);
+    expect([await spent(), await spent(ip)]).toEqual([1_000, 1_000]);
+    await next.settle(usage(30, 20), 'conv_2');
+    expect([await spent(), await spent(ip)]).toEqual([850, 850]);
   });
 
   it('refuses the turn after a long live chat when the day has little left', async () => {
