@@ -332,6 +332,9 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     let before: string | undefined;
     let read = 0;
     let done = false;
+    // With the state known and the cursor still not found, which page is the last one read.
+    let lastPage = false;
+    let stateNotes = 0;
     // Whether the read reached the conversation's first item.
     let exhausted = false;
     // Items considered, newest first, and how many were newer than the record's note.
@@ -386,6 +389,15 @@ export function createLiveChats(config: LiveConfig): LiveChats {
           if (after === undefined) collecting = false;
         }
         if (record !== undefined && cursorFound) done = true;
+        // A cursor this far back is old, or unknown. The chat's messages may be older than its
+        // newest state note: `ended` follows the last one, and a long chat copies its note
+        // forward. So the read goes on to the state note before that one, which is
+        // `REFRESH_DEPTH` items away at most, and never past `waiting`, where the chat began.
+        if (note.kind === 'state' && !cursorFound) {
+          stateNotes += 1;
+          if (note.state === 'waiting') done = true;
+          else if (stateNotes > 1) lastPage = true;
+        }
         return;
       }
       // Other notes, and a form's values after its note (a form sent during the chat), say nothing.
@@ -400,7 +412,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       // A tool call, its output or provider state: a turn ran here.
       done = true;
     };
-    while (!done && read < MAX_SCAN) {
+    while (!done && !lastPage && read < MAX_SCAN) {
       const limit = read === 0 ? FIRST_PAGE : NEXT_PAGE;
       const page = await conversations.page(conversationId, { before, limit, signal });
       const items = page.items.toReversed();

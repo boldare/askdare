@@ -17,6 +17,12 @@ const APPROVAL_CLAIM_WINDOW = APPROVAL_WINDOW + MINUTE;
 const LIVE_EVENT_WINDOW = 10 * MINUTE;
 /** `POST /live` a minute per visitor: a read every 3 seconds, the visitor's messages and room. */
 const LIVE_READS_PER_MINUTE = 60;
+/**
+ * `POST /live` a minute per IP and bot, so many sessions from one address can't add up. An open
+ * chat reads 20 times a minute at most, so 30 visible chats behind one office's address fit even
+ * if none of them is quiet; a quiet one reads 4 times, and 150 of those fit.
+ */
+const LIVE_READS_PER_IP_PER_MINUTE = 600;
 /** Inbound requests a minute per IP: a vendor sends from a few addresses, a busy team often. */
 const INBOUND_PER_IP_PER_MINUTE = 600;
 /** Dictations transcribing at once, per IP and per bot, which bounds how far parallel requests can overshoot. */
@@ -206,8 +212,14 @@ export interface Limits {
    * it when the answer fails before the call is answered, so the visitor can try again.
    */
   claimApproval(key: string): Promise<{ release(): Promise<void> } | undefined>;
-  /** `POST /live` itself (ADR-0044): reads every few seconds, then `rate_limited`. */
-  checkLive(bot: Bot, visitorId: string): Promise<void>;
+  /**
+   * `POST /live` itself (ADR-0044): reads every few seconds, per visitor and per IP, then
+   * `rate_limited`. Also before a message reads a chat's state.
+   */
+  checkLive(
+    bot: Bot,
+    keys: { readonly visitorId: string; readonly clientIp: string },
+  ): Promise<void>;
   /**
    * One visitor message in a live chat (ADR-0044, decision 2): `handoff.live.limits.perMinute` per
    * visitor or user and per IP, and `perConversation` for the conversation. No tokens.
@@ -641,9 +653,11 @@ export function createLimits(options: LimitsOptions): Limits {
       return count > 0 ? Math.max(0, resetMs) : 0;
     },
     claimApproval: (key) => claimOnce(`ask:ac:${key}`, APPROVAL_CLAIM_WINDOW),
-    async checkLive(bot, visitorId) {
+    async checkLive(bot, keys) {
       assertEnabled();
-      await enforce(`ask:lr:${bot.id}:${visitorId}`, MINUTE, LIVE_READS_PER_MINUTE);
+      // The visitor's own first: past it, one visitor uses up nothing of the address they share.
+      await enforce(`ask:lr:${bot.id}:${keys.visitorId}`, MINUTE, LIVE_READS_PER_MINUTE);
+      await enforce(`ask:lri:${bot.id}:${keys.clientIp}`, MINUTE, LIVE_READS_PER_IP_PER_MINUTE);
     },
     async takeLiveMessage(bot, keys) {
       assertEnabled();

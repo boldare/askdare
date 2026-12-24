@@ -1155,6 +1155,58 @@ onEachStore('a long live chat', () => {
     expect(closes()).toEqual([]);
   }, 60_000);
 
+  it('reads no further for a cursor it does not know than to the state note before the last', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await personWrites(handler, visitor.ref, 600, 'Long');
+    let items = 0;
+    const base = conversations;
+    conversations = {
+      ...base,
+      page: async (id, options) => {
+        const page = await base.page(id, options);
+        items += page.items.length;
+        return page;
+      },
+    };
+    // On an instance that remembers the chat, and on a cold one.
+    for (const reader of [makeHandler([define()]), makeHandler([define()])]) {
+      for (const after of ['item_unknown', 'x'.repeat(256)]) {
+        items = 0;
+        const answer = await read(reader, visitor, { after });
+        expect(answer.state).toBe('live');
+        // The newest messages, and a cursor to go on from.
+        expect(answer.messages.at(-1)?.text).toBe('Reply 599');
+        // Two stretches of 200 items and the rest of a page, not the 1,000 a scan may read.
+        expect(items).toBeLessThanOrEqual(600);
+        items = 0;
+        const next = await read(reader, visitor, { after: answer.after ?? '' });
+        expect(next.messages).toEqual([]);
+        expect(items).toBeLessThanOrEqual(50);
+      }
+    }
+  }, 60_000);
+
+  it('still finds every message after a cursor that newer state notes follow', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    await personWrites(handler, visitor.ref, 95, 'Long');
+    const { after } = await read(handler, visitor);
+    // The state note comes forward among these, and the person ends the chat after the last one.
+    await personWrites(handler, visitor.ref, 40, 'Hidden');
+    expect(
+      states(await everything(visitor.conversationId)).filter((s) => s === 'live'),
+    ).toHaveLength(2);
+    await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
+    for (const reader of [handler, makeHandler([define()])]) {
+      const back = await read(reader, visitor, { after: after ?? '' });
+      expect(back.state).toBe('ended');
+      expect(back.messages.map((message) => message.text)).toEqual(
+        Array.from({ length: 40 }, (_, index) => `Reply ${index}`),
+      );
+    }
+  }, 60_000);
+
   it('fails closed when its state is out of reach, until the person writes or it goes quiet', async () => {
     const handler = makeHandler([define({ handoff: { live: { idleMinutes: 5 } } })]);
     const visitor = await waiting(handler);
@@ -1279,6 +1331,35 @@ describe('POST /live', () => {
       status = (await live(handler, visitor)).status;
     }
     expect(status).toBe(429);
+  });
+
+  it('limits reads by IP across visitors, at 30 open chats that all read every 3 seconds', async () => {
+    const handler = makeHandler([define({ limits: { sessionsPerIpPerHour: 1_000 } })]);
+    const visitors: Visitor[] = [];
+    // Their own addresses, so only the reads below count for the shared one.
+    for (let index = 0; index < 31; index += 1) {
+      visitors.push(await converse(handler, `198.51.100.${index}`));
+    }
+    const poll = async (visitor: Visitor, ip = '203.0.113.7') =>
+      (
+        await handler(
+          post(
+            '/live',
+            { botId: 'support', resumeToken: visitor.resumeToken },
+            { ...visitor.auth, 'x-test-ip': ip },
+          ),
+        )
+      ).status;
+    for (const visitor of visitors.slice(0, 30)) {
+      for (let index = 0; index < 20; index += 1) expect(await poll(visitor)).toBe(200);
+    }
+    const [last] = visitors.slice(-1);
+    if (!last) throw new Error('no visitor');
+    expect(await poll(last)).toBe(429);
+    // Another address reads on, and a minute later this one does too.
+    expect(await poll(last, '203.0.113.8')).toBe(200);
+    clock += 61_000;
+    expect(await poll(last)).toBe(200);
   });
 });
 

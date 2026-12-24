@@ -895,7 +895,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     // While a person is asked or writing, the bot is silent: the message goes through POST /live
     // (ADR-0044, decision 6). Limited like those reads, since this one costs a store read too.
     if (grant && bot.handoff?.live && live) {
-      await config.limits.checkLive(bot, visitorId);
+      await config.limits.checkLive(bot, { visitorId, clientIp: config.clientIp(request) });
       const info = await config.conversations.info(grant.conversationId, request.signal);
       if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
       if (liveSilent(await liveStatus(bot, grant.conversationId, request.signal))) {
@@ -1589,7 +1589,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       liveRequestSchema,
       async (bot, visitorId) => {
         if (!bot.handoff?.live || !live) throw new AskdareError('not_found');
-        await config.limits.checkLive(bot, visitorId);
+        await config.limits.checkLive(bot, { visitorId, clientIp: config.clientIp(request) });
       },
     );
     if (!live) throw new AskdareError('not_found');
