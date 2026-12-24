@@ -116,7 +116,8 @@ export interface AskdareTransport<TOOLS extends UITools = UITools>
   handoff(): Promise<AskdareHandoffResult>;
   /**
    * Signs the visitor in with a token from the app's backend, or out with null. Resolves to true
-   * when the stored conversation is gone from this browser: clear the messages then. An answer or a
+   * when the stored conversation is gone from this browser, or the session request failed and nobody
+   * knows yet whose it is: clear the messages then, and load the history again. An answer or a
    * `loadHistory` under way has ended as an abort by then.
    */
   identify(token: string | null): Promise<boolean>;

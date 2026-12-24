@@ -84,10 +84,25 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
   let switches = 0;
   const refuse = (key: string, params?: Params): AskdareError =>
     new AskdareError({ code: 'invalid_input', message: t(key, params), key, params });
+  const lostAnswer = (): ErrorEvent => ({
+    type: 'error',
+    code: 'upstream_error',
+    message: t('error.upstream_error'),
+    key: 'error.upstream_error',
+  });
   const failure = (error: unknown, key: string): AskdareError =>
     error instanceof SessionRefused
       ? new AskdareError(error.event)
       : new AskdareError({ code: 'upstream_error', message: t(key), key });
+
+  /**
+   * After an `identify` whose session request failed: opens that session first, since a request
+   * begun under the previous visitor goes nowhere.
+   */
+  const settle = async (): Promise<void> => {
+    const problem = await client.settle();
+    if (problem) throw new AskdareError(problem);
+  };
 
   /** Reads, checks and uploads the message's files, and resolves to their handles. */
   const upload = async (
@@ -135,6 +150,7 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
       const controller = track(abortSignal);
       let attachments: string[];
       try {
+        await settle();
         attachments =
           outgoing.kind === 'message' ? await upload(outgoing.files, controller.signal) : [];
         if (dropped(controller, abortSignal)) throw controller.signal.reason;
@@ -152,6 +168,7 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
       // Failing a stream drops the chunks it still holds, so an error waits until they are read.
       let failure: AskdareError | undefined;
       let started = false;
+      let ended = false;
       /** The card after its answer was refused before anything started, as askdare's chat marks it. */
       const unanswered = (error: ErrorEvent): UIMessageChunk | undefined => {
         // Answered before: the card keeps what this visitor chose.
@@ -196,6 +213,7 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
               return;
             }
             started ||= event.type === 'message.start';
+            ended ||= event.type === 'message.end';
             for (const chunk of mapper.push(event)) stream.enqueue(chunk);
           };
           void client
@@ -208,7 +226,9 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
             )
             .then((lost) => {
               running.delete(controller);
-              finish(lost);
+              // Never sent, as when someone else signed in meanwhile: said, not shown as an answer.
+              const unsent = !ended && !controller.signal.aborted;
+              finish(lost ?? (unsent ? lostAnswer() : undefined));
             });
         },
         // The stream asks for more when its queue is empty: a held error goes out then.
@@ -230,6 +250,7 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
     async loadHistory({ before, signal } = {}) {
       const controller = track(signal);
       try {
+        await settle();
         const page = await client.loadHistory(controller.signal, before);
         if (dropped(controller, signal)) throw controller.signal.reason;
         return {
@@ -241,6 +262,7 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
         };
       } catch (error) {
         if (dropped(controller, signal)) throw controller.signal.reason;
+        if (error instanceof AskdareError) throw error;
         const status = error instanceof Error ? error.cause : undefined;
         if (status === 400) throw refuse('error.history');
         if (status === 404) {
@@ -314,7 +336,8 @@ export function askdareTransport<TOOLS extends UITools = UITools>(
     async identify(token) {
       // What starts while the session changes already goes out as the next person.
       const previous = [...running];
-      const gone = await client.identify(token);
+      // While the session request fails, nobody knows whose conversation it is: gone, to be safe.
+      const gone = (await client.identify(token)) || client.unsettled;
       if (gone) for (const controller of previous) controller.abort();
       return gone;
     },
