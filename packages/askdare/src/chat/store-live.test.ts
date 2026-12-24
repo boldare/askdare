@@ -691,8 +691,32 @@ describe('a live chat', () => {
     await sending;
     const state = store.getSnapshot();
     expect(state.error).toBe('Connection problem. Please try again.');
-    expect(state.draft).toBe('Second, half-typed');
+    // Neither text is lost: the older one stands first, on its own line.
+    expect(state.draft).toBe('First\nSecond, half-typed');
     expect(state.messages.some((message) => message.text === 'First')).toBe(false);
+  });
+
+  it('gives several messages back in the order they were written, before the new draft', async () => {
+    const all = refused(502, 'upstream_error', 'It could not reach the team.');
+    const { live } = checked({ one: 50 }, { one: all, 'two\nlines': all, three: all });
+    const { store } = await ready({ history: handedOff('live'), live });
+    const sends = ['one', 'two\nlines', 'three'].map((text) => store.actions.send(text));
+    store.actions.setDraft('four, half-typed');
+    await vi.advanceTimersByTimeAsync(1_000);
+    await Promise.all(sends);
+    expect(store.getSnapshot().draft).toBe('one\ntwo\nlines\nthree\nfour, half-typed');
+    // Sent and refused again on its own, it is the draft as it was: nothing is doubled.
+    store.actions.setDraft('three');
+    const again = store.actions.send();
+    await vi.advanceTimersByTimeAsync(100);
+    await again;
+    expect(store.getSnapshot().draft).toBe('three');
+    // Edited after it came back, it is the visitor's text like any other.
+    store.actions.setDraft('three, edited');
+    const last = store.actions.send('one');
+    await vi.advanceTimersByTimeAsync(100);
+    await last;
+    expect(store.getSnapshot().draft).toBe('one\nthree, edited');
   });
 
   it('sends the message to the person when the server says a live chat runs that the chat missed', async () => {

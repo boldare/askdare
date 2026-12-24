@@ -321,6 +321,8 @@ export function createChatStore(
   let live = new AbortController();
   /** Stands for the conversation shown: another object once another one shows. */
   let conversation = {};
+  /** What the draft starts with since messages came back to it, unless the visitor changed it. */
+  let returned = '';
   /** The visitor's last message on its way, while there is one. */
   let sending: Promise<void> | undefined;
   /** Lets the messages that wait for an earlier one go at once. */
@@ -721,6 +723,7 @@ export function createChatStore(
       if (picked === undefined && !person)
         revokePreviews(state.files.filter((file) => file.status !== 'ready'));
       const id = nextLocalId();
+      if (picked === undefined) returned = '';
       set({
         ...(picked === undefined ? { draft: '', ...(person ? {} : { files: [] }) } : {}),
         error: undefined,
@@ -751,13 +754,21 @@ export function createChatStore(
           attachments,
           context: config.pageContext ? state.page.context : undefined,
         });
-      /** Nothing was stored: the message leaves the list and goes back to the field. */
-      const takeBack = (error: string): void =>
+      /**
+       * Nothing was stored: the message leaves the list and goes back to the field, before what
+       * the visitor typed meanwhile and after the messages that came back before it.
+       */
+      const takeBack = (error: string): void => {
+        const { draft } = state;
+        const earlier = returned && `${draft}\n`.startsWith(`${returned}\n`) ? returned : '';
+        const typed = earlier ? draft.slice(earlier.length + 1) : draft;
+        returned = earlier ? `${earlier}\n${text}` : text;
         set({
           error,
           messages: state.messages.filter((message) => message.id !== id),
-          draft: state.draft === '' ? text : state.draft,
+          draft: typed ? `${returned}\n${typed}` : returned,
         });
+      };
       await inOrder(async () => {
         if (person) {
           const outcome = await talk(text);
