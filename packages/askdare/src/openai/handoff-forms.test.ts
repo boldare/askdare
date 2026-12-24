@@ -9,8 +9,9 @@ import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
 import { HANDOFF, handoffArguments } from '../tools/handoff';
 import { SHOW_FORM } from '../tools/show-form';
+import { SELF_DISCLOSURE_RULE } from '../turn/instructions';
+import { LAST_STEP_RULE, LAST_STEP_SEARCH_RULE, lastStepRule } from '../turn/step-offer';
 import { createOpenAIGateway } from './gateway';
-import { SELF_DISCLOSURE_RULE } from './guardrails';
 import { testConversations } from './testing/conversations';
 import {
   type FixtureEvent,
@@ -19,7 +20,6 @@ import {
   sseStream,
   textTurnEvents,
 } from './testing/msw';
-import { LAST_STEP_RULE, LAST_STEP_SEARCH_RULE, lastStepRule } from './tools';
 
 // The reserved `handoff` (ADR-0030) and `show_form` (ADR-0031) tools against recorded streams.
 const server = setupServer();

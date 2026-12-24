@@ -1,5 +1,4 @@
 import type {
-  ResponseFileSearchToolCall,
   ResponseFunctionWebSearch,
   ResponseOutputItem,
   ResponseStreamEvent,
@@ -8,29 +7,17 @@ import type {
 import { WEB_SEARCH } from '../bot/web-search';
 import { MarkerMerger } from '../citation-markers';
 import { AskdareError } from '../errors';
-import type { TokenUsage, ToolCallRecord, TurnObserver } from '../gateway';
+import type { TokenUsage } from '../gateway';
 import { MarkerRewriter } from '../knowledge/markers';
-import { citationKey, PassageLookup, passageCitation } from '../knowledge/passages';
-import type { KnowledgeIndex, Passage } from '../knowledge/port';
+import { citationKey, type PassageLookup, passageCitation } from '../knowledge/passages';
 import type { ProtocolEvent } from '../protocol/events';
+import type { CitationRegistry } from '../turn/citation-registry';
+import type { FunctionCall, WebSearchHooks } from '../turn/port';
 import { ZERO_USAGE } from '../usage';
-import {
-  addSources,
-  type CitationSource,
-  citationSource,
-  citesFiles,
-  consultedSources,
-  type KnowledgeSources,
-} from './citations';
+import { annotationTarget, citationSource, citesFiles, searchedFiles } from './citations';
 import { fromFailure, streamFailure } from './errors';
 import { MarkerStripper, stripMarkers } from './profiles/markers';
 import type { ProviderProfile } from './profiles/profile';
-
-export interface FunctionCall {
-  readonly callId: string;
-  readonly name: string;
-  readonly arguments: string;
-}
 
 export interface StepOutcome {
   readonly status: 'completed' | 'incomplete';
@@ -63,102 +50,6 @@ export interface StepOutcome {
   readonly citedFiles: boolean;
 }
 
-/** Assigns stable [n] markers to sources across all steps of one turn. */
-export class CitationRegistry {
-  readonly #indices = new Map<string, number>();
-  /** Files returned by this turn's searches, so citations can link to their pages. */
-  readonly sources: KnowledgeSources = new Map();
-  /** Passages of the bot's own index this turn can cite; undefined without one. */
-  readonly passages: PassageLookup | undefined;
-  /** The eval path's observer (ADR-0035); undefined for the chat. */
-  readonly #observe: TurnObserver | undefined;
-  /** For the observer: each searched file's knowledge path and the text the model read. */
-  readonly #files = new Map<string, { readonly path: string | undefined; readonly text: string }>();
-  /** Files and passages already reported as cited. */
-  readonly #cited = new Set<string>();
-
-  constructor(index?: KnowledgeIndex, observe?: TurnObserver) {
-    this.passages = index ? new PassageLookup(index) : undefined;
-    this.#observe = observe;
-  }
-
-  /** Remembers how to cite each file a search returned, and tells the observer. */
-  addFileSearch(call: ResponseFileSearchToolCall): void {
-    addSources(call, this.sources);
-    const observe = this.#observe;
-    if (!observe) return;
-    for (const result of call.results ?? []) {
-      if (!result.file_id) continue;
-      const attribute = result.attributes?.['path'];
-      const path = typeof attribute === 'string' && attribute !== '' ? attribute : undefined;
-      const text = result.text ?? '';
-      const known = this.#files.get(result.file_id);
-      this.#files.set(result.file_id, { path, text: known ? `${known.text}\n${text}` : text });
-      observe.searched({ key: `file:${result.file_id}`, path, text });
-    }
-  }
-
-  /** Remembers the passages a `search_knowledge` call returned, and tells the observer. */
-  addPassages(passages: readonly Passage[]): void {
-    this.passages?.add(passages);
-    for (const passage of passages) {
-      this.#observe?.searched({
-        key: `passage:${passage.sourceId}`,
-        path: passage.path,
-        text: passage.text,
-      });
-    }
-  }
-
-  /** Tells the observer what a text annotation cites, once per file or link. */
-  citedAnnotation(index: number, annotation: unknown): void {
-    const observe = this.#observe;
-    if (!observe || typeof annotation !== 'object' || annotation === null) return;
-    if ('file_id' in annotation && typeof annotation.file_id === 'string') {
-      const key = `file:${annotation.file_id}`;
-      if (this.#cited.has(key)) return;
-      this.#cited.add(key);
-      const file = this.#files.get(annotation.file_id);
-      observe.cited({ index, key, kind: 'file', path: file?.path, text: file?.text });
-    } else if ('url' in annotation && typeof annotation.url === 'string') {
-      const key = `url:${annotation.url}`;
-      if (this.#cited.has(key)) return;
-      this.#cited.add(key);
-      observe.cited({ index, key, kind: 'web', path: undefined, text: undefined });
-    }
-  }
-
-  /** Tells the observer about a cited passage of the bot's own index, once per passage. */
-  citedPassage(index: number, passage: Passage): void {
-    const key = `passage:${passage.sourceId}`;
-    if (!this.#observe || this.#cited.has(key)) return;
-    this.#cited.add(key);
-    this.#observe.cited({ index, key, kind: 'passage', path: passage.path, text: passage.text });
-  }
-
-  /**
-   * The files this turn's searches returned, for an answer without file annotations
-   * (`consultedSources`). Never reported to the observer as cited.
-   */
-  consulted(): CitationSource[] {
-    return consultedSources(this.sources.keys(), this.sources);
-  }
-
-  /** Returns the marker for a source and whether it is new. */
-  register(key: string): { readonly index: number; readonly isNew: boolean } {
-    const existing = this.#indices.get(key);
-    if (existing !== undefined) return { index: existing, isNew: false };
-    const index = this.#indices.size + 1;
-    this.#indices.set(key, index);
-    return { index, isNew: true };
-  }
-
-  /** Whether `[index]` is the marker of a source registered in this turn. */
-  has(index: number): boolean {
-    return Number.isInteger(index) && index >= 1 && index <= this.#indices.size;
-  }
-}
-
 /** A position the server gave, or anything else it counts. */
 const isIndex = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
@@ -189,14 +80,6 @@ export function tokenUsage(usage: ResponseUsage | null | undefined): TokenUsage 
     outputTokens,
     reasoningTokens: part(usage?.output_tokens_details?.reasoning_tokens, outputTokens),
   };
-}
-
-/** What the turn hears of a step's web searches (ADR-0038). */
-export interface WebSearchHooks {
-  /** A search started, so the daily counters count it then. */
-  started(): void;
-  /** A search ended, for the usage report's `tools`. */
-  ended(call: ToolCallRecord): void;
 }
 
 /** Output items without the markers {@link MarkerStripper} took out of the streamed text. */
@@ -322,7 +205,7 @@ export class ResponseStreamMapper {
           this.#emit({ type: 'reasoning', messageId: this.#messageId, state: 'done' });
         } else if (event.item.type === 'file_search_call') {
           this.#searchedFiles = true;
-          this.#citations.addFileSearch(event.item);
+          this.#citations.addFileSearch(searchedFiles(event.item));
         } else if (event.item.type === 'web_search_call') {
           // OpenAI bills searches; an `open_page` or `find_in_page` of a reasoning model is free.
           if (
@@ -502,7 +385,8 @@ export class ResponseStreamMapper {
     const source = citationSource(annotation, this.#citations.sources);
     if (!source) return;
     const { index, isNew } = this.#citations.register(source.key);
-    this.#citations.citedAnnotation(index, annotation);
+    const target = annotationTarget(annotation);
+    if (target) this.#citations.citedAnnotation(index, target);
     if (isNew) {
       this.#emit({
         type: 'citation',

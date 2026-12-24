@@ -36,6 +36,16 @@ export function inlineInput(file: InlineFile): InlineInput {
   };
 }
 
+/** The file store's files as read for a request or turn, each encoded once. */
+export function encodeFiles(files: ReadonlyMap<string, InlineFile | undefined>): InlineFiles {
+  return new Map(
+    [...files].map(([id, file]): [string, InlineInput | undefined] => [
+      id,
+      file ? inlineInput(file) : undefined,
+    ]),
+  );
+}
+
 /**
  * The detail images are sent with. `high` caps an image at 2,500 patches on current models, so
  * `IMAGE_TOKENS` covers it; `auto` reads newer models' images at full size, up to 30,000 patches

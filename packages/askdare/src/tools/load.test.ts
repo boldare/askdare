@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createBot } from '../bot/define-bot';
-import { guardedInstructions } from '../openai/guardrails';
 import { responseTools } from '../openai/tools';
+import { guardedInstructions } from '../turn/instructions';
 import { defineTool, type LoadedTool, type Tool, type ToolCheck } from './define-tool';
 import {
   configuredBot,

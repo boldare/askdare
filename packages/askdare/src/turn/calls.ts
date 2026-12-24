@@ -1,0 +1,296 @@
+import { z } from 'zod';
+import type { ToolCallRecord, TurnRequest } from '../gateway';
+import type { Passage } from '../knowledge/port';
+import { SEARCH_KNOWLEDGE, SEARCH_TIMEOUT_MS, searchKnowledge } from '../knowledge/tool';
+import type { ToolUi } from '../protocol/tool-ui';
+import {
+  readToolReplies,
+  readToolUi,
+  type StoredToolCall,
+  type Tool,
+  type ToolContext,
+  ToolUiLimitError,
+} from '../tools/define-tool';
+import { HTTP_CALL, type HttpCallResult, isHttpTool } from '../tools/http-tool';
+import { FAILURES, httpFailure, wrapToolOutput } from '../tools/outputs';
+import { SUGGEST_REPLIES_OUTPUT } from '../tools/suggest-replies';
+import type { CallOutput, FunctionCall } from './port';
+
+/** Larger tool results are replaced by an error so one call can't flood the context. */
+const MAX_OUTPUT_CHARS = 16_000;
+
+class ToolTimeoutError extends Error {}
+
+async function withTimeout<T>(
+  run: (signal: AbortSignal) => T,
+  timeoutMs: number,
+  parent: AbortSignal,
+): Promise<Awaited<T>> {
+  const controller = new AbortController();
+  const onAbort = (): void => controller.abort(parent.reason);
+  parent.addEventListener('abort', onAbort, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(new ToolTimeoutError());
+      reject(new ToolTimeoutError());
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([Promise.resolve(run(controller.signal)), timeout]);
+  } finally {
+    clearTimeout(timer);
+    parent.removeEventListener('abort', onAbort);
+  }
+}
+
+type CallOutcome = ToolCallRecord['outcome'];
+
+interface Invoked {
+  readonly output: unknown;
+  readonly outcome: CallOutcome;
+  /** An `httpTool`'s status code, when its server answered. */
+  readonly status?: number | undefined;
+}
+
+/** Whether a tool calls another server, so its calls count as remote (ADR-0038, decision 5). */
+function isRemote(tool: Tool | undefined): boolean {
+  return tool?.kind === 'http' || tool?.kind === 'mcp';
+}
+
+/** What the model sees of an `httpTool` call: the shaped body, or askdare's own failure. */
+function httpOutcome(tool: Tool, result: HttpCallResult): Invoked {
+  switch (result.kind) {
+    case 'ok':
+      return { output: result.output ?? null, outcome: 'ok', status: result.status };
+    case 'http_error':
+      return { output: httpFailure(result.status), outcome: 'error', status: result.status };
+    case 'too_large':
+      return { output: FAILURES.tooLarge, outcome: 'error', status: result.status };
+    case 'bad_value':
+      return { output: FAILURES.badValue, outcome: 'error' };
+    case 'failed':
+      // The developer's `response` threw: its class only, as for any remote call.
+      console.error(`[askdare] tool "${tool.name}" failed: ${errorKind(result.error)}.`);
+      return { output: FAILURES.failed, outcome: 'error', status: result.status };
+  }
+}
+
+async function invoke(
+  tool: Tool | undefined,
+  call: FunctionCall,
+  request: TurnRequest,
+): Promise<Invoked> {
+  if (!tool) return { output: { error: `Unknown tool "${call.name}".` }, outcome: 'error' };
+  let args: unknown;
+  try {
+    args = JSON.parse(call.arguments);
+  } catch {
+    return { output: { error: 'Arguments were not valid JSON.' }, outcome: 'error' };
+  }
+  const parsed = tool.input.safeParse(args);
+  if (!parsed.success) {
+    return {
+      output: { error: `Invalid arguments: ${z.prettifyError(parsed.error)}` },
+      outcome: 'error',
+    };
+  }
+  // Counted as it starts, and a call that then fails stays counted.
+  if (isRemote(tool) && request.remoteCall && !(await takeRemoteCall(request.remoteCall))) {
+    return { output: FAILURES.remoteLimit, outcome: 'error' };
+  }
+  try {
+    const context = (signal: AbortSignal): ToolContext => ({
+      botId: request.bot.id,
+      visitorId: request.visitorId,
+      locale: request.context.locale,
+      identity: request.context.identity,
+      source: request.source ?? 'chat',
+      signal,
+    });
+    if (isHttpTool(tool)) {
+      const result = await withTimeout(
+        (signal) => tool[HTTP_CALL](parsed.data, context(signal)),
+        tool.timeoutMs,
+        request.signal,
+      );
+      return httpOutcome(tool, result);
+    }
+    const output = await withTimeout(
+      (signal) => tool.execute(parsed.data, context(signal)),
+      tool.timeoutMs,
+      request.signal,
+    );
+    return { output: output ?? null, outcome: 'ok' };
+  } catch (error) {
+    if (error instanceof ToolTimeoutError) {
+      return { output: FAILURES.timeout, outcome: 'timeout' };
+    }
+    if (request.signal.aborted) throw request.signal.reason;
+    // The developer needs the details; the model and the visitor only learn that it failed. A
+    // remote call's error may quote its URL, headers or the server's answer: its class only.
+    if (isRemote(tool)) {
+      console.error(`[askdare] tool "${tool.name}" failed: ${errorKind(error)}.`);
+    } else {
+      console.error(`[askdare] tool "${tool.name}" failed:`, error);
+    }
+    return { output: FAILURES.failed, outcome: 'error' };
+  }
+}
+
+/** Asks the turn for a remote call; a store that fails refuses it, so limits fail closed. */
+async function takeRemoteCall(remoteCall: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await remoteCall();
+  } catch (error) {
+    console.error(`[askdare] the remote call limits could not be checked: ${errorKind(error)}.`);
+    return false;
+  }
+}
+
+/** An error's class and code, never its message. */
+export function errorKind(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? `${error.name} (${code.slice(0, 40)})` : error.name;
+}
+
+/**
+ * Runs a `search_knowledge` call against the bot's index, under the same timeout and abort rules
+ * as a tool. The output is always wrapped as untrusted (ADR-0025, decision 6).
+ */
+async function search(
+  call: FunctionCall,
+  request: TurnRequest,
+  onPassages: ((passages: readonly Passage[]) => void) | undefined,
+): Promise<{ readonly output: string; readonly outcome: CallOutcome }> {
+  const knowledge = request.bot.knowledge;
+  if (!knowledge?.index) return { output: JSON.stringify(FAILURES.failed), outcome: 'error' };
+  const { index, maxResults } = knowledge;
+  try {
+    const result = await withTimeout(
+      (signal) => searchKnowledge(index, call.arguments, { maxResults, signal }),
+      SEARCH_TIMEOUT_MS,
+      request.signal,
+    );
+    if (result.outcome === 'ok') onPassages?.(result.passages);
+    return result;
+  } catch (error) {
+    if (error instanceof ToolTimeoutError) {
+      return { output: JSON.stringify(FAILURES.timeout), outcome: 'timeout' };
+    }
+    if (request.signal.aborted) throw request.signal.reason;
+    // Database and embedding errors may quote the query: only the kind of error is logged.
+    console.error(`[askdare] search_knowledge failed: ${errorKind(error)}.`);
+    return { output: JSON.stringify(FAILURES.failed), outcome: 'error' };
+  }
+}
+
+/** The developer's `ui` failed or broke a limit: name the tool, never the payload or the result. */
+function uiError(tool: Tool, error: unknown): void {
+  if (error instanceof ToolUiLimitError) {
+    console.error(`[askdare] ui of tool "${tool.name}" was dropped: ${error.message}.`);
+  } else {
+    console.error(`[askdare] ui of tool "${tool.name}" failed:`, error);
+  }
+}
+
+/**
+ * Runs every function call of a step in parallel and returns the outputs to send back. Every call
+ * gets an output, even on failure: a call left without one breaks the conversation (spike S1, E5).
+ * When a successful call's tool defines reply options, the last such call's go to `onReplies`.
+ * The successful calls' UI payloads go to `onUi` in call order once all are done (ADR-0017).
+ */
+export async function executeCalls(
+  calls: readonly FunctionCall[],
+  request: TurnRequest,
+  handlers: {
+    readonly onReplies?: (replies: readonly string[]) => void;
+    readonly onUi?: (ui: ToolUi) => void;
+    /** The passages a `search_knowledge` call returned to the model, for its citations. */
+    readonly onPassages?: (passages: readonly Passage[]) => void;
+  } = {},
+): Promise<CallOutput[]> {
+  const tools = new Map(request.bot.tools.map((tool) => [tool.name, tool]));
+  for (const call of calls) {
+    request.emit({
+      type: 'tool.status',
+      messageId: request.messageId,
+      callId: call.callId,
+      name: call.name.slice(0, 64),
+      state: 'running',
+    });
+  }
+  const succeeded: (StoredToolCall | undefined)[] = [];
+  const outputs = await Promise.all(
+    calls.map(async (call, index): Promise<CallOutput> => {
+      const startedAt = Date.now();
+      let output: string;
+      let outcome: CallOutcome;
+      let status: number | undefined;
+      // Search results are wrapped, and fit, before they get here; they never define cards.
+      let searched = false;
+      if (call.name === SEARCH_KNOWLEDGE && request.bot.knowledge?.index) {
+        ({ output, outcome } = await search(call, request, handlers.onPassages));
+        searched = outcome === 'ok';
+      } else {
+        const result = await invoke(tools.get(call.name), call, request);
+        output = JSON.stringify(result.output);
+        outcome = result.outcome;
+        status = result.status;
+        if (output.length > MAX_OUTPUT_CHARS) {
+          output = JSON.stringify(FAILURES.tooLarge);
+          outcome = 'error';
+        }
+      }
+      const tool = tools.get(call.name);
+      request.onToolCall?.({
+        name: call.name.slice(0, 64),
+        startedAt,
+        durationMs: Date.now() - startedAt,
+        outcome,
+        kind: tool?.kind ?? 'function',
+        ...(status === undefined ? {} : { status }),
+      });
+      request.emit({
+        type: 'tool.status',
+        messageId: request.messageId,
+        callId: call.callId,
+        name: call.name.slice(0, 64),
+        state: outcome === 'ok' ? 'done' : 'error',
+      });
+      if (outcome === 'ok' && !searched) {
+        succeeded[index] = {
+          callId: call.callId,
+          name: call.name,
+          arguments: call.arguments,
+          output,
+        };
+      }
+      return {
+        callId: call.callId,
+        // Failures are askdare's own text; only what the tool returned can be untrusted.
+        output: outcome === 'ok' && !searched ? wrapToolOutput(request.bot, output, tool) : output,
+      };
+    }),
+  );
+  const stored = succeeded.filter((call) => call !== undefined);
+  // In call order once the step's calls are done, so the live turn and a reload agree.
+  if (handlers.onUi) {
+    for (const ui of readToolUi(request.bot.tools, stored, uiError)) handlers.onUi(ui);
+  }
+  // Picked from the outputs as stored, as the history does after a reload (openai/history.ts).
+  const replies = readToolReplies(request.bot.tools, stored, (tool, error) =>
+    console.error(`[askdare] replies of tool "${tool.name}" failed:`, error),
+  );
+  if (replies) handlers.onReplies?.(replies);
+  return outputs;
+}
+
+/**
+ * Answers `suggest_replies` calls with the fixed output. No bot code runs, and the visitor sees no
+ * tool status: the options themselves are the result.
+ */
+export function answerSuggestions(calls: readonly FunctionCall[]): CallOutput[] {
+  return calls.map((call) => ({ callId: call.callId, output: SUGGEST_REPLIES_OUTPUT }));
+}
