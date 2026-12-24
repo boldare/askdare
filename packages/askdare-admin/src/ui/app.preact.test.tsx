@@ -80,6 +80,8 @@ const answers: Record<string, unknown> = {
         input: '<script>x</script>',
         attachments: 0,
         answer: '<b>hi</b>',
+        ai: true,
+        model: 'model-a',
         citations: [],
         reason: 'completed',
       },
@@ -109,6 +111,7 @@ describe('dashboard app', () => {
     await flush();
     expect(root.textContent).toContain('<script>x</script>');
     expect(root.textContent).toContain('<b>hi</b>');
+    expect(root.textContent).toContain('AI-generated · model-a');
     expect(root.querySelector('script, b')).toBeNull();
     render(null, root);
   });

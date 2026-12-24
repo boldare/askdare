@@ -37,6 +37,7 @@ export type {
   BotHandle,
   BotLimits,
   BotSecurity,
+  BotTransparency,
   BotVersion,
   HandoffAvailabilityContext,
   HandoffConfig,

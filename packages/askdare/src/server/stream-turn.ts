@@ -291,7 +291,9 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       const keepText = options.transcript !== undefined || options.recordText === true;
       const shown: string[] = [];
       const citations: ChatTranscriptCitation[] = [];
+      let wrote = false;
       const emit = (event: ProtocolEvent): void => {
+        if (event.type === 'text.delta' && event.delta !== '') wrote = true;
         if (keepText || options.record) {
           if (event.type === 'text.delta') shown.push(event.delta);
           else if (event.type === 'citation') {
@@ -557,6 +559,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           reason: result.reason,
           ...(resumeToken ? { resumeToken } : {}),
           ...(feedback ? { feedback } : {}),
+          ...(bot.transparency.marking && wrote ? { ai: true } : {}),
         });
       };
 
@@ -744,9 +747,11 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             ? { itemId: answerItemId }
             : {}),
           startedAt,
+          model: model ?? bot.model,
           input,
           attachments: options.attachments?.length ?? 0,
           answer: withheld ? undefined : shown.join(''),
+          ai: wrote && !withheld,
           citations: withheld ? [] : citations,
           ...(check ? { check } : {}),
           reason: finishReason,

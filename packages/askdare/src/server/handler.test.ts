@@ -9,7 +9,7 @@ import type { ConversationOwner } from '../conversations/port';
 import type { HistoryReader } from '../conversations/provider-history';
 import { type FakeConversations, fakeConversations } from '../conversations/testing/fake-store';
 import { longConversation } from '../conversations/testing/long-conversation';
-import { AskdareError } from '../errors';
+import { AskdareError, TurnAbortedError } from '../errors';
 import type {
   DiagnoseRequest,
   ModelGateway,
@@ -1163,6 +1163,42 @@ describe('conversation history and deletion', () => {
     return { resumeToken: resume.token, auth: { authorization: `Bearer ${access}` } };
   }
 
+  it('reports a failure, but not a visitor who left while the chat loaded', async () => {
+    const left = new TurnAbortedError('Turn aborted by the caller.');
+    const broken = new Error('the store is down');
+    for (const { error, leaves, reported } of [
+      { error: left, leaves: true, reported: 0 },
+      { error: new DOMException('Aborted', 'AbortError'), leaves: true, reported: 0 },
+      { error: broken, leaves: true, reported: 1 },
+      { error: left, leaves: false, reported: 1 },
+    ]) {
+      const onError = vi.fn();
+      const visitor = new AbortController();
+      const failing = createRequestHandler({
+        bots: [bot],
+        basePath: '/api/chat',
+        assets,
+        conversations: {
+          ...conversations,
+          info: async () => {
+            if (leaves) visitor.abort();
+            throw error;
+          },
+        },
+        gateway: () => gateway,
+        tokens: async () => tokens,
+        limits: createLimits({ store: memoryStore() }),
+        clientIp: () => 'ip',
+        onError,
+      });
+      const { resumeToken, auth } = await grant(OWNER);
+      const request = post('/history', { botId: 'support', resumeToken }, auth);
+      const response = await failing(new Request(request, { signal: visitor.signal }));
+      expect(response.status).toBe(500);
+      expect(onError).toHaveBeenCalledTimes(reported);
+    }
+  });
+
   it('returns the visible messages of an owned conversation', async () => {
     const { resumeToken, auth } = await grant(OWNER);
     const response = await handler(post('/history', { botId: 'support', resumeToken }, auth));
@@ -1968,20 +2004,23 @@ describe('an item store (stateless turns)', () => {
     const end = (turn: ProtocolEvent[]) => turn.find((event) => event.type === 'message.end');
     expect(end(first)).toHaveProperty('feedback');
     expect(end(second)).not.toHaveProperty('feedback');
+    // Both are marked as the model's (ADR-0045), here and in the history.
+    expect(end(first)).toHaveProperty('ai', true);
+    expect(end(second)).toHaveProperty('ai', true);
 
     const history = await guarded(
       post('/history', { botId: 'guarded', resumeToken: created.resumeToken }, headers),
     );
     const { messages } = (await history.json()) as {
-      messages: { role: string; text: string; feedback?: unknown }[];
+      messages: { role: string; text: string; feedback?: unknown; ai?: unknown }[];
     };
     expect(
-      messages.map(({ role, text, feedback }) => [role, text, feedback !== undefined]),
+      messages.map(({ role, text, feedback, ai }) => [role, text, feedback !== undefined, ai]),
     ).toEqual([
-      ['user', 'Hi', false],
-      ['assistant', 'Hello!', true],
-      ['user', 'Your phone?', false],
-      ['assistant', 'Call [phone].', false],
+      ['user', 'Hi', false, undefined],
+      ['assistant', 'Hello!', true, true],
+      ['user', 'Your phone?', false, undefined],
+      ['assistant', 'Call [phone].', false, true],
     ]);
   });
 });

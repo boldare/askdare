@@ -79,6 +79,7 @@ The launcher's short variables on your page (`--a`, `--o` and the like) are inte
 | `message` | `data-role` | `user`, `assistant` |
 | `message` | `data-status` | `streaming`, `done`, `error` |
 | `message` | `data-author` | `person` on a person's message in a [live chat](handoff.md#live-chat) (`data-role` is `assistant`); absent on the bot's answers |
+| `message` | `ai-disclosure` | `ai-autonomous` on an answer the model wrote, unless the bot has [`transparency.marking: false`](configuration.md#transparency) |
 | `attachment` | `data-status` | `uploading`, `ready`, `error`, on files not sent yet; absent in sent messages |
 | `attachment` | `data-kind` | `image`, `pdf`; absent until the chat has recognized the file |
 | `recorder` | `data-state` | `recording`, `transcribing` |

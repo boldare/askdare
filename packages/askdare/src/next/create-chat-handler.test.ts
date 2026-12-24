@@ -490,9 +490,11 @@ describe('hook isolation', () => {
       visitor: onUsage.mock.calls[0]?.[0].visitor,
       conversationId: 'conv_1',
       startedAt: onUsage.mock.calls[0]?.[0].startedAt,
+      model: onUsage.mock.calls[0]?.[0].model,
       input: 'Hi',
       attachments: 0,
       answer: 'Hello!',
+      ai: true,
       citations: [],
       reason: 'completed',
     });

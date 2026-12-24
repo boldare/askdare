@@ -185,6 +185,7 @@ export function applyEvent(
         ...message,
         status: 'done',
         ...(event.feedback ? { feedback: event.feedback } : {}),
+        ...(event.ai ? { ai: event.ai } : {}),
       }));
     default:
       return messages;

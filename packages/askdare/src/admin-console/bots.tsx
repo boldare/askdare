@@ -18,6 +18,7 @@ const SECTION_ICONS: Readonly<Record<string, IconName>> = {
   security: 'lock',
   handoff: 'person',
   forms: 'form',
+  transparency: 'eye',
   widget: 'chat',
 };
 

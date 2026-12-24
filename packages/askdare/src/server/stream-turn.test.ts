@@ -117,10 +117,33 @@ describe('streamTurn', () => {
       { type: 'user.ack', messageId: 'id_1' },
       { type: 'message.start', messageId: 'id_2' },
       { type: 'text.delta', messageId: 'id_2', delta: 'Hi!' },
-      { type: 'message.end', messageId: 'id_2', reason: 'completed' },
+      { type: 'message.end', messageId: 'id_2', reason: 'completed', ai: true },
     ]);
     expect(gateway.created).toEqual(['support/visitor:visitor-1']);
     expect(onUsage).toHaveBeenCalledWith(COMPLETED.usage, 'conv_new', COMPLETED.usage.inputTokens);
+  });
+
+  it('marks no answer when the bot turns marking off, and still reports it as AI (ADR-0045)', async () => {
+    const gateway = fakeGateway(async (request) => {
+      request.emit({ type: 'text.delta', messageId: request.messageId, delta: 'Hi!' });
+      return COMPLETED;
+    });
+    const reports: ChatTranscriptReport[] = [];
+    const { events } = await collect(
+      streamTurn(
+        options({
+          gateway,
+          bot: { ...bot, transparency: { marking: false, selfDisclosure: true } },
+          transcript: (report) => void reports.push(report),
+        }),
+      ),
+    );
+    expect(events.at(-1)).toEqual({
+      type: 'message.end',
+      messageId: 'id_2',
+      reason: 'completed',
+    });
+    await vi.waitFor(() => expect(reports).toMatchObject([{ ai: true, model: 'test-model' }]));
   });
 
   it('sends the cleaned-up reply options before the end of the answer, or none', async () => {
@@ -587,9 +610,11 @@ describe('streamTurn', () => {
           conversationId: 'conv_old',
           itemId: 'msg_answer',
           startedAt: expect.any(Number),
+          model: 'test-model',
           input: 'Where are the docs?',
           attachments: 1,
           answer: 'See the docs [1].',
+          ai: true,
           citations: [{ index: 1, title: 'Docs', url: 'https://example.com/docs' }],
           reason: 'max_steps',
         },
