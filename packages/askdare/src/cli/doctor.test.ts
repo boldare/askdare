@@ -436,7 +436,7 @@ describe('askdare doctor', () => {
       `OPENROUTER_API_KEY=sk-or-test\nCHAT_SECRET=${SECRET}\n`,
     );
     const { text } = await run(app());
-    expect(text).toContain('✓ OPENROUTER_API_KEY is set');
+    expect(text).toContain('! OPENAI_API_KEY is not set, but OPENROUTER_API_KEY is.');
     expect(text).not.toContain('✗ OPENAI_API_KEY');
     expect(text).toContain('✗ .env.local holds secrets but is not in .gitignore.');
   });

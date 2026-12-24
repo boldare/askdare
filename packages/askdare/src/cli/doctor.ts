@@ -157,8 +157,9 @@ async function environment(
         ? ok('OPENAI_API_KEY is set.')
         : env['OPENROUTER_API_KEY']
           ? // Whether the app passes `openRouter()` is the live checks' to say (ADR-0042).
-            ok(
-              'OPENROUTER_API_KEY is set, without OPENAI_API_KEY: only for an app with provider: openRouter() that uses nothing of OpenAI, openaiEmbedder() included.',
+            warn(
+              'OPENAI_API_KEY is not set, but OPENROUTER_API_KEY is. This check can’t tell which one the app needs.',
+              'Fine when createChatHandler has provider: openRouter() and nothing uses OpenAI, openaiEmbedder() included; the live checks below test the key the app uses. Otherwise add OPENAI_API_KEY to .env.local.',
             )
           : fail(
               'OPENAI_API_KEY is not set.',
