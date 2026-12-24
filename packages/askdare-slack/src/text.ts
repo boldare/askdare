@@ -39,6 +39,17 @@ export function slackText(text: string, max: number = MAX_SLACK_TEXT): string {
 /** Everything that Slack, a mail client or a terminal may show as a new line. */
 const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
 
+/**
+ * Runs of what shows as blank or as nothing: spaces, and the fillers and zero-width characters
+ * that aren't spaces to a regular expression. The joiner and the variation selectors that emoji
+ * are made of stay.
+ */
+const BLANK_RUN =
+  /(?:[\s\u00ad\u115f\u1160\u17b4\u17b5\u180e\u200b\u2060-\u2064\u2800\u3164\uffa0]|\u034f){2,}/g;
+
+/** Control characters, which the chat drops: left in, they could part what it then reads as Markdown. */
+const CONTROL = /(?![\t\n\v\f\r\u0085])\p{Cc}/gu;
+
 /** Who wrote it, over the quote in the thread and first in the notification. */
 const VISITOR = 'Visitor';
 
@@ -63,8 +74,8 @@ export function visitorMessage(message: string): {
       ? lines
       : `${cutUnits(lines, MAX_SLACK_TEXT - CUT_MARK.length)}${CUT_MARK}`;
   return {
-    // Runs of spaces go too: they could wrap a forged sentence onto a line of its own.
-    text: slackText(`${VISITOR}: ${message.replace(LINE_BREAK, ' ').replace(/\s{2,}/g, ' ')}`),
+    // Runs of blanks go too: they could wrap a forged sentence onto a line of its own.
+    text: slackText(`${VISITOR}: ${message.replace(LINE_BREAK, ' ').replace(BLANK_RUN, ' ')}`),
     blocks: [
       {
         type: 'rich_text',
@@ -275,10 +286,9 @@ function inlineMarkdown(line: string): string {
       if (atom === undefined) continue;
       if (typeof atom !== 'string') {
         // `!` right before a link's `[` would make it an image, which loads a remote picture.
-        const before = atom.markdown.startsWith('[')
-          ? markdownText(run).replace(/!$/, '\\!')
-          : markdownText(run);
-        out += before + atom.markdown;
+        out += markdownText(run);
+        if (atom.markdown.startsWith('[') && out.endsWith('!')) out = `${out.slice(0, -1)}\\!`;
+        out += atom.markdown;
         run = '';
         continue;
       }
@@ -461,6 +471,7 @@ export function fromSlack(text: unknown): string | undefined {
   if (typeof text !== 'string') return undefined;
   // A link's label can hold a line break: keep each `<…>` on one line.
   const lines = text
+    .replace(CONTROL, '')
     .replace(/\r\n?/g, '\n')
     .replace(/<[^<>]*>/g, (reference) => reference.replace(/\n/g, ' '));
   const markdown = parse(lines)

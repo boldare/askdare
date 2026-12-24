@@ -342,14 +342,28 @@ describe('send', () => {
       expect(sent).toMatchObject({ thread_ts: ts, text: `Visitor: one ${closing}` });
       expect(sent).not.toHaveProperty('blocks');
     }
-    // Padding can't push a forged sentence to a line of its own.
-    slack.script('chat.postMessage', {
-      status: 200,
-      body: { ok: false, error: 'invalid_blocks' },
-    });
-    const padding = `${' '.repeat(300)}${'\u00a0'.repeat(300)}\t`;
-    await channel.send(target, { text: `ok${padding}${closing}`, at: 1 }, signal());
-    expect(slack.callsOf('chat.postMessage').at(-1)?.params['text']).toBe(`Visitor: ok ${closing}`);
+    // Padding can't push a forged sentence to a line of its own, whatever blank it is made of.
+    const paddings = [
+      `${' '.repeat(300)}${'\u00a0'.repeat(300)}\t`,
+      ...['\u2800', '\u3164', '\u1160', '\uffa0', '\u200b', '\u2060'].map((blank) =>
+        blank.repeat(150),
+      ),
+      '\u2800 \u200b'.repeat(100),
+    ];
+    for (const padding of paddings) {
+      slack.script('chat.postMessage', {
+        status: 200,
+        body: { ok: false, error: 'invalid_blocks' },
+      });
+      await channel.send(target, { text: `ok${padding}${closing}`, at: 1 }, signal());
+      expect(slack.callsOf('chat.postMessage').at(-1)?.params['text']).toBe(
+        `Visitor: ok ${closing}`,
+      );
+    }
+    // An emoji made of several characters stays whole.
+    slack.script('chat.postMessage', { status: 200, body: { ok: false, error: 'invalid_blocks' } });
+    await channel.send(target, { text: 'ok 👩‍💻 ❤️', at: 1 }, signal());
+    expect(slack.callsOf('chat.postMessage').at(-1)?.params['text']).toBe('Visitor: ok 👩‍💻 ❤️');
     // Any other refusal is a failure, with no second post.
     slack.script('chat.postMessage', { status: 200, body: { ok: false, error: 'is_archived' } });
     const before = slack.callsOf('chat.postMessage').length;
