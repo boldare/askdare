@@ -76,10 +76,11 @@ The add-on asks for a token that lasts 30 minutes, so a client created before 20
 
 - **The note is private.** Zendesk's default trigger emails a public first comment to the requester. The visitor typed that address, which may not be theirs, and the note holds internal IDs and maybe the conversation. So the visitor gets nothing until your team replies publicly. That first public reply is what reaches them by email.
 - **Plain text, escaped only where Zendesk renders Markdown.** The note goes as the comment's `body`, with no HTML. Live tests on a trial account showed two cases:
-  - **With a requester** (2026-12-15), Zendesk shows the note as plain text. The add-on sends it as typed, so a Markdown link in it stays text, with its address. Escapes would only show as backslashes.
+  - **With a requester** (2026-12-15), Zendesk shows the note as plain text. The add-on escapes nothing in it, so a Markdown link in it stays text, with its address. Escapes would only show as backslashes.
   - **Without a requester** (2026-12-16), the ticket belongs to the OAuth client's agent and Zendesk renders the note as Markdown: a link became clickable under its text, and `**text**` became bold. So the add-on escapes the Markdown in everything the visitor, the model or the signed-in user supplied. Links, images, HTML and emphasis in that text then show as typed, with no visible backslashes. Some formatting, such as a list, can still render. The bot ID, the language, the form's field names and the IDs match fixed patterns and stay as they are.
 
   A form with a required `email` doesn't rule out the second case: the form accepts some addresses the add-on refuses as a requester, such as `a,b@example.com` ([below](#without-a-contact)).
+- **What the add-on didn't write is marked.** Every line of the summary, of a message and of a field with more than one line starts with `>`, so nothing a visitor types can pass for another part of the note. The contact details are marked as typed by the visitor and not verified, unless they are only the signed-in user's address.
 - **The size.** Zendesk cuts comments over 64 kB without an error. The add-on keeps the note under 60,000 bytes. It leaves out the oldest messages first and says how many, and cuts the text itself only when that isn't enough.
 
 ### Without a contact

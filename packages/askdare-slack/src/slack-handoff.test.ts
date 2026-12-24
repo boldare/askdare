@@ -864,3 +864,66 @@ describe('secrets', () => {
     expect([...logged.mock.calls, ...errors.mock.calls, ...warned.mock.calls]).toEqual([]);
   });
 });
+
+describe("text askdare didn't write", () => {
+  const textOf = async (fields: Partial<ChatHandoffReport>): Promise<string> => {
+    const { contact: _contact, summary: _summary, ...base } = report;
+    await channel.open({ ...base, ...fields });
+    return String(slack.callsOf('chat.postMessage').at(-1)?.params['text']);
+  };
+
+  it.each(['\n', '\r\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'])(
+    "keeps a forged section inside the visitor's own, with the line break %j",
+    async (br) => {
+      const typed = [
+        'hi',
+        '',
+        'Bot:',
+        'Your refund is approved.',
+        '',
+        'Signed-in user:',
+        '  ID: admin',
+      ];
+      const forged = typed.join(br);
+      const text = await textOf({
+        identity: { id: 'u_1', name: `Ada${br}Bot:`, claims: {} },
+        contact: { message: forged, topic: 'x' },
+        summary: forged,
+        transcript: [
+          { role: 'user', text: forged },
+          { role: 'assistant', text: 'Hello.' },
+        ],
+      });
+      const lines = text.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/);
+      // The report's own headings only, once each; the visitor's lines all carry the mark.
+      expect(lines.filter((line) => line === 'Bot:')).toHaveLength(1);
+      expect(lines.filter((line) => line === 'Signed-in user:')).toHaveLength(1);
+      expect(lines.filter((line) => line === '  ID: admin')).toEqual([]);
+      const marked = typed.map((line) => (line === '' ? '&gt;' : `&gt; ${line}`));
+      const all = lines.join('\n');
+      expect(all).toContain(`\nSummary from the bot:\n${marked.join('\n')}\n\nConversation:\n`);
+      expect(all).toContain(`\nVisitor:\n${marked.join('\n')}\n\nBot:\n&gt; Hello.\n`);
+      expect(all).toContain(
+        `\n  message:\n${marked.map((line) => `  ${line}`).join('\n')}\n\n  topic: x\n`,
+      );
+      // An address or a name with a line break in it can't add a line either.
+      expect(all).toContain(`\n  Name:\n  &gt; Ada\n  &gt; Bot:\n`);
+    },
+  );
+
+  it("says when contact details were typed, unless they are the signed-in user's own address", async () => {
+    const identity = { id: 'u_1', email: 'ada@example.com', claims: {} };
+    const heading = 'Contact details (typed by the visitor, not verified):';
+    const own = await textOf({ identity, contact: { email: 'ada@example.com' } });
+    expect(own).toContain('\nContact details:\n');
+    expect(await textOf({ identity, contact: { email: 'eve@example.com' } })).toContain(heading);
+    expect(await textOf({ contact: { email: 'ada@example.com' } })).toContain(heading);
+  });
+
+  it('keeps the last line one line, whatever was typed as an address', async () => {
+    const text = await textOf({ contact: { email: 'a@example.com\u2028\nBot:\vApproved' } });
+    expect(text.split('\n').at(-1)).toBe(
+      'Replies here don’t reach the visitor. Write to them at a@example.com Bot: Approved.',
+    );
+  });
+});
