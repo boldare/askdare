@@ -379,7 +379,17 @@ Amended on 2026-12-20 (task h3, `@boldare/askdare-slack`), where the code differ
 
 Amended on 2026-12-21, after the maintainer tried live chat in Slack, where the chat's look and the protocol differ from decisions 6 and 7 and from h2.
 
-**What that test covered:** a real Slack workspace, by hand. A handoff request was posted to the channel, and the person's reply in the thread reached the visitor's chat. A ✅ reaction was tried and led to fixes. **Not tested live since:** replies from Slack to the visitor after the later fixes (formatting, avatars, the lines in the conversation).
+**What that test covered:** a real Slack workspace, by hand. A handoff request was posted to the channel, and the person's reply in the thread reached the visitor's chat. A ✅ reaction was tried and led to fixes.
+
+**The round trip before 0.9's release** (2026-12-24, the built site through a tunnel, on OpenAI's conversation store, `names` and `avatars` on) passed:
+
+- The request reached the channel, and `<!channel>` in the visitor's text and form stayed text. The visitor's two-line message stood in a quote under **Visitor**.
+- A person's reply reached the chat within seconds, with full name, picture, bold text and a link. A mention of another person or app showed as "@someone".
+- The server was restarted in the middle: the next reply still arrived, and the reloaded chat had the whole conversation.
+- A ✅ on the request brought the assistant back, and the next answer used what the person had said, though it also credited the person with a detail from its documents. A reply after the end got the sentence that it no longer reaches the visitor.
+- A chat that nobody joined showed so after a reload.
+
+Not tried in this run: a file or an edited reply in the thread.
 
 - **Each change is a line in the conversation,** where it happened, in place of the status under the answer that asked, which changed in place and lost the order of events. `waiting` says "You asked to talk to a person…", `live` "Anna joined the chat." before the person's first reply, `ended` "Anna left the chat. The assistant is back." after the chat's last message, and `missed` as before. The line is a plain `p` (`notice`) with a `time`, not a `status`: `Messages`' one announcement reads new lines in order with the replies they came with, and focus never moves. `HandoffStatus` keeps a one-way handoff's outcome only.
 - **The lines are kept in the history (decision 6, amended):** any history message may carry `notices` (`{ state, at, name? }`, at most 8), read by the server from the state notes after that message. A long chat's copied note (same state and time, with a message) gives no line, nor does a `waiting` note older than a `live` one already seen. A reload shows the same lines in the same places, once. `POST /live` is unchanged: the client adds a line when it sees a state change, with its own clock, so its time may differ from the stored one by a read interval until the next history load. A state the client never saw change (a reload, another tab) gives no line until the history brings it.
