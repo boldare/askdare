@@ -20,14 +20,14 @@ const MARKER = /^【(?:untrusted_tool_result(?:\.\w+|\[\d+\])*|\d+(?::\d+)*†[^
 /** What may stand before a code fence on its line: indentation, quotes and list markers. */
 const FENCE_PREFIX = /^[\s>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*$/;
 const PREFIX_CHAR = /[\s>*+\-\d.)]/;
-const INDENTED = /^(?: {4}| {0,3}\t)/;
 /** The longest line start that is looked at. */
 const PREFIX_LIMIT = 64;
 
 /**
  * Whether the end of a text is inside Markdown code, one character at a time, so it works across
  * deltas. A simple reading that leans towards "code": a backtick without its pair opens a span
- * until the paragraph ends, and an indented line counts as code in a list too.
+ * until the paragraph ends. An indented line is not code: that is how lists nest, and the markers are
+ * narrow enough for the rare block of indented code.
  */
 class CodeTracker {
   #fence: { readonly char: string; readonly size: number } | undefined;
@@ -37,7 +37,6 @@ class CodeTracker {
   #run = { char: '', size: 0, startsLine: false };
   /** The line so far while it holds only what may precede a fence. */
   #prefix: string | undefined = '';
-  #indented = false;
   /** On the line that opened the fence. */
   #opening = false;
   /** The line closes the fence if nothing else follows. */
@@ -45,7 +44,7 @@ class CodeTracker {
 
   inCode(): boolean {
     this.#endRun();
-    return this.#fence !== undefined || this.#span > 0 || this.#indented;
+    return this.#fence !== undefined || this.#span > 0;
   }
 
   read(text: string): void {
@@ -69,13 +68,12 @@ class CodeTracker {
       // A blank line ends the paragraph, and a span can't cross it.
       if (this.#prefix !== undefined && /^[\s>]*$/.test(this.#prefix)) this.#span = 0;
       this.#prefix = '';
-      this.#indented = this.#opening = this.#closing = false;
+      this.#opening = this.#closing = false;
       return;
     }
     if (char.trim() !== '') this.#closing = false;
     if (this.#prefix === undefined) return;
     const prefix = this.#prefix + char;
-    if (INDENTED.test(prefix)) this.#indented = true;
     this.#prefix = PREFIX_CHAR.test(char) && prefix.length <= PREFIX_LIMIT ? prefix : undefined;
   }
 

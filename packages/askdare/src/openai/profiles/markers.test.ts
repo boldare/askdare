@@ -17,6 +17,13 @@ describe('citation markers of a provider', () => {
     ['The plan costs 10 EUR【untrusted_tool_result.results[0].text】.', 'The plan costs 10 EUR.'],
     ['One【4†source】 two【12:0†file.md】', 'One two'],
     ['Done `a` and【untrusted_tool_result.results[12].text】 `b`.', 'Done `a` and `b`.'],
+    // Indentation is how lists nest, so it never counts as code.
+    [
+      '- Basic\n    - Costs 10 EUR【untrusted_tool_result.results[0].text】',
+      '- Basic\n    - Costs 10 EUR',
+    ],
+    ['- Basic\n\t- Costs 10 EUR【4†source】', '- Basic\n\t- Costs 10 EUR'],
+    ['1. Basic\n\n    Costs 10 EUR【4†source】', '1. Basic\n\n    Costs 10 EUR'],
     // An opening backtick without its pair ends with the paragraph.
     ['A ` alone.\n\nOne【4†source】.', 'A ` alone.\n\nOne.'],
     ['```js\nconst a = 1;\n```\nOne【4†source】.', '```js\nconst a = 1;\n```\nOne.'],
@@ -45,7 +52,6 @@ describe('citation markers of a provider', () => {
     'Run:\n\n```\n【4†source】\n\n【untrusted_tool_result.results[0].text】\n```\n',
     '~~~md\n```\n【4†source】\n~~~\n',
     '- Run:\n  ```sh\n  a\n\n  【4†source】\n  ```',
-    'Run:\n\n    【4†source】',
   ])('leave ordinary text alone: %s', (text) => {
     expect(stripMarkers(text)).toBe(text);
     expect(streamed(text)).toEqual(new Set([text]));
