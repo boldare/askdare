@@ -381,8 +381,7 @@ export function createLimits(options: LimitsOptions): Limits {
     historyTokens: number,
   ): Promise<TurnReservation> => {
     const { limits } = bot;
-    const perCall =
-      historyTokens +
+    const own =
       textTokens(keys.inputChars) +
       limits.maxOutputTokens +
       (keys.attachmentTokens ?? 0) +
@@ -390,6 +389,12 @@ export function createLimits(options: LimitsOptions): Limits {
     // The content of every search the turn may run, once: `perTurn` bounds them across its calls
     // (ADR-0038, decision 3). Settled with the rest on real usage.
     const searches = bot.webSearch ? bot.webSearch.limits.perTurn * WEB_SEARCH_TOKENS : 0;
+    // A long history can be more than a whole day's budget (a live chat of 100 long messages, or
+    // a low budget). Held in full it would refuse every turn, and only a turn's real usage
+    // corrects it. So it brings a turn to three quarters of the smallest budget at most: a day
+    // that others began still has room for it, and never for two such turns at once.
+    const most = Math.floor(Math.min(...list.map((budget) => budget.limit)) * 0.75);
+    const perCall = own + Math.min(historyTokens, Math.max(0, most - own - searches));
     await reserve(list, perCall + searches);
     let reserved = perCall + searches;
 

@@ -274,16 +274,62 @@ describe('budgets', () => {
     },
   );
 
-  it('refuses the turn after a live chat longer than the budget left', async () => {
+  it.each([
+    ['its default budgets', {}],
+    ['a low budget per IP', { dailyTokensPerIp: 5_000 }],
+    ['a budget for all below the one per IP', { dailyTokens: 6_000 }],
+  ])('answers again on a fresh day after a very long live chat, with %s', async (_, own) => {
+    const { limits, advance } = setup();
+    const some = createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: { ...own, maxOutputTokens: 500 },
+    });
+    const first = await limits.beginTurn(some, turn('ip', 'v'));
+    await first.settle(usage(40, 25), 'conv_1');
+    for (let index = 0; index < 100; index += 1) await limits.countLiveText('conv_1', 4_100);
+    advance(24 * 60 * 60_000);
+    // Others were here first today: the bot doesn't need the whole day's budget to answer.
+    const other = await limits.beginTurn(some, turn('ip', 'w'));
+    await other.settle(usage(700, 100), 'conv_2');
+    const back = await limits.beginTurn(some, turn('ip', 'v', 'conv_1'));
+    // The model read far more than the estimate held, as may happen once a day: it is charged.
+    await back.settle(usage(150_000, 50), 'conv_1');
+    advance(24 * 60 * 60_000);
+    // Its size is real by now, and still above a low budget: the next day answers again.
+    await expect(limits.beginTurn(some, turn('ip', 'v', 'conv_1'))).resolves.toBeDefined();
+  });
+
+  it('lets one very long conversation at once onto a budget, and no other once it settled', async () => {
+    const { limits, advance, spent } = setup();
+    for (const id of ['conv_1', 'conv_2', 'conv_3']) {
+      await limits.countLiveText(id, 400_000);
+    }
+    const starts = await Promise.allSettled(
+      ['conv_1', 'conv_2', 'conv_3'].map((id) => limits.beginTurn(bot, turn('ip', id, id))),
+    );
+    expect(starts.map((start) => start.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
+    expect(await spent()).toBe(450);
+    advance(24 * 60 * 60_000);
+    const alone = await limits.beginTurn(bot, turn('ip', 'conv_1', 'conv_1'));
+    await alone.settle(usage(200_000, 50), 'conv_1');
+    await expect(limits.beginTurn(bot, turn('ip', 'conv_2', 'conv_2'))).rejects.toMatchObject({
+      code: 'budget_exceeded',
+    });
+  });
+
+  it('refuses the turn after a long live chat when the day has little left', async () => {
     const { limits, advance, spent } = setup();
     const first = await limits.beginTurn(bot, turn('ip', 'v'));
-    await first.settle(usage(40, 25), 'conv_1');
+    // More than a quarter of the 600 per IP.
+    await first.settle(usage(340, 25), 'conv_1');
     await limits.countLiveText('conv_1', 1_000);
     advance(61_000);
     await expect(limits.beginTurn(bot, turn('ip', 'v', 'conv_1'))).rejects.toMatchObject({
       code: 'budget_exceeded',
     });
-    expect(await spent()).toBe(65);
+    expect(await spent()).toBe(365);
   });
 
   it('estimates the next turn from the last model call of a tool-using turn', async () => {
