@@ -10,23 +10,11 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PUBLISHED_PACKAGES } from './published-packages.mjs';
 
 const repo = join(import.meta.dirname, '..');
 const dryRun = process.argv.includes('--dry-run');
 const mode = process.env['NPM_RELEASE_MODE'] === 'publish' ? 'publish' : 'stage';
-const PACKAGES = [
-  'packages/askdare',
-  'packages/askdare-upstash',
-  'packages/askdare-otel',
-  'packages/askdare-postgres',
-  'packages/askdare-admin',
-  'packages/askdare-s3',
-  'packages/askdare-mcp',
-  'packages/askdare-hubspot',
-  'packages/askdare-slack',
-  'packages/askdare-ai-sdk',
-  'packages/askdare-ag-ui',
-];
 
 const run = (command, args, cwd) =>
   execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -67,7 +55,7 @@ function announce(name, version) {
 }
 
 let released = 0;
-for (const dir of PACKAGES) {
+for (const { dir } of PUBLISHED_PACKAGES) {
   const {
     name,
     version,
