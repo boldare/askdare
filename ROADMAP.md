@@ -201,7 +201,7 @@ Scheduled on 2026-12-11: the track runs from now, beside the core releases. It i
 - **Users, roles and configuration management in the studio:** drafts, publish, rollback, invitations and the audit log, with roles limited to a client's space.
 
 In this order:
-- [**s12**](tasks/studio-s12-audit-and-spike.md), an audit and then a spike. The audit comes first and covers:
+- **s12**, an audit and then a spike. **Done:** see its [audit](spikes/s12-studio/AUDIT.md) and [findings](spikes/s12-studio/FINDINGS.md), a go for the port. The audit comes first and covers:
   - everything that assumes bots are fixed code: the handler's startup checks, `server/handler.ts`'s bot map, `getChatConfig` and `getEmbedConfig`, `embedPath` in `proxy.ts`, the console, `doctor`, limits and the loader;
   - each `BotDefinition` field: database, registry by name, or code only;
   - state keyed by bot (sealed grants, budgets, admin records, resume, prompt versions) across a new revision, a deleted bot and a recreated one;
