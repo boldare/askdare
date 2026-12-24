@@ -62,21 +62,20 @@ export interface OpenRouterOptions {
 const BASE_URL = 'https://openrouter.ai/api/v1';
 
 /**
- * What rests on OpenRouter's docs and on spike S6b until the live run of ADR-0042 confirms it. Each
- * line is one assumption: change it here, and the startup checks, requests and tests follow.
+ * What the live run of ADR-0042 confirmed (2026-12-24, "What the run decided"). Change a line with
+ * evidence only: the startup checks, requests and tests follow it.
  */
 export const OPENROUTER_CAPABILITIES: ProfileCapabilities = {
-  // Pending (`settings` probe). OpenRouter documents both `model.reasoning.effort` and
-  // `model.verbosity`; list the ones that change something.
-  modelSettings: [],
-  // Pending: an image and a PDF have to be read before bots may take attachments here.
+  // OpenRouter also takes `model.verbosity`, but on Claude it didn't change the answers' length.
+  modelSettings: ['model.reasoning.effort'],
+  // Claude reads images and PDFs here, but not every listed model does (GLM 5.3 takes text only).
   inlineFiles: false,
 };
 
 /**
- * Pending (`replay` probe): whether encrypted reasoning comes back without asking. Every upstream
- * S6b tried accepted the field, and leaving it out where it is needed would lose the reasoning
- * between steps. An empty list stops sending it.
+ * Asks for encrypted reasoning. The live run saw no difference without it, on one conversation per
+ * model. Every upstream accepted the field, and leaving it out where it is needed would lose the
+ * reasoning between steps, so it stays. An empty list stops sending it.
  */
 export const OPENROUTER_INCLUDE: readonly string[] = ['reasoning.encrypted_content'];
 
@@ -122,9 +121,9 @@ const configuration = (advice: string): Classification => ({ kind: 'configuratio
 
 /**
  * What an OpenRouter error means (ADR-0042, decision 5). The status and `error_type` decide; the
- * message only where neither says enough. Pending: S6b recorded the shapes of an unknown model, a
- * bad key and an overflow before `error_type` was documented, and 402, 403, 429 and 503 rest on the
- * docs (https://openrouter.ai/docs/api_reference/errors-and-debugging, checked 2026-12-24).
+ * message only where neither says enough. The live run (2026-12-24) recorded an unknown model, a bad
+ * key and an overflow, none with an `error_type`; 402, 403, 429 and 503 rest on the docs
+ * (https://openrouter.ai/docs/api_reference/errors-and-debugging, checked 2026-12-24).
  */
 export function classifyOpenRouter(failure: UpstreamFailure): Classification {
   const { status, type } = failure;

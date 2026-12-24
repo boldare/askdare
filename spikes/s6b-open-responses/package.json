@@ -7,7 +7,8 @@
     "typecheck": "../../node_modules/.bin/tsc -p tsconfig.json",
     "test": "node --test selftest.ts",
     "start": "node --env-file-if-exists=.env s6b.ts",
-    "probe:openrouter": "node --env-file-if-exists=.env s6b.ts or-haiku,or-sonnet,or-glm",
+    "preflight": "node --env-file-if-exists=.env preflight.ts",
+    "probe:openrouter": "node --env-file-if-exists=.env s6b.ts or-haiku,or-sonnet,or-glm-low",
     "probe:helpingio": "node --env-file-if-exists=.env s6b.ts helpingio-haiku"
   },
   "dependencies": {

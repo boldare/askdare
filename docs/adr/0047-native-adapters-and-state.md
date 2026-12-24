@@ -1,6 +1,6 @@
 # ADR-0047: Claude directly from Anthropic, a provider and key per bot, and where conversation state lives
 
-- **Status:** Accepted on 2026-12-24 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-24)). Decisions 3 and 4 come from Anthropic's docs, not from a run: the spike in decision 9 confirms or amends them before task 4 is built. ADR-0042 is still Proposed (see [What depends on ADR-0042](#what-depends-on-adr-0042)); its code is on `release/0.10`.
+- **Status:** Accepted on 2026-12-24 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-24)). Decisions 3 and 4 come from Anthropic's docs, not from a run: the spike in decision 9 confirms or amends them before task 4 is built. What this ADR takes from ADR-0042 is listed below (see [What depends on ADR-0042](#what-depends-on-adr-0042)); its code is on `release/0.10`.
 - **Date:** 2026-12-24
 - **Extends:** [ADR-0024](0024-conversation-store.md) (native content in stored items), [ADR-0026](0026-provider-path.md) (its conditions for a native adapter) and [ADR-0042](0042-provider-profiles.md), decision 1 (one provider per handler). Their texts stay as they are.
 - **Amends:** ADR-0026, decision 5, in five points: the public port is one model call, not `ModelGateway` (decision 1); a bot's instructions go in `system` even when they change between turns (decision 3); knowledge keeps askdare's own citation markers instead of `search_result` blocks, unless the spike says otherwise; server-side fallback after a refusal is opt-in (both decision 4); and voice and moderation may come from another provider (decision 6).
@@ -278,11 +278,11 @@ And for any provider like it:
 
 ## What depends on ADR-0042
 
-ADR-0042 is still Proposed: it waits for its probes, to verify models. The smoke test passed on 2026-12-24. It moved from 0.9 to 0.10 on 2026-12-24.
+ADR-0042 is accepted, and OpenRouter ships in 0.9. Its probes passed on 2026-12-24.
 
 | Part of this ADR | Depends on ADR-0042? | If ADR-0042 is rejected |
 | --- | --- | --- |
-| The `provider` option and the opaque `ModelProvider` (decision 5) | **Yes** | 0.10 introduces both, with the same shape. They don't need OpenRouter |
+| The `provider` option and the opaque `ModelProvider` (decision 5) | **Yes** | 0.9 introduces both, with OpenRouter |
 | Startup checks per bot and provider, the four error kinds, `costUsd` | **Yes**; the code is on `feat/openrouter-profile` | That code moves here, without the OpenRouter preset: about one more medium task |
 | `openRouter()` in a resolver or as a fallback | **Yes** | Left out. OpenAI and Anthropic remain |
 | The port, native items, the prefix rule, the Claude adapter (1 to 4) | No: they rest on ADR-0024 and ADR-0026, both accepted | Nothing changes |

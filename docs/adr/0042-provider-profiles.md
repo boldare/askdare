@@ -1,6 +1,6 @@
 # ADR-0042: Provider profiles in the public API: `openRouter()`, and what a provider must pass to be listed
 
-- **Status:** Proposed, for 0.10 (moved from 0.9 on 2026-12-24). The live smoke test passed that day on Claude Haiku 5.5 and Claude Sonnet 5.6. The probes have not run yet: every result marked **pending** waits for them, and helping.io's for a key.
+- **Status:** Accepted, for 0.9. The probes ran on OpenRouter on 2026-12-24; helping.io's wait for a key, and it isn't listed whatever they show (decision 9).
 - **Date:** 2026-12-22
 - **Extends:** [ADR-0026](0026-provider-path.md), decisions 2, 3, 6 and 7. That ADR settled the mechanism (a profile of `src/openai/`, stateless, for verified models only); this one settles what an app writes. The accepted text stays as it is.
 - **Extended by:** [ADR-0047](0047-native-adapters-and-state.md): `provider` also takes a function that picks a provider and key per bot (decision 1 here).
@@ -19,12 +19,12 @@ ADR-0026 says a second provider is a profile of the existing gateway, but not wh
 | | OpenAI | OpenRouter | helping.io `/stateless/v1` |
 | --- | --- | --- | --- |
 | `store: false` | Nothing kept as application state; abuse logs up to 30 days unless the organisation has ZDR | The only mode: `store: true` and `previous_response_id` answer 400 | **Accepted, but the response is stored anyway** |
-| Encrypted reasoning without `include` | Returned by default in stateless mode; the `include` value is still accepted | Documented with `include`; without it: **pending** | Documented with `include`; without it: **pending** |
+| Encrypted reasoning without `include` | Returned by default in stateless mode; the `include` value is still accepted | Documented with `include`. The run never got `encrypted_content`, with or without it: Claude's reasoning comes with a `signature` | Documented with `include`; without it: **pending** |
 | Prompt caching for Claude | — | Top-level `cache_control`; `session_id`, else `prompt_cache_key`, keeps requests on one upstream | Automatic |
 | Canonical error | `error.code` | Top-level `error_type`; the Responses `code` loses detail | `error.code` |
 | No credits | 429 `insufficient_quota` | 402; also a 402 with `Retry-After` when requests in flight reserve the balance | 402 `insufficient_credits` |
 | Charged cost in the response | No | `usage.cost`, in USD | `helpingio:cost.credits`, a string; 1 credit is 1 USD |
-| Strict tool schema without `additionalProperties: false` | 400 | Accepted in November; now **pending** | 400 |
+| Strict tool schema without `additionalProperties: false` | 400 | Accepted, in November and in December | 400 |
 
 ## Decision
 
@@ -108,8 +108,8 @@ export const { GET, POST, DELETE, OPTIONS } = createChatHandler({
 | `eval.grader` on a model without `structuredOutputs` | Decision 8 | "pick a model with structured outputs" |
 | `model.reasoning.effort`, `model.verbosity` | Refused only if the profile doesn't list them (ADR-0036, decision 5) | "not supported on this provider" |
 
-- **Model settings:** OpenRouter documents both and lists both for the Claude models. Whether they change anything is **pending** (`settings` probe); the profile lists only what the probe confirms.
-- **Attachments with a file store** go inline, as ADR-0037 built them. OpenRouter wasn't tested with inline files, and these probes don't cover it: o1 tests an image and a PDF before the docs promise either, and otherwise refuses `attachments` too.
+- **Model settings:** OpenRouter documents both and lists both for the Claude models. The profile lists only what the `settings` probe confirmed: `model.reasoning.effort` (below), not `model.verbosity`, which didn't change the length of Claude's answers.
+- **Attachments with a file store** go inline, as ADR-0037 built them. The live smoke test read an image and a PDF on both Claude models, but GLM 5.3 takes text only, and the profile's capability holds for every model. So `attachments` stay refused until the model map can say it per model.
 - **ADR-0029 decision 8's open question** (a compaction fallback) stays open. The verified models have windows of about a million tokens, and `maxTurns` bounds a conversation long before that.
 - **Knowledge still reaches OpenAI:** `openaiEmbedder()` embeds each search query with `OPENAI_API_KEY`. An app that wants no OpenAI at all writes its own `Embedder`. The docs must say so, or "we moved to OpenRouter" is half true.
 
@@ -132,7 +132,7 @@ The profile's classifier runs before today's mapping. It reads the HTTP status a
 
 - **A message blocked by a guardrail doesn't stay in the way.** The provider checks earlier messages again, so when the turn's first model call is blocked, a developer note (`[askdare:blocked]`) is stored after the message, and later turns and compaction skip both. The history still shows the message. A block after a tool call leaves everything in place: the conversation then needs a new start.
 - A 403 is no longer always about the key, so the log line says "key, budget or guardrail".
-- The recorded shapes for an unknown model, a bad key and an overflow are **pending** (`errors`, `overflow`). 402, 429 and 503 are not provoked by the probes, so those rows rest on the docs.
+- The run recorded an unknown model (400, "… is not a valid model ID"), a bad key (401) and an overflow (400, "maximum context length is …", with or without `truncation: 'auto'`), without an `error_type`, so the message decides for the first and the last. 402, 429 and 503 are not provoked by the probes, so those rows rest on the docs.
 - **`doctor`** on a profile checks that the key is set and valid (`GET /key`, free, which also returns the remaining limit), that each bot's model exists (`GET /models`, free), and that one small request routes under the profile's `routing` (a fraction of a cent). It warns when the key has no credit limit.
 
 ### 6. Usage and cost
@@ -147,26 +147,37 @@ The profile's classifier runs before today's mapping. It reads the HTTP status a
 ### 7. Shared guards
 
 - **`【…】` markers** are stripped in the stream mapper, on the server, so the React entry pays nothing. A marker can span two deltas, so the mapper holds text back from `【` until `】` or 200 characters, whichever comes first, and then releases what isn't a marker. It runs on profiles only: OpenAI's own citations are handled already.
-- **A tool call written as text.** Issue #323 saw Claude Haiku write "[Tool call: get_current_time …]" when `tool_choice` was `'none'`. Since then the library adds a rule to the forced last step (`LAST_STEP_RULE`), for every provider. Whether that is enough on Haiku, Sonnet and GLM is **pending** (`finalStep`, with and without the rule). If a model still does it, that model isn't verified. The library doesn't add a filter for it: guessing which brackets are a leaked call would eat real answers.
+- **A tool call written as text.** Issue #323 saw Claude Haiku write "[Tool call: get_current_time …]" when `tool_choice` was `'none'`. Since then the library adds a rule to the forced last step (`LAST_STEP_RULE`), for every provider. It is enough on Haiku, Sonnet and GLM: with it, each answered in text and none wrote a call. Without it, both Claude models answered nothing, and GLM at a low effort wrote its call into the answer. A model that still writes a call isn't verified. The library doesn't add a filter for it: guessing which brackets are a leaked call would eat real answers.
 - **Strict schemas need no change.** Checked in code: `defineTool` and `httpTool` schemas are closed by the SDK's Zod helper, which throws on an open object, and `mcpTools` sends `strict: false` for a schema that isn't strict-compatible. So the 400 that helping.io and OpenAI return for an open strict schema can't be reached from an app.
 
 ### 8. The eval grader
 
 **Recommended:** allowed on a profile only for a model with `structuredOutputs: true`; refused at startup otherwise. The grader's request adds `provider.require_parameters: true`, so OpenRouter can't route it to an upstream that ignores the schema. Under the strict routing that leaves Google Vertex for Haiku and Sonnet, since Bedrock doesn't list structured outputs.
 
-Whether it works for the verified models is **pending** (`grader`, three runs each). `readVerdicts` already treats output that misses the schema as "not graded", so a wrong entry costs a report, never a false pass.
+It works on both Claude models (3 of 3 runs each, served by Google); GLM 5.3 kept the schema in 2 of 3, so its entry has no `structuredOutputs`. `readVerdicts` already treats output that misses the schema as "not graded", so a wrong entry costs a report, never a false pass.
 
 ### 9. The verified list, and the criteria for it
 
-**No model is verified for 0.9 yet.** The run is prepared:
+**Three models are verified on OpenRouter.** Our run of 2026-12-24, with the routing of decision 2, prompt caching on for the Claude models, and `reasoning.effort: 'low'` on GLM 5.3:
 
-| Endpoint | Model | Stream | Parallel calls | `suggest_replies` | Forced last step | Reasoning replay | Cache hit, 20 turns | Errors | Grader | Cost |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| OpenRouter | `anthropic/claude-haiku-5.5` | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| OpenRouter | `anthropic/claude-sonnet-5.6` | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| OpenRouter | `z-ai/glm-5.3` | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| helping.io | `anthropic/claude-haiku-5-5` | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| | `anthropic/claude-haiku-5.5` | `anthropic/claude-sonnet-5.6` | `z-ai/glm-5.3` |
+| --- | --- | --- | --- |
+| Stream: events and usage the library reads | yes | yes | yes, without `cache_write_tokens` |
+| Three calls in one step, valid arguments | yes | yes | yes |
+| Turns finished, of 20 | 20 | 20 | 20 |
+| `suggest_replies` after the answer, turns of 20 | 19 | 17 | 17 |
+| Forced last step with our note: text, no call written as text | yes | yes | yes |
+| The same without the note | empty answer | empty answer | a call written as text |
+| Own reasoning and calls accepted back | yes | yes | yes |
+| Input tokens from the cache, 20 turns | 93.5 % | 91.2 % | 92.9 % |
+| First text, median of 20 turns | 0.9 s | 2.2 s | 0.5 s |
+| Charged per turn | 0.0003 USD | 0.0059 USD | 0.0007 USD |
+| Grader's schema kept, of 3 | 3 | 3 | 2, without an effort |
+| Image and PDF | yes | yes | text only |
+| `pnpm smoke openrouter` | 7 of 7, also with `low` | 7 of 7, also with `low` | 6 of 6, twice, without the image and PDF |
 
+- **GLM 5.3 is verified with `reasoning: { effort: 'low' }` only.** At its own default it can spend the whole output limit on reasoning and write nothing: 4 of 4 requests at 1,024 output tokens (askdare's default limit) and 6 of 8 at 1,500 were empty, and of 8 at 4,000 one was cut off. At `low`, 8 of 8 finished within 1,024. The 20 turns of short support answers passed at both, so a conversation alone doesn't show the problem.
+- **helping.io's row stays open** (no key).
 - **Why these three:** Haiku passed in November and is the cheapest Claude; Sonnet is the step up in quality; GLM 5.3 is an open-weight model with many upstreams that keep nothing. `openai/gpt-oss-120b` failed in November and isn't run again.
 - **The criteria** are in [Model providers](../providers.md) and apply to any provider that asks:
   1. our own run of the probes, with its date and numbers;
@@ -174,7 +185,7 @@ Whether it works for the verified models is **pending** (`grader`, three runs ea
   3. an option that keeps no conversation content at the provider;
   4. errors that map to the classifier;
   5. a live run in the release gate.
-- **OpenRouter** meets 2 and 3 on paper; 1, 4 and 5 are pending.
+- **OpenRouter** meets all five; 2 and 3 on paper. Of the errors, 402, 403, 429 and 503 rest on its docs, since the probes don't provoke them.
 - **helping.io doesn't meet 2 and 3 today,** whatever the run shows. Its DPA is available on request, not public, and its docs say that a response sent with `store: false` "is stored anyway". **Recommended:** run the probes and publish the numbers, don't list it in 0.9, and look again in 0.10 if those two change.
 - **helping.io's stateful `/v1`** (`previous_response_id`, branching) is a third state mode, not a profile. It belongs to 0.10's task x1 (ADR-0047, reserved) and isn't decided here.
 
@@ -212,23 +223,22 @@ From public pages on 2026-12-22. "Not found" means no public page we read says s
 ## Consequences
 
 - An app moves a bot to Claude with one option and its own store, and learns at startup, not from a visitor, what it loses.
-- 0.9-o1 can start on everything that isn't pending. It must not publish a verified model before the run.
 - The docs' list is the product promise, and it ages: OpenRouter's upstreams, prices and retention terms change without a release of ours. Each entry carries its date, and the release gate runs it again.
 - The strict routing can make a model unavailable (503) when its last upstream without retention goes away. We prefer that to quietly sending conversations elsewhere.
-- An intermediary sees every conversation in clear text. [THREAT_MODEL.md](../../THREAT_MODEL.md) says so (T50).
+- An intermediary sees every conversation in clear text. [THREAT_MODEL.md](../../THREAT_MODEL.md) says so (T51).
 - `ModelProvider` is opaque, so a team with its own gateway can't plug it in before `openResponses` is public.
 
-## What is pending
+## What the run decided
 
-The run in [`spikes/s6b-open-responses/`](../../spikes/s6b-open-responses/FINDINGS.md), one command per endpoint, with a guard that refuses a request before it can pass 4.50 USD (OpenRouter) and 1.20 USD (helping.io). It decides:
+The run in [`spikes/s6b-open-responses/`](../../spikes/s6b-open-responses/FINDINGS.md) on 2026-12-24 cost 0.55 USD, repeats and live tests included, under its 4.50 USD cap. It confirmed the recommendations above, and settled what they left open:
 
-1. the table in decision 9, with the cost per endpoint;
-2. `include` for encrypted reasoning: sent on the profile only if `replay` shows it is needed;
-3. which model settings the profile lists (decision 4) and which models may grade (decision 8);
-4. the map values the docs give for each model;
-5. the classifier's recorded shapes (decision 5).
+1. The table in decision 9.
+2. `include` for encrypted reasoning makes no difference that we saw. The profile keeps sending it: every upstream accepts it, and one conversation per model is too little to drop it.
+3. **`model.reasoning.effort` works, `model.verbosity` doesn't do what it says.** In five runs each on Haiku and Sonnet, `high` always spent reasoning tokens (15 to 422) and `low` never did. `verbosity: 'low'` and `'high'` left the answers' length within the spread of the default. So the profile lists the first and still refuses the second. Which models may grade: both Claude models.
+4. The map values: `replies: 'after'` for all three; `promptCache` and `structuredOutputs` for the Claude models only.
+5. The classifier recognizes all three recorded errors.
 
-If a result contradicts a recommendation above, the recommendation changes before this ADR is accepted.
+Still open: helping.io's run, and 402, 403, 429 and 503 on OpenRouter as they really arrive.
 
 ## Alternatives considered
 

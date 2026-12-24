@@ -196,7 +196,7 @@ function probe(args: string[], env: Record<string, string>): Promise<{ code: num
 }
 
 for (const [provider, keyName, endpoints] of [
-  ['openrouter', 'OPENROUTER_API_KEY', 'or-haiku,or-sonnet,or-glm'],
+  ['openrouter', 'OPENROUTER_API_KEY', 'or-haiku,or-sonnet,or-glm-low'],
   ['helpingio', 'HELPINGIO_API_KEY', 'helpingio-haiku'],
 ] as const) {
   test(`every experiment runs against the mock: ${provider}`, async (t) => {
