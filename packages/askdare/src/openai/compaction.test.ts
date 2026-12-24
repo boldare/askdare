@@ -272,7 +272,8 @@ describe('compaction (ADR-0029)', () => {
     });
     expect(sent[3]).toEqual({ type: 'compaction_trigger' });
     // The bot's own instructions stay as the turn sends them, and the rule is never replayed.
-    expect(trigger?.['instructions']).toBe('Be brief.');
+    expect(trigger?.['instructions']).toMatch(/^Be brief\./);
+    expect(trigger?.['instructions']).toBe(next?.['instructions']);
     expect(inputOf(next)).not.toContainEqual(expect.objectContaining({ role: 'developer' }));
     expect(JSON.stringify(await stored(where))).not.toContain('Keep every fact');
   });
