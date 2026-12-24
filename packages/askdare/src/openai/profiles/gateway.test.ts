@@ -283,6 +283,72 @@ describe('a turn on OpenRouter', () => {
   });
 });
 
+describe('an upstream that breaks its word', () => {
+  /** The stream with another finished message, and other fields, in its terminal event. */
+  const finished = (list: readonly FixtureEvent[], fields: Body): FixtureEvent[] =>
+    list.map((event) =>
+      event.type === 'response.completed'
+        ? { ...event, response: { ...(event['response'] as Body), ...fields } }
+        : event,
+    );
+  const message = (text: string) => ({
+    id: 'msg_1',
+    type: 'message',
+    role: 'assistant',
+    status: 'completed',
+    content: [{ type: 'output_text', text, annotations: [] }],
+  });
+
+  it('never runs a function called on the last step, and makes no step after it', async () => {
+    const execute = vi.fn(() => ({}));
+    const pay = defineTool({ name: 'pay', description: 'd', input: z.object({}), execute });
+    answers(events(callEvents('pay', {}, 'Let me see.')));
+    const { result, store, conversationId } = await run({
+      definition: { tools: [pay], limits: { maxSteps: 6 } },
+      request: { reserveCall: async () => false },
+    });
+    await expect(result).resolves.toMatchObject({ reason: 'max_steps' });
+    expect(sent).toHaveLength(1);
+    expect(execute).not.toHaveBeenCalled();
+    // The call is stored with an output, so the next turn's history is valid.
+    const { items } = await store.page(conversationId, { limit: 10 });
+    expect(items.at(-1)).toMatchObject({
+      type: 'call_output',
+      callId: 'call_1',
+      output: expect.stringContaining('Not run'),
+    });
+  });
+
+  it.each([
+    [['Hello', ' there'], 'Hello there'],
+    [[], undefined],
+  ])('stores the text it streamed, not another one: %j', async (deltas, stored) => {
+    answers(events(finished(textTurnEvents(deltas), { output: [message('Never checked')] })));
+    const { result, store, conversationId } = await run();
+    await result;
+    const { items } = await store.page(conversationId, { limit: 10 });
+    expect(JSON.stringify(items)).not.toContain('Never checked');
+    if (stored) expect(JSON.stringify(items.at(-1))).toContain(stored);
+  });
+
+  it('reports no web searches, and no model name past any sensible length', async () => {
+    answers(
+      events(
+        finished(textTurnEvents(['Hi']), {
+          model: 'x'.repeat(100_000),
+          tool_usage: { web_search: { num_requests: 1e300 } },
+        }),
+      ),
+    );
+    const { result, steps } = await run();
+    await result;
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).not.toHaveProperty('webSearchCalls');
+    // The report then names the bot's own model.
+    expect(steps[0]?.model).toBeUndefined();
+  });
+});
+
 describe('suggested replies per model', () => {
   const replies = { items: ['Yes', 'No'] };
   const definition = { widget: { replies: 'suggest' }, tools: [clock] } as const;

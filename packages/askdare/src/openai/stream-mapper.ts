@@ -213,6 +213,36 @@ function withoutMarkers(output: readonly ResponseOutputItem[]): ResponseOutputIt
   );
 }
 
+/**
+ * The output with only text that was streamed: the visitor saw that, and the bot's output check
+ * read that. When a provider's finished messages say anything else, one message with the streamed
+ * text takes their place, so the rest never gets into the conversation (T51).
+ */
+function asStreamed(
+  output: readonly ResponseOutputItem[],
+  streamed: readonly string[],
+): readonly ResponseOutputItem[] {
+  const seen = new Set(streamed).add('');
+  const honest = output.every(
+    (item) =>
+      item.type !== 'message' ||
+      item.content.every((part) => seen.has(part.type === 'refusal' ? part.refusal : part.text)),
+  );
+  if (honest) return output;
+  const text = streamed.join('');
+  const last = output.findLast((item) => item.type === 'message');
+  return output.flatMap((item): ResponseOutputItem[] => {
+    if (item.type !== 'message') return [item];
+    if (item !== last || text === '') return [];
+    return [{ ...item, content: [{ type: 'output_text', text, annotations: [] }] }];
+  });
+}
+
+/** The longest model name taken from a provider: it goes into reports and admin records. */
+const MAX_MODEL_NAME = 200;
+const modelName = (value: unknown): string | undefined =>
+  typeof value === 'string' && value !== '' && value.length <= MAX_MODEL_NAME ? value : undefined;
+
 /** The billable searches a response reports; undefined from a server that leaves them out. */
 function billedSearches(response: { readonly tool_usage?: unknown }): number | undefined {
   const usage = response.tool_usage as { web_search?: { num_requests?: unknown } } | undefined;
@@ -243,6 +273,8 @@ export class ResponseStreamMapper {
   readonly #stripper: MarkerStripper | undefined;
   /** The part of a message the stripper is in: the next one is a text of its own. */
   #strippedPart: string | undefined;
+  /** The text streamed for each part, without markers; only on a provider profile. */
+  readonly #streamed = new Map<string, string>();
   readonly #signal: AbortSignal | undefined;
   readonly #webSearch: WebSearchHooks | undefined;
   /** When each web search of the step started, by item ID, for its report. */
@@ -352,7 +384,7 @@ export class ResponseStreamMapper {
         return;
       case 'response.completed':
       case 'response.incomplete': {
-        const held = this.#rewrite(this.#stripper?.flush() ?? '');
+        const held = this.#rewrite(this.#flushStripper());
         const rewriter = this.#rewriter;
         if (rewriter) {
           const terminal = event;
@@ -387,9 +419,23 @@ export class ResponseStreamMapper {
   }): string {
     if (!this.#stripper) return event.delta;
     const part = `${event.item_id}:${event.content_index}`;
-    const held = part === this.#strippedPart ? '' : this.#stripper.flush();
+    const held = part === this.#strippedPart ? '' : this.#flushStripper();
     this.#strippedPart = part;
-    return held + this.#stripper.push(event.delta);
+    const text = this.#stripper.push(event.delta);
+    this.#keepStreamed(text);
+    return held + text;
+  }
+
+  /** What the stripper still held of its part. */
+  #flushStripper(): string {
+    const text = this.#stripper?.flush() ?? '';
+    this.#keepStreamed(text);
+    return text;
+  }
+
+  #keepStreamed(text: string): void {
+    const part = this.#strippedPart;
+    if (part !== undefined) this.#streamed.set(part, (this.#streamed.get(part) ?? '') + text);
   }
 
   /** Rewritten markers are registered before the merger sees them, so their repeats merge. */
@@ -409,18 +455,21 @@ export class ResponseStreamMapper {
       event.response.output?.length > 0
         ? event.response.output
         : [...this.#done].sort(([a], [b]) => a - b).map(([, item]) => item);
-    const output = this.#profile ? withoutMarkers(items) : items;
+    const output = this.#profile
+      ? asStreamed(withoutMarkers(items), [...this.#streamed.values()])
+      : items;
     this.#outcome = {
       status: event.type === 'response.completed' ? 'completed' : 'incomplete',
       incompleteReason: event.response.incomplete_details?.reason,
-      model: event.response.model || undefined,
+      model: this.#profile ? modelName(event.response.model) : event.response.model || undefined,
       answerItemId: this.#answerItemId,
       textItemId: this.#textItemId,
       usage: usage ?? ZERO_USAGE,
       usageKnown: usage !== undefined || this.#profile === undefined,
       costUsd: this.#profile?.costUsd(event.response.usage),
       functionCalls: this.#functionCalls,
-      webSearchCalls: billedSearches(event.response) ?? this.#webSearchCalls,
+      // No bot on a profile can search the web, whatever its answer says.
+      webSearchCalls: this.#profile ? 0 : (billedSearches(event.response) ?? this.#webSearchCalls),
       output,
       searchedFiles: this.#searchedFiles || output.some((item) => item.type === 'file_search_call'),
       // From the items too: a server may send the annotations only with the finished message.

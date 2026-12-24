@@ -57,6 +57,7 @@ import {
   callsFunctions,
   danglingCallId,
   executeCalls,
+  LAST_STEP_REFUSED,
   lastStepRule,
   maxToolCalls,
   responseTools,
@@ -806,6 +807,23 @@ async function turn(
         ...(outcome.lostAttempt ? { costPartial: true } : {}),
         ...(outcome.usageKnown ? {} : { usageMissing: true }),
       });
+      // The last step allows no function, which OpenAI enforces. A provider's upstream may ignore it:
+      // such a call never runs, and no step follows, so the turn stays within its limits and budget.
+      if (
+        profile &&
+        last &&
+        outcome.functionCalls.some((call) => call.name !== SUGGEST_REPLIES || !outcome.textItemId)
+      ) {
+        const refused = outcome.functionCalls.map(
+          (call): ResponseInputItem => ({
+            type: 'function_call_output',
+            call_id: call.callId,
+            output: LAST_STEP_REFUSED,
+          }),
+        );
+        await replay?.record(outcome, refused, citations);
+        return { reason: 'max_steps', usage, ...replay?.state };
+      }
       const suggestions: FunctionCall[] = [];
       const shows: FunctionCall[] = [];
       const handoffs: FunctionCall[] = [];
