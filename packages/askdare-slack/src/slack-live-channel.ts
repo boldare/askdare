@@ -21,8 +21,9 @@ export interface SlackLiveChannelOptions {
    */
   readonly channel: string | ((bot: string) => string);
   /**
-   * Read each person's display name with `users.info`, which needs the `users:read` scope. The
-   * chat shows it only for a bot with `handoff.live.names`. Default `false`.
+   * Read each person's full name (or, without one, their display name) with `users.info`, which
+   * needs the `users:read` scope. The chat shows it only for a bot with `handoff.live.names`.
+   * Default `false`.
    */
   readonly names?: boolean | undefined;
   /**

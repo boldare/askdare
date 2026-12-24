@@ -410,6 +410,6 @@ themeToggle.addEventListener('click', () => {
 - **`colorScheme`** is `'auto'`, `'light'` or `'dark'`. **`theme`** is one of the bot's looks from `widget.themes`, or `'default'` for its own ([Themes](themes.md#several-looks-for-one-bot)).
 - **The launcher repaints at once,** its greeting included, even if the chat was never opened. An open chat switches in place: the conversation and an answer under way go on. A chat opened later loads in that look.
 - **Each is applied on its own:** a call with only `colorScheme` keeps the look, and the greeting, suggestions and context set before.
-- **A name the bot doesn't list,** or another scheme, changes nothing in that call and logs a console warning that names the bot.
+- **A name the bot doesn't list,** or another scheme, changes neither the look nor the scheme and logs a console warning that names the bot. The rest of the call still applies.
 - **Nothing is stored.** Call `configure` again on every page load with the visitor's choice, before or after the script loads; calls made through the [stub](styling.md#3-page-javascript) wait for it.
 - The look is visual only. It never reaches the model, the reports or the console's records.
