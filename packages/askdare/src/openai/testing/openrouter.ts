@@ -60,12 +60,19 @@ export function liveFixtures(): string[] {
 
 /** Leaves out what ties a recording to a caller or an account. */
 export function redactStream(sse: string): string {
-  return sse
-    .replace(/"safety_identifier":\s*"[^"]*"/g, '"safety_identifier":"redacted"')
-    .replace(/"prompt_cache_key":\s*"[^"]*"/g, '"prompt_cache_key":"askdare:smoke"')
-    .replace(/"session_id":\s*"[^"]*"/g, '"session_id":null')
-    .replace(/"user(?:_id)?":\s*"[^"]*"/g, (field) => `${field.slice(0, field.indexOf(':'))}:null`)
-    .replace(/\bgen-[A-Za-z0-9-]+/g, 'gen-redacted');
+  return (
+    sse
+      .replace(/"safety_identifier":\s*"[^"]*"/g, '"safety_identifier":"redacted"')
+      .replace(/"prompt_cache_key":\s*"[^"]*"/g, '"prompt_cache_key":"askdare:smoke"')
+      // Claude's proof of its own reasoning: opaque, and it could be replayed.
+      .replace(/"signature":\s*"[^"]*"/g, '"signature":"redacted"')
+      .replace(/"session_id":\s*"[^"]*"/g, '"session_id":null')
+      .replace(
+        /"user(?:_id)?":\s*"[^"]*"/g,
+        (field) => `${field.slice(0, field.indexOf(':'))}:null`,
+      )
+      .replace(/\bgen-[A-Za-z0-9-]+/g, 'gen-redacted')
+  );
 }
 
 /** Read on first use: only the tests that check requests need it. */

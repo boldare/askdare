@@ -1,8 +1,8 @@
 # Model providers
 
-askdare runs on OpenAI unless you say otherwise. From 0.9, a chat handler can run its bots through [OpenRouter](https://openrouter.ai) instead, which serves models of many companies behind one API and one key ([ADR-0042](adr/0042-provider-profiles.md)).
+askdare runs on OpenAI unless you say otherwise. From 0.10, a chat handler can run its bots through [OpenRouter](https://openrouter.ai) instead, which serves models of many companies behind one API and one key ([ADR-0042](adr/0042-provider-profiles.md)).
 
-**No model on OpenRouter is verified yet, and this path hasn't had its live run.** It is built from OpenRouter's docs and an earlier test (November 2026), so treat it as a preview: try it, but don't put it in front of customers until the model you want is [on the list](#verified-models).
+**No model on OpenRouter is verified yet.** A short live test passed on Claude Haiku 5.5 and Claude Sonnet 5.6 (24 December 2026), but the probes that decide the list haven't run, so treat it as a preview: try it, but don't put it in front of customers until the model you want is [on the list](#verified-models).
 
 ## Set it up
 
