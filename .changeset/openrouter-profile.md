@@ -7,7 +7,7 @@ Bots can run on [OpenRouter](https://openrouter.ai) instead of OpenAI: pass `pro
 ```ts
 import { createChatHandler, openRouter } from '@boldare/askdare/next';
 
-export const { GET, POST, DELETE, OPTIONS } = createChatHandler({
+export const { GET, POST, DELETE } = createChatHandler({
   bots: [support],
   conversations: postgresConversations(),
   provider: openRouter({ models: { 'vendor/model': { promptCache: true } } }),

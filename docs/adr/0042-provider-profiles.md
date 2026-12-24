@@ -33,7 +33,7 @@ What an app writes:
 ```ts
 import { createChatHandler, openRouter } from '@boldare/askdare/next';
 
-export const { GET, POST, DELETE, OPTIONS } = createChatHandler({
+export const { GET, POST, DELETE } = createChatHandler({
   bots: [support],
   conversations: postgresConversations(),
   provider: openRouter({
