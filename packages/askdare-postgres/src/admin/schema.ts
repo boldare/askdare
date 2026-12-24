@@ -180,9 +180,9 @@ alter table ${TURN_DAYS_TABLE} add column web_search_calls bigint not null defau
       version: 4,
       name: 'add provider costs',
       // ADR-0042, decision 6. The daily rows sum what the provider charged, and count the turns that
-      // sum covers: those that reported a charge or used no tokens. Rows written before cover none,
-      // so they stay priced from the app's own prices, without a backfill. A turn's own cost goes in
-      // its `detail`.
+      // sum covers in full: the dashboard shows a row with others as "at least". Rows written before
+      // have no sum, so they stay priced from the app's own prices, without a backfill. A turn's own
+      // cost goes in its `detail`.
       sql: `
 alter table ${TURN_DAYS_TABLE} add column cost_usd double precision;
 alter table ${TURN_DAYS_TABLE} add column cost_turns bigint not null default 0`,

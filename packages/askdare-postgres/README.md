@@ -55,6 +55,8 @@ Version 3 of `admin` (askdare 0.9) adds web search counts for the dashboard's fe
 
 Version 2 of `conversations` adds an index for the compaction lookup. Its build blocks appends to conversations for a moment; on a very large table, build it beforehand with `create index concurrently` ([custom stores](https://askdare.vercel.app/docs/custom-store#the-compaction-lookup)).
 
+Version 4 of `admin` (askdare 0.9) adds what the model provider says it charged: the columns `cost_usd`, empty until a turn reports a charge, and `cost_turns`, the turns whose whole charge is in it, so the dashboard can say "at least" for the others. It rewrites no table and needs no backfill. Migrate before you deploy: until then, this version can't write admin records, though the chat itself goes on. Instances still on the previous version keep writing while it runs, and their turns count as not covered.
+
 Version 2 of `knowledge` (askdare 0.9) adds the index's revision for `askdare eval`: a `revision` column on `askdare_knowledge_indexes`, empty until each index's next sync. It rewrites no table ([Knowledge index](#knowledge-index)).
 
 The database user that migrates needs the right to create tables, and for the `knowledge` part the right to create the `vector` extension (pgvector is a trusted extension, so a database owner may). The app's own user then only needs `select`, `insert`, `update` and `delete` on them.

@@ -21,7 +21,7 @@ interface TurnRow extends Mutable<AdminDayRow> {
   readonly version: string;
   readonly source: AdminSource;
   webSearchCalls: number;
-  /** Turns whose whole cost is in `costUsd`: those that reported one, or used no tokens. */
+  /** Turns whose whole cost is in `costUsd`: it was reported in full, or there was none. */
   covered: number;
 }
 interface BotRow extends Mutable<AdminBotDayRow> {
@@ -43,9 +43,11 @@ const addUsage = (into: Mutable<ChatTokenUsage>, usage: ChatTokenUsage): void =>
   into.outputTokens += usage.outputTokens;
   into.reasoningTokens += usage.reasoningTokens;
 };
+/** The highest charge a turn is taken to have, in US dollars: more is a broken report. */
+const MAX_COST = 1_000_000;
 /** A turn's reported charge, or undefined for none; anything but an amount counts as none. */
 const costOf = ({ costUsd }: AdminTurnRecord): number | undefined =>
-  typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd >= 0 ? costUsd : undefined;
+  typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : undefined;
 const tokens = (usage: ChatTokenUsage): number => usage.inputTokens + usage.outputTokens;
 const key = (...parts: readonly (string | number)[]): string => parts.join('\u0000');
 // Copies in and out, so nobody changes a stored record behind the store's back.
@@ -163,7 +165,9 @@ export function memoryAdminStore(): AdminStore {
       row.webSearchCalls += record.webSearchCalls ?? 0;
       const costUsd = costOf(record);
       if (costUsd !== undefined) row.costUsd = (row.costUsd ?? 0) + costUsd;
-      if (costUsd !== undefined || tokens(record.usage) === 0) row.covered += 1;
+      if (!record.costPartial && (costUsd !== undefined || tokens(record.usage) === 0)) {
+        row.covered += 1;
+      }
       if (record.newConversation) {
         botRow(record.bot, versionOf(record), record.at, record.source).conversations += 1;
       }
@@ -261,9 +265,10 @@ export function memoryAdminStore(): AdminStore {
       }
       return {
         turns: [...turnTotals.values()]
-          .map(({ covered, costUsd, ...row }) =>
-            // The whole row's cost, or none.
-            costUsd !== undefined && covered === row.turns ? { ...row, costUsd } : row,
+          .map(({ covered, ...row }) =>
+            row.costUsd !== undefined && covered < row.turns
+              ? { ...row, costUncoveredTurns: row.turns - covered }
+              : row,
           )
           .sort(
             (a, b) =>

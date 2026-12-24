@@ -249,6 +249,9 @@ describe('openRouterCost', () => {
     [{ cost: 0.0001, is_byok: true }, undefined],
     [{ cost: '0.1' }, undefined],
     [{ cost: -1 }, undefined],
+    // No single model call costs this: a wrong unit, or a broken answer.
+    [{ cost: 1e300 }, undefined],
+    [{ cost: 1_000.01 }, undefined],
     [{}, undefined],
     [undefined, undefined],
   ])('reads %j', (usage, expected) => {

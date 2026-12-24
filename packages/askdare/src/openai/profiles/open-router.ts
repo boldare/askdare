@@ -200,6 +200,9 @@ const blocked: Classification = {
     'A guardrail of the OpenRouter account blocked the content: a prompt injection or content filter.',
 };
 
+/** No single model call costs more, in US dollars; a higher figure is a broken answer. */
+const MAX_CALL_COST = 1_000;
+
 /**
  * What OpenRouter charged for a response, from `usage.cost` in US dollars. Undefined for a request
  * on the app's own upstream key (`is_byok`), whose figure leaves out the upstream's bill.
@@ -208,7 +211,7 @@ export function openRouterCost(usage: unknown): number | undefined {
   if (typeof usage !== 'object' || usage === null) return undefined;
   const { cost, is_byok: ownKey } = usage as { cost?: unknown; is_byok?: unknown };
   if (ownKey === true) return undefined;
-  return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
+  return typeof cost === 'number' && cost >= 0 && cost <= MAX_CALL_COST ? cost : undefined;
 }
 
 function invalid(option: string, problem: string): TypeError {

@@ -181,11 +181,21 @@ const usageOf = (values: Record<string, number>): ChatTokenUsage => ({
   outputTokens: values['o'] ?? 0,
   reasoningTokens: values['r'] ?? 0,
 });
+/**
+ * A count as Redis can add it, or 0. The script writes the turn before its counters, so one that
+ * `HINCRBY` refuses would leave a turn that is counted nowhere and never expires.
+ */
+const whole = (value: number): number => {
+  const count = Math.round(value);
+  return Number.isSafeInteger(count) ? count : 0;
+};
 /** Counters are whole numbers, so charges are kept in billionths of a US dollar. */
 const NANO = 1_000_000_000;
+/** The highest charge a turn is taken to have, in US dollars: more is a broken report. */
+const MAX_COST = 1_000_000;
 /** A turn's reported charge, or undefined for none; anything but an amount counts as none. */
 const costOf = ({ costUsd }: AdminTurnRecord): number | undefined =>
-  typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd >= 0 ? costUsd : undefined;
+  typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : undefined;
 const by = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -287,14 +297,18 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
         ['r', u.reasoningTokens],
         // Web searches (0.9); a day's field without it, written before, reads as 0.
         ['ws', record.webSearchCalls ?? 0],
-        // Turns whose whole cost is in `cn`: those that reported a charge, or used no tokens.
-        ['ct', costUsd !== undefined || u.inputTokens + u.outputTokens === 0 ? 1 : 0],
+        // Turns whose whole cost is in `cn`: it was reported in full, or there was none.
+        [
+          'ct',
+          !record.costPartial && (costUsd !== undefined || u.inputTokens + u.outputTokens === 0)
+            ? 1
+            : 0,
+        ],
       ];
       const increments: (string | number)[] = [];
       for (const [metric, value] of counters) {
-        if (Number.isFinite(value) && value !== 0) {
-          increments.push(`${row}${SEP}${metric}`, Math.round(value));
-        }
+        const count = whole(value);
+        if (count !== 0) increments.push(`${row}${SEP}${metric}`, count);
       }
       // Also when it is 0: the field's presence says that a turn reported a charge.
       if (costUsd !== undefined) {
@@ -315,7 +329,7 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
             u.outputTokens,
             u.reasoningTokens,
           ]
-            .map((value) => String(Math.round(value)))
+            .map((value) => String(whole(value)))
             .concat([versionKey(version)])
             .join(' '),
           day,
@@ -467,10 +481,11 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
           }
         }
       }
-      // The whole row's cost, or none (`AdminDayRow.costUsd`).
       for (const [id, { nano, covered }] of costs) {
         const row = turns.get(id);
-        if (row && nano !== undefined && covered === row.turns) row.costUsd = nano / NANO;
+        if (!row || nano === undefined) continue;
+        row.costUsd = nano / NANO;
+        if (covered < row.turns) row.costUncoveredTurns = row.turns - covered;
       }
       const result: AdminDays = {
         turns: [...turns.values()].sort(

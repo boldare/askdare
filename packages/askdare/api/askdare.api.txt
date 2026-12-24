@@ -3960,7 +3960,7 @@ interface ChatUsageReport {
   /**
    * What the provider says it charged for the turn, in US dollars (ADR-0042). Set only when every
    * model call of the turn reported a charge, so it is never a partial sum. Absent on OpenAI, which
-   * reports none, and for calls on your own upstream key at OpenRouter.
+   * reports none, for a turn with a call that was tried again without an answer, and for calls on your own upstream key at OpenRouter.
    */
   readonly costUsd?: number | undefined;
   /**
@@ -4005,10 +4005,16 @@ interface AdminTurnRecord extends AdminRecordKey {
    */
   readonly webSearchCalls?: number | undefined;
   /**
-   * What the provider says it charged for the turn, in US dollars (ADR-0042), as `onUsage` reports
-   * it. Absent on OpenAI, and whenever a model call of the turn reported none.
+   * What the provider says it charged for the turn, in US dollars (ADR-0042); with `costPartial`,
+   * the part of it that is known. Absent on OpenAI, and when no model call reported a charge. A
+   * store treats anything but an amount from 0 to 1,000,000 as absent, before it writes.
    */
   readonly costUsd?: number | undefined;
+  /**
+   * The turn may have cost more than `costUsd`, or something without one: a model call that was
+   * stopped, failed or tried again reported no charge, and may have been billed.
+   */
+  readonly costPartial?: true | undefined;
   readonly steps: number;
   /** Names and outcomes only, as `ChatToolCallReport` without timings. */
   readonly tools: readonly {
@@ -4117,11 +4123,15 @@ interface AdminDayRow {
    */
   readonly webSearchCalls?: number | undefined;
   /**
-   * The sum of the turns' `AdminTurnRecord.costUsd`. Set only when at least one turn has one and
-   * every turn that used tokens does, so it is the row's whole cost; absent otherwise, and from a
-   * store that doesn't keep it.
+   * The sum of the turns' `AdminTurnRecord.costUsd`. Absent when no turn has one, and from a store
+   * that doesn't keep it. It is the row's whole cost unless `costUncoveredTurns` is set.
    */
   readonly costUsd?: number | undefined;
+  /**
+   * How many of the turns `costUsd` may miss a part of: those with `costPartial`, and those that
+   * used tokens without a `costUsd`. Set only with `costUsd`, and only when there are any.
+   */
+  readonly costUncoveredTurns?: number | undefined;
 }
 /** Handoffs per final state. */
 type AdminHandoffCounts = { readonly [State in AdminHandoffState]: number; };

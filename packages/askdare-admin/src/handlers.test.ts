@@ -713,12 +713,20 @@ describe('costs the provider reports (ADR-0042)', () => {
     expect(versions[0]).toMatchObject({ cost: 0.75 });
   });
 
-  it("leave a row that they don't cover to the app's prices", async () => {
+  it("stay as 'at least' when a turn isn't covered, with a price or without", async () => {
     const store = await seeded();
-    await store.recordTurn(turn({ at: DAY1 + 60_000, usage: usage(1_000_000, 0) }));
-    const days = await call<WireDays>(store, { 'model-a': { input: 2, output: 8 } }, 'days');
-    expect(days.models.find((row) => row.model === 'model-a')?.cost).toBe(4);
-    const unpriced = await call<WireDays>(store, {}, 'days');
-    expect(unpriced.totals.unpriced).toEqual(['model-a']);
+    // Stopped in its first model call, which OpenRouter may have billed.
+    const stopped = { outcome: 'stopped' as const, usage: usage(0, 0), costPartial: true as const };
+    await store.recordTurn(turn({ at: DAY1 + 60_000, ...stopped }));
+    for (const prices of [{}, { 'model-a': { input: 2, output: 8 } }]) {
+      const days = await call<WireDays>(store, prices, 'days');
+      expect(days.models.map((row) => [row.model, row.cost, row.costAtLeast])).toEqual([
+        ['model-a', 0.5, true],
+        ['open-weight', 0.25, undefined],
+      ]);
+      expect(days.totals).toMatchObject({ cost: 0.75, costAtLeast: true, unpriced: [] });
+      const { versions } = await call<WireVersions>(store, prices, 'versions');
+      expect(versions[0]).toMatchObject({ cost: 0.75, costAtLeast: true });
+    }
   });
 });

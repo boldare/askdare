@@ -463,9 +463,9 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before provider costs', () =
     await admin.recordTurn(turn({ conversationId: 'a', at: AT + 1, costUsd: 0.002 }));
     await admin.recordTurn(turn({ conversationId: 'b', at: AT + DAY_MS, costUsd: 0.002 }));
     const { turns } = await admin.days({ from: day(AT), to: day(AT + DAY_MS), bot: 'support' });
-    expect(turns.map((row) => [row.turns, row.costUsd])).toEqual([
-      [3, undefined],
-      [1, 0.002],
+    expect(turns.map((row) => [row.turns, row.costUsd, row.costUncoveredTurns])).toEqual([
+      [3, 0.002, 2],
+      [1, 0.002, undefined],
     ]);
   });
 });

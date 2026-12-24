@@ -95,7 +95,7 @@ For your privacy notice: name OpenRouter, Inc. (USA) as a processor, with the pr
 
 OpenRouter says what it charged for each call, so [`onUsage`](configuration.md#onusage) gets `costUsd`: the turn's cost in US dollars. It is there only when every call of the turn reported one, so it is never a partial sum. A turn that failed or was stopped has none, and neither has one whose call was tried again after a lost connection or a timeout: OpenRouter may have billed the attempt that got no answer too. On your own upstream key (OpenRouter's BYOK) it is absent, because OpenRouter doesn't see that bill.
 
-The [dashboard](admin.md#4-add-the-dashboard) uses these costs before your `prices`. That matters for open-weight models, whose price depends on who answered.
+The [dashboard](admin.md#4-add-the-dashboard) uses these costs before your `prices`, and also keeps the known part of a turn that broke off: a sum that may miss a billed call shows as "at least". That matters for open-weight models, whose price depends on who answered.
 
 The key's credit limit is your backstop, as the project's hard limit is on OpenAI. Budgets such as `dailyTokens` count tokens on both. When a model call reports no usage, or counts that can't be true, the turn keeps the estimate it reserved instead of getting it back, and its tokens show as zero in `onUsage`.
 

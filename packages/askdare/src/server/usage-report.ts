@@ -103,7 +103,8 @@ export interface ChatUsageReport {
   /**
    * What the provider says it charged for the turn, in US dollars (ADR-0042). Set only when every
    * model call of the turn reported a charge, so it is never a partial sum. Absent on OpenAI, which
-   * reports none, for a turn with a call that was tried again without an answer, and for calls on your own upstream key at OpenRouter.
+   * reports none, for a turn whose call was tried again because the first attempt got no answer,
+   * and for calls on your own upstream key at OpenRouter.
    */
   readonly costUsd?: number | undefined;
   /**

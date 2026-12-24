@@ -103,7 +103,7 @@ describe('upstashAdminStore', () => {
     expect(JSON.stringify(args)).not.toContain('conv_secret');
   });
 
-  it('sums what the provider charged in whole counters, and reads back only a full sum', async () => {
+  it('sums what the provider charged in whole counters, and which turns the sum misses', async () => {
     // The daily rows alone, as the scripts keep them; the contract runs on a real Redis in CI.
     const fields = new Map<string, number>();
     const redis: RedisEval = {
@@ -122,7 +122,7 @@ describe('upstashAdminStore', () => {
       },
     };
     const store = upstashAdminStore({ redis });
-    const turn = (model: string, inputTokens: number, costUsd?: number) =>
+    const turn = (model: string, inputTokens: number, costUsd?: number, more: object = {}) =>
       store.recordTurn({
         bot: 'support',
         conversationId: 'conv_1',
@@ -146,6 +146,7 @@ describe('upstashAdminStore', () => {
         newConversation: false,
         unanswered: false,
         ...(costUsd === undefined ? {} : { costUsd }),
+        ...more,
       });
     await turn('whole', 10, 0.0002385);
     await turn('whole', 10, 0.000159);
@@ -153,13 +154,22 @@ describe('upstashAdminStore', () => {
     await turn('free', 10, 0);
     await turn('partial', 10, 0.5);
     await turn('partial', 10);
+    await turn('partial', 0, undefined, { outcome: 'stopped', costPartial: true });
+    await turn('partial', 10, 0.25, { costPartial: true });
+    await turn('absurd', 10, 1);
+    // Not an integer Redis takes once it is in nano-dollars: refused before anything is written.
+    await turn('absurd', 10, 1e300);
+    await turn('absurd', 10, 1e12);
     await turn('none', 10);
     const { turns } = await store.days({ from: '2026-12-04', to: '2026-12-04' });
-    expect(Object.fromEntries(turns.map((row) => [row.model, row.costUsd]))).toEqual({
-      whole: 0.0003975,
-      free: 0,
-      partial: undefined,
-      none: undefined,
+    expect(
+      Object.fromEntries(turns.map((row) => [row.model, [row.costUsd, row.costUncoveredTurns]])),
+    ).toEqual({
+      whole: [0.0003975, undefined],
+      free: [0, undefined],
+      partial: [0.75, 3],
+      absurd: [1, 2],
+      none: [undefined, undefined],
     });
   });
 

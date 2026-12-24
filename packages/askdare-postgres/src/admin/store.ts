@@ -179,9 +179,25 @@ const searchesOf = (record: AdminTurnRecord): number => {
   return typeof calls === 'number' && Number.isFinite(calls) && calls > 0 ? Math.round(calls) : 0;
 };
 
+/** The highest charge a turn is taken to have, in US dollars: more is a broken report. */
+const MAX_COST = 1_000_000;
 /** A turn's reported charge, or null for none; anything but an amount counts as none. */
 const costOf = ({ costUsd }: AdminTurnRecord): number | null =>
-  typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd >= 0 ? costUsd : null;
+  typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : null;
+
+/** A daily row's known cost, and how many of its turns that may miss a part of. */
+const costFields = (row: {
+  readonly turns: number;
+  readonly cost_turns: number;
+  readonly cost_usd: number | null;
+}): Pick<AdminDayRow, 'costUsd' | 'costUncoveredTurns'> => {
+  if (row.cost_usd === null) return {};
+  const uncovered = Number(row.turns) - Number(row.cost_turns);
+  return {
+    costUsd: Number(row.cost_usd),
+    ...(uncovered > 0 ? { costUncoveredTurns: uncovered } : {}),
+  };
+};
 
 interface KeyRow {
   readonly conversation_id: string;
@@ -347,6 +363,7 @@ export function postgresAdminStore(
       const day = dayOf(at);
       const version = versionOf(record);
       const { usage } = record;
+      const costUsd = costOf(record);
       const detail = {
         durationMs: record.durationMs,
         outcome: record.outcome,
@@ -359,11 +376,12 @@ export function postgresAdminStore(
         newConversation: record.newConversation,
         unanswered: record.unanswered,
         webSearchCalls: record.webSearchCalls,
-        costUsd: record.costUsd,
+        costUsd: costUsd ?? undefined,
+        costPartial: record.costPartial,
       };
       const searches = searchesOf(record);
-      const costUsd = costOf(record);
-      const covered = costUsd !== null || usage.inputTokens + usage.outputTokens === 0;
+      const covered =
+        !record.costPartial && (costUsd !== null || usage.inputTokens + usage.outputTokens === 0);
       const tokens = [
         usage.inputTokens,
         usage.cachedInputTokens,
@@ -601,10 +619,7 @@ export function postgresAdminStore(
             unanswered: Number(row.unanswered),
             usage: usageOf(row),
             webSearchCalls: Number(row.web_search_calls),
-            // The whole row's cost, or none.
-            ...(row.cost_usd !== null && Number(row.cost_turns) === Number(row.turns)
-              ? { costUsd: Number(row.cost_usd) }
-              : {}),
+            ...costFields(row),
           }),
         ),
         bots: botRows.map(

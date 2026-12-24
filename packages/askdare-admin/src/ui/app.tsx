@@ -261,6 +261,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
       day,
       turns: sum(models, (r) => r.turns),
       cost: sum(models, (r) => (r.cost ?? 0) + (r.webSearchCost ?? 0)),
+      atLeast: models.some((r) => r.costAtLeast),
       unanswered: sum(models, (r) => r.unanswered),
       conversations,
       up: sum(bots, (r) => r.up),
@@ -280,6 +281,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
       turns: number;
       tokens: WireTokens;
       cost: number | null;
+      atLeast: boolean;
       webSearch: WireWebSearch;
     }
   >();
@@ -294,6 +296,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         output: into.tokens.output + row.tokens.output,
       };
       into.cost = into.cost === null || row.cost === null ? null : into.cost + row.cost;
+      into.atLeast ||= row.costAtLeast === true;
       into.webSearch = {
         calls: into.webSearch.calls + row.webSearchCalls,
         cost:
@@ -308,6 +311,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         turns: row.turns,
         tokens: row.tokens,
         cost: row.cost,
+        atLeast: row.costAtLeast === true,
         webSearch: { calls: row.webSearchCalls, cost: row.webSearchCost },
       });
     }
@@ -319,7 +323,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
       <div class="ad-tiles">
         <Tile
           label="Cost"
-          value={formatCost(totals.cost)}
+          value={formatCost(totals.cost, totals.costAtLeast)}
           {...(unpriced.length > 0 ? { hint: `no price: ${unpriced.join(', ')}` } : {})}
         />
         {totals.webSearch.calls > 0 ? (
@@ -383,7 +387,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
                         class="ad-bar-fill"
                         style={{ width: `${maxCost > 0 ? (row.cost / maxCost) * 100 : 0}%` }}
                       />
-                      <span>{formatCost(row.cost)}</span>
+                      <span>{formatCost(row.cost, row.atLeast)}</span>
                     </span>
                   </td>
                   <td>{formatInteger(row.conversations)}</td>
@@ -424,7 +428,7 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
                 <td>{formatInteger(row.tokens.input)}</td>
                 <td>{formatInteger(row.tokens.cachedInput)}</td>
                 <td>{formatInteger(row.tokens.output)}</td>
-                <td>{formatCost(row.cost)}</td>
+                <td>{formatCost(row.cost, row.atLeast)}</td>
                 <td>
                   <WebSearch search={row.webSearch} />
                 </td>
@@ -498,9 +502,11 @@ function Versions({ state }: { readonly state: { data?: WireVersions; error?: st
                 <td>{formatInteger(row.conversations)}</td>
                 <td>{formatInteger(row.turns)}</td>
                 <td>{formatInteger(row.failed)}</td>
-                <td>{row.turns === 0 ? '–' : formatCost(row.cost)}</td>
+                <td>{row.turns === 0 ? '–' : formatCost(row.cost, row.costAtLeast)}</td>
                 <td>
-                  {row.costPerConversation === null ? '–' : formatCost(row.costPerConversation)}
+                  {row.costPerConversation === null
+                    ? '–'
+                    : formatCost(row.costPerConversation, row.costAtLeast)}
                 </td>
                 <td>
                   <WebSearch search={row.webSearch} />
