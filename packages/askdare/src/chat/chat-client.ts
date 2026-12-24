@@ -721,6 +721,8 @@ export class ChatClient {
       identityKey?: string;
       identityProblem?: string;
     };
+    // Again: it may have changed while the body arrived, and that change must not be lost.
+    if (this.#identity !== identityToken) return this.#openSession();
     this.#identityChanged = false;
     // Accepted before, refused now: it ran out, and the page hasn't said who is here instead. The
     // chat stays this person's, and waits for the page rather than go on as nobody.

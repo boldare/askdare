@@ -875,6 +875,62 @@ describe('whose message it is', () => {
     expect(store.getSnapshot().draft).toBe(SECRET);
   });
 
+  it.each([
+    ['someone else', 'b', 'resume-b'],
+    ['nobody', null, 'resume-nobody'],
+  ])('follows a change to %s that comes while a renewal is being read', async (_, next, token) => {
+    let release = (): void => {};
+    let hold = false;
+    const { store, sent, shows } = await signedIn({
+      session: (body) => {
+        if (!hold || body['identityToken'] !== 'a') return undefined;
+        const answer = JSON.stringify({
+          accessToken: 'access-a2',
+          expiresAt: Date.now() / 1000 + 900,
+          resumable: true,
+          identified: true,
+          identityKey: 'user-a',
+        });
+        // The headers are here, the body follows.
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            release = () => {
+              controller.enqueue(new TextEncoder().encode(answer));
+              controller.close();
+            };
+          },
+        });
+        return Promise.resolve(new Response(stream));
+      },
+    });
+    hold = true;
+    vi.setSystemTime(Date.now() + 880_000);
+    await vi.advanceTimersByTimeAsync(3_000);
+    store.identify(next);
+    await settle();
+    release();
+    await shows(token);
+    await store.actions.send(SECRET);
+    await settle();
+    expect(sent().length).toBeGreaterThan(0);
+    for (const request of sent()) expect(request).toContain(token);
+  });
+
+  it('comes back only to the one who signed in, not to whoever follows them', async () => {
+    const { live, answer } = held();
+    const { store, shows } = await signedIn({ live }, null);
+    const sending = store.actions.send(SECRET);
+    await settle();
+    store.identify('a');
+    await shows('resume-a');
+    store.identify('b');
+    await shows('resume-b');
+    answer(() => Response.json({ error: { code: 'upstream_error' } }, { status: 502 }));
+    await sending;
+    await settle();
+    expect(JSON.stringify(store.getSnapshot())).not.toContain(SECRET);
+  });
+
   it('comes back to an anonymous visitor who signs in before it was delivered', async () => {
     const { live, answer } = held();
     const { store, sent, shows } = await signedIn({ live }, null);

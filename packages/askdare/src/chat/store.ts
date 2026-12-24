@@ -781,6 +781,7 @@ export function createChatStore(
         revokePreviews(state.files.filter((file) => file.status !== 'ready'));
       const id = nextLocalId();
       const mine = conversation;
+      const author = present();
       const { place } = client;
       if (picked === undefined) returned = '';
       set({
@@ -813,7 +814,7 @@ export function createChatStore(
        * after a new conversation began or a signed-in person left.
        */
       const takeBack = (error: string, back: readonly PendingFile[] = []): void => {
-        if (mine.over) return;
+        if (mine.over || !author()) return;
         const { draft } = state;
         const earlier = returned && `${draft}\n`.startsWith(`${returned}\n`) ? returned : '';
         const typed = earlier ? draft.slice(earlier.length + 1) : draft;
