@@ -16,7 +16,10 @@ describe('citation markers of a provider', () => {
     // Recorded in spike S6b.
     ['The plan costs 10 EUR【untrusted_tool_result.results[0].text】.', 'The plan costs 10 EUR.'],
     ['One【4†source】 two【12:0†file.md】', 'One two'],
-    ['【results[2]】Start', 'Start'],
+    ['Done `a` and【untrusted_tool_result.results[12].text】 `b`.', 'Done `a` and `b`.'],
+    // An opening backtick without its pair ends with the paragraph.
+    ['A ` alone.\n\nOne【4†source】.', 'A ` alone.\n\nOne.'],
+    ['```js\nconst a = 1;\n```\nOne【4†source】.', '```js\nconst a = 1;\n```\nOne.'],
   ])('go, however the stream cuts them: %s', (text, clean) => {
     expect(stripMarkers(text)).toBe(clean);
     expect(streamed(text)).toEqual(new Set([clean]));
@@ -30,9 +33,30 @@ describe('citation markers of a provider', () => {
     'an open 【 bracket',
     'a closing 】 bracket',
     'code: a[0].b and [doc_1]',
+    // What a Chinese or Japanese text sets off can look like a path (code review).
+    '请设置【API_KEY】后重试',
+    '【user_id】は必須です',
+    '【results[2]】Start',
+    '【第1章†注】',
+    // Code holds what it shows, a marker included.
+    'Use `【a[0]】` here',
+    'Use `【4†source】` here',
+    'Use ``a ` 【4†source】`` here',
+    'Run:\n\n```\n【4†source】\n\n【untrusted_tool_result.results[0].text】\n```\n',
+    '~~~md\n```\n【4†source】\n~~~\n',
+    '- Run:\n  ```sh\n  a\n\n  【4†source】\n  ```',
+    'Run:\n\n    【4†source】',
   ])('leave ordinary text alone: %s', (text) => {
     expect(stripMarkers(text)).toBe(text);
     expect(streamed(text)).toEqual(new Set([text]));
+  });
+
+  it('reads a long answer in no time', () => {
+    const started = performance.now();
+    for (const text of ['【'.repeat(200_000), '`【4†'.repeat(50_000), ' '.repeat(200_000)]) {
+      expect(stripMarkers(text)).toBe(text);
+    }
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it('holds back an open bracket only so long, so a stream never stalls on one', () => {

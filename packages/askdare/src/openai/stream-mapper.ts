@@ -232,6 +232,8 @@ export class ResponseStreamMapper {
   readonly #profile: ProviderProfile | undefined;
   /** Takes 【…】 markers out of the text; only on a provider profile. */
   readonly #stripper: MarkerStripper | undefined;
+  /** The part of a message the stripper is in: the next one is a text of its own. */
+  #strippedPart: string | undefined;
   readonly #signal: AbortSignal | undefined;
   readonly #webSearch: WebSearchHooks | undefined;
   /** When each web search of the step started, by item ID, for its report. */
@@ -275,7 +277,7 @@ export class ResponseStreamMapper {
     switch (event.type) {
       case 'response.output_text.delta':
       case 'response.refusal.delta':
-        return this.#rewrite(this.#stripper?.push(event.delta) ?? event.delta);
+        return this.#rewrite(this.#strip(event));
       case 'response.output_text.annotation.added':
         this.#handleAnnotation(event.annotation);
         return;
@@ -366,6 +368,19 @@ export class ResponseStreamMapper {
       default:
         return;
     }
+  }
+
+  /** The delta without a provider's markers. Each part is read from its start, as it is stored. */
+  #strip(event: {
+    readonly item_id: string;
+    readonly content_index: number;
+    readonly delta: string;
+  }): string {
+    if (!this.#stripper) return event.delta;
+    const part = `${event.item_id}:${event.content_index}`;
+    const held = part === this.#strippedPart ? '' : this.#stripper.flush();
+    this.#strippedPart = part;
+    return held + this.#stripper.push(event.delta);
   }
 
   /** Rewritten markers are registered before the merger sees them, so their repeats merge. */
