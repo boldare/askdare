@@ -13,6 +13,8 @@ export interface FakeRequest {
   readonly path: string;
   readonly method: string;
   readonly body: Record<string, unknown>;
+  /** The browser finishes it after the page is gone. */
+  readonly keepalive?: true;
 }
 
 export interface FakeServerOptions {
@@ -116,7 +118,7 @@ export function fakeServer(options: FakeServerOptions = {}): FakeServer {
     const method = init?.method ?? 'GET';
     const text = typeof init?.body === 'string' ? init.body : '{}';
     const body = JSON.parse(text) as Record<string, unknown>;
-    requests.push({ path, method, body });
+    requests.push({ path, method, body, ...(init?.keepalive ? { keepalive: true } : {}) });
     switch (path) {
       case '/session': {
         const token = typeof body['identityToken'] === 'string' ? body['identityToken'] : undefined;

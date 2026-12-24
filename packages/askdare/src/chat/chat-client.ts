@@ -89,7 +89,15 @@ interface RequestBody {
   readonly contentType: string;
   readonly body: BodyInit;
   readonly headers?: Record<string, string>;
+  /** The browser finishes the request after the page is gone. */
+  readonly keepalive?: boolean;
 }
+
+/**
+ * The longest body, in characters, sent with `keepalive`: browsers refuse more than 64 KB at once,
+ * and a character takes up to 3 bytes.
+ */
+const KEEPALIVE_CHARS = 10_000;
 
 const json = (value: unknown): RequestBody => ({
   contentType: 'application/json',
@@ -361,7 +369,8 @@ export class ChatClient {
    * Posts to `/handoff` (the visitor's button, ADR-0030), `/forms` (a form's values, ADR-0031) or
    * `/live` (a live chat, ADR-0044) with the conversation's resume token. Resolves to the status
    * (0 when nothing came back) and the JSON body, with the message to show when the request
-   * failed, `signal` aborting it included. Never throws.
+   * failed, `signal` aborting it included. A visitor's message to a person outlives the page,
+   * unless it is very long: whoever sends it and follows a link expects it to arrive. Never throws.
    */
   async post(
     path: '/handoff' | '/forms' | '/live',
@@ -372,12 +381,16 @@ export class ChatClient {
       const response = await this.#authorized(
         'POST',
         path,
-        () =>
-          json({
+        () => {
+          const body = JSON.stringify({
             botId: this.#options.botId,
             resumeToken: this.#options.storage.get(this.#resumeKey()),
             ...values,
-          }),
+          });
+          const keepalive =
+            path === '/live' && values['text'] !== undefined && body.length < KEEPALIVE_CHARS;
+          return { contentType: 'application/json', body, keepalive };
+        },
         signal,
       );
       const read = response.json().catch(() => undefined);
@@ -578,7 +591,7 @@ export class ChatClient {
   ): Promise<Response> {
     const attempt = async (renew: boolean): Promise<Response> => {
       const session = await this.#ensureSession(renew);
-      const { contentType, body, headers } = request();
+      const { contentType, body, headers, keepalive } = request();
       return this.#fetch(`${this.#options.basePath}${path}`, {
         method,
         headers: {
@@ -588,6 +601,7 @@ export class ChatClient {
         },
         body,
         ...(signal ? { signal } : {}),
+        ...(keepalive ? { keepalive } : {}),
       });
     };
     const first = await attempt(false);

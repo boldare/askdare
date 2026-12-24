@@ -319,6 +319,8 @@ export function createChatStore(
   let cursor: string | undefined;
   /** Aborted, and replaced, when the chat stops or shows another conversation. */
   let live = new AbortController();
+  /** Stands for the conversation shown: another object once another one shows. */
+  let conversation = {};
   const endLive = (): void => {
     live.abort();
     live = new AbortController();
@@ -332,16 +334,21 @@ export function createChatStore(
    */
   const talk = async (text?: string, loaded = false): Promise<LiveOutcome> => {
     const { signal } = live;
+    const asked = conversation;
     // The language is for the bot's own check of the message (`onInput`).
     const locale = text === undefined ? undefined : config.widget.locale;
     const { status, body, error } = await client.post(
       '/live',
       { after: cursor, text, locale },
-      signal,
+      // A message to the person arrives although the visitor leaves; a read has no use then.
+      text === undefined ? signal : undefined,
     );
-    // Stopped, or another conversation shows: the answer isn't for this one.
-    if (signal.aborted) return { kind: 'dropped' };
     const reply = error ? undefined : parseLive(body);
+    // Another conversation shows, or the chat stopped: the answer isn't for this one, except that
+    // a message didn't arrive, for a chat that starts again.
+    if (signal.aborted && (reply || text === undefined || asked !== conversation)) {
+      return { kind: 'dropped' };
+    }
     if (!reply) {
       // A read that failed counts as a quiet one, so a chat that can't be read backs off too.
       quiet += 1;
@@ -400,6 +407,7 @@ export function createChatStore(
     older = undefined;
     before = undefined;
     endLive();
+    conversation = {};
     cursor = undefined;
   };
   /** The turn being answered, aborted when the chat stops. */
@@ -717,6 +725,10 @@ export function createChatStore(
         const outcome = await talk(text);
         if (outcome.kind === 'failed') takeBack(outcome.error);
         if (outcome.kind !== 'ended') return;
+        if (!run) {
+          takeBack(t('handoff.ended'));
+          return;
+        }
         // The chat ended before the message reached the person: the chat shows how, and the bot
         // answers the message instead.
         await talk();

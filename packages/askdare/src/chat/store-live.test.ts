@@ -442,6 +442,68 @@ describe('a live chat', () => {
     expect(store.getSnapshot().error).toBeUndefined();
   });
 
+  it('lets a message to a person finish when the visitor leaves the page, but not a read', async () => {
+    let sent: AbortSignal | undefined;
+    let answer = (): void => {};
+    const { server, store, reads, seen } = await ready({
+      history: handedOff('live'),
+      live: (body, signal) => {
+        if (body['text'] === undefined) return { state: 'live', messages: [] };
+        sent = signal;
+        return new Promise((resolve) => {
+          answer = () => resolve({ state: 'live', messages: [person('p1', 'Too late')] });
+        });
+      },
+    });
+    const sending = store.actions.send('On my way');
+    await settle();
+    expect(reads().at(-1)).toMatchObject({ body: { text: 'On my way' }, keepalive: true });
+    store.stop();
+    // The browser finishes the request; its answer is for nobody.
+    expect(sent?.aborted ?? false).toBe(false);
+    answer();
+    await sending;
+    expect(seen.some((event) => event.type === 'message.received')).toBe(false);
+    store.start();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads().at(-1)?.body['text']).toBeUndefined();
+    expect(reads().at(-1)?.keepalive).toBeUndefined();
+    // Browsers refuse more than 64 KB that outlives the page: a longer message goes as before.
+    const long = store.actions.send('ł'.repeat(20_000));
+    await settle();
+    expect(reads().at(-1)?.keepalive).toBeUndefined();
+    answer();
+    await long;
+    expect(store.getSnapshot().error).toBeUndefined();
+    expect(server.requests.filter((request) => request.keepalive)).toHaveLength(1);
+  });
+
+  it.each([
+    ['is lost', () => Promise.reject(new TypeError('Failed to fetch'))],
+    [
+      'finds the chat over',
+      () => Response.json({ error: { code: 'live_chat', message: 'Over.' } }, { status: 409 }),
+    ],
+  ])('gives a message back that %s while the chat is stopped', async (_, outcome) => {
+    let answer = (): void => {};
+    const { server, store } = await ready({
+      history: handedOff('live'),
+      live: () =>
+        new Promise((resolve) => {
+          answer = () => resolve(outcome());
+        }),
+    });
+    const sending = store.actions.send('On my way');
+    await settle();
+    store.stop();
+    answer();
+    await sending;
+    expect(store.getSnapshot().draft).toBe('On my way');
+    expect(store.getSnapshot().messages.map((message) => message.id)).toEqual(['h1', 'h2']);
+    // Nobody is there to read the bot's answer.
+    expect(server.requests.some((request) => request.path === '/messages')).toBe(false);
+  });
+
   it('puts a message the checks blocked back in the field, with their explanation', async () => {
     const asked: Record<string, unknown>[] = [];
     const { server, store, seen } = await ready({

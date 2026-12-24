@@ -1697,8 +1697,8 @@ describe("the bot's input checks on the visitor's live messages", () => {
     expect(sent()).toEqual(['Once']);
   });
 
-  it("doesn't send a message whose chat ended, or whose visitor left, during the check", async () => {
-    let during: (() => Promise<void> | void) | undefined;
+  it("doesn't send a message whose chat ended during the check", async () => {
+    let during: (() => Promise<void>) | undefined;
     const handler = makeHandler([
       define({
         onInput: async () => {
@@ -1708,19 +1708,10 @@ describe("the bot's input checks on the visitor's live messages", () => {
       }),
     ]);
     const visitor = await waiting(handler);
-    const controller = new AbortController();
-    during = () => controller.abort();
-    const request = post(
-      '/live',
-      { botId: 'support', resumeToken: visitor.resumeToken, text: 'Gone' },
-      visitor.auth,
-    );
-    // The chat puts a message that got no answer back in the field: sent here, it would go twice.
-    await handler(new Request(request, { signal: controller.signal }));
-    expect(sent()).toEqual([]);
-
     during = async () => {
       during = undefined;
+      // `inbound` waits for the work kept alive, which holds this very message by now.
+      pending.length = 0;
       await inbound(handler, [{ kind: 'end', ref: visitor.ref, id: 'Ev-end' }]);
     };
     const response = await live(handler, visitor, { text: 'Too late' });
@@ -1729,6 +1720,61 @@ describe("the bot's input checks on the visitor's live messages", () => {
     expect(sent()).toEqual([]);
     expect(await stored(visitor)).not.toContain('Too late');
   });
+
+  it.each(['before the check', 'during the check', 'while it is sent'] as const)(
+    'delivers a message whose visitor left the page %s, once, and keeps the work alive',
+    async (moment) => {
+      const controller = new AbortController();
+      const leave = (now: typeof moment): void => {
+        if (now === moment) controller.abort();
+      };
+      const visitor = await waiting(makeHandler([define()]));
+      // A store that gives up with the request, as one over HTTP does.
+      const base = conversations;
+      conversations = {
+        ...base,
+        info: async (id, signal) => {
+          leave('before the check');
+          signal?.throwIfAborted();
+          return base.info(id, signal);
+        },
+        page: async (id, options) => {
+          options?.signal?.throwIfAborted();
+          return base.page(id, options);
+        },
+      };
+      const send = channel.send.bind(channel);
+      vi.spyOn(channel, 'send').mockImplementation(async (...args) => {
+        leave('while it is sent');
+        await send(...args);
+      });
+      errors.length = 0;
+      pending.length = 0;
+      const request = post(
+        '/live',
+        { botId: 'support', resumeToken: visitor.resumeToken, text: 'My card is 4111' },
+        visitor.auth,
+      );
+      const handler = makeHandler([
+        define({
+          onInput: async (text) => {
+            leave('during the check');
+            return { action: 'redact', text: text.replace('4111', '[card]') };
+          },
+        }),
+      ]);
+      await handler(new Request(request, { signal: controller.signal })).catch(() => undefined);
+      expect(controller.signal.aborted).toBe(true);
+      // A serverless host may stop a function whose client is gone, unless it is told to wait.
+      expect(pending.length).toBeGreaterThan(0);
+      await settled();
+      expect(sent()).toEqual(['My card is [card]']);
+      expect(await stored(visitor)).toContain('My card is [card]');
+      expect(await stored(visitor)).not.toContain('4111');
+      expect(errors).toEqual([]);
+      expect((await read(makeHandler([define()]), visitor)).state).toBe('waiting');
+    },
+  );
 
   it('costs a bot without input checks no call, not even with output checks', async () => {
     const calls: string[] = [];

@@ -382,6 +382,16 @@ function uiReader(bot: Bot): UiReader | undefined {
     );
 }
 
+/** What an endpoint about one stored conversation knows once the visitor proved it is theirs. */
+interface OwnedConversation<Body> {
+  readonly body: Body;
+  readonly bot: Bot;
+  readonly conversationId: string;
+  readonly grant: ResumeGrant;
+  readonly tokens: TokenService;
+  readonly owner: { readonly visitorId: string; readonly key: string | undefined };
+}
+
 /**
  * Framework-agnostic request handler behind `createChatHandler`. Serves the loader, the iframe
  * document and its assets, and the JSON/SSE API used by the iframe app (same-origin, no CORS).
@@ -1262,14 +1272,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     schema: z.ZodType<Body>,
     limit: (bot: Bot, visitorId: string) => Promise<void> = (bot, visitorId) =>
       config.limits.checkConversationAccess(bot, visitorId),
-  ): Promise<{
-    body: Body;
-    bot: Bot;
-    conversationId: string;
-    grant: ResumeGrant;
-    tokens: TokenService;
-    owner: { readonly visitorId: string; readonly key: string | undefined };
-  }> => {
+  ): Promise<OwnedConversation<Body>> => {
     assertSameOrigin(request);
     const body = await readJson(request, schema);
     const bot = findBot(body.botId);
@@ -1558,9 +1561,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const context = { locale: locale ?? botLocale(bot), identity: identity?.identity };
     return async (text) => {
       const signal = AbortSignal.timeout(bot.limits.turnTimeoutMs);
-      let checked: string;
       try {
-        checked = await guardInput(text, undefined, { bot, gateway, context, signal });
+        return await guardInput(text, undefined, { bot, gateway, context, signal });
       } catch (error) {
         const failure = signal.aborted
           ? new AskdareError('timeout', { cause: error })
@@ -1569,35 +1571,22 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         if (failure.status < 500) report(failure);
         throw failure;
       }
-      // The visitor left, or lost the connection: the chat puts the message back in the field, so
-      // sending it now would send it twice.
-      if (request.signal.aborted) {
-        throw new AskdareError('invalid_input', { message: 'The request was cancelled.' });
-      }
-      return checked;
     };
   };
 
-  /**
-   * `POST /live` (ADR-0044, decisions 4 and 6): the live state and the person's messages after
-   * the cursor, and the visitor's message to the person. Only the resume token's conversation;
-   * the target comes from the conversation's own notes, never from the request.
-   */
-  const readLive = async (request: Request): Promise<Response> => {
-    const { body, bot, conversationId, grant, tokens, owner } = await ownedConversation(
-      request,
-      liveRequestSchema,
-      async (bot, visitorId) => {
-        if (!bot.handoff?.live || !live) throw new AskdareError('not_found');
-        await config.limits.checkLive(bot, { visitorId, clientIp: config.clientIp(request) });
-      },
-    );
+  /** Sends the visitor's message, if any, and answers with the state and the replies. */
+  const answerLive = async (
+    request: Request,
+    owned: OwnedConversation<z.infer<typeof liveRequestSchema>>,
+    signal: AbortSignal | undefined,
+  ): Promise<Response> => {
+    const { body, bot, conversationId, grant, tokens, owner } = owned;
     if (!live) throw new AskdareError('not_found');
-    const info = await config.conversations.info(conversationId, request.signal);
+    const info = await config.conversations.info(conversationId, signal);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
     const names = bot.handoff?.live?.names === true;
     if (body.text !== undefined) {
-      const current = await live.status(bot, conversationId, request.signal);
+      const current = await live.status(bot, conversationId, signal);
       const { record } = current;
       if (current.unknown) {
         // A chat whose state is out of reach has no target to send to, until the person writes.
@@ -1632,7 +1621,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     }
     const { found, status } = await live.read(bot, conversationId, {
       after: body.after,
-      signal: request.signal,
+      signal,
     });
     return jsonResponse({
       // Out of reach, the chat is taken as going on: the bot is silent meanwhile.
@@ -1640,6 +1629,27 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       messages: found.messages.map((message) => personMessage(message, names)),
       ...(found.newest ? { after: found.newest } : {}),
     });
+  };
+
+  /**
+   * `POST /live` (ADR-0044, decisions 4 and 6): the live state and the person's messages after
+   * the cursor, and the visitor's message to the person. Only the resume token's conversation;
+   * the target comes from the conversation's own notes, never from the request.
+   */
+  const readLive = async (request: Request): Promise<Response> => {
+    const owned = await ownedConversation(request, liveRequestSchema, async (bot, visitorId) => {
+      if (!bot.handoff?.live || !live) throw new AskdareError('not_found');
+      await config.limits.checkLive(bot, { visitorId, clientIp: config.clientIp(request) });
+    });
+    // The server has the whole message: a visitor who left the page meanwhile, by a link say,
+    // expects it to arrive, so nothing below stops with their request.
+    const work = answerLive(
+      request,
+      owned,
+      owned.body.text === undefined ? request.signal : undefined,
+    );
+    if (owned.body.text !== undefined) config.waitUntil?.(work.catch(() => undefined));
+    return work;
   };
 
   /** `POST <basePath>/handoff/<name>`: the live channel's vendor, verified by `receive` only. */
