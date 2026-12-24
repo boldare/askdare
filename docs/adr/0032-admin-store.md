@@ -366,7 +366,7 @@ Amended on 2026-12-04 (task 0.9-w1): web search fees reach the dashboard. Before
 
 ## As built in 0.10-p1
 
-Amended on 2026-12-24 (0.10-p1): a price for cache writes, from ADR-0047, decision 8.
+Amended on 2026-12-24 (0.10-p1): a price for cache writes, from [ADR-0047](0047-native-adapters-and-state.md), decision 8.
 - **Decision 9, the prices:** `prices` also takes an optional `cacheWrite` per model, the price per million input tokens written to the prompt cache. Without it, those tokens are priced as input, as before. A cost the provider reports still comes before the app's prices (ADR-0042, decision 6).
 - **Decision 9, what the dashboard shows:** the "By bot and model" table has a "Cache writes" column with the count. Prices stay on the server, and the browser gets the count, never the price.
 
