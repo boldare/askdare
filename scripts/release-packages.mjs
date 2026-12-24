@@ -35,6 +35,17 @@ const onNpm = (name, version) => {
   }
 };
 
+/** Whether npm has the package at all, in any version. */
+const existsOnNpm = (name) => {
+  try {
+    run('npm', ['view', name, 'name'], repo);
+    return true;
+  } catch (error) {
+    if (String(error.stderr).includes('E404')) return false;
+    throw error;
+  }
+};
+
 /** Whether the tag is on GitHub already (the checkout fetches no tags). */
 const tagged = (tag) =>
   run('git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`], repo) !== '';
@@ -54,15 +65,24 @@ function announce(name, version) {
   console.log(`New tag: ${tag}`);
 }
 
+const packages = PUBLISHED_PACKAGES.map(({ dir }) => {
+  const { name, version } = JSON.parse(readFileSync(join(repo, dir, 'package.json'), 'utf8'));
+  return { dir, name, version, changed: versionBefore(dir) !== version };
+});
+
+// Trusted publishing can't create a package. Without this check, the packages before a new one
+// would be live by the time npm refuses it, and the ones after it would wait.
+const missing = packages.filter(({ name, changed }) => changed && !existsOnNpm(name));
+if (missing.length > 0) {
+  const names = missing.map(({ name }) => name).join(', ');
+  const message = `Not on npm yet: ${names}. Publish a first version of each by hand and add its trusted publisher (RELEASING.md, section 5), then run this job again.`;
+  if (!dryRun) throw new Error(`${message} Nothing was released.`);
+  console.warn(`${message}\n`);
+}
+
 let released = 0;
-for (const { dir } of PUBLISHED_PACKAGES) {
-  const {
-    name,
-    version,
-    private: isPrivate,
-  } = JSON.parse(readFileSync(join(repo, dir, 'package.json'), 'utf8'));
-  if (isPrivate) continue;
-  if (versionBefore(dir) === version) {
+for (const { dir, name, version, changed } of packages) {
+  if (!changed) {
     console.log(`${name}@${version}: version unchanged, nothing to release.`);
     continue;
   }

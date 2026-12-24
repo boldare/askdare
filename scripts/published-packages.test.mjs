@@ -39,8 +39,8 @@ describe('PUBLISHED_PACKAGES', () => {
     expect(PUBLISHED_PACKAGES[0]?.name).toBe('@boldare/askdare');
   });
 
-  it.each(['release-packages.mjs', 'verify-packs.mjs'])('is the list %s goes through', (script) => {
+  it.each(['release-packages.mjs', 'verify-packs.mjs'])('is the list %s uses', (script) => {
     const source = readFileSync(join(repo, 'scripts', script), 'utf8');
-    expect(source).toContain('of PUBLISHED_PACKAGES) {');
+    expect(source).toContain("import { PUBLISHED_PACKAGES } from './published-packages.mjs';");
   });
 });
