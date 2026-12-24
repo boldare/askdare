@@ -13,6 +13,8 @@
 - **Studio 0.1, for one team:** go, after the port.
 - **Clients (0.2):** not yet. Four things must exist first, and three of them are in core. Until then, an agency that needs isolation runs one deployment per client.
 
+**Decided by the maintainer on 2026-12-24:** the port and studio 0.1. ADR-0040's open questions are still to be answered in its acceptance pull request.
+
 **Conditions for the port:**
 1. The source hands core bots made with `defineBot`, not raw data.
 2. Every startup check also runs on each revision as it loads.
