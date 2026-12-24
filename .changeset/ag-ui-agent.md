@@ -10,5 +10,6 @@ New package `@boldare/askdare-ag-ui`: askdare's backend behind AG-UI clients suc
 - `connectAgent()` restores the conversation after a reload as `MESSAGES_SNAPSHOT`, with the interrupt when the latest card waits.
 - The first `threadId` continues the stored conversation. Another `threadId` starts a new one.
 - `loadHistory`, `rate`, `submitForm`, `handoff`, `identify`, `setLocale` and `deleteConversation` make the same requests as askdare's own chat.
+- After a [live chat](https://askdare.vercel.app/docs/handoff#live-chat), `loadHistory` marks a team member's messages with `metadata.askdare.author: 'person'` and their `name` when the bot shows names. The agent doesn't carry live chat itself: messages fail with `live_chat` until the chat ends.
 
 The conversation is shared with askdare's own chat on the same origin. Your app shows the AI notice, renders answers as untrusted Markdown, keeps the chat accessible and renders the human check when the bot has one. Peers: `@ag-ui/client` `^1.0.5`, `rxjs` `^7.8.1` (install the one `@ag-ui/client` pins) and the same minor of `@boldare/askdare`. See [AG-UI](https://askdare.vercel.app/docs/ag-ui).

@@ -116,7 +116,8 @@ function addAnswer(parts: Part[], message: HistoryMessage, expired: string): voi
 /**
  * A page of `POST /history` as UI messages with the parts the live stream builds, but no reasoning
  * and no tool without a card, which the history doesn't keep. The answer that follows a card, with
- * no visitor message between, goes into the card's message, as it streamed.
+ * no visitor message between, goes into the card's message, as it streamed. A person's message from a
+ * live chat (ADR-0044) is one of its own.
  */
 export function historyMessages(
   messages: readonly HistoryMessage[],
@@ -135,6 +136,20 @@ export function historyMessages(
         ...(message.attachments > 0
           ? { metadata: { askdare: { attachments: message.attachments } } }
           : {}),
+      });
+      continue;
+    }
+    if (message.author === 'person') {
+      // A person from the team wrote it in a live chat: never a part of the bot's answer.
+      open = undefined;
+      const parts: Part[] = [{ type: 'step-start' }];
+      addAnswer(parts, message, expired);
+      const { author, name } = message;
+      result.push({
+        id: message.id,
+        role: 'assistant',
+        parts,
+        metadata: { askdare: { author, ...(name ? { name } : {}) } },
       });
       continue;
     }
