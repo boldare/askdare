@@ -1,3 +1,4 @@
+import type { AdminLiveChat } from '@boldare/askdare';
 import { adminStoreContract } from '@boldare/askdare/testing';
 import { Redis } from '@upstash/redis';
 import { describe, expect, it } from 'vitest';
@@ -35,6 +36,14 @@ const transcript = (conversationId: string, at: number) =>
     citations: [],
     reason: 'completed',
   }) as const;
+const chat: AdminLiveChat = {
+  bot: 'support',
+  conversationId: 'conv_1',
+  target: 'thread-1',
+  state: 'waiting',
+  openedAt: Date.UTC(2026, 11, 25, 12),
+  activityAt: Date.UTC(2026, 11, 25, 12),
+};
 const failure = async (work: Promise<unknown>): Promise<unknown> => {
   try {
     await work;
@@ -47,6 +56,8 @@ const failure = async (work: Promise<unknown>): Promise<unknown> => {
 describe('upstashAdminStore', () => {
   it('refuses queries outside their bounds before reaching Redis', async () => {
     const store = upstashAdminStore({ redis: unreachable });
+    const live = store.liveChats;
+    if (!live) throw new Error('The store has no liveChats.');
     const range = { from: '2026-01-01', to: '2026-01-02' };
     for (const work of [
       store.days({ from: '2026-01-01', to: '2027-02-05' }),
@@ -60,9 +71,23 @@ describe('upstashAdminStore', () => {
       store.ratings({ ...range, limit: 10, cursor: 'u1.bm90LWpzb24' }),
       store.sweep({ recordsBefore: 0, daysBefore: '2026-13-01', limit: 10 }),
       store.sweep({ recordsBefore: 0, daysBefore: '2026-01-01', limit: 0 }),
+      live.put({ ...chat, state: 'ended' as AdminLiveChat['state'] }),
+      live.put({ ...chat, openedAt: 1.5 }),
+      live.put({ ...chat, activityAt: -1 }),
+      live.put({ ...chat, bot: '' }),
+      live.put({ ...chat, conversationId: '' }),
+      live.put({ ...chat, target: '' }),
+      live.list({ limit: 0 }),
+      live.list({ limit: 101 }),
+      live.list({ limit: 1.5 }),
+      live.attend('who', undefined, Number.NaN),
     ]) {
       expect(await failure(work)).toBeInstanceOf(RangeError);
     }
+  });
+
+  it('has the list of live chats', () => {
+    expect(upstashAdminStore({ redis: unreachable }).liveChats).toBeDefined();
   });
 
   it('refuses a retention that is not positive', async () => {
@@ -78,8 +103,17 @@ describe('upstashAdminStore', () => {
     await store.recordTranscript(transcript('conv_1', Date.now()), { retentionDays: 90 });
     await store.recordTranscript(transcript('conv_1', Date.now()));
     await store.deleteConversation('conv_1');
+    const live = { ...chat, openedAt: Date.now(), activityAt: Date.now() };
+    await store.liveChats?.put(live, { retentionDays: 90 });
+    await store.liveChats?.put(live);
     // ARGV[3]: the write's time to live; 0 for a script that keeps the stored one.
-    expect(redis.args.map((args) => args[2])).toEqual([90 * DAY_MS, 400 * DAY_MS, 0]);
+    expect(redis.args.map((args) => args[2])).toEqual([
+      90 * DAY_MS,
+      400 * DAY_MS,
+      0,
+      90 * DAY_MS,
+      400 * DAY_MS,
+    ]);
   });
 
   it('stops before writing when the signal is aborted', async () => {
@@ -101,6 +135,20 @@ describe('upstashAdminStore', () => {
     expect(args?.[0]).toBe('app1:admin:');
     expect(args?.[3]).toMatch(/^[0-9a-f]{40}$/);
     expect(JSON.stringify(args)).not.toContain('conv_secret');
+  });
+
+  it('passes a live chat’s conversation ID hashed, and in clear only in the stored value', async () => {
+    const redis = calls();
+    const store = upstashAdminStore({ redis });
+    await store.liveChats?.remove('conv_secret', 'thread-1');
+    await store.deleteConversation('conv_secret');
+    await store.liveChats?.put({ ...chat, conversationId: 'conv_secret' });
+    const [remove, deleted, put] = redis.args.map((args) => args.map(String));
+    for (const args of [remove, deleted]) {
+      expect(args?.[3]).toMatch(/^[0-9a-f]{40}$/);
+      expect(args?.some((arg) => arg.includes('conv_secret'))).toBe(false);
+    }
+    expect(put?.filter((arg) => arg.includes('conv_secret'))).toEqual(['conv_secret']);
   });
 
   it('sums what the provider charged in whole counters, and which turns the sum misses', async () => {
@@ -302,7 +350,22 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
         citations: [],
         reason: 'completed',
       });
+      const target = `thread-${run}`;
+      await store.liveChats?.put({
+        bot: 'keys',
+        conversationId,
+        target,
+        state: 'live',
+        openedAt: base.at,
+        activityAt: base.at,
+        by: `name-${run}`,
+      });
       try {
+        const fields = await redis.hkeys(`${prefix}admin:live`);
+        expect(fields.length > 0).toBe(true);
+        expect(fields.filter((field) => field.includes(run))).toEqual([]);
+        // A removed chat leaves a mark, a key of its own.
+        await store.liveChats?.remove(conversationId, target);
         const keys: string[] = [];
         let cursor = '0';
         do {
@@ -311,6 +374,7 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
           keys.push(...page);
         } while (cursor !== '0');
         expect(keys.length > 0).toBe(true);
+        expect(keys.some((key) => key.startsWith(`${prefix}admin:live:m:`))).toBe(true);
         expect(keys.filter((key) => key.includes(run))).toEqual([]);
         // Expiring: no conversation key outlives its retention.
         const ttl = await redis.pttl(`${prefix}admin:rec`);
@@ -433,7 +497,9 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
         await store.sweep({ recordsBefore: Date.now(), daysBefore: '2100-01-01', limit: 100 });
       }
       const [, left] = await redis.scan('0', { match: `${own}*`, count: 1000 });
-      expect(left).toEqual([]);
+      // The deleted conversation's mark, which keeps a late live chat write out for an hour.
+      expect(left).toEqual([`${p}live:m:${hash}`]);
+      await redis.del(`${p}live:m:${hash}`);
     });
 
     it('expires a conversation’s keys after the retention core passes, also after a sweep', async () => {
@@ -474,6 +540,25 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
         expect(await expiresInADay()).toBe(true);
       } finally {
         await store.deleteConversation(conversationId);
+      }
+    });
+
+    it('keeps the marks of a removed chat and a deleted conversation for an hour', async () => {
+      const store = upstashAdminStore({ prefix });
+      const conversationId = `mark-conversation-${crypto.randomUUID()}`;
+      const { createHash } = await import('node:crypto');
+      const sha1 = (value: string) => createHash('sha1').update(value).digest('hex');
+      const conversation = `${prefix}admin:live:m:${sha1(conversationId)}`;
+      const removed = `${conversation}:${sha1(JSON.stringify([conversationId, 'thread-1']))}`;
+      await store.liveChats?.remove(conversationId, 'thread-1');
+      await store.deleteConversation(conversationId);
+      try {
+        for (const key of [removed, conversation]) {
+          const ttl = await redis.pttl(key);
+          expect(ttl > 3_540_000 && ttl <= 3_600_000).toBe(true);
+        }
+      } finally {
+        await redis.del(removed, conversation);
       }
     });
   });

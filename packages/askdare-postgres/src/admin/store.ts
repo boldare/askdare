@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import type {
   AdminBotDayRow,
   AdminConversationSummary,
   AdminDayRow,
   AdminHandoffState,
+  AdminLiveChat,
+  AdminLiveChats,
   AdminRecordKey,
   AdminStore,
   AdminStoredRating,
@@ -21,7 +24,9 @@ import { type SchemaStatus, schemaStatus } from '../schema/status';
 import {
   checkAt,
   checkLimit,
+  checkLiveChat,
   checkRange,
+  checkUntil,
   DAY_MS,
   dayOf,
   decodeCursor,
@@ -32,6 +37,9 @@ import {
 import {
   ADMIN_PART,
   BOT_DAYS_TABLE,
+  LIVE_ATTENDS_TABLE,
+  LIVE_CHATS_TABLE,
+  LIVE_MARKS_TABLE,
   RATINGS_TABLE,
   SUMMARIES_TABLE,
   TRANSCRIPTS_TABLE,
@@ -138,6 +146,96 @@ const bumpBotDay = (column: string): string => `
 insert into ${BOT_DAYS_TABLE} (day, bot, version, source, ${column})
 values ($1::date, $2, $3, $4, 1)
 on conflict (day, bot, version, source) do update set ${column} = ${BOT_DAYS_TABLE}.${column} + 1`;
+
+/** How long a mark keeps a late write of a removed chat out (ADR-0055). */
+const MARK_MS = 3_600_000;
+/** The most missed chats a bot keeps. A write that leaves more deletes the oldest. */
+const MAX_MISSED = 200;
+/** The most rows one cleanup statement outside `sweep()` deletes. The next one takes the rest. */
+const CLEANUP_BATCH = 100;
+
+/** SHA-256 of `parts` as JSON, hex: a mark holds this, never a conversation ID or a target. */
+const markOf = (...parts: readonly string[]): string =>
+  createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
+/** A state's place in the order it moves in: `waiting`, `live`, `missed`. */
+const stateRank = (state: string): string =>
+  `array_position(array['waiting', 'live', 'missed'], ${state})`;
+
+/**
+ * Writes a live chat unless a mark in `$8` holds at `$9` (now). With the stored entry's target it
+ * merges. With another, it replaces the entry only when it opened later (ADR-0055). Returns the
+ * row when one was written.
+ */
+const PUT_LIVE_CHAT = `
+insert into ${LIVE_CHATS_TABLE} as c
+  (conversation_id, target, bot, state, opened_at, activity_at, by_name)
+select $1::text, $2::text, $3::text, $4::text, $5::bigint, $6::bigint, $7::text
+where not exists (
+  select 1 from ${LIVE_MARKS_TABLE} where hash = any($8::text[]) and expires_at > $9::bigint
+)
+on conflict (conversation_id) do update set
+  target = excluded.target,
+  bot = case when c.target = excluded.target then c.bot else excluded.bot end,
+  state = case
+    when c.target <> excluded.target then excluded.state
+    when ${stateRank('excluded.state')} > ${stateRank('c.state')} then excluded.state
+    else c.state
+  end,
+  opened_at = case when c.target = excluded.target then c.opened_at else excluded.opened_at end,
+  activity_at = case
+    when c.target = excluded.target then greatest(c.activity_at, excluded.activity_at)
+    else excluded.activity_at
+  end,
+  by_name = case
+    when c.target <> excluded.target then excluded.by_name
+    when excluded.by_name is not null and excluded.activity_at >= c.activity_at
+      then excluded.by_name
+    else c.by_name
+  end
+where c.target = excluded.target or excluded.opened_at > c.opened_at
+returning bot, state`;
+
+/**
+ * Deletes the missed chats of bot `$1` beyond the newest `$2`, at most `$3` at a time. Rows another
+ * write holds are left for the next trim, so two trims never wait for each other.
+ */
+const TRIM_MISSED = `
+delete from ${LIVE_CHATS_TABLE} where ctid = any(array(
+  select ctid from ${LIVE_CHATS_TABLE}
+  where conversation_id = any(array(
+    select conversation_id from ${LIVE_CHATS_TABLE}
+    where bot = $1 and state = 'missed'
+    order by opened_at desc, conversation_id desc
+    offset $2 limit $3
+  ))
+  for update skip locked
+))`;
+
+/** Marks hash `$1` until `$2`, never shortening a mark that lasts longer. */
+const MARK = `
+insert into ${LIVE_MARKS_TABLE} (hash, expires_at) values ($1, $2)
+on conflict (hash) do update
+  set expires_at = greatest(${LIVE_MARKS_TABLE}.expires_at, excluded.expires_at)`;
+
+interface LiveChatRow {
+  readonly conversation_id: string;
+  readonly target: string;
+  readonly bot: string;
+  readonly state: AdminLiveChat['state'];
+  readonly opened_at: number;
+  readonly activity_at: number;
+  readonly by_name: string | null;
+}
+const liveChatOf = (row: LiveChatRow): AdminLiveChat => ({
+  bot: row.bot,
+  conversationId: row.conversation_id,
+  target: row.target,
+  state: row.state,
+  openedAt: Number(row.opened_at),
+  activityAt: Number(row.activity_at),
+  ...(row.by_name === null ? {} : { by: row.by_name }),
+});
 
 /** U+FFFD, the replacement character. */
 const REPLACEMENT = String.fromCodePoint(0xfffd);
@@ -356,8 +454,101 @@ export function postgresAdminStore(
     return result.rows as Record<string, string>[];
   };
 
+  // Each write runs under the conversation's lock, as `deleteConversation` does, so a write can't
+  // land between a delete and its mark. "Now" is this process's clock, never the database's.
+  const liveChats: AdminLiveChats = {
+    async put(chat, options) {
+      options?.signal?.throwIfAborted();
+      checkLiveChat(chat);
+      const marks = [markOf(chat.conversationId), markOf(chat.conversationId, chat.target)];
+      await transaction(db(), async (client) => {
+        await client.query(LOCK_CONVERSATIONS, [[chat.conversationId]]);
+        const [written] = await queryRows<{ bot: string; state: string }>(client, PUT_LIVE_CHAT, [
+          chat.conversationId,
+          storable(chat.target),
+          chat.bot,
+          chat.state,
+          chat.openedAt,
+          chat.activityAt,
+          chat.by === undefined ? null : storable(chat.by),
+          marks,
+          Date.now(),
+        ]);
+        if (written?.state === 'missed') {
+          await client.query(TRIM_MISSED, [written.bot, MAX_MISSED, CLEANUP_BATCH]);
+        }
+      });
+    },
+
+    async remove(conversationId, target, signal) {
+      signal?.throwIfAborted();
+      await transaction(db(), async (client) => {
+        await client.query(LOCK_CONVERSATIONS, [[conversationId]]);
+        await client.query(
+          `delete from ${LIVE_CHATS_TABLE} where conversation_id = $1 and target = $2`,
+          [conversationId, storable(target)],
+        );
+        await client.query(MARK, [markOf(conversationId, target), Date.now() + MARK_MS]);
+      });
+    },
+
+    async list(query, signal) {
+      signal?.throwIfAborted();
+      const limit = checkLimit(query.limit);
+      if (query.bots?.length === 0) return [];
+      const rows = await queryRows<LiveChatRow>(
+        db(),
+        `select conversation_id, target, bot, state, ${ms('opened_at')}, ${ms('activity_at')},
+           by_name
+         from ${LIVE_CHATS_TABLE}
+         where $1::text[] is null or bot = any($1::text[])
+         order by state = 'missed',
+           case when state = 'missed' then -opened_at else opened_at end, conversation_id
+         limit $2`,
+        [query.bots === undefined ? null : [...query.bots], limit],
+      );
+      return rows.map(liveChatOf);
+    },
+
+    async attend(who, bots, until, signal) {
+      signal?.throwIfAborted();
+      const end = checkUntil(until);
+      const now = Date.now();
+      await db().query(
+        `delete from ${LIVE_ATTENDS_TABLE} where ctid = any(array(
+           select ctid from ${LIVE_ATTENDS_TABLE} where until_at <= $1 limit $2
+         ))`,
+        [now, CLEANUP_BATCH],
+      );
+      if (end <= now) {
+        await db().query(`delete from ${LIVE_ATTENDS_TABLE} where who = $1`, [storable(who)]);
+        return;
+      }
+      await db().query(
+        `insert into ${LIVE_ATTENDS_TABLE} (who, bots, until_at) values ($1, $2, $3)
+         on conflict (who) do update set bots = excluded.bots, until_at = excluded.until_at`,
+        [storable(who), bots === undefined ? null : [...bots], end],
+      );
+    },
+
+    async desk(bot, signal) {
+      signal?.throwIfAborted();
+      const [row] = await queryRows<{ open: number; attended: boolean }>(
+        db(),
+        `select
+           (select count(*) from ${LIVE_CHATS_TABLE}
+            where bot = $1 and state <> 'missed')::float8 as open,
+           exists (select 1 from ${LIVE_ATTENDS_TABLE}
+            where until_at > $2 and (bots is null or $1 = any(bots))) as attended`,
+        [bot, Date.now()],
+      );
+      return { attended: row?.attended === true, open: Number(row?.open ?? 0) };
+    },
+  };
+
   return {
     name: 'postgres',
+    liveChats,
 
     async recordTurn(record, options) {
       // Records are kept until `sweep()`: no expiry of their own, so `retentionDays` isn't needed.
@@ -753,9 +944,16 @@ export function postgresAdminStore(
       signal?.throwIfAborted();
       await transaction(db(), async (client) => {
         await client.query(LOCK_CONVERSATIONS, [[conversationId]]);
-        for (const table of [TURNS_TABLE, RATINGS_TABLE, TRANSCRIPTS_TABLE, SUMMARIES_TABLE]) {
+        for (const table of [
+          TURNS_TABLE,
+          RATINGS_TABLE,
+          TRANSCRIPTS_TABLE,
+          SUMMARIES_TABLE,
+          LIVE_CHATS_TABLE,
+        ]) {
           await client.query(`delete from ${table} where conversation_id = $1`, [conversationId]);
         }
+        await client.query(MARK, [markOf(conversationId), Date.now() + MARK_MS]);
       });
     },
 
@@ -771,8 +969,19 @@ export function postgresAdminStore(
       // Records have whole-millisecond times: before x is before its ceiling.
       const before = Math.ceil(recordsBefore);
       let left = limit;
+      // The list of live chats first, so a schema without it fails every sweep, not some.
+      const now = Date.now();
+      for (const [table, where, bound] of [
+        [LIVE_CHATS_TABLE, 'activity_at < $1', before],
+        [LIVE_MARKS_TABLE, 'expires_at <= $1', now],
+        [LIVE_ATTENDS_TABLE, 'until_at <= $1', now],
+      ] as const) {
+        if (left === 0) break;
+        signal?.throwIfAborted();
+        left -= (await deleteBatch(table, where, bound, left, '1 as one')).length;
+      }
       const touched = new Set<string>();
-      // Records first, each delete a statement of its own: holding record locks while waiting for
+      // Then records, each delete a statement of its own: holding record locks while waiting for
       // a conversation's lock could deadlock with a write replacing the same rating.
       for (const table of [TURNS_TABLE, RATINGS_TABLE, TRANSCRIPTS_TABLE]) {
         if (left === 0) break;

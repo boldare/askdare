@@ -17,14 +17,22 @@ export const TURN_DAYS_TABLE = 'askdare_admin_turn_days';
 export const BOT_DAYS_TABLE = 'askdare_admin_bot_days';
 /** The conversation list of one bot's prompt version (ADR-0039). */
 export const SUMMARIES_VERSION_INDEX: string = `${SUMMARIES_TABLE}_bot_version_first_at`;
+/** The list of live chats (ADR-0055): one row per conversation, and no message text. */
+export const LIVE_CHATS_TABLE = 'askdare_admin_live_chats';
+/** Marks that keep a late write of a removed chat out for an hour: hashes, never IDs. */
+export const LIVE_MARKS_TABLE = 'askdare_admin_live_marks';
+/** Who takes chats, by the pseudonym the console picks, and until when. */
+export const LIVE_ATTENDS_TABLE = 'askdare_admin_live_attends';
 
 /**
  * The admin store's schema (ADR-0032). Text columns that queries sort or page on use the `C`
  * collation, so every database orders them alike, by code point, whatever its default collation.
  * Times are epoch milliseconds (`bigint`), as the port has them; days are UTC `date`s.
  *
- * No message content outside the transcripts table, and no lead values or handoff details anywhere
- * (ADR-0032, decision 6). Released migrations are never edited.
+ * No message content outside the transcripts table, and no lead values (ADR-0032, decision 6).
+ * Handoffs are counted, except for the list of live chats (ADR-0055): which conversation waits, its
+ * target and state, and the name of the colleague who answers. Released migrations are never
+ * edited.
  */
 export const ADMIN_PART: SchemaPart = {
   name: 'admin',
@@ -188,6 +196,42 @@ alter table ${TURN_DAYS_TABLE} add column web_search_calls bigint not null defau
 alter table ${TURN_DAYS_TABLE} add column cost_usd double precision;
 alter table ${TURN_DAYS_TABLE} add column cost_turns bigint not null default 0;
 alter table ${TURN_DAYS_TABLE} add column cost_partial_turns bigint not null default 0`,
+    },
+    {
+      version: 5,
+      name: 'add live chats',
+      // ADR-0055, decision 2. New tables only: no existing table changes, so records are still
+      // written while it runs. Deleting a conversation and sweeping clear the list too, so both
+      // need it.
+      sql: `
+create table ${LIVE_CHATS_TABLE} (
+  conversation_id  text collate "C" primary key,
+  target           text not null,
+  bot              text collate "C" not null,
+  state            text not null check (state in ('waiting', 'live', 'missed')),
+  opened_at        bigint not null,
+  activity_at      bigint not null,
+  -- The colleague who answers: "by" is a keyword.
+  by_name          text
+);
+-- One bot's list, and the missed chats beyond its cap.
+create index ${LIVE_CHATS_TABLE}_bot_opened_at on ${LIVE_CHATS_TABLE} (bot, opened_at);
+-- Retention sweeps entries without recent activity.
+create index ${LIVE_CHATS_TABLE}_activity_at on ${LIVE_CHATS_TABLE} (activity_at);
+
+create table ${LIVE_MARKS_TABLE} (
+  hash        text collate "C" primary key,
+  expires_at  bigint not null
+);
+create index ${LIVE_MARKS_TABLE}_expires_at on ${LIVE_MARKS_TABLE} (expires_at);
+
+create table ${LIVE_ATTENDS_TABLE} (
+  who       text collate "C" primary key,
+  -- Null for every bot.
+  bots      text[],
+  until_at  bigint not null
+);
+create index ${LIVE_ATTENDS_TABLE}_until_at on ${LIVE_ATTENDS_TABLE} (until_at)`,
     },
   ],
 };

@@ -1,6 +1,7 @@
 import { AskdareError } from '../errors';
 import type { ChatTokenUsage } from '../server/usage-report';
 import { checkLimit, checkRange, dayOf, parseDay, versionOf } from './bounds';
+import { memoryLiveChats } from './memory-live-chats';
 import type {
   AdminBotDayRow,
   AdminConversationSummary,
@@ -85,6 +86,7 @@ export function memoryAdminStore(): AdminStore {
   const transcripts = new Map<string, AdminTranscriptRecord>();
   const turnRows = new Map<string, TurnRow>();
   const botRows = new Map<string, BotRow>();
+  const live = memoryLiveChats();
 
   const turnRow = (record: AdminTurnRecord): TurnRow => {
     const day = dayOf(record.at);
@@ -142,6 +144,7 @@ export function memoryAdminStore(): AdminStore {
 
   const store: AdminStore = {
     name: 'memory',
+    liveChats: live.liveChats,
 
     async diagnose() {
       return process.env['NODE_ENV'] === 'development'
@@ -385,6 +388,7 @@ export function memoryAdminStore(): AdminStore {
 
     async deleteConversation(conversationId, signal) {
       signal?.throwIfAborted();
+      await live.forget(conversationId, signal);
       const maps = [turns, ratings, transcripts] as Map<string, AdminRecordKey>[];
       for (const map of maps) {
         for (const [id, record] of map) {
@@ -399,7 +403,7 @@ export function memoryAdminStore(): AdminStore {
       if (!Number.isInteger(limit) || limit < 1) {
         throw new AskdareError('invalid_input', { message: 'A limit must be a positive integer.' });
       }
-      let deleted = 0;
+      let deleted = live.sweep(recordsBefore, limit, signal);
       const maps = [turns, ratings, transcripts] as Map<string, { readonly at: number }>[];
       for (const map of maps) {
         for (const [id, record] of map) {
