@@ -27,7 +27,15 @@ const UNPUBLISHED = new Set(['docs/live-testing.md']);
 export const NAV: readonly { readonly title: string; readonly pages: readonly string[] }[] = [
   {
     title: 'Start',
-    pages: ['getting-started', 'embedding', 'configuration', 'cli', 'troubleshooting'],
+    pages: [
+      'getting-started',
+      'embedding',
+      'configuration',
+      'cli',
+      'add-ons',
+      'troubleshooting',
+      'whats-new',
+    ],
   },
   {
     title: 'Features',
@@ -56,28 +64,13 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
     ],
   },
   { title: 'Look and feel', pages: ['styling', 'themes', 'texts', 'react', 'ai-sdk', 'ag-ui'] },
+  { title: 'Going live', pages: ['going-public', 'deployment', 'guardrails', 'costs', 'support'] },
+  { title: 'Data and models', pages: ['own-your-data', 'providers', 'custom-store'] },
   {
-    title: 'Running it',
-    pages: [
-      'deployment',
-      'own-your-data',
-      'providers',
-      'going-public',
-      'guardrails',
-      'costs',
-      'observability',
-      'events',
-      'feedback',
-      'prompt-versions',
-      'eval',
-      'admin',
-      'privacy',
-      'compliance',
-      'accessibility',
-      'custom-store',
-      'support',
-    ],
+    title: 'Quality and insight',
+    pages: ['admin', 'eval', 'prompt-versions', 'feedback', 'observability', 'events'],
   },
+  { title: 'Legal and accessibility', pages: ['privacy', 'compliance', 'accessibility'] },
   { title: 'Reference', pages: ['protocol', 'migrating-from-openai-assistant', 'adr'] },
 ];
 

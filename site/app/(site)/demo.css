@@ -884,9 +884,33 @@ body {
 }
 
 .features h2 {
+  margin: 0;
+}
+
+/* A group's title stays beside its cards while they scroll by. */
+.feature-group-title {
+  display: grid;
   position: sticky;
   top: 32px;
+  justify-items: start;
+  gap: 12px;
+}
+
+.demo .feature-group-title h3 {
   margin: 0;
+  font-size: clamp(1.25rem, 2vw, 1.6rem);
+  line-height: 1.2;
+}
+
+.feature-group-title p {
+  max-width: 24em;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.feature-group + .feature-group {
+  margin-top: clamp(40px, 5vw, 64px);
 }
 
 .features-list {
@@ -916,8 +940,13 @@ body {
   background: var(--orb);
 }
 
-.features-list h3 {
+.features-list :is(h3, h4) {
   margin: 0 0 6px;
+}
+
+.demo .features-list h4 {
+  font-size: 1.08rem;
+  letter-spacing: -0.01em;
 }
 
 /* A screenshot or video of the feature, under its text. */
@@ -1402,7 +1431,7 @@ body:has(.demo[data-theme="bldr"]) [data-askdare]::part(launcher) {
       "docs";
   }
 
-  .features h2 {
+  .feature-group-title {
     position: static;
   }
 

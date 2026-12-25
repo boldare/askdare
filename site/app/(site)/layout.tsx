@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env['SITE_URL'] ?? 'https://askdare.vercel.app'),
   title: 'askdare: Dare to ask. An AI assistant for any website, by Boldare',
   description:
-    'An embeddable AI chatbot for Next.js, built on the official OpenAI SDK. One route, one script tag, four themes.',
+    'An embeddable AI chatbot for Next.js, on OpenAI or other models. One route, one script tag, four themes.',
   openGraph: { type: 'website', siteName: 'askdare', images: [PREVIEW] },
   twitter: { card: 'summary_large_image', images: [PREVIEW] },
 };
