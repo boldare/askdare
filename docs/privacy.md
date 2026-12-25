@@ -195,6 +195,7 @@ Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the 
 - askdare keeps no scores. When moderation blocks a message, the report to `onError` names the categories, never the text.
 - For bots that check answers, askdare also adds a short fixed note without content to the conversation after each check (`[askdare:allowed]`, `[askdare:withheld]` or `[askdare:replaced]`), and a replacement text from `onOutput` as an answer. A withheld answer stays in the conversation until it is deleted. See [Guardrails](guardrails.md#what-is-stored-and-logged).
 - On [OpenRouter](providers.md#when-something-fails), a message that a guardrail of your account blocked stays in the conversation until it is deleted, with a short fixed note without content after it (`[askdare:blocked]`). askdare doesn't send that message to the provider again.
+- On a model provider that keeps refusing a conversation while a declined turn stays in it, askdare adds a short fixed note without content after that turn (`[askdare:declined]`), and doesn't send the turn to a model again. The turn stays in the conversation until it is deleted, and history still shows the visitor's message.
 
 ### Conversations
 

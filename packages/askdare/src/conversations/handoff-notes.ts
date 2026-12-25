@@ -13,7 +13,7 @@ import type { StoredItem } from './port';
  * Only developer messages count, which only the server writes.
  */
 
-const HANDOFF_SENTENCES: Readonly<Record<HandoffState, string>> = {
+export const HANDOFF_SENTENCES: Readonly<Record<HandoffState, string>> = {
   requested: 'The visitor asked for a person and sees a form for their contact details.',
   sent: 'A request for a person was sent to the team; they will reply to the visitor, usually by email. Do not offer it again.',
   saved:
@@ -32,7 +32,7 @@ const HANDOFF_SENTENCES: Readonly<Record<HandoffState, string>> = {
 export type LiveState = LiveHandoffState;
 const LIVE_STATES: readonly LiveState[] = ['waiting', 'live', 'ended', 'missed'];
 
-const LIVE_SENTENCES: Readonly<Record<LiveState | 'person' | 'visitor', string>> = {
+export const LIVE_SENTENCES: Readonly<Record<LiveState | 'person' | 'visitor', string>> = {
   waiting:
     'The visitor asked for a person, and the request reached the team’s live chat. Until a person joins or the wait ends, the visitor’s messages go to the team and you do not answer.',
   live: 'A person from the team joined the chat. The assistant messages after [askdare:live] person notes are theirs, not yours.',
@@ -258,4 +258,15 @@ export function isFormValues(item: StoredItem): boolean {
     item.role === 'user' &&
     (textOf(item) ?? '').startsWith(`${FORM_VALUES_MARKER}\n`)
   );
+}
+
+/**
+ * Whether a stored item is a message the visitor wrote: a `user` message, except a form's values
+ * right after the form's `sent` note (`previous`, the item stored before it). A visitor can type
+ * the values' marker, so it counts only there.
+ */
+export function isVisitorMessage(item: StoredItem, previous: StoredItem | undefined): boolean {
+  if (item.type !== 'message' || item.role !== 'user') return false;
+  const note = previous === undefined ? undefined : storedHandoffNote(previous);
+  return !(note?.kind === 'form' && note.state === 'sent' && isFormValues(item));
 }

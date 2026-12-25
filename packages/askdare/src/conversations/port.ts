@@ -85,9 +85,9 @@ export type StoredItem =
       readonly output: string;
     }
   /**
-   * State only the provider that wrote it can read back, such as encrypted reasoning. Stored as
-   * given, never shown, and dropped when the conversation is replayed to another provider or model
-   * family.
+   * State only the provider that wrote it reads back, such as encrypted reasoning or its own copy
+   * of an answer. Stored as given and never shown. Another provider drops it, and OpenAI also drops
+   * reasoning of another model family.
    */
   | {
       readonly id: string;
@@ -100,6 +100,11 @@ export type StoredItem =
        * one of the model's provider and family (ADR-0029). Absent for other state.
        */
       readonly kind?: 'compaction' | undefined;
+      /**
+       * The IDs of the items this one repeats in its provider's own form, appended with them. That
+       * provider reads `data` in their place, and every other one reads the items (ADR-0047).
+       */
+      readonly covers?: readonly string[] | undefined;
       readonly data: unknown;
     };
 

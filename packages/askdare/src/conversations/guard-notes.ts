@@ -1,5 +1,5 @@
 import type { AnswerVerdict } from '../gateway';
-import { isFormValues, storedHandoffNote } from './handoff-notes';
+import { isVisitorMessage } from './handoff-notes';
 import { newItemId } from './items';
 import type { StoredItem } from './port';
 
@@ -77,14 +77,9 @@ export function blockedNote(): StoredItem {
 export function withoutBlocked<T extends StoredItem>(items: readonly T[]): readonly T[] {
   const left = new Set<number>();
   let message: number | undefined;
-  let afterSent = false;
   for (const [index, item] of items.entries()) {
-    const values = afterSent && isFormValues(item);
-    const note = storedHandoffNote(item);
-    afterSent = note?.kind === 'form' && note.state === 'sent';
-    if (item.type !== 'message' || values) continue;
-    if (item.role === 'user') message = index;
-    else if (item.role === 'developer' && textOf(item) === BLOCKED) {
+    if (isVisitorMessage(item, items[index - 1])) message = index;
+    else if (item.type === 'message' && item.role === 'developer' && textOf(item) === BLOCKED) {
       left.add(index);
       if (message !== undefined) left.add(message);
       message = undefined;

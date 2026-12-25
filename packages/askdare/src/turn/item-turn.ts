@@ -4,8 +4,9 @@ import {
   firstAfterCompaction,
   floorTooHigh,
 } from '../conversations/compaction';
+import { declinedNote, withoutDeclined } from '../conversations/declined-notes';
 import { blockedNote, withoutBlocked } from '../conversations/guard-notes';
-import { isFormValues, storedHandoffNote } from '../conversations/handoff-notes';
+import { isFormValues, isVisitorMessage, storedHandoffNote } from '../conversations/handoff-notes';
 import { contextWindow, newItemId, visitorItem } from '../conversations/items';
 import { conversationBusy, storeFailure } from '../conversations/owner';
 import {
@@ -16,11 +17,17 @@ import {
 } from '../conversations/port';
 import { AskdareError } from '../errors';
 import type { InlineFile, TurnRequest, TurnResult } from '../gateway';
+import { SEARCH_KNOWLEDGE } from '../knowledge/tool';
 import { needsApproval } from '../tools/define-tool';
 import { configuredBot } from '../tools/load';
 import { APPROVAL_OUTPUTS } from '../tools/outputs';
+import { SHOW_FORM } from '../tools/show-form';
+import { SUGGEST_REPLIES } from '../tools/suggest-replies';
 import { readStoredFiles, storedFileIds } from './files';
 import type { CallOutput, PortRecord, PortStep, TurnPort } from './port';
+
+/** Calls that act on nothing outside the chat, which a declined turn's note doesn't count. */
+const PASSIVE_CALLS: ReadonlySet<string> = new Set([SUGGEST_REPLIES, SHOW_FORM, SEARCH_KNOWLEDGE]);
 
 /** Function call outputs as stored items. */
 export function storedOutputs(outputs: readonly CallOutput[]): StoredItem[] {
@@ -103,8 +110,9 @@ export class ItemTurn {
     const { model } = port;
     const replay = new ItemTurn(request, model, context.version);
     // The store starts at the latest compaction item; this cut is for one that ignores `model`.
-    // Without what a provider's guardrail blocked, so neither its text nor its files are sent again.
-    const items = withoutBlocked(contextWindow(context.items, { model }));
+    // Without what a provider's guardrail blocked and the turns a model declined, so neither their
+    // text nor their files are sent again.
+    const items = withoutDeclined(withoutBlocked(contextWindow(context.items, { model })));
     const { compactAt } = request.bot.limits;
     if (compactAt !== undefined && firstAfterCompaction(items, model)) replay.#floorAt = compactAt;
     replay.#stopped = compactionStopped(items);
@@ -142,7 +150,10 @@ export class ItemTurn {
     return { version: this.#version, ...(this.#stopped ? { compactionStopped: true } : {}) };
   }
 
-  /** What the next model call sends: the whole conversation so far. */
+  /**
+   * What the next model call sends: the window so far. An append-only port gets it as
+   * `appendOnlyItems` shapes it.
+   */
   get items(): StoredItem[] {
     return [...this.#items];
   }
@@ -167,6 +178,26 @@ export class ItemTurn {
     } catch (error) {
       console.error(
         `[askdare] could not note a blocked message, so it stays in the conversation: ${error instanceof AskdareError ? error.code : 'internal_error'}`,
+      );
+    }
+  }
+
+  /**
+   * Notes that the model declined to answer, so later requests leave the turn out: some providers
+   * keep refusing a conversation while such a turn stays in it (ADR-0047, decision 4). The note
+   * says when a call since the visitor's latest message may have acted. Best effort, like `block`.
+   */
+  async decline(): Promise<void> {
+    let acted = false;
+    for (const [index, item] of this.#items.entries()) {
+      if (isVisitorMessage(item, this.#items[index - 1])) acted = false;
+      else if (item.type === 'call' && !PASSIVE_CALLS.has(item.name)) acted = true;
+    }
+    try {
+      await this.#append([declinedNote(acted)]);
+    } catch (error) {
+      console.error(
+        `[askdare] could not note a declined turn, so it stays in the conversation: ${error instanceof AskdareError ? error.code : 'internal_error'}`,
       );
     }
   }

@@ -312,6 +312,35 @@ export function conversationStoreContract(
       );
     });
 
+    test("keeps a native item's `covers` as given, in pages and in the turn context", async (store, create) => {
+      const id = await create();
+      const [question, call, output, answer] = turn(2);
+      if (!question || !call || !output || !answer) throw new Error('A turn has four items.');
+      // A provider's own copy of the turn's call and answer (ADR-0047, decision 2).
+      const copy: StoredItem = {
+        id: itemId(),
+        type: 'native',
+        provider: 'contract',
+        family: 'one',
+        covers: [call.id, answer.id],
+        data: { content: [{ type: 'thinking', signature: `sig-${counter}` }] },
+      };
+      await store.append(id, [...turn(1), question, copy, call, output, answer]);
+      const page = await store.page(id, { limit: 100 });
+      const context = await store.context(id, { model: { provider: 'contract', family: 'one' } });
+      if (context.kind !== 'items') throw new Error('An item store returned a provider context.');
+      for (const items of [page.items, context.items]) {
+        const read = items.find((item) => item.type === 'native');
+        expect(read && comparable(read)).toEqual(comparable(copy));
+      }
+      const read = page.items.find((item) => item.type === 'native');
+      const covers = read?.type === 'native' ? (read.covers ?? []) : [];
+      expect(covers).toHaveLength(2);
+      for (const covered of covers) {
+        expect(page.items.some((item) => item.id === covered)).toBe(true);
+      }
+    });
+
     test('refuses an append when another turn wrote first, and writes nothing', async (store, create) => {
       const id = await create();
       const version = await store.append(id, turn(1));

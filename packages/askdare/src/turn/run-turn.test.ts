@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type BotDefinition, createBot } from '../bot/define-bot';
+import { declinedNote } from '../conversations/declined-notes';
+import { formSentNote, formValuesItem, handoffNote } from '../conversations/handoff-notes';
 import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import type { StoredItem } from '../conversations/port';
@@ -8,7 +10,7 @@ import { AskdareError } from '../errors';
 import type { TokenUsage, TurnRequest } from '../gateway';
 import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
-import type { FunctionCall, PortCall, PortStep, TurnPort } from './port';
+import type { FunctionCall, PortCall, PortRecord, PortStep, TurnPort } from './port';
 import { runTurn } from './run-turn';
 import { LAST_STEP_REFUSED, LAST_STEP_RULE } from './step-offer';
 
@@ -401,5 +403,408 @@ describe('runTurn', () => {
 
     expect(failure.mock.calls[0]?.[0]).toMatchObject({ code: 'rate_limited' });
     expect(shapes(await stored())).toEqual(['user: Hi', 'user: From another tab']);
+  });
+});
+
+/** What a provider with its own copy of an answer stores: that copy first, then what it covers. */
+function storedWithNative(step: FakeStep): PortRecord {
+  const ids = new Map<string, string>();
+  const items: StoredItem[] = step.functionCalls.map((call) => ({
+    id: newItemId(),
+    type: 'call',
+    callId: call.callId,
+    name: call.name,
+    arguments: call.arguments,
+  }));
+  if (step.text !== undefined) {
+    const id = newItemId();
+    items.push({
+      id,
+      type: 'message',
+      role: 'assistant',
+      parts: [{ type: 'text', text: step.text }],
+    });
+    if (step.answerItemId) ids.set(step.answerItemId, id);
+  }
+  const copy: StoredItem = {
+    id: newItemId(),
+    type: 'native',
+    provider: 'fake',
+    family: 'fake-model',
+    covers: items.map((item) => item.id),
+    data: { blocks: items.length },
+  };
+  return { items: [copy, ...items], ids };
+}
+
+const declined = (step: FakeStep): FakeStep => ({ ...step, reason: 'content_filter' });
+
+const DECLINED = shapes([declinedNote(false)])[0];
+const DECLINED_ACTED = shapes([declinedNote(true)])[0];
+const LEAD = 'This app received the following while the visitor was writing.';
+
+const oslo: FunctionCall = { callId: 'call_1', name: 'get_weather', arguments: '{"city":"Oslo"}' };
+
+const bookTool = (execute: () => unknown) =>
+  defineTool({
+    name: 'book_call',
+    description: 'Books a call.',
+    input: z.object({ day: z.string() }),
+    approval: { summary: ({ day }) => `Book a call on ${day}` },
+    execute,
+  });
+
+describe('runTurn on an append-only port (ADR-0047, decisions 2 to 4)', () => {
+  it('appends a native item with the items it covers and the outputs of the calls, in one append', async () => {
+    const { request, store } = await setup({ tools: [weatherTool(() => ({ tempC: 12 }))] });
+    const append = vi.spyOn(store, 'append');
+    const { port } = fakePort(
+      request,
+      [
+        () => ({ ...calling(oslo), text: 'Let me check.', textItemId: 'msg_c' }),
+        () => answer('It is 12°C in Oslo.'),
+      ],
+      { appendOnly: true, stored: storedWithNative },
+    );
+
+    await runTurn(port, request);
+
+    const step = append.mock.calls[1]?.[1] ?? [];
+    expect(step.map((item) => item.type)).toEqual(['native', 'call', 'message', 'call_output']);
+    const [copy, call, message] = step;
+    expect(copy?.type === 'native' ? copy.covers : undefined).toEqual([call?.id, message?.id]);
+  });
+
+  it('reads the instructions once per turn, also for a step run again, and sends them on every call', async () => {
+    let read = 0;
+    const instructions = vi.fn(() => {
+      read += 1;
+      return `It is ${read} o'clock.`;
+    });
+    const { request } = await setup({ tools: [weatherTool(() => ({ tempC: 12 }))], instructions });
+    const recover = vi.fn(async () => ({ outputs: [] }));
+    const { port, calls } = fakePort(
+      request,
+      [
+        () => calling(oslo),
+        () => {
+          throw new Error('A file expired.');
+        },
+        () => calling({ callId: 'call_2', name: 'get_weather', arguments: '{"city":"Bergen"}' }),
+        () => answer('Both are at 12°C.'),
+      ],
+      { appendOnly: true, recover },
+    );
+
+    const result = await runTurn(port, request);
+
+    expect(result.reason).toBe('completed');
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(4);
+    expect(instructions).toHaveBeenCalledTimes(1);
+    expect(new Set(calls.map((call) => call.instructions))).toEqual(
+      new Set([calls[0]?.instructions]),
+    );
+  });
+
+  it('reads the instructions for every call on a port without the flag', async () => {
+    let read = 0;
+    const instructions = vi.fn(() => {
+      read += 1;
+      return `It is ${read} o'clock.`;
+    });
+    const { request } = await setup({ tools: [weatherTool(() => ({ tempC: 12 }))], instructions });
+    const { port, calls } = fakePort(request, [() => calling(oslo), () => answer('12°C.')]);
+
+    await runTurn(port, request);
+
+    expect(calls).toHaveLength(2);
+    expect(instructions).toHaveBeenCalledTimes(2);
+    expect(calls[0]?.instructions).not.toBe(calls[1]?.instructions);
+  });
+
+  it('fails with bot_unavailable in a conversation the provider keeps, and appends nothing', async () => {
+    const { request, store } = await setup();
+    vi.spyOn(store, 'context').mockResolvedValue({
+      kind: 'provider',
+      provider: 'fake',
+      ref: 'conv_fake',
+      version: 0,
+    });
+    const append = vi.spyOn(store, 'append');
+    const { port, calls } = fakePort(request, [() => answer('Never sent.')], { appendOnly: true });
+
+    await expect(runTurn(port, request)).rejects.toMatchObject({ code: 'bot_unavailable' });
+
+    expect(append).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("leaves a handoff note appended during a step out of the turn's later calls", async () => {
+    const { request, store, stored } = await setup({ tools: [weatherTool(() => ({ tempC: 12 }))] });
+    await store.append(request.conversationId, [
+      visitorItem({ text: 'Hello' }),
+      {
+        id: newItemId(),
+        type: 'message',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'Hi!' }],
+      },
+      handoffNote('unavailable'),
+    ]);
+    const { port, calls } = fakePort(
+      request,
+      [
+        async () => {
+          await store.append(request.conversationId, [handoffNote('requested')]);
+          return calling(oslo);
+        },
+        () => answer('It is 12°C in Oslo.'),
+      ],
+      { appendOnly: true },
+    );
+
+    await runTurn(port, request);
+
+    const [first, second] = calls;
+    expect(shapes(first?.items ?? [])).toEqual([
+      'user: Hello',
+      'assistant: Hi!',
+      'user: Hi',
+      `developer: ${LEAD}\nThe visitor asked for a person, but nobody from the team is available right now.`,
+    ]);
+    expect(second?.items).toEqual([
+      ...(first?.items ?? []),
+      expect.objectContaining({ type: 'call', callId: 'call_1' }),
+      expect.objectContaining({ type: 'call_output', callId: 'call_1' }),
+    ]);
+    // The note is stored before the step's items, and waits for the visitor's next message.
+    expect(shapes(await stored()).slice(3, 6)).toEqual([
+      'user: Hi',
+      expect.stringContaining('[askdare:handoff] requested'),
+      'call',
+    ]);
+  });
+
+  it("leaves a form's values appended during a step out of the turn's later calls", async () => {
+    const { request, store, stored } = await setup({ tools: [weatherTool(() => ({ tempC: 12 }))] });
+    const { port, calls } = fakePort(
+      request,
+      [
+        async () => {
+          await store.append(request.conversationId, [
+            formSentNote('contact', 'call_form'),
+            formValuesItem([['Topic', 'Pricing']]),
+          ]);
+          return calling(oslo);
+        },
+        () => answer('It is 12°C in Oslo.'),
+      ],
+      { appendOnly: true },
+    );
+
+    await runTurn(port, request);
+
+    const [first, second] = calls;
+    expect(shapes(first?.items ?? [])).toEqual(['user: Hi']);
+    expect(second?.items).toEqual([
+      ...(first?.items ?? []),
+      expect.objectContaining({ type: 'call', callId: 'call_1' }),
+      expect.objectContaining({ type: 'call_output', callId: 'call_1' }),
+    ]);
+    expect(shapes(await stored()).slice(1, 4)).toEqual([
+      expect.stringContaining('[askdare:form] contact sent call_form'),
+      'user: [askdare:form-values]\nTopic: Pricing',
+      'call',
+    ]);
+  });
+
+  it('runs none of the calls of a declined step, and stores only the declined note', async () => {
+    const execute = vi.fn(() => ({ tempC: 12 }));
+    const book = vi.fn(() => ({ booked: true }));
+    const run = vi.fn(async () => ({ state: 'sent' as const }));
+    const showForm = vi.fn(async () => ({ handle: 'form_handle' }));
+    const requestApproval = vi.fn(async () => 'approval_handle');
+    const { request, events, stored } = await setup(
+      { tools: [weatherTool(execute), bookTool(book)] },
+      { handoff: { offered: true, run }, showForm, requestApproval },
+    );
+    const { port } = fakePort(
+      request,
+      [
+        () =>
+          declined({
+            ...calling(
+              oslo,
+              { callId: 'call_b', name: 'book_call', arguments: '{"day":"Friday"}' },
+              { callId: 'call_h', name: 'handoff', arguments: '{}' },
+              { callId: 'call_f', name: 'show_form', arguments: '{"name":"contact"}' },
+              { callId: 'call_s', name: 'suggest_replies', arguments: '{"items":["Yes","No"]}' },
+            ),
+            text: 'Here is how you',
+            answerItemId: 'msg_partial',
+            textItemId: 'msg_partial',
+          }),
+      ],
+      { appendOnly: true },
+    );
+
+    const result = await runTurn(port, request);
+
+    for (const hook of [execute, book, run, showForm, requestApproval]) {
+      expect(hook).not.toHaveBeenCalled();
+    }
+    expect(result.reason).toBe('content_filter');
+    expect(result.answerItemId).toBeUndefined();
+    expect(result.replies).toBeUndefined();
+    expect(shapes(await stored())).toEqual(['user: Hi', DECLINED]);
+    const acting = ['tool.status', 'tool.approval', 'handoff', 'form', 'replies'];
+    expect(events.filter((event) => acting.includes(event.type))).toEqual([]);
+  });
+
+  it('says a tool may have acted once an earlier step of the turn ran one', async () => {
+    const execute = vi.fn(() => ({ tempC: 12 }));
+    const { request, stored } = await setup({ tools: [weatherTool(execute)] });
+    const { port } = fakePort(request, [() => calling(oslo), () => declined(answer('Partial'))], {
+      appendOnly: true,
+    });
+
+    const result = await runTurn(port, request);
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(result.reason).toBe('content_filter');
+    expect(shapes(await stored())).toEqual(['user: Hi', 'call', 'call_output', DECLINED_ACTED]);
+  });
+
+  it('says a tool may have acted after an approved card', async () => {
+    const book = vi.fn(() => ({ booked: true }));
+    const { request, stored } = await setup(
+      { tools: [bookTool(book)] },
+      { requestApproval: async () => 'approval_handle' },
+    );
+    const card: FunctionCall = {
+      callId: 'call_b',
+      name: 'book_call',
+      arguments: '{"day":"Friday"}',
+    };
+    await runTurn(fakePort(request, [() => calling(card)], { appendOnly: true }).port, request);
+    const approved: TurnRequest = { ...request, text: '', approval: { ...card, approve: true } };
+
+    const result = await runTurn(
+      fakePort(approved, [() => declined(answer('Partial'))], { appendOnly: true }).port,
+      approved,
+    );
+
+    expect(book).toHaveBeenCalledTimes(1);
+    expect(result.reason).toBe('content_filter');
+    expect(shapes(await stored())).toEqual(['user: Hi', 'call', 'call_output', DECLINED_ACTED]);
+  });
+
+  it('says nothing acted when the turn ran only calls that act on nothing', async () => {
+    const { request, stored } = await setup();
+    const { port } = fakePort(
+      request,
+      [
+        () =>
+          calling({ callId: 'call_s', name: 'suggest_replies', arguments: '{"items":["Yes"]}' }),
+        () => declined(answer('Partial')),
+      ],
+      { appendOnly: true },
+    );
+
+    await runTurn(port, request);
+
+    expect(shapes(await stored())).toEqual(['user: Hi', 'call', 'call_output', DECLINED]);
+  });
+
+  it('ends a declined last step with content_filter, without refusing its call', async () => {
+    const execute = vi.fn(() => ({ tempC: 12 }));
+    const { request, stored } = await setup({
+      tools: [weatherTool(execute)],
+      limits: { maxSteps: 1 },
+    });
+    const { port, calls } = fakePort(request, [() => declined(calling(oslo))], {
+      appendOnly: true,
+    });
+
+    const result = await runTurn(port, request);
+
+    expect(calls[0]?.last).toBe(true);
+    expect(result.reason).toBe('content_filter');
+    expect(execute).not.toHaveBeenCalled();
+    const items = await stored();
+    expect(items.some((item) => item.type === 'call_output')).toBe(false);
+    expect(JSON.stringify(items)).not.toContain(JSON.stringify(LAST_STEP_REFUSED));
+    expect(shapes(items)).toEqual(['user: Hi', DECLINED]);
+  });
+
+  it('still ends with content_filter when the note fails, and logs the error code only', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { request, store, stored } = await setup();
+      const { port } = fakePort(
+        request,
+        [
+          async () => {
+            await store.append(request.conversationId, [visitorItem({ text: 'From another tab' })]);
+            return declined(answer('A partial answer'));
+          },
+        ],
+        { appendOnly: true },
+      );
+
+      const result = await runTurn(port, request);
+
+      expect(result.reason).toBe('content_filter');
+      expect(error.mock.calls).toEqual([
+        ['[askdare] could not note a declined turn, so it stays in the conversation: rate_limited'],
+      ]);
+      expect(shapes(await stored())).toEqual(['user: Hi', 'user: From another tab']);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('still runs the calls of a content_filter step on a port without the flag', async () => {
+    const execute = vi.fn(() => ({ tempC: 12 }));
+    const { request, stored } = await setup({ tools: [weatherTool(execute)] });
+    const { port } = fakePort(request, [() => declined(calling(oslo)), () => answer('12°C.')]);
+
+    const result = await runTurn(port, request);
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(result.reason).toBe('completed');
+    expect(shapes(await stored())).toEqual(['user: Hi', 'call', 'call_output', 'assistant: 12°C.']);
+  });
+
+  it("sends none of a declined turn's items in the next turn's request", async () => {
+    const { request, stored } = await setup({ tools: [weatherTool(() => ({ tempC: 12 }))] });
+    await runTurn(
+      fakePort(request, [() => calling(oslo), () => declined(answer('Partial'))], {
+        appendOnly: true,
+      }).port,
+      request,
+    );
+    const span = (await stored()).slice(0, 3);
+    const next: TurnRequest = { ...request, text: 'Something else, then.' };
+
+    const appendOnly = fakePort(next, [() => answer('Sure.')], { appendOnly: true });
+    await runTurn(appendOnly.port, next);
+    const other: TurnRequest = { ...request, text: 'And now?' };
+    const plain = fakePort(other, [() => answer('Yes.')]);
+    await runTurn(plain.port, other);
+
+    expect(shapes(appendOnly.calls[0]?.items ?? [])).toEqual([
+      'user: Something else, then.',
+      `developer: ${LEAD}\nAn earlier message from the visitor, and everything done for it, were left out because you declined to answer it. A tool may already have acted on it, and what it did stands.`,
+    ]);
+    const sent = [...(appendOnly.calls[0]?.items ?? []), ...(plain.calls[0]?.items ?? [])];
+    for (const item of span) expect(sent.map((each) => each.id)).not.toContain(item.id);
+    expect(shapes(plain.calls[0]?.items ?? [])).toEqual([
+      DECLINED_ACTED,
+      'user: Something else, then.',
+      'assistant: Sure.',
+      'user: And now?',
+    ]);
   });
 });
