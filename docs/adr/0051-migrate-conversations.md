@@ -1,6 +1,6 @@
 # ADR-0051: Moving conversations from OpenAI into your own store
 
-- **Status:** Proposed on 2026-12-25, for 0.10. Every decision below is a recommendation until the maintainer accepts it (see [For the maintainer](#for-the-maintainer)). To be built by task [0.10-m1](../../tasks/0.10-m1-migrate.md).
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-25)). For 0.10. To be built by task [0.10-m1](../../tasks/0.10-m1-migrate.md).
 - **Date:** 2026-12-25
 - **Extends:** [ADR-0024](0024-conversation-store.md) (the `ConversationStore` port gains an optional method).
 - **Related:** [ADR-0003](0003-conversation-state.md) (OpenAI Conversations as the default), [ADR-0004](0004-threat-model.md) (tokens, no content in logs), [ADR-0009](0009-visitor-identity.md) (owners), [ADR-0022](0022-guardrails-implementation.md) (fixed notes), [ADR-0029](0029-compaction-for-item-stores.md) (compaction), [ADR-0032](0032-admin-store.md) (the admin store's list of conversations), [ADR-0037](0037-file-store.md) (files), [ADR-0039](0039-prompt-versions.md) (prompt versions), [ADR-0042](0042-provider-profiles.md) and [ADR-0047](0047-native-adapters-and-state.md) (other providers need an item store).
@@ -194,7 +194,9 @@ The task checks these with a key. None changes the shape of the decision.
 - **Copying encrypted reasoning.** Its family would be a guess, and a wrong guess sends state the model drops anyway.
 - **Deleting the source right after each import.** One bug in the mapping would be permanent.
 
-## For the maintainer
+## Settled with the maintainer (2026-12-25)
+
+Accepted with every recommendation:
 
 1. **Build both ways** (decision 1)? Recommended: yes; import on return first if time is short.
 2. **Keep `conv_…` IDs, with an optional `import` in the port** (decisions 2 and 3)? Recommended: yes.

@@ -153,7 +153,7 @@ g6 + g7 ──────→ d1                      docs and the threat model
 
 - `g1` moves the turn loop from `openai/turn.ts` to core with no change in behavior. Until it lands, no other task changes that file.
 - `p1` is an optional price for cache writes in the dashboard.
-- `askdare migrate` ([ADR-0051](docs/adr/0051-migrate-conversations.md), proposed; brief `tasks/0.10-m1-migrate.md`) and the EU recipe (`tasks/0.10-e1-eu-recipe.md`) need a short decision each, and the longer verified list needs keys. None of them waits for the tasks above.
+- `askdare migrate` ([ADR-0051](docs/adr/0051-migrate-conversations.md), accepted; brief `tasks/0.10-m1-migrate.md`) and the EU recipe (`tasks/0.10-e1-eu-recipe.md`) are decided and ready, and the longer verified list needs keys. None of them waits for the tasks above.
 
 **Branch.** 0.10's code lands on `release/0.10`, created from `release/0.9` on 2026-12-24. `release/0.9`, and `main` after 0.9 ships, are merged into it.
 
