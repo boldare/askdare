@@ -522,13 +522,9 @@ describe('the doctor with services', () => {
         ? Response.json({ data: { limit: null } })
         : Response.json({ data: [] });
     }
-    if (pathname.endsWith('/models/gpt-transcribe')) {
-      return Response.json({
-        id: 'gpt-transcribe',
-        object: 'model',
-        created: 0,
-        owned_by: 'openai',
-      });
+    const model = /\/models\/([^/]+)$/.exec(pathname)?.[1];
+    if (model !== undefined) {
+      return Response.json({ id: model, object: 'model', created: 0, owned_by: 'openai' });
     }
     if (pathname.endsWith('/audio/transcriptions')) return Response.json({ text: '' });
     if (pathname.endsWith('/moderations')) return moderations(false);
@@ -562,6 +558,23 @@ describe('the doctor with services', () => {
     expect(keysTo('/models/gpt-transcribe')).toEqual([`Bearer ${KEY_S}`]);
     expect(keysTo('/audio/transcriptions')).toEqual([`Bearer ${KEY_S}`]);
     expect(keysTo('/moderations')).toEqual([`Bearer ${KEY_S}`]);
+  });
+
+  it("never asks a bot's own OpenAI key to transcribe", async () => {
+    const { POST } = handler({
+      bots: [definition('support', { model: 'gpt-test', voice })],
+      provider: openai({ apiKey: KEY_A }),
+      services: { transcription: openai({ apiKey: KEY_S }) },
+    });
+    const report = doctorReportSchema.parse(await (await doctor(POST)).json());
+    expect(keysTo('/models/gpt-test')).toEqual([`Bearer ${KEY_A}`]);
+    expect(keysTo('/models/gpt-transcribe')).toEqual([`Bearer ${KEY_S}`]);
+    expect(keysTo('/audio/transcriptions')).toEqual([`Bearer ${KEY_S}`]);
+    const titles = (report.bots[0]?.checks ?? []).map((check) => check.title);
+    expect(titles.filter((title) => title === 'The key can transcribe speech.')).toHaveLength(1);
+    expect(titles.indexOf(TRANSCRIBED)).toBeLessThan(
+      titles.indexOf('The key can transcribe speech.'),
+    );
   });
 
   it.each([
