@@ -9,7 +9,8 @@ import { createProfileClient } from './client';
 import { diagnoseProfile } from './diagnose';
 import type { ProviderProfile } from './profile';
 
-export interface ProfileGatewayOptions extends Omit<OpenAIClientOptions, 'baseURL'> {
+export interface ProfileGatewayOptions
+  extends Omit<OpenAIClientOptions, 'baseURL' | 'refuseRedirects'> {
   readonly profile: ProviderProfile;
 }
 
@@ -20,7 +21,7 @@ export interface ProfileGatewayOptions extends Omit<OpenAIClientOptions, 'baseUR
  * only guard against a request that shouldn't have come this far.
  */
 export function createProfileGateway(options: ProfileGatewayOptions): ModelGateway {
-  const { profile, ...rest } = options;
+  const { profile, givenKey, ...rest } = options;
   const client = createProfileClient(profile, rest);
   const unavailable = async (what: string): Promise<never> => {
     throw new AskdareError('bot_unavailable', { cause: `${profile.label} takes no ${what}.` });
@@ -32,7 +33,7 @@ export function createProfileGateway(options: ProfileGatewayOptions): ModelGatew
     // Files from the time the app ran on OpenAI: they are out of reach here, and expire there.
     deleteFiles: async () => {},
     runTurn: (request) => runTurn(openaiTurnPort(client, request, profile), request),
-    diagnose: (request) => diagnoseProfile(client, profile, request),
+    diagnose: (request) => diagnoseProfile(client, profile, request, givenKey === true),
     grade: (request) => grade(client, request, profile),
     evalInputs: (request) => evalInputs(request, profile),
   };

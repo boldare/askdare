@@ -20,7 +20,7 @@ import {
   hasGradedChecks,
   type NotGradedReason,
 } from '../eval/grader';
-import type { CitedSource, GradeResult, TokenUsage, TurnObserver } from '../gateway';
+import type { CitedSource, GradeResult, ModelGateway, TokenUsage, TurnObserver } from '../gateway';
 import { canonicalLocale } from '../i18n/texts';
 import type { EvalTurnLimitKeys, TurnReservation } from '../limits/limits';
 import {
@@ -346,7 +346,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
       throw invalid(`Each turn must be at most ${bot.limits.maxInputChars} characters.`);
     }
     const tokens = await config.tokens();
-    const gateway = config.gateway();
+    const gateway = await config.gateway(bot);
     // Refused before any turn runs, so a run never spends tokens it can't grade (ADR-0035,
     // decision 3); the CLI exits 2 naming the setting.
     const graded = hasGradedChecks(testCase.expect);
@@ -700,13 +700,15 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         }
         let fingerprints: Awaited<ReturnType<typeof evalFingerprints>> | undefined;
         try {
+          const named: { bot: Bot; languages: readonly string[]; gateway: ModelGateway }[] = [];
+          for (const bot of body.languages ? bots : []) {
+            const languages = asked.get(bot.id);
+            // Each bot's own provider and key, one bot at a time.
+            if (languages) named.push({ bot, languages, gateway: await config.gateway(bot) });
+          }
           fingerprints = body.languages
             ? await evalFingerprints({
-                bots: bots.flatMap((bot) => {
-                  const languages = asked.get(bot.id);
-                  return languages ? [{ bot, languages }] : [];
-                }),
-                gateway: config.gateway(),
+                bots: named,
                 grader: options.grader,
                 signal: request.signal,
                 report,

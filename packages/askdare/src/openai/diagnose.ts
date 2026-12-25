@@ -42,6 +42,13 @@ const KEY_REJECTED: DoctorCheck = {
   fix: "Create a key in the bot's OpenAI project and set OPENAI_API_KEY where the app runs.",
 };
 
+/** The same for a key the app gave to `openai()`, which never comes from the environment. */
+const GIVEN_KEY_REJECTED: DoctorCheck = {
+  status: 'fail',
+  title: 'OpenAI rejected the apiKey given to openai().',
+  fix: "Check the key the app passes to openai() for this bot: it must be a key of the bot's OpenAI project.",
+};
+
 /** The common outcomes; `forbidden` names the permission a restricted key needs. */
 function failed(what: string, failure: Failure, forbidden: string): DoctorCheck {
   if (failure.forbidden)
@@ -220,12 +227,21 @@ export function webSearchCheck(baseURL: string): DoctorCheck | undefined {
 /**
  * Live checks for `askdare doctor`, each the cheapest request that proves a feature works with
  * this key: a 16-token response, a file that is deleted straight away, and one second of silence
- * for dictation. The conversation store checks itself (`checkConversations`).
+ * for dictation. The conversation store checks itself (`checkConversations`). `givenKey`: the
+ * key came from `openai({ apiKey })`, so a rejection doesn't name `OPENAI_API_KEY`.
  */
 export async function diagnoseBot(
   client: OpenAI,
   request: DiagnoseRequest,
+  givenKey = false,
 ): Promise<readonly DoctorCheck[]> {
+  const checks = await liveChecks(client, request);
+  return givenKey
+    ? checks.map((check) => (check === KEY_REJECTED ? GIVEN_KEY_REJECTED : check))
+    : checks;
+}
+
+async function liveChecks(client: OpenAI, request: DiagnoseRequest): Promise<DoctorCheck[]> {
   // Known without a request, so reported even when the key is rejected.
   const regional = request.webSearch === true ? webSearchCheck(client.baseURL) : undefined;
   const model = await checkModel(client, request.model, 'model');

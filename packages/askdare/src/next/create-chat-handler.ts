@@ -11,7 +11,6 @@ import { AskdareError, forLog } from '../errors';
 import { FILE_RETENTION_DAYS } from '../files/attachments';
 import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
-import type { ModelGateway } from '../gateway';
 import {
   FONT_FILES,
   FONTS_CSS,
@@ -30,10 +29,12 @@ import { getClientIp, type TrustProxy } from '../limits/client-ip';
 import { createLimits } from '../limits/limits';
 import { memoryStore, type RateLimitStore } from '../limits/store';
 import { openaiConversations } from '../openai/conversations';
-import { createOpenAIGateway } from '../openai/gateway';
-import { createProfileGateway } from '../openai/profiles/gateway';
-import { type ModelProvider, resolveProvider } from '../openai/profiles/model-provider';
-import { checkBotOnProvider, unconfiguredModels } from '../openai/profiles/startup';
+import { type ModelProvider, resolveHandle } from '../openai/profiles/model-provider';
+import {
+  checkBotOnProvider,
+  type ProviderSetup,
+  unconfiguredModels,
+} from '../openai/profiles/startup';
 import type { ErrorCode } from '../protocol/events';
 import { memoryTurnLog } from '../resume/memory-turn-log';
 import type { TurnEventLog } from '../resume/turn-log';
@@ -48,6 +49,7 @@ import { hookError } from '../server/stream-turn';
 import { type ChatSweepOptions, type ChatSweepResult, createSweep } from '../server/sweep';
 import type { ChatTranscriptReport } from '../server/transcript-report';
 import type { ChatUsageReport } from '../server/usage-report';
+import { botGateways } from './bot-gateways';
 
 /** OpenAI's limit on the files of one request, together (ADR-0037). */
 const MAX_REQUEST_FILE_BYTES = 50_000_000;
@@ -59,11 +61,17 @@ export interface ChatHandlerOptions {
   /** Default `process.env.OPENAI_API_KEY`. */
   readonly openaiApiKey?: string;
   /**
-   * The model provider the handler's bots run on, such as `openRouter()` (ADR-0042). OpenAI when
-   * unset. Another provider needs a `conversations` store that keeps items, and bots that use what
-   * only OpenAI has are refused here: see docs/providers.md. Not together with `openaiApiKey`.
+   * The model provider the bots run on (ADR-0042, ADR-0047): one for all, such as `openRouter()`
+   * or `openai({ apiKey })`, or a function that picks one for each bot from its ID. OpenAI with
+   * `OPENAI_API_KEY` when unset. A function runs for every operation that needs a model, and the
+   * bot answers `bot_unavailable` when it returns no provider, throws or takes longer than 10 s.
+   * A provider needs a `conversations` store that keeps items, and bots that use what it lacks are
+   * refused at startup, or with a function when they first get that provider: see
+   * docs/providers.md. Not together with `openaiApiKey`.
    */
-  readonly provider?: ModelProvider;
+  readonly provider?:
+    | ModelProvider
+    | ((context: { readonly botId: string }) => ModelProvider | Promise<ModelProvider>);
   /** Token secret, at least 32 characters. Default `process.env.CHAT_SECRET`. */
   readonly secret?: string;
   /** Former secrets still accepted during rotation. Default: comma-separated `process.env.CHAT_SECRET_PREVIOUS`. */
@@ -323,7 +331,6 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   if (duplicate) throw new TypeError(`[askdare] Duplicate bot id "${duplicate}".`);
   if (ids.length === 0) throw new TypeError('[askdare] Define at least one bot.');
 
-  let gateway: ModelGateway | undefined;
   /** null: no IDENTITY_SECRET, so identity is off. */
   let identity: IdentityVerifier | null | undefined;
   let tokens: Promise<TokenService> | undefined;
@@ -343,25 +350,59 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     options.conversations ??
     openaiConversations(options.openaiApiKey === undefined ? {} : { apiKey: options.openaiApiKey });
   const bots = options.bots.map(botOf);
-  const provider = options.provider === undefined ? undefined : resolveProvider(options.provider);
-  if (provider) {
+  const option = options.provider;
+  const resolver = typeof option === 'function' ? option : undefined;
+  const provider =
+    option === undefined || typeof option === 'function' ? undefined : resolveHandle(option);
+  const setup = (): ProviderSetup => ({
+    conversations: options.conversations,
+    files: options.files !== undefined,
+    eval: options.eval && resolveEvalOptions(options.eval),
+  });
+  if (resolver || provider) {
     if (options.openaiApiKey !== undefined) {
       throw new TypeError(
-        `[askdare] openaiApiKey and provider can't be set together: the bots run on ${provider.profile.label}, so the OpenAI key would be unused. Remove one of them.`,
+        `[askdare] openaiApiKey and provider can't be set together: ${
+          resolver
+            ? "the provider function picks each bot's provider and key"
+            : provider?.kind === 'openai'
+              ? 'the bots run on openai(), which has its own apiKey option'
+              : `the bots run on ${provider?.label}`
+        }, so the OpenAI key would be unused. Remove one of them.`,
       );
     }
-    const setup = {
-      conversations: options.conversations,
-      files: options.files !== undefined,
-      eval: options.eval && resolveEvalOptions(options.eval),
-    };
-    for (const bot of bots) checkBotOnProvider(bot, provider.profile, setup);
+  }
+  if (resolver || provider?.kind === 'openai') {
+    // openaiConversations() keeps conversations with OPENAI_API_KEY, or its own apiKey.
+    const who = resolver ? 'A provider function' : 'provider: openai()';
+    if (options.conversations === undefined || historyReader(options.conversations) !== undefined) {
+      throw new TypeError(
+        `[askdare] ${who} needs a conversation store that keeps items, such as postgresConversations() from @boldare/askdare-postgres. openaiConversations() is tied to one key, not to the provider's.`,
+      );
+    }
+    // sweep() deletes files without knowing their bot, so it couldn't pick a key for OpenAI Files.
+    const attaching = options.files ? undefined : bots.find((bot) => bot.attachments);
+    if (attaching) {
+      throw new TypeError(
+        `[askdare] Bot "${attaching.id}" turns attachments on, which with ${resolver ? 'a provider function' : 'provider: openai()'} need files in createChatHandler, such as s3Files() from @boldare/askdare-s3: askdare can't delete OpenAI Files with the provider's key.`,
+      );
+    }
+  }
+  if (provider?.kind === 'profile') {
+    const known = setup();
+    for (const bot of bots) checkBotOnProvider(bot, provider.profile, known);
     const unconfigured = unconfiguredModels(bots, provider.profile);
     if (unconfigured !== undefined) console.warn(`[askdare] ${unconfigured}`);
-  } else {
+  } else if (!resolver) {
     // OpenAI hosts web search in its Responses API (ADR-0038, decision 3).
     checkHostedTools(bots, { webSearch: true });
   }
+  // Each bot's provider, from a resolver, is checked when the bot first gets it.
+  const gateways = botGateways({
+    provider: resolver ?? provider,
+    openaiApiKey: options.openaiApiKey,
+    setup,
+  });
   for (const warning of compactionWarnings(bots, historyReader(conversations) !== undefined)) {
     console.warn(`[askdare] ${warning}`);
   }
@@ -469,21 +510,6 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     }
     return secret;
   };
-  const createGateway = (): ModelGateway => {
-    if (provider) {
-      const { profile, apiKey } = provider;
-      const { keyVariable } = profile;
-      return createProfileGateway({
-        profile,
-        apiKey: required(apiKey ?? process.env[keyVariable], keyVariable),
-      });
-    }
-    return createOpenAIGateway({
-      apiKey: required(options.openaiApiKey ?? process.env['OPENAI_API_KEY'], 'OPENAI_API_KEY'),
-    });
-  };
-  const gatewayOf = (): ModelGateway => (gateway ??= createGateway());
-
   const handle = createRequestHandler({
     bots,
     basePath,
@@ -518,8 +544,8 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     conversations,
     files: fileOptions?.store,
     resume: turnLog,
-    gateway: gatewayOf,
-    provider: provider?.profile,
+    gateway: gateways.gatewayFor,
+    openaiFiles: gateways.openaiFiles,
     eval: options.eval,
     admin: adminOptions
       ? {
@@ -579,7 +605,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
 
   const sweep = createSweep({
     conversations,
-    gateway: gatewayOf,
+    gateway: gateways.openaiFiles,
     files: fileOptions ? { store: fileOptions.store, retentionDays: fileRetentionDays } : undefined,
     admin: writer ? { writer, retentionDays } : undefined,
     onError: report,

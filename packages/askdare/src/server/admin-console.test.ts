@@ -177,6 +177,7 @@ function setup(
           ...options.admin,
         };
   const handler = createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [bot, knowledgeBot, ...(options.bots ?? [])],
     basePath: '/api/chat',
     assets,

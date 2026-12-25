@@ -712,7 +712,7 @@ export function createAdminConsole(
     const context = {
       locale: body.locale ?? (bot.widget.locale === 'auto' ? 'en' : bot.widget.locale),
     };
-    const gateway = config.gateway();
+    const gateway = await config.gateway(bot);
     // The same reserved tools as the chat (ADR-0030, ADR-0031). A handoff reaches the playground's
     // preview instead of `onHandoff`; forms can't be sent from here, so no lead reaches `onLead`.
     let writeFrame: ((frame: ConsoleHandoffFrame) => void) | undefined;

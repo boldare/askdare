@@ -22,9 +22,15 @@ export const KNOWLEDGE_TIMEOUT_MS = 30_000;
 
 /** What `evalFingerprints` needs: the bots and languages the CLI named, and the app's setup. */
 export interface EvalFingerprintRequest {
-  /** Bots the app has, each with the languages of its selected cases, as the CLI sent them. */
-  readonly bots: readonly { readonly bot: Bot; readonly languages: readonly string[] }[];
-  readonly gateway: ModelGateway;
+  /**
+   * Bots the app has, each with the languages of its selected cases, as the CLI sent them, and
+   * the gateway of its own provider.
+   */
+  readonly bots: readonly {
+    readonly bot: Bot;
+    readonly languages: readonly string[];
+    readonly gateway: ModelGateway;
+  }[];
   readonly grader: ResolvedEvalOptions['grader'];
   /** The request's: a CLI that went away stops the listings. */
   readonly signal: AbortSignal;
@@ -127,25 +133,32 @@ function withoutStoreId(value: unknown, id: string): unknown {
 export async function evalFingerprints(
   request: EvalFingerprintRequest,
 ): Promise<ReadonlyMap<string, readonly EvalFingerprint[]>> {
-  const { gateway, grader, signal } = request;
+  const { grader, signal } = request;
   // A tool's own report: its message names no URL, header or remote text (`ToolLoadContext`).
   const reportTool = (error: Error): void => {
     request.report(new AskdareError('internal_error', { message: error.message.slice(0, 300) }));
   };
-  const listings = new Map<string, Promise<readonly VectorStoreFile[]>>();
+  // Per gateway: a vector store belongs to the project of one key.
+  const listings = new Map<ModelGateway, Map<string, Promise<readonly VectorStoreFile[]>>>();
   const listing = (
+    gateway: ModelGateway,
     vectorStoreId: string,
     list: NonNullable<ModelGateway['vectorStoreFiles']>,
   ): Promise<readonly VectorStoreFile[]> => {
-    let files = listings.get(vectorStoreId);
+    let stores = listings.get(gateway);
+    if (stores === undefined) {
+      stores = new Map();
+      listings.set(gateway, stores);
+    }
+    let files = stores.get(vectorStoreId);
     if (files === undefined) {
       files = bounded(signal, (deadline) => list({ vectorStoreId, signal: deadline }));
-      listings.set(vectorStoreId, files);
+      stores.set(vectorStoreId, files);
     }
     return files;
   };
 
-  const knowledgePart = async (bot: Bot): Promise<KnowledgePart> => {
+  const knowledgePart = async (bot: Bot, gateway: ModelGateway): Promise<KnowledgePart> => {
     const { knowledge } = bot;
     if (knowledge === undefined) return null;
     try {
@@ -155,7 +168,7 @@ export async function evalFingerprints(
           logFailure(bot, 'this provider path can’t list its vector store');
           return undefined;
         }
-        const files = await listing(knowledge.vectorStoreId, list);
+        const files = await listing(gateway, knowledge.vectorStoreId, list);
         return { maxResults: knowledge.maxResults, files: storeFiles(files) };
       }
       const { index } = knowledge;
@@ -184,10 +197,14 @@ export async function evalFingerprints(
     }
   };
 
-  const ofBot = async (bot: Bot, languages: readonly string[]): Promise<EvalFingerprint[]> => {
+  const ofBot = async (
+    bot: Bot,
+    languages: readonly string[],
+    gateway: ModelGateway,
+  ): Promise<EvalFingerprint[]> => {
     const [turnBot, knowledge] = await Promise.all([
       loadTurnTools(bot, { signal, report: reportTool }),
-      knowledgePart(bot),
+      knowledgePart(bot, gateway),
     ]);
     // A tool that sat out changes what the model is offered, so nothing about the bot is known.
     const known = knowledge !== undefined && turnBot.tools.length >= bot.tools.length;
@@ -255,7 +272,8 @@ export async function evalFingerprints(
 
   const entries = await Promise.all(
     request.bots.map(
-      async ({ bot, languages }) => [bot.id, await ofBot(bot, [...new Set(languages)])] as const,
+      async ({ bot, languages, gateway }) =>
+        [bot.id, await ofBot(bot, [...new Set(languages)], gateway)] as const,
     ),
   );
   return new Map(entries);

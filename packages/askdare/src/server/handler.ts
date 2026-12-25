@@ -86,6 +86,7 @@ import {
 } from './embed-page';
 import { createEvalRoute, type EvalOptions } from './eval';
 import type { ChatFeedbackReport } from './feedback-report';
+import { GatewayUnavailableError } from './gateway-unavailable';
 import { guardInput } from './guardrails';
 import { createHandoffs, type HandoffsConfig, type HandoffVisitor } from './handoff';
 import {
@@ -118,8 +119,16 @@ export interface HandlerConfig {
   /** Path of the catch-all route, without a trailing slash, e.g. `/api/chat`. */
   readonly basePath: string;
   readonly assets: EmbedAssets;
-  /** Resolved lazily on first use, so importing the route never needs secrets (e.g. during build). */
-  readonly gateway: () => ModelGateway;
+  /**
+   * The bot's gateway, resolved on use, so importing the route never needs secrets (e.g. during
+   * build). A failure is the bot's: a `GatewayUnavailableError` carries its doctor check.
+   */
+  readonly gateway: (bot: Bot) => ModelGateway | Promise<ModelGateway>;
+  /**
+   * Deletes attachments kept at OpenAI Files, for every bot at once: deleting never picks a bot's
+   * provider (ADR-0047, decision 5).
+   */
+  readonly openaiFiles: () => Pick<ModelGateway, 'deleteFiles'>;
   /** Where conversations live (ADR-0024). */
   readonly conversations: ConversationStore;
   /**
@@ -127,8 +136,6 @@ export interface HandlerConfig {
    * with a conversation store that keeps items, which `createChatHandler` checks.
    */
   readonly files?: FileStore | undefined;
-  /** The provider the bots run on, for the doctor's words; OpenAI when undefined (ADR-0042). */
-  readonly provider?: { readonly label: string; readonly keyVariable: string } | undefined;
   readonly tokens: () => Promise<TokenService>;
   readonly limits: Limits;
   /** Best-effort client IP for rate-limit keys. */
@@ -208,6 +215,12 @@ const DELETE_TIMEOUT_MS = 60_000;
 const FORM_CHECK_TIMEOUT_MS = 5_000;
 /** Bounds the conversation store's own checks in `askdare doctor`. */
 const DOCTOR_STORE_TIMEOUT_MS = 10_000;
+/** What the doctor reports for a gateway that failed without saying why. */
+const MISSING_OPENAI_KEY: DoctorCheck = {
+  status: 'fail',
+  title: 'OPENAI_API_KEY is not set where the app runs.',
+  fix: "Add the key of the bot's OpenAI project to the app's environment.",
+};
 /** The findings of a handoff transport that `askdare doctor` shows. */
 const MAX_HANDOFF_CHECKS = 3;
 /**
@@ -763,7 +776,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     try {
       return await guardInput(text, undefined, {
         bot,
-        gateway: config.gateway(),
+        gateway: await config.gateway(bot),
         context,
         signal,
       });
@@ -1039,7 +1052,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     // Only for bots that opted in; others never pass it on.
     const pageContext = bot.pageContext ? body.context?.trim() || undefined : undefined;
     // Before reserving: a missing key must not leave a reservation behind on every attempt.
-    const gateway = config.gateway();
+    const gateway = await config.gateway(bot);
     // A card is answered once: a second answer, while the first runs, is refused like a reused one.
     const claim =
       approval && conversationId
@@ -1231,7 +1244,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const name = attachmentName(request.headers.get(FILENAME_HEADER), file);
     const fileId = config.files
       ? await putAttachment(config.files, { bytes, mime: file.mime, name }, request.signal)
-      : await config.gateway().uploadFile({
+      : await (await config.gateway(bot)).uploadFile({
           bytes,
           filename: name,
           mime: file.mime,
@@ -1303,7 +1316,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     // An error answer from OpenAI is not billed; a timeout leaves the outcome unknown.
     let billed = 0;
     try {
-      const result = await config.gateway().transcribe({
+      const gateway = await config.gateway(bot);
+      const result = await gateway.transcribe({
         bytes,
         filename: `speech.${audio.extension}`,
         mime: audio.mime,
@@ -1820,7 +1834,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const { fileIds } = await config.conversations.delete(conversationId, signal);
     await deleteAttachmentFiles(
       fileIds,
-      { gateway: config.gateway, files: config.files, onError: report },
+      { gateway: config.openaiFiles, files: config.files, onError: report },
       signal,
     );
   };
@@ -1860,12 +1874,6 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     if (doctorRunning) throw new AskdareError('rate_limited', { retryAfterMs: 5_000 });
     doctorRunning = true;
     try {
-      let gateway: ModelGateway | undefined;
-      try {
-        gateway = config.gateway();
-      } catch {
-        // Reported per bot below.
-      }
       // The conversation store is shared by every bot, so its checks run once.
       const storeChecks: DoctorCheck[] = config.conversations.diagnose
         ? [
@@ -1909,6 +1917,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       const bots: DoctorReport['bots'][number][] = [];
       for (const bot of config.bots) {
         if (only && !only(bot.id)) continue;
+        // One bot at a time: each may get its own provider and key.
+        let gateway: ModelGateway | undefined;
+        let unavailable: DoctorCheck = MISSING_OPENAI_KEY;
+        try {
+          gateway = await config.gateway(bot);
+        } catch (error) {
+          if (error instanceof GatewayUnavailableError) unavailable = error.check;
+        }
         const checks = gateway
           ? await gateway.diagnose({
               model: bot.model,
@@ -1920,15 +1936,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               attachments: bot.attachments !== undefined && !config.files,
               webSearch: bot.webSearch !== undefined,
             })
-          : [
-              {
-                status: 'fail' as const,
-                title: `${config.provider?.keyVariable ?? 'OPENAI_API_KEY'} is not set where the app runs.`,
-                fix: config.provider
-                  ? `Add a key of your ${config.provider.label} account to the app's environment.`
-                  : "Add the key of the bot's OpenAI project to the app's environment.",
-              },
-            ];
+          : [unavailable];
         // The handler refuses to start without them, so these only confirm the setup.
         const setupChecks: DoctorCheck[] = [
           ...(bot.attachments && config.files

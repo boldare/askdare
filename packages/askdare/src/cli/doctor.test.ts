@@ -35,6 +35,7 @@ const gateway = {
 
 function app(overrides: Partial<HandlerConfig> = {}) {
   return createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [
       createBot({
         id: 'support',

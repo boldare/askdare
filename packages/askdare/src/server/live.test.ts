@@ -112,6 +112,7 @@ function makeHandler(bots: readonly Bot[], extra: Partial<HandlerConfig> = {}): 
     onError: () => {},
   });
   return createRequestHandler({
+    openaiFiles: () => gateway,
     bots,
     basePath: '/api/chat',
     assets,
