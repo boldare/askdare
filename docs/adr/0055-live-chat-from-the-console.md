@@ -1,6 +1,6 @@
 # ADR-0055: Live chat answered from the admin console
 
-- **Status:** Proposed
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see "Settled with the maintainer"). Not built.
 - **Date:** 2026-12-25
 - **Amends:** [ADR-0044](0044-live-chat.md) (decision 5: a second place where people answer; decision 11: the console only reviews), [ADR-0034](0034-console-roles.md) (decision 1: a reviewer writes nothing; decision 2: the action table; decision 6: no trace of who is signed in), [ADR-0032](0032-admin-store.md) (decision 6: counts only; decision 7: the console's contents; decision 8: a session ends after 15 minutes) and [ADR-0054](0054-slack-thread-per-conversation.md) (two settings move, decision 8 below).
 - **Related:** [ADR-0004](0004-threat-model.md), [ADR-0022](0022-guardrails-implementation.md), [ADR-0030](0030-handoff.md), [ADR-0031](0031-forms-and-leads.md), [ADR-0046](0046-studio-clients.md), [ADR-0049](0049-size-budgets.md), [ADR-0050](0050-consent-settings.md).
@@ -279,10 +279,12 @@ They join the 0.10 rollout. Paths are under `packages/askdare/src/` unless they 
 
 Ready-made answers, internal notes and a status per conversation, transfers and queues, files, typing indicators, pictures, web push, a console in other languages, statistics per person, HubSpot or Zendesk two-way. Notes and statuses stay in 0.16.
 
-## Questions for the maintainer
+## Settled with the maintainer
 
-1. **Slack and the console together, either answers** (decision 1). Recommended: yes.
-2. **Reviewers may answer by default** (decision 4). Recommended: yes, with `role` for stricter teams.
-3. **A console stays signed in for 8 hours while open** (decision 4). Recommended: yes, 1 to 24 as an option.
-4. **Without a notice, a person is offered only while the console is open** (decision 6). Recommended: yes.
-5. **Joining without a request** (decision 8) as the last task, shared with ADR-0054. Recommended: yes.
+On 2026-12-25, as recommended:
+
+1. **Slack and the console work together,** and either answers (decision 1).
+2. **Reviewers may answer by default** (decision 4), with `role` for stricter teams.
+3. **A console stays signed in for up to 8 hours while open** (decision 4), with 1 to 24 as an option.
+4. **Without Slack and without a notice, a person is offered only while the console is open** (decision 6).
+5. **Joining without a request** (decision 8) is the last task, and `checkSeconds` and `notice` move from ADR-0054's `mirror` to the shared `join`.

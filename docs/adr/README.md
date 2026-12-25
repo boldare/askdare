@@ -54,7 +54,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0049](0049-size-budgets.md) | Size budgets with headroom, and a hard budget for the loader | Accepted |
 | [0050](0050-consent-settings.md) | Consent before the chat, and chat events that wait for consent to analytics | Accepted (for 0.11) |
 | [0051](0051-migrate-conversations.md) | Moving conversations from OpenAI into your own store | Accepted (for 0.10) |
-| [0055](0055-live-chat-from-the-console.md) | Live chat answered from the admin console | Proposed (for 0.10) |
+| [0055](0055-live-chat-from-the-console.md) | Live chat answered from the admin console | Accepted (for 0.10) |
 
 ## Template
 
