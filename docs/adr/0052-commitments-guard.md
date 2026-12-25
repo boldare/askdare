@@ -1,9 +1,9 @@
 # ADR-0052: A commitments guard for promises about prices, refunds and rules
 
-- **Status:** Proposed. Written for 0.11 ("trust"); built by tasks 0.11-g0 to g3 once accepted.
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-25)). Written for 0.11 ("trust"); built by tasks 0.11-g0 to g3.
 - **Date:** 2026-12-25
 - **Related:** ADR-0004 (threat model), ADR-0019 (UI and privacy), ADR-0030 (handoff), ADR-0035 (eval), ADR-0042 and ADR-0047 (providers), ADR-0053 (scope and abuse, which shares the check call in decision 4)
-- **Amends when accepted:** ADR-0022 (a third outcome of an output check, and one check that fails closed), ADR-0045 (an answer replaced with the site's own text carries no AI mark)
+- **Amends:** ADR-0022 (a third outcome of an output check, and one check that fails closed), ADR-0045 (an answer replaced with the site's own text carries no AI mark)
 
 ## Context
 
@@ -183,7 +183,9 @@ The likely ones: a price written differently from the source ("€6" and "6 euro
 - **Handing over automatically.** See decision 7.
 - **Blocking with `content_blocked`.** The visitor would see an error for an ordinary question.
 
-## Questions for the maintainer
+## Settled with the maintainer (2026-12-25)
+
+Accepted with every recommendation:
 
 1. **Rules, a model, or both?** Recommended: both, with the model on flagged answers only. Without a model, only numbers are enforced.
 2. **May `enforce` hold every answer until it is complete?** Recommended: yes, with `observe` as the documented first step.

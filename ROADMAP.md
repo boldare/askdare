@@ -215,7 +215,7 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
 
 ### The 0.11 order so far
 
-Task files exist for consent (`c1` to `c6`, `e1`, [ADR-0050](docs/adr/0050-consent-settings.md), accepted) and for the guards (`g0` to `g7`, [ADR-0052](docs/adr/0052-commitments-guard.md) and [ADR-0053](docs/adr/0053-scope-and-abuse.md), both proposed: their tasks wait for the maintainer's yes). The rest of 0.11 gets its files when the release is next.
+Task files exist for consent (`c1` to `c6`, `e1`, [ADR-0050](docs/adr/0050-consent-settings.md), accepted) and for the guards (`g0` to `g7`, [ADR-0052](docs/adr/0052-commitments-guard.md) and [ADR-0053](docs/adr/0053-scope-and-abuse.md), both accepted). The rest of 0.11 gets its files when the release is next.
 
 | Step | Hot files on the server (`bot/define-bot.ts`, `server/handler.ts`, `protocol/*`, `i18n/*`) | Hot files in the chat (`chat/*`, `react/headless.ts`) | No hot file |
 |---|---|---|---|

@@ -1,9 +1,9 @@
 # ADR-0053: Scope and abuse: a topic scope, a token cap per conversation, anomaly reports and a bound session
 
-- **Status:** Proposed. Written for 0.11 ("trust"); built by tasks 0.11-g1 and g4 to g7 once accepted.
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-25)). Written for 0.11 ("trust"); built by tasks 0.11-g1 and g4 to g7.
 - **Date:** 2026-12-25
 - **Related:** ADR-0004 (threat model), ADR-0009 (visitor identity), ADR-0022 (guardrails), ADR-0023 (human check), ADR-0035 (eval), ADR-0045 (AI Act), ADR-0047 (providers), ADR-0050 (consent, which changes the same tokens), ADR-0052 (decision 4: the shared check call)
-- **Amends when accepted:** ADR-0004 (new controls for T1, T6, T10 and T26), ADR-0023 (when a human check must be repeated)
+- **Amends:** ADR-0004 (new controls for T1, T6, T10 and T26), ADR-0023 (when a human check must be repeated)
 
 ## Context
 
@@ -155,7 +155,9 @@ Two new texts. The caps reuse existing ones, and anomalies and binding have none
 - **Binding to the IP address or network.** Phones change addresses in the middle of a conversation.
 - **Trusting the embedding site's origin as the widget reports it.** A script can write anything there.
 
-## Questions for the maintainer
+## Settled with the maintainer (2026-12-25)
+
+Accepted with every recommendation:
 
 1. **How is the topic scope checked?** Recommended: the rule in the instructions always, and an optional small model after the answer, never before it.
 2. **What happens to repeated misuse?** Recommended: three stray turns in a row end the conversation, 10 a day stop the visitor and 30 an IP.
