@@ -111,7 +111,7 @@ Without `--env-file`, `doctor` reads the environment the way `next dev` does: va
 - In production, it warns about every other store kept in memory, per instance: the turn log, so resuming an answer works only on the instance that streamed it, and `memoryConversations()`, `memoryFiles()` and `memoryAdminStore()`, which a deploy or restart empties. Each warning names the shared store to use instead ([Deployment](deployment.md#what-stays-in-one-instance)).
 - It reports when the route redirects (often `proxy.ts`), when there is no askdare route, when the app's `CHAT_SECRET` differs from yours, when the app is switched off with `ASKDARE_DISABLED` or has no `CHAT_SECRET`, and when there were too many runs.
 
-**Each bot**, with the key and model of the running app:
+**Each bot**, with the provider, key and model the running app gives it:
 
 | Check | Passes when | The key permission it names when it fails |
 | --- | --- | --- |

@@ -138,7 +138,7 @@ Where neither holds, the chat reloads the conversation instead, a few seconds af
 
 ## Regional OpenAI endpoints
 
-OpenAI offers [data residency](https://developers.openai.com/api/docs/guides/data-residency) per project: an eligible organisation creates a project in a region, such as Europe (EEA and Switzerland), and sends that project's requests to the regional domain. askdare needs no option for it: every OpenAI client it creates, in the app and in `kb sync`, reads `OPENAI_BASE_URL` when it is set, as the `openai` SDK does.
+OpenAI offers [data residency](https://developers.openai.com/api/docs/guides/data-residency) per project: an eligible organisation creates a project in a region, such as Europe (EEA and Switzerland), and sends that project's requests to the regional domain. askdare needs no option for it: every OpenAI client it creates, in the app and in `kb sync`, reads `OPENAI_BASE_URL` when it is set, as the `openai` SDK does. The exception is [`openai({ apiKey })`](providers.md#a-provider-and-a-key-per-bot), which takes its address from its `baseURL` option only.
 
 ```bash
 OPENAI_API_KEY=…                                # a key from the EU project

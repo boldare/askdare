@@ -9,7 +9,7 @@ import { createTokenService, type TokenService } from '../security/tokens';
 import type { RouteHandler } from './create-chat-handler';
 
 export const APP = 'https://app.example.com';
-export const BASE = `${APP}/api/chat`;
+export const BASE: string = `${APP}/api/chat`;
 export const SECRET = 'cHJvdmlkZXItdGVzdHMtc2VjcmV0LTEyMzQ1Njc4OTBhYmM';
 
 /** Work handed to Next's `after()`, so a test can wait for it. */
@@ -119,13 +119,11 @@ export interface UpstreamCall {
   readonly url: string;
   readonly method: string;
   readonly authorization: string | null;
-  readonly redirect: RequestRedirect | undefined;
+  readonly redirect: RequestInit['redirect'];
 }
 
 /** What a spied `fetch` was asked, in order. */
-export function upstreamCalls(
-  calls: readonly (readonly [input: string | URL | Request, init?: RequestInit])[],
-): UpstreamCall[] {
+export function upstreamCalls(calls: readonly Parameters<typeof fetch>[]): UpstreamCall[] {
   return calls.map(([input, init]) => ({
     url: input instanceof Request ? input.url : String(input),
     method: init?.method ?? 'GET',

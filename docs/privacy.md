@@ -291,7 +291,7 @@ The note exists for the transparency duty in Article 50 of the EU AI Act: people
 
 ## With OpenRouter
 
-With [`provider: openRouter()`](providers.md) in `createChatHandler`, model requests go to OpenRouter instead of OpenAI, and from there to the company that runs the model.
+For a bot whose [provider](providers.md) is `openRouter()`, given to `createChatHandler` or returned by its provider function, model requests go to OpenRouter instead of OpenAI, and from there to the company that runs the model.
 
 - **What they get:** the same as under [What each message sends](#what-each-message-sends), with the whole conversation in every request, since it lives in your own store. That includes tool results and passages from your documents, in clear text, and the `safety_identifier`.
 - **What they keep:** by default askdare asks for upstream providers with zero data retention that don't train on prompts. This has limits, such as content that safety checks flag: read [Where messages go](providers.md#where-messages-go) before you write your notice.
@@ -301,8 +301,8 @@ With [`provider: openRouter()`](providers.md) in `createChatHandler`, model requ
 
 | Who | When | What they receive |
 | --- | --- | --- |
-| OpenAI | Always, unless the handler has [`provider: openRouter()`](providers.md) and nothing else uses OpenAI, such as `openaiEmbedder()` | Everything under [At OpenAI](#at-openai) |
-| OpenRouter, and the company that runs the model | With `provider: openRouter()` | Everything a model request holds. See [With OpenRouter](#with-openrouter) |
+| OpenAI | Always, unless every bot's [provider](providers.md) is `openRouter()` and nothing else uses OpenAI, such as `openaiEmbedder()` | Everything under [At OpenAI](#at-openai) |
+| OpenRouter, and the company that runs the model | For the bots whose provider is `openRouter()` | Everything a model request holds. See [With OpenRouter](#with-openrouter) |
 | Cloudflare | With `security.humanVerifier: turnstile(…)` | The visitor's browser runs the Turnstile widget; your server sends its token. See [At Cloudflare](#at-cloudflare) |
 | Upstash | With `@boldare/askdare-upstash` | Rate-limit counters, whose names hold IP addresses, visitor IDs and conversation IDs. With `upstashTurnLog()`, the [turn log](#turn-log): the text of answers being written, for a few minutes |
 | Your hosting provider, such as Vercel or Heroku | Always | Every request to the app, with IP addresses, and the server log |

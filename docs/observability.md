@@ -48,7 +48,7 @@ import { otelUsage } from '@boldare/askdare-otel';
 export const { GET, POST, DELETE } = createChatHandler({ bots, onUsage: otelUsage() });
 ```
 
-Each turn becomes a `chat <model>` span with the token counts, the finish reason and the conversation's pseudonym. Each tool call becomes an `execute_tool <name>` span inside it, marked as an error when it failed or timed out. A turn with several model calls (rounds of tool calls) is one `chat` span with their usage summed. `gen_ai.provider.name` is `openai`, or `openrouter` for a handler with [`provider: openRouter()`](providers.md).
+Each turn becomes a `chat <model>` span with the token counts, the finish reason and the conversation's pseudonym. Each tool call becomes an `execute_tool <name>` span inside it, marked as an error when it failed or timed out. A turn with several model calls (rounds of tool calls) is one `chat` span with their usage summed. `gen_ai.provider.name` is `openai`, or `openrouter` for a bot whose [provider](providers.md) is `openRouter()`.
 
 A tool span's `gen_ai.tool.type` follows the call's `kind`, and `askdare.tool.kind` keeps the kind itself, so you can still tell an `httpTool` from an MCP tool:
 

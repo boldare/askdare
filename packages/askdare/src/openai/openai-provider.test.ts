@@ -1,6 +1,6 @@
 import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
-import { defineBot } from '../bot/define-bot';
+import { botOf, defineBot } from '../bot/define-bot';
 import { AskdareError } from '../errors';
 import { botGateways } from '../next/bot-gateways';
 import { explain } from '../server/explain';
@@ -8,7 +8,7 @@ import { type OpenAIProviderOptions, openai } from './openai-provider';
 import { resolveHandle } from './profiles/model-provider';
 
 const KEY = 'sk-proj-givenToOpenAIFactoryKey123';
-const bot = defineBot({ id: 'support', model: 'gpt-test', instructions: 'Be brief.' });
+const bot = botOf(defineBot({ id: 'support', model: 'gpt-test', instructions: 'Be brief.' }));
 
 const gatewayOf = (options?: OpenAIProviderOptions) =>
   botGateways({

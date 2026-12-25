@@ -76,6 +76,10 @@ function handler(options: Partial<ChatHandlerOptions>) {
 
 const calls = () => upstreamCalls(fetched.mock.calls);
 
+type Provider = NonNullable<ChatHandlerOptions['provider']>;
+/** Options as a test case names them, `undefined` standing for one left out. */
+type Loose = { readonly [K in keyof ChatHandlerOptions]?: ChatHandlerOptions[K] | undefined };
+
 async function reserved(key: string): Promise<number> {
   return (await store.hit(key, 86_400_000, 0)).count;
 }
@@ -199,7 +203,7 @@ describe('a provider function that fails', () => {
     ],
     ['returns the key itself', () => KEY_A, 'returned something other than a provider'],
   ])('answers bot_unavailable when it %s', async (_, resolver, said) => {
-    const { POST } = handler({ provider: resolver as ChatHandlerOptions['provider'] });
+    const { POST } = handler({ provider: resolver as Provider });
     const response = await message(POST, 'support');
     await settle();
     expect(response.status).toBe(503);
@@ -316,19 +320,24 @@ describe('createChatHandler with a provider function or openai()', () => {
   const resolver = () => openai({ apiKey: KEY_A });
   const attaching = definition('support', { attachments: {} });
 
-  it.each<[string, Partial<ChatHandlerOptions>, RegExp]>([
+  it.each<[string, Loose, RegExp]>([
     ['no conversations', { conversations: undefined }, /postgresConversations\(\).*one key/s],
     ['openaiConversations()', { conversations: openaiConversations() }, /tied to one key/],
     ['openaiApiKey', { openaiApiKey: 'sk-proj-x' }, /openaiApiKey and provider/],
     ['a bot with attachments and no files', { bots: [attaching] }, /Bot "support".*files/s],
   ])('refuses a function with %s', (_, options, error) => {
     const create = () =>
-      createChatHandler({ bots: [support], conversations: items, provider: resolver, ...options });
+      createChatHandler({
+        bots: [support],
+        conversations: items,
+        provider: resolver,
+        ...options,
+      } as ChatHandlerOptions);
     expect(create).toThrow(TypeError);
     expect(create).toThrow(error);
   });
 
-  it.each<[string, Partial<ChatHandlerOptions>, RegExp]>([
+  it.each<[string, Loose, RegExp]>([
     ['no conversations', { conversations: undefined }, /postgresConversations\(\)/],
     ['openaiConversations()', { conversations: openaiConversations() }, /tied to one key/],
     ['openaiApiKey', { openaiApiKey: 'sk-proj-x' }, /openaiApiKey and provider/],
@@ -340,7 +349,7 @@ describe('createChatHandler with a provider function or openai()', () => {
         conversations: items,
         provider: openai({ apiKey: KEY_A }),
         ...options,
-      });
+      } as ChatHandlerOptions);
     expect(create).toThrow(TypeError);
     expect(create).toThrow(error);
   });
@@ -591,8 +600,9 @@ describe('the doctor with a provider function', () => {
 });
 
 it('never logs what a failing function threw', async () => {
-  const { POST } = handler({
-    onError: undefined,
+  const { POST } = createChatHandler({
+    bots: [support],
+    conversations: memoryConversations(),
     provider: () => {
       throw new Error('lookup failed');
     },

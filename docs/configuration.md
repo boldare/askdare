@@ -413,7 +413,7 @@ The options of the route file, with its hooks (`onError`, `onUsage`, `onFeedback
 
 | Variable | Read by | Meaning |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | `createChatHandler`, `npx @boldare/askdare kb sync`, `npx @boldare/askdare doctor` | The OpenAI API key. Default for `openaiApiKey`. Required, unless the handler has another `provider` and nothing else uses OpenAI, such as `openaiEmbedder()`. |
+| `OPENAI_API_KEY` | `createChatHandler`, `npx @boldare/askdare kb sync`, `npx @boldare/askdare doctor` | The OpenAI API key. Default for `openaiApiKey`, and for `openai()` without `apiKey`. Required, unless `provider` gives every bot a provider that doesn't read it and nothing else uses OpenAI, such as `openaiEmbedder()`. |
 | `OPENROUTER_API_KEY` | `openRouter()`, `npx @boldare/askdare doctor` | The [OpenRouter](providers.md) API key. Default for its `apiKey`. Needed only with `provider: openRouter()`. |
 | `CHAT_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `secret`. Required. `doctor` signs its request to your app with it. |
 | `CHAT_SECRET_PREVIOUS` | `createChatHandler`, `npx @boldare/askdare doctor` | Former secrets, comma-separated. Default for `previousSecrets`. |

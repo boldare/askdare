@@ -56,7 +56,7 @@ const redirecting: Upstream = (authorization) =>
 /** What a scenario sends, and which part of the app it reaches. */
 interface Scenario {
   readonly bots: readonly ReturnType<typeof definition>[];
-  readonly provider: ChatHandlerOptions['provider'];
+  readonly provider: NonNullable<ChatHandlerOptions['provider']>;
   readonly upstream?: Upstream | 'unreachable';
   readonly action: 'message' | 'dictation' | 'doctor';
 }
@@ -93,7 +93,7 @@ const scenarios: [string, Scenario][] = [
     'a function that returns undefined',
     {
       bots: [support],
-      provider: (() => undefined) as unknown as ChatHandlerOptions['provider'],
+      provider: (() => undefined) as unknown as Scenario['provider'],
       action: 'message',
     },
   ],
@@ -101,7 +101,7 @@ const scenarios: [string, Scenario][] = [
     'a function that returns the key',
     {
       bots: [support],
-      provider: (() => OPENAI_KEY) as unknown as ChatHandlerOptions['provider'],
+      provider: (() => OPENAI_KEY) as unknown as Scenario['provider'],
       action: 'message',
     },
   ],

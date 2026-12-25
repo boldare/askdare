@@ -30,7 +30,7 @@ describe('createOpenAIClient()', () => {
     vi.stubEnv('OPENAI_ORG_ID', 'org-env');
     vi.stubEnv('OPENAI_PROJECT_ID', 'proj_env');
     vi.stubEnv('OPENAI_CUSTOM_HEADERS', 'X-Team: a\nAuthorization: Bearer sk-header');
-    const sent: { url: string; headers: Headers; redirect: RequestRedirect | undefined }[] = [];
+    const sent: { url: string; headers: Headers; redirect: RequestInit['redirect'] }[] = [];
     const client = createOpenAIClient({
       apiKey: 'sk-given',
       givenKey: true,
