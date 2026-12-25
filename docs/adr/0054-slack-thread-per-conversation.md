@@ -1,0 +1,255 @@
+# ADR-0054: A Slack thread for every conversation, and taking a chat over by writing in it
+
+- **Status:** Proposed. Waits for the maintainer's answers under "Open questions". Task m0, a live check in Slack, comes before the rest is built.
+- **Date:** 2026-12-25
+- **Amends when accepted:** [ADR-0044](0044-live-chat.md) (decision 1: a chat can also begin without a request; decision 4: the page also reads `POST /live` before one; decision 5: the port; decision 8: a second kind of thread).
+- **Related:** [ADR-0004](0004-threat-model.md), [ADR-0022](0022-guardrails-implementation.md) (input and output checks), [ADR-0030](0030-handoff.md) (content levels), [ADR-0049](0049-size-budgets.md), [ADR-0050](0050-consent-settings.md) (consent). Tasks l1 (Slack availability) and l2 (the whole conversation) of 0.10.
+- **Evidence:** the code of `release/0.10` at `f4dbdb9a`; a throwaway change to the chat, measured and then dropped; Slack's docs, read on 2026-12-25 (links where used).
+
+**This is not legal advice.** It describes a setting. Whether a site may use it, and what it must tell visitors, is for the operator and their advisers.
+
+## Context
+
+Live chat (ADR-0044) opens a Slack thread when the visitor or the bot asks for a person. After the first Slack test, the maintainer suggested an optional second way: every conversation has a thread from its start, the team follows it there, and a person takes over by writing in it.
+
+That changes three things ADR-0044 relied on:
+- **Only a request sent anything to Slack.** Now every visitor's words would go there.
+- **The bot was already silent when a person wrote.** Now a person can write while an answer streams.
+- **The page knew when to look for replies.** Now nothing in the chat says that someone may join.
+
+What stays: no database, queue or scheduler of askdare's own; nothing runs between requests; the client chooses nothing; no content or personal data in logs.
+
+### What can be reused
+
+| Piece | Today | With this setting |
+| --- | --- | --- |
+| Sealed reference in the message's metadata | Finds the conversation for a reply | The same, with a flag that says "this thread follows a conversation" |
+| Live notes (`[askdare:live] live … <target>`) | Give the state and the thread | Unchanged. A person joining writes the same `live` note as today |
+| The inbound route, signature, one-time event claims | Bring replies and ✅ | Unchanged |
+| `POST /live`, `409 live_chat` | Replies, and the visitor's messages to the person | Unchanged. The page starts reading earlier |
+| The turn's transcript (`onTranscript`'s report) | The visitor's text after `onInput`, the answer after output checks | What a post holds |
+| `waitUntil` | Hooks after the response | Posts go out there |
+
+So once a person has joined, **nothing is new**: the bot is silent, messages go both ways, and ✅ or `idleMinutes` ends the chat. The new parts are the posts before that, the joining itself and the page noticing it.
+
+## Decision
+
+### The setting
+
+```ts
+handoff: {
+  content: 'transcript',      // required, see decision 2
+  live: { mirror: true },     // or an object with any of the options below
+}
+```
+
+| Option | Default | Values | What it decides |
+| --- | --- | --- | --- |
+| `messages` | `'all'` | `'all'`, `'first'` | Every message, or only the opening until a person joins (decision 2) |
+| `from` | `1` | 1 to 10 | The visitor's message that opens the thread (decision 6) |
+| `when` | every conversation | a function of bot, language and identity | Which conversations get a thread (decision 6) |
+| `limits` | `{ perMinute: 40, perVisitorPerDay: 5, perBotPerDay: 200 }` | up to 50, 100 and 10,000 | Posts a minute, and new threads a day (decisions 3 and 6) |
+| `notice` | `true` | `true`, `false` | Whether askdare tells the visitor (decision 1) |
+| `onDelete` | `'delete'` | `'delete'`, `'keep'` | What happens in Slack when a conversation is deleted (decision 7) |
+
+Two more belong to `slackLiveChannel`, since they are about Slack's people:
+
+| Option | Default | Values | What it decides |
+| --- | --- | --- | --- |
+| `takeOver` | `'reply'` | `'reply'`, `'reaction'` | Whether any reply joins the chat, or a ✋ does first (decision 4) |
+| `people` | everyone in the channel | 1 to 50 Slack user IDs, or a function of the bot | Who may take over (decision 4) |
+
+**Fixed, because they are about security or privacy:** the setting is off by default; it never sends more than `content` allows; the bot's input and output checks run first; every text is escaped and quoted; every limit has an upper bound; the playground and `askdare eval` are never mirrored; nothing goes out before a consent the bot requires.
+
+### 1. Privacy: the visitor is told before they write
+
+- **`notice: true` adds a sentence to the notice under the message field,** from the first paint: "People from our team can read this chat and join it." It is a text like any other (`handoff.mirrored`, seven languages), so the site can reword it. Under the GDPR, a person is told who receives their data when it is collected ([Art. 13(1)(e)](http://publications.europa.eu/resource/celex/32016R0679)), so a line after the fact is too late.
+- **It costs no bytes in the bundles.** The server appends it to `disclosure.text` in the bot's public configuration.
+- **`notice: false`** is for a site that says it in its own words. `doctor` then warns, as it does when `widget.disclosure` is `false`, which leaves no place for the sentence. A chat that passes its own children to `Disclosure` must say it itself; the docs say so.
+- **It doesn't wait for 0.11.** The setting works without consent, for a site with another legal basis. With ADR-0050's `consent`:
+  - `'first-message'` needs no extra code: `/messages` refuses the message before a turn, and only a finished turn is posted.
+  - `'first-form'` doesn't cover the chat, so it doesn't hold back the thread. The docs say so.
+  - The built-in consent text must name the team as a reader for a bot with `mirror`, and that text needs its own version, so visitors who agreed to the old one are asked again. Whichever of the two features lands second does this.
+- **Signed-in visitors:** the thread says "signed in" and the visitor's pseudonym, not their name or e-mail. Those come with a request for a person, as today.
+
+**Why not** tell the visitor only when a person joins: by then the team has read everything. **Why not** require consent always: it is often the wrong legal basis (ADR-0050).
+
+### 2. What the thread holds: whole turns, one post each
+
+- **`content: 'transcript'` is required.** With `'none'` or `'summary'` the bot is refused at startup, naming both options, as in l2. The setting never widens the content level.
+- **One post per turn, after the answer has ended:** the visitor's message and the answer together, each quoted under its label. It holds what the visitor saw: after `onInput`, moderation and output checks. A message the checks blocked is never posted.
+- **A turn that failed** posts the visitor's message and "The bot could not answer." That is when a person is most useful.
+- **The opening post** is today's request message with another first line ("A visitor is chatting with the bot. Write in this thread to take over."). It uses the same reader, so a conversation that began before the setting, or with `from: 3`, shows what came before, within 4,000 characters.
+- **Each post carries the message's number** in the conversation, from the counter `maxTurns` already keeps. A post that was skipped shows as a gap: 4, then 6. No state is kept for it.
+- **A post keeps within 4,000 characters.** A longer answer is cut, with a mark.
+- **`messages: 'first'`** sends the opening post only. When a person joins, the rest follows in the thread through l2's method. It suits a busy site, or one that wants less data in Slack.
+- **Never posted,** as today: developer notes, tool calls, form values and files (only "1 file").
+
+| Option | Slack calls for a conversation of 10 turns | Personal data in Slack when nobody joins |
+| --- | --- | --- |
+| Visitor and bot posted apart | 20 | Everything |
+| **`'all'`: one post per turn (recommended)** | 10 | Everything |
+| `'first'` | 1 | The opening |
+| A summary by the model | 1 or more, plus a model call each time | A summary, which can name a person too |
+
+**Why not a summary until a person joins:** it needs a model call per update, is late, and isn't clearly less personal. `'first'` gives the smaller footprint without a model. **Why not Slack's streaming methods:** [`chat.startStream`](https://docs.slack.dev/reference/methods/chat.startStream) allows about 20 calls a minute and requires a recipient user when streaming to a channel.
+
+### 3. Slack's limits: skip and show the gap
+
+What Slack documents ([rate limits](https://docs.slack.dev/apis/web-api/rate-limits), [`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage)):
+- about one message a second per channel, with short bursts allowed;
+- "several hundred messages per minute" for the whole workspace, with no exact number;
+- a `429` with `Retry-After` stops that method for the app in that workspace. So **mirrored posts can block a live chat's messages,** in other channels too.
+- Whether replies in a thread count toward the channel's limit is not documented. This ADR assumes they do.
+
+Therefore:
+- **`limits.perMinute`, 40 per bot,** counted in the rate-limit store before each post. It leaves room for live chats in the same channel. One post per turn makes that 40 turns a minute.
+- **Above it, a post is skipped, not queued.** The next post's number shows the gap, and the conversation itself is complete in askdare. If the opening post was skipped, the next turn tries again.
+- **Live chat goes first.** A mirrored post is never retried after a `429`. The instance then sends no mirrored posts until `Retry-After` has passed. Requests, live messages and closing lines keep their one retry.
+- **`onError` hears once a day per bot** that posts were skipped, with the count's name and no content.
+- **Each mirrored bot should have its own channel,** which `channel` already allows. Bots that share a channel share its limit.
+- **Inbound load:** Slack may send the app an event for each of its own posts. The docs don't say. `receive` already drops them after the signature check. They would count toward Slack's [30,000 events an hour](https://docs.slack.dev/apis/events-api/) and the route's 600 requests a minute per IP.
+
+**Why no option for "what happens above the limit":** without a queue there is nothing else to do later. A site that reaches the limit uses `'first'`, `from`, `when` or more channels.
+
+### 4. Taking over: after the answer, by anyone in the channel
+
+- **An answer that is streaming finishes first.** The person's message then lands right after it, and the bot is silent from there.
+  - Today a person's note that lands during a turn makes that turn fail as busy (`notesSince` in `turn/item-turn.ts` accepts only handoff and form notes). With requests this is rare; here it would be common.
+  - So the inbound side takes the conversation's hold, as every turn of a live bot does, and retries while a turn has it. The existing retry stops after 20 seconds for a thread that isn't new, so here it runs up to `turnTimeoutMs` plus a minute, within the route's `maxDuration`.
+  - A message the visitor sends meanwhile gets `409 live_chat` and goes to the person through `POST /live`, as today.
+- **The person may wait** as long as the answer takes, usually seconds. They aren't told.
+- **Who:** everyone in the channel, by default. Slack's channel membership is the control teams already use. With `people`, a reply from anyone else doesn't reach the visitor, and the thread says so once.
+- **`takeOver: 'reply'` or `'reaction'`.** With `'reply'`, every reply in the thread goes to the visitor, a colleague's side remark too. The opening post says so. With `'reaction'`, replies stay internal until someone reacts with ✋ (`raised_hand`) to a message in the thread. It uses the `reaction_added` event the app already gets, and no new scope.
+- **The bot comes back** as today: ✅, or `idleMinutes` without a message (30 by default). No new option. After that the thread goes on following the conversation, and a new reply takes over again. The closing line says that.
+- **A request for a person** in a mirrored conversation goes to the same thread, also shown in the channel (`reply_broadcast`), so it stands out. One conversation has one thread.
+- **After 30 days** the sealed reference expires. The next turn then opens a new thread.
+
+**Why not cut the answer off:** the turn may run on another instance, and there is no pub/sub to reach it; the model's cost is spent anyway; and the visitor loses the text they are reading. **Why not a slash command:** Slack doesn't run them in threads (ADR-0044).
+
+### 5. What the visitor sees, and how the page learns it
+
+- **The same as after a request:** the line "Anna joined the chat.", the reply, and the footer that says a person writes. All exist, in every language. If the widget is closed, the badge counts the reply.
+- **The page reads `POST /live` every 15 seconds** while the bot has `mirror`, the page is visible, a conversation exists and no answer is streaming. It stops 10 minutes after the last message, and reads once when the page shows again. Once a person has joined, today's 3 seconds apply. The intervals are fixed, as today's are.
+- **The configuration tells the page** with one flag, `mirror: true`. Nothing else of the setting reaches the client.
+
+| Way to learn it | Added to the React entry / headless / embed | Requests while nobody joins | Delay |
+| --- | --- | --- | --- |
+| Only with the visitor's next message (works today) | 0 B | 0 | Until they write or reload |
+| **Every 15 s, for 10 minutes (recommended)** | **+67 / +89 / +89 B** | 4 a minute, about 40 after the last message | Up to 15 s |
+| Every 3 s | about the same | 20 a minute | Up to 3 s |
+| A held stream | not measured; more code (ADR-0044) | 1 open function per visitor | About 1 s |
+
+- **Measured** on 2026-12-25 with `scripts/react-size.mjs`, gzipped, on a laptop: 38,443 → 38,510 B, 13,850 → 13,939 B and 14,835 → 14,924 B. The change also shows the "joined" line for a chat nobody asked for, and for a second takeover. Two tests of it passed. The final code will be somewhat larger. Every budget holds, and the loader doesn't change.
+- **The price is on the server.** Each read is a function call and three store reads today (the conversation twice, then its newest page). Reusing the first makes it two. With 100 visible chats, that is 400 calls and 800 store reads a minute. On OpenAI Conversations they use no tokens but count toward the project's request limit. The docs must show this, and recommend your own store for a busy site.
+
+**Why not the free way:** a person writes "Can I help?", the visitor sits reading, and never sees it.
+
+### 6. Limits and abuse
+
+- **`from: 1`:** the thread opens with the first message, as the maintainer asked. `from: 2` leaves out visitors who write once and go, and most simple bots.
+- **`when({ bot, locale, identity })`** picks conversations, for example signed-in customers only. It has two seconds. A throw or a timeout means no thread, since the safe side here is to send nothing.
+- **`handoff.available` isn't asked.** It decides whether a request can be answered; following needs nobody there.
+- **New threads a day:** 5 per visitor or signed-in user, the same per IP, and 200 per bot. They are counted as handoffs are, with counters of their own, so mirrored threads never use up the requests. Past a limit the chat works as without the setting, and a request for a person still opens a thread.
+- **What an attacker can reach:** 200 threads and 40 posts a minute, all after the turn limits, token budgets and human check that already apply. The team can turn the setting off without losing live chat.
+- **Every visitor text** is escaped and quoted as T48 and T50 ask. A post now holds two voices, so each line of both is quoted in the plain `text` too, and the instructions' sentence about "Visitor" changes.
+
+### 7. Deletion: askdare deletes its own posts, best effort
+
+When the visitor, or an admin in the console, deletes a conversation:
+- **`onDelete: 'delete'`:** the server reads the thread from the note, deletes the conversation, and then cleans Slack up after the response:
+  1. The opening post is replaced with "This conversation was deleted." and its metadata removed ([`chat.update`](https://docs.slack.dev/reference/methods/chat.update)). It isn't deleted, because Slack doesn't document what then happens to the replies.
+  2. The thread is read with `conversations.replies`, and each post of this app is deleted with [`chat.delete`](https://docs.slack.dev/reference/methods/chat.delete).
+- **It needs no new scope** (`chat:write` and `channels:history`), and runs at about 50 deletions a minute. A long thread takes about a minute.
+- **What it can't do:**
+  - A bot token deletes only the bot's own posts. What the team wrote stays, quotes of the visitor included.
+  - It isn't guaranteed. If Slack is down or the function ends, posts stay, and nothing retries. `onError` hears it. An outage in Slack never stops the conversation's own deletion.
+- **"Start a new conversation" is a deletion** in askdare, so it clears the thread too. A team that wants to keep the threads sets `'keep'`: the thread then gets one line saying that the visitor deleted the conversation.
+- **Retention (`sweep()`) doesn't reach Slack.** Stores return only the IDs of what they already deleted, so the thread is unknown by then. The docs ask for a matching retention on the Slack channel. That needs a paid plan; a free workspace deletes after 90 days or a year ([Slack's help](https://slack.com/help/articles/203457187-Customize-message-and-file-retention-policies)).
+
+**Why not leave Slack alone, as live chat does today:** there the visitor asked for a person. Here they didn't, so "delete" should mean it as far as askdare can.
+
+### 8. How it is built
+
+- **A new note, `[askdare:mirror] <epoch ms> <target>`,** is appended once the thread is open. The next turn finds the thread through it: from the instance's memory, or by reading back, after the response, at most 1,000 items. It is copied forward in long conversations as the live note is. Its fixed sentence tells the model that the team can read the chat and may join, about 40 tokens.
+  - A turn must accept this note when it lands between its writes, as it accepts a handoff's.
+  - Two turns that both find no note open one thread: the opening is claimed once in the rate-limit store.
+- **The port gains one optional method and two optional arguments,** so existing channels keep working. A bot with `mirror` and a channel without the method is refused at startup.
+
+```ts
+/**
+ * Opens the thread that follows a conversation (with `ref`), posts a turn to it (with `target`),
+ * or clears it after a deletion (`post.kind: 'deleted'`). Resolves to the target.
+ */
+mirror?(
+  post: MirrorPost,
+  options: { ref?: string; target?: string; signal: AbortSignal },
+): Promise<string>;
+```
+
+  - `open()` gets `live.target`, for a request in a thread that exists.
+  - `close()` learns whether the thread goes on, for the closing line.
+  - `LiveEvent` gains `{ kind: 'join' }`, for ✋.
+- **Joining needs no stored state.** The reference proves the thread belongs to the conversation, and the `live` note carries the target from there on.
+
+**Why not** keep the thread in the resume token: the client could present an older token, and the inbound side and deletion can't read it. **Why not** a table of threads: askdare has no database.
+
+## A prototype before the decision?
+
+**Not for the decision.** The parts that were uncertain in the code are settled above: the size is measured, and the takeover's race is known, with its fix. No answer to the open questions depends on more code.
+
+**But m0 comes before the build:** about an hour in a real workspace, for what Slack doesn't document. It sets constants and defaults, not the design:
+- Do thread replies count toward the channel's limit, and how large a burst passes? If 40 a minute fails, the default drops, or `'first'` becomes the default.
+- Does a `429` in one channel stop posts in another?
+- Does the app get events for its own posts?
+- Does a post with two quotes near 4,000 characters pass and read well?
+- How fast can a thread of 50 posts be deleted?
+
+## Build tasks, in order
+
+After l1 and l2, which own the same files, and after g3, g7 and g8 for `handler.ts`. The files are under `packages/askdare/src/` unless they say otherwise.
+
+| Task | Waits for | Owns | Done when |
+| --- | --- | --- | --- |
+| **m0** Slack live check | acceptance, a test workspace | `spikes/slack-mirror/` | `FINDINGS.md` answers the five questions, and this ADR is amended |
+| **m1** settings, port, note, reference | m0, l2 | `bot/define-bot.ts`, `handoff/live.ts`, `conversations/handoff-notes.ts`, `security/tokens.ts`, `limits/limits.ts`, `testing/` | Options, ranges and startup refusals tested; nothing changes without the setting |
+| **m2** posts after each turn | m1, g3, g7, g8 | a new `server/mirror.ts`, `server/stream-turn.ts`, `server/handoff.ts`, `server/handler.ts`, `turn/item-turn.ts` | Checks, failed turns, limits, `when`, two turns at once, and no content in logs tested |
+| **m3** taking over | m2 | `server/live.ts`, `conversations/history.ts` | A reply during an answer, a second takeover and a reload tested on each store |
+| **m4** the chat | m1; beside m2 | `chat/store.ts`, `chat/reducer.ts`, `chat/config.ts`, `server/public-config.ts`, the texts, `BUDGETS.md` if needed | Reads start and stop as decided; the notice shows in seven languages |
+| **m5** Slack | m1, l1, l2; beside m2 to m4 | `packages/askdare-slack/` | Posts, `people`, both `takeOver` values, `429` and clean-up tested against the fake Slack |
+| **m6** deletion | m3, m5 | `server/handler.ts` (`deleteOwned`), `server/mirror.ts` | Both `onDelete` values; Slack failing never stops a deletion |
+| **m7** docs and review | all | `docs/handoff.md`, `configuration.md`, `privacy.md`, `costs.md`, `protocol.md`, `THREAT_MODEL.md`, ADR-0006, ADR-0044, the skill, `llms.txt`, `ROADMAP.md` | `/security-review`, and a live run of the whole path |
+
+Each of m1 to m6 has a changeset: a minor of `@boldare/askdare`, of `@boldare/askdare-slack`, or both.
+
+## Consequences
+
+- **A team can watch its bot and step in,** with one line of configuration and no new scope in Slack.
+- **Every mirrored conversation is personal data in a second system,** readable by everyone in the channel, under Slack's retention. The docs start with that.
+- **More requests:** one Slack call per turn, and up to four `POST /live` a minute per visible chat.
+- **A thread can have gaps** above the limit. It is a view of the conversation, not its record.
+- **A reply is public to the visitor,** which people may forget in a thread they only watch. `takeOver: 'reaction'` exists for that.
+- **ADR-0044's request path doesn't change** for a bot without the setting.
+- **New public API:** `handoff.live.mirror` and its types, `LiveChannel.mirror` with `MirrorPost`, the `join` event, `live.target`, `slackLiveChannel`'s `takeOver` and `people`, the text `handoff.mirrored`, and `mirror` in the public configuration.
+
+## Alternatives considered
+
+- **The admin console instead of Slack.** It already shows every conversation, and 0.16 plans live chat there. It suits review better, but nobody is told there that a conversation is going on.
+- **`onTranscript` posting to Slack.** It works today, in the app's own code, for a team that only wants to read. It can't take over. The docs should mention it.
+- **One message per conversation, updated in place.** [`chat.update`](https://docs.slack.dev/reference/methods/chat.update) has its own limit of about 50 a minute and 4,000 characters, so a longer chat doesn't fit.
+- **A channel per conversation.** It floods the workspace and needs more scopes.
+- **A queue in Upstash** for posts above the limit. Something would have to empty it between requests.
+
+## Out of scope
+
+Reading along without Slack, a live view of the answer while it streams, files, internal notes in `'reply'` mode, spreading one bot over several channels, choosing the thread's content per visitor, and HubSpot or Zendesk.
+
+## Open questions
+
+Only the maintainer can decide these. Each has a recommendation.
+1. **Are full texts the default?** Recommended: yes, `messages: 'all'`, as first suggested. Alternative: `'first'`, with less data in Slack.
+2. **Does any reply take over?** Recommended: yes, `takeOver: 'reply'`, as first suggested. Alternative: `'reaction'`, which is safer when a team discusses in threads.
+3. **May a site turn the notice off?** Recommended: yes, with a warning from `doctor`. Alternative: always shown.
+4. **Does a deletion clear the thread by default?** Recommended: yes, although "Start a new conversation" then clears it too. Alternative: `'keep'`.
+5. **Is a read every 15 seconds per visible chat acceptable?** Recommended: yes, for bots with the setting only.
+6. **When is it built?** Recommended: after l2, in 0.10 if there is time before its release, otherwise in 0.11 beside consent, whose text it changes.
