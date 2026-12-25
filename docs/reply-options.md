@@ -225,7 +225,7 @@ askdare('on', 'message.sent', function (event) {
 });
 ```
 
-Compare the share of `reply` with `typed` to see whether visitors use the options. askdare doesn't report which option was picked: neither events nor the server hooks carry message text ([Observability](observability.md#what-the-reports-contain)). For tool-defined options, the tools a click leads to tell you a lot: count them by `name` in the `tools` of [`onUsage`](configuration.md#onusage), such as the tracking tool after "Track the parcel".
+Compare the share of `reply` with `typed` to see whether visitors use the options. askdare doesn't report which option was picked: neither events nor the server hooks carry message text ([Observability](observability.md#what-the-reports-contain)). For tool-defined options, the tools a click leads to tell you a lot: count them by `name` in the `tools` of [`onUsage`](route-handler.md#onusage), such as the tracking tool after "Track the parcel".
 
 ## Cost
 

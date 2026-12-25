@@ -60,7 +60,7 @@ A visitor's connection can drop in the middle of an answer: a train tunnel, a ph
 - **`404` with `not_found`.** The answer is unknown, its events expired (a few minutes after the answer's last event: the bot's turn timeout plus one minute), the conversation isn't the visitor's or no longer exists, the resume token is invalid, or the server keeps no turn log. Reload the history instead: a finished answer is there.
 - **Who can resume.** The answer is found from the conversation in the resume token, never from the request alone, and the token must belong to the visitor or signed-in user of the access token. A `messageId` from another conversation, even the same visitor's, answers `404`.
 - **Before `message.start`.** Without its `messageId`, a client can't resume. Reload the history.
-- **Where it works.** The answer resumes when the reconnect reaches a server that has its events: with the default in-memory log, the same instance; with a shared log such as `upstashTurnLog()`, any. See [Configuration](configuration.md#resume).
+- **Where it works.** The answer resumes when the reconnect reaches a server that has its events: with the default in-memory log, the same instance; with a shared log such as `upstashTurnLog()`, any. See [Configuration](route-handler.md#resume).
 - **Rate limit.** 30 resumes per visitor per minute, then `429` with `rate_limited`.
 
 What askdare's own chat does, in the widget, inside a page and with the headless API:

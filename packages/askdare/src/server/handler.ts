@@ -7,7 +7,7 @@ import {
   PDF_PAGE_TOKENS,
 } from '../attachments/files';
 import { isInside } from '../base-path';
-import { type Bot, DEFAULT_LOOK_NAME, offersForms } from '../bot/define-bot';
+import { type Bot, type BotContext, DEFAULT_LOOK_NAME, offersForms } from '../bot/define-bot';
 import { checksInput, checksOutput } from '../bot/guardrails';
 import { assignVersion, instructionsFor } from '../bot/versions';
 import { type FormOrigin, itemHistory } from '../conversations/history';
@@ -204,6 +204,8 @@ const TRANSCRIPTION_TIMEOUT_MS = 60_000;
 const HUMAN_CHECK_TIMEOUT_MS = 10_000;
 /** Bounds deleting a conversation, which outlives the request that asked for it. */
 const DELETE_TIMEOUT_MS = 60_000;
+/** How long the input checks may take on a form's values: the visitor waits for the form meanwhile. */
+const FORM_CHECK_TIMEOUT_MS = 5_000;
 /** Bounds the conversation store's own checks in `askdare doctor`. */
 const DOCTOR_STORE_TIMEOUT_MS = 10_000;
 /** The findings of a handoff transport that `askdare doctor` shows. */
@@ -747,6 +749,29 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     });
   };
 
+  /**
+   * The bot's input checks for a text that starts no turn (ADR-0022, amended): `onInput`, then
+   * moderation, as a turn runs them, with a turn's failures and, by default, its deadline.
+   */
+  const checkInput = async (
+    bot: Bot,
+    context: BotContext,
+    text: string,
+    timeoutMs = bot.limits.turnTimeoutMs,
+  ): Promise<string> => {
+    const signal = AbortSignal.timeout(timeoutMs);
+    try {
+      return await guardInput(text, undefined, {
+        bot,
+        gateway: config.gateway(),
+        context,
+        signal,
+      });
+    } catch (error) {
+      throw signal.aborted ? new AskdareError('timeout', { cause: error }) : toAskdareError(error);
+    }
+  };
+
   const handoffSetup: HandoffsConfig = {
     limits: config.limits,
     conversations: config.conversations,
@@ -756,6 +781,16 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     onError: report,
     waitUntil: config.waitUntil,
     admin: adminWriter,
+    checkInput: (bot, { locale, identity }, text) =>
+      checkInput(
+        bot,
+        { locale, identity },
+        text,
+        Math.min(FORM_CHECK_TIMEOUT_MS, bot.limits.turnTimeoutMs),
+      ).catch((error: unknown) => {
+        report(toAskdareError(error));
+        throw error;
+      }),
     transcript: async (bot, conversationId) =>
       (
         await latestHistory(bot, conversationId, AbortSignal.timeout(DELETE_TIMEOUT_MS))
@@ -1576,9 +1611,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     );
 
   /**
-   * The bot's input checks for one live message (ADR-0044, amended): `onInput`, then moderation,
-   * as a turn runs them, with a turn's deadline and failures. A blocked message is reported as a
-   * blocked turn is.
+   * The bot's input checks for one live message (ADR-0044, amended). A blocked message is reported
+   * as a blocked turn is.
    */
   const liveCheck = async (
     request: Request,
@@ -1587,16 +1621,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     locale: string | undefined,
   ): Promise<(text: string) => Promise<string>> => {
     const { identity } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
-    const gateway = config.gateway();
     const context = { locale: locale ?? botLocale(bot), identity: identity?.identity };
     return async (text) => {
-      const signal = AbortSignal.timeout(bot.limits.turnTimeoutMs);
       try {
-        return await guardInput(text, undefined, { bot, gateway, context, signal });
+        return await checkInput(bot, context, text);
       } catch (error) {
-        const failure = signal.aborted
-          ? new AskdareError('timeout', { cause: error })
-          : toAskdareError(error);
+        const failure = toAskdareError(error);
         // The route reports the others.
         if (failure.status < 500) report(failure);
         throw failure;

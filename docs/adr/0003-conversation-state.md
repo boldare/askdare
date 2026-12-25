@@ -79,3 +79,16 @@ Two lessons shape the design:
   - Compaction waits. `limits.compactAt` (#52) is not part of 0.3, and the 50,000 default above is withdrawn. 0.3 keeps `truncation: 'auto'` and `limits.maxTurns`.
   - Reconsider it for 0.4 at the earliest, as an opt-in with no default, once `file_search` keeps citations after compaction (or the stream mapper rebuilds them from `file_search_call.results`).
   - If it ships, it needs: a threshold validated between 100,000 and 272,000; +1,024 `max_output_tokens` headroom on requests that may compact, included in the budget reservation; compaction cost taken from `usage.output_tokens`; the S5 retry for compaction-only responses; and a note that the summary quality depends on the model.
+
+## Update (2026-12-25): a deleted conversation's messages stay at OpenAI
+
+This ADR said that data stays at OpenAI "until deleted". It stays longer. OpenAI's [reference](https://developers.openai.com/api/reference/resources/conversations/methods/delete) says that a conversation's items aren't deleted with it, and a live check with test text confirmed it:
+
+| After | The conversation and its list | A message, added to another conversation by its ID (`item_reference`) |
+| --- | --- | --- |
+| `DELETE /conversations/{id}` | 404 | full text |
+| `DELETE …/items/{item_id}` first, then the conversation | 404 | full text |
+
+- **It takes the project's API key and the message's ID,** which nothing can list any more. A visitor's browser gets the IDs of that visitor's own messages with the history, but never the key, and no askdare endpoint takes an item ID to read. So this is a matter of retention, not of access by visitors.
+- **askdare keeps deleting the conversation only.** Deleting its items one by one costs a request each and erases nothing. Run in parallel, it isn't even reliable: 17 of 20 items were still listed.
+- **Erasure needs an item store** ([ADR-0024](0024-conversation-store.md)), which the docs now say. The default store stays: it needs no database, and OpenAI may change this. Check again before 1.0.

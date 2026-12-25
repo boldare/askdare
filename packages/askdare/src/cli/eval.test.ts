@@ -761,6 +761,16 @@ describe('askdare eval exits 2 when it cannot run or finish', () => {
     expect(output()).toContain('out of credit or quota');
   });
 
+  it('when the account is out of credit: stops at once, without retries, and says so', async () => {
+    await cases([simple('a'), simple('b'), simple('c')]);
+    const broke = app({
+      b: [{ status: 502, code: 'upstream_error', params: { reason: 'out_of_credit' } }],
+    });
+    expect(await evaluate(broke, '--concurrency', '1')).toBe(2);
+    expect(requests.map((request) => request.case.id)).toEqual(['a', 'b']);
+    expect(output()).toContain('The OpenAI project is out of credit or reached its spend limit');
+  });
+
   it('waits out Flex without capacity, then reports the case as not run (exit 2)', async () => {
     await cases([simple('a'), simple('busy')]);
     const flex = { status: 502, code: 'upstream_error', params: { reason: 'flex_unavailable' } };

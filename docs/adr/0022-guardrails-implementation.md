@@ -61,3 +61,9 @@ With `store: true`, a turn is written to the OpenAI conversation as it runs.
 ## Amended on 2026-12-24 (the security review of 0.9)
 
 - **Decision 6, the hold:** one counter per conversation didn't hold a turn for its whole deadline. A counter's window starts at its first hit and outlives the release, so a turn that began near the end of an earlier turn's window lost its hold within seconds, and a release after the window left the count at -1, which let two later turns in. A turn now holds two counters, one for the current stretch of `turnTimeoutMs` plus a minute and one for the next, and releases exactly those. It costs one more store call to take and one more to release. A process that dies mid-turn keeps its conversation for up to twice that time, 6 minutes by default, instead of 3.
+
+## Amended on 2026-12-25 (after 0.9)
+
+- **Forms:** a form's `toModel` values ([ADR-0031](0031-forms-and-leads.md), decision 5) reached the model unchecked, which 0.9's security review found and the docs only described. Text the visitor typed into such a field now goes through the input checks first, one value at a time, within 5 seconds (or `turnTimeoutMs`, when shorter). A redacted value is stored redacted. A blocked one, or one the checks couldn't finish in time, is left out of the conversation and reported to `onError`. A choice isn't checked, since the bot's author wrote it.
+- **The checks run while the form is delivered,** never before it, so a check that hangs can't delay or lose a lead or a request for a person. The visitor's "sent" waits for them, at most those 5 seconds.
+- **The submission succeeds either way,** and `onLead` and `onHandoff` get every value as it was typed: refusing it would lose a lead over a word, and redacting would change an email address the team needs. **Rejected:** a check of all the values as one text, which couldn't be redacted field by field.

@@ -1,5 +1,6 @@
 import { APIError } from 'openai';
 import type { ResponseCreateParamsBase } from 'openai/resources/responses/responses';
+import { isBillingCode } from '../billing';
 import type { ModelSettings } from '../bot/model-settings';
 
 /**
@@ -49,18 +50,6 @@ export function serviceTierParams(
 }
 
 /**
- * 429 codes that mean the account can't pay, which no wait fixes: a run stops on them as before.
- * Docs checked 2026-11-30: https://developers.openai.com/api/docs/guides/error-codes.
- */
-const BILLING_CODES: ReadonlySet<string> = new Set([
-  'insufficient_quota',
-  'credit_balance_exhausted',
-  'organization_spend_limit_exceeded',
-  'project_spend_limit_exceeded',
-  'organization_usage_limit_exceeded',
-]);
-
-/**
  * Whether a Flex request was turned away for lack of capacity: OpenAI answers `429 Resource
  * Unavailable` and bills nothing (flex-processing guide, "Resource unavailable errors"). The guide
  * gives no `code` for it, so any 429 of a Flex request that isn't a billing error counts; a rate
@@ -72,8 +61,7 @@ export function flexUnavailable(error: unknown): boolean {
   if (!(error instanceof APIError)) return false;
   if (error.code === 'flex_unavailable') return true;
   if (error.status !== 429) return false;
-  const { code, type } = error;
-  return !((typeof code === 'string' && BILLING_CODES.has(code)) || type === 'insufficient_quota');
+  return !(isBillingCode(error.code) || isBillingCode(error.type));
 }
 
 /**

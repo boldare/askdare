@@ -62,6 +62,16 @@
   },
   "overrides": [
     {
+      "includes": ["packages/askdare/src/react/skin/askdare.css"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDescendingSpecificity": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": ["packages/askdare/src/openai/**"],
       "linter": {
         "rules": {

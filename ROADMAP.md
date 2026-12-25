@@ -74,7 +74,8 @@ Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done
 Tasks on one line run side by side, once everything before their arrow is merged into `release/0.10`. Their briefs are written from ADR-0047, whose decision 9 lists them.
 
 ```text
-Now:            g1 · p1 · the spike of ADR-0047 decision 9 (needs a key and the maintainer's yes to its cost)
+Done:           g1 · p1
+Now:            g2 · the spike of ADR-0047 decision 9 (running)
 g1 ───────────→ g2                      a provider and key per bot (handler.ts)
 g1 + spike ───→ g3 → g4                 native items, then the public port
 g2 ───────────→ g7                      voice and moderation from a named provider (handler.ts)
@@ -83,7 +84,7 @@ g5 + g7 ──────→ g8                      a fallback model (handler.
 g6 + g7 ──────→ d1                      docs and the threat model
 ```
 
-- `g1` moves the turn loop from `openai/turn.ts` to core with no change in behavior. Until it lands, no other task changes that file.
+- `g1` moved the turn loop from `openai/turn.ts` to `turn/item-turn.ts` on `release/0.10`, with no change in behavior. A fix to `openai/turn.ts` on `main` has to be carried over there by hand.
 - `p1` is an optional price for cache writes in the dashboard.
 - `askdare migrate` and the EU recipe need a short decision each, and the longer verified list needs keys. None of them waits for the tasks above.
 
@@ -206,7 +207,6 @@ What 0.6 to 0.9 leave open, found by their tasks and reviews. Each line names wh
 **Left open by 0.8** (each found by its task; see the ADRs' "As built" sections):
 - **Not verified against AWS S3 or Cloudflare R2:** `@boldare/askdare-s3` (the maintainer's decision, 2026-12-01). CI covers it against MinIO, with path-style URLs. The live run is in [Live testing](docs/live-testing.md#the-s3-file-store-against-aws-s3-and-r2), before the next release that changes it. The Upstash stores had their run against a hosted database on 2026-12-24, before 0.9 (71 of 71); S3 and R2 still wait for one.
 - **The site has no eval baseline yet.** Five of its cases failed on retrieval in 0.8's live run, because the docs bot's vector store was last synced on 2026-11-16. `deploy-site.yml` now syncs that store on every deploy, once the `vercel` environment has the secret `OPENAI_API_KEY`. What's left is a 3-run baseline of the site's set (`askdare eval --update-baseline --runs 3`), in parts with `--tag` or with the docs bot's `dailyTokens` raised for the run, since one run of the set spends more than half of it (ADR-0035, "As built in 0.8-q3"). The maintainer, after the release.
-- **An empty OpenAI account looks like an outage to `askdare eval`:** the route maps `insufficient_quota` and `credit_balance_exhausted` to `upstream_error`, and the CLI's message names both. A code of its own needs the protocol. Later.
 - **Graded eval checks don't gate CI** until a person grades the 60-answer sample s11 prepared (ADR-0035, decision 3). An amendment then lets `correct` fail a run.
 - **Finding a conversation's 👎 in its review** reads the bot's ratings of the days it was active, at most 500, so a later rating or one past those pages isn't marked; a query by conversation would be a change to every admin store (ADR-0035, "As built in 0.8-q4"). On request.
 
@@ -218,7 +218,6 @@ What 0.6 to 0.9 leave open, found by their tasks and reviews. Each line names wh
 - Exporting or backing up admin records (the dashboard's history) is left to the store's own backups (Postgres, or Upstash's paid plans). Later, on request.
 
 **Smaller items:**
-- A message sent at the moment a compaction is stored gets a "please wait" error (documented in [ADR-0029](docs/adr/0029-compaction-for-item-stores.md)). Later.
 - No browser event when a handoff is requested or a form is sent: the headless budget had no room for the 78 bytes. Later, if analytics asks for them.
 - The console's playground doesn't show a turn's usage, which reaches `onUsage` only after the stream closes. Later.
 - The launcher greeting and the unread badge were checked with VoiceOver on macOS only, not NVDA or VoiceOver on iOS. Before the next greeting change.
