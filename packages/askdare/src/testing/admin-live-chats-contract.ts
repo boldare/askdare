@@ -369,16 +369,22 @@ export function liveChatsContract(context: LiveChatsContractContext): void {
       const live = store.liveChats;
       if (!live) return;
       const support = bot();
-      const old = conversation();
       const recent = conversation();
-      await live.put({
-        bot: support,
-        conversationId: old,
-        target: 'thread-1',
-        state: 'missed',
-        openedAt: at(50),
-        activityAt: at(50, 1),
-      });
+      // Two old entries, so a sweep of the list that ignored its limit would return 2 at once.
+      // One is still open: age alone decides.
+      for (const [state, minute] of [
+        ['missed', 0],
+        ['waiting', 1],
+      ] as const) {
+        await live.put({
+          bot: support,
+          conversationId: conversation(),
+          target: 'thread-1',
+          state,
+          openedAt: at(50, minute),
+          activityAt: at(50, minute),
+        });
+      }
       await live.put({
         bot: support,
         conversationId: recent,
@@ -396,7 +402,7 @@ export function liveChatsContract(context: LiveChatsContractContext): void {
         total += deleted;
         if (deleted < options.limit) break;
       }
-      expect(total >= 2).toBe(true);
+      expect(total >= 3).toBe(true);
       // The recent chat stays, though the sweep took its conversation's only record.
       expect(ids(await live.list({ bots: [support], limit: 10 }))).toEqual([recent]);
       const range = { from: day(50), to: day(50), bot: support };
