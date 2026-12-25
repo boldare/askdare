@@ -61,6 +61,6 @@
     "@boldare/askdare": "workspace:^",
     "@types/pg": "^8.23.1",
     "publint": "^0.3.25",
-    "tsdown": "^0.23.10"
+    "tsdown": "^0.23.11"
   }
 }

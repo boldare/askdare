@@ -1,14 +1,14 @@
 // ==== define-bot.d.ts ====
-import { F as AdminStore, g as KnowledgeIndex, l as VisitorIdentity } from "./turn-log.js";
+import { AdminStore, KnowledgeIndex, VisitorIdentity } from "./turn-log.js";
 import { z } from "zod";
 /**
  * A console user's role (ADR-0034), each including the one before: `viewer` sees the dashboard's
  * daily totals, `reviewer` also the conversations, their transcripts and the bots' configuration,
  * `developer` also runs `doctor` and the playground, which spend tokens, and `owner` also erases.
  */
-type AdminRole = "viewer" | "reviewer" | "developer" | "owner";
+export type AdminRole = "viewer" | "reviewer" | "developer" | "owner";
 /** What a dashboard handler gets for one request, once core has checked access. */
-interface AdminDashboardRequest {
+export interface AdminDashboardRequest {
   /**
    * The admin store's reads, limited to the signed-in user's bots (ADR-0034, decision 3): a record
    * of a bot outside their scope is never returned. Handlers read; core alone writes and deletes.
@@ -26,9 +26,9 @@ interface AdminDashboardRequest {
   readonly signal: AbortSignal;
 }
 /** A read handler: resolves to the JSON answer, or throws to answer with an error. */
-type AdminDashboardHandler = (request: AdminDashboardRequest) => Promise<unknown>;
+export type AdminDashboardHandler = (request: AdminDashboardRequest) => Promise<unknown>;
 /** The dashboard: its inlined assets and read handlers, as `adminDashboard()` returns them. */
-interface AdminDashboard {
+export interface AdminDashboard {
   /** The dashboard's script, built and inlined by the add-on. Holds no configuration. */
   readonly script: string;
   /** The dashboard's stylesheet, built and inlined by the add-on. */
@@ -45,10 +45,10 @@ interface AdminDashboard {
  * A text the visitor reads: one string for every language, or a map by BCP 47 tag
  * (`{ en: 'Name', pl: 'Imię' }`), as the bot's `texts` are (ADR-0031).
  */
-type FormText = string | Readonly<Record<string, string>>;
+export type FormText = string | Readonly<Record<string, string>>;
 /** The field types, a closed set; each addition is a minor release with its validation rule. */
 declare const FORM_FIELD_TYPES: readonly ["text", "email", "phone", "select", "textarea", "consent"];
-type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
+export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 interface BaseField<Type extends FormFieldType> {
   readonly type: Type;
   /** `[a-z][a-z0-9_]{0,31}`, unique in the form: the key of the value in `onLead`. */
@@ -92,8 +92,8 @@ interface FormSelectOption {
 /** A checkbox with the site's own wording; it links the bot's `privacyUrl` when one is set. */
 interface FormConsentField extends BaseField<"consent"> {}
 /** A field of a form, from the closed set of types. */
-type FormField = FormTextField | FormEmailField | FormPhoneField | FormTextareaField | FormSelectField | FormConsentField;
-interface FormDefinition<Name extends string = string> {
+export type FormField = FormTextField | FormEmailField | FormPhoneField | FormTextareaField | FormSelectField | FormConsentField;
+export interface FormDefinition<Name extends string = string> {
   /** `[a-z0-9_]{1,32}`, unique in the bot: what the model picks the form by. */
   readonly name: Name;
   /**
@@ -130,7 +130,7 @@ interface FieldDefaults {
   readonly toModel: boolean;
 }
 /** A form a bot can show, as `defineForm` returns it. */
-interface Form<Name extends string = string> {
+export interface Form<Name extends string = string> {
   readonly name: Name;
   /** Empty when `model` is `false` and none was given. */
   readonly description: string;
@@ -145,7 +145,7 @@ interface Form<Name extends string = string> {
  * startup: an invalid form throws with every reason, like an invalid bot. The visitor types every
  * value; askdare validates them on the server and passes them to `onLead`, storing none.
  */
-declare function defineForm<const Name extends string>(definition: FormDefinition<Name>): Form<Name>;
+export declare function defineForm<const Name extends string>(definition: FormDefinition<Name>): Form<Name>;
 /**
  * Every text the widget shows. The keys are public API (ADR-0008): override any of them with
  * `widget.texts`. Plural keys end in a CLDR category (`zero`, `one`, `two`, `few`, `many`, `other`).
@@ -291,14 +291,14 @@ type TextKey = keyof typeof EN | `${(typeof PLURAL_BASES)[number]}.${(typeof PLU
  * The challenge the chat shows before a new session starts. Public: it is sent to browsers, so it
  * holds the site key and never the secret.
  */
-interface HumanChallenge {
+export interface HumanChallenge {
   /** Which widget the chat renders. Cloudflare Turnstile is the only one in 0.5. */
   readonly provider: "turnstile";
   /** The widget's public site key. */
   readonly siteKey: string;
 }
 /** What a verifier gets with each token. */
-interface HumanCheckContext {
+export interface HumanCheckContext {
   /** The bot the session is for. */
   readonly botId: string;
   /** Aborts when the check takes too long or the visitor goes away; pass it to `fetch`. */
@@ -310,7 +310,7 @@ interface HumanCheckContext {
  * aren't checked again. Build one with `turnstile()`, or implement it to check the token some
  * other way.
  */
-interface HumanVerifier {
+export interface HumanVerifier {
   readonly challenge: HumanChallenge;
   /**
    * Resolves true when the token proves a person, false when it doesn't (invalid, expired or
@@ -320,12 +320,12 @@ interface HumanVerifier {
   verify(token: string, context: HumanCheckContext): Promise<boolean>;
 }
 declare const PRESET_NAMES: readonly ["halo", "aura", "sage", "care"];
-type PresetName = (typeof PRESET_NAMES)[number];
+export type PresetName = (typeof PRESET_NAMES)[number];
 /**
  * Semantic design tokens. Each one becomes a `--ask-*` CSS variable, which is public API
  * (ADR-0008); everything else in the stylesheet is derived from them. Colors are hex.
  */
-interface ThemeTokens {
+export interface ThemeTokens {
   /** Buttons, links, focus ring. */
   readonly accent: string;
   /** Text and icons on `accent`. */
@@ -354,7 +354,7 @@ interface ThemeTokens {
   readonly radius: string;
 }
 /** Component variants a preset picks; each becomes a `data-ask-*` attribute on the document. */
-interface ThemeVariants {
+export interface ThemeVariants {
   readonly avatar: "orb" | "icon" | "initials" | "none";
   readonly welcome: "hero" | "persona" | "intro";
   readonly launcher: "orb" | "circle" | "pill";
@@ -365,9 +365,9 @@ interface ThemeVariants {
   /** Where the latest answer's options show: under it, or in one row above the message field. */
   readonly replies: "answer" | "composer";
 }
-type ColorScheme = "auto" | "light" | "dark";
+export type ColorScheme = "auto" | "light" | "dark";
 /** A theme built on a preset. Create it with {@link defineTheme} to share it between bots. */
-interface ThemeDefinition {
+export interface ThemeDefinition {
   /** Preset to start from. Default `aura`. */
   readonly extends?: PresetName;
   /** Brand color for buttons, links and your own messages; text on it is picked for contrast. */
@@ -379,9 +379,9 @@ interface ThemeDefinition {
   readonly variants?: Partial<ThemeVariants>;
 }
 /** Validates a theme once, so several bots can share it. Throws on invalid values. */
-declare function defineTheme(definition: ThemeDefinition): ThemeDefinition;
+export declare function defineTheme(definition: ThemeDefinition): ThemeDefinition;
 /** What a tool may know about the request. Identity here is verified, never chosen by the model. */
-interface ToolContext {
+export interface ToolContext {
   readonly botId: string;
   /** Server-generated, pseudonymous visitor ID. */
   readonly visitorId: string;
@@ -404,7 +404,7 @@ interface ToolContext {
  * A value as `JSON.parse(JSON.stringify(value))` returns it: `toJSON()` applied (a `Date` becomes
  * a string), functions, symbols and `undefined` fields gone.
  */
-type Jsonified<T> = T extends {
+export type Jsonified<T> = T extends {
   toJSON(): infer R;
 } ? Jsonified<R> : T extends bigint | symbol | ((...args: never[]) => unknown) | undefined ? never : T extends readonly (infer Item)[] ? Jsonified<Item>[] : T extends object ? { [Key in keyof T as Jsonified<T[Key]> extends never ? never : Key]: Jsonified<T[Key]>; } : T;
 /**
@@ -413,25 +413,25 @@ type Jsonified<T> = T extends {
  * message may hold a URL or data. `httpTool` sets `http`, and the MCP add-on `mcp`; a
  * `defineTool` that calls a server itself may say so too. Default `function`.
  */
-type ToolKind = "function" | "http" | "mcp";
+export type ToolKind = "function" | "http" | "mcp";
 /**
  * The visitor approves each call of the tool in the chat before it runs (ADR-0038, decision 4).
  * `summary` writes, from the validated arguments, the one sentence the visitor approves, such as
  * `Book a demo on Tuesday at 10:00 for ana@example.com`: plain text, at most 200 characters,
  * never Markdown. Show the values the model chose that matter, since the visitor checks them.
  */
-interface ToolApproval<Input = unknown> {
+export interface ToolApproval<Input = unknown> {
   readonly summary: (input: Input) => string;
 }
 /** One finding of a tool's own `doctor` checks (`Tool.diagnose`). Never secrets or remote text. */
-interface ToolCheck {
+export interface ToolCheck {
   readonly status: "ok" | "warn" | "fail";
   readonly title: string;
   /** What to do about a warning or failure. */
   readonly fix?: string | undefined;
 }
 /** What a tool's `load` gets before a turn. */
-interface ToolLoadContext {
+export interface ToolLoadContext {
   readonly botId: string;
   /** Aborted when the turn's deadline passes. */
   readonly signal: AbortSignal;
@@ -445,7 +445,7 @@ interface ToolLoadContext {
  * A tool's definition as read at runtime for one turn (`Tool.load`): what the model sees and the
  * arguments are checked against.
  */
-interface LoadedTool {
+export interface LoadedTool {
   /** Tells the model when and how to use the tool. */
   readonly description: string;
   /** The arguments' JSON Schema, sent to the model as it is: a `type: 'object'` schema. */
@@ -455,7 +455,7 @@ interface LoadedTool {
   /** Checks the arguments against `parameters` before `execute` runs. */
   readonly input: z.ZodObject;
 }
-interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unknown, Name extends string = string> {
+export interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unknown, Name extends string = string> {
   /** Name the model calls, 1–64 letters, digits, `_` or `-`. */
   readonly name: Name;
   /** Tells the model when and how to use the tool. */
@@ -513,7 +513,7 @@ interface ToolDefinition<Input extends z.ZodObject, Output = unknown, Ui = unkno
  * A tool the bot can call. `Name` and `Ui` carry the tool's name and the type its `ui` returns,
  * so a page can type its renderers with `import type` (ADR-0017).
  */
-interface Tool<Name extends string = string, Ui = unknown> {
+export interface Tool<Name extends string = string, Ui = unknown> {
   readonly name: Name;
   readonly description: string;
   readonly input: z.ZodObject;
@@ -534,12 +534,12 @@ interface Tool<Name extends string = string, Ui = unknown> {
  * Declares a server-side function the model may call. Arguments are validated with the schema
  * before `execute` runs; failures are reported to the model, never to the visitor.
  */
-declare function defineTool<Input extends z.ZodObject, Output = unknown, Ui = never, const Name extends string = string>(definition: ToolDefinition<Input, Output, Ui, Name>): Tool<Name, Ui>;
+export declare function defineTool<Input extends z.ZodObject, Output = unknown, Ui = never, const Name extends string = string>(definition: ToolDefinition<Input, Output, Ui, Name>): Tool<Name, Ui>;
 /**
  * OpenAI moderation for a bot's messages (ADR-0019). Each checked message costs one call to the
  * moderation endpoint before the turn goes on (docs/costs.md).
  */
-interface ModerationConfig {
+export interface ModerationConfig {
   /**
    * OpenAI moderation model, for example `omni-moderation-latest`. Required: the library never
    * assumes a model.
@@ -560,7 +560,7 @@ interface ModerationConfig {
   readonly message?: string;
 }
 /** Who and what a guardrail hook is checking, besides the text itself. */
-interface GuardContext {
+export interface GuardContext {
   /** The bot's `id`. */
   readonly bot: string;
   /** Validated BCP 47 tag chosen by the widget. */
@@ -573,7 +573,7 @@ interface GuardContext {
  * optional text for the visitor, at most 300 characters), or replace the text. Returning
  * `undefined` lets it through.
  */
-type GuardVerdict = {
+export type GuardVerdict = {
   readonly action: "allow";
 } | {
   readonly action: "block";
@@ -583,9 +583,9 @@ type GuardVerdict = {
   readonly text: string;
 };
 /** An `onInput` or `onOutput` hook. Runs on the server; whatever it throws lets the text through. */
-type GuardHook = (text: string, context: GuardContext) => GuardVerdict | undefined | Promise<GuardVerdict | undefined>;
+export type GuardHook = (text: string, context: GuardContext) => GuardVerdict | undefined | Promise<GuardVerdict | undefined>;
 /** The guardrail options of `defineBot` (ADR-0019). Every one is off when absent. */
-interface GuardrailOptions {
+export interface GuardrailOptions {
   /** OpenAI moderation on input, output or both. Off when absent. */
   readonly moderation?: ModerationConfig | undefined;
   /**
@@ -610,15 +610,15 @@ interface GuardrailOptions {
  * How long the model thinks before it answers (ADR-0036). Which values a model accepts depends on
  * the model: `npx @boldare/askdare doctor` sends the bot's settings and names one it rejects.
  */
-type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 /** How long and detailed the answers are (ADR-0036). Depends on the model, like the effort. */
-type Verbosity = "low" | "medium" | "high";
+export type Verbosity = "low" | "medium" | "high";
 /**
  * A bot's model with its settings (ADR-0036). Unset settings aren't sent, so the model's own
  * defaults apply. Every model call of the bot sends the same settings: each step of a turn, its
  * last step and compaction, so the prompt cache holds.
  */
-interface BotModel {
+export interface BotModel {
   /** OpenAI model ID. */
   readonly id: string;
   readonly reasoning?: {
@@ -632,7 +632,7 @@ interface BotModel {
   readonly verbosity?: Verbosity;
 }
 /** How many web searches are allowed (ADR-0038, decision 3). */
-interface WebSearchLimits {
+export interface WebSearchLimits {
   /** Searches in one turn. Default 2. */
   readonly perTurn?: number | undefined;
   /** Searches per visitor or signed-in user per UTC day, and the same per IP. Default 10. */
@@ -644,7 +644,7 @@ interface WebSearchLimits {
  * Web search with OpenAI's hosted tool (ADR-0038, decision 3). Each search costs a call fee and
  * input tokens, and sends the visitor's question, as the model rewrites it, to a search provider.
  */
-interface WebSearchConfig {
+export interface WebSearchConfig {
   /**
    * When the model may search the web:
    * - `fallback` (the default): only after the bot's documents found nothing. Enforced with the
@@ -667,13 +667,13 @@ interface WebSearchConfig {
   readonly limits?: WebSearchLimits | undefined;
 }
 /** Per-request context available when building instructions. */
-interface BotContext {
+export interface BotContext {
   /** Validated BCP 47 tag chosen by the widget. */
   readonly locale: string;
   /** The signed-in user, verified with IDENTITY_SECRET (ADR-0009); undefined when anonymous. */
   readonly identity?: VisitorIdentity | undefined;
 }
-interface BotLimits {
+export interface BotLimits {
   /** Upper bound for each model response. Default 1024. */
   readonly maxOutputTokens?: number;
   /** Longest accepted user message, in characters. Default 4000. */
@@ -738,7 +738,7 @@ interface BotLimits {
   readonly remoteCalls?: RemoteCallLimits;
 }
 /** Limits on a bot's remote calls (ADR-0038, decision 5), named as `webSearch.limits` are. */
-interface RemoteCallLimits {
+export interface RemoteCallLimits {
   /** In one turn. Default 5. */
   readonly perTurn?: number;
   /** Across all visitors; then `onError` hears it once a day. Default 1 000. */
@@ -746,7 +746,7 @@ interface RemoteCallLimits {
   /** Per visitor or signed-in user, and per client IP. Default 100. */
   readonly perVisitorPerDay?: number;
 }
-interface BotSecurity {
+export interface BotSecurity {
   /**
    * Origins allowed to embed the widget, e.g. `https://www.example.com`. The app's own origin is
    * always allowed. Enforced by the browser through `frame-ancestors` (ADR-0004, ADR-0005).
@@ -763,7 +763,7 @@ interface BotSecurity {
  * Where the bot's documents are searched (ADR-0025): an OpenAI vector store with hosted file
  * search, or the bot's own index through the `search_knowledge` tool. One or the other.
  */
-type KnowledgeConfig = {
+export type KnowledgeConfig = {
   /** Vector store filled by `askdare kb sync`, usually `process.env.KB_VECTOR_STORE_ID`. */
   readonly vectorStoreId: string;
   readonly index?: never;
@@ -780,7 +780,7 @@ type KnowledgeConfig = {
   /** Passages the model reads per search: more grounds answers better but costs input tokens. Default 5. */
   readonly maxResults?: number;
 };
-interface AttachmentConfig {
+export interface AttachmentConfig {
   /** PNG, JPEG, WebP and GIF. The widget downsizes photos and strips their metadata. Default true. */
   readonly images?: boolean;
   /** PDF documents; the model reads their text and page images. Default true. */
@@ -802,14 +802,14 @@ interface AttachmentConfig {
   readonly maxPerConversation?: number;
 }
 /** What `handoff.available` gets: the bot and the visitor it is asked for. */
-interface HandoffAvailabilityContext {
+export interface HandoffAvailabilityContext {
   readonly bot: string;
   readonly locale: string;
   /** The signed-in user, verified (ADR-0009); undefined when anonymous. */
   readonly identity?: VisitorIdentity | undefined;
 }
 /** How many handoffs are accepted (ADR-0030, decision 7). */
-interface HandoffLimits {
+export interface HandoffLimits {
   /** Per conversation; a second request ends as `limited`. Default 1. */
   readonly perConversation?: number;
   /** Per visitor or signed-in user per UTC day, and the same per IP. Default 3. */
@@ -818,7 +818,7 @@ interface HandoffLimits {
   readonly perBotPerDay?: number;
 }
 /** The visitor's live messages (ADR-0044, decision 2): each costs a person's attention. */
-interface LiveChatLimits {
+export interface LiveChatLimits {
   /** Per visitor or signed-in user a minute, and the same per IP. Default 10. */
   readonly perMinute?: number;
   /** For the whole live chat of one conversation. Default 200. */
@@ -828,7 +828,7 @@ interface LiveChatLimits {
  * Live chat after a handoff (ADR-0044): the request opens a chat in `createChatHandler`'s
  * `liveChannel`, and the bot is silent while a person is asked or writing.
  */
-interface LiveChatConfig {
+export interface LiveChatConfig {
   /** Minutes a request waits for a person, 1 to 120; then it is `missed`. Default 10. */
   readonly waitMinutes?: number;
   /** Minutes without a message from either side, 1 to 240; then it is `ended`. Default 30. */
@@ -841,7 +841,7 @@ interface LiveChatConfig {
  * Handoff to a person (ADR-0030): the model may call the `handoff` tool and the chat shows a "Talk
  * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, which is then required.
  */
-interface HandoffConfig {
+export interface HandoffConfig {
   /** The model may call the reserved `handoff` tool. Default `true`. */
   readonly model?: boolean;
   /** The chat shows "Talk to a person". Default `true`. */
@@ -869,7 +869,7 @@ interface HandoffConfig {
    */
   readonly live?: boolean | LiveChatConfig;
 }
-interface VoiceConfig {
+export interface VoiceConfig {
   /** OpenAI transcription model, for example `gpt-transcribe`. Required: the library never assumes a model. */
   readonly model: string;
   /** Longest dictation; recording stops by itself at this point. Default 60 seconds. */
@@ -878,7 +878,7 @@ interface VoiceConfig {
 /** Overrides for the texts the chat shows, by key (see the dictionary in the docs). */
 type WidgetTexts = Readonly<Partial<Record<TextKey, string>>>;
 /** Public widget settings. Everything here is sent to browsers, so never put secrets in it. */
-interface WidgetConfig {
+export interface WidgetConfig {
   /** Shortcut for `texts['header.title']`. */
   readonly title?: string;
   /** Under the title, for example "Usually replies in a minute". */
@@ -956,7 +956,7 @@ interface WidgetConfig {
   }>>;
 }
 /** Another version of a bot's instructions (ADR-0039). Everything else is the bot's. */
-interface BotVersion {
+export interface BotVersion {
   /** As the bot's `instructions`: a string, or a function of the request's context. */
   readonly instructions: string | ((context: BotContext) => string);
 }
@@ -964,7 +964,7 @@ interface BotVersion {
  * Splits new conversations between a bot's versions by visitor (ADR-0039). A conversation keeps the
  * version it got; changing the split or the name affects new conversations only.
  */
-interface BotExperiment {
+export interface BotExperiment {
   /**
    * Names the experiment, as a version is named: 1-32 lowercase letters, digits or dashes,
    * starting with a letter. Another name re-buckets every visitor.
@@ -977,7 +977,7 @@ interface BotExperiment {
   readonly split: Readonly<Record<string, number>>;
 }
 /** What a bot tells visitors and software about being an AI (EU AI Act, art. 50; ADR-0045). */
-interface BotTransparency {
+export interface BotTransparency {
   /**
    * Marks each answer the model wrote as generated by AI, for software to read: `ai: true` in the
    * protocol and `ai-disclosure="ai-autonomous"` on the answer's element. Visitors see no change.
@@ -991,7 +991,7 @@ interface BotTransparency {
   readonly selfDisclosure?: boolean | undefined;
 }
 /** A bot's settings; the guardrail options (`moderation`, `onInput`, …) are in `GuardrailOptions`. */
-interface BotDefinition extends GuardrailOptions {
+export interface BotDefinition extends GuardrailOptions {
   /** URL-safe identifier used in the script tag (`widget.js?bot=<id>`) and routes. */
   readonly id: string;
   /**
@@ -1071,7 +1071,7 @@ interface BotDefinition extends GuardrailOptions {
  * What `defineBot` returns. Pass it to `createChatHandler`, `getChatConfig` and `getEmbedConfig`;
  * the settings it resolved are internal (ADR-0020).
  */
-interface BotHandle {
+export interface BotHandle {
   /** The bot's `id` from its definition. */
   readonly id: string;
   /** The bot's `embedPath` from its definition, for matching its page in `proxy.ts` (ADR-0018). */
@@ -1081,11 +1081,11 @@ interface BotHandle {
  * Declares a chatbot. Validates eagerly so misconfiguration fails at startup, not on the first
  * visitor's message.
  */
-declare function defineBot(definition: BotDefinition): BotHandle;
-export { defineForm as $, Jsonified as A, ColorScheme as B, ReasoningEffort as C, GuardVerdict as D, GuardHook as E, ToolContext as F, ThemeVariants as G, defineTheme as H, ToolDefinition as I, HumanVerifier as J, HumanChallenge as K, ToolKind as L, Tool as M, ToolApproval as N, GuardrailOptions as O, ToolCheck as P, FormFieldType as Q, ToolLoadContext as R, BotModel as S, GuardContext as T, PresetName as U, ThemeDefinition as V, ThemeTokens as W, FormDefinition as X, Form as Y, FormField as Z, VoiceConfig as _, BotHandle as a, WebSearchConfig as b, BotTransparency as c, HandoffConfig as d, FormText as et, HandoffLimits as f, RemoteCallLimits as g, LiveChatLimits as h, BotExperiment as i, AdminRole as it, LoadedTool as j, ModerationConfig as k, BotVersion as l, LiveChatConfig as m, BotContext as n, AdminDashboardHandler as nt, BotLimits as o, KnowledgeConfig as p, HumanCheckContext as q, BotDefinition as r, AdminDashboardRequest as rt, BotSecurity as s, AttachmentConfig as t, AdminDashboard as tt, HandoffAvailabilityContext as u, WidgetConfig as v, Verbosity as w, WebSearchLimits as x, defineBot as y, defineTool as z };
+export declare function defineBot(definition: BotDefinition): BotHandle;
+export {};
 
 // ==== embed.d.ts ====
-import { i as ToolRenderers, p as EmbedChatConfig } from "./tool-results.js";
+import { EmbedChatConfig, ToolRenderers } from "./tool-results.js";
 import { ReactElement, ReactNode } from "react";
 interface EmbedRootProps {
   /** From `getEmbedConfig()` in the page's Server Component. */
@@ -1106,8 +1106,8 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { $ as defineForm, A as Jsonified, B as ColorScheme, C as ReasoningEffort, D as GuardVerdict, E as GuardHook, F as ToolContext, G as ThemeVariants, H as defineTheme, I as ToolDefinition, J as HumanVerifier, K as HumanChallenge, L as ToolKind, M as Tool, N as ToolApproval, O as GuardrailOptions, P as ToolCheck, Q as FormFieldType, R as ToolLoadContext, S as BotModel, T as GuardContext, U as PresetName, V as ThemeDefinition, W as ThemeTokens, X as FormDefinition, Y as Form, Z as FormField, _ as VoiceConfig, a as BotHandle, b as WebSearchConfig, c as BotTransparency, d as HandoffConfig, et as FormText, f as HandoffLimits, g as RemoteCallLimits, h as LiveChatLimits, i as BotExperiment, it as AdminRole, j as LoadedTool, k as ModerationConfig, l as BotVersion, m as LiveChatConfig, n as BotContext, nt as AdminDashboardHandler, o as BotLimits, p as KnowledgeConfig, q as HumanCheckContext, r as BotDefinition, rt as AdminDashboardRequest, s as BotSecurity, t as AttachmentConfig, tt as AdminDashboard, u as HandoffAvailabilityContext, v as WidgetConfig, w as Verbosity, x as WebSearchLimits, y as defineBot, z as defineTool } from "./define-bot.js";
-import { $ as ConversationOwner, A as AdminRange, B as AdminTurnRecord, C as AdminConversationSummary, D as AdminHandoffCounts, E as AdminDays, F as AdminStore, I as AdminStoredRating, K as ERROR_CODES, L as AdminSweepOptions, M as AdminRatingRecord, N as AdminRecordKey, O as AdminHandoffState, P as AdminSource, Q as ConversationInfo, R as AdminTranscriptCitation, S as AdminConversationQuery, T as AdminDayRow, V as AdminWriteOptions, X as CompactionModel, Z as ConversationContext, _ as Passage, a as FileStore, at as StoredItem, b as AdminBotDayRow, c as StoredFileInput, d as Embeddings, et as ConversationPage, f as KnowledgeCallOptions, g as KnowledgeIndex, h as KnowledgeDocument, i as RateLimitStore, it as StoredCitation, j as AdminRatingQuery, k as AdminPage, l as VisitorIdentity, m as KnowledgeChunk, n as TurnEventLog, nt as ConversationStoreCheck, o as FileStoreCheck, ot as StoredPart, p as KnowledgeCheck, q as ErrorCode, r as CounterHit, rt as PositionedItem, s as StoredFile, st as VersionConflictError, t as TurnEvent, tt as ConversationStore, u as Embedder, v as SearchOptions, w as AdminCountEvent, x as AdminCheckOutcome, y as SyncReport, z as AdminTranscriptRecord } from "./turn-log.js";
+import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotModel, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LoadedTool, ModerationConfig, PresetName, ReasoningEffort, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, Verbosity, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool } from "./define-bot.js";
+import { AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, Passage, PositionedItem, RateLimitStore, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, VersionConflictError, VisitorIdentity } from "./turn-log.js";
 import { z } from "zod";
 /**
  * Admin records in this process's memory, for tests and local development. Every instance has its
@@ -1299,9 +1299,9 @@ export declare function httpTool<Input extends z.ZodObject, Body = unknown, Outp
 export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
 
 // ==== live.d.ts ====
-import { l as VisitorIdentity } from "./turn-log.js";
+import { VisitorIdentity } from "./turn-log.js";
 /** One visible message of the conversation, in a report with `content: 'transcript'`. */
-interface ChatHandoffMessage {
+export interface ChatHandoffMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
 }
@@ -1310,7 +1310,7 @@ interface ChatHandoffMessage {
  * included; conversation content only as the bot's `content` option allows. Treat it as
  * personal data.
  */
-interface ChatHandoffReport {
+export interface ChatHandoffReport {
   /** A random ID for this handoff, the same on every retry: drop duplicates by it. */
   readonly id: string;
   readonly bot: string;
@@ -1351,7 +1351,7 @@ interface ChatHandoffReport {
   readonly transcript?: readonly ChatHandoffMessage[] | undefined;
 }
 /** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
-interface HandoffCheck {
+export interface HandoffCheck {
   readonly status: "ok" | "warn" | "fail";
   readonly title: string;
   /** What to do about a warning or failure. */
@@ -1361,7 +1361,7 @@ interface HandoffCheck {
  * What `onHandoff` takes: a function that delivers one request for a person, such as
  * `webhookHandoff()` or an add-on's. Any function of a report will do.
  */
-interface HandoffTransport {
+export interface HandoffTransport {
   (report: ChatHandoffReport): void | Promise<void>;
   /**
    * Optional: small live checks for `askdare doctor`, such as whether the vendor takes the key.
@@ -1372,12 +1372,14 @@ interface HandoffTransport {
   }): Promise<readonly HandoffCheck[]>;
 }
 /** Why a live chat ended, as the channel is told: so the person learns it in their own tool. */
-type LiveEndReason = "person" | "idle" | "missed" | "gone";
+export type LiveEndReason =
+/** The person ended it in the channel. */
+"person" | /** Nobody wrote for `idleMinutes`. */ "idle" | /** Nobody joined within `waitMinutes`. */ "missed" | /** The conversation was deleted, or its live chat is over, so the visitor can't read it. */ "gone";
 /**
  * One inbound event, as `receive` parsed it from the vendor's verified request. Nothing in it is
  * trusted beyond what `receive` verified: the conversation is found only through `ref`.
  */
-type LiveEvent = {
+export type LiveEvent = {
   readonly kind: "message";
   /** The sealed reference `open()` got, handed back. Opaque. */
   readonly ref: string;
@@ -1409,7 +1411,7 @@ type LiveEvent = {
  * One per handler; the adapter routes bots to its own places, such as a Slack channel per bot.
  * Every method may be given at most 10 seconds through its `signal`.
  */
-interface LiveChannel {
+export interface LiveChannel {
   /** The route segment: `POST <basePath>/handoff/<name>`. `[a-z0-9-]{1,32}`. */
   readonly name: string;
   /**
@@ -1457,13 +1459,12 @@ interface LiveChannel {
     readonly events: readonly LiveEvent[];
   }>;
 }
-export { ChatHandoffReport as a, ChatHandoffMessage as i, LiveEndReason as n, HandoffCheck as o, LiveEvent as r, HandoffTransport as s, LiveChannel as t };
 
 // ==== next.d.ts ====
-import { F as AdminStore, G as ChatUsageReport, H as ChatCompactionReport, J as MessageEndReason, U as ChatTokenUsage, W as ChatToolCallReport, Y as ChatForm, a as FileStore, i as RateLimitStore, l as VisitorIdentity, n as TurnEventLog, q as ErrorCode, tt as ConversationStore } from "./turn-log.js";
-import { G as ThemeVariants, S as BotModel, U as PresetName, a as BotHandle, it as AdminRole, tt as AdminDashboard } from "./define-bot.js";
+import { AdminStore, ChatCompactionReport, ChatForm, ChatTokenUsage, ChatToolCallReport, ChatUsageReport, ConversationStore, ErrorCode, FileStore, MessageEndReason, RateLimitStore, TurnEventLog, VisitorIdentity } from "./turn-log.js";
+import { AdminDashboard, AdminRole, BotHandle, BotModel, PresetName, ThemeVariants } from "./define-bot.js";
 import "zod";
-import { a as ChatHandoffReport, i as ChatHandoffMessage, n as LiveEndReason, o as HandoffCheck, r as LiveEvent, s as HandoffTransport, t as LiveChannel } from "./live.js";
+import { ChatHandoffMessage, ChatHandoffReport, HandoffCheck, HandoffTransport, LiveChannel, LiveEndReason, LiveEvent } from "./live.js";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
   readonly images: boolean;
@@ -2232,7 +2233,7 @@ export declare function embedPageHeaders(options: {
 export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, LiveChannel, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
-import { _ as ChatFormField, a as ToolResults, b as FormFieldType, c as ChatConfig, d as ChatStyles, f as ChatWidget, g as ChatForm, h as ThemeVariants, i as ToolRenderers, l as ChatHumanCheck, m as PresetName, n as LinkProps, o as ToolResultsProps, r as ToolRendererProps, s as ChatAttachments, t as Link, u as ChatLook, v as ChatFormOption, x as FormPurpose, y as FormFieldErrors } from "./tool-results.js";
+import { ChatAttachments, ChatConfig, ChatForm, ChatFormField, ChatFormOption, ChatHumanCheck, ChatLook, ChatStyles, ChatWidget, FormFieldErrors, FormFieldType, FormPurpose, Link, LinkProps, PresetName, ThemeVariants, ToolRendererProps, ToolRenderers, ToolResults, ToolResultsProps } from "./tool-results.js";
 import { ComponentProps, ComponentType, NamedExoticComponent, ReactElement, ReactNode, Ref } from "react";
 /**
  * Where a handoff stands. `requested` while it runs or while its form waits; the next six are
@@ -2500,32 +2501,47 @@ interface ChatState {
  * never message text, comments, file names, IDs or tokens, because analytics scripts on the page
  * are third parties. New types and fields may come in a minor release; listeners ignore the rest.
  */
-type ChatEvent = {
+type ChatEvent =
+/**
+ * The chat can take messages: signed in and the stored conversation, if any, loaded. Fires once
+ * per chat, and not while loading the conversation fails.
+ */
+{
   readonly type: "ready";
   readonly bot: string;
-} | {
+} | /**
+ * The visitor sent a message. `length` counts its characters (code points); `source` says
+ * whether it was typed (or dictated) into the field, picked from the suggested questions before
+ * the conversation, or picked from the options under the latest answer.
+ */ {
   readonly type: "message.sent";
   readonly bot: string;
   readonly length: number;
   readonly attachments: number;
   readonly source: "typed" | "starter" | "reply";
-} | {
+} | /**
+ * The answer ended: in full, with an error, or stopped because the chat was taken down
+ * mid-answer (a React `Root` unmounting, or the widget reloading in another language). Closing
+ * the widget's panel doesn't stop an answer. A person's reply in a live chat (ADR-0044) is one
+ * too, with `from: 'person'`, `outcome: 'completed'`, `durationMs: 0` and `citations: 0`; the
+ * bot's answers have no `from`.
+ */ {
   readonly type: "message.received";
   readonly bot: string;
   readonly outcome: "completed" | "stopped" | "failed";
   readonly durationMs: number;
   readonly citations: number;
   readonly from?: "person";
-} | {
+} | /** The visitor rated an answer, or took the rating back (`null`). */ {
   readonly type: "feedback";
   readonly bot: string;
   readonly rating: Rating | null;
   readonly commented: boolean;
-} | {
+} | /** A turn failed with this code; the chat shows the visitor why. */ {
   readonly type: "error";
   readonly bot: string;
   readonly code: ErrorCode;
-} | {
+} | /** The visitor started a new conversation. */ {
   readonly type: "conversation.reset";
   readonly bot: string;
 };
@@ -3022,8 +3038,8 @@ export declare function Root({ config, identity, context, greeting, starters, on
 export { type ApprovalState, type AttachButtonProps, type Chat, type ChatActions, type ChatAttachments, type ChatBot, type ChatConfig, type ChatEvent, type ChatEventListener, type ChatEventType, type ChatForm, type ChatFormField, type ChatFormOption, type ChatHumanCheck, type ChatLook, type ChatMessage, type ChatNotice, type ChatPhase, type ChatState, type ChatStyles, type ChatWidget, type Citation, type CitationsProps, type ComposerProps, type DefaultChatComponents, type DefaultChatProps, type DictateButtonProps, type Dictation, type DisclosureProps, type Earlier, type ErrorMessageProps, type FeedbackButtonProps, type FilesProps, type FormFieldType, type FormProps, type FormPurpose, type Frame, type HandoffButtonProps, type HandoffState, type HandoffStatusProps, type HumanCheckProps, type InputProps, Link, type LinkProps, type LoadEarlierProps, type MarkdownProps, type MessageApproval, type MessageAuthorProps, type MessageFilesProps, type MessageForm, type MessageListProps, type MessageNoticesProps, type MessageProps, type MessageTextProps, type MessagesProps, type PanelProps, type PendingFile, type QuickRepliesProps, type Rating, type RecorderProps, type RootProps, type SendProps, type SentFile, type StatusProps, type ThemeProps, type ToolApprovalProps, type ToolRendererProps, type ToolRenderers, ToolResults, type ToolResultsProps, type ToolUi, type Translate };
 
 // ==== testing.d.ts ====
-import { F as AdminStore, a as FileStore, g as KnowledgeIndex, h as KnowledgeDocument, i as RateLimitStore, n as TurnEventLog, tt as ConversationStore, u as Embedder } from "./turn-log.js";
-import { a as ChatHandoffReport, n as LiveEndReason, r as LiveEvent, t as LiveChannel } from "./live.js";
+import { AdminStore, ConversationStore, Embedder, FileStore, KnowledgeDocument, KnowledgeIndex, RateLimitStore, TurnEventLog } from "./turn-log.js";
+import { ChatHandoffReport, LiveChannel, LiveEndReason, LiveEvent } from "./live.js";
 /**
  * The parts of a test runner the contract suites use. Vitest's and Jest's `describe`, `it` and
  * `expect` fit, so `@boldare/askdare/testing` depends on no runner.
@@ -3283,18 +3299,18 @@ export type { AdminStoreContractOptions, ContractExpect, ContractRunner, Convers
 import { ComponentProps, ComponentType, ReactElement } from "react";
 /** The closed set of field types (ADR-0031, point 1). */
 declare const FORM_FIELD_TYPES: readonly ["text", "email", "phone", "select", "textarea", "consent"];
-type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
+export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 /** Why a form is shown: a lead, a handoff's contact details, or a message left for nobody. */
 declare const FORM_PURPOSES: readonly ["lead", "handoff", "message"];
-type FormPurpose = (typeof FORM_PURPOSES)[number];
+export type FormPurpose = (typeof FORM_PURPOSES)[number];
 /** One option of a `select`. */
-interface ChatFormOption {
+export interface ChatFormOption {
   /** Sent back in `POST /forms`. */
   readonly value: string;
   readonly label: string;
 }
 /** One field, in the visitor's language. Every text renders as plain text. */
-interface ChatFormField {
+export interface ChatFormField {
   readonly name: string;
   readonly type: FormFieldType;
   readonly label: string;
@@ -3311,7 +3327,7 @@ interface ChatFormField {
  * A form as the bot's public configuration describes it (`GET /config/<bot>` and the chat
  * document), in the visitor's language. The `form` event and history name it by `name`.
  */
-interface ChatForm {
+export interface ChatForm {
   readonly name: string;
   readonly title: string;
   /** 1 to 8, distinct names. */
@@ -3325,11 +3341,11 @@ interface ChatForm {
  * With `400` `invalid_input`, the error of `POST /forms` names the refused fields in `fields`,
  * each with one error key. It never echoes a value.
  */
-type FormFieldErrors = Readonly<Record<string, string>>;
+export type FormFieldErrors = Readonly<Record<string, string>>;
 declare const PRESET_NAMES: readonly ["halo", "aura", "sage", "care"];
-type PresetName = (typeof PRESET_NAMES)[number];
+export type PresetName = (typeof PRESET_NAMES)[number];
 /** Component variants a preset picks; each becomes a `data-ask-*` attribute on the document. */
-interface ThemeVariants {
+export interface ThemeVariants {
   readonly avatar: "orb" | "icon" | "initials" | "none";
   readonly welcome: "hero" | "persona" | "intro";
   readonly launcher: "orb" | "circle" | "pill";
@@ -3341,7 +3357,7 @@ interface ThemeVariants {
   readonly replies: "answer" | "composer";
 }
 /** What a visitor may attach, as the bot allows it. */
-interface ChatAttachments {
+export interface ChatAttachments {
   readonly images: boolean;
   readonly pdf: boolean;
   readonly maxBytes: number;
@@ -3349,7 +3365,7 @@ interface ChatAttachments {
   readonly maxPdfPages: number;
 }
 /** A bot's public widget settings, in the visitor's language. */
-interface ChatWidget {
+export interface ChatWidget {
   readonly title: string;
   readonly subtitle: string;
   readonly greeting: string;
@@ -3370,7 +3386,7 @@ interface ChatWidget {
   readonly texts: Readonly<Record<string, string>>;
 }
 /** Stylesheets of a chat inside a page, served by the chat route (ADR-0011). */
-interface ChatStyles {
+export interface ChatStyles {
   /** The bot's tokens for both color schemes, then its own `widget.css`. */
   readonly theme: string;
   /** The default look; only `DefaultChat` loads it. */
@@ -3379,14 +3395,14 @@ interface ChatStyles {
   readonly fonts: string;
 }
 /** One of a bot's looks, which a page switches to by name (ADR-0041). Public data only. */
-interface ChatLook {
+export interface ChatLook {
   readonly preset: PresetName;
   readonly variants: ThemeVariants;
   /** The look's stylesheet for this chat's scope (the iframe, or a chat inside a page). */
   readonly href: string;
 }
 /** What the browser needs to run one bot's chat. Public: it never holds secrets (ADR-0008). */
-interface ChatConfig {
+export interface ChatConfig {
   readonly protocolVersion: number;
   /** Path of the chat route, such as `/api/chat`. Same origin only (ADR-0011). */
   readonly basePath: string;
@@ -3426,12 +3442,12 @@ interface ChatConfig {
   readonly themes?: Readonly<Record<string, ChatLook>>;
 }
 /** A human check the chat must pass before it connects; public, the site key only. */
-interface ChatHumanCheck {
+export interface ChatHumanCheck {
   readonly provider: "turnstile";
   readonly siteKey: string;
 }
 /** What `EmbedRoot` from `@boldare/askdare/embed` needs; `getEmbedConfig` builds it (ADR-0018). */
-interface EmbedChatConfig extends ChatConfig {
+export interface EmbedChatConfig extends ChatConfig {
   /** Origins whose pages may hand the chat its connection to the loader (ADR-0005). */
   readonly allowedOrigins: readonly string[];
   /** `inline` inside an element of the host page, `floating` in the widget's panel. */
@@ -3450,7 +3466,7 @@ interface AnyTool {
   readonly ui?: ((output: never) => unknown) | undefined;
 }
 /** What a component registered for a tool gets (ADR-0017). */
-interface ToolRendererProps<T extends {
+export interface ToolRendererProps<T extends {
   readonly name: string;
 } = AnyTool> {
   /** What the tool's `ui` picked from its result: plain JSON. Render it as text, never as HTML. */
@@ -3465,18 +3481,18 @@ interface ToolRendererProps<T extends {
  * name; with your tools, each component checked against its tool's payload:
  * `{ find_slots: SlotList } satisfies ToolRenderers<[typeof findSlots]>`.
  */
-type ToolRenderers<Tools extends readonly {
+export type ToolRenderers<Tools extends readonly {
   readonly name: string;
 }[] = never> = [Tools] extends [never] ? Readonly<Record<string, ComponentType<ToolRendererProps<never>>>> : { readonly [T in Tools[number] as T["name"]]?: ComponentType<ToolRendererProps<T>>; };
-type ToolResultsProps = ComponentProps<"div">;
+export type ToolResultsProps = ComponentProps<"div">;
 /**
  * The current message's tool payloads (ADR-0017), each drawn by the component registered for its
  * tool in `Root`'s `toolRenderers`, in call order: a group (`tool-results`) of cards
  * (`tool-result`, with `data-ask-tool`). A payload without a component shows nothing, and when
  * `toolRenderers` is set the console says so once per tool. Use it inside `MessageList`.
  */
-declare function ToolResults(props: ToolResultsProps): ReactElement | null;
-type LinkProps = Omit<ComponentProps<"a">, "href" | "target" | "rel"> & {
+export declare function ToolResults(props: ToolResultsProps): ReactElement | null;
+export type LinkProps = Omit<ComponentProps<"a">, "href" | "target" | "rel"> & {
   readonly href: string;
 };
 /**
@@ -3484,8 +3500,8 @@ type LinkProps = Omit<ComponentProps<"a">, "href" | "target" | "rel"> & {
  * tab, as links in answers are. Any other URL (`javascript:`, `data:`, a relative path) renders
  * the text alone.
  */
-declare function Link({ href, children, ...props }: LinkProps): ReactElement;
-export { ChatFormField as _, ToolResults as a, FormFieldType as b, ChatConfig as c, ChatStyles as d, ChatWidget as f, ChatForm as g, ThemeVariants as h, ToolRenderers as i, ChatHumanCheck as l, PresetName as m, LinkProps as n, ToolResultsProps as o, EmbedChatConfig as p, ToolRendererProps as r, ChatAttachments as s, Link as t, ChatLook as u, ChatFormOption as v, FormPurpose as x, FormFieldErrors as y };
+export declare function Link({ href, children, ...props }: LinkProps): ReactElement;
+export {};
 
 // ==== turn-log.d.ts ====
 /**
@@ -3495,7 +3511,7 @@ export { ChatFormField as _, ToolResults as a, FormFieldType as b, ChatConfig as
  * between stored items and a provider's items lives with that provider (ADR-0002).
  */
 /** Who may resume, read and delete a conversation (ADR-0009). */
-interface ConversationOwner {
+export interface ConversationOwner {
   readonly botId: string;
   /**
    * `visitor:<id>` for an anonymous visitor, `user:<hmac>` for a signed-in user. Opaque to the
@@ -3504,7 +3520,7 @@ interface ConversationOwner {
   readonly owner: string;
 }
 /** A stored conversation, as `info()` describes it. */
-interface ConversationInfo extends ConversationOwner {
+export interface ConversationInfo extends ConversationOwner {
   readonly id: string;
   /** Epoch milliseconds. */
   readonly createdAt: number;
@@ -3514,21 +3530,24 @@ interface ConversationInfo extends ConversationOwner {
   readonly version: number;
 }
 /** Where a cited passage came from, stored with the text that cites it (ADR-0024, decision 8). */
-interface StoredCitation {
+export interface StoredCitation {
   readonly title: string;
   readonly url?: string | undefined;
   /** The knowledge source's ID, when the passage came from the bot's knowledge base. */
   readonly sourceId?: string | undefined;
 }
 /** One part of a stored message. */
-type StoredPart = {
+export type StoredPart = {
   readonly type: "text";
   readonly text: string;
   readonly citations?: readonly StoredCitation[] | undefined;
-} | {
+} | /** What the host page said about itself (ADR-0013); sent to the model, never shown. */ {
   readonly type: "page_context";
   readonly text: string;
-} | {
+} | /**
+ * A file from a verified attachment handle, never an ID from the client: an OpenAI file's ID, or
+ * with `location: 'file-store'` the ID the app's file store gave it (ADR-0037).
+ */ {
   readonly type: "file";
   readonly fileId: string;
   readonly kind: "image" | "pdf";
@@ -3543,7 +3562,7 @@ type StoredPart = {
  * One conversation item. Its `id` is chosen by the writer and unique within the conversation; a
  * store that assigns its own IDs (OpenAI) may return others.
  */
-type StoredItem = {
+export type StoredItem = {
   readonly id: string;
   readonly type: "message";
   readonly role: "user" | "assistant" | "developer";
@@ -3562,7 +3581,11 @@ type StoredItem = {
   readonly type: "call_output";
   readonly callId: string;
   readonly output: string;
-} | {
+} | /**
+ * State only the provider that wrote it can read back, such as encrypted reasoning. Stored as
+ * given, never shown, and dropped when the conversation is replayed to another provider or model
+ * family.
+ */ {
   readonly id: string;
   readonly type: "native";
   readonly provider: string;
@@ -3576,7 +3599,7 @@ type StoredItem = {
   readonly data: unknown;
 };
 /** A stored item with its position in the conversation. */
-type PositionedItem = StoredItem & {
+export type PositionedItem = StoredItem & {
   /**
    * The item's position: 1 for the first item of the conversation, one more per item. A provider
    * store that can't number its items (OpenAI) counts within the page only.
@@ -3586,30 +3609,32 @@ type PositionedItem = StoredItem & {
   readonly at: number;
 };
 /** The model a conversation is replayed to: a compaction item of another one is ignored. */
-interface CompactionModel {
+export interface CompactionModel {
   readonly provider: string;
   readonly family: string;
 }
 /** What the next model call reads to continue a conversation. */
-type ConversationContext = {
+export type ConversationContext =
+/** The provider keeps the items itself (OpenAI Conversations): the turn sends this reference. */
+{
   readonly kind: "provider";
   readonly provider: string;
   readonly ref: string;
   readonly version: number;
-} | {
+} | /** The turn replays these items, oldest first, and appends every item it produces. */ {
   readonly kind: "items";
   readonly items: readonly PositionedItem[];
   readonly version: number;
 };
 /** One page of a conversation's items. */
-interface ConversationPage {
+export interface ConversationPage {
   /** Oldest first. */
   readonly items: readonly PositionedItem[];
   /** Pass as `before` for the next older page; absent at the start of the conversation. */
   readonly before?: string | undefined;
 }
 /** One finding of a store's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
-interface ConversationStoreCheck {
+export interface ConversationStoreCheck {
   readonly status: "ok" | "warn" | "fail";
   readonly title: string;
   /** What to do about a warning or failure. */
@@ -3619,7 +3644,7 @@ interface ConversationStoreCheck {
  * Thrown by `append` when the conversation is no longer at the `expect`ed version: another turn
  * wrote first. Nothing of the refused append is stored.
  */
-declare class VersionConflictError extends Error {
+export declare class VersionConflictError extends Error {
   readonly expected: number;
   readonly actual: number;
   constructor(expected: number, actual: number);
@@ -3629,7 +3654,7 @@ declare class VersionConflictError extends Error {
  * conversation the same way: `info` with `undefined`, `delete` with no files, the others by
  * throwing. Implementations never log stored content.
  */
-interface ConversationStore {
+export interface ConversationStore {
   /** Stable name for logs and diagnostics, such as `openai-conversations` or `postgres`. */
   readonly name: string;
   /** Creates an empty conversation and returns its ID. */
@@ -3725,7 +3750,7 @@ interface ChatFormField {
  * A form as the bot's public configuration describes it (`GET /config/<bot>` and the chat
  * document), in the visitor's language. The `form` event and history name it by `name`.
  */
-interface ChatForm {
+export interface ChatForm {
   readonly name: string;
   readonly title: string;
   /** 1 to 8, distinct names. */
@@ -3741,10 +3766,10 @@ interface ChatForm {
  * `POST /messages`, a person is asked or writing, so the bot doesn't answer and the message goes
  * through `POST /live`; on `POST /live` with `text`, the live chat has ended.
  */
-declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error", "live_chat"];
-type ErrorCode = (typeof ERROR_CODES)[number];
+export declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error", "live_chat"];
+export type ErrorCode = (typeof ERROR_CODES)[number];
 declare const MESSAGE_END_REASONS: readonly ["completed", "max_steps", "max_output_tokens", "timeout", "content_filter", "aborted"];
-type MessageEndReason = (typeof MESSAGE_END_REASONS)[number];
+export type MessageEndReason = (typeof MESSAGE_END_REASONS)[number];
 interface ConversationCreatedEvent {
   readonly type: "conversation.created";
   /** Signed handle that lets this visitor resume the conversation. Never a raw OpenAI ID. */
@@ -3887,7 +3912,7 @@ interface ErrorEvent {
 }
 type ProtocolEvent = ConversationCreatedEvent | UserAckEvent | MessageStartEvent | ReasoningEvent | TextDeltaEvent | CitationEvent | ToolStatusEvent | ToolUiEvent | RepliesEvent | HandoffEvent | FormEvent | ToolApprovalEvent | MessageEndEvent | ErrorEvent;
 /** Tokens one turn used, summed over its model calls, as OpenAI reports them. */
-interface ChatTokenUsage {
+export interface ChatTokenUsage {
   readonly inputTokens: number;
   /** Input tokens read from the prompt cache; part of `inputTokens`. */
   readonly cachedInputTokens: number;
@@ -3901,7 +3926,7 @@ interface ChatTokenUsage {
  * One tool call of a turn. Its arguments, result, URL and headers are never reported (ADR-0038,
  * decision 5).
  */
-interface ChatToolCallReport {
+export interface ChatToolCallReport {
   readonly name: string;
   /** Epoch milliseconds. */
   readonly startedAt: number;
@@ -3924,7 +3949,7 @@ interface ChatToolCallReport {
  * least `limits.compactAt` input tokens in a conversation store that keeps the items. Its usage is
  * apart from the turn's own.
  */
-interface ChatCompactionReport {
+export interface ChatCompactionReport {
   /**
    * - `compacted`: the summary was stored, and the next turns replay from it;
    * - `conflict`: the visitor wrote again before it was stored, so it was dropped; a later turn
@@ -3942,7 +3967,7 @@ interface ChatCompactionReport {
  * One chat turn, as `onUsage` receives it (ADR-0012). It carries counters, timings and
  * pseudonyms only: never message text, tool arguments or results, IP addresses or raw IDs.
  */
-interface ChatUsageReport {
+export interface ChatUsageReport {
   readonly bot: string;
   /**
    * The prompt version that answered (ADR-0039): the bot's `version`, `default` unless named, or
@@ -3997,9 +4022,9 @@ interface ChatUsageReport {
   readonly compaction?: ChatCompactionReport | undefined;
 }
 /** Where a record came from: the chat, or the console's playground, which the dashboard leaves out. */
-type AdminSource = "chat" | "console";
+export type AdminSource = "chat" | "console";
 /** Who and what a record belongs to. Every record has these, so delete and retention work alike. */
-interface AdminRecordKey {
+export interface AdminRecordKey {
   readonly bot: string;
   /**
    * The conversation store's ID. Kept on the server: the console's browser gets sealed references,
@@ -4014,9 +4039,9 @@ interface AdminRecordKey {
   readonly source: AdminSource;
 }
 /** What output checks decided about an answer (ADR-0022), when the bot has them. */
-type AdminCheckOutcome = "allowed" | "replaced" | "withheld";
+export type AdminCheckOutcome = "allowed" | "replaced" | "withheld";
 /** One turn: counters only, never content. Written for every turn when a store is set. */
-interface AdminTurnRecord extends AdminRecordKey {
+export interface AdminTurnRecord extends AdminRecordKey {
   /** The prompt version that answered (ADR-0039); `default` unless the bot names its own. */
   readonly version: string;
   readonly model: string;
@@ -4061,7 +4086,7 @@ interface AdminTurnRecord extends AdminRecordKey {
   readonly unanswered: boolean;
 }
 /** One rating. A later rating of the same answer replaces it; `rating: null` removes it. */
-interface AdminRatingRecord extends AdminRecordKey {
+export interface AdminRatingRecord extends AdminRecordKey {
   /**
    * The prompt version that wrote the rated answer (ADR-0039). Core always sets it; a record a
    * store returns without one, written before 0.8, reads as `default`.
@@ -4074,17 +4099,17 @@ interface AdminRatingRecord extends AdminRecordKey {
   readonly comment?: string | undefined;
 }
 /** A stored rating: a removed one (`rating: null`) is never returned. */
-type AdminStoredRating = AdminRatingRecord & {
+export type AdminStoredRating = AdminRatingRecord & {
   readonly rating: "up" | "down";
 };
 /** A source cited in a transcript. */
-interface AdminTranscriptCitation {
+export interface AdminTranscriptCitation {
   readonly index: number;
   readonly title: string;
   readonly url?: string | undefined;
 }
 /** One turn's text: written only with `admin.transcripts: true`. */
-interface AdminTranscriptRecord extends AdminRecordKey {
+export interface AdminTranscriptRecord extends AdminRecordKey {
   /**
    * The prompt version that answered (ADR-0039). Core always sets it; a record a store returns
    * without one, written before 0.8, reads as `default`.
@@ -4099,12 +4124,12 @@ interface AdminTranscriptRecord extends AdminRecordKey {
   readonly reason: MessageEndReason;
 }
 /** ADR-0030's final states of a handoff; `requested` is never counted. */
-type AdminHandoffState = "sent" | "saved" | "unavailable" | "failed" | "limited";
+export type AdminHandoffState = "sent" | "saved" | "unavailable" | "failed" | "limited";
 /**
  * A handoff or a lead, counted (ADR-0032, decision 6). No conversation, visitor, reason, contact
  * details or form values: only what a daily counter needs.
  */
-type AdminCountEvent = {
+export type AdminCountEvent = {
   readonly kind: "handoff";
   readonly bot: string;
   /** The conversation's prompt version (ADR-0039). */
@@ -4121,7 +4146,7 @@ type AdminCountEvent = {
   readonly source: AdminSource;
 };
 /** A day range in UTC, `from` and `to` as `YYYY-MM-DD`, both included, at most 400 days. */
-interface AdminRange {
+export interface AdminRange {
   readonly from: string;
   readonly to: string;
   readonly bot?: string | undefined;
@@ -4134,7 +4159,7 @@ interface AdminRange {
   readonly source?: AdminSource | "all" | undefined;
 }
 /** Daily totals per bot, prompt version and model, kept as counters at write time. */
-interface AdminDayRow {
+export interface AdminDayRow {
   readonly day: string;
   readonly bot: string;
   /** The prompt version (ADR-0039); a row without one, kept before 0.8, reads as `default`. */
@@ -4162,12 +4187,12 @@ interface AdminDayRow {
   readonly costUncoveredTurns?: number | undefined;
 }
 /** Handoffs per final state. */
-type AdminHandoffCounts = { readonly [State in AdminHandoffState]: number; };
+export type AdminHandoffCounts = { readonly [State in AdminHandoffState]: number; };
 /**
  * Daily totals per bot and prompt version, for what has no model: conversations, ratings, leads and
  * handoffs.
  */
-interface AdminBotDayRow {
+export interface AdminBotDayRow {
   readonly day: string;
   readonly bot: string;
   /** The prompt version (ADR-0039); a row without one, kept before 0.8, reads as `default`. */
@@ -4179,12 +4204,12 @@ interface AdminBotDayRow {
   readonly handoffs: AdminHandoffCounts;
 }
 /** What `days()` returns: rows ordered by day, then bot, then version, then model. */
-interface AdminDays {
+export interface AdminDays {
   readonly turns: readonly AdminDayRow[];
   readonly bots: readonly AdminBotDayRow[];
 }
 /** One conversation in the dashboard's lists, summed over the records the store still has. */
-interface AdminConversationSummary {
+export interface AdminConversationSummary {
   readonly conversationId: string;
   readonly bot: string;
   /**
@@ -4203,7 +4228,7 @@ interface AdminConversationSummary {
   readonly transcript: boolean;
 }
 /** A page of a list. */
-interface AdminPage<T> {
+export interface AdminPage<T> {
   readonly items: readonly T[];
   /** Opaque; pass it back for the next page. Absent on the last page. */
   readonly cursor?: string | undefined;
@@ -4212,7 +4237,7 @@ interface AdminPage<T> {
  * The conversations started in the range (their first record's day), newest or most expensive
  * first.
  */
-interface AdminConversationQuery extends AdminRange {
+export interface AdminConversationQuery extends AdminRange {
   /**
    * `tokens`: most input plus output tokens first; `latest`: latest activity first. Ties go to the
    * latest activity, then to the conversation ID.
@@ -4225,14 +4250,14 @@ interface AdminConversationQuery extends AdminRange {
   readonly cursor?: string | undefined;
 }
 /** The ratings given in the range, newest first. */
-interface AdminRatingQuery extends AdminRange {
+export interface AdminRatingQuery extends AdminRange {
   readonly rating?: "up" | "down" | undefined;
   /** 1 to 100. */
   readonly limit: number;
   readonly cursor?: string | undefined;
 }
 /** What `sweep()` deletes. */
-interface AdminSweepOptions {
+export interface AdminSweepOptions {
   /** Epoch milliseconds: records written before it go. */
   readonly recordsBefore: number;
   /** `YYYY-MM-DD`: daily rows of days before it go. */
@@ -4244,7 +4269,7 @@ interface AdminSweepOptions {
  * What core passes with every record it writes: the app's retention, so a store never needs its own
  * setting for it.
  */
-interface AdminWriteOptions {
+export interface AdminWriteOptions {
   /**
    * `admin.retentionDays` (1 to 400): core's `sweep()` deletes a record this many days after its
    * `at`. A store that also lets records expire on its own, as a backstop for when `sweep()` doesn't
@@ -4261,7 +4286,7 @@ interface AdminWriteOptions {
  * failure is reported by error class and code only. A query outside its bounds (a malformed day, a
  * range over 400 days, a limit outside 1 to 100, a cursor the store didn't issue) is refused.
  */
-interface AdminStore {
+export interface AdminStore {
   /** Stable name for logs and diagnostics, such as `memory` or `postgres`. */
   readonly name: string;
   /**
@@ -4315,7 +4340,7 @@ interface AdminStore {
  * One piece of a document: within one section, at most about 350 tokens. Core chunks every
  * document (`knowledgeDocument`), so every index stores the same chunks.
  */
-interface KnowledgeChunk {
+export interface KnowledgeChunk {
   /** What the model cites: `k` and the first 12 hex characters of `sha256`. Stable across syncs and turns. */
   readonly sourceId: string;
   /** The heading trail inside the document, such as "Pricing › Billing"; undefined before the first heading. */
@@ -4325,7 +4350,7 @@ interface KnowledgeChunk {
   readonly sha256: string;
 }
 /** One file of the knowledge folder, extracted and chunked. Built by `askdare kb sync`, never at runtime. */
-interface KnowledgeDocument {
+export interface KnowledgeDocument {
   /** POSIX path relative to the knowledge folder: the document's identity in the index. */
   readonly path: string;
   /** SHA-256 (hex) of the file's bytes: an unchanged file is skipped. */
@@ -4337,7 +4362,7 @@ interface KnowledgeDocument {
   readonly chunks: readonly KnowledgeChunk[];
 }
 /** What one `sync` did. */
-interface SyncReport {
+export interface SyncReport {
   readonly added: readonly string[];
   readonly changed: readonly string[];
   readonly removed: readonly string[];
@@ -4350,7 +4375,7 @@ interface SyncReport {
   readonly embeddingTokens: number;
 }
 /** A chunk with its document, as search and citations see it. `text` is untrusted third-party content. */
-interface Passage {
+export interface Passage {
   readonly sourceId: string;
   readonly path: string;
   readonly title: string;
@@ -4360,25 +4385,25 @@ interface Passage {
   /** Relevance from `search`, higher is better; absent from `passage()`. */
   readonly score?: number;
 }
-interface SearchOptions {
+export interface SearchOptions {
   readonly maxResults: number;
   readonly signal?: AbortSignal;
 }
-interface KnowledgeCallOptions {
+export interface KnowledgeCallOptions {
   readonly signal?: AbortSignal;
 }
 /**
  * One finding of `diagnose`, for `askdare doctor`. Every index reports `knowledge.synced` and
  * `knowledge.embedder`; adapters add their own, such as `knowledge.pgvector`.
  */
-interface KnowledgeCheck {
+export interface KnowledgeCheck {
   readonly id: string;
   readonly ok: boolean;
   /** Counts, versions and what to do. Never document text. */
   readonly detail: string;
 }
 /** A bot's knowledge. One database may hold many bots' indexes, each under its own index ID. */
-interface KnowledgeIndex {
+export interface KnowledgeIndex {
   /**
    * Makes the index mirror `documents`, the whole folder. Idempotent: an unchanged file is skipped,
    * and only chunks whose hash the index doesn't have are embedded. Each document is written
@@ -4402,13 +4427,13 @@ interface KnowledgeIndex {
    */
   revision?(options?: KnowledgeCallOptions): Promise<string | undefined>;
 }
-interface Embeddings {
+export interface Embeddings {
   /** One vector per input, in input order, each `dimensions` long. */
   readonly vectors: readonly (readonly number[])[];
   readonly tokens: number;
 }
 /** Turns text into vectors. Separate from the index, so the site picks the key and the model. */
-interface Embedder {
+export interface Embedder {
   /**
    * Provider, model and dimensions, such as `openai:<model>:1536`. Stored with the index: a
    * different ID makes the next sync embed everything again.
@@ -4418,7 +4443,7 @@ interface Embedder {
   embed(texts: readonly string[], options?: KnowledgeCallOptions): Promise<Embeddings>;
 }
 /** A signed-in user, as the site's backend vouched for it (ADR-0009). */
-interface VisitorIdentity {
+export interface VisitorIdentity {
   /** The site's own user ID: the JWT's `sub`. */
   readonly id: string;
   readonly name?: string | undefined;
@@ -4427,7 +4452,7 @@ interface VisitorIdentity {
   readonly claims: Readonly<Record<string, string | number | boolean>>;
 }
 /** One file to store: a visitor's image or PDF, already checked by askdare. */
-interface StoredFileInput {
+export interface StoredFileInput {
   /** The file's bytes, exactly as they must come back. */
   readonly bytes: Uint8Array;
   /** Its media type, such as `image/png` or `application/pdf`. */
@@ -4436,12 +4461,12 @@ interface StoredFileInput {
   readonly name: string;
 }
 /** A stored file, as `get` returns it. */
-interface StoredFile extends StoredFileInput {
+export interface StoredFile extends StoredFileInput {
   /** When `put` stored it. `sweep` deletes by this time. */
   readonly storedAt: Date;
 }
 /** One finding of a file store's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
-interface FileStoreCheck {
+export interface FileStoreCheck {
   readonly status: "ok" | "warn" | "fail";
   readonly title: string;
   /** What to do about a warning or failure. */
@@ -4464,7 +4489,7 @@ interface FileStoreCallOptions {
  *   inside the store.
  * - Nothing in logs but IDs, counts and error codes: never a file name or its bytes.
  */
-interface FileStore {
+export interface FileStore {
   /** Stores one file and returns its new ID. */
   put(file: StoredFileInput, options?: FileStoreCallOptions): Promise<string>;
   /** The file, or `undefined` when it is gone (deleted, swept or never stored). */
@@ -4480,7 +4505,7 @@ interface FileStore {
   diagnose?(options?: FileStoreCallOptions): Promise<readonly FileStoreCheck[]>;
 }
 /** Result of incrementing a fixed-window counter. */
-interface CounterHit {
+export interface CounterHit {
   /** Counter value after the increment. */
   readonly count: number;
   /** Milliseconds until the window resets. */
@@ -4491,7 +4516,7 @@ interface CounterHit {
  * instance; multi-instance deployments (Vercel, several dynos) need a shared store such as
  * `@boldare/askdare-upstash`. Implementations must be atomic per key.
  */
-interface RateLimitStore {
+export interface RateLimitStore {
   /**
    * Adds `amount` to `key`, starting a `windowMs` window if none is open. `0` reads without
    * changing; negative amounts refund.
@@ -4501,7 +4526,7 @@ interface RateLimitStore {
   readonly shared: boolean;
 }
 /** A protocol event of a running turn, with its place in the turn. */
-interface TurnEvent {
+export interface TurnEvent {
   /** 1-based and increasing within a turn; the SSE `id:` of the event's frame. */
   readonly seq: number;
   /** A protocol event, never a raw provider event (ADR-0002). */
@@ -4515,7 +4540,7 @@ interface TurnEvent {
  *
  * Implementations log nothing about the events they hold: they contain answer text.
  */
-interface TurnEventLog {
+export interface TurnEventLog {
   /**
    * Appends `events` to the turn and keeps the turn for `ttlMs` from now. Sequence numbers must
    * increase and come after the turn's last one; otherwise the append throws. Appending to a turn
@@ -4536,4 +4561,4 @@ interface TurnEventLog {
   /** True for logs that are shared across server instances. */
   readonly shared: boolean;
 }
-export { ConversationOwner as $, AdminRange as A, AdminTurnRecord as B, AdminConversationSummary as C, AdminHandoffCounts as D, AdminDays as E, AdminStore as F, ChatUsageReport as G, ChatCompactionReport as H, AdminStoredRating as I, MessageEndReason as J, ERROR_CODES as K, AdminSweepOptions as L, AdminRatingRecord as M, AdminRecordKey as N, AdminHandoffState as O, AdminSource as P, ConversationInfo as Q, AdminTranscriptCitation as R, AdminConversationQuery as S, AdminDayRow as T, ChatTokenUsage as U, AdminWriteOptions as V, ChatToolCallReport as W, CompactionModel as X, ChatForm as Y, ConversationContext as Z, Passage as _, FileStore as a, StoredItem as at, AdminBotDayRow as b, StoredFileInput as c, Embeddings as d, ConversationPage as et, KnowledgeCallOptions as f, KnowledgeIndex as g, KnowledgeDocument as h, RateLimitStore as i, StoredCitation as it, AdminRatingQuery as j, AdminPage as k, VisitorIdentity as l, KnowledgeChunk as m, TurnEventLog as n, ConversationStoreCheck as nt, FileStoreCheck as o, StoredPart as ot, KnowledgeCheck as p, ErrorCode as q, CounterHit as r, PositionedItem as rt, StoredFile as s, VersionConflictError as st, TurnEvent as t, ConversationStore as tt, Embedder as u, SearchOptions as v, AdminCountEvent as w, AdminCheckOutcome as x, SyncReport as y, AdminTranscriptRecord as z };
+export {};
