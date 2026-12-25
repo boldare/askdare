@@ -135,7 +135,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 ## Tracking what the chat costs
 
-[`onUsage`](configuration.md#onusage) receives every turn's tokens as OpenAI reports them: input, cached and cache-write input, output and reasoning, with the model that answered. Multiply them by your model's prices to get the cost per turn, per bot or per conversation, and send them to your metrics or, with `@boldare/askdare-otel`, to your tracing.
+[`onUsage`](route-handler.md#onusage) receives every turn's tokens as OpenAI reports them: input, cached and cache-write input, output and reasoning, with the model that answered. Multiply them by your model's prices to get the cost per turn, per bot or per conversation, and send them to your metrics or, with `@boldare/askdare-otel`, to your tracing.
 
 The report holds pseudonyms, never message text. A turn that breaks off mid-answer reports what askdare received, while OpenAI may bill a little more, so compare with the OpenAI dashboard now and then.
 
@@ -184,7 +184,7 @@ What one compaction costs:
 - **One cache miss.** The first model call after it starts from a new, short prefix (a few thousand tokens) that isn't cached yet.
 - **Budgets.** askdare reserves the window as cached input plus 2,000 output tokens before it runs, and charges what it used, like a model call of the turn. It sets `max_output_tokens` to 20,000 because the API requires that for a compaction, but doesn't reserve it.
 
-The savings are modest per token and larger for the budgets. A lower `compactAt` compacts more often: between 20,000 and 40,000 the cost barely changes, while the budgets keep saving. Start around 40,000 and look at the `compaction` entries in [`onUsage`](configuration.md#onusage). Conversations shorter than `compactAt` never compact, and cost what they did.
+The savings are modest per token and larger for the budgets. A lower `compactAt` compacts more often: between 20,000 and 40,000 the cost barely changes, while the budgets keep saving. Start around 40,000 and look at the `compaction` entries in [`onUsage`](route-handler.md#onusage). Conversations shorter than `compactAt` never compact, and cost what they did.
 
 ## Prompt caching
 
@@ -203,7 +203,7 @@ With `widget.replies: 'suggest'`, the model can offer clickable replies under an
 - **The tool's definition is input on every model call:** about 250 tokens, estimated from its length. It sits in the stable part of the prompt, so on models with prompt caching it is mostly billed as cached input after the first message.
 - **Sometimes one more model call.** When the model suggests replies after writing its answer, the server answers the call itself and the message ends: no extra call. When it suggests them before answering (or marks its text as an intermediate update, as GPT-5.4 and later can before a tool call), the message takes one more call. That call reads the whole conversation again (mostly cached input) and adds the latency of one request. The options themselves are a few dozen output tokens.
 
-The extra call counts against `maxSteps` and the budgets like a tool round: askdare reserves it before each call that may suggest replies, and when a budget can't hold it, or on a bot with `maxSteps: 1`, the model answers without options. Compare `steps` and the tokens in [`onUsage`](configuration.md#onusage) with and without the setting to see what it costs with your model and traffic.
+The extra call counts against `maxSteps` and the budgets like a tool round: askdare reserves it before each call that may suggest replies, and when a budget can't hold it, or on a bot with `maxSteps: 1`, the model answers without options. Compare `steps` and the tokens in [`onUsage`](route-handler.md#onusage) with and without the setting to see what it costs with your model and traffic.
 
 ## Handoff and forms
 

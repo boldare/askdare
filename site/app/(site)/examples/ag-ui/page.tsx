@@ -55,7 +55,7 @@ export default async function AgUiPage() {
       <SiteHeader
         links={[
           { href: '/#features', label: 'Features' },
-          { href: '/docs/examples', label: 'Examples' },
+          { href: '/examples', label: 'Examples' },
           { href: '/docs', label: 'Docs' },
         ]}
         action={{ href: '/docs/ag-ui', label: 'AG-UI guide' }}

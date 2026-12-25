@@ -1,10 +1,37 @@
+<!-- Generated from the repository's README.md by scripts/npm-readme.mjs. Don't edit. -->
+
 # @boldare/askdare
 
 [![askdare: an AI assistant for any website, in one script tag. A chat panel answers a question about a pricing plan with a list, a table and two cited sources.](https://raw.githubusercontent.com/boldare/askdare/main/.github/assets/askdare-hero.png)](https://askdare.vercel.app)
 
-**Dare to ask.** An AI chatbot for any website, served by your Next.js app on the official OpenAI SDK. One route, one script tag, no database required.
+<p align="center">
+  An AI chatbot for any website, served by your Next.js app, on OpenAI or other models.<br>
+  One route, one script tag, no database required.
+</p>
 
-**[Live demo](https://askdare.vercel.app)** · **[Deploy in 5 minutes](https://askdare.vercel.app/deploy)** · **[Documentation](https://askdare.vercel.app/docs)** · [GitHub](https://github.com/boldare/askdare) · [Changelog](https://github.com/boldare/askdare/blob/main/packages/askdare/CHANGELOG.md)
+<p align="center">
+  <a href="https://askdare.vercel.app"><strong>Live demo</strong></a> ·
+  <a href="https://askdare.vercel.app/deploy"><strong>Deploy in 5 minutes</strong></a> ·
+  <a href="https://askdare.vercel.app/docs"><strong>Documentation</strong></a> ·
+  <a href="https://www.npmjs.com/package/@boldare/askdare">npm</a> ·
+  <a href="https://github.com/boldare/askdare/blob/main/packages/askdare/CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/boldare/askdare/actions/workflows/ci.yml"><img src="https://github.com/boldare/askdare/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.npmjs.com/package/@boldare/askdare"><img src="https://img.shields.io/npm/v/@boldare/askdare" alt="npm"></a>
+  <a href="https://github.com/boldare/askdare/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
+## Your chatbot in five minutes
+
+**One-click deploy to Vercel.** Bring an OpenAI key, we'll do the rest.
+
+No Next.js app yet? Deploy the [starter](https://github.com/boldare/askdare/blob/main/examples/starter): your own repository, your OpenAI key, no database and no code to write. [askdare.vercel.app/deploy](https://askdare.vercel.app/deploy) walks you through it and makes the `CHAT_SECRET` for you. [Heroku and the details](https://askdare.vercel.app/docs/deployment#one-click-deploy).
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fboldare%2Faskdare%2Ftree%2Fmain%2Fexamples%2Fstarter&project-name=askdare-chat&repository-name=askdare-chat&env=OPENAI_API_KEY%2CCHAT_SECRET%2CASKDARE_MODEL%2CASKDARE_INSTRUCTIONS%2CASKDARE_GREETING&envDefaults=%7B%22ASKDARE_MODEL%22%3A%22gpt-6-luna%22%2C%22ASKDARE_INSTRUCTIONS%22%3A%22You%20are%20the%20assistant%20on%20our%20website.%20Answer%20briefly%20and%20politely.%20If%20you%20do%20not%20know%20something%2C%20say%20so.%22%2C%22ASKDARE_GREETING%22%3A%22Hi%21%20How%20can%20I%20help%3F%22%7D&envDescription=OPENAI_API_KEY%3A%20a%20key%20from%20a%20dedicated%20OpenAI%20project%20with%20a%20hard%20spend%20limit.%20CHAT_SECRET%3A%20at%20least%2032%20random%20characters%3B%20askdare.vercel.app%2Fdeploy%20makes%20one%20for%20you.%20ASKDARE_MODEL%3A%20a%20current%20OpenAI%20model%20your%20project%20may%20use.%20ASKDARE_INSTRUCTIONS%3A%20what%20the%20bot%20does%20and%20how%20it%20answers.%20ASKDARE_GREETING%3A%20the%20first%20message%20in%20the%20chat.&envLink=https%3A%2F%2Faskdare.vercel.app%2Fdeploy)
+
+[![The one-click deploy in 19 seconds: from askdare.vercel.app to the /deploy page, where the CHAT_SECRET is made, then Vercel deploys the starter, and the new app's chat answers a question.](https://raw.githubusercontent.com/boldare/askdare/main/.github/assets/deploy-flow.gif)](https://askdare.vercel.app/deploy)
 
 ## Three steps
 
@@ -34,33 +61,24 @@ export const bots = [
 ];
 ```
 
+**On a public site.** `CHAT_SECRET` never leaves your server: the browser gets only short-lived encrypted session tokens and never chooses the model, instructions or tools. `allowedOrigins` keeps other sites from embedding the chat, but it can't stop a script calling the API, so rate limits and daily token budgets per bot and per IP cap what anyone can spend. An optional Cloudflare Turnstile check and your OpenAI project's hard spend limit back them up. Go through the [going-public checklist](https://askdare.vercel.app/docs/going-public) before you launch.
+
+**In production.** For production, we recommend keeping conversations in your own store, such as Postgres with `@boldare/askdare-postgres`, so that the model provider keeps none of them. See [Own your data](https://askdare.vercel.app/docs/own-your-data). The starter and `init` keep conversations at OpenAI with no database, which is fine to start with.
+
 **[Getting started](https://askdare.vercel.app/docs/getting-started)** takes you from an empty app to a working chat in about 15 minutes.
+
+Or [try it first, in five minutes](#your-chatbot-in-five-minutes), without your own app.
 
 ## What you get
 
-[![What it does: answers from your documents with citations, your own tools, images and PDFs, voice input, secure by default, the chat inside your own page with React, thumbs-up and thumbs-down ratings of answers, observability with OpenTelemetry, and chat events for analytics. Also clickable answers suggested by the model, reply options from your tools, switching the chat's language from the page, a one-click deploy, tool cards drawn by your own React components, your own page inside the widget, and texts per language. New in 0.5: guardrails with OpenAI moderation and your own rules, a human check with Cloudflare Turnstile, seven built-in languages, and WCAG 2.2 AA. No database.](https://raw.githubusercontent.com/boldare/askdare/main/.github/assets/askdare-features.png)](https://askdare.vercel.app/#features)
+[![What it does: answers from your documents with citations, your own tools, images and PDFs, voice input, and secure by default. Forms and leads, your team answering in the chat from Slack, and a console with costs, ratings, leads and handoffs. Also React, the AI SDK and AG-UI, MCP tools, HubSpot and Zendesk, tests for answers, prompt versions, your own Postgres, models on OpenRouter, and seven languages.](https://raw.githubusercontent.com/boldare/askdare/main/.github/assets/askdare-features.png)](https://askdare.vercel.app/#features)
 
-[Knowledge base](https://askdare.vercel.app/docs/knowledge-base) · [Tools](https://askdare.vercel.app/docs/tools) · [Tool cards](https://askdare.vercel.app/docs/react#tool-cards) · [Reply options](https://askdare.vercel.app/docs/reply-options) · [Attachments](https://askdare.vercel.app/docs/attachments) · [Voice input](https://askdare.vercel.app/docs/voice-input) · [The chat inside your page (React)](https://askdare.vercel.app/docs/react) · [Your own page in the widget](https://askdare.vercel.app/docs/embedding#your-own-page-in-the-iframe) · [Answer ratings](https://askdare.vercel.app/docs/feedback) · [Handoff to a person](https://askdare.vercel.app/docs/handoff) · [Forms and leads](https://askdare.vercel.app/docs/forms) · [Admin console and dashboard](https://askdare.vercel.app/docs/admin) · [Launcher greeting](https://askdare.vercel.app/docs/embedding#a-greeting-and-an-unread-badge) · [Guardrails](https://askdare.vercel.app/docs/guardrails) · [Accessibility](https://askdare.vercel.app/docs/accessibility) · [Own your data](https://askdare.vercel.app/docs/own-your-data) · [Security](https://github.com/boldare/askdare/blob/main/THREAT_MODEL.md)
+- **It answers and acts:** from [your documents](https://askdare.vercel.app/docs/knowledge-base), with its sources, and with [your own tools](https://askdare.vercel.app/docs/tools), [MCP servers](https://askdare.vercel.app/docs/tools#tools-from-an-mcp-server) and [cards](https://askdare.vercel.app/docs/react#tool-cards). Visitors can send [images and PDFs](https://askdare.vercel.app/docs/attachments), [dictate](https://askdare.vercel.app/docs/voice-input) or click a [reply](https://askdare.vercel.app/docs/reply-options).
+- **It brings in your team:** [forms and leads](https://askdare.vercel.app/docs/forms), [handoff to a person](https://askdare.vercel.app/docs/handoff), [live chat from Slack](https://askdare.vercel.app/docs/handoff#live-chat), and tickets in [HubSpot](https://askdare.vercel.app/docs/handoff#hubspot) and [Zendesk](https://askdare.vercel.app/docs/handoff#zendesk).
+- **It fits your site:** [one script tag](https://askdare.vercel.app/docs/embedding), [React components](https://askdare.vercel.app/docs/react), or your own chat on the [AI SDK](https://askdare.vercel.app/docs/ai-sdk) or [AG-UI](https://askdare.vercel.app/docs/ag-ui). Four [themes](https://askdare.vercel.app/docs/themes), seven [languages](https://askdare.vercel.app/docs/texts), [WCAG 2.2 AA](https://askdare.vercel.app/docs/accessibility).
+- **You stay in control:** an [admin console](https://askdare.vercel.app/docs/admin) ([open the demo](https://askdare.vercel.app/demo-console)), [tests for the answers](https://askdare.vercel.app/docs/eval), [prompt versions](https://askdare.vercel.app/docs/prompt-versions), [guardrails](https://askdare.vercel.app/docs/guardrails), limits and budgets, [your own Postgres](https://askdare.vercel.app/docs/own-your-data), and [models beyond OpenAI](https://askdare.vercel.app/docs/providers) through OpenRouter.
 
-**New in 0.9, more ways in:**
-
-- **Live chat with a person, from Slack**: after a handoff, your team answers the visitor in the same chat window from a Slack thread while the bot stays silent, and a ✅ ends the chat. Turn it on with `handoff.live` in `defineBot` and `slackLiveChannel()` from the new [`@boldare/askdare-slack`](https://www.npmjs.com/package/@boldare/askdare-slack), or write a live channel for another tool. See [Live chat](https://askdare.vercel.app/docs/handoff#live-chat).
-- **Tickets in HubSpot and Zendesk**: each request for a person becomes a ticket, with `hubspotHandoff()` from the new [`@boldare/askdare-hubspot`](https://www.npmjs.com/package/@boldare/askdare-hubspot) or `zendeskHandoff()` from the new [`@boldare/askdare-zendesk`](https://www.npmjs.com/package/@boldare/askdare-zendesk). It is one-way: your team answers the visitor by email. See [HubSpot](https://askdare.vercel.app/docs/handoff#hubspot) and [Zendesk](https://askdare.vercel.app/docs/handoff#zendesk).
-- **AI transparency, on by default**: answers the model wrote are marked as AI-generated for software, with no change for visitors, and the bot is told to say it is an AI when a visitor asks. `transparency` in `defineBot` turns either off. See [Transparency](https://askdare.vercel.app/docs/configuration#transparency) and [Compliance](https://askdare.vercel.app/docs/compliance#marking-of-generated-content).
-- **Looks switched at runtime**: up to 8 more looks per bot in `widget.themes`, switched with `askdare('configure', { theme, colorScheme })` or the `theme` prop in React. The conversation goes on, so the chat can follow your site's own dark-mode switch. See [Themes](https://askdare.vercel.app/docs/themes#several-looks-for-one-bot).
-- **Your own chat UI on askdare's backend**: `askdareTransport()` from the new [`@boldare/askdare-ai-sdk`](https://www.npmjs.com/package/@boldare/askdare-ai-sdk) for the AI SDK's `useChat`, and `AskdareAgent` from the new [`@boldare/askdare-ag-ui`](https://www.npmjs.com/package/@boldare/askdare-ag-ui) for AG-UI clients such as assistant-ui's AG-UI runtime and CopilotKit. See [AI SDK UI](https://askdare.vercel.app/docs/ai-sdk) and [AG-UI](https://askdare.vercel.app/docs/ag-ui).
-- **Bots on OpenRouter**: `provider: openRouter()` in `createChatHandler` runs your bots on models of other companies behind one key, such as Claude. It needs a conversation store of your own, and by default messages go only to upstream providers that neither keep them nor train on them. Our live tests passed on three models. See [Model providers](https://askdare.vercel.app/docs/providers).
-- **Tests that skip unchanged cases**: `askdare eval` reports a case from the baseline, at no cost, when neither the case nor the bot's configuration changed; `--all` runs every case. See [Unchanged cases](https://askdare.vercel.app/docs/eval#unchanged-cases).
-- **Form limits**: how many forms a visitor or an IP address may send per minute and per day are now settings of the bot. See [Limits](https://askdare.vercel.app/docs/configuration#limits).
-
-**New in 0.8, quality and reach:**
-
-- **Testing answers**: `npx @boldare/askdare eval` runs test cases from `evals/*.eval.json` against your running app, with checks for facts, citations, handoffs, forms and tools, a 3-run baseline and per-case regressions, exit codes for CI, and optional graded checks from a grader model you pick. The console's new **Tests** view runs them too, and drafts a case from a 👎 answer. See [Testing answers](https://askdare.vercel.app/docs/eval).
-- **Prompt versions and A/B tests**: named versions of a bot's instructions in `defineBot`, a split of new conversations by visitor, `version` on every report and admin record, compared in the dashboard and with `askdare eval --version`. See [Prompt versions](https://askdare.vercel.app/docs/prompt-versions).
-- **More tools**: `httpTool` calls one endpoint of your own API behind a fixed URL template; web search as a fallback when your documents have nothing (off by default); the visitor approves a tool call in the chat before it runs; and tools from a remote MCP server with the new [`@boldare/askdare-mcp`](https://www.npmjs.com/package/@boldare/askdare-mcp). Remote calls have their own limits. See [Tools](https://askdare.vercel.app/docs/tools) and [Web search](https://askdare.vercel.app/docs/knowledge-base#web-search-as-a-fallback).
-- **Attachments in your own storage**: with your own conversation store and a file store, such as `s3Files()` from the new [`@boldare/askdare-s3`](https://www.npmjs.com/package/@boldare/askdare-s3) (AWS S3, Cloudflare R2 or MinIO), visitors' files stay in your bucket and every turn sends them inline, so nothing is kept at OpenAI. See [Attachments](https://askdare.vercel.app/docs/attachments#in-your-own-storage).
-- **Model settings**: reasoning effort and verbosity next to the model ID, checked by `doctor` against the model. See [Configuration](https://askdare.vercel.app/docs/configuration#model-settings).
-- **The console for teams**: roles (`viewer`, `reviewer`, `developer`, `owner`) and a scope to some bots, and an owner deletes a conversation for a deletion request. See [Admin](https://askdare.vercel.app/docs/admin#roles) and the [read-only demo console](https://askdare.vercel.app/demo-console).
+**New in 0.9:** live chat from Slack, tickets in HubSpot and Zendesk, bots on OpenRouter, and askdare behind the AI SDK and AG-UI. [What's new](https://askdare.vercel.app/docs/whats-new) has the rest.
 
 ## Themes
 
@@ -70,18 +88,21 @@ Pick a theme, set your brand's colors, or restyle any part with your own CSS, th
 
 ## Documentation
 
-The guides are on [askdare.vercel.app/docs](https://askdare.vercel.app/docs), with search. They also ship in this package, in `node_modules/@boldare/askdare/docs/`, so they match the version you installed.
+The guides are on [askdare.vercel.app/docs](https://askdare.vercel.app/docs), with search and a chat that answers from them. They also ship in the package, so they match the version you installed.
 
-- **Start:** [Getting started](https://askdare.vercel.app/docs/getting-started) · [Embedding the chat](https://askdare.vercel.app/docs/embedding) · [Command line](https://askdare.vercel.app/docs/cli)
-- **Look and language:** [Themes](https://askdare.vercel.app/docs/themes) · [Styling](https://askdare.vercel.app/docs/styling) · [Texts](https://askdare.vercel.app/docs/texts) · [The chat inside your page (React)](https://askdare.vercel.app/docs/react)
-- **Going live:** [Deployment](https://askdare.vercel.app/docs/deployment) · [Own your data](https://askdare.vercel.app/docs/own-your-data) · [Going-public checklist](https://askdare.vercel.app/docs/going-public) · [Guardrails](https://askdare.vercel.app/docs/guardrails) · [Costs](https://askdare.vercel.app/docs/costs) · [Observability](https://askdare.vercel.app/docs/observability) · [Chat events](https://askdare.vercel.app/docs/events) · [Answer ratings](https://askdare.vercel.app/docs/feedback) · [Handoff to a person](https://askdare.vercel.app/docs/handoff) · [Forms and leads](https://askdare.vercel.app/docs/forms) · [Admin console and dashboard](https://askdare.vercel.app/docs/admin) · [Privacy](https://askdare.vercel.app/docs/privacy) · [Compliance](https://askdare.vercel.app/docs/compliance) · [Accessibility](https://askdare.vercel.app/docs/accessibility)
-- **Reference:** [Configuration](https://askdare.vercel.app/docs/configuration) · [Troubleshooting](https://askdare.vercel.app/docs/troubleshooting) · [Support matrix](https://askdare.vercel.app/docs/support)
-- **AI coding agents:** `llms.txt` and the `askdare` skill ship in the package ([how to use them](https://askdare.vercel.app/docs/getting-started#working-with-an-ai-coding-agent))
+- **Start here:** [Getting started](https://askdare.vercel.app/docs/getting-started) · [Configuration](https://askdare.vercel.app/docs/configuration) · [Add-ons](https://askdare.vercel.app/docs/add-ons) · [Troubleshooting](https://askdare.vercel.app/docs/troubleshooting)
+- **See it work:** [live examples and recipes](https://askdare.vercel.app/examples)
+- **Before you launch:** [Going-public checklist](https://askdare.vercel.app/docs/going-public) · [Deployment](https://askdare.vercel.app/docs/deployment) · [Privacy](https://askdare.vercel.app/docs/privacy) · [Compliance](https://askdare.vercel.app/docs/compliance)
+- **Under the hood:** [Threat model](https://github.com/boldare/askdare/blob/main/THREAT_MODEL.md) · [Design decisions](https://askdare.vercel.app/docs/adr)
+- **AI coding agents:** [`llms.txt`](https://github.com/boldare/askdare/blob/main/llms.txt) and the [`askdare` skill](https://github.com/boldare/askdare/blob/main/skills/askdare/SKILL.md), both in the package ([how to use them](https://askdare.vercel.app/docs/getting-started#working-with-an-ai-coding-agent))
 
-## Add-ons
+Coming from `@boldare/openai-assistant`? It stopped working when OpenAI shut down the Assistants API, and askdare is its successor: see [Migrating](https://askdare.vercel.app/docs/migrating-from-openai-assistant).
 
-| Package | What it adds |
+## Packages
+
+| Package | What it is |
 | --- | --- |
+| [`@boldare/askdare`](https://www.npmjs.com/package/@boldare/askdare) | The library: bots, the chat route, the embeddable chat and the CLI |
 | [`@boldare/askdare-upstash`](https://www.npmjs.com/package/@boldare/askdare-upstash) | Rate limits, budgets and answer resume shared by every server instance, and an admin store, in Upstash Redis |
 | [`@boldare/askdare-otel`](https://www.npmjs.com/package/@boldare/askdare-otel) | OpenTelemetry spans for every chat turn, following the GenAI conventions |
 | [`@boldare/askdare-postgres`](https://www.npmjs.com/package/@boldare/askdare-postgres) | Conversations, a pgvector knowledge index and an admin store in your own Postgres |
@@ -96,8 +117,8 @@ The guides are on [askdare.vercel.app/docs](https://askdare.vercel.app/docs), wi
 
 ## Requirements
 
-Node.js 22, 24 or 26, Next.js 16 with the App Router on the Node.js runtime, React 19 and zod 4.1 or later.
+Node.js 22, 24 or 26, Next.js 16 with the App Router on the Node.js runtime, React 19 and zod 4.1 or later ([support matrix](https://askdare.vercel.app/docs/support)).
 
-## License
+---
 
-MIT © [Boldare](https://www.boldare.com)
+[Contributing](https://github.com/boldare/askdare/blob/main/CONTRIBUTING.md) · [Security policy](https://github.com/boldare/askdare/blob/main/SECURITY.md) · [MIT license](https://github.com/boldare/askdare/blob/main/LICENSE) · Made by [Boldare](https://www.boldare.com)

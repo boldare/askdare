@@ -2,6 +2,7 @@
 
 - **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p2, a1, a2, c5 and a3. Decisions 2, 7, 8 and 9 are amended below ("As built in 0.7"), decisions 2 and 9 again for web search fees ("As built in 0.9-w1"), and decision 9 for cache writes ("As built in 0.10-p1").
 - **Date:** 2026-11-26
+- **Extended by:** [ADR-0046](0046-studio-clients.md) (2026-12-25): `sweep()` for named bots.
 - **Extends:** [ADR-0016](0016-admin.md), which stays accepted. This ADR fixes what building it needs: the `AdminStore` port, how a deleted or swept conversation reaches it, how the stage 1 console is served and signed into, and what `@boldare/askdare-admin` contains. Where it refines ADR-0016, it says so (decision 3).
 - **Built by:** p2 (the port, the memory store, the contract suite), a1 and a2 (Postgres and Upstash stores), c5 (the console, delete and sweep), a3 (the dashboard). Accepted, or amended, by them.
 

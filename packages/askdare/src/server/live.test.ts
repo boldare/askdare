@@ -856,6 +856,61 @@ onEachStore('a live chat', () => {
     expect(closes()).toEqual([]);
   });
 
+  it('applies an early reply when the turn notes the chat between its two reads', async () => {
+    const store = conversations;
+    let noted = (): void => {};
+    const note = new Promise<void>((resolve) => {
+      noted = resolve;
+    });
+    let armed = false;
+    conversations = {
+      ...store,
+      append: async (id, items, options) => {
+        const result = await store.append(id, items, options);
+        if (items.some((item) => storedLiveNote(item)?.kind === 'state')) noted();
+        return result;
+      },
+      // The reply's first read, from before the turn noted the chat, comes back after it did.
+      page: async (...args) => {
+        const page = await store.page(...args);
+        if (armed) {
+          armed = false;
+          await note;
+        }
+        return page;
+      },
+    };
+    const handler = makeHandler([define()]);
+    script = async (request) => {
+      const callId = 'call_between';
+      const result = await request.handoff?.run({
+        callId,
+        arguments: JSON.stringify({ reason: 'visitor_asked' }),
+      });
+      await request.conversations.append(request.conversationId, [
+        { id: newItemId(), type: 'call', callId, name: 'handoff', arguments: '{}' },
+        {
+          id: newItemId(),
+          type: 'call_output',
+          callId,
+          output: handoffOutput(result?.state ?? 'failed'),
+        },
+      ]);
+      armed = true;
+      const target = channel.latestTarget() ?? '';
+      const inbound = await channel.inbound(INBOUND, [
+        { kind: 'message', ref: channel.refOf(target) ?? '', id: 'Ev1', text: 'Fast' },
+      ]);
+      expect((await handler(inbound)).status).toBe(200);
+      await vi.waitFor(() => expect(armed).toBe(false));
+    };
+    const visitor = await converse(handler);
+    const state = await read(handler, visitor);
+    expect(state.state).toBe('live');
+    expect(state.messages.map((each) => each.text)).toEqual(['Fast']);
+    expect(closes()).toEqual([]);
+  });
+
   it('fails like a one-way handoff when the channel cannot open it', async () => {
     const handler = makeHandler([define()]);
     const visitor = await converse(handler);

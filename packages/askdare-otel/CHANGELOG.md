@@ -1,5 +1,34 @@
 # @boldare/askdare-otel
 
+## 0.3.0
+
+### Minor Changes
+
+- 43da0b9: Needs `@boldare/askdare` 0.9: update the core and this add-on together. It is a minor version, not a patch, so an app that stays on 0.8 doesn't get it from its `^` range.
+- 7620fda: `gen_ai.provider.name` names the provider that answered: `openrouter` for a handler with `provider: openRouter()`, `openai` as before otherwise.
+
+### Patch Changes
+
+- Updated dependencies [d3543f4]
+- Updated dependencies [1db0ae9]
+- Updated dependencies [68cf30f]
+- Updated dependencies [07a12ab]
+- Updated dependencies [b3fafa0]
+- Updated dependencies [b632d73]
+- Updated dependencies [d9496ce]
+- Updated dependencies [04af9b6]
+- Updated dependencies [11adc90]
+- Updated dependencies [178cb6b]
+- Updated dependencies [4b4a51f]
+- Updated dependencies [f7c10d9]
+- Updated dependencies [d9496ce]
+- Updated dependencies [25bd345]
+- Updated dependencies [7620fda]
+- Updated dependencies [7620fda]
+- Updated dependencies [4b4a51f]
+- Updated dependencies [86e0e1e]
+  - @boldare/askdare@0.9.0
+
 ## 0.2.0
 
 ### Minor Changes

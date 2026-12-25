@@ -4,12 +4,12 @@ Once the chat is live, you'll want to know what it costs, where a slow answer sp
 
 | Hook | Receives | For |
 | --- | --- | --- |
-| [`onUsage`](configuration.md#onusage) | Every turn: tokens, model, timings, tool calls, outcome | Costs, dashboards, tracing |
-| [`onError`](configuration.md#onerror) | Server errors and errors that end an answer | Error monitoring, such as Sentry |
+| [`onUsage`](route-handler.md#onusage) | Every turn: tokens, model, timings, tool calls, outcome | Costs, dashboards, tracing |
+| [`onError`](route-handler.md#onerror) | Server errors and errors that end an answer | Error monitoring, such as Sentry |
 
 Both may be async. askdare calls them after the answer has streamed, keeps the function alive until they finish, and logs anything they throw by its error's name, so a broken hook never breaks the chat. Neither receives message text: reports carry counters and pseudonyms.
 
-Visitors' ratings of answers reach a third hook, `onFeedback`: see [Answer ratings](feedback.md). A fourth, [`onTranscript`](configuration.md#ontranscript), hands you each turn's message and answer to keep your own transcripts; it is the only hook with message content, and off unless you set it.
+Visitors' ratings of answers reach a third hook, `onFeedback`: see [Answer ratings](feedback.md). A fourth, [`onTranscript`](route-handler.md#ontranscript), hands you each turn's message and answer to keep your own transcripts; it is the only hook with message content, and off unless you set it.
 
 For analytics on the page itself, such as GA4 or a GTM `dataLayer`, listen to the chat's [events in the browser](events.md).
 
@@ -92,7 +92,7 @@ onUsage: async ({ bot, version, usage }) => {
 
 ## What the reports contain
 
-The full list is in [Configuration](configuration.md#onusage). In short:
+The full list is in [Configuration](route-handler.md#onusage). In short:
 
 - **Counted:** input, cached input, cache-write input, output and reasoning tokens; model calls; tool calls with their durations and outcomes.
 - **Named:** the bot, the model and the prompt version.

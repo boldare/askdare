@@ -19,7 +19,7 @@ It also gives you:
 
 - **Zero Data Retention.** OpenAI's Conversations API isn't eligible for ZDR, so a ZDR organisation can't use the default. With your own store, turns are stateless (`store: false`).
 - **Data residency.** Conversations and knowledge sit in a database in the region you choose ([What stays at OpenAI](#what-stays-at-openai)).
-- **Retention and erasure.** OpenAI's API can't list conversations, so nothing can find or delete old ones. Your own store can sweep conversations idle for longer than your retention period.
+- **Retention and erasure.** OpenAI's API can't list conversations, so nothing can find or delete old ones, and deleting one [doesn't erase its messages](privacy.md#what-deleting-does-at-openai). In your own store a delete removes them, and it can sweep conversations idle for longer than your retention period.
 - **Long conversations.** Only a store of your own can [compact](#6-compact-long-conversations) them.
 - **Knowledge without per-search fees,** searched the same way on every model path.
 
@@ -103,7 +103,7 @@ That is the whole change. From now on:
 - the chat's history, paging, "Start a new conversation" and answer ratings work as before;
 - the store connects on first use, so `next build` doesn't need the database.
 
-**Existing conversations stay at OpenAI.** askdare doesn't copy them: a visitor who returns with a handle to an OpenAI conversation finds no conversation in Postgres, and the chat starts a new one. The old ones stay in your OpenAI project until deleted, as before ([Privacy](privacy.md#conversations)). Switching back to `openaiConversations()` later works the same way round.
+**Existing conversations stay at OpenAI.** askdare doesn't copy them: a visitor who returns with a handle to an OpenAI conversation finds no conversation in Postgres, and the chat starts a new one. The old ones stay in your OpenAI project, as before ([Privacy](privacy.md#conversations)). Switching back to `openaiConversations()` later works the same way round.
 
 How the store works, what it keeps and how to write your own: [Custom stores](custom-store.md#conversation-store) and the [add-on's README](../packages/askdare-postgres/README.md#conversations).
 
@@ -182,7 +182,7 @@ A schema that is behind fails with "Run `npx askdare-postgres migrate`"; an inde
 
 ## 5. Resume answers across instances
 
-When a visitor's connection drops mid-answer, the chat resumes it from the turn log ([Configuration](configuration.md#resume)). The default log lives in each instance's memory, which is enough for one server or one dyno. On Vercel, or with several dynos, share it through Upstash:
+When a visitor's connection drops mid-answer, the chat resumes it from the turn log ([Configuration](route-handler.md#resume)). The default log lives in each instance's memory, which is enough for one server or one dyno. On Vercel, or with several dynos, share it through Upstash:
 
 ```bash
 npm install @boldare/askdare-upstash @upstash/redis
@@ -218,7 +218,7 @@ It runs in the background after the answer, so nobody waits for it, and it only 
 
 ## 7. Keep your own transcripts
 
-askdare stores nothing for review. To keep what visitors asked and what they saw, for support, analysis or an admin view of your own, set `onTranscript`. It runs after each finished answer, never delays it, and receives the message after your `onInput` hook and the answer after your output checks ([Configuration](configuration.md#ontranscript)).
+askdare stores nothing for review. To keep what visitors asked and what they saw, for support, analysis or an admin view of your own, set `onTranscript`. It runs after each finished answer, never delays it, and receives the message after your `onInput` hook and the answer after your output checks ([Configuration](route-handler.md#ontranscript)).
 
 A table in the same database, with your own name (the add-on uses the `askdare_` prefix):
 
@@ -403,4 +403,4 @@ Measured in askdare's spikes and checks, on 2026-11 models:
 - **Postgres and Upstash** are billed by their hosts. Resume costs a few Upstash writes per answer, and about seven reads a second while a visitor resumes one.
 - askdare's budgets count tokens the same way on every store ([Costs](costs.md)).
 
-These are small conversations on few documents; measure your own with [`onUsage`](configuration.md#onusage) after the move.
+These are small conversations on few documents; measure your own with [`onUsage`](route-handler.md#onusage) after the move.

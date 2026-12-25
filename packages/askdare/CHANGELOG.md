@@ -1,5 +1,113 @@
 # @boldare/askdare
 
+## 0.9.1
+
+### Patch Changes
+
+- a6e8276: The docs now say what deleting a conversation does with OpenAI's store: the conversation is gone, but OpenAI keeps its messages, also when each is deleted first. If you must be able to erase what a visitor wrote, use your own conversation store, such as `@boldare/askdare-postgres`. See [Privacy](https://github.com/boldare/askdare/blob/main/docs/privacy.md#what-deleting-does-at-openai).
+- 795c053: Live chat: a person's reply that arrives at the moment the bot's turn ends is no longer lost. Before, the server could take the chat for one that was over, tell the channel so and leave the visitor waiting.
+- a6e8276: `askdare eval` stops at once and says so when the OpenAI project is out of credit or reached its spend limit, instead of retrying and reporting it like an outage.
+- a6e8276: A form's `toModel` values now go through the bot's input checks (`onInput`, then `moderation`) before the model reads them, as a visitor's message does. The model gets a redacted value redacted, and never sees a blocked one; the form still arrives whole at `onLead` or `onHandoff`. Bots without input checks work as before.
+- a6e8276: A message sent at the very moment a long conversation was compacted (`limits.compactAt`) no longer gets a "please wait" error: the turn goes on from the compacted conversation.
+- 0c04d73: The README and the guides are grouped by topic, with new pages for the add-ons and for what's new in each release.
+
+## 0.9.0
+
+### Minor Changes
+
+- d3543f4: The admin records now count web searches, so the dashboard can price them. `AdminTurnRecord` has `webSearchCalls`, the count `onUsage` already reports, set only when the turn searched; `AdminDayRow` sums it per day, bot, prompt version and model. `memoryAdminStore()` keeps it, and `adminStoreContract` checks that a store sums it and reads a turn without it as 0.
+  
+  If you wrote your own `AdminStore`, add `webSearchCalls` to your daily turn rows (absent reads as 0, so rows from before need no backfill), and run the contract again. Nothing changes for apps that use the stores askdare ships.
+- 1db0ae9: Answers are marked as AI-generated for software, and bots say they are an AI when asked (AI Act, Article 50; ADR-0045). Both are on by default for every bot.
+  
+  - **`transparency.marking`:** an answer the model wrote carries `ai: true` on `message.end` and in `POST /history`, `ai` on `ChatMessage`, and `ai-disclosure="ai-autonomous"` on its `Message` element. Visitors see no difference. An answer that `onOutput` redacted keeps the mark; a person's message in a live chat has none. The field is additive: older clients ignore it.
+  - **`transparency.selfDisclosure`:** one rule after the bot's instructions, about 60 tokens per model call. Asked whether it is a person, or taken for one, the bot is told to say it is an AI assistant, whatever persona it has.
+  - **To turn either off:** `defineBot({ transparency: { marking: false, selfDisclosure: false } })`. `askdare doctor` lists each one that is off.
+  - **`onTranscript`** reports gain `ai` and `model`. The console's transcripts say which answers are AI-generated, and by which model when it is known.
+  
+  These marks don't replace a watermark in the text itself. OpenAI's is off by default in the API: see [Compliance](https://askdare.vercel.app/docs/compliance#marking-of-generated-content) for how to turn it on.
+- 04af9b6: `askdare eval` no longer runs a case nothing has changed for. Before a run, the app answers a fingerprint per bot, prompt version and language: a hash of the instructions with what askdare adds, the model and its settings, the tools, the knowledge (the vector store's files, or the index's `revision()`), askdare's version and, for cases with graded checks, the grader. A case whose hash and fingerprint match its baseline entry is reported from the baseline, shown as `=` and `"reused": true` in the JSON report, and costs nothing. It counts in the exit code as its baseline did. `--all` runs every case. `--update-baseline` re-runs only the cases that changed and keeps the other entries, unless you add `--all`. The estimate counts only the cases that will run. Baselines recorded before have no fingerprints, so nothing is reused until the next `--update-baseline`. Code can't be fingerprinted, such as your tools' handlers and the data they read, so run `--all` before a release.
+  
+  `KnowledgeIndex` has an optional `revision()`: a short string that changes whenever the synced content changes. Without it, the cases of a bot on that index always run. `knowledgeIndexContract` checks it when an index has it.
+- 11adc90: Form submission limits are now settings of the bot: `limits.formsPerVisitorPerMinute`, `formsPerIpPerMinute`, `formsPerVisitorPerDay` and `formsPerIpPerDay`, with the same defaults as before (5 a minute and 20 a day, per visitor and per IP). A site whose visitors share an address, such as an office or a school, or a test suite that sends from one machine, can raise the per-IP ones.
+- 178cb6b: `askdare doctor` checks where handoffs go: an `onHandoff` transport may have `diagnose({ signal })`, as the stores do, and each bot that uses it shows up to three of its findings. `hubspotHandoff()` and `zendeskHandoff()` have one. Any function still works as `onHandoff`. New types in `./next`: `HandoffTransport` and `HandoffCheck`.
+- 4b4a51f: Live chat (ADR-0044): after a handoff, a person from your team can write to the visitor in the same chat from their own tool, such as Slack with the new `@boldare/askdare-slack`, while the bot stays silent.
+  
+  ```ts
+  defineBot({ id: 'support', /* … */ handoff: { live: true } });
+  
+  createChatHandler({ bots, liveChannel });
+  ```
+  
+  **On the server**
+  
+  - **`handoff.live`** in `defineBot`: `true`, or `{ waitMinutes, idleMinutes, names, limits: { perMinute, perConversation } }` (defaults 10, 30, `false`, 10 and 200). A bot with `live` needs `liveChannel` in `createChatHandler`, checked when the route loads. A bot without `live` uses `onHandoff` when it is set, and the live channel's one-way post otherwise.
+  - **`liveChannel`** in `createChatHandler` takes a `LiveChannel` (`open`, `send`, `close`, `receive`); new types `LiveChannel`, `LiveEvent` and `LiveEndReason` from `@boldare/askdare/next`, `LiveChatConfig` and `LiveChatLimits` from `@boldare/askdare`, and `memoryLiveChannel()` from `@boldare/askdare/testing` for tests. Its vendor calls `POST <basePath>/handoff/<name>`, which only the channel's `receive` authenticates; events are applied once each, after the response.
+  - **New states** `waiting`, `live`, `ended` and `missed` in the `handoff` event, `POST /handoff`, `POST /forms` and the history; the history marks a person's messages `author: 'person'` (with `name` and `avatar` for a bot with `names: true`) and carries `notices` (`{ state, at, name? }`, the changes after a message).
+  - **`POST /live`** reads the person's messages after a cursor and takes the visitor's message to the person, with no model call and its own limits. `POST /messages` answers `409` with the new error code `live_chat` while a person is asked or writing.
+  - **The bot's input checks** (`onInput`, moderation) run on the visitor's messages to a person too, before they reach the team's tool or the conversation: a redacted message goes redacted, and a blocked one goes nowhere, with the explanation in the chat (`422`, `content_blocked`). A message is delivered although the visitor leaves the page during the check.
+  - What both sides write in a live chat is part of what the bot's next turn reserves from the token budgets. A conversation's history now brings that reservation to three quarters of each daily budget at most, so a very long one can't refuse the bot's answers for good.
+  - **Reads are bounded:** 60 a minute per visitor and 600 per IP address (30 busy chats behind one address), each a page or a few of the store, even with an unknown cursor.
+  - The kill switch (`ASKDARE_DISABLED=true`) refuses the live channel's events too, with a `503`, so Slack sends them again.
+  - Timeouts need no scheduler: they are applied whenever the state is read. The admin console shows a person's messages and the live states, and a live handoff counts once as sent.
+  - A 0.8 client refuses a history page with one of the new states: update clients with the server.
+  
+  **In the chat window**, with no change to your code:
+  
+  - **The chat** reads `POST /live` while a person is asked or writing and the page is visible: every 3 seconds, every 15 after a minute without a reply, at once when the page shows again, and not after the chat ends, starts a new conversation or unmounts. The visitor's messages go to the person with no turn of the bot, one after another so they arrive in order. Files stay in the message field for the bot. A message on its way arrives although the visitor leaves the page (`keepalive`).
+  - **Each change is a line in the conversation, where it happened:** "You asked to talk to a person from our team.", "Anna joined the chat." before the person's first reply, "Anna left the chat. The assistant is back." after the last message, or that nobody could join. Each is a small, muted line with its time, in the theme's colors, and a reload shows it once, in the same place. Names show only for a bot with `handoff.live.names`. `HandoffStatus` shows a one-way handoff's outcome only.
+  - **Over each reply** is the person's name, or `handoff.person` ("Team"), and a face: their initials, a person icon without a name, or their picture when the live channel sends one (`avatar` on `LiveEvent`, an `https:` URL on a host the channel lists in `avatarOrigins`, only for a bot with `names`). The embed page allows those hosts in its `img-src` for such a bot. The picture loads with no referrer and gives way to the initials if it fails. A chat in your own page with its own Content Security Policy needs them in `img-src` too. Replies render through the answers' Markdown and sanitizer.
+  - **The notice under the message field** says "You’re chatting with a person from our team." while a person writes, in place of the AI notice (yours too), with the privacy link and `data-state="live"`. The AI notice comes back when the chat ends. While nobody has joined, the field's placeholder says so. "Talk to a person" hides while a person is asked or writing.
+  - **Screen readers** hear each reply and line once, in order, with who wrote it, and focus never moves.
+  - **Events:** each of the person's replies is a `message.received` with `from: 'person'`, which the launcher's badge counts while the chat is closed.
+  - **New in `@boldare/askdare/react`:** `MessageAuthor` (part `author`), `MessageNotices` (place it inside `MessageList`, after each message; parts `notice`, with `data-state`, and `notice-time`), the type `ChatNotice`, `data-author="person"` on `Message`, and `author`, `name`, `avatar` and `notices` on `useMessage()`.
+  - **Nine new texts** in every built-in language: `handoff.asked`, `handoff.waiting`, `handoff.joined`, `handoff.joinedName`, `handoff.live`, `handoff.ended`, `handoff.endedName`, `handoff.missed` and `handoff.person`.
+- 7620fda: Bots can run on [OpenRouter](https://openrouter.ai) instead of OpenAI: pass `provider: openRouter()` to `createChatHandler` and set `OPENROUTER_API_KEY`. `docs/providers.md` lists the models our live tests passed on, with the settings to copy: Claude Haiku 5.5, Claude Sonnet 5.6 and GLM 5.3.
+  
+  ```ts
+  import { createChatHandler, openRouter } from '@boldare/askdare/next';
+  
+  export const { GET, POST, DELETE } = createChatHandler({
+    bots: [support],
+    conversations: postgresConversations(),
+    provider: openRouter({ models: { 'vendor/model': { promptCache: true } } }),
+  });
+  ```
+  
+  - **Your own store:** OpenRouter keeps no conversations, so `conversations` must be a store that keeps items, such as `postgresConversations()`.
+  - **Privacy:** by default, messages go only to upstream providers with zero data retention that don't train on them. `routing` relaxes it.
+  - **Startup checks:** a bot that uses what only OpenAI has (vector stores, moderation, voice, web search, compaction, Flex) is refused with what to change. Attachments and `model.verbosity` are refused too (`model.reasoning.effort` works), and so are model IDs that bring their own tools or routing: `:online`, presets and `openrouter/…` routers.
+  - **Costs:** `ChatUsageReport.costUsd` is what OpenRouter says it charged for a turn. It is absent on OpenAI.
+  - **Errors:** a bad key, no credits, an unknown model and a conversation that is too long each get their own message, a guardrail that blocks a message ends the turn with `content_blocked` and the conversation goes on without that message, and `askdare doctor` checks the key, its credit limit and the model.
+  
+  Nothing changes for bots on OpenAI.
+- 7620fda: Admin records keep what a model provider says it charged: `AdminTurnRecord.costUsd`, with `costPartial` when a model call of the turn may have been billed without saying so, and `AdminDayRow.costUsd`, their sum, with `costUncoveredTurns`, the number of turns it may miss a part of. All are optional and absent on OpenAI. `adminStoreContract` tests them, so an admin store of your own needs to keep both to pass it, and to treat an amount below 0 or above 1,000,000 as absent.
+- 4b4a51f: Themes switched at runtime (ADR-0041): one bot can wear several looks, and a page switches between them, or between light and dark, while the conversation, the draft and an answer under way go on.
+  
+  - **In the bot:** a bot can list up to 8 more looks besides its own in `widget.themes`: a preset, a theme from `defineTheme`, or `{ theme, css }`, whose `css` replaces `widget.css` for that look. Names are 1 to 32 characters of `a-z`, `0-9` and `-`; `default` is the bot's own look. A look is visual only: texts, the avatar and the default color scheme stay the bot's.
+  - **On the page:** `askdare('configure')` takes `theme` and `colorScheme`. `theme` is one of the bot's looks from `widget.themes`, or `'default'` for its own; `colorScheme` is `'auto'`, `'light'` or `'dark'`, for example from a site's own dark-mode switch. The launcher repaints at once, even before the chat is opened, a connected chat is asked to switch in place, keeping the conversation, and a chat opened later loads in that look. Each is applied on its own, so a call with only them keeps the greeting, starters and context set before. A name the bot doesn't list, or another scheme, logs a console warning and changes nothing, while the other of the two still applies. Nothing is stored: a page that remembers a visitor's choice calls `configure` on every load.
+  - **In React:** `Theme` and `DefaultChat` take `theme`, one of the bot's looks by name (`widget.themes`) or `default`, and switch to it in place: the conversation, the draft and an answer under way go on. The look switches once its stylesheet has loaded, and until then the old look stays on screen while the chat keeps rendering. A name the bot doesn't list shows its own look and warns in development. For a bot with several looks, the theme root carries `data-ask-theme="<name>"`, and `useChat().bot.preset` and `bot.variants` describe the look on screen, so the default look's markup and your own components follow it. askdare's iframe and your own page in it (`EmbedRoot`) switch look and color scheme in place when the embedding page asks for them, with no reload: the scheme at once, the look once its stylesheet has loaded. A `theme` or `colorScheme` prop on `Theme` inside `EmbedRoot` wins over what the page asks for. New type: `ChatLook`, a look in `ChatConfig.themes`.
+  - **Routes:** the chat route serves each look: `GET /theme/<bot>.css?theme=<name>` (both scopes, `404` for a name the bot doesn't list), the chat page with `?theme=<name>&scheme=<auto|light|dark>` (an unknown look shows the bot's own), and the redirect to a bot's `embedPath` forwards both. The configuration of a bot with looks lists them in `themes`, each with its preset, variants and stylesheet, and `widget.js` carries each look's launcher colors, about 66 bytes per look. A bot without `themes` behaves as before.
+  
+  The iframe's theme stylesheet now carries both color schemes, chosen by `data-ask-scheme` on `<html>`, so every bot's stylesheet changes once and cached copies are fetched again. Colors don't change. Inside a page, a bot with several looks keys each look's rules by `data-ask-theme`.
+- 86e0e1e: During a web search the widget now says "Searching the web…" in the visitor's language, instead of "Using web_search…", the generic tool status with the tool's internal name. The text is the new `status.webSearch` key, in English, Polish and the five built-in locales (`cs`, `de`, `es`, `fr`, `it`); override it with `widget.texts` like any other. Other tools still show `status.tool`.
+
+### Patch Changes
+
+- 68cf30f: A visitor who closes the tab or changes the page while the chat loads no longer shows up as an `internal_error` in the server's log or in `onError`. Real failures are still reported.
+- 07a12ab: Fixed: a conversation compacted with `limits.compactAt` often forgot what the visitor had said about themselves, such as their name or order number, most of all with a bot told to answer briefly. The compaction request now says what the summary must keep, for about 90 more input tokens per compaction. The summary is still the model's, so a detail can still get lost, and conversations compacted before the update keep their old summary.
+- b3fafa0: Fixed: for bots that take one turn at a time per conversation (output checks, approval tools and live chat), the hold on the conversation could run out while an answer was still being written, so a second message sent then ran beside it. A turn is now held for its whole deadline. If the server dies during an answer, the visitor can write again after 6 minutes at most by default (twice `limits.turnTimeoutMs` plus a minute), instead of 3.
+- b632d73: Escape or the close button pressed right after the chat opens now closes it. Before, it was lost while the chat was still connecting to the page, mostly on phones.
+- d9496ce: `emailHandoff` marks what askdare didn't write. Every line of the model's summary, of each message and of a form field with more than one line now starts with `>`, so a visitor who types "Bot:" and an answer can't pass it off as the bot's. The contact details say that the visitor typed them and nobody verified them, unless they are only the signed-in user's own address. If your app reads the email's text with a script, check what it expects.
+- f7c10d9: Markdown renders with `marked` 18.4.2 (from 18.4.1), which fixes how some lists, link definitions, emphasis, tables and raw HTML parse.
+- d9496ce: A message can no longer reach the next user's conversation. When the user changed (`askdare('identify')`) while a request was on its way and its session was refused, the chat sent it again with the new user's session and conversation. Every request now goes out only as the person whose conversation it was made in, or not at all.
+  
+  - What a signed-in user typed, dictated or attached leaves the message field when they sign out or someone else signs in. An anonymous visitor who signs in keeps it.
+  - A message sent while the user is changing stays in the field until it's known whose conversation it is.
+  - The same holds for reply buttons, comments, forms, approvals and dictation, and a new conversation that ends late no longer blanks the next user's chat.
+  - **When a user's token expires and the page doesn't call `identify`,** the chat no longer goes on anonymously. It keeps the user's conversation, draft and files, sends nothing, and shows the new text `error.signInExpired` ("Your sign-in has expired. Please reload the page."). A fresh token of the same user brings it back; another user's token, or `null`, switches as usual.
+- 25bd345: Dependencies: `openai` ^7.77.0 (from ^7.72.0). askdare's own behavior doesn't change.
+
 ## 0.8.1
 
 ### Patch Changes

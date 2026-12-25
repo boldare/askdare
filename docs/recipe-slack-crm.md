@@ -14,6 +14,8 @@ Your support team lives in Slack, your sales team in a CRM. When a visitor asks 
 └──────────────────────────────────────────────────────┘
 ```
 
+> **Want your team to answer in the chat itself?** [`@boldare/askdare-slack`](handoff.md#slack) opens a Slack thread for each request, and a person's replies there reach the visitor live. This recipe is the one-way version: the request goes to Slack, and your team answers by email.
+
 | Feature | Guide |
 | --- | --- |
 | "Talk to a person", with a form for contact details and office hours | [Handoff](handoff.md) |

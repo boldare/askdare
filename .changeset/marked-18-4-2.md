@@ -1,5 +1,0 @@
----
-'@boldare/askdare': patch
----
-
-Markdown renders with `marked` 18.4.2 (from 18.4.1), which fixes how some lists, link definitions, emphasis, tables and raw HTML parse.

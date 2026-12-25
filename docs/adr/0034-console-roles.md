@@ -4,6 +4,7 @@
 - **Date:** 2026-11-29
 - **Extends:** [ADR-0032](0032-admin-store.md), decisions 7 to 9 (the console's routes, its admin token and sealed references, the dashboard's handlers), and [ADR-0016](0016-admin.md), which stays accepted: no accounts, no hosted dashboard, the app's own sign-in for identity.
 - **Extended by:** [ADR-0040](0040-studio.md) (accepted 2026-12-24, not built): `allow` also takes a function, and an app with the studio manages users in the console.
+- **Extended by:** [ADR-0046](0046-studio-clients.md) (2026-12-25): roles in a client's space.
 - **Built by:** 0.8-a1 (roles and scope), 0.8-a2 (an owner deletes a conversation), 0.8-e1 (the site's demo). They amend this ADR where building shows otherwise.
 
 ## Context

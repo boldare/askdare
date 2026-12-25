@@ -18,15 +18,15 @@ Once signed in, it has five views ([What the console shows](#what-the-console-sh
 
 - **Bots:** what each bot runs with, as the server resolved it, from the model and instructions to the forms and the widget. Read-only.
 
-  ![The Bots view: a list of bots on the left, and the sage bot's model, knowledge, tools, voice and attachments, its instructions and its general settings.](../site/public/console/bots.png)
+  ![The Bots view: a list of bots on the left, and the demo bot's model, knowledge, tools, voice and attachments, its instructions and its versions.](../site/public/console/bots.png)
 
 - **Doctor:** checks every bot with this server's OpenAI key and stores, as [`npx @boldare/askdare doctor`](cli.md) does in a terminal.
 
-  ![Doctor after a run: every check passed, with the stores and each bot in its own row.](../site/public/console/doctor.png)
+  ![Doctor after a run: every bot passed, and two warnings about stores kept in memory say what to use instead.](../site/public/console/doctor.png)
 
 - **Playground:** talk to a bot as a visitor would, before you change the live chat.
 
-  ![The playground: a question about the Business plan to the support bot, and its answer with bold text and a list.](../site/public/console/playground.png)
+  ![The playground: a question about the Business plan to the demo bot, and its answer with bold text and a list.](../site/public/console/playground.png)
 
 - **Conversations:** what visitors asked and how the bots answered, with their ratings, the forms the bot showed and the handoffs.
 
@@ -38,7 +38,7 @@ Once signed in, it has five views ([What the console shows](#what-the-console-sh
 
 It follows the system's light or dark mode, and works on a phone.
 
-![The Bots view on a phone: the bots as a row of chips above the support bot's settings.](../site/public/console/bots-phone.png)
+![The Bots view on a phone: the bots as a row of chips above the demo bot's settings.](../site/public/console/bots-phone.png)
 
 All the screenshots are of the [askdare website](https://askdare.vercel.app)'s demo bots, for Brightloop, a fictional company, with made-up conversations.
 
@@ -354,7 +354,7 @@ Every record carries the [prompt version](prompt-versions.md) that answered, `de
 
 - **Where it lives:** your Postgres or Upstash database. Name its host in your privacy notice, as for [your own conversation store](privacy.md#with-your-own-conversation-store).
 - **What is personal data:** ratings' comments and transcripts are what visitors wrote; pseudonyms and conversation IDs link records to a visitor. Daily totals hold none.
-- **Erasure:** a visitor who starts a new conversation deletes it, and its records go with it, in the same request. A sweep does the same for idle conversations. An `owner` deletes one on request from the console ([Deletion requests](#deletion-requests)). Without the console, find the person's conversations by pseudonym (`visitor`) and delete each with your conversation store's tools and `store.deleteConversation(conversationId)`.
+- **Erasure:** a visitor who starts a new conversation deletes it, and its records go with it, in the same request. A sweep does the same for idle conversations. An `owner` deletes one on request from the console ([Deletion requests](#deletion-requests)). At OpenAI, the default conversation store, [the messages themselves stay](privacy.md#what-deleting-does-at-openai). Without the console, find the person's conversations by pseudonym (`visitor`) and delete each with your conversation store's tools and `store.deleteConversation(conversationId)`.
 - **Retention:** `retentionDays`, applied by your scheduled `sweep()`.
 - **Who sees it:** transcripts and comments, whoever signs in to the console as a `reviewer` or above, for their bots ([Roles](#roles)); a `viewer` sees daily totals only. Treat `ADMIN_SECRET` and the `allow` list like access to your database.
 
@@ -367,7 +367,7 @@ When someone asks you to delete what they wrote to a bot, an `owner` deletes the
 1. **Find it.** In **Conversations**, pick the bot and look for the day the person names. Open the reviews to find the one with what they wrote: with `admin.transcripts: true` every review has its text; without it, a review shows what the conversation store still holds. The list covers the last `retentionDays`; older records were already swept.
 2. **Delete it.** In its review, **Delete** asks first, then deletes, in this order, the same as a visitor's own delete or a sweep:
    - its admin records: turns, ratings with their comments, and the transcript;
-   - the conversation in your conversation store, at OpenAI with the default store;
+   - the conversation in your conversation store. With the default store, at OpenAI, this [doesn't erase its messages](privacy.md#what-deleting-does-at-openai);
    - the files the visitor attached in it.
 
    It can't be undone. The daily totals keep counting it: they hold no conversation, visitor or text.

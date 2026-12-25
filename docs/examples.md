@@ -1,5 +1,7 @@
 # Examples
 
+The live ones are together on [askdare.vercel.app/examples](https://askdare.vercel.app/examples).
+
 Each guide explains one feature. These recipes put several together for a real use case: the goal, the askdare features it combines, the code, and what to change for your own system. The code of each recipe is in [`site/recipes/`](../site/recipes), where the site's build typechecks it. It runs on made-up data in memory, so you can read it without a shop or an API key, and replace that data with your own. Two recipes differ: the travel desk calls real APIs, which need no key, and the MCP recipe is this site's own docs chat, on DeepWiki's public MCP server, with its code in [`site/deepwiki.ts`](../site/deepwiki.ts).
 
 | Recipe | For | Combines |
@@ -7,7 +9,7 @@ Each guide explains one feature. These recipes put several together for a real u
 | [Order status for a signed-in customer](recipe-order-status.md) | Shops | [Identity](identity.md) in a tool, an order card, [reply options](reply-options.md), [handoff](handoff.md) |
 | [Booking a consultation](recipe-booking.md) | Services, agencies | A slots tool with a card, the times as reply options, a [form](forms.md) that books in `onLead` |
 | [A product page assistant](recipe-product-page.md) | Shops, SaaS pricing pages | Page context with the product the page shows, product cards in the [React](react.md) chat |
-| [Handoff to Slack, leads to a CRM](recipe-slack-crm.md) | Support and sales teams | `webhookHandoff` to a small route that posts to Slack, `onLead` to a CRM's form API |
+| [Handoff to Slack, leads to a CRM](recipe-slack-crm.md) | Support and sales teams | `webhookHandoff` to a small route that posts to Slack, `onLead` to a CRM's form API. For a two-way chat from Slack, use [`@boldare/askdare-slack`](handoff.md#slack) |
 | [Chat events in your analytics](recipe-analytics.md) | Marketing | [Chat events](events.md) to GA4 or Plausible, from the script tag or React |
 | [Answers from your code, through MCP](recipe-mcp.md) | Teams with an MCP server (a CRM, a ticket system, docs) | [`mcpTools`](tools.md#tools-from-an-mcp-server) with one allowed tool and a pinned fingerprint, remote call limits, `doctor` in CI |
 | [Travel desk](recipe-travel-desk.md) | Hotels, travel agencies, venues | The weather from MET Norway summarized per day and public holidays from OpenHolidays, both real APIs with a cache and a credit, the time and the exchange rate, and a table booking with the free times as reply options and a form |

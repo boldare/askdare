@@ -1,5 +1,35 @@
 # @boldare/askdare-postgres
 
+## 0.4.0
+
+### Minor Changes
+
+- 4b4a51f: `pgvectorIndex` implements `revision()`, so `askdare eval` can skip the cases of a bot whose knowledge hasn't changed. The knowledge part gets migration 2, which adds a `revision` column to `askdare_knowledge_indexes`. Run `npx askdare-postgres migrate` before `askdare kb sync` with this version and before deploying. Until an index is synced again, its revision is unknown and its bots' cases run.
+- d3543f4: `postgresAdminStore()` counts each turn's web searches in its daily rows, for the dashboard's web search fees. The admin part gets migration 3, which adds a `web_search_calls` column with a default of 0 to the daily turn rows: no table rewrite and no backfill, and the days before read as no searches. Run `npx askdare-postgres migrate` (or `migrate()`) before deploying; `doctor` reports a schema that is behind.
+- 7620fda: The admin store keeps what the model provider says it charged for each turn, and sums it by day, with the number of turns the sum may miss a part of. The admin part gets migration 4, which adds three columns to the daily turn rows, with no table rewrite and no backfill. **Run `npx askdare-postgres migrate` (or `migrate()`) before deploying:** until then this version can't write admin records; `doctor` reports a schema that is behind. Days recorded before have none and stay priced from your own prices.
+
+### Patch Changes
+
+- Updated dependencies [d3543f4]
+- Updated dependencies [1db0ae9]
+- Updated dependencies [68cf30f]
+- Updated dependencies [07a12ab]
+- Updated dependencies [b3fafa0]
+- Updated dependencies [b632d73]
+- Updated dependencies [d9496ce]
+- Updated dependencies [04af9b6]
+- Updated dependencies [11adc90]
+- Updated dependencies [178cb6b]
+- Updated dependencies [4b4a51f]
+- Updated dependencies [f7c10d9]
+- Updated dependencies [d9496ce]
+- Updated dependencies [25bd345]
+- Updated dependencies [7620fda]
+- Updated dependencies [7620fda]
+- Updated dependencies [4b4a51f]
+- Updated dependencies [86e0e1e]
+  - @boldare/askdare@0.9.0
+
 ## 0.3.0
 
 ### Minor Changes

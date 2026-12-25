@@ -27,6 +27,14 @@ export const EVAL_GRADER_VERSION: 1 = 1;
 export const FLEX_UNAVAILABLE = 'flex_unavailable';
 
 /**
+ * `params.reason` of the `upstream_error` an eval call gets when the provider's account can't pay
+ * or reached its spend limit: the CLI stops at once and says so. Only an eval run
+ * answers it, to a holder of `CHAT_SECRET` or a user of the console's Tests view; a visitor's turn
+ * never says why it failed.
+ */
+export const OUT_OF_CREDIT = 'out_of_credit';
+
+/**
  * A fingerprint the server can't compute, such as for a bot whose knowledge listing failed: the
  * CLI runs the cases it covers.
  */

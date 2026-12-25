@@ -13,7 +13,7 @@ description: Add, configure or troubleshoot the @boldare/askdare AI chat in a Ne
 - After any change to the config, the environment or the hosting: run the app, then `npx @boldare/askdare doctor` (add `--url` and `--env-file` for a deployed app). Fix what it reports before anything else.
 - Knowledge base: `npx @boldare/askdare kb sync <folder>`, then set `KB_VECTOR_STORE_ID` to the ID it prints; or `kb sync <folder> --index <id>` for your own index in Postgres (below).
 - Something fails: `docs/troubleshooting.md` lists symptoms, causes and fixes by error code. In development the server log says what is wrong with the setup; so does the chat when a reply fails.
-- Every option, limit and default: `docs/configuration.md`; every CLI flag: `docs/cli.md`; script tag attributes and the host page's CSP: `docs/embedding.md`.
+- Every option, limit and default: `docs/configuration.md` for a bot, `docs/route-handler.md` for `createChatHandler`; every CLI flag: `docs/cli.md`; script tag attributes and the host page's CSP: `docs/embedding.md`.
 
 ## Public API: use only this
 
@@ -50,9 +50,9 @@ By default there is no database: OpenAI keeps the conversations, and the knowled
 - Conversations: `npm install @boldare/askdare-postgres`, `DATABASE_URL` in `.env.local`, `npx askdare-postgres migrate`, then `createChatHandler({ conversations: postgresConversations() })`. Run `migrate` before every deployment that brings a new add-on version (Vercel: in the build command; Heroku: a `release:` phase), with the direct connection string, not a transaction pooler. Existing OpenAI conversations aren't copied: returning visitors start a new one. `memoryConversations()` is for tests.
 - Knowledge: set `ASKDARE_EMBEDDING_MODEL` and `ASKDARE_EMBEDDING_DIMENSIONS` (the owner picks the embedding model, as with `ASKDARE_MODEL`), run `npx @boldare/askdare kb sync <folder> --index <id>`, then give the bot `knowledge: { index: pgvectorIndex({ embedder: openaiEmbedder({ model, dimensions }), indexId: '<id>' }) }` with the same model, size and ID. A bot has `vectorStoreId` or `index`, not both; the own index reads Markdown, MDX, text and HTML only. See `docs/knowledge-base.md#your-own-index`.
 - Attachments: they stay in OpenAI Files (30 days) unless you add a file store: `createChatHandler({ conversations: postgresConversations(), files: { store: s3Files({ bucket, region, credentials }) } })` (AWS S3, Cloudflare R2 or MinIO). Every turn then sends them inline. It needs a conversation store that keeps the items; `memoryFiles()` is for tests. See `docs/attachments.md#in-your-own-storage`.
-- Resume after a dropped connection is on by default, in memory, which is enough for one server. On Vercel or several instances: `createChatHandler({ resume: { log: upstashTurnLog() } })`. See `docs/configuration.md#resume`.
+- Resume after a dropped connection is on by default, in memory, which is enough for one server. On Vercel or several instances: `createChatHandler({ resume: { log: upstashTurnLog() } })`. See `docs/route-handler.md#resume`.
 - Compaction: `limits: { compactAt: 40_000 }` in `defineBot` (20,000–272,000 tokens), only with a store that keeps the items, such as `postgresConversations()`; the default store never compacts. See `docs/configuration.md#compaction`.
-- Transcripts: askdare stores none. `createChatHandler({ onTranscript })` receives each finished turn's message and answer, for the app to save. See `docs/configuration.md#ontranscript`.
+- Transcripts: askdare stores none. `createChatHandler({ onTranscript })` receives each finished turn's message and answer, for the app to save. See `docs/route-handler.md#ontranscript`.
 - Another model provider: `createChatHandler({ provider: openRouter({ models }) })` with `OPENROUTER_API_KEY` runs the handler's bots on OpenRouter; it needs a store that keeps the items. Suggest only a model from the verified list in `docs/providers.md`, with its settings copied: GLM 5.3 needs `reasoning: { effort: 'low' }`. Never relax `routing` without the owner's decision. See `docs/providers.md`.
 - After the move, `doctor` checks the store's schema and the index's sync; fix what it reports.
 

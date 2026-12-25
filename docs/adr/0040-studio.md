@@ -3,6 +3,7 @@
 - **Status:** Accepted on 2026-12-24 by the maintainer, after the audit and spike s12 ([audit](../../spikes/s12-studio/AUDIT.md), [findings](../../spikes/s12-studio/FINDINGS.md)), with every open question settled as s12 recommended ("Settled with the maintainer"). Not built. The scope is the port and studio 0.1; clients wait for ADR-0046 and the core changes it names.
 - **Date:** 2026-11-30
 - **Extends:** [ADR-0016](0016-admin.md) (a second add-on with storage, beside `@boldare/askdare-admin`), [ADR-0034](0034-console-roles.md) (decision 6: in an app that uses the studio, users and roles are managed in the console), [ADR-0039](0039-prompt-versions.md) (a published revision is a prompt version). All stay accepted.
+- **Extended by:** [ADR-0046](0046-studio-clients.md) (accepted 2026-12-25, not built): clients, each with its own people, bots, budget and keys.
 - **Touches:** [ADR-0004](0004-threat-model.md) (a new way to change what a bot does: an authenticated write from the console), [ADR-0006](0006-support-matrix-and-versioning.md) (a new package, and a new port in core's public API).
 
 ## Context
