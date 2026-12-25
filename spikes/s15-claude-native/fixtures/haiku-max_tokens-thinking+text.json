@@ -1,0 +1,676 @@
+[
+ {
+  "type": "message_start",
+  "message": {
+   "model": "claude-haiku-5-5",
+   "id": "msg_redacted",
+   "type": "message",
+   "role": "assistant",
+   "content": [],
+   "container": null,
+   "stop_reason": null,
+   "stop_sequence": null,
+   "stop_details": null,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 1292,
+    "cache_read_input_tokens": 1118,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1292,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 3,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+   },
+   "diagnostics": null
+  }
+ },
+ {
+  "type": "content_block_start",
+  "index": 0,
+  "content_block": {
+   "type": "thinking",
+   "thinking": "",
+   "signature": "<redacted>"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "thinking_delta",
+   "thinking": ""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "signature_delta",
+   "signature": "<redacted>"
+  }
+ },
+ {
+  "type": "content_block_stop",
+  "index": 0
+ },
+ {
+  "type": "content_block_start",
+  "index": 1,
+  "content_block": {
+   "type": "text",
+   "text": ""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "Based"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " on the pricing"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " documents, the Business"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " plan costs **€"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "15 per active user per"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " month**, excluding"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " VAT [k17"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "ec148968d9"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "]. Seats are"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " billed per active user,"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " and guests are free ["
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "kd78b94275"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "eb8].\n\nI"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " can't give you an"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " exact first-year"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " total because the documents don"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "'t say how seats added"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " mid-term are bill"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "ed on a yearly"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " plan. Upg"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "rades are prorated"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " [k622d78897"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "f94], but that r"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "ule covers plan chang"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "es, not adding people"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": ". Here"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " is an est"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "imate,"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " assuming"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " all 30"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " people st"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "ay for the"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " rest of"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " the year and"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " that each group"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " is billed"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " from the start"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " of its month:\n\n-"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " **January (7 people):"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "** 7 × 12"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " months = 84 se"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "at-months\n- **April"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " (9 people):** "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "9 × 9 months"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " = 81 seat-"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "months\n- **September (14"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " people):** 14 "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "× 4 months = "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "56 seat-months"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "\n- **Total:"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "** 221 se"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "at-months × €"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "15 = **€"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "3,315 per"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " year, excluding"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " VAT**"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "\n\nPaying year"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "ly saves 20%"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " on Business [kd"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "78b94275eb"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "8]. If that disc"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "ount applied to"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " the same 221"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " seat-"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "months, the total"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " would be about €"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "2,652 "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "excluding VA"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "T. Please conf"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "irm the exact"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " figure with the"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " Brightloop bill"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "ing team"
+  }
+ },
+ {
+  "type": "content_block_stop",
+  "index": 1
+ },
+ {
+  "type": "message_delta",
+  "delta": {
+   "stop_reason": "max_tokens",
+   "stop_sequence": null,
+   "stop_details": null,
+   "container": null
+  },
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 1292,
+   "cache_read_input_tokens": 1118,
+   "output_tokens": 1024,
+   "output_tokens_details": {
+    "thinking_tokens": 647
+   }
+  }
+ },
+ {
+  "type": "message_stop"
+ }
+]
