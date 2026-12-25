@@ -267,7 +267,7 @@ function attributionHeaders(
 }
 
 /**
- * Runs the handler's bots on OpenRouter instead of OpenAI (ADR-0042):
+ * Runs bots on OpenRouter instead of OpenAI (ADR-0042):
  *
  * ```ts
  * createChatHandler({
@@ -277,9 +277,10 @@ function attributionHeaders(
  * });
  * ```
  *
- * It needs a conversation store of your own, and `createChatHandler` refuses bots that use what
- * only OpenAI has. By default, conversations go only to upstream providers that neither keep them
- * nor train on them. See docs/providers.md.
+ * A provider function can return it for some bots only. It needs a conversation store of your
+ * own, and bots that use what only OpenAI has are refused: at startup, or with a provider function
+ * when the bot first gets it. By default, conversations go only to upstream providers that neither
+ * keep them nor train on them. See docs/providers.md.
  */
 export function openRouter(options: OpenRouterOptions = {}): ModelProvider {
   return openRouterWith(OPENROUTER_CAPABILITIES, options);

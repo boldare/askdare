@@ -1820,7 +1820,7 @@ interface OpenRouterOptions {
   };
 }
 /**
- * Runs the handler's bots on OpenRouter instead of OpenAI (ADR-0042):
+ * Runs bots on OpenRouter instead of OpenAI (ADR-0042):
  *
  * ```ts
  * createChatHandler({
@@ -1830,9 +1830,10 @@ interface OpenRouterOptions {
  * });
  * ```
  *
- * It needs a conversation store of your own, and `createChatHandler` refuses bots that use what
- * only OpenAI has. By default, conversations go only to upstream providers that neither keep them
- * nor train on them. See docs/providers.md.
+ * A provider function can return it for some bots only. It needs a conversation store of your
+ * own, and bots that use what only OpenAI has are refused: at startup, or with a provider function
+ * when the bot first gets it. By default, conversations go only to upstream providers that neither
+ * keep them nor train on them. See docs/providers.md.
  */
 export declare function openRouter(options?: OpenRouterOptions): ModelProvider;
 /** One source of an answer, as the visitor saw it under the answer. */
