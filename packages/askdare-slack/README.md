@@ -90,7 +90,8 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
          - channels:history
          - reactions:read
          # - groups:history   # instead of channels:history, for a private channel
-         # - users:read       # only with names or avatars: true
+         # - users:read       # only with names, avatars or slackAvailability
+         # - dnd:read         # only with slackAvailability's doNotDisturb: 'unavailable'
    settings:
      event_subscriptions:
        request_url: https://your-site.example/api/chat/handoff/slack
@@ -103,13 +104,75 @@ Slack calls your app at `POST <basePath>/handoff/slack`, `https://your-site.exam
      token_rotation_enabled: false
    ```
 
-   - **The fewest scopes:** `chat:write` posts the requests and the visitor's messages, `channels:history` (or `groups:history`) reads a request's metadata once per thread and finds the thread of a message that gets a ✅, and `reactions:read` hears the ✅. Add `users:read` only with `names: true` or `avatars: true`.
+   - **The fewest scopes:** `chat:write` posts the requests and the visitor's messages, `channels:history` (or `groups:history`) reads a request's metadata once per thread and finds the thread of a message that gets a ✅, and `reactions:read` hears the ✅. Add `users:read` only with `names: true`, `avatars: true` or [`slackAvailability`](#only-while-your-team-is-available), and `dnd:read` only with its `doNotDisturb: 'unavailable'`.
    - **Socket Mode stays off:** it needs a process that runs all the time, which serverless hosts don't have. Slack calls the Request URL instead.
    - **Token rotation stays off:** the add-on takes one long-lived bot token.
 2. **Install it** to the workspace (**Install App**), and copy the **Bot User OAuth Token** (`xoxb-…`) into your app's environment as `SLACK_BOT_TOKEN`. Copy the **Signing Secret** (**Basic Information**, App Credentials) as `SLACK_SIGNING_SECRET`. Never put either in code or in a client bundle.
 3. **Invite the app to the channel:** in Slack, `/invite @Website chat` in the channel. Copy the channel's ID (the channel's details, at the bottom) as `SLACK_HANDOFF_CHANNEL`.
 4. **Deploy, then verify the Request URL.** Slack checks the URL with a signed challenge, which the route answers only once the deployment has the signing secret. In the app's settings, **Event Subscriptions**, the Request URL must show **Verified**; press **Retry** after a deploy if it doesn't.
 5. **Check it:** `npx @boldare/askdare doctor` lists "Live chat is on, through the live channel slack". Then press **Talk to a person** in the chat.
+
+## Only while your team is available
+
+`slackAvailability()` returns a function for a bot's `handoff.available` ([Office hours](https://askdare.vercel.app/docs/handoff#office-hours)). Name the Slack people who answer chats. While none of them is active in Slack, the chat offers what it offers when nobody is available: the bot's form as a message to leave, or the `unavailable` text. It works for one-way requests too.
+
+```ts
+// askdare.config.ts
+import { defineBot } from '@boldare/askdare';
+import { slackAvailability } from '@boldare/askdare-slack';
+
+export const bots = [
+  defineBot({
+    id: 'support',
+    // …
+    handoff: {
+      form: 'handoff',
+      live: true,
+      available: slackAvailability({
+        token: process.env.SLACK_BOT_TOKEN ?? '',
+        people: ['U0123ABCD', 'U0456EFGH'],
+      }),
+    },
+  }),
+];
+```
+
+- **A member ID:** in Slack, open the person's profile, choose **⋯**, then **Copy member ID**. It starts with `U` (or `W` in an Enterprise Grid org).
+- **The scope:** `users:read`, plus `dnd:read` for `doNotDisturb: 'unavailable'`. Add it to the manifest and reinstall the app. The same bot token as `slackLiveChannel` works.
+- **The options are checked** when `slackAvailability()` is called: a wrong one throws a `TypeError` that names it, and quotes no value.
+
+To combine it with office hours, call it inside your own `available`:
+
+```ts
+const teamInSlack = slackAvailability({ token: process.env.SLACK_BOT_TOKEN ?? '', people: ['U0123ABCD'] });
+
+defineBot({
+  // …
+  handoff: {
+    form: 'handoff',
+    live: true,
+    // isOfficeHours as in the docs' Office hours section.
+    available: async (context) => isOfficeHours() && (await teamInSlack(context)),
+  },
+});
+```
+
+| Option | Default | Range | What it does | Scopes and calls |
+| --- | --- | --- | --- | --- |
+| `token` | required | `xoxb-…` | The app's bot token. A user token is refused. | |
+| `people` | required | 1 to 20 member IDs, or a function | The people who answer chats. A function gets the bot's ID and returns its people, and what it returns is checked on each check. Each person is asked once, however often listed. | `users:read`, one `users.getPresence` per person |
+| `doNotDisturb` | `'ignore'` | `'ignore'` or `'unavailable'` | `'unavailable'` doesn't count a person inside their notification schedule. | `dnd:read`, one `dnd.info` per person |
+| `whenUnknown` | `'unavailable'` | `'unavailable'` or `'available'` | The answer when nobody is known to be active and a call failed or was too slow. | |
+| `cacheSeconds` | `60` | 10 to 600, whole seconds | How long each person's answer is kept. | |
+
+- **The answer:** `true` as soon as one person is active (and, with `doNotDisturb: 'unavailable'`, outside their schedule), without waiting for the others. `false` once everyone is known and nobody counts. When nobody counts and Slack failed or didn't answer in time, `whenUnknown` decides. `'available'` then lets requests through to your team, which suits a team that would rather miss nobody than show a form when Slack has trouble.
+- **At most 1.5 seconds** a check, inside core's two. A `429` gets no retry here and counts as a failure.
+- **Calls:** one `users.getPresence`, plus one `dnd.info` with Do Not Disturb, per person, per `cacheSeconds` and per server instance. Both are Tier 3, about 50 a minute per method and workspace. More instances mean more calls. One `slackAvailability()` shared by several bots shares its cache, so give them the same instance.
+- **Slack marks a person away** after 10 minutes without activity in Slack, so someone reading elsewhere may count as away.
+- **The mobile app:** Slack's API docs don't say whether activity in the phone app keeps a person active.
+- **Do Not Disturb follows the notification schedule** only. Slack shows an app no pause that a person set by hand.
+
+## In the thread
 
 ## In the thread
 
@@ -160,6 +223,7 @@ What Slack sends for a reply (its `mrkdwn`) becomes Markdown for the chat:
 - **Slack's three seconds:** the route answers Slack's events at once. A reply in a thread the instance hasn't seen yet costs one `conversations.history` call first, within about two seconds; if Slack doesn't answer it in time, or limits it, the route answers `503` and Slack sends the event again.
 - **Rate limits:** `chat.postMessage` allows about one message per second per channel. A `429` gets one retry after its `Retry-After`, within the call's ten seconds; otherwise the visitor sees a delivery error and can send again. Internal apps keep Slack's Tier 3 for `conversations.history`; the 2025 limit of one request a minute applies only to commercially distributed apps outside the Marketplace.
 - **No polling of Slack:** replies and ✅ arrive as events. `conversations.replies` is called only for a ✅ on a message whose thread the instance doesn't know, once per message and instance, with `limit: 1`; it has the same Tier 3 limit as `conversations.history` for internal apps.
+- **`slackAvailability`** answers within 1.5 seconds, inside core's two, with one `users.getPresence` (and one `dnd.info` with Do Not Disturb) per person, per `cacheSeconds` and per instance, both Tier 3. See [Only while your team is available](#only-while-your-team-is-available).
 
 ## Troubleshooting
 
@@ -168,6 +232,7 @@ What Slack sends for a reply (its `mrkdwn`) becomes Markdown for the chat:
 - **Nothing arrives at all:** check that the Request URL shows **Verified** in the app's **Event Subscriptions**, that it subscribes to `message.channels` (or `message.groups`) and `reaction_added`, and that the deployment has the right `SLACK_SIGNING_SECRET`: a request with a wrong signature gets a bare `401`, and Slack lists the failed deliveries there.
 - **While `ASKDARE_DISABLED` is `true`,** the route answers `503`, so replies and ✅ don't reach the visitor. Slack sends each event again at once, after about 1 minute and after about 5 more, then gives up; write a lost reply again. If Slack turned the app's events off meanwhile, turn them on in **Event Subscriptions**.
 - **A file in the thread** gets the answer that files don't reach the visitor, once per file, even when Slack sends the event again.
+- **The chat always offers the form or says `unavailable` (or, with `whenUnknown: 'available'`, always lets requests through), and the server log says** `[askdare] slackAvailability: Slack's answers count as unknown until this is fixed, and whenUnknown decides when nobody is active: Slack refused users.getPresence (missing_scope). …` Add `users:read` to the manifest's bot scopes (and `dnd:read` for `doNotDisturb: 'unavailable'`), and reinstall the app. With `user_not_found`, check the member IDs in `people`. With `invalid_auth` or `token_revoked`, check the bot token. The warning comes once per Slack error code and instance, with the method, the code and a hint, never the token or anyone's ID.
 
 ## Pictures
 
@@ -179,7 +244,7 @@ By default a person's message shows their initials (or a person icon without a n
 
 ## What leaves your app
 
-What Slack receives and keeps under your workspace's retention: each request with the report's fields and the content the bot allows, the encrypted reference in its metadata, every message the visitor writes during a live chat, and the closing sentences. What the add-on reads from Slack: the request message once per thread and instance, the thread's first message for a ✅ on a message whose thread it doesn't know, and, with `names` or `avatars`, each person's profile names and picture address. With `avatars`, each visitor's browser loads the pictures from Slack. See [Privacy](https://askdare.vercel.app/docs/privacy#live-chat).
+What Slack receives and keeps under your workspace's retention: each request with the report's fields and the content the bot allows, the encrypted reference in its metadata, every message the visitor writes during a live chat, and the closing sentences. What the add-on reads from Slack: the request message once per thread and instance, the thread's first message for a ✅ on a message whose thread it doesn't know, and, with `names` or `avatars`, each person's profile names and picture address. With `avatars`, each visitor's browser loads the pictures from Slack. With `slackAvailability`, the chosen people's presence is read, and with `doNotDisturb: 'unavailable'` their notification schedule too. Slack gets only their member IDs, and the answers are kept in memory for `cacheSeconds` and never logged. See [Privacy](https://askdare.vercel.app/docs/privacy#live-chat).
 
 ## Try it in a free workspace
 
