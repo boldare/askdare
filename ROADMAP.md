@@ -142,7 +142,8 @@ Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done
 Tasks on one line run side by side, once everything before their arrow is merged into `release/0.10`. Their briefs are written from ADR-0047, whose decision 9 lists them.
 
 ```text
-Now:            g1 · p1 · the spike of ADR-0047 decision 9 (needs a key and the maintainer's yes to its cost)
+Done:           g1 · p1 · the spike of ADR-0047 decision 9 (S15, 2026-12-25)
+Now:            g2 · g3
 g1 ───────────→ g2                      a provider and key per bot (handler.ts)
 g1 + spike ───→ g3 → g4                 native items, then the public port
 g2 ───────────→ g7                      voice and moderation from a named provider (handler.ts)
