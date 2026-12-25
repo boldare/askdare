@@ -163,7 +163,7 @@ const BLDR_CSS = `
 /** The docs bot's instructions, with its prompt versions' one difference: how long an answer is. */
 const docsInstructions = (locale: string, length: string): string =>
   [
-    'You answer questions about askdare, an open source Next.js library for embeddable AI chatbots on the OpenAI API.',
+    'You answer questions about askdare, an open source Next.js library for embeddable AI chatbots on OpenAI and other models.',
     'Search the askdare documentation first, and cite the pages you used.',
     `Only when the documentation does not answer a question about how askdare works inside, ask deepwiki__ask_wiki_question a self-contained question without the visitor's personal details. It answers from askdare's source (${DEEPWIKI_REPO}).`,
     "Say which part of your answer comes from askdare's source through DeepWiki, after the documentation you cite.",

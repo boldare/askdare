@@ -18,15 +18,15 @@ Once signed in, it has five views ([What the console shows](#what-the-console-sh
 
 - **Bots:** what each bot runs with, as the server resolved it, from the model and instructions to the forms and the widget. Read-only.
 
-  ![The Bots view: a list of bots on the left, and the sage bot's model, knowledge, tools, voice and attachments, its instructions and its general settings.](../site/public/console/bots.png)
+  ![The Bots view: a list of bots on the left, and the demo bot's model, knowledge, tools, voice and attachments, its instructions and its versions.](../site/public/console/bots.png)
 
 - **Doctor:** checks every bot with this server's OpenAI key and stores, as [`npx @boldare/askdare doctor`](cli.md) does in a terminal.
 
-  ![Doctor after a run: every check passed, with the stores and each bot in its own row.](../site/public/console/doctor.png)
+  ![Doctor after a run: every bot passed, and two warnings about stores kept in memory say what to use instead.](../site/public/console/doctor.png)
 
 - **Playground:** talk to a bot as a visitor would, before you change the live chat.
 
-  ![The playground: a question about the Business plan to the support bot, and its answer with bold text and a list.](../site/public/console/playground.png)
+  ![The playground: a question about the Business plan to the demo bot, and its answer with bold text and a list.](../site/public/console/playground.png)
 
 - **Conversations:** what visitors asked and how the bots answered, with their ratings, the forms the bot showed and the handoffs.
 
@@ -38,7 +38,7 @@ Once signed in, it has five views ([What the console shows](#what-the-console-sh
 
 It follows the system's light or dark mode, and works on a phone.
 
-![The Bots view on a phone: the bots as a row of chips above the support bot's settings.](../site/public/console/bots-phone.png)
+![The Bots view on a phone: the bots as a row of chips above the demo bot's settings.](../site/public/console/bots-phone.png)
 
 All the screenshots are of the [askdare website](https://askdare.vercel.app)'s demo bots, for Brightloop, a fictional company, with made-up conversations.
 

@@ -925,6 +925,8 @@ body {
 .features-list li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  /* A short card beside a tall one keeps its lines together. */
+  align-content: start;
   column-gap: 14px;
   padding: 22px 0;
   border-top: 1px solid var(--line);
