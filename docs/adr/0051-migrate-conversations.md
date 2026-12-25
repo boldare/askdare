@@ -1,6 +1,6 @@
 # ADR-0051: Moving conversations from OpenAI into your own store
 
-- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-25)). Decision 11 was corrected after that and waits for a yes. For 0.10. To be built by task [0.10-m1](../../tasks/0.10-m1-migrate.md).
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-25)). Decision 11 was corrected after a live check on the same day, and the maintainer accepted the correction. For 0.10. To be built by task [0.10-m1](../../tasks/0.10-m1-migrate.md).
 - **Date:** 2026-12-25
 - **Extends:** [ADR-0024](0024-conversation-store.md) (the `ConversationStore` port gains an optional method).
 - **Related:** [ADR-0003](0003-conversation-state.md) (OpenAI Conversations as the default), [ADR-0004](0004-threat-model.md) (tokens, no content in logs), [ADR-0009](0009-visitor-identity.md) (owners), [ADR-0022](0022-guardrails-implementation.md) (fixed notes), [ADR-0029](0029-compaction-for-item-stores.md) (compaction), [ADR-0032](0032-admin-store.md) (the admin store's list of conversations), [ADR-0037](0037-file-store.md) (files), [ADR-0039](0039-prompt-versions.md) (prompt versions), [ADR-0042](0042-provider-profiles.md) and [ADR-0047](0047-native-adapters-and-state.md) (other providers need an item store).
@@ -209,7 +209,7 @@ Accepted with every recommendation:
 5. **Never delete the source by default** (decision 11)? Recommended: yes, and say plainly that the move isn't finished until it is deleted.
 6. **Ship in 0.10?** Recommended: yes, without holding the release for it.
 
-**Corrected after the acceptance, on the same day; waits for the maintainer's yes.** The accepted text deleted the items first and then the conversation, as if that removed the data. A live check showed that it doesn't. So decision 11 now deletes only the conversation, and nothing promises erasure. The default (never delete) is unchanged.
+**Corrected after the acceptance, on the same day, with the maintainer's yes.** The accepted text deleted the items first and then the conversation, as if that removed the data. A live check showed that it doesn't. So decision 11 now deletes only the conversation, and nothing promises erasure. The default (never delete) is unchanged.
 
 ## Sources
 
