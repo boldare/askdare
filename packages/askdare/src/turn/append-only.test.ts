@@ -230,9 +230,70 @@ describe('appendOnlyItems: where notes go (ADR-0047, decision 3)', () => {
     expect(items).toEqual(before);
     expect(read(items)).toEqual(placed);
   });
+
+  it('never puts a note right before a call output', () => {
+    const items = [
+      user('Book a call on Friday'),
+      call('call_book', 'book_call'),
+      handoffNote('sent'),
+      user('Hello?'),
+      output('call_book', '{"booked":true}'),
+      assistant('Booked for Friday.'),
+    ];
+    // The note waits for the visitor's next message: the call output, not a user message, comes
+    // right before the answer.
+    expect(shapes(read(items))).toEqual([
+      'user: Book a call on Friday',
+      'call call_book',
+      'user: Hello?',
+      'call_output call_book',
+      'assistant: Booked for Friday.',
+    ]);
+  });
+
+  it("tells a visitor's message from a form's values by the note right before it", () => {
+    const items = [
+      user('Hi'),
+      assistant('Hello!'),
+      formShownNote('demo', 'call_form', 'lead'),
+      formValuesItem([['Topic', 'Pricing']]),
+      assistant('Thanks.'),
+      formSentNote('demo', 'call_form'),
+      user('Did it arrive?'),
+    ];
+    // Typed after a shown form, the marker is the visitor's own text. After a sent form, only a
+    // message with the marker holds its values.
+    expect(shapes(read(items))).toEqual([
+      'user: Hi',
+      'assistant: Hello!',
+      'user: [askdare:form-values]\nTopic: Pricing',
+      'developer: The visitor was shown a form under one of your earlier answers.',
+      'assistant: Thanks.',
+      'user: Did it arrive?',
+      `developer: ${FORM_SENT}`,
+    ]);
+  });
 });
 
 describe('appendOnlyItems: settled answers and native items (ADR-0047, decisions 2 and 3)', () => {
+  it('settles only the answers since the latest visitor message', () => {
+    const items = [
+      user('Hi'),
+      assistant('Hello!'),
+      user('Who do I call?'),
+      assistant('Call Eva on 555-0100.'),
+      ...settledAnswerItems({ action: 'withheld' }),
+      user('Thanks'),
+    ];
+    expect(shapes(read(items))).toEqual([
+      'user: Hi',
+      'assistant: Hello!',
+      'user: Who do I call?',
+      'user: Thanks',
+      `developer: ${WITHHELD}`,
+    ]);
+  });
+
   it('leaves out the assistant messages of a withheld turn, and the native items that cover them', () => {
     const lookup = call('call_1');
     const commentary = assistant('Let me check.', 'commentary');
@@ -416,7 +477,7 @@ const conversation = (random: () => number, chunks: number): StoredItem[] => {
 };
 
 describe('appendOnlyItems: the order a provider checks (ADR-0047, decision 3)', () => {
-  it('never puts a developer item after anything but a user or developer item, nor before a user item', () => {
+  it('puts each developer item right after a user or developer item, and right before another one, an assistant item or the end', () => {
     const random = seeded(2026_12_25);
     for (let run = 0; run < 400; run += 1) {
       const placed = read(conversation(random, 30));
@@ -425,7 +486,12 @@ describe('appendOnlyItems: the order a provider checks (ADR-0047, decision 3)', 
         const before = placed[index - 1];
         const after = placed[index + 1];
         expect(before?.type === 'message' && before.role !== 'assistant').toBe(true);
-        expect(after?.type === 'message' && after.role === 'user').toBe(false);
+        expect(
+          after === undefined ||
+            after.type === 'call' ||
+            after.type === 'native' ||
+            (after.type === 'message' && after.role !== 'user'),
+        ).toBe(true);
         expect(textOf(item).startsWith(`${LEAD}\n`)).toBe(true);
       }
     }

@@ -7,7 +7,10 @@ import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import type { StoredItem } from '../conversations/port';
 import { AskdareError } from '../errors';
+import { defineForm } from '../forms/define-form';
 import type { TokenUsage, TurnRequest } from '../gateway';
+import { fakeEmbedder } from '../knowledge/fake-embedder';
+import { memoryKnowledgeIndex } from '../knowledge/memory-index';
 import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
 import type { FunctionCall, PortCall, PortRecord, PortStep, TurnPort } from './port';
@@ -454,6 +457,13 @@ const bookTool = (execute: () => unknown) =>
     execute,
   });
 
+const offerForm = defineForm({
+  name: 'offer',
+  description: 'Contact details for a sales offer.',
+  title: 'Get an offer',
+  fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+});
+
 describe('runTurn on an append-only port (ADR-0047, decisions 2 to 4)', () => {
   it('appends a native item with the items it covers and the outputs of the calls, in one append', async () => {
     const { request, store } = await setup({ tools: [weatherTool(() => ({ tempC: 12 }))] });
@@ -638,7 +648,7 @@ describe('runTurn on an append-only port (ADR-0047, decisions 2 to 4)', () => {
               oslo,
               { callId: 'call_b', name: 'book_call', arguments: '{"day":"Friday"}' },
               { callId: 'call_h', name: 'handoff', arguments: '{}' },
-              { callId: 'call_f', name: 'show_form', arguments: '{"name":"contact"}' },
+              { callId: 'call_f', name: 'show_form', arguments: '{"form":"contact"}' },
               { callId: 'call_s', name: 'suggest_replies', arguments: '{"items":["Yes","No"]}' },
             ),
             text: 'Here is how you',
@@ -654,9 +664,8 @@ describe('runTurn on an append-only port (ADR-0047, decisions 2 to 4)', () => {
     for (const hook of [execute, book, run, showForm, requestApproval]) {
       expect(hook).not.toHaveBeenCalled();
     }
-    expect(result.reason).toBe('content_filter');
-    expect(result.answerItemId).toBeUndefined();
-    expect(result.replies).toBeUndefined();
+    // No answer to rate and no options, at the version the note left.
+    expect(result).toEqual({ reason: 'content_filter', usage: USAGE, version: 2 });
     expect(shapes(await stored())).toEqual(['user: Hi', DECLINED]);
     const acting = ['tool.status', 'tool.approval', 'handoff', 'form', 'replies'];
     expect(events.filter((event) => acting.includes(event.type))).toEqual([]);
@@ -715,6 +724,104 @@ describe('runTurn on an append-only port (ADR-0047, decisions 2 to 4)', () => {
     await runTurn(port, request);
 
     expect(shapes(await stored())).toEqual(['user: Hi', 'call', 'call_output', DECLINED]);
+  });
+
+  it('says nothing acted when the turn only showed a form', async () => {
+    const showForm = vi.fn(async () => ({ handle: 'form_handle' }));
+    const { request, stored } = await setup({ forms: [offerForm] }, { showForm });
+    const { port } = fakePort(
+      request,
+      [
+        () => calling({ callId: 'call_f', name: 'show_form', arguments: '{"form":"offer"}' }),
+        () => declined(answer('Partial')),
+      ],
+      { appendOnly: true },
+    );
+
+    await runTurn(port, request);
+
+    expect(showForm).toHaveBeenCalledWith('offer', 'call_f');
+    expect(shapes(await stored())).toEqual(['user: Hi', 'call', 'call_output', DECLINED]);
+  });
+
+  it('says nothing acted when the turn only searched the knowledge base', async () => {
+    const index = memoryKnowledgeIndex({ embedder: fakeEmbedder() });
+    const search = vi.spyOn(index, 'search');
+    const { request, stored } = await setup({ knowledge: { index } });
+    const { port } = fakePort(
+      request,
+      [
+        () =>
+          calling({ callId: 'call_k', name: 'search_knowledge', arguments: '{"query":"pricing"}' }),
+        () => declined(answer('Partial')),
+      ],
+      { appendOnly: true },
+    );
+
+    await runTurn(port, request);
+
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(shapes(await stored())).toEqual(['user: Hi', 'call', 'call_output', DECLINED]);
+  });
+
+  it('says nothing acted when only an earlier turn ran a tool', async () => {
+    const execute = vi.fn(() => ({ tempC: 12 }));
+    const { request, stored } = await setup({ tools: [weatherTool(execute)] });
+    await runTurn(
+      fakePort(request, [() => calling(oslo), () => answer('It is 12°C in Oslo.')], {
+        appendOnly: true,
+      }).port,
+      request,
+    );
+    const next: TurnRequest = { ...request, text: 'And something else?' };
+
+    const result = await runTurn(
+      fakePort(next, [() => declined(answer('Partial'))], { appendOnly: true }).port,
+      next,
+    );
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(result.reason).toBe('content_filter');
+    expect(shapes(await stored()).slice(-2)).toEqual(['user: And something else?', DECLINED]);
+  });
+
+  it("says a tool may have acted when a form's values came in after it", async () => {
+    const execute = vi.fn(() => ({ tempC: 12 }));
+    const { request, store, stored } = await setup({ tools: [weatherTool(execute)] });
+    const { port } = fakePort(
+      request,
+      [
+        () => calling(oslo),
+        async () => {
+          await store.append(request.conversationId, [
+            formSentNote('contact', 'call_form'),
+            formValuesItem([['Topic', 'Pricing']]),
+          ]);
+          return calling({
+            callId: 'call_s',
+            name: 'suggest_replies',
+            arguments: '{"items":["Yes"]}',
+          });
+        },
+        () => declined(answer('Partial')),
+      ],
+      { appendOnly: true },
+    );
+
+    await runTurn(port, request);
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    // The values are no message of the visitor's, so the tool still counts.
+    expect(shapes(await stored())).toEqual([
+      'user: Hi',
+      'call',
+      'call_output',
+      expect.stringContaining('[askdare:form] contact sent call_form'),
+      'user: [askdare:form-values]\nTopic: Pricing',
+      'call',
+      'call_output',
+      DECLINED_ACTED,
+    ]);
   });
 
   it('ends a declined last step with content_filter, without refusing its call', async () => {
