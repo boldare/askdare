@@ -117,6 +117,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
+        # A download that hangs would hold the job for six hours.
+        timeout-minutes: 10
       - run: pnpm e2e
       # The site is built by now: the other engines run the embedding, page API and a11y specs.
       - run: pnpm exec playwright test --project firefox --project webkit --project iphone

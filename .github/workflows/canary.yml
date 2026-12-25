@@ -69,6 +69,8 @@ jobs:
           pnpm list --recursive --depth 0 next openai ai @ai-sdk/react @ag-ui/client rxjs
       - run: pnpm check
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
+        # A download that hangs would hold the job for six hours.
+        timeout-minutes: 10
       - run: pnpm e2e
       # The same subset of specs as ci.yml in the other engines; the site is built by now.
       - run: pnpm exec playwright test --project firefox --project webkit
@@ -95,6 +97,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
+        # A download that hangs would hold the job for six hours.
+        timeout-minutes: 10
       - run: pnpm verify:packs
 
   deepwiki:

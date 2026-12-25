@@ -58,7 +58,7 @@
     "@boldare/askdare-client": "workspace:*",
     "ai": "7.1.0",
     "publint": "^0.3.25",
-    "tsdown": "^0.23.10",
+    "tsdown": "^0.23.11",
     "zod": "^4.6.7"
   }
 }

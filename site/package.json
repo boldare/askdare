@@ -12,8 +12,8 @@
   "dependencies": {
     "@ag-ui/client": "1.0.5",
     "@ai-sdk/react": "4.0.195",
-    "@assistant-ui/react": "0.15.40",
-    "@assistant-ui/react-ag-ui": "0.1.15",
+    "@assistant-ui/react": "0.15.44",
+    "@assistant-ui/react-ag-ui": "0.1.17",
     "@boldare/askdare": "workspace:*",
     "@boldare/askdare-admin": "workspace:*",
     "@boldare/askdare-ag-ui": "workspace:*",
@@ -25,7 +25,7 @@
     "@fontsource-variable/atkinson-hyperlegible-next": "5.3.1",
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/plus-jakarta-sans": "5.3.1",
-    "@shikijs/rehype": "^4.6.1",
+    "@shikijs/rehype": "^4.7.0",
     "@upstash/redis": "^1.41.1",
     "ai": "7.1.0",
     "hast-util-to-jsx-runtime": "^2.3.7",
@@ -40,9 +40,9 @@
     "remark-parse": "^11.0.0",
     "remark-rehype": "^11.1.2",
     "rxjs": "7.8.1",
-    "shiki": "^4.6.1",
+    "shiki": "^4.7.0",
     "streamdown": "2.8.3",
-    "three": "0.187.0",
+    "three": "0.188.0",
     "unified": "^11.0.5",
     "unist-util-visit": "^5.2.0",
     "zod": "^4.1.0"
@@ -53,7 +53,7 @@
     "@types/node": "^22.20.8",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "@types/three": "0.187.0",
+    "@types/three": "0.188.0",
     "typescript": "^7.1.2"
   }
 }

@@ -56,7 +56,7 @@
     "@boldare/askdare": "workspace:^",
     "preact": "11.3.0",
     "publint": "^0.3.25",
-    "tsdown": "^0.23.10",
+    "tsdown": "^0.23.11",
     "vite": "^8.4.4"
   }
 }
