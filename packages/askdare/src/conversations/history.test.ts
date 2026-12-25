@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readSuggestedReplies, SUGGEST_REPLIES } from '../tools/suggest-replies';
+import { declinedNote } from './declined-notes';
 import { settledAnswerItems } from './guard-notes';
 import { personItems, visitorItems } from './handoff-notes';
 import { historyFromItems, historyPageFromItems } from './history';
@@ -75,6 +76,24 @@ describe('historyFromItems: a commentary answer before reply options (ADR-0022)'
     );
     expect(history.map((message) => message.text)).toEqual(['Hi', 'Safe.']);
     expect(history.at(-1)?.replies).toBeUndefined();
+  });
+});
+
+describe('historyFromItems: a declined turn (ADR-0047, decision 4)', () => {
+  it("still shows the visitor's message, and never the note", () => {
+    const items: StoredItem[] = [
+      user,
+      { ...user, id: 'itm_u2', parts: [{ type: 'text', text: 'The message the model declined' }] },
+      declinedNote(true),
+      { ...user, id: 'itm_u3', parts: [{ type: 'text', text: 'Something else, then.' }] },
+    ];
+    for (const checked of [false, true]) {
+      expect(texts(items, checked)).toEqual([
+        'Hi',
+        'The message the model declined',
+        'Something else, then.',
+      ]);
+    }
   });
 });
 

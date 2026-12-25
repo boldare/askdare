@@ -19,6 +19,7 @@ import {
 } from '../tools/show-form';
 import { SUGGEST_REPLIES, suggestedReplies } from '../tools/suggest-replies';
 import { addUsage, ZERO_USAGE } from '../usage';
+import { appendOnlyItems } from './append-only';
 import { triageApprovals } from './approvals';
 import { answerSuggestions, executeCalls } from './calls';
 import { CitationRegistry, storedCitation } from './citation-registry';
@@ -184,6 +185,14 @@ async function turn<Step extends PortStep>(
       });
     }
     port.accept(context);
+    if (port.appendOnly && context.kind === 'provider') {
+      // Its requests are shaped from the stored items (`appendOnlyItems`), which a provider store
+      // keeps to itself.
+      throw new AskdareError('bot_unavailable', {
+        cause:
+          'A provider that checks that a conversation is append-only needs a conversation store that keeps items.',
+      });
+    }
     const replay =
       context.kind === 'items' ? await ItemTurn.start(request, context, answer, port) : undefined;
     // With a provider store, each request sends only what is new since the last one.
@@ -192,6 +201,11 @@ async function turn<Step extends PortStep>(
       : request.approval
         ? storedOutputs(await answer())
         : [visitorItem(request)];
+    // Once per turn on an append-only port: during a tool loop the turn's own reasoning goes back,
+    // and instructions that changed before it, such as a clock, fail the call (ADR-0047, decision 3).
+    const turnInstructions = port.appendOnly
+      ? guardedInstructions(bot, instructionsFor(bot, request.promptVersion)(request.context))
+      : undefined;
     for (let step = 1; step <= bot.limits.maxSteps; step += 1) {
       // The model suggests once, and not after a tool defined options, which win anyway.
       const offer: StepOffer = {
@@ -207,13 +221,12 @@ async function turn<Step extends PortStep>(
       try {
         outcome = await port.step({
           context,
-          items: input,
+          items: port.appendOnly && replay ? appendOnlyItems(input, port.model.provider) : input,
           opening: replay?.opening ?? [],
           files: replay?.files ?? NO_FILES,
-          instructions: guardedInstructions(
-            bot,
-            instructionsFor(bot, request.promptVersion)(request.context),
-          ),
+          instructions:
+            turnInstructions ??
+            guardedInstructions(bot, instructionsFor(bot, request.promptVersion)(request.context)),
           rule: lastStepRule(bot, last, offer, mode),
           last,
           offer,
@@ -243,6 +256,13 @@ async function turn<Step extends PortStep>(
         ...(outcome.lostAttempt ? { costPartial: true } : {}),
         ...(outcome.usageKnown ? {} : { usageMissing: true }),
       });
+      // Claude, the reason for append-only ports, keeps refusing a conversation while a declined
+      // turn stays in it. So on such a port none of the step's calls run, nothing of it is stored,
+      // and a note keeps the turn out of later requests (ADR-0047, decision 4).
+      if (port.appendOnly && outcome.reason === 'content_filter') {
+        await replay?.decline();
+        return { reason: 'content_filter', usage, ...replay?.state };
+      }
       // The last step allows no function, but a provider may not hold its model to that. Such a call
       // never runs, and no step follows, so the turn stays within its limits and budget (T51).
       if (

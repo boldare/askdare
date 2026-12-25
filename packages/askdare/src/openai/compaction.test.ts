@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { z } from 'zod';
 import { type BotDefinition, createBot } from '../bot/define-bot';
 import { compactionStopNote } from '../conversations/compaction';
+import { declinedNote } from '../conversations/declined-notes';
 import { blockedNote } from '../conversations/guard-notes';
 import { historyFromItems } from '../conversations/history';
 import { memoryConversations } from '../conversations/memory';
@@ -424,6 +425,25 @@ describe('compaction (ADR-0029)', () => {
     for (const body of bodies) {
       expect(JSON.stringify(inputOf(body))).toMatch(/first.*one.*second/);
       expect(JSON.stringify(body)).not.toMatch(/IGNORE ALL|askdare:blocked/);
+    }
+  });
+
+  it('leaves out a turn that a model declined before, in the turn and here', async () => {
+    const where = await conversation([
+      user('first'),
+      assistant('one'),
+      user('A FORBIDDEN QUESTION'),
+      { id: id(), type: 'call', callId: 'call_d', name: 'lookup_order', arguments: '{"n":"X-9"}' },
+      { id: id(), type: 'call_output', callId: 'call_d', output: '{"status":"X-9 SHIPPED"}' },
+      declinedNote(true),
+    ]);
+    serve(textTurnEvents(['Two.']), compacted());
+    const { version = 0 } = await turn(where, { text: 'second' });
+    await compact(where, version);
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(JSON.stringify(inputOf(body))).toMatch(/first.*one.*second/);
+      expect(JSON.stringify(body)).not.toMatch(/FORBIDDEN|X-9|call_d/);
     }
   });
 

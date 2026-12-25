@@ -51,7 +51,8 @@ export interface PortCall {
   readonly context: ConversationContext;
   /**
    * What the call sends. With an item store, the replayed window and the turn's items so far. With
-   * a provider store, only what is new: the visitor's message or the outputs of calls.
+   * a provider store, only what is new: the visitor's message or the outputs of calls. An
+   * append-only port gets them as `appendOnlyItems` shapes them.
    */
   readonly items: readonly StoredItem[];
   /** The items the turn appended first to an item store. Empty with a provider store. */
@@ -61,7 +62,10 @@ export interface PortCall {
    * placeholder.
    */
   readonly files: ReadonlyMap<string, InlineFile | undefined>;
-  /** The bot's instructions for this step, with askdare's rules. */
+  /**
+   * The bot's instructions for this step, with askdare's rules. An append-only port gets the same
+   * text on every step of a turn.
+   */
   readonly instructions: string;
   /** The rule that goes after the instructions on a last step (`lastStepRule`). */
   readonly rule: string | undefined;
@@ -124,13 +128,19 @@ export interface TurnPort<Step extends PortStep = PortStep> {
   readonly replies: RepliesMode;
   /** Whether file-store files go inline. False: core reads none, and each goes as its placeholder. */
   readonly inlineFiles: boolean;
+  /**
+   * Whether the provider checks that a conversation is append-only (ADR-0047, decisions 3 and 4).
+   * OpenAI's path leaves it unset.
+   */
+  readonly appendOnly?: boolean | undefined;
   /** Throws `bot_unavailable` for a stored conversation this provider can't continue. */
   accept(context: ConversationContext): void;
   /** One model call. Emits protocol events while it streams, then resolves to the step. */
   step(call: PortCall): Promise<Step>;
   /**
    * The step's output as stored items, with the stored ID of each provider item. `consulted` holds
-   * the answer's consulted sources, by its provider ID (task 0.8.x-p5).
+   * the answer's consulted sources, by its provider ID (task 0.8.x-p5). A native item's `covers`
+   * names only items of the same record, so they are appended together.
    */
   stored(
     step: Step,
