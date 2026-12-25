@@ -1,6 +1,6 @@
 {
   "name": "@boldare/askdare-ai-sdk",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "askdare's backend behind the Vercel AI SDK's useChat: a chat transport that leaves the conversation, the model and the tools to askdare's server.",
   "license": "MIT",
   "author": {

@@ -1,6 +1,6 @@
 {
   "name": "@boldare/askdare-zendesk",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A handoff transport for @boldare/askdare: each request for a person becomes a Zendesk ticket, signed in with OAuth client credentials.",
   "license": "MIT",
   "author": {

@@ -1,6 +1,6 @@
 {
   "name": "@boldare/askdare-slack",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A live channel for @boldare/askdare: each handoff opens a thread in a Slack channel, where your team chats with the visitor and ends the chat with a ✅.",
   "license": "MIT",
   "author": {

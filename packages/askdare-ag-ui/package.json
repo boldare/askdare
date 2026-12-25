@@ -1,6 +1,6 @@
 {
   "name": "@boldare/askdare-ag-ui",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "askdare's backend behind AG-UI clients such as assistant-ui and CopilotKit: an agent in the browser that leaves the conversation, the model and the tools to askdare's server.",
   "license": "MIT",
   "author": {

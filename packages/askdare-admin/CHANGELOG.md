@@ -1,5 +1,44 @@
 # @boldare/askdare-admin
 
+## 0.3.0
+
+### Minor Changes
+
+- d3543f4: The dashboard shows web search fees. Pass your price per 1,000 web search calls, from OpenAI's pricing page, beside the token prices:
+  
+  ```ts
+  adminDashboard({
+    prices: { 'your-model-id': { input: 1.25, cachedInput: 0.125, output: 10 } },
+    toolPrices: { webSearch: { per1000Calls: 10 } },
+  });
+  ```
+  
+  Web search gets a tile of its own and a column by bot and model and in the Versions view, and the costs (the total, each day's and each version's) include its fee. Without `toolPrices`, the searches are counted, their fee shows "no price", and the costs stay as they were. It needs the admin store's web search counts: `@boldare/askdare`, `@boldare/askdare-postgres` (migration 3 of the admin part) and `@boldare/askdare-upstash` from this release. Turns recorded before have no count and read as none. New type: `AdminToolPrices`.
+- 1db0ae9: The dashboard's transcripts say which answers are AI-generated, and name the model when only one answered for that bot and prompt version that day (ADR-0045). The admin store doesn't change.
+- 7620fda: The dashboard's daily and version costs use what the model provider says it charged, before your `prices`. A sum that may miss a billed call, of a turn that was stopped, failed or tried again, shows as "at least". A model on OpenRouter then needs no price. These charges are in US dollars, so give your own prices in US dollars too if you use both. Rows without them, all of OpenAI's included, are priced as before.
+
+### Patch Changes
+
+- Updated dependencies [d3543f4]
+- Updated dependencies [1db0ae9]
+- Updated dependencies [68cf30f]
+- Updated dependencies [07a12ab]
+- Updated dependencies [b3fafa0]
+- Updated dependencies [b632d73]
+- Updated dependencies [d9496ce]
+- Updated dependencies [04af9b6]
+- Updated dependencies [11adc90]
+- Updated dependencies [178cb6b]
+- Updated dependencies [4b4a51f]
+- Updated dependencies [f7c10d9]
+- Updated dependencies [d9496ce]
+- Updated dependencies [25bd345]
+- Updated dependencies [7620fda]
+- Updated dependencies [7620fda]
+- Updated dependencies [4b4a51f]
+- Updated dependencies [86e0e1e]
+  - @boldare/askdare@0.9.0
+
 ## 0.2.0
 
 ### Minor Changes
