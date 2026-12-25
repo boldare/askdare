@@ -220,7 +220,7 @@ A field marked `toModel: true` also reaches the model: after the note, its value
 
 Mark the fields the bot needs to go on helping, such as a topic or a product, not contact details. The model doesn't need an email address to say "thanks, we'll write to you", and a value marked `toModel` is stored in the conversation (at OpenAI, or in your own store) until it is deleted.
 
-**The bot's [input checks](guardrails.md) run on `toModel` values** before the model reads them: `onInput`, then `moderation`, on each value the visitor typed. A redacted value reaches the model redacted, and a blocked one not at all, with a `content_blocked` report to `onError`. The visitor isn't told, and the form is sent either way: `onLead` and `onHandoff` always get every value as it was typed, so check them there if your rules cover your own tools too.
+**The bot's [input checks](guardrails.md) run on `toModel` values** before the model reads them: `onInput`, then `moderation`, on each value the visitor typed. A redacted value reaches the model redacted, and a blocked one not at all, with a `content_blocked` report to `onError`. The checks have 5 seconds and run while the form is delivered: a value they couldn't check in time is left out too, with a `timeout` report, while a hook or a moderation call that fails lets it through, as for a message. The visitor isn't told, and the form is sent either way: `onLead` and `onHandoff` always get every value as it was typed, so check them there if your rules cover your own tools too.
 
 ## Consent
 

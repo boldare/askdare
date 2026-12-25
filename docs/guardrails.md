@@ -39,7 +39,7 @@ How it works:
 - **Input** is the visitor's text and, for bots with `pageContext`, the page's description. **Attached images and PDFs are not checked** by moderation or by `onInput`: they reach the model as they are. Keep `attachments` off for bots that need every input checked.
 - **Output** is the whole visible answer, across every step of the turn, with the reply options the model suggested.
 - Moderation runs after your hook: it checks the text the model will get, or the answer the visitor will see, after any redaction.
-- If the moderation call fails or times out, the message passes and the server logs one line with the error code. Like every hook, a check never breaks the chat ([ADR-0012](adr/0012-server-hooks-and-telemetry.md)).
+- If the moderation call fails, the message passes and the server logs one line with the error code. Like every hook, a check never breaks the chat ([ADR-0012](adr/0012-server-hooks-and-telemetry.md)).
 
 The Responses API can also return moderation scores with a response (the `moderation` parameter of `responses.create`). askdare uses the moderation endpoint instead: a message must be checked before the model reads it and the conversation stores it, and an answer must be checked as a whole across tool steps.
 
@@ -77,7 +77,7 @@ Each hook gets the text and a context (`bot`, `locale` and the signed-in `identi
 
 - **`onInput`** runs before the model, and before a new conversation is created: a blocked first message leaves nothing behind. It gets the visitor's text only: **attached files are never passed to it,** and it isn't called for a message with only files. It also gets what the visitor typed into a form's `toModel` fields, one value at a time ([Forms](forms.md#what-the-model-sees)); a form's other values never reach the model, so no check sees them.
 - **`onOutput`** runs once the answer is finished and gets its whole text. It doesn't see the tool cards or reply options; on redact, askdare drops them, since they came with the answer your rule rejected. Setting it holds answers back ([Streaming](#streaming-while-answers-are-checked)).
-- **A hook that throws, or returns something else, lets the text through.** A hook still running when the turn's deadline (`limits.turnTimeoutMs`) passes ends the turn with `timeout`. The server logs one line naming the hook and the error's name, never its message or the text. If a rule must never let anything through, catch inside the hook and return `block`.
+- **A hook that throws, or returns something else, lets the text through.** A hook still running when the turn's deadline (`limits.turnTimeoutMs`) passes ends the turn with `timeout`; a form's value it holds up for 5 seconds stays out of the conversation instead. The server logs one line naming the hook and the error's name, never its message or the text. If a rule must never let anything through, catch inside the hook and return `block`.
 
 ## Streaming while answers are checked
 

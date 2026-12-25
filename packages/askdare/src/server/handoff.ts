@@ -634,10 +634,11 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           source,
         });
         const sent: StoredItem[] = [formSentNote(form.name, callId)];
-        const lines = await checkedLines(bot, reporter, form.fields, checked.values);
-        const values = lines.length > 0 ? [formValuesItem(lines)] : [];
+        // Checked while the form is delivered, never before it: a slow check costs no lead.
+        const checkedValues = checkedLines(bot, reporter, form.fields, checked.values).then(
+          (lines) => (lines.length > 0 ? [formValuesItem(lines)] : []),
+        );
         if (!handoff) {
-          await note(conversationId, [...sent, ...values]);
           // After the response, like `onFeedback`: a slow CRM doesn't delay the visitor's "done".
           const work = (async () => {
             if (await lead(await leadReport({ kind: 'model' }))) {
@@ -651,6 +652,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
             }
           })().catch((error: unknown) => reportHook('onLead', error));
           config.waitUntil?.(work);
+          await note(conversationId, [...sent, ...(await checkedValues)]);
           return { kind: 'sent' };
         }
         const unavailable = grant.purpose === 'message';
@@ -660,7 +662,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           // A person is already asked or writing: the form's details are noted, nobody else asked.
           const current = await liveState(bot, conversationId);
           if (current) {
-            await note(conversationId, [...sent, ...values]);
+            await note(conversationId, [...sent, ...(await checkedValues)]);
             return { kind: 'sent', handoff: current };
           }
           const saved = async (why: 'unavailable' | 'failed'): Promise<boolean> =>
@@ -699,7 +701,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           }
           count(bot, visitor, state);
           // The values right after the sent note, which is where the history looks for them.
-          const items = [...sent, ...values, handoffNote(state, callId)];
+          const items = [...sent, ...(await checkedValues), handoffNote(state, callId)];
           // An opened chat's note is retried: without it, nobody's replies reach the visitor.
           if (opened) {
             await noteLive(conversationId, [

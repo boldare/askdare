@@ -204,6 +204,8 @@ const TRANSCRIPTION_TIMEOUT_MS = 60_000;
 const HUMAN_CHECK_TIMEOUT_MS = 10_000;
 /** Bounds deleting a conversation, which outlives the request that asked for it. */
 const DELETE_TIMEOUT_MS = 60_000;
+/** How long the input checks may take on a form's values: the visitor waits for the form meanwhile. */
+const FORM_CHECK_TIMEOUT_MS = 5_000;
 /** Bounds the conversation store's own checks in `askdare doctor`. */
 const DOCTOR_STORE_TIMEOUT_MS = 10_000;
 /** The findings of a handoff transport that `askdare doctor` shows. */
@@ -749,10 +751,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
 
   /**
    * The bot's input checks for a text that starts no turn (ADR-0022, amended): `onInput`, then
-   * moderation, as a turn runs them, with a turn's deadline and failures.
+   * moderation, as a turn runs them, with a turn's failures and, by default, its deadline.
    */
-  const checkInput = async (bot: Bot, context: BotContext, text: string): Promise<string> => {
-    const signal = AbortSignal.timeout(bot.limits.turnTimeoutMs);
+  const checkInput = async (
+    bot: Bot,
+    context: BotContext,
+    text: string,
+    timeoutMs = bot.limits.turnTimeoutMs,
+  ): Promise<string> => {
+    const signal = AbortSignal.timeout(timeoutMs);
     try {
       return await guardInput(text, undefined, {
         bot,
@@ -775,7 +782,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     waitUntil: config.waitUntil,
     admin: adminWriter,
     checkInput: (bot, { locale, identity }, text) =>
-      checkInput(bot, { locale, identity }, text).catch((error: unknown) => {
+      checkInput(
+        bot,
+        { locale, identity },
+        text,
+        Math.min(FORM_CHECK_TIMEOUT_MS, bot.limits.turnTimeoutMs),
+      ).catch((error: unknown) => {
         report(toAskdareError(error));
         throw error;
       }),

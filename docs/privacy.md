@@ -190,7 +190,7 @@ Everything below lives in the OpenAI project whose key the app uses. Name OpenAI
 
 Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the text it checks to OpenAI's moderation endpoint (`POST /v1/moderations`), with the same API key, as a separate request.
 
-- With `check: 'input'` (the default), that is each visitor message, after your `onInput` hook, and the page context for bots with `pageContext: true`. With `'output'`, each complete answer; with `'both'`, both.
+- With `check: 'input'` (the default), that is each visitor message, after your `onInput` hook, what a visitor typed into a form's `toModel` fields, and the page context for bots with `pageContext: true`. With `'output'`, each complete answer; with `'both'`, both.
 - Attached files aren't sent to moderation.
 - askdare keeps no scores. When moderation blocks a message, the report to `onError` names the categories, never the text.
 - For bots that check answers, askdare also adds a short fixed note without content to the conversation after each check (`[askdare:allowed]`, `[askdare:withheld]` or `[askdare:replaced]`), and a replacement text from `onOutput` as an answer. A withheld answer stays in the conversation until it is deleted. See [Guardrails](guardrails.md#what-is-stored-and-logged).

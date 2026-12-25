@@ -237,7 +237,8 @@ function runError(
 ): Response {
   const spentTokens = spent.inputTokens + spent.outputTokens;
   const { cause } = options;
-  const unpaid = cause instanceof Error && 'code' in cause && isBillingCode(cause.code);
+  const unpaid =
+    typeof cause === 'object' && cause !== null && 'code' in cause && isBillingCode(cause.code);
   const params = {
     ...(unpaid ? { reason: OUT_OF_CREDIT } : {}),
     ...options.params,

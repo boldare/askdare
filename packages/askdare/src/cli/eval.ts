@@ -518,7 +518,7 @@ function failure(
       );
     case 'upstream_error':
       return stop(
-        "OpenAI calls keep failing: OpenAI may be down, or, with an app on an earlier askdare version, the OpenAI project out of credit or quota (check its billing and limits). Check the app's logs.",
+        "OpenAI calls keep failing: OpenAI may be down, or the OpenAI project out of credit or quota (check its billing and limits). Check the app's logs.",
       );
     case 'rate_limited':
       return stop(

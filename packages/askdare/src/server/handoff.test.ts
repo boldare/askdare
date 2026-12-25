@@ -931,6 +931,25 @@ describe('POST /forms', () => {
       expect(moderated).toEqual([['bad words']]);
       expect(await contextAfter(handler, visitor)).not.toContain('bad words');
     });
+
+    it('delivers the form at once while a check hangs, and leaves the value out', async () => {
+      const bot = define({
+        forms: [wishes],
+        limits: { turnTimeoutMs: 1_000 },
+        onInput: (text) => (text === 'slow' ? new Promise<never>(() => {}) : undefined),
+      });
+      const handler = makeHandler([bot]);
+      const { visitor, handle } = await shownForm(handler);
+      const values = { email: SECRET_EMAIL, wish: 'slow', other: 'quick' };
+      const sending = submit(handler, visitor, handle, values);
+      await vi.waitFor(() => expect(leads).toHaveLength(1), { timeout: 500 });
+      expect(errors).toEqual([]);
+      expect((await sending).status).toBe(200);
+      expect(errors).toEqual([expect.stringMatching(/^timeout/)]);
+      const context = await contextAfter(handler, visitor);
+      expect(context).toContain('Other: quick');
+      expect(context).not.toContain('slow');
+    });
   });
 
   it('reports a failing onLead by name only', async () => {

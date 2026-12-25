@@ -937,6 +937,17 @@ describe('POST /eval: a run', () => {
     },
   );
 
+  it('names it too when OpenAI says so inside the stream, as a plain object', async () => {
+    script = () => {
+      throw new AskdareError('upstream_error', {
+        cause: { code: 'insufficient_quota', message: 'quota of org-secret' },
+      });
+    };
+    const body = await (await runCase(makeHandler([define()]))).text();
+    expect(JSON.parse(body).error.params).toEqual({ reason: 'out_of_credit' });
+    expect(body).not.toContain('org-secret');
+  });
+
   it('answers with the tokens a run spent before a later turn failed', async () => {
     script = (request) => {
       if (turns.length === 2) throw new AskdareError('upstream_error');
