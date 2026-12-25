@@ -78,7 +78,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `apiKey` | `process.env.OPENAI_API_KEY` | Read on the first request. A given key is the only setting taken: no organization, project, base URL or custom headers come from the environment. Given but `undefined` or empty, the bot answers `bot_unavailable` and `OPENAI_API_KEY` is never read |
 | `baseURL` | `https://api.openai.com/v1` | An https URL, or http on this machine. Without `apiKey`, `OPENAI_BASE_URL` applies when `baseURL` is unset |
 
-With `openai()`, vector stores, moderation, voice, web search and compaction run on its key, and it never follows a redirect. Like a function, it needs a store that keeps items and `files` for attachments, and `openaiApiKey` can't be set.
+With `openai()`, vector stores, web search and compaction run on its key, and so do moderation and voice unless [`services`](#voice-and-moderation-from-openai) names another. It never follows a redirect. Like a function, it needs a store that keeps items and `files` for attachments, and `openaiApiKey` can't be set.
 
 ### Options
 
@@ -98,17 +98,48 @@ With `openai()`, vector stores, moderation, voice, web search and compaction run
 | `promptCache` | `false` | `true` asks for prompt caching, which Claude models do only on request |
 | `structuredOutputs` | `false` | `true` lets the model grade [eval runs](eval.md) (`eval.grader`) |
 
+### Voice and moderation from OpenAI
+
+OpenRouter has no transcription and no moderation. To keep `voice` and `moderation` on bots that run there, name OpenAI for them in `services` ([ADR-0047](adr/0047-native-adapters-and-state.md), decision 6):
+
+```ts
+import { createChatHandler, openai, openRouter } from '@boldare/askdare/next';
+
+const speech = openai({ apiKey: process.env.SPEECH_OPENAI_KEY });
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  conversations: postgresConversations(),
+  provider: openRouter({ models }),
+  services: { transcription: speech, moderation: speech },
+});
+```
+
+- **Never implied.** An `OPENAI_API_KEY` in the environment isn't enough: a site that chose another provider would otherwise send recordings or messages to OpenAI without deciding to. Without an entry, a bot with `voice` or `moderation` on OpenRouter is refused, and the message names `services.transcription` or `services.moderation`.
+- **For every bot that uses it.** `services.transcription` transcribes the dictations of every bot with `voice`, and `services.moderation` checks the texts of every bot with `moderation`, bots on OpenAI included. A bot's provider never decides where its recordings and moderated texts go once the entry is set.
+- **`openai()` or a function.** An entry is `openai()`, with its own `apiKey` or with `OPENAI_API_KEY`. Other providers, such as `openRouter()`, are refused at startup. A function gets `{ botId }` and returns `openai()`, with the rules of a [provider function](#a-provider-and-a-key-per-bot): askdare doesn't keep its answer, and a failure answers `bot_unavailable`, with the log in the same words, `services.transcription` or `services.moderation` in place of `provider`. The transcription function runs for each dictation. The moderation function runs for each operation of a bot with `moderation` that needs a model, so a broken one stops that bot. One more failure is its own:
+
+  | When the function | The log says |
+  | --- | --- |
+  | returns another provider | `The services.transcription resolver returned OpenRouter for bot "<id>", which has no transcription.` |
+
+- **What `doctor` shows.** For each bot that uses a service, a line that says where its recordings or messages go, such as `This bot's recordings go to OpenAI for transcription (services.transcription).`, then that service's checks with its own key: the transcription model and one second of silence, or one free moderation request.
+- **Costs.** Transcription is billed to the key of `services.transcription`. Moderation is free.
+- **When the moderation request fails**, the message passes with one log line, as for a bot on OpenAI ([Guardrails](guardrails.md)). When an entry can't give a key, such as `openai({ apiKey: '' })`, what needs it answers `bot_unavailable` before anything is sent: each dictation, or each operation of a bot with `moderation`.
+- **Web search isn't a service.** OpenAI runs it inside its own model's call, so a bot on OpenRouter can't borrow it. Write a tool instead.
+- **Embeddings don't change.** `openaiEmbedder()` keeps its own key, and each search of your documents still goes to the provider that embeds it.
+
 ## What works, and what doesn't
 
-Answers, your tools, MCP tools, your own knowledge index, reply options, handoff, forms, live chat, output checks, prompt versions, budgets and eval run through the same code as on OpenAI. What only OpenAI has isn't there, and `createChatHandler` refuses to start with it, naming the bot and what to do. With a [provider function](#a-provider-and-a-key-per-bot), the bot answers `bot_unavailable` with the same words when it first gets OpenRouter:
+Answers, your tools, MCP tools, your own knowledge index, reply options, handoff, forms, live chat, output checks, prompt versions, budgets and eval run through the same code as on OpenAI. What only OpenAI has isn't there, and `createChatHandler` refuses to start with it, naming the bot and what to do. Voice and moderation are back once [`services`](#voice-and-moderation-from-openai) names OpenAI for them. With a [provider function](#a-provider-and-a-key-per-bot), the bot answers `bot_unavailable` with the same words when it first gets OpenRouter:
 
 | Refused | Use instead |
 | --- | --- |
 | No `conversations`, or `openaiConversations()` | A store of your own, such as `postgresConversations()` |
 | `knowledge.vectorStoreId` | `knowledge.index` |
 | `webSearch` | — |
-| `moderation` | Your own check in `onInput` and `onOutput` |
-| `voice` | — |
+| `moderation` | `services.moderation`, or your own check in `onInput` and `onOutput` |
+| `voice` | `services.transcription` |
 | `limits.compactAt` | `limits.maxTurns` |
 | `eval.serviceTier: 'flex'` | — |
 | `eval.grader` on a model without `structuredOutputs: true` | A model that has it |
@@ -138,7 +169,7 @@ What the strict setting does **not** cover:
 
 OpenRouter also gets the `safety_identifier` that OpenAI would ([Privacy](privacy.md#safety_identifier)), and nothing of your OpenAI setup: no key, organization, project or custom headers.
 
-**OpenAI may still be involved.** `openaiEmbedder()` sends each search of your documents, and the documents themselves at `kb sync`, to OpenAI with `OPENAI_API_KEY`. To use no OpenAI at all, write your own `Embedder` (the interface is exported from `@boldare/askdare`) and pass it to your index.
+**OpenAI may still be involved.** [`services`](#voice-and-moderation-from-openai) sends the recordings of bots with `voice` and the texts of bots with `moderation` to OpenAI, with the key you give it. `openaiEmbedder()` sends each search of your documents, and the documents themselves at `kb sync`, to OpenAI with `OPENAI_API_KEY`. To use no OpenAI at all, leave out `services`, and write your own `Embedder` (the interface is exported from `@boldare/askdare`) and pass it to your index.
 
 For your privacy notice: name OpenRouter, Inc. (USA) as a processor, with the providers it passes messages to. Its [sub-processors](https://trust.openrouter.ai) are public. More in [Compliance](compliance.md#roles-and-the-dpa).
 

@@ -35,7 +35,7 @@ export const support = defineBot({
 | `message` | `string` | the `error.content_blocked` text | What the visitor sees when moderation blocks, 1–300 characters. The default is translated into the visitor's language; your own text is shown as written. |
 
 How it works:
-- askdare calls OpenAI's moderation endpoint (`POST /v1/moderations`) with the same API key: once before the turn for input, once after the answer for output. See [Costs](costs.md#moderation).
+- askdare calls OpenAI's moderation endpoint (`POST /v1/moderations`) with the bot's OpenAI key, or with the key of `services.moderation` when that is set: once before the turn for input, once after the answer for output. A bot on another provider, such as OpenRouter, needs `services.moderation` ([Voice and moderation from OpenAI](providers.md#voice-and-moderation-from-openai)). See [Costs](costs.md#moderation).
 - **Input** is the visitor's text and, for bots with `pageContext`, the page's description. **Attached images and PDFs are not checked** by moderation or by `onInput`: they reach the model as they are. Keep `attachments` off for bots that need every input checked.
 - **Output** is the whole visible answer, across every step of the turn, with the reply options the model suggested.
 - Moderation runs after your hook: it checks the text the model will get, or the answer the visitor will see, after any redaction.

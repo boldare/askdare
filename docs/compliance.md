@@ -93,7 +93,7 @@ Whether Article 50(2) covers your chat's answers, who carries it, and whether th
 - For the chat on your site, you decide why and how visitors' data is processed, so you are usually the controller. OpenAI processes it on your behalf, as a processor (GDPR, Article 28).
 - OpenAI's [Data Processing Addendum](https://openai.com/policies/data-processing-addendum/) covers API customers. For customers in the EEA or Switzerland the contracting party is OpenAI Ireland Ltd. Transfers out of the EEA rely on the EU standard contractual clauses or an adequacy decision (Articles 45 and 46). Make sure it applies to the OpenAI organization whose key the app uses.
 - Upstash, if you use `@boldare/askdare-upstash`, and your hosting provider process data too. See [Subprocessors](privacy.md#subprocessors).
-- With [OpenRouter](providers.md#where-messages-go) as the model provider, it takes OpenAI's place as a processor and passes messages on to the company that runs the model. You need its agreement, and its routing settings are part of your assessment.
+- With [OpenRouter](providers.md#where-messages-go) as the model provider, it takes OpenAI's place as a processor and passes messages on to the company that runs the model. You need its agreement, and its routing settings are part of your assessment. OpenAI stays a processor for what `services` and `openaiEmbedder()` send it: dictations, moderated texts, searches of your documents and the documents themselves.
 
 ### Retention and deletion
 

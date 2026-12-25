@@ -195,8 +195,8 @@ export interface ChatHandlerFilesOptions {
 /**
  * The providers of transcription and moderation (ADR-0047, decision 6). Only `openai()` serves
  * them. A function gets `{ botId }` and returns one, with the rules of a `provider` function: it
- * runs for each operation that needs the service, and the bot answers `bot_unavailable` when it
- * returns nothing or another provider, throws or takes longer than 10 s. See docs/providers.md.
+ * runs for each operation that needs the service, which answers `bot_unavailable` when it returns
+ * nothing or another provider, throws or takes longer than 10 s. See docs/providers.md.
  */
 export interface ChatHandlerServicesOptions {
   /** Transcribes the dictations of every bot with `voice`, whatever its provider. */

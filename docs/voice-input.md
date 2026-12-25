@@ -24,7 +24,11 @@ Limits (in `limits`): `transcriptionsPerVisitorPerHour` (default 30), and speech
 - While recording, the widget shows "Listening…", a level meter and a timer. **Done** stops and transcribes; **×** or Escape cancels. Closing the chat or switching tabs cancels too, and recording stops by itself at `maxSeconds`.
 - Chrome, Firefox and Edge record WebM/Opus, Safari records MP4. The server checks the format from the file's bytes before sending it to OpenAI.
 - The visitor's browser languages and the widget locale are sent as hints, which helps with short phrases.
-- askdare keeps no audio. The recording goes to OpenAI's transcription API and nowhere else.
+- askdare keeps no audio. The recording goes to OpenAI's transcription API and nowhere else, with the bot's OpenAI key, or with the key of `services.transcription` when that is set.
+
+## On another provider
+
+OpenRouter has no transcription, so a bot there with `voice` needs `services.transcription` in `createChatHandler`, such as `openai({ apiKey })`. Without it, the bot is refused. An `OPENAI_API_KEY` in the environment isn't enough. The entry transcribes for every bot with `voice`, bots on OpenAI included. See [Voice and moderation from OpenAI](providers.md#voice-and-moderation-from-openai).
 
 ## Embedding
 
