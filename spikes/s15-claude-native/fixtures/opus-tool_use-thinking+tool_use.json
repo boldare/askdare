@@ -1,0 +1,225 @@
+[
+ {
+  "type": "message_start",
+  "message": {
+   "model": "claude-opus-5-6",
+   "id": "msg_redacted",
+   "type": "message",
+   "role": "assistant",
+   "content": [],
+   "container": null,
+   "stop_reason": null,
+   "stop_sequence": null,
+   "stop_details": null,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 608,
+    "cache_read_input_tokens": 1438,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 608,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 275,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+   },
+   "diagnostics": null
+  }
+ },
+ {
+  "type": "content_block_start",
+  "index": 0,
+  "content_block": {
+   "type": "thinking",
+   "thinking": "",
+   "signature": "<redacted>"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "thinking_delta",
+   "thinking": ""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "signature_delta",
+   "signature": "<redacted>"
+  }
+ },
+ {
+  "type": "content_block_stop",
+  "index": 0
+ },
+ {
+  "type": "content_block_start",
+  "index": 1,
+  "content_block": {
+   "type": "tool_use",
+   "id": "toolu_redacted",
+   "name": "suggest_replies",
+   "input": {},
+   "caller": {
+    "type": "direct"
+   }
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": ""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "{\"items"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "\": [\"Up"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": " to 3 p"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "eople\","
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "\"Betwee"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "n 4 and"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": " 50 peo"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "ple\",\"M"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "ore tha"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "n 50 pe"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "ople\",\""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "Can I c"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "ancel a"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "t any t"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "ime?\"]}"
+  }
+ },
+ {
+  "type": "content_block_stop",
+  "index": 1
+ },
+ {
+  "type": "message_delta",
+  "delta": {
+   "stop_reason": "tool_use",
+   "stop_sequence": null,
+   "stop_details": null,
+   "container": null
+  },
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 608,
+   "cache_read_input_tokens": 1438,
+   "output_tokens": 343,
+   "output_tokens_details": {
+    "thinking_tokens": 0
+   }
+  }
+ },
+ {
+  "type": "message_stop"
+ }
+]

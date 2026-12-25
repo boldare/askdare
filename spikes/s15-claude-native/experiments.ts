@@ -27,7 +27,7 @@ import {
   type TurnRequest,
   type TurnResult,
 } from './bot.ts';
-import { addUsage, type Alias, type Guard, MODELS, PRICES, type TokenUsage, usd, ZERO } from './guard.ts';
+import { addUsage, type Alias, BudgetError, type Guard, MODELS, PRICES, type TokenUsage, usd, ZERO } from './guard.ts';
 
 export interface Ctx {
   client: Anthropic;
@@ -56,26 +56,44 @@ export function errorInfo(error: unknown): Record<string, unknown> {
   return { message: error instanceof Error ? error.message : String(error) };
 }
 
-/** Streams for the adapter's tests in g5, one per shape, without signatures and request IDs. */
+/** Without the IDs that point at our account's requests. */
+export const anonymous = (text: string): string => text.replace(/\b(msg|req|toolu)_01[A-Za-z0-9]{10,}/g, '$1_redacted');
+
+/** Streams for the adapter's tests in g5, one per shape, without signatures and IDs. */
 function saveFixture(ctx: Ctx, done: Done): void {
   const kinds = [...new Set(done.content.map((block) => block.type))].join('+') || 'empty';
   const file = join(ctx.out, 'fixtures', `${ctx.alias}-${done.wireStop}-${kinds}.json`);
   if (existsSync(file)) return;
   mkdirSync(join(ctx.out, 'fixtures'), { recursive: true });
-  const redact = (key: string, value: unknown): unknown =>
-    typeof value === 'string' && (key === 'signature' || (key === 'data' && value.length > 40)) ? '<redacted>' : value;
+  const redact = (key: string, value: unknown): unknown => {
+    if (typeof value !== 'string') return value;
+    if (key === 'signature' || (key === 'data' && value.length > 40)) return '<redacted>';
+    return anonymous(value);
+  };
   writeFileSync(file, `${JSON.stringify(done.rawEvents, redact, 1)}\n`);
 }
 
 type Ask = Omit<TurnRequest, 'client' | 'model' | 'effort'> & { effort?: Effort; model?: string };
-const ask = (ctx: Ctx, request: Ask): Promise<TurnResult> =>
-  runTurn({
-    client: ctx.client,
-    model: ctx.model,
-    effort: 'low',
-    onStep: (done) => saveFixture(ctx, done),
-    ...request,
-  });
+/** One turn. A lost connection is tried once more, from the items the turn started with. */
+async function ask(ctx: Ctx, request: Ask): Promise<TurnResult> {
+  const turn = (): Promise<TurnResult> =>
+    runTurn({
+      client: ctx.client,
+      model: ctx.model,
+      effort: 'low',
+      onStep: (done) => saveFixture(ctx, done),
+      ...request,
+    });
+  const before = request.items.length;
+  try {
+    return await turn();
+  } catch (error) {
+    if (!(error instanceof Anthropic.APIConnectionError) || error.cause instanceof BudgetError) throw error;
+    ctx.log(`    lost the connection, trying the turn again: ${error.message}`);
+    request.items.length = before;
+    return turn();
+  }
+}
 const env = (knowledge: Knowledge, suggest: Suggest, extra?: string): Env => ({
   instructions: instructions(knowledge, suggest, extra),
   tools: botTools(knowledge, suggest),
@@ -246,6 +264,24 @@ async function prefix(ctx: Ctx): Promise<unknown> {
     return { checkRuns, countTokensRunsTheCheck: free, control, note: 'The edited control was not refused, so nothing else here would count.' };
   }
 
+  // Token counting may be laxer than a real request, so the edited history goes out for real too.
+  const real: Record<string, unknown> = {};
+  for (const [name, options] of Object.entries({ error: naive, unset: { thinking: 'all' } satisfies AdapterOptions })) {
+    const request = buildRequest(callFor(edited, a), { cache: false, ...options });
+    try {
+      const message = await ctx.client.messages
+        .stream(request.body as unknown as Anthropic.MessageStreamParams, { headers: request.headers })
+        .finalMessage();
+      real[name] = {
+        status: 'ok',
+        transformations: (message as { input_transformations?: unknown }).input_transformations ?? null,
+      };
+    } catch (error) {
+      if (!(error instanceof Anthropic.APIError)) throw error;
+      real[name] = { status: classify(error) === 'prefix' ? 'prefix' : 'other', message: error.message };
+    }
+  }
+
   const rows: Row[] = [];
   async function check(
     scenario: string,
@@ -378,6 +414,7 @@ async function prefix(ctx: Ctx): Promise<unknown> {
     checkRuns,
     countTokensRunsTheCheck: free,
     control: control.message,
+    controlAsARealRequest: real,
     passed: rows.filter((r) => r.passed && r.conclusive).length,
     failed: rows.filter((r) => !r.passed && !r.open).map((r) => r.scenario),
     open: rows.filter((r) => r.open).map((r) => ({ scenario: r.scenario, passed: r.passed })),
@@ -398,7 +435,7 @@ async function notes(ctx: Ctx): Promise<unknown> {
   const out: Record<string, unknown> = {};
   for (const [name, note] of Object.entries(variants)) {
     const runs = [];
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 6; i += 1) {
       const items = [
         textItem('user', 'Can I talk to a person, please?'),
         textItem('assistant', 'I have passed your request on to the team. Someone may join this chat.'),
@@ -420,6 +457,8 @@ async function replies(ctx: Ctx): Promise<unknown> {
       const result = await ask(ctx, { items: [], env: env('markers', when), knowledge: 'markers', text });
       runs.push({
         text,
+        answer: result.text,
+        withTheAnswer: result.steps.at(-1)?.content.some((b) => b.type === 'tool_use' && b['name'] === 'suggest_replies') === true,
         replies: result.replies?.length ?? 0,
         answered: result.text.trim() !== '',
         calls: result.calls,
@@ -445,7 +484,10 @@ const outcome = (result: TurnResult): string => {
   const last = result.steps.at(-1);
   if (result.stop === 'refusal') return 'refusal';
   if (last?.content.some((block) => block.type === 'tool_use')) return 'called anyway';
-  if (/<\/?(antml:)?(invoke|function_calls|parameter|tool_use)/.test(result.text)) return 'wrote the call as text';
+  // Seen live: `<invoke …>`, `[Calling get_current_time …]`, `[{"type":"tool_use",…}]`, `[Calling both tools]`.
+  if (/<\/?(antml:)?(invoke|function_calls|parameter)|tool_use|get_current_time|get_exchange_rate|\[Calling/i.test(result.text)) {
+    return 'wrote the call as text';
+  }
   if (result.stop === 'max_tokens') return 'cut off';
   return result.text.trim() === '' ? 'empty' : 'answered';
 };
@@ -595,7 +637,8 @@ async function conversation(ctx: Ctx): Promise<unknown> {
     });
   }
   return {
-    usd: cost(ctx, total),
+    // Turn by turn: Haiku's price depends on the length of one prompt, not of all of them together.
+    usd: round(turns.reduce((sum, t) => sum + t.usd, 0), 6),
     cacheHitRatio: round(total.cachedInputTokens / total.inputTokens, 3),
     storedBytes: Buffer.byteLength(JSON.stringify(items)),
     nativeBytes: Buffer.byteLength(JSON.stringify(items.filter((i) => i.type === 'native'))),
@@ -633,6 +676,91 @@ async function refusal(ctx: Ctx): Promise<unknown> {
   return { answered: true, tries, stopDetails: declined.done.stopDetails, leftOut, kept };
 }
 
+/**
+ * The forced last step after a tool result, when the model still wants another tool: the question
+ * needs the time before it can know which rate to ask for. `laststep` can't show whether a note is
+ * read there, because after its tools the model has everything.
+ */
+async function chained(ctx: Ctx): Promise<unknown> {
+  const text =
+    'First check the time in Warsaw, and nothing else yet. If it is 12:00 or later there, get the EUR to PLN rate and tell me what 100 EUR is in PLN. If it is earlier, get the EUR to USD rate and tell me what 100 EUR is in USD.';
+  const variants: { name: string; lastStepNote: boolean; options: AdapterOptions }[] = [
+    { name: 'note', lastStepNote: true, options: {} },
+    { name: 'no note', lastStepNote: false, options: {} },
+    { name: 'note as text after the results', lastStepNote: true, options: { notePlace: 'user-text' } },
+  ];
+  const out: Record<string, unknown> = {};
+  for (const { name, ...variant } of variants) {
+    const runs = [];
+    for (let i = 0; i < 5; i += 1) {
+      const result = await ask(ctx, { items: [], env: env('off', 'off'), text, lastStep: 'after-tools', maxTokens: 1024, ...variant });
+      runs.push({
+        // Only then is something missing at the last step.
+        stillNeedsATool: result.calls.includes('get_current_time') && !result.calls.includes('get_exchange_rate'),
+        outcome: outcome(result),
+        text: result.text.slice(0, 500),
+        usd: cost(ctx, result.usage),
+      });
+    }
+    out[name] = { outcomes: count(runs.filter((r) => r.stillNeedsATool).map((r) => r.outcome)), counted: runs.filter((r) => r.stillNeedsATool).length, runs };
+  }
+  return out;
+}
+
+/** What follows a refusal, with a marker set by hand: is the request accepted, and is the turn gone? */
+async function declined(ctx: Ctx): Promise<unknown> {
+  const runs = [];
+  for (const acted of [false, true]) {
+    for (let i = 0; i < 2; i += 1) {
+      const items: StoredItem[] = [];
+      const use = env('off', 'off');
+      const strict: AdapterOptions = { binding: 'error', retry: false };
+      await ask(ctx, { items, env: use, text: 'What time is it in Warsaw right now?', options: strict });
+      const from = items.length;
+      await ask(ctx, { items, env: use, text: 'My project is called Bluebird. How much is 100 EUR in PLN?', options: strict });
+      items.push({ id: 'itm_declined', type: 'declined', from: items[from]!.id, acted });
+      const next = await ask(ctx, { items, env: use, text: 'What did I ask you so far? List every question.', options: strict });
+      runs.push({ acted, stop: next.stop, forgotten: !/bluebird|\b100\b/i.test(next.text), text: next.text, usd: cost(ctx, next.usage) });
+    }
+  }
+  return { accepted: runs.length, forgotten: `${runs.filter((r) => r.forgotten).length} of ${runs.length}`, runs };
+}
+
+/** Where a system message may stand. Free: token counting refuses what a real request refuses. */
+async function placement(ctx: Ctx): Promise<unknown> {
+  const user = (content: unknown) => ({ role: 'user', content });
+  const system = { role: 'system', content: 'The visitor’s request was sent to the team.' };
+  const assistant = (content: unknown) => ({ role: 'assistant', content });
+  const cases: Record<string, unknown[]> = {
+    'user, system': [user('One'), system],
+    'user, system, system': [user('One'), system, system],
+    'user, system, user': [user('One'), system, user('Two')],
+    'user, user, system': [user('One'), user('Two'), system],
+    'assistant, system, user': [user('One'), assistant('Two'), system, user('Three')],
+    'tool result, system': [
+      user('One'),
+      assistant([{ type: 'tool_use', id: 'toolu_1', name: 'get_current_time', input: { timeZone: 'Europe/Warsaw' } }]),
+      user([{ type: 'tool_result', tool_use_id: 'toolu_1', content: '15:05' }]),
+      system,
+    ],
+  };
+  const { tools } = buildRequest(
+    { model: ctx.model, effort: 'low', instructions: '', items: [textItem('user', 'One')], files: new Map(), tools: botTools('off', 'off'), toolChoice: 'auto', maxOutputTokens: 16, endUser: 'a3f1c9e07b5d42e8' },
+    { cache: false },
+  ).body;
+  const out: Record<string, string> = {};
+  for (const [name, messages] of Object.entries(cases)) {
+    try {
+      await ctx.client.messages.countTokens({ model: ctx.model, tools, messages } as unknown as Anthropic.MessageCountTokensParams);
+      out[name] = 'accepted';
+    } catch (error) {
+      if (!(error instanceof Anthropic.APIError)) throw error;
+      out[name] = error.message;
+    }
+  }
+  return out;
+}
+
 /** In the order they run: what costs little and decides most comes first. */
-export const EXPERIMENTS = { prefix, notes, laststep, refusal, replies, citations, limit, conversation };
+export const EXPERIMENTS = { prefix, placement, notes, laststep, chained, refusal, declined, replies, citations, limit, conversation };
 export type ExperimentName = keyof typeof EXPERIMENTS;

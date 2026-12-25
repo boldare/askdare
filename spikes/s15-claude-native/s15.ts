@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import { BINDING_BETA } from './adapter.ts';
-import { type Ctx, errorInfo, EXPERIMENTS, type ExperimentName } from './experiments.ts';
+import { anonymous, type Ctx, errorInfo, EXPERIMENTS, type ExperimentName } from './experiments.ts';
 import { type Fake, startFake } from './fake.ts';
 import { type Alias, BudgetError, createGuard, MODELS } from './guard.ts';
 
@@ -143,7 +143,7 @@ async function run(): Promise<boolean> {
       spend[alias] = (spend[alias] ?? 0) + usd;
       const results = load();
       results[name] = { ...results[name], [alias]: { at: new Date().toISOString(), model: MODELS[alias], usd: Number(usd.toFixed(5)), result } };
-      writeFileSync(resultsFile, `${JSON.stringify(results, null, 1)}\n`);
+      writeFileSync(resultsFile, `${anonymous(JSON.stringify(results, null, 1))}\n`);
       console.log(`    ${usd.toFixed(4)} USD, ${(await guard.spentUsd()).toFixed(4)} in all`);
       if (stopped) return false;
     }

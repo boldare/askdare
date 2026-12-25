@@ -1,0 +1,288 @@
+[
+ {
+  "type": "message_start",
+  "message": {
+   "model": "claude-sonnet-5-6",
+   "id": "msg_redacted",
+   "type": "message",
+   "role": "assistant",
+   "content": [],
+   "container": null,
+   "stop_reason": null,
+   "stop_sequence": null,
+   "stop_details": null,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 357,
+    "cache_read_input_tokens": 1440,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 357,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 97,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+   },
+   "diagnostics": null
+  }
+ },
+ {
+  "type": "content_block_start",
+  "index": 0,
+  "content_block": {
+   "type": "text",
+   "text": ""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": "Y"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": "es, you can pay year"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": "ly, and it saves you"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": " 20% on the Team and"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": " Business plans [kd78"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": "b94275eb8]."
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": " If you cancel a year"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": "ly plan within 30 days"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": " of payment, you get a full"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": " refund [k622d78897"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "text_delta",
+   "text": "f94]."
+  }
+ },
+ {
+  "type": "content_block_stop",
+  "index": 0
+ },
+ {
+  "type": "content_block_start",
+  "index": 1,
+  "content_block": {
+   "type": "tool_use",
+   "id": "toolu_redacted",
+   "name": "suggest_replies",
+   "input": {},
+   "caller": {
+    "type": "direct"
+   }
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": ""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "{\"items"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "\": [\"Ho"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "w much "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "do the "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "plans c"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "ost?\",\""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "Is ther"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "e a fre"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "e trial"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "?\",\"How"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": " do I c"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "ancel a"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": " plan?\""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "input_json_delta",
+   "partial_json": "]}"
+  }
+ },
+ {
+  "type": "content_block_stop",
+  "index": 1
+ },
+ {
+  "type": "message_delta",
+  "delta": {
+   "stop_reason": "tool_use",
+   "stop_sequence": null,
+   "stop_details": null,
+   "container": null
+  },
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 357,
+   "cache_read_input_tokens": 1440,
+   "output_tokens": 160,
+   "output_tokens_details": {
+    "thinking_tokens": 0
+   }
+  }
+ },
+ {
+  "type": "message_stop"
+ }
+]
