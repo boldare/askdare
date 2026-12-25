@@ -31,6 +31,7 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
       'getting-started',
       'embedding',
       'configuration',
+      'route-handler',
       'cli',
       'add-ons',
       'troubleshooting',

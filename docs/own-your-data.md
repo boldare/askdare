@@ -182,7 +182,7 @@ A schema that is behind fails with "Run `npx askdare-postgres migrate`"; an inde
 
 ## 5. Resume answers across instances
 
-When a visitor's connection drops mid-answer, the chat resumes it from the turn log ([Configuration](configuration.md#resume)). The default log lives in each instance's memory, which is enough for one server or one dyno. On Vercel, or with several dynos, share it through Upstash:
+When a visitor's connection drops mid-answer, the chat resumes it from the turn log ([Configuration](route-handler.md#resume)). The default log lives in each instance's memory, which is enough for one server or one dyno. On Vercel, or with several dynos, share it through Upstash:
 
 ```bash
 npm install @boldare/askdare-upstash @upstash/redis
@@ -218,7 +218,7 @@ It runs in the background after the answer, so nobody waits for it, and it only 
 
 ## 7. Keep your own transcripts
 
-askdare stores nothing for review. To keep what visitors asked and what they saw, for support, analysis or an admin view of your own, set `onTranscript`. It runs after each finished answer, never delays it, and receives the message after your `onInput` hook and the answer after your output checks ([Configuration](configuration.md#ontranscript)).
+askdare stores nothing for review. To keep what visitors asked and what they saw, for support, analysis or an admin view of your own, set `onTranscript`. It runs after each finished answer, never delays it, and receives the message after your `onInput` hook and the answer after your output checks ([Configuration](route-handler.md#ontranscript)).
 
 A table in the same database, with your own name (the add-on uses the `askdare_` prefix):
 
@@ -403,4 +403,4 @@ Measured in askdare's spikes and checks, on 2026-11 models:
 - **Postgres and Upstash** are billed by their hosts. Resume costs a few Upstash writes per answer, and about seven reads a second while a visitor resumes one.
 - askdare's budgets count tokens the same way on every store ([Costs](costs.md)).
 
-These are small conversations on few documents; measure your own with [`onUsage`](configuration.md#onusage) after the move.
+These are small conversations on few documents; measure your own with [`onUsage`](route-handler.md#onusage) after the move.

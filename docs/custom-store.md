@@ -70,7 +70,7 @@ askdare uses refunds to give back a reservation. A turn reserves an estimate aga
 - When `shared` is `false` and `NODE_ENV` is `production`, `createChatHandler` logs a warning as the route loads: `[askdare] Rate limits are kept in memory, per instance. With more than one instance, use a shared store such as @boldare/askdare-upstash.`
 - `npx @boldare/askdare doctor` warns that rate limits and budgets are kept per instance, unless the app runs in development.
 
-With `limits: { requireSharedStore: true }`, `createChatHandler` throws instead, as the route loads, when the store's `shared` is `false` ([Handler limits](configuration.md#handler-limits)). Turn it on in production when per-instance limits would be a bug, not a trade-off.
+With `limits: { requireSharedStore: true }`, `createChatHandler` throws instead, as the route loads, when the store's `shared` is `false` ([Handler limits](route-handler.md#handler-limits)). Turn it on in production when per-instance limits would be a bug, not a trade-off.
 
 Set `shared: true` only when every instance reaches the same counters, such as a database they all connect to. A store that keeps counters inside the process is `shared: false`, even if you wrote it.
 
@@ -144,7 +144,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 });
 ```
 
-One store serves every bot of the handler. If several apps share one database, give each its own key prefix, as `upstashStore({ prefix })` does. [Configuration](configuration.md#handler-limits) lists the other `limits` options.
+One store serves every bot of the handler. If several apps share one database, give each its own key prefix, as `upstashStore({ prefix })` does. [Configuration](route-handler.md#handler-limits) lists the other `limits` options.
 
 ### Test it
 
@@ -245,7 +245,7 @@ How it meets the rules:
 
 A conversation store keeps the conversations: who owns each one, and its items (messages, tool calls and their outputs). The default, `openaiConversations()`, keeps them at OpenAI in the [Conversations API](https://developers.openai.com/api/docs/guides/conversation-state), with no database of yours ([ADR-0003](adr/0003-conversation-state.md)). The port is described in [ADR-0024](adr/0024-conversation-store.md).
 
-`ConversationStore`, its item types and `VersionConflictError` are exported from `@boldare/askdare`; `openaiConversations` from `@boldare/askdare/next`. Choose the store on the server, in `createChatHandler` ([Configuration](configuration.md#createchathandler)):
+`ConversationStore`, its item types and `VersionConflictError` are exported from `@boldare/askdare`; `openaiConversations` from `@boldare/askdare/next`. Choose the store on the server, in `createChatHandler` ([Configuration](route-handler.md#createchathandler)):
 
 ```ts
 // app/api/chat/[...path]/route.ts
@@ -410,7 +410,7 @@ The sweep test deletes every file stored before its cutoff, so run the suite aga
 
 ## Turn event log
 
-While an answer streams, its protocol events also go to a turn log, numbered, so a client whose connection dropped can resume the answer with `POST /resume` ([ADR-0027](adr/0027-stream-resume.md), [Protocol](protocol.md#resuming-an-answer)). The default, `memoryTurnLog()`, keeps them in the server's memory; `upstashTurnLog()` from `@boldare/askdare-upstash` shares them between instances. `TurnEventLog`, `TurnEvent` and `memoryTurnLog` are exported from `@boldare/askdare`. Choose the log in `createChatHandler`, with `resume: { log }` ([Configuration](configuration.md#resume)).
+While an answer streams, its protocol events also go to a turn log, numbered, so a client whose connection dropped can resume the answer with `POST /resume` ([ADR-0027](adr/0027-stream-resume.md), [Protocol](protocol.md#resuming-an-answer)). The default, `memoryTurnLog()`, keeps them in the server's memory; `upstashTurnLog()` from `@boldare/askdare-upstash` shares them between instances. `TurnEventLog`, `TurnEvent` and `memoryTurnLog` are exported from `@boldare/askdare`. Choose the log in `createChatHandler`, with `resume: { log }` ([Configuration](route-handler.md#resume)).
 
 ### The interface
 

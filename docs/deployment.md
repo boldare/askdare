@@ -117,7 +117,7 @@ Heroku closes a request that sends nothing for 30 seconds at first, and 55 secon
 
 ## Resuming answers
 
-When a visitor's connection drops in the middle of an answer, the chat can pick the answer up where it stopped ([Configuration](configuration.md#resume)). Two things make that work:
+When a visitor's connection drops in the middle of an answer, the chat can pick the answer up where it stopped ([Configuration](route-handler.md#resume)). Two things make that work:
 
 - **The answer keeps running after its response closed.** askdare hands the rest of each turn to Next.js `after()`.
   - On **Heroku** and other long-running Node.js servers (`next start`), the process simply goes on. askdare's end-to-end tests check this against the production build.

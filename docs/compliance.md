@@ -68,7 +68,7 @@ defineBot({
 | The [protocol](protocol.md#answers-generated-by-ai) | `ai: true` on `message.end`, and on answers in the history |
 | The page | `ai-disclosure="ai-autonomous"` on the answer's element ([`Message`](react.md#your-own-markup)), and `message.ai` in `useChat` |
 | The adapters | `metadata.askdare.ai` ([AI SDK UI](ai-sdk.md#data-parts-and-metadata)), `RUN_FINISHED.result.ai` ([AG-UI](ag-ui.md#run_finishedresult)) |
-| Your records | `ai` and `model` in [`onTranscript`](configuration.md#ontranscript) |
+| Your records | `ai` and `model` in [`onTranscript`](route-handler.md#ontranscript) |
 
 The attribute's name and value come from a [W3C Community Group report](https://w3c-cg.github.io/ai-content-disclosure/), which isn't a W3C standard. It changes nothing a visitor sees: the visible notice stays the note above.
 
@@ -112,7 +112,7 @@ Storage limitation (Article 5(1)(e)) means keeping data no longer than you need 
 - **Conversations outlive the browser's handle.** When the handle expires after 30 days, or the visitor clears the browser, the conversation stays in your OpenAI project. askdare keeps no list of conversations, and OpenAI's API can't list them, so askdare has no tool to find or delete one person's conversation later (right to erasure, Article 17). Decide how you will answer such a request, and say in your notice how visitors delete a conversation themselves.
 - **Zero Data Retention needs your own store.** OpenAI lists the Conversations API, the default store, as not eligible ([ADR-0003](adr/0003-conversation-state.md)).
 - **Handoffs and forms send personal data to you, not to askdare.** A form's values and a handoff's contact details reach your `onLead` and `onHandoff` and are gone from askdare; the visitor typed them for that purpose. Whether a form needs a consent box, and its wording, is yours to decide: add a `consent` field where you need one, and it links your `privacyUrl` ([Forms](forms.md#consent)). A handoff carries message content only if you set `content: 'summary'` or `'transcript'` ([Handoff](handoff.md#what-onhandoff-receives)).
-- **With your own store** (`@boldare/askdare-postgres`), conversations sit in your database: you set their retention, and a scheduled sweep deletes old ones. The store keeps a random visitor ID or a keyed hash of the user as the owner, so to find a signed-in user's conversations later, record `identity` and `conversationId` from [`onTranscript`](configuration.md#ontranscript). Turns run with `store: false`, so a ZDR project can use askdare. [Own your data](own-your-data.md) walks through it.
+- **With your own store** (`@boldare/askdare-postgres`), conversations sit in your database: you set their retention, and a scheduled sweep deletes old ones. The store keeps a random visitor ID or a keyed hash of the user as the owner, so to find a signed-in user's conversations later, record `identity` and `conversationId` from [`onTranscript`](route-handler.md#ontranscript). Turns run with `store: false`, so a ZDR project can use askdare. [Own your data](own-your-data.md) walks through it.
 
 ### `safety_identifier`
 

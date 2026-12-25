@@ -362,11 +362,11 @@ What `content` adds:
 | `'summary'` | Also the model's short note, when the model handed over |
 | `'transcript'` | Also the visible messages: what the visitor wrote and the answers they saw |
 
-Contact details are in every report: the visitor typed them for this purpose. Message content is there only when you choose `summary` or `transcript`, as with [`onTranscript`](configuration.md#ontranscript).
+Contact details are in every report: the visitor typed them for this purpose. Message content is there only when you choose `summary` or `transcript`, as with [`onTranscript`](route-handler.md#ontranscript).
 
 ## Limits
 
-A handoff reaches a person, so it costs someone's time and has its own budget, counted in the same store as the other [limits](configuration.md#handler-limits):
+A handoff reaches a person, so it costs someone's time and has its own budget, counted in the same store as the other [limits](route-handler.md#handler-limits):
 
 | Limit | Default | Range |
 | --- | --- | --- |
