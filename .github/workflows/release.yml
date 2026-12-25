@@ -86,7 +86,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Nothing is versioned or published unless the whole check passes on this commit.
       - run: pnpm check
-      - uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+      - id: changesets
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           # changeset version, then the lockfile, since the examples' ranges (examples/*) move with
           # the version.
@@ -97,3 +98,16 @@ jobs:
           github-token: ${{ steps.app-token.outputs.token || github.token }}
         env:
           NPM_RELEASE_MODE: ${{ vars.NPM_RELEASE_MODE }}
+      # The action opens a GitHub release per package, and GitHub labels one of them "Latest", often
+      # an add-on's. The repository's front page should name the core package's. It also runs when a
+      # later package failed, since the releases before it are out. A pre-release can't be latest.
+      - name: Label the core package's release as latest
+        if: ${{ !cancelled() && steps.changesets.outputs.published == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: |
+          version=$(jq -r .version packages/askdare/package.json)
+          case "$version" in
+            *-*) echo "$version is a pre-release: the label stays where it is." ;;
+            *) gh release edit "@boldare/askdare@$version" --repo "$GITHUB_REPOSITORY" --latest ;;
+          esac
