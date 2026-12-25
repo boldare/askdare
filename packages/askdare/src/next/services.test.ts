@@ -213,18 +213,19 @@ describe('the services option, checked when the route loads', () => {
     expect(start(services())).toThrow(/^\[askdare\] services /);
   });
 
-  it('counts an entry given as undefined as absent', () => {
+  it('counts an entry given as undefined as absent', async () => {
     const speech = openai({ apiKey: KEY_S });
     expect(() =>
       handler({ bots: [both], services: { transcription: undefined, moderation: speech } }),
     ).toThrow(/services\.transcription/);
-    expect(() =>
-      handler({
-        bots: [definition('support')],
-        provider: undefined,
-        services: { transcription: undefined, moderation: undefined },
-      }),
-    ).not.toThrow();
+    const { POST } = createChatHandler({
+      bots: [definition('support', { model: 'gpt-test', voice })],
+      conversations: memoryConversations(),
+      limits: { store },
+      services: { transcription: undefined, moderation: undefined },
+    });
+    expect((await dictation(POST, 'support')).status).toBe(200);
+    expect(keysTo('/audio/transcriptions')).toEqual(['Bearer sk-proj-fromTheEnvironment']);
   });
 });
 
