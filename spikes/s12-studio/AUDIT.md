@@ -1,6 +1,6 @@
 # Audit s12: what assumes bots are fixed code
 
-- **Brief:** `tasks/studio-s12-audit-and-spike.md` (deleted by the branch that finishes it; see git history). Feeds [ADR-0040](../../docs/adr/0040-studio.md) and the studio's [x1](../../tasks/studio-x1-clients-adr.md). What the prototype measured is in [FINDINGS.md](FINDINGS.md).
+- **Brief:** `tasks/studio-s12-audit-and-spike.md` (deleted by the branch that finishes it; see git history). Feeds [ADR-0040](../../docs/adr/0040-studio.md) and the studio's x1, [ADR-0046](../../docs/adr/0046-studio-clients.md). What the prototype measured is in [FINDINGS.md](FINDINGS.md).
 - **Date:** 2026-12-24.
 - **Read:** `main` (`451c2668`), `release/0.9` with the branches `feat/ai-marking`, `feat/openrouter-profile` and `fix/live-chat-hardening`. The last one gained a commit after the merge the prototype stands on; that commit isn't covered by the prototype.
 - **Evidence:** "shown" means the prototype ran it. "Read" means it follows from the code and nobody ran it.

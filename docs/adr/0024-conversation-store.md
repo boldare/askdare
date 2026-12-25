@@ -5,6 +5,7 @@
 - **Extends:** [ADR-0003](0003-conversation-state.md). The OpenAI Conversations API stays the default, with no database. ADR-0003's rule "always send `store: true`" and its consequences 1 to 3 hold only for that default (decision 4 below).
 - **Extended by:** [ADR-0037](0037-file-store.md): attachments in the app's own file store, sent inline on replay and deleted through decision 6's path.
 - **Extended by:** [ADR-0047](0047-native-adapters-and-state.md): a provider's own content beside the neutral items, and why state at a provider isn't a third mode.
+- **Extended by:** [ADR-0046](0046-studio-clients.md) (2026-12-25): `sweep()` for named bots.
 - **Evidence:** the tasks that built it (below); spike S7 ([findings](../../spikes/s7-store/FINDINGS.md)); replay needs from S6a ([findings](../../spikes/s6-claude/FINDINGS.md), Q3) and S6b ([findings](../../spikes/s6b-open-responses/FINDINGS.md), section 2).
 
 ## Context
