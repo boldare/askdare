@@ -203,6 +203,23 @@ describe('diagnose', () => {
     expect(JSON.stringify(checks)).not.toContain('sk-');
   });
 
+  it('names the apiKey given to openai() instead of OPENAI_API_KEY', async () => {
+    server.use(http.get(url('/models/:model'), () => error(401, 'invalid_api_key')));
+    const given = createOpenAIGateway({
+      apiKey: 'sk-test',
+      baseURL: OPENAI_TEST_BASE_URL,
+      givenKey: true,
+    });
+    const checks = await given.diagnose(everything);
+    expect(checks).toEqual([
+      expect.objectContaining({
+        status: 'fail',
+        title: 'OpenAI rejected the apiKey given to openai().',
+      }),
+    ]);
+    expect(JSON.stringify(checks)).not.toContain('OPENAI_API_KEY');
+  });
+
   it('tells a missing scope from a rejected key', async () => {
     server.use(
       http.get(url('/models/:model'), () =>

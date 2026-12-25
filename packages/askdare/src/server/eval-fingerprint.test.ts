@@ -102,8 +102,7 @@ interface Options {
 
 async function fingerprintsOf(bot: Bot, options: Options = {}): Promise<EvalFingerprint[]> {
   const all = await evalFingerprints({
-    bots: [{ bot, languages: options.languages ?? ['en'] }],
-    gateway: options.gateway ?? gateway(),
+    bots: [{ bot, languages: options.languages ?? ['en'], gateway: options.gateway ?? gateway() }],
     grader: 'grader' in options ? options.grader : GRADER,
     signal: new AbortController().signal,
     report: () => {},
@@ -257,12 +256,12 @@ describe('evalFingerprints', () => {
   it('lists a vector store once for the bots on it', async () => {
     const support = createBot({ ...BASE, knowledge: { vectorStoreId: 'vs_1' } });
     const sales = createBot({ ...BASE, id: 'sales', knowledge: { vectorStoreId: 'vs_1' } });
+    const shared = gateway();
     const all = await evalFingerprints({
       bots: [
-        { bot: support, languages: ['en'] },
-        { bot: sales, languages: ['en'] },
+        { bot: support, languages: ['en'], gateway: shared },
+        { bot: sales, languages: ['en'], gateway: shared },
       ],
-      gateway: gateway(),
       grader: GRADER,
       signal: new AbortController().signal,
       report: () => {},
@@ -372,8 +371,9 @@ describe('evalFingerprints', () => {
       return loaded({ properties: { q: { type: 'string' } } });
     });
     const all = await evalFingerprints({
-      bots: [{ bot: createBot({ ...BASE, tools: [reporting] }), languages: ['en'] }],
-      gateway: gateway(),
+      bots: [
+        { bot: createBot({ ...BASE, tools: [reporting] }), languages: ['en'], gateway: gateway() },
+      ],
       grader: GRADER,
       signal: new AbortController().signal,
       report: (error) => reports.push(error),
@@ -397,8 +397,7 @@ describe('evalFingerprints', () => {
     const bot = createBot({ ...BASE, knowledge: { vectorStoreId: 'vs_1' } });
     await expect(
       evalFingerprints({
-        bots: [{ bot, languages: ['en'] }],
-        gateway: leaving,
+        bots: [{ bot, languages: ['en'], gateway: leaving }],
         grader: GRADER,
         signal: cli.signal,
         report: () => {},

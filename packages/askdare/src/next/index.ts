@@ -23,6 +23,8 @@ export { webhookHandoff } from '../handoff/webhook';
 export type { TrustProxy } from '../limits/client-ip';
 export type { OpenAIConversationsOptions } from '../openai/conversations';
 export { openaiConversations } from '../openai/conversations';
+export type { OpenAIProviderOptions } from '../openai/openai-provider';
+export { openai } from '../openai/openai-provider';
 export type { ModelProvider } from '../openai/profiles/model-provider';
 export type {
   OpenRouterModel,

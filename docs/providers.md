@@ -28,13 +28,63 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 4. **Run `npx @boldare/askdare doctor`.** It checks the key and its credit limit, that OpenRouter has each bot's model, and, with one request of 16 tokens, that an upstream provider meets your [routing](#where-messages-go).
 
-The provider holds for all bots of the handler. To run some bots on OpenAI and others on OpenRouter, mount two handlers with different `basePath`s. `openaiApiKey` and `provider` can't be set together.
+`openaiApiKey` and `provider` can't be set together.
+
+### A provider and a key per bot
+
+`provider` also takes a function that picks a provider and a key for each bot ([ADR-0047](adr/0047-native-adapters-and-state.md)), and `openai()` gives OpenAI with a key of its own:
+
+```ts
+import { createChatHandler, type ModelProvider, openai, openRouter } from '@boldare/askdare/next';
+
+const docs = openai(); // OPENAI_API_KEY
+const customers = new Map<string, ModelProvider>(); // one handle per key
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  conversations: postgresConversations(),
+  files: { store: s3Files() }, // for bots with attachments
+  provider: async ({ botId }) => {
+    if (botId === 'docs') return docs;
+    const apiKey = await keyFor(botId); // your own lookup: it throws when there is none
+    const known = customers.get(apiKey) ?? openRouter({ apiKey, models });
+    customers.set(apiKey, known);
+    return known;
+  },
+});
+```
+
+- **The bot's ID and nothing else.** The function gets `{ botId }` of a bot you registered, never the request, the visitor or the page, so a visitor can't steer it ([ADR-0004](adr/0004-threat-model.md)).
+- **No silent default.** A bot without a provider is never moved to another account. It answers `bot_unavailable`, and the log names the bot, never what the function threw or returned, which could hold a key:
+
+  | When the function | The log says |
+  | --- | --- |
+  | returns `undefined` | `The provider resolver returned no provider for bot "<id>".` |
+  | throws or rejects | `The provider resolver failed for bot "<id>".` |
+  | returns something that isn't a provider | `The provider resolver returned something other than a provider for bot "<id>".` |
+  | takes longer than 10 seconds | `The provider resolver took longer than 10 s for bot "<id>".` |
+
+- **Called for each operation that needs a model:** a message, an upload to OpenAI Files, a recording, the input checks of a live message or a form's values, an eval case and `doctor`. askdare doesn't keep the answer, so a rotated key works at once. Cache your own lookups, and return the same handle while the key is the same: each new handle gets a client of its own.
+- **What it needs:** a `conversations` store that keeps items (`openaiConversations()` is refused, since it is tied to one key), and `files` for bots with attachments, since `sweep()` deletes files without knowing their bot and couldn't pick a key for OpenAI Files. `openaiApiKey` can't be set. `createChatHandler` throws at startup otherwise.
+- **Checked per bot.** The refusals of [What works, and what doesn't](#what-works-and-what-doesnt) come when a bot first gets a provider, once per bot and handle, and answer `bot_unavailable` instead of stopping the app. `npx @boldare/askdare doctor` resolves every bot and checks each with its own provider and key, so a deploy can find them first.
+- **The model stays the bot's.** Model IDs differ between providers, so a bot that moves changes `model` and `provider` together.
+- **Changing a bot's key** loses its earlier reasoning and nothing else: a provider drops reasoning that another account wrote. A bot's `knowledge.vectorStoreId` must be in the project of its key. `openaiEmbedder()` keeps its own key. Files sent to OpenAI Files before the move expire there within 30 days.
+- **Restrict each key** to what askdare needs, and give it a spend limit ([ADR-0004](adr/0004-threat-model.md)): one process now holds the keys of several accounts.
+
+`openai()` takes two options:
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `apiKey` | `process.env.OPENAI_API_KEY` | Read on the first request. A given key is the only setting taken: no organization, project, base URL or custom headers come from the environment. Given but `undefined` or empty, the bot answers `bot_unavailable` and `OPENAI_API_KEY` is never read |
+| `baseURL` | `https://api.openai.com/v1` | An https URL, or http on this machine. Without `apiKey`, `OPENAI_BASE_URL` applies when `baseURL` is unset |
+
+With `openai()`, vector stores, moderation, voice, web search and compaction run on its key, and it never follows a redirect. Like a function, it needs a store that keeps items and `files` for attachments, and `openaiApiKey` can't be set.
 
 ### Options
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `apiKey` | `process.env.OPENROUTER_API_KEY` | Read on the first request, so `next build` needs no key |
+| `apiKey` | `process.env.OPENROUTER_API_KEY` | Read on the first request, so `next build` needs no key. Given but `undefined` or empty, the bot answers `bot_unavailable` and `OPENROUTER_API_KEY` is never read |
 | `models` | `{}` | How each model behaves; see below |
 | `routing` | `{ zdr: true, dataCollection: 'deny' }` | Which upstream providers may get your visitors' messages; see [Where messages go](#where-messages-go) |
 | `baseURL` | `https://openrouter.ai/api/v1` | `https://eu.openrouter.ai/api/v1` keeps processing in the EU. It needs OpenRouter's Business or Enterprise plan |
@@ -50,7 +100,7 @@ The provider holds for all bots of the handler. To run some bots on OpenAI and o
 
 ## What works, and what doesn't
 
-Answers, your tools, MCP tools, your own knowledge index, reply options, handoff, forms, live chat, output checks, prompt versions, budgets and eval run through the same code as on OpenAI. What only OpenAI has isn't there, and `createChatHandler` refuses to start with it, naming the bot and what to do:
+Answers, your tools, MCP tools, your own knowledge index, reply options, handoff, forms, live chat, output checks, prompt versions, budgets and eval run through the same code as on OpenAI. What only OpenAI has isn't there, and `createChatHandler` refuses to start with it, naming the bot and what to do. With a [provider function](#a-provider-and-a-key-per-bot), the bot answers `bot_unavailable` with the same words when it first gets OpenRouter:
 
 | Refused | Use instead |
 | --- | --- |

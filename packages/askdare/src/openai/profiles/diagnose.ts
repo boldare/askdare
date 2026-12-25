@@ -43,26 +43,31 @@ interface KeyInfo {
 
 const usd = (value: number): string => `${value.toFixed(2)} USD`;
 
-function keyCheck(profile: ProviderProfile, info: KeyInfo): DoctorCheck {
+/** What the doctor calls the key: its variable, or the option it was given as. */
+function keyName(profile: ProviderProfile, givenKey: boolean): string {
+  return givenKey ? `The apiKey given to ${profile.factory}()` : profile.keyVariable;
+}
+
+function keyCheck(profile: ProviderProfile, info: KeyInfo, key: string): DoctorCheck {
   const { limit, limit_remaining: remaining } = info;
   if (typeof limit !== 'number') {
     return {
       status: 'warn',
-      title: `${profile.keyVariable} is valid, but it has no credit limit.`,
+      title: `${key} is valid, but it has no credit limit.`,
       fix: `Give the key a credit limit at ${profile.label}, so a leaked key or a runaway loop can't spend the whole balance.`,
     };
   }
   if (typeof remaining !== 'number') {
-    return { status: 'ok', title: `${profile.keyVariable} is valid, with a credit limit.` };
+    return { status: 'ok', title: `${key} is valid, with a credit limit.` };
   }
   return remaining > 0
     ? {
         status: 'ok',
-        title: `${profile.keyVariable} is valid, with ${usd(remaining)} of its ${usd(limit)} limit left.`,
+        title: `${key} is valid, with ${usd(remaining)} of its ${usd(limit)} limit left.`,
       }
     : {
         status: 'fail',
-        title: `${profile.keyVariable} has used up its ${usd(limit)} credit limit.`,
+        title: `${key} has used up its ${usd(limit)} credit limit.`,
         fix: `Raise the key's limit at ${profile.label}, or wait for it to reset.`,
       };
 }
@@ -102,21 +107,32 @@ async function modelCheck(
 /**
  * Live checks for `askdare doctor` on a provider profile (ADR-0042, decision 5): the key and its
  * limit, and the model, both free, then one 16-token response with a turn's own fields, which
- * shows that an upstream meets the routing.
+ * shows that an upstream meets the routing. `givenKey`: the app gave the key to the factory, so the
+ * checks don't name the environment variable.
  */
 export async function diagnoseProfile(
   client: OpenAI,
   profile: ProviderProfile,
   request: DiagnoseRequest,
+  givenKey = false,
 ): Promise<readonly DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
   try {
     const { data } = await client.get<{ data?: KeyInfo }>('/key', OPTIONS);
-    checks.push(keyCheck(profile, data ?? {}));
+    checks.push(keyCheck(profile, data ?? {}, keyName(profile, givenKey)));
   } catch (error) {
     const check = failed(profile, 'check the API key', error);
     // Every other request would fail the same way.
-    if (error instanceof APIError && error.status === 401) return [check];
+    if (error instanceof APIError && error.status === 401) {
+      return [
+        givenKey
+          ? {
+              ...check,
+              fix: `Check the key the app passes to ${profile.factory}() for this bot, and that it is not disabled or expired.`,
+            }
+          : check,
+      ];
+    }
     checks.push(check);
   }
   const model = await modelCheck(client, profile, request.model);

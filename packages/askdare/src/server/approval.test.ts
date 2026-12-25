@@ -139,6 +139,7 @@ const bot: Bot = createBot({ id: 'support', model: 'm', instructions: 'Help.', t
 
 function makeHandler(): RequestHandler {
   return createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [bot],
     basePath: '/api/chat',
     assets,

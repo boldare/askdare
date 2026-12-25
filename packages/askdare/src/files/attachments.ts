@@ -72,7 +72,7 @@ export function filesByPlace(ids: readonly string[]): {
 export async function deleteAttachmentFiles(
   ids: readonly string[],
   places: {
-    readonly gateway: () => ModelGateway;
+    readonly gateway: () => Pick<ModelGateway, 'deleteFiles'>;
     readonly files?: FileStore | undefined;
     readonly onError: (error: AskdareError) => void;
   },

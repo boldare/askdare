@@ -177,6 +177,14 @@ export function fromOpenAIError(
       retryAfterMs: retryAfterMs(error.headers),
     });
   }
+  // Only clients made by openai() refuse redirects, so only they see one (ADR-0047, decision 7).
+  if (error instanceof APIError && Math.floor((error.status ?? 0) / 100) === 3) {
+    const cause = Object.assign(redacted(error), {
+      advice:
+        "OpenAI's address answered with a redirect, which askdare doesn't follow: it would send the conversation somewhere else. Check baseURL in openai().",
+    });
+    return new AskdareError('bot_unavailable', { cause });
+  }
   if (error instanceof NotFoundError) {
     // Verified live (spike S1): a misconfigured model answers 404 `model_not_found`, a deleted
     // conversation answers 404 "Conversation with id '…' not found". Only the latter resets the chat.

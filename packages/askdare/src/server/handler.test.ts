@@ -202,6 +202,7 @@ beforeAll(async () => {
     },
   };
   handler = createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [bot, filesBot, docsBot, voiceBot, tightVoiceBot, multilingualBot, secretiveBot],
     basePath: '/api/chat',
     assets,
@@ -262,6 +263,7 @@ describe('static routes', () => {
 
   it('makes browsers revalidate the loader in development', async () => {
     const development = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -331,6 +333,7 @@ describe('static routes', () => {
   describe("a bot's own page in the iframe (ADR-0018)", () => {
     const framed = (gallery = false) =>
       createRequestHandler({
+        openaiFiles: () => gateway,
         bots: [
           createBot({ id: 'own', model: 'm', instructions: 'x', embedPath: '/askdare/own' }),
           createBot({
@@ -382,6 +385,7 @@ describe('static routes', () => {
       for (const embedPath of ['/api/chat', '/api/chat/embed/own']) {
         expect(() =>
           createRequestHandler({
+            openaiFiles: () => gateway,
             bots: [createBot({ id: 'own', model: 'm', instructions: 'x', embedPath })],
             basePath: '/api/chat',
             assets,
@@ -478,6 +482,7 @@ describe('GET /config/<bot>', () => {
   let configHandler: RequestHandler;
   beforeAll(() => {
     configHandler = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [texts, fixed],
       basePath: '/api/chat',
       assets,
@@ -844,6 +849,7 @@ describe('doctor: tool checks', () => {
       tools: [tool('crm__a'), tool('crm__b')],
     });
     const own = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [toolBot],
       basePath: '/api/chat',
       assets,
@@ -873,6 +879,7 @@ describe('doctor: tool checks', () => {
 describe('doctor: the handoff transport', () => {
   const reportWith = async (onHandoff: HandoffTransport) => {
     const own = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [
         createBot({ id: 'first', model: 'test-model', instructions: 'x', handoff: true }),
         createBot({ id: 'second', model: 'test-model', instructions: 'x', handoff: true }),
@@ -943,6 +950,7 @@ describe('doctor: the handoff transport', () => {
 describe('doctor: the turn log', () => {
   const run = async (resume: TurnEventLog, development = false) => {
     const own = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -1005,6 +1013,7 @@ describe('locale', () => {
 describe('limits', () => {
   it('answers 429 with Retry-After when a visitor sends too fast', async () => {
     const limited = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [
         createBot({
           id: 'support',
@@ -1037,6 +1046,7 @@ describe('limits', () => {
   it('reserves no tokens when OpenAI is not set up', async () => {
     const store = memoryStore();
     const unconfigured = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -1061,6 +1071,7 @@ describe('limits', () => {
 
   it('answers 503 when the kill switch is on', async () => {
     const disabled = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -1246,6 +1257,7 @@ describe('conversation history and deletion', () => {
       const onError = vi.fn();
       const visitor = new AbortController();
       const failing = createRequestHandler({
+        openaiFiles: () => gateway,
         bots: [bot],
         basePath: '/api/chat',
         assets,
@@ -1297,6 +1309,7 @@ describe('conversation history and deletion', () => {
       ],
     });
     const withReplies = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [booking],
       basePath: '/api/chat',
       assets,
@@ -1341,6 +1354,7 @@ describe('conversation history and deletion', () => {
     const readers: unknown[] = [];
     const handler = (ui: boolean) =>
       createRequestHandler({
+        openaiFiles: () => gateway,
         bots: [
           createBot({ id: 'support', model: 'test-model', instructions: 'x', tools: [tool(ui)] }),
         ],
@@ -1403,6 +1417,7 @@ describe('conversation history and deletion', () => {
     });
     const readers: (RepliesReader | undefined)[] = [];
     const withBoth = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [both],
       basePath: '/api/chat',
       assets,
@@ -1560,6 +1575,7 @@ describe('feedback', () => {
 
   beforeAll(() => {
     rated = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot, quietBot],
       basePath: '/api/chat',
       assets,
@@ -1947,6 +1963,7 @@ describe('an item store (stateless turns)', () => {
 
   beforeAll(() => {
     items = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -2039,6 +2056,7 @@ describe('an item store (stateless turns)', () => {
           : { action: 'allow' },
     });
     const guarded = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [guardedBot],
       basePath: '/api/chat',
       assets,
@@ -2103,6 +2121,7 @@ describe('history pages (ADR-0024, decision 7)', () => {
 
   beforeAll(() => {
     paged = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,

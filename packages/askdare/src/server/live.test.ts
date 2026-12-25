@@ -112,6 +112,7 @@ function makeHandler(bots: readonly Bot[], extra: Partial<HandlerConfig> = {}): 
     onError: () => {},
   });
   return createRequestHandler({
+    openaiFiles: () => gateway,
     bots,
     basePath: '/api/chat',
     assets,
@@ -1637,8 +1638,9 @@ describe('the token reservation after a live chat', () => {
 
 describe("the bot's input checks on the visitor's live messages", () => {
   const sent = () => channel.calls.flatMap((call) => (call.kind === 'send' ? [call.text] : []));
+  /** What the conversation keeps, without the items' random IDs, which can hold any digits. */
   const stored = async (visitor: Visitor): Promise<string> =>
-    JSON.stringify(await everything(visitor.conversationId));
+    JSON.stringify((await everything(visitor.conversationId)).map(({ id: _id, ...item }) => item));
   /** The fake gateway with moderation, which flags what `flag` matches. */
   const moderated = (flag: RegExp, seen: string[][] = []) => ({
     gateway: (): ModelGateway => ({

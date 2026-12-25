@@ -1734,12 +1734,41 @@ interface OpenAIConversationsOptions {
 export declare function openaiConversations(options?: OpenAIConversationsOptions): ConversationStore;
 declare const MODEL_PROVIDER: unique symbol;
 /**
- * A model provider other than OpenAI, for `createChatHandler({ provider })` (ADR-0042). Made by a
- * factory such as `openRouter()`; an app passes it on and can't read or build one.
+ * A model provider for `createChatHandler({ provider })` (ADR-0042, ADR-0047), made by a factory
+ * such as `openai()` or `openRouter()`. An app passes it on and can't read or build one.
  */
 interface ModelProvider {
   readonly [MODEL_PROVIDER]: true;
 }
+interface OpenAIProviderOptions {
+  /**
+   * Default `process.env.OPENAI_API_KEY`, read on the first request. A key given here is the only
+   * setting taken: the organization, project, base URL and custom headers don't come from the
+   * environment. Given as `undefined` or empty, the bot answers `bot_unavailable`.
+   */
+  readonly apiKey?: string | undefined;
+  /** Default `https://api.openai.com/v1`, or `OPENAI_BASE_URL` when `apiKey` isn't given. */
+  readonly baseURL?: string | undefined;
+}
+/**
+ * Runs bots on OpenAI with a key of their own (ADR-0047):
+ *
+ * ```ts
+ * createChatHandler({
+ *   bots,
+ *   conversations: postgresConversations(),
+ *   provider: openai({ apiKey: process.env.SUPPORT_OPENAI_KEY }),
+ * });
+ * ```
+ *
+ * A provider function can return a different one for each bot. Return the same handle while the
+ * key is the same, since each handle has its own client.
+ *
+ * Vector stores, moderation, voice and web search run on that key. It needs a conversation store
+ * that keeps items, and `files` for attachments. It never follows a redirect. See
+ * docs/providers.md.
+ */
+export declare function openai(options?: OpenAIProviderOptions): ModelProvider;
 /** How one model behaves on OpenRouter. Copy a verified model's entry from the docs. */
 interface OpenRouterModel {
   /**
@@ -1766,8 +1795,11 @@ interface OpenRouterRouting {
   readonly dataCollection?: "deny" | "allow";
 }
 interface OpenRouterOptions {
-  /** Default `process.env.OPENROUTER_API_KEY`, read on the first request. */
-  readonly apiKey?: string;
+  /**
+   * Default `process.env.OPENROUTER_API_KEY`, read on the first request. A key given here is the
+   * only one used: given as `undefined` or empty, the bot answers `bot_unavailable`.
+   */
+  readonly apiKey?: string | undefined;
   /**
    * Default `https://openrouter.ai/api/v1`. `https://eu.openrouter.ai/api/v1` keeps processing in
    * the EU, on OpenRouter's Business and Enterprise plans.
@@ -1788,7 +1820,7 @@ interface OpenRouterOptions {
   };
 }
 /**
- * Runs the handler's bots on OpenRouter instead of OpenAI (ADR-0042):
+ * Runs bots on OpenRouter instead of OpenAI (ADR-0042):
  *
  * ```ts
  * createChatHandler({
@@ -1798,9 +1830,10 @@ interface OpenRouterOptions {
  * });
  * ```
  *
- * It needs a conversation store of your own, and `createChatHandler` refuses bots that use what
- * only OpenAI has. By default, conversations go only to upstream providers that neither keep them
- * nor train on them. See docs/providers.md.
+ * A provider function can return it for some bots only. It needs a conversation store of your
+ * own, and bots that use what only OpenAI has are refused: at startup, or with a provider function
+ * when the bot first gets it. By default, conversations go only to upstream providers that neither
+ * keep them nor train on them. See docs/providers.md.
  */
 export declare function openRouter(options?: OpenRouterOptions): ModelProvider;
 /** One source of an answer, as the visitor saw it under the answer. */
@@ -1951,11 +1984,17 @@ interface ChatHandlerOptions {
   /** Default `process.env.OPENAI_API_KEY`. */
   readonly openaiApiKey?: string;
   /**
-   * The model provider the handler's bots run on, such as `openRouter()` (ADR-0042). OpenAI when
-   * unset. Another provider needs a `conversations` store that keeps items, and bots that use what
-   * only OpenAI has are refused here: see docs/providers.md. Not together with `openaiApiKey`.
+   * The model provider the bots run on (ADR-0042, ADR-0047): one for all, such as `openRouter()`
+   * or `openai({ apiKey })`, or a function that picks one for each bot from its ID. OpenAI with
+   * `OPENAI_API_KEY` when unset. A function runs for every operation that needs a model, and the
+   * bot answers `bot_unavailable` when it returns no provider, throws or takes longer than 10 s.
+   * A provider needs a `conversations` store that keeps items, and bots that use what it lacks are
+   * refused at startup, or with a function when they first get that provider: see
+   * docs/providers.md. Not together with `openaiApiKey`.
    */
-  readonly provider?: ModelProvider;
+  readonly provider?: ModelProvider | ((context: {
+    readonly botId: string;
+  }) => ModelProvider | Promise<ModelProvider>);
   /** Token secret, at least 32 characters. Default `process.env.CHAT_SECRET`. */
   readonly secret?: string;
   /** Former secrets still accepted during rotation. Default: comma-separated `process.env.CHAT_SECRET_PREVIOUS`. */
@@ -2230,7 +2269,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, LiveChannel, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, LiveChannel, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { ChatAttachments, ChatConfig, ChatForm, ChatFormField, ChatFormOption, ChatHumanCheck, ChatLook, ChatStyles, ChatWidget, FormFieldErrors, FormFieldType, FormPurpose, Link, LinkProps, PresetName, ThemeVariants, ToolRendererProps, ToolRenderers, ToolResults, ToolResultsProps } from "./tool-results.js";

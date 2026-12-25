@@ -46,7 +46,7 @@ export interface ChatSweepResult {
 
 export interface SweepDependencies {
   readonly conversations: ConversationStore;
-  readonly gateway: () => ModelGateway;
+  readonly gateway: () => Pick<ModelGateway, 'deleteFiles'>;
   /** The app's file store and how many days its files are kept (ADR-0037). */
   readonly files?: { readonly store: FileStore; readonly retentionDays: number } | undefined;
   readonly admin?: { readonly writer: AdminWriter; readonly retentionDays: number } | undefined;

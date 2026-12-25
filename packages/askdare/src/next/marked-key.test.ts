@@ -1,0 +1,256 @@
+/*
+ * ADR-0047, decision 7: a marked key goes through every failure of a provider and its function,
+ * and must show up in no log line, hook report, HTTP response or doctor report.
+ */
+import { inspect } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type BotDefinition, defineBot } from '../bot/define-bot';
+import { memoryConversations } from '../conversations/memory';
+import { openai } from '../openai/openai-provider';
+import type { ModelProvider } from '../openai/profiles/model-provider';
+import { openRouter } from '../openai/profiles/open-router';
+import { dictation, doctor, message, pending, SECRET, settle } from './chat-test-kit';
+import {
+  type ChatHandlerOptions,
+  createChatHandler,
+  type RouteHandler,
+} from './create-chat-handler';
+
+vi.mock('next/server.js', () => ({
+  after: (work: Promise<unknown>) => {
+    pending.push(work);
+  },
+}));
+
+const MARKER = 'Mk7Qz2Wx9Lp4Rt6Yv8Bn3Hd5Jf0Gs1Ka';
+const OPENAI_KEY = `sk-proj-${MARKER}`;
+const OR_KEY = `sk-or-v1-${MARKER}`;
+const MODEL = 'vendor/model';
+
+const definition = (id: string, extra: Partial<BotDefinition> = {}) =>
+  defineBot({ id, model: MODEL, instructions: 'Be brief.', ...extra } as BotDefinition);
+
+/** Upstream answers that quote the key they were sent, as some error messages do. */
+type Upstream = (authorization: string) => Response;
+
+const quoting =
+  (status: number): Upstream =>
+  (authorization) =>
+    Response.json(
+      {
+        error: {
+          message: `Incorrect API key provided: ${authorization}.`,
+          type: 'invalid_request_error',
+          code: null,
+        },
+      },
+      { status, headers: { 'retry-after-ms': '1' } },
+    );
+
+const redirecting: Upstream = (authorization) =>
+  new Response(`Moved for ${authorization}`, {
+    status: 307,
+    headers: { location: `https://elsewhere.example.com/?key=${authorization}` },
+  });
+
+/** What a scenario sends, and which part of the app it reaches. */
+interface Scenario {
+  readonly bots: readonly ReturnType<typeof definition>[];
+  readonly provider: NonNullable<ChatHandlerOptions['provider']>;
+  readonly upstream?: Upstream | 'unreachable';
+  readonly action: 'message' | 'dictation' | 'doctor';
+}
+
+const thrown = (): never => {
+  const error = new Error(`The lookup failed for ${MARKER}.`);
+  error.name = `Lookup${MARKER}`;
+  throw Object.assign(error, { key: MARKER, apiKey: OPENAI_KEY });
+};
+
+const support = definition('support');
+const moderated = definition('support', { moderation: { model: 'omni-moderation' } });
+const voiced = definition('support', { voice: { model: 'gpt-transcribe', maxSeconds: 10 } });
+const models = { [MODEL]: {} };
+
+const statuses = [401, 402, 429, 500];
+const upstreams: [string, Upstream | 'unreachable'][] = [
+  ...statuses.map((status): [string, Upstream] => [`${status}`, quoting(status)]),
+  ['a redirect', redirecting],
+  ['a connection error', 'unreachable'],
+];
+const providers: [string, () => ModelProvider][] = [
+  ['openai({ apiKey })', () => openai({ apiKey: OPENAI_KEY })],
+  ['openRouter({ apiKey })', () => openRouter({ apiKey: OR_KEY, models })],
+];
+
+const scenarios: [string, Scenario][] = [
+  ['a function that throws', { bots: [support], provider: thrown, action: 'message' }],
+  [
+    'a function that rejects',
+    { bots: [support], provider: async () => thrown(), action: 'message' },
+  ],
+  [
+    'a function that returns undefined',
+    {
+      bots: [support],
+      provider: (() => undefined) as unknown as Scenario['provider'],
+      action: 'message',
+    },
+  ],
+  [
+    'a function that returns the key',
+    {
+      bots: [support],
+      provider: (() => OPENAI_KEY) as unknown as Scenario['provider'],
+      action: 'message',
+    },
+  ],
+  [
+    'a provider the bot fails its check on',
+    { bots: [moderated], provider: () => openRouter({ apiKey: OR_KEY }), action: 'message' },
+  ],
+  [
+    "openai({ apiKey: '' })",
+    { bots: [support], provider: openai({ apiKey: '' }), action: 'message' },
+  ],
+  ...providers.flatMap(([name, provider]) =>
+    upstreams.map(([answer, upstream]): [string, Scenario] => [
+      `${name} answered with ${answer}`,
+      { bots: [support], provider: provider(), upstream, action: 'message' },
+    ]),
+  ),
+  [
+    'a transcription on openai({ apiKey }) answered 401',
+    {
+      bots: [voiced],
+      provider: openai({ apiKey: OPENAI_KEY }),
+      upstream: quoting(401),
+      action: 'dictation',
+    },
+  ],
+  [
+    'the doctor over all of them',
+    {
+      bots: [
+        definition('throws'),
+        definition('nothing'),
+        definition('key'),
+        definition('checked', { moderation: { model: 'omni-moderation' } }),
+        definition('empty'),
+        definition('openai'),
+        definition('openrouter'),
+      ],
+      provider: ({ botId }) => {
+        switch (botId) {
+          case 'throws':
+            return thrown();
+          case 'nothing':
+            return undefined as unknown as ModelProvider;
+          case 'key':
+            return OPENAI_KEY as unknown as ModelProvider;
+          case 'checked':
+            return openRouter({ apiKey: OR_KEY, models });
+          case 'empty':
+            return openai({ apiKey: '' });
+          case 'openai':
+            return openai({ apiKey: OPENAI_KEY });
+          default:
+            return openRouter({ apiKey: OR_KEY, models });
+        }
+      },
+      upstream: quoting(401),
+      action: 'doctor',
+    },
+  ],
+];
+
+/** Everything a scenario left where someone could read it. */
+let seen: string[];
+const show = (value: unknown): string => inspect(value, { depth: Number.POSITIVE_INFINITY });
+
+async function record(response: Response): Promise<void> {
+  seen.push(String(response.status), show([...response.headers.entries()]));
+  seen.push(await response.text());
+}
+
+beforeEach(() => {
+  seen = [];
+  pending.length = 0;
+  vi.stubEnv('CHAT_SECRET', SECRET);
+  vi.stubEnv('CHAT_SECRET_PREVIOUS', '');
+  vi.stubEnv('IDENTITY_SECRET', '');
+  vi.stubEnv('ASKDARE_DISABLED', '');
+  vi.stubEnv('OPENAI_API_KEY', '');
+  vi.stubEnv('OPENROUTER_API_KEY', '');
+  for (const level of ['error', 'warn', 'log', 'info', 'debug'] as const) {
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+      seen.push(show(args));
+    });
+  }
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+async function run(scenario: Scenario, hooks: boolean): Promise<void> {
+  const { upstream } = scenario;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+    const authorization = new Headers(init?.headers).get('authorization') ?? '';
+    if (upstream === 'unreachable') throw new TypeError(`fetch failed: ${authorization}`);
+    return upstream ? upstream(authorization) : Response.json({}, { status: 500 });
+  });
+  const handle: RouteHandler = createChatHandler({
+    bots: scenario.bots,
+    conversations: memoryConversations(),
+    provider: scenario.provider,
+    ...(hooks
+      ? {
+          onError: (report) => void seen.push(show(report)),
+          onUsage: (report) => void seen.push(show(report)),
+        }
+      : {}),
+  }).POST;
+  if (scenario.action === 'doctor') {
+    await record(await doctor(handle));
+  } else {
+    const send = scenario.action === 'message' ? message : dictation;
+    await record(await send(handle, 'support'));
+    await record(await send(handle, 'support'));
+  }
+  await settle();
+}
+
+describe.each(['production', 'development'])('with NODE_ENV=%s', (environment) => {
+  beforeEach(() => {
+    vi.stubEnv('NODE_ENV', environment);
+  });
+
+  it.each(scenarios)(
+    'shows the key nowhere: %s',
+    async (_, scenario) => {
+      for (const hooks of [true, false]) await run(scenario, hooks);
+      expect(seen.length).toBeGreaterThan(0);
+      const everything = seen.join('\n');
+      expect(everything).not.toContain(MARKER);
+    },
+    30_000,
+  );
+});
+
+it('records the marked responses it checks', async () => {
+  vi.stubEnv('NODE_ENV', 'development');
+  await run(
+    {
+      bots: [support],
+      provider: openai({ apiKey: OPENAI_KEY }),
+      upstream: quoting(401),
+      action: 'message',
+    },
+    true,
+  );
+  const everything = seen.join('\n');
+  expect(everything).toContain('bot_unavailable');
+  expect(everything).toContain('sk-…');
+});

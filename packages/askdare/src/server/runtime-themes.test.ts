@@ -61,6 +61,7 @@ const plainBot = createBot({
 
 function handlerFor(bots: readonly Bot[], extra: { gallery?: boolean } = {}) {
   return createRequestHandler({
+    openaiFiles: () => ({ deleteFiles: async () => {} }),
     bots,
     basePath: '/api/chat',
     assets,

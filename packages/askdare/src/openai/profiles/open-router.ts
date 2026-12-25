@@ -1,3 +1,4 @@
+import { checkedBaseURL, invalidOption, knownKeys, parseUrl } from './factory-options';
 import { type ModelProvider, modelProvider } from './model-provider';
 import {
   isOpenRouterRouter,
@@ -40,8 +41,11 @@ export interface OpenRouterRouting {
 }
 
 export interface OpenRouterOptions {
-  /** Default `process.env.OPENROUTER_API_KEY`, read on the first request. */
-  readonly apiKey?: string;
+  /**
+   * Default `process.env.OPENROUTER_API_KEY`, read on the first request. A key given here is the
+   * only one used: given as `undefined` or empty, the bot answers `bot_unavailable`.
+   */
+  readonly apiKey?: string | undefined;
   /**
    * Default `https://openrouter.ai/api/v1`. `https://eu.openrouter.ai/api/v1` keeps processing in
    * the EU, on OpenRouter's Business and Enterprise plans.
@@ -214,36 +218,7 @@ export function openRouterCost(usage: unknown): number | undefined {
 }
 
 function invalid(option: string, problem: string): TypeError {
-  return new TypeError(`[askdare] openRouter(): ${option} ${problem}.`);
-}
-
-/** An unknown key is a typo that would silently leave a default in force. */
-function knownKeys(value: object, keys: readonly string[], option: string): void {
-  const extra = Object.keys(value).find((key) => !keys.includes(key));
-  if (extra !== undefined) {
-    throw invalid(`${option}${extra}`, `is not an option; use ${keys.join(', ')}`);
-  }
-}
-
-function parseUrl(value: unknown): URL | undefined {
-  try {
-    return typeof value === 'string' ? new URL(value) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/;
-
-/** The address the key and every conversation go to: https, or this machine. */
-function checkedBaseURL(value: string): string {
-  const url = parseUrl(value);
-  const safe =
-    url?.protocol === 'https:' || (url?.protocol === 'http:' && LOOPBACK.test(url.hostname));
-  if (!url || !safe || url.username !== '' || url.password !== '' || url.search !== '') {
-    throw invalid('baseURL', `must be an https URL such as ${BASE_URL}`);
-  }
-  return value.replace(/\/+$/, '');
+  return invalidOption('openRouter', option, problem);
 }
 
 function checkedModels(
@@ -253,7 +228,7 @@ function checkedModels(
   for (const [id, entry] of Object.entries(models)) {
     const name = `models["${id}"]`;
     if (typeof entry !== 'object' || entry === null) throw invalid(name, 'must be an object');
-    knownKeys(entry, ['replies', 'promptCache', 'structuredOutputs'], `${name}.`);
+    knownKeys('openRouter', entry, ['replies', 'promptCache', 'structuredOutputs'], `${name}.`);
     const { replies, promptCache, structuredOutputs } = entry;
     if (replies !== undefined && !['after', 'before', 'off'].includes(replies)) {
       throw invalid(`${name}.replies`, "must be 'after', 'before' or 'off'");
@@ -292,7 +267,7 @@ function attributionHeaders(
 }
 
 /**
- * Runs the handler's bots on OpenRouter instead of OpenAI (ADR-0042):
+ * Runs bots on OpenRouter instead of OpenAI (ADR-0042):
  *
  * ```ts
  * createChatHandler({
@@ -302,9 +277,10 @@ function attributionHeaders(
  * });
  * ```
  *
- * It needs a conversation store of your own, and `createChatHandler` refuses bots that use what
- * only OpenAI has. By default, conversations go only to upstream providers that neither keep them
- * nor train on them. See docs/providers.md.
+ * A provider function can return it for some bots only. It needs a conversation store of your
+ * own, and bots that use what only OpenAI has are refused: at startup, or with a provider function
+ * when the bot first gets it. By default, conversations go only to upstream providers that neither
+ * keep them nor train on them. See docs/providers.md.
  */
 export function openRouter(options: OpenRouterOptions = {}): ModelProvider {
   return openRouterWith(OPENROUTER_CAPABILITIES, options);
@@ -315,9 +291,9 @@ export function openRouterWith(
   capabilities: ProfileCapabilities,
   options: OpenRouterOptions = {},
 ): ModelProvider {
-  knownKeys(options, ['apiKey', 'baseURL', 'models', 'routing', 'attribution'], '');
+  knownKeys('openRouter', options, ['apiKey', 'baseURL', 'models', 'routing', 'attribution'], '');
   const { zdr = true, dataCollection = 'deny' } = options.routing ?? {};
-  knownKeys(options.routing ?? {}, ['zdr', 'dataCollection'], 'routing.');
+  knownKeys('openRouter', options.routing ?? {}, ['zdr', 'dataCollection'], 'routing.');
   if (typeof zdr !== 'boolean') throw invalid('routing.zdr', 'must be true or false');
   if (dataCollection !== 'deny' && dataCollection !== 'allow') {
     throw invalid('routing.dataCollection', "must be 'deny' or 'allow'");
@@ -325,11 +301,13 @@ export function openRouterWith(
   const routing = { zdr, data_collection: dataCollection };
   return modelProvider({
     apiKey: options.apiKey,
+    keyGiven: Object.hasOwn(options, 'apiKey'),
     profile: openResponses({
       id: 'openrouter',
       label: 'OpenRouter',
+      factory: 'openRouter',
       keyVariable: 'OPENROUTER_API_KEY',
-      baseURL: checkedBaseURL(options.baseURL ?? BASE_URL),
+      baseURL: checkedBaseURL('openRouter', options.baseURL ?? BASE_URL, BASE_URL),
       headers: attributionHeaders(options.attribution),
       capabilities,
       models: checkedModels(options.models ?? {}),

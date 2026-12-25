@@ -69,7 +69,7 @@ export function createOpenAIGateway(options: OpenAIGatewayOptions): ModelGateway
 
     compact: (request) => compactConversation(client, request),
 
-    diagnose: (request) => diagnoseBot(client, request),
+    diagnose: (request) => diagnoseBot(client, request, options.givenKey === true),
 
     grade: (request) => grade(client, request),
 

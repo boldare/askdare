@@ -91,6 +91,7 @@ const gateway: ModelGateway = {
 /** A deploy of the app with this definition of the bot. */
 const deploy = (changes: Partial<BotDefinition> = {}): RequestHandler =>
   createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [supportBot(changes)],
     basePath: '/api/chat',
     assets,

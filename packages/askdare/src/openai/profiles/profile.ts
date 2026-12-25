@@ -79,6 +79,8 @@ export interface ProviderProfile {
   readonly label: string;
   /** The environment variable its API key is read from. */
   readonly keyVariable: string;
+  /** The factory an app calls, such as `openRouter`, to name a key given to it. */
+  readonly factory: string;
   readonly baseURL: string;
   /** Sent with every request. */
   readonly headers: Readonly<Record<string, string>>;
