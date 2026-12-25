@@ -33,6 +33,7 @@
   - an unavailable source must not leave a default launcher in caches: answer it `no-store`. s12's prototype got this wrong;
   - decide how long a stored bot's loader may be served stale. A code bot's is 5 minutes, then up to a day, which makes an off switch slow.
 - **The console, `doctor` and `eval`** read the list from the registry. Live chat asks for the live bots per event.
+- **The provider resolver** (ADR-0047, decision 5) is told `revision` beside `botId`, for a bot from the source only, so a draft can run on another provider than the live bot ([ADR-0046](../docs/adr/0046-studio-clients.md), section 2). If 0.10's resolver isn't built yet, the task that builds it adds the field instead.
 - **Docs:** a page on keeping bots in your own table, with a source of about 30 lines that checks unknown keys.
 
 The prototype on the local branch `spike/s12-studio-prototype` shows the shape. Don't merge it: it had no review, and it also holds a shared budget and a `liveScope` option that don't belong here.
@@ -45,7 +46,7 @@ The prototype on the local branch `spike/s12-studio-prototype` shows the shape. 
 
 ## Definition of Done
 
-- [ ] Unit tests: freshness, a failed and a hanging source, a revision that doesn't load, an ID in both places, a bot off (with a visitor deleting their conversation), deleted and unknown, a turn in progress across a new revision, and 1,000 unknown IDs making one read
+- [ ] Unit tests: freshness, a failed and a hanging source, a revision that doesn't load, an ID in both places, a bot off (with a visitor deleting their conversation), deleted and unknown, a turn in progress across a new revision, 1,000 unknown IDs making one read, and the resolver getting the revision for a source's bot and none for a code bot
 - [ ] A test that the check function refuses what startup refuses, for each check
 - [ ] Existing tests pass unchanged
 - [ ] The API snapshot, ADR-0006, docs and a minor changeset
