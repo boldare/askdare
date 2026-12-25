@@ -354,7 +354,7 @@ Every record carries the [prompt version](prompt-versions.md) that answered, `de
 
 - **Where it lives:** your Postgres or Upstash database. Name its host in your privacy notice, as for [your own conversation store](privacy.md#with-your-own-conversation-store).
 - **What is personal data:** ratings' comments and transcripts are what visitors wrote; pseudonyms and conversation IDs link records to a visitor. Daily totals hold none.
-- **Erasure:** a visitor who starts a new conversation deletes it, and its records go with it, in the same request. A sweep does the same for idle conversations. An `owner` deletes one on request from the console ([Deletion requests](#deletion-requests)). Without the console, find the person's conversations by pseudonym (`visitor`) and delete each with your conversation store's tools and `store.deleteConversation(conversationId)`.
+- **Erasure:** a visitor who starts a new conversation deletes it, and its records go with it, in the same request. A sweep does the same for idle conversations. An `owner` deletes one on request from the console ([Deletion requests](#deletion-requests)). At OpenAI, the default conversation store, [the messages themselves stay](privacy.md#what-deleting-does-at-openai). Without the console, find the person's conversations by pseudonym (`visitor`) and delete each with your conversation store's tools and `store.deleteConversation(conversationId)`.
 - **Retention:** `retentionDays`, applied by your scheduled `sweep()`.
 - **Who sees it:** transcripts and comments, whoever signs in to the console as a `reviewer` or above, for their bots ([Roles](#roles)); a `viewer` sees daily totals only. Treat `ADMIN_SECRET` and the `allow` list like access to your database.
 
@@ -367,7 +367,7 @@ When someone asks you to delete what they wrote to a bot, an `owner` deletes the
 1. **Find it.** In **Conversations**, pick the bot and look for the day the person names. Open the reviews to find the one with what they wrote: with `admin.transcripts: true` every review has its text; without it, a review shows what the conversation store still holds. The list covers the last `retentionDays`; older records were already swept.
 2. **Delete it.** In its review, **Delete** asks first, then deletes, in this order, the same as a visitor's own delete or a sweep:
    - its admin records: turns, ratings with their comments, and the transcript;
-   - the conversation in your conversation store, at OpenAI with the default store;
+   - the conversation in your conversation store. With the default store, at OpenAI, this [doesn't erase its messages](privacy.md#what-deleting-does-at-openai);
    - the files the visitor attached in it.
 
    It can't be undone. The daily totals keep counting it: they hold no conversation, visitor or text.

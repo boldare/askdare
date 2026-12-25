@@ -100,7 +100,7 @@ The library can't do these for you. [The going-public guide](docs/going-public.m
 4. A **shared rate-limit store** (`@boldare/askdare-upstash`) when more than one instance serves traffic.
 5. The right `trustProxy` setting for your hosting.
 6. Instructions with no secrets in them.
-7. A privacy notice, a retention decision (conversations stay in OpenAI until deleted, ADR-0003, or in your own store until you sweep them) and an AI disclosure.
+7. A privacy notice, a retention decision (OpenAI keeps the messages also after their conversation is deleted, ADR-0003; or conversations stay in your own store until you sweep them) and an AI disclosure.
 8. With your own store or transcripts: a database only the app and its maintainers can reach, and a retention for what it keeps.
 9. With a provider profile (T51): a contract with the intermediary, a credit limit on its key, its account's own logging and retention settings, and its name in your privacy notice.
 
