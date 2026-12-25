@@ -225,20 +225,50 @@ mirror?(
 
 ## Build tasks, in order
 
-After l1 and l2, which own the same files, and after g3, g7 and g8 for `handler.ts`. The files are under `packages/askdare/src/` unless they say otherwise.
+Paths are under `packages/askdare/src/` unless they start with another folder. Tests go beside the files they cover. `packages/askdare/api/askdare.api.txt` is generated: each task that changes the public API writes it again, and tasks that run side by side regenerate it on merging.
 
-| Task | Waits for | Owns | Done when |
-| --- | --- | --- | --- |
-| **m0** Slack live check | a test workspace | `spikes/slack-mirror/` | `FINDINGS.md` answers the five questions, and this ADR is amended |
-| **m1** settings, port, note, reference | m0, l2 | `bot/define-bot.ts`, `handoff/live.ts`, `conversations/handoff-notes.ts`, `security/tokens.ts`, `limits/limits.ts`, `testing/` | Options, ranges and startup refusals tested; nothing changes without the setting |
-| **m2** posts after each turn | m1, g3, g7, g8 | a new `server/mirror.ts`, `server/stream-turn.ts`, `server/handoff.ts`, `server/handler.ts`, `turn/item-turn.ts` | Checks, failed turns, limits, both `whenBusy` values, `when`, `identity`, two turns at once, and no content in logs tested |
-| **m3** taking over | m2 | `server/live.ts`, `conversations/history.ts` | A reply during an answer, a second takeover and a reload tested on each store |
-| **m4** the chat | m1; beside m2 | `chat/store.ts`, `chat/reducer.ts`, `chat/config.ts`, `server/public-config.ts`, the texts, `BUDGETS.md` if needed | Reads start and stop as decided, also with `checkSeconds: false`; the notice shows in seven languages |
-| **m5** Slack | m1, l1, l2; beside m2 to m4 | `packages/askdare-slack/` | Posts, `people`, both `takeOver` values, `429` and clean-up tested against the fake Slack |
-| **m6** deletion | m3, m5 | `server/handler.ts` (`deleteOwned`), `server/mirror.ts` | Both `onDelete` values; Slack failing never stops a deletion |
-| **m7** docs and review | all | `docs/handoff.md`, `configuration.md`, `privacy.md`, `costs.md`, `protocol.md`, `THREAT_MODEL.md`, ADR-0006, ADR-0044, the skill, `llms.txt`, `ROADMAP.md` | `/security-review`, and a live run of the whole path |
+| Task | Waits for | Owns |
+| --- | --- | --- |
+| **m0** Slack live check | the maintainer | `spikes/slack-mirror/` |
+| **m1** settings, port, note, reference | m0, l2 | `bot/define-bot.ts`, `handoff/live.ts`, `conversations/handoff-notes.ts`, `security/tokens.ts`, `limits/limits.ts`, `testing/memory-live-channel.ts` |
+| **m2** posts after each turn | m1, g4, g8 | a new `server/mirror.ts`, `server/stream-turn.ts`, `server/handoff.ts`, `server/handler.ts`, `turn/item-turn.ts` |
+| **m3** taking over | m2 | `server/live.ts`, `conversations/history.ts` |
+| **m4** the chat | m1; can run beside m2 and m3 | `chat/store.ts`, `chat/reducer.ts`, `chat/config.ts`, `server/public-config.ts`, `i18n/`, `docs/texts.md` (generated), `BUDGETS.md` if a budget rises |
+| **m5** Slack | m1; can run beside m2 to m4 | `packages/askdare-slack/` |
+| **m6** deletion | m3, m5 | `server/handler.ts` (`deleteOwned`), `server/mirror.ts` |
+| **m7** docs, threat model, review | m4, m6, d1 | `docs/` (`handoff.md`, `configuration.md`, `privacy.md`, `costs.md`, `protocol.md`, `live-testing.md`, ADR-0006, ADR-0044), `THREAT_MODEL.md`, `llms.txt`, `skills/askdare/SKILL.md`, `packages/askdare-slack/README.md`, `ROADMAP.md` |
 
-Each of m1 to m6 has a changeset: a minor of `@boldare/askdare`, of `@boldare/askdare-slack`, or both.
+**Files shared with l1, l2 and the 0.10 tasks.** Some waits are indirect:
+
+| Task | Shares | So it comes after |
+| --- | --- | --- |
+| m1 | `bot/define-bot.ts`, `handoff/live.ts` | l2, which itself waits for l1, g3 and g7. g2 comes before g7 |
+| m1 | `conversations/handoff-notes.ts` | g3, which changes how notes are placed and worded |
+| m2 | `server/handler.ts` | g2, g7, g8, in that order. If g8 slips to a later release, m2 waits for g7 only, and g8 then comes after m6 |
+| m2 | `turn/item-turn.ts`, the turn loop | g3 and g4 |
+| m2, m3 | `server/handoff.ts`, `server/live.ts` | l2 |
+| m5 | `packages/askdare-slack/` | l1 and l2 |
+| m7 | the docs and the threat model | d1 |
+
+The studio's bot source port also changes `server/handler.ts`, so it can't run beside m2 or m6.
+
+**What each task must show:**
+- **m0:** `FINDINGS.md` answers the five questions above, and this ADR is amended where a constant or a default changes.
+- **m1:** every option's range and both startup refusals are tested. Without the setting nothing changes.
+- **m2:** input and output checks, a failed turn, each limit, both `whenBusy` values, `from`, `when`, `identity`, a request in a mirrored conversation, two turns at once, `doctor`'s warning, no content in a log. It also saves the repeated store read of `POST /live` (decision 5).
+- **m3:** a reply during an answer, a second takeover, a reply after 30 days, a reload, and `messages: 'first'` with the rest following through l2's method, on each store the repository tests.
+- **m4:** the reads start and stop as decided, also with `checkSeconds: false`; the "joined" line; the notice in seven languages.
+- **m5:** opening, turns, a request in the same thread, `people`, both `takeOver` values, a `429`, the 4,000 characters and the clean-up, against the fake Slack.
+- **m6:** both `onDelete` values, from the visitor and from the console. A failure in Slack never stops a deletion.
+- **m7:** each option in one table with its default and range, and the consent text of decision 1 if ADR-0050 has landed by then.
+
+m1 to m4 and m6 need a minor changeset for `@boldare/askdare`, and m5 one for `@boldare/askdare-slack`.
+
+**Only the maintainer can do these:**
+- **m0:** provide a Slack test workspace with the app installed, a public test channel and the bot token and signing secret in the environment, and agree to test posts and deletions there. The checks themselves can be scripted. Reading the posts in Slack, on a computer and a phone, is the maintainer's.
+- **After m0:** accept any changed constant or default.
+- **m4:** approve the notice's wording in the seven languages. The bytes measured so far need no approval; more than 1 KiB in one bundle would (ADR-0049).
+- **m7:** run `/security-review`, and try the whole path live: a takeover during an answer, ✋, ✅ and a deletion, with a second person in the channel for `people`.
 
 ## Consequences
 
