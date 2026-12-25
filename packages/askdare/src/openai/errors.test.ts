@@ -21,6 +21,15 @@ const causeOf = (error: Error): Error & Record<string, unknown> =>
   (error as Error & { cause: Error & Record<string, unknown> }).cause;
 
 describe('fromOpenAIError', () => {
+  it('explains a redirect, which only a client of openai() answers with', () => {
+    const error = asAskdare(
+      fromOpenAIError(APIError.generate(307, undefined, undefined, new Headers()), false),
+    );
+    expect(error.code).toBe('bot_unavailable');
+    expect(causeOf(error)).toMatchObject({ status: 307 });
+    expect(causeOf(error)['advice']).toMatch(/redirect.*Check baseURL in openai\(\)/s);
+  });
+
   it('passes askdare errors and aborted turns through unchanged', () => {
     const own = new AskdareError('rate_limited');
     const aborted = new TurnAbortedError('gone');
