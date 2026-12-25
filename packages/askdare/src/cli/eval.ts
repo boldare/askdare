@@ -12,6 +12,7 @@ import {
   evalResultSchema,
   evalVersionsResultSchema,
   FLEX_UNAVAILABLE,
+  OUT_OF_CREDIT,
 } from '../protocol/eval';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { isLocal } from './doctor';
@@ -458,6 +459,13 @@ async function postEval(
         message: `Not run: OpenAI's Flex tier had no capacity after ${FLEX_RETRIES + 1} tries (eval.serviceTier), or the OpenAI project's rate limit was reached. Run again later with a lower --concurrency, or remove eval.serviceTier to pay Standard prices.`,
       });
     }
+    if (code === 'upstream_error' && error.data?.error.params?.['reason'] === OUT_OF_CREDIT) {
+      return withSpent({
+        kind: 'stop',
+        message:
+          'The OpenAI project is out of credit or reached its spend limit. Check its billing and limits in the OpenAI dashboard, then run again.',
+      });
+    }
     if (code === 'rate_limited' && rateLimited < RATE_LIMIT_TRIES) {
       rateLimited += 1;
       await options.sleep(Math.min(Math.max(retryAfter ?? 1_000, 500), 30_000), options.signal);
@@ -510,7 +518,7 @@ function failure(
       );
     case 'upstream_error':
       return stop(
-        "OpenAI calls keep failing: the OpenAI project may be out of credit or quota (check its billing and limits), or OpenAI is down. Check the app's logs.",
+        "OpenAI calls keep failing: OpenAI may be down, or, with an app on an earlier askdare version, the OpenAI project out of credit or quota (check its billing and limits). Check the app's logs.",
       );
     case 'rate_limited':
       return stop(

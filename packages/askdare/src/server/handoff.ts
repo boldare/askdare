@@ -75,6 +75,11 @@ export interface HandoffsConfig {
    * for other bots when there is no `onHandoff`.
    */
   readonly live?: LiveChats | undefined;
+  /**
+   * The bot's input checks for a text the visitor sent in a form (ADR-0022, amended): what the
+   * model may read instead, or a throw when they blocked it. Reports its own failures.
+   */
+  readonly checkInput: (bot: Bot, visitor: HandoffVisitor, text: string) => Promise<string>;
   /** The visible messages of the conversation's latest history page, for `content: 'transcript'`. */
   readonly transcript: (bot: Bot, conversationId: string) => Promise<readonly ChatHandoffMessage[]>;
 }
@@ -256,6 +261,35 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
 
   const subjectOf = (visitor: HandoffVisitor): string =>
     visitor.identity ? `user:${visitor.identity.id}` : visitor.visitorId;
+
+  /**
+   * The `toModel` lines the model may read: text the visitor typed goes through the bot's input
+   * checks first, and a value they block, or can't check in time, is left out. The form itself
+   * still arrives, whole.
+   */
+  const checkedLines = async (
+    bot: Bot,
+    visitor: HandoffVisitor,
+    fields: readonly FormFieldSpec[],
+    values: Readonly<Record<string, string | boolean>>,
+  ): Promise<[string, string][]> => {
+    const { onInput, moderation } = bot.guardrails;
+    const lines = await Promise.all(
+      fields.map(async (field): Promise<[string, string][]> => {
+        const [line] = toModelLines([field], values, visitor.locale);
+        if (!line) return [];
+        // The bot's author wrote a choice's values and the "yes" of a box.
+        const typed = typeof values[field.name] === 'string' && field.type !== 'select';
+        if (!typed || !(onInput || moderation?.input)) return [line];
+        try {
+          return [[line[0], await config.checkInput(bot, visitor, line[1])]];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    return lines.flat();
+  };
 
   /** The handoff's ID: the same for every retry of one handoff, from the call it came from. */
   const handoffId = async (tokens: TokenService, conversationId: string, callId: string) =>
@@ -600,7 +634,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           source,
         });
         const sent: StoredItem[] = [formSentNote(form.name, callId)];
-        const lines = toModelLines(form.fields, checked.values, locale);
+        const lines = await checkedLines(bot, reporter, form.fields, checked.values);
         const values = lines.length > 0 ? [formValuesItem(lines)] : [];
         if (!handoff) {
           await note(conversationId, [...sent, ...values]);

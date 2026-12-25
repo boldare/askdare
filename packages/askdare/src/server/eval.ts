@@ -1,3 +1,4 @@
+import { isBillingCode } from '../billing';
 import { type Bot, offersForms } from '../bot/define-bot';
 import {
   type BotModel,
@@ -32,6 +33,7 @@ import {
   type EvalVersionsResult,
   evalRequestSchema,
   evalVersionsRequestSchema,
+  OUT_OF_CREDIT,
 } from '../protocol/eval';
 import type { ErrorCode, MessageEndReason, ProtocolEvent } from '../protocol/events';
 import { addUsage, ZERO_USAGE } from '../usage';
@@ -220,11 +222,13 @@ const invalid = (message: string): AskdareError => new AskdareError('invalid_inp
 /**
  * An error answer of a run, with the tokens its model calls already spent as
  * `params.spentTokens`, so the CLI's budget counts a failed run too (a later turn, or the grader,
- * can fail after earlier calls were billed).
+ * can fail after earlier calls were billed). An account that can't pay is named as the reason, so
+ * the CLI doesn't take it for an outage.
  */
 function runError(
   code: ErrorCode,
   options: {
+    readonly cause?: unknown;
     readonly retryAfterMs?: number | undefined;
     readonly message?: string | undefined;
     readonly params?: Readonly<Record<string, string | number>> | undefined;
@@ -232,7 +236,13 @@ function runError(
   spent: TokenUsage,
 ): Response {
   const spentTokens = spent.inputTokens + spent.outputTokens;
-  const params = { ...options.params, ...(spentTokens > 0 ? { spentTokens } : {}) };
+  const { cause } = options;
+  const unpaid = cause instanceof Error && 'code' in cause && isBillingCode(cause.code);
+  const params = {
+    ...(unpaid ? { reason: OUT_OF_CREDIT } : {}),
+    ...options.params,
+    ...(spentTokens > 0 ? { spentTokens } : {}),
+  };
   return errorResponse(
     new AskdareError(code, {
       ...(options.retryAfterMs === undefined ? {} : { retryAfterMs: options.retryAfterMs }),
@@ -368,6 +378,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         // The CLI went away: nobody reads the answer, so nothing is reported either.
         if (request.signal.aborted) return errorResponse(new AskdareError('timeout'));
         const turn = newTurn();
+        let cause: unknown;
         last = turn;
         ran += 1;
         const reservation = await reserve(bot, {
@@ -477,7 +488,11 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
           reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),
           // No visitor or IP to count for (ADR-0035, decision 4): the bot's daily count only.
           takeRemoteCall: () => config.limits.takeRemoteCall(bot, {}),
-          onError: report,
+          onError: (error) => {
+            // The event names the failure; only the error holds what the provider answered.
+            if (error.code === 'upstream_error') cause = error.cause;
+            report(error);
+          },
           heartbeatIntervalMs: config.heartbeatIntervalMs,
           waitUntil: (promise) => {
             work = promise;
@@ -497,7 +512,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
           if (ANSWER_ERRORS.has(turn.error.code)) break;
           // Already reported by the turn: answered as it is, not reported again. With its
           // message and params: `reason: 'flex_unavailable'` tells the CLI to wait, not to stop.
-          return runError(turn.error.code, turn.error, usage);
+          return runError(turn.error.code, { ...turn.error, cause }, usage);
         }
         // Only a run whose CLI went away ends a turn without an answer or an error.
         if (turn.end === undefined) return errorResponse(new AskdareError('timeout'));

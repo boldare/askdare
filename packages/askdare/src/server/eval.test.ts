@@ -919,6 +919,24 @@ describe('POST /eval: a run', () => {
     expect(deleted).toEqual(created);
   });
 
+  it.each(['insufficient_quota', 'credit_balance_exhausted'])(
+    'names an account that cannot pay as the reason: %s',
+    async (code) => {
+      script = () => {
+        throw new AskdareError('upstream_error', {
+          cause: Object.assign(new Error('429 quota of org-secret'), { status: 429, code }),
+        });
+      };
+      const response = await runCase(makeHandler([define()]));
+      expect(response.status).toBe(502);
+      const body = await response.text();
+      expect(JSON.parse(body)).toMatchObject({
+        error: { code: 'upstream_error', params: { reason: 'out_of_credit' } },
+      });
+      expect(body).not.toContain('org-secret');
+    },
+  );
+
   it('answers with the tokens a run spent before a later turn failed', async () => {
     script = (request) => {
       if (turns.length === 2) throw new AskdareError('upstream_error');

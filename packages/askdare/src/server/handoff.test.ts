@@ -429,6 +429,7 @@ describe('a handoff the model asks for', () => {
           return new Promise(() => {});
         },
         onError: (error) => reported.push(error.message),
+        checkInput: async (_bot, _visitor, text) => text,
         transcript: async () => [],
       });
       const bot = define({ handoff: true });
@@ -847,6 +848,89 @@ describe('POST /forms', () => {
       { callId: 'call_form', name: 'offer', purpose: 'lead', state: 'sent' },
     ]);
     expectNoValues(SECRET_EMAIL);
+  });
+
+  describe("the bot's input checks on toModel values (ADR-0022, amended)", () => {
+    const wishes = defineForm({
+      name: 'offer',
+      description: 'The visitor wants a sales offer.',
+      title: 'Get an offer',
+      fields: [
+        { name: 'email', type: 'email', label: 'Email', required: true },
+        { name: 'wish', type: 'textarea', label: 'Wish', toModel: true },
+        { name: 'other', type: 'text', label: 'Other', toModel: true },
+        {
+          name: 'topic',
+          type: 'select',
+          label: 'Topic',
+          toModel: true,
+          options: [
+            { value: 'pricing', label: 'Pricing' },
+            { value: 'demo', label: 'A demo' },
+          ],
+        },
+      ],
+    });
+    /** What the next turn's model reads of the conversation. */
+    async function contextAfter(handler: RequestHandler, visitor: Visitor): Promise<string> {
+      let text = '';
+      script = async (request) => {
+        text = JSON.stringify(await request.conversations.context(request.conversationId));
+      };
+      await again(handler, visitor);
+      return text;
+    }
+
+    it('redacts and blocks what the model reads, and still delivers the whole form', async () => {
+      const seen: string[] = [];
+      const bot = define({
+        forms: [wishes],
+        onInput: (text) => {
+          seen.push(text);
+          if (text.includes('4111')) return { action: 'redact', text: 'Card [removed]' };
+          if (text.includes('forbidden')) return { action: 'block' };
+          return { action: 'allow' };
+        },
+      });
+      const handler = makeHandler([bot]);
+      const { visitor, handle } = await shownForm(handler);
+      seen.length = 0;
+      const values = {
+        email: SECRET_EMAIL,
+        wish: 'Card 4111 1111',
+        other: 'a forbidden thing',
+        topic: 'pricing',
+      };
+      expect((await submit(handler, visitor, handle, values)).status).toBe(200);
+      await Promise.all(pending);
+      expect(leads).toEqual([expect.objectContaining({ values })]);
+      // Neither the email, which the model never gets, nor the choice, which the author wrote.
+      expect(seen.toSorted()).toEqual(['Card 4111 1111', 'a forbidden thing']);
+      expect(errors).toEqual(['content_blocked: This message cannot be processed.']);
+      const context = await contextAfter(handler, visitor);
+      expect(context).toContain('Wish: Card [removed]\\nTopic: pricing');
+      expect(context).not.toContain('4111 1111');
+      expect(context).not.toContain('forbidden');
+      expectNoValues(SECRET_EMAIL, '4111 1111', 'forbidden');
+    });
+
+    it('moderates them as it does a message', async () => {
+      const moderated: (readonly string[])[] = [];
+      const handler = makeHandler([define({ forms: [wishes], moderation: { model: 'mod' } })], {
+        gateway: () => ({
+          ...gateway,
+          moderate: async ({ input }) => {
+            moderated.push(input);
+            return { flagged: input.includes('bad words'), categories: ['harassment'] };
+          },
+        }),
+      });
+      const { visitor, handle } = await shownForm(handler);
+      moderated.length = 0;
+      await submit(handler, visitor, handle, { email: SECRET_EMAIL, wish: 'bad words' });
+      expect(moderated).toEqual([['bad words']]);
+      expect(await contextAfter(handler, visitor)).not.toContain('bad words');
+    });
   });
 
   it('reports a failing onLead by name only', async () => {
