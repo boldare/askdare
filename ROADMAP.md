@@ -69,6 +69,8 @@ Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done
   - `askdare migrate` moves conversations from OpenAI Conversations into your own store;
   - a recipe for keeping data in the EU (OpenAI's EU endpoint, Azure, a local model).
 
+- **Live chat answered from the admin console** ([ADR-0055](docs/adr/0055-live-chat-from-the-console.md), moved here from 0.16 on 2026-12-25): a Live view with waiting chats, replies, a notice to the team and a longer session, for teams without Slack or beside it. Tasks j1 to j7.
+
 ### The 0.10 order
 
 Tasks on one line run side by side, once everything before their arrow is merged into `release/0.10`. Their briefs are written from ADR-0047, whose decision 9 lists them.
@@ -133,7 +135,6 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
 
   0.9's AI SDK and AG-UI adapters are its first part. The MCP server, WebMCP and the limits for agent traffic are proposed in [ADR-0048](docs/adr/0048-agents-as-visitors.md), which waits on spike s14; MCP Apps get their own ADR.
 - **0.16, people in the loop:**
-  - live chat from the console on the same stream (0.9 brings it from Slack);
   - Chatwoot as a bridge, then live chat with HubSpot and Zendesk;
   - leads that aren't lost: an opt-in outbox that retries an `onLead` that throws and keeps what still fails, encrypted and for a set period, for a replay from the console. It needs an ADR, since ADR-0031 says askdare stores no form values;
   - leads to HubSpot through its Forms API in `@boldare/askdare-hubspot`, beside 0.9's tickets. Whether the visitor's consent and HubSpot's tracking cookie are sent is a setting; by default the cookie goes only after consent;
