@@ -1,6 +1,6 @@
 import { delay, type HttpHandler, HttpResponse, http } from 'msw';
 import { LEGAL_BASES, LEGAL_BASIS_PROPERTY } from './contact-refusal';
-import { HUBSPOT_API, HUBSPOT_API_VERSION } from './request';
+import { HUBSPOT_API, HUBSPOT_API_VERSION, type HubSpotStep } from './request';
 
 /** One request as the fake saw it. */
 export interface FakeHubSpotRequest {
@@ -36,7 +36,7 @@ export interface FakeHubSpot {
   readonly contacts: Map<string, string>;
   /** Tickets by `askdare_handoff_id`. */
   readonly tickets: Map<string, FakeTicket>;
-  queue(step: 'contact' | 'ticket' | 'property', ...answers: FakeAnswer[]): void;
+  queue(step: HubSpotStep, ...answers: FakeAnswer[]): void;
 }
 
 export interface FakeHubSpotOptions {
@@ -51,6 +51,10 @@ export interface FakeHubSpotOptions {
    * Default: false.
    */
   readonly legalBasisRequired?: boolean;
+  /** The ticket pipelines and their statuses. Default: HubSpot's original one, `0` with `1` to `4`. */
+  readonly pipelines?: Readonly<Record<string, readonly string[]>>;
+  /** The owners' IDs. Default: undefined, a key without the scope that reads owners. */
+  readonly owners?: readonly string[];
 }
 
 export const FAKE_CORRELATION_ID = 'a1b2c3d4-0000-4000-8000-123456789abc';
@@ -105,10 +109,12 @@ export function fakeHubSpot(options: FakeHubSpotOptions): FakeHubSpot {
   const requests: FakeHubSpotRequest[] = [];
   const contacts = new Map<string, string>();
   const tickets = new Map<string, FakeTicket>();
-  const queued = {
-    contact: [] as FakeAnswer[],
-    ticket: [] as FakeAnswer[],
-    property: [] as FakeAnswer[],
+  const queued: Record<HubSpotStep, FakeAnswer[]> = {
+    contact: [],
+    ticket: [],
+    property: [],
+    pipeline: [],
+    owner: [],
   };
   let lastId = 1000;
   const newId = (): string => {
@@ -156,6 +162,46 @@ export function fakeHubSpot(options: FakeHubSpotOptions): FakeHubSpot {
         archived: false,
       });
     }),
+    // The next two: the shapes a live account answered with on 2026-12-25, a found owner excepted,
+    // whose scope that key lacks. An unknown pipeline gets a page of HTML.
+    http.get(
+      `${HUBSPOT_API}/crm/pipelines/${HUBSPOT_API_VERSION}/tickets/:id`,
+      async ({ request, params }) => {
+        const { body, authorized } = await receive(request);
+        if (!authorized) return unauthorized();
+        const answer = queued.pipeline.shift();
+        if (answer) return oneOff(answer, body);
+        const id = String(params['id']);
+        const stages = (options.pipelines ?? { '0': ['1', '2', '3', '4'] })[id];
+        return stages
+          ? HttpResponse.json({
+              id,
+              label: 'Support',
+              stages: stages.map((each) => ({ id: each })),
+            })
+          : HttpResponse.html('<h2>HTTP ERROR 404</h2>', { status: 404 });
+      },
+    ),
+    http.get(
+      `${HUBSPOT_API}/crm/owners/${HUBSPOT_API_VERSION}/:id`,
+      async ({ request, params }) => {
+        const { body, authorized } = await receive(request);
+        if (!authorized) return unauthorized();
+        const answer = queued.owner.shift();
+        if (answer) return oneOff(answer, body);
+        if (!options.owners) {
+          return failure(
+            403,
+            'MISSING_SCOPES',
+            "This app hasn't been granted all required scopes.",
+          );
+        }
+        const id = String(params['id']);
+        return options.owners.includes(id)
+          ? HttpResponse.json({ id, archived: false })
+          : failure(404, 'OBJECT_NOT_FOUND', 'Owner does not exist.');
+      },
+    ),
     http.post(CONTACTS_UPSERT_URL, async ({ request }) => {
       const { body, authorized } = await receive(request);
       if (!authorized) return unauthorized();

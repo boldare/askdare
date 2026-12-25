@@ -139,7 +139,10 @@ describe('fromOpenAIError', () => {
       expect(error.params).toBeUndefined();
     }
     const quota = apiError(429, { type: 'insufficient_quota', code: null });
-    expect(asAskdare(fromOpenAIError(quota, false, 'flex')).params).toBeUndefined();
+    const plain = asAskdare(fromOpenAIError(quota, false, 'flex'));
+    expect(plain.params).toBeUndefined();
+    // The server's log and /eval read the type when OpenAI sends no code.
+    expect(plain.cause).toMatchObject({ status: 429, code: 'insufficient_quota' });
   });
 
   it('makes a Flex tier the project or model rejects a configuration error', () => {

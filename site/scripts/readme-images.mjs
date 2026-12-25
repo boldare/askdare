@@ -3,7 +3,8 @@
 // laid out in the site's Aura look. Run it with the site's dev server up and the gallery on
 // (ASKDARE_GALLERY=1, as in .claude/launch.json):
 //   node site/scripts/readme-images.mjs [http://localhost:3000]
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
@@ -12,6 +13,9 @@ import { codeToHtml } from 'shiki';
 const origin = process.argv[2] ?? 'http://localhost:3000';
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const assets = join(site, '..', '.github', 'assets');
+
+// Next.js brings sharp for its own images; a palette makes the pictures a third of the size.
+const sharp = createRequire(createRequire(import.meta.url).resolve('next/package.json'))('sharp');
 
 const uri = (bytes, type) => `data:${type};base64,${Buffer.from(bytes).toString('base64')}`;
 const file = async (path, type) => uri(await readFile(join(site, path)), type);
@@ -136,33 +140,17 @@ const shots = {
       return { x: 0, y: top, width: Math.min(400, right), height: bottom - top };
     },
   }),
-  // The last answer rated 👎, with the comment field open.
-  rating: await chat({
-    state: 'feedback',
+  // A lead form under the answer that asked for it.
+  form: await chat({
+    state: 'form',
     preset: 'aura',
-    height: 900,
-    clip: () => {
-      const answer = [
-        ...document.querySelectorAll('[data-ask-part="message"][data-role="assistant"]'),
-      ].pop();
-      const parts = [...answer.querySelectorAll('[data-ask-part]')].map((element) =>
-        element.getBoundingClientRect(),
-      );
-      const box = answer.getBoundingClientRect();
-      const right = Math.max(...parts.map((part) => part.right)) + 6;
-      return { x: 0, y: box.top - 4, width: Math.min(400, right), height: box.height + 8 };
-    },
+    height: 1000,
+    part: '[data-ask-part="form"]',
   }),
-  // Model-suggested options under the latest answer (the gallery's `replies` state).
-  replies: await chat({
-    state: 'replies',
-    preset: 'aura',
-    height: 900,
-    clip: () => {
-      const box = document.querySelector('[data-ask-part="replies"]').getBoundingClientRect();
-      return { x: box.left - 6, y: box.top - 6, width: box.width + 12, height: box.height + 12 };
-    },
-  }),
+  // A person from the team in the same chat, with the lines that say so.
+  live: await chat({ state: 'live', preset: 'aura', height: 560 }),
+  // From tools/recording (record:console), so refresh that one first.
+  dashboard: await file('public/console/dashboard.png', 'image/png'),
   recorder: await chat({
     state: 'listening',
     preset: 'aura',
@@ -209,92 +197,6 @@ const toolCode = await code(
 })`,
   'ts',
 );
-const reactCode = await code(
-  `<Root config={config}>
-  <DefaultChat />
-</Root>`,
-  'tsx',
-);
-const usageCode = await code(
-  `createChatHandler({
-  bots,
-  onUsage: otelUsage(),
-})`,
-  'ts',
-);
-const eventsCode = await code(`askdare('on', '*', track)`, 'js');
-const repliesCode = await code(
-  `defineTool({
-  replies: (order) => [
-    'Track the parcel',
-    'Talk to a person',
-  ],
-})`,
-  'ts',
-);
-const localeCode = await code(
-  `askdare('configure',
-  { locale: 'pl' })`,
-  'js',
-);
-const cardCode = await code(
-  `defineTool({
-  ui: (rate) => ({
-    pair: 'EUR/PLN',
-    rate: rate.value,
-  }),
-})`,
-  'ts',
-);
-const renderersCode = await code(
-  `<Root toolRenderers={{
-  get_rate: RateCard,
-}}>`,
-  'tsx',
-);
-const embedCode = await code(
-  `defineBot({
-  embedPath: '/chat',
-})`,
-  'ts',
-);
-const textsCode = await code(
-  `widget: { texts: {
-  en: { /* … */ },
-  pl: { /* … */ },
-} }`,
-  'ts',
-);
-const moderationCode = await code(
-  `defineBot({
-  moderation: {
-    model,
-    check: 'both',
-  },
-})`,
-  'ts',
-);
-const hooksCode = await code(
-  `onOutput: (text) =>
-  leaks(text)
-    ? { action: 'block' }
-    : undefined,`,
-  'ts',
-);
-const humanCode = await code(
-  `security: {
-  humanVerifier:
-    turnstile({ siteKey }),
-}`,
-  'ts',
-);
-const languagesCode = await code(
-  `widget: {
-  locale: 'auto',
-}`,
-  'ts',
-);
-
 // ---------- The look: the site's Aura theme ----------
 
 const base = `
@@ -391,9 +293,9 @@ const hero = (flat = false) => `
     <div class="copy">
       <div class="lockup"><img src="${logo}" alt=""><span class="product">askdare<small>Dare to ask.</small></span></div>
       <h1><span>An</span> <strong>AI assistant</strong><br><span>for any website,</span><br><strong>in one script tag</strong></h1>
-      <p class="lead">An open-source Next.js library on the OpenAI API. It answers from your documents, calls your tools and fits your brand, with security built in.</p>
+      <p class="lead">An open-source Next.js library for OpenAI and other models. It answers from your documents, calls your tools and hands over to your team, with security built in.</p>
       <div class="term"><span class="p">$</span> npm install @boldare/askdare</div>
-      <ul class="tags"><li>Next.js 16</li><li>OpenAI Responses API</li><li>Open source, MIT</li></ul>
+      <ul class="tags"><li>Next.js 16</li><li>OpenAI and OpenRouter</li><li>Open source, MIT</li></ul>
     </div>
     <div class="frame"><img src="${shots.conversation}" alt=""></div>
   </div>`;
@@ -450,68 +352,49 @@ const how = () => `
   </div>`;
 
 const check = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>';
-const isNew = '<span class="new">New</span>';
+/**
+ * The features by topic, as on the home page. It has no "new" marks: they outlive their release.
+ * A new feature gets a tile only when it changes what askdare is; the rest go in the last line.
+ */
 const features = () => `
   <style>
-    .features { width: 1280px; height: 2140px; padding: 56px 64px; }
+    .features { width: 1280px; height: 1230px; padding: 56px 64px; }
     .features h2 { font-size: 44px; }
     .grid {
       display: grid; grid-template-columns: 372px 1fr 1fr; grid-template-rows: 1fr 1fr;
       gap: 20px; height: 546px; margin-top: 34px;
     }
-    .grid.added { grid-template-columns: repeat(4, 1fr); grid-template-rows: 1fr; height: 300px; margin-top: 20px; }
+    .grid.team { grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr; height: 356px; margin-top: 20px; }
     .tile { position: relative; overflow: hidden; padding: 24px 26px; }
-    .tile h3 { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 800; letter-spacing: -0.015em; }
+    .tile h3 { font-size: 20px; font-weight: 800; letter-spacing: -0.015em; }
     .tile p { margin-top: 6px; color: #5f5a68; font-size: 14.5px; line-height: 1.5; }
-    .added .tile { padding: 22px 22px; }
-    .added .tile h3 { font-size: 18px; }
-    .added .tile p { font-size: 14px; }
-    .new {
-      padding: 3px 9px; border-radius: 999px; background: linear-gradient(115deg, #c2386f, #6b52e0);
-      color: #fff; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
-    }
     .kb { grid-row: span 2; }
     .kb img { position: absolute; left: 18px; bottom: 20px; width: 334px; }
     .tile .shiki {
       margin-top: 16px; padding: 14px 16px; border-radius: 14px; background: #1e1b26 !important;
       font-size: 12.5px;
     }
-    .added .shiki { position: absolute; right: 22px; bottom: 22px; left: 22px; padding: 12px 14px; font-size: 12.5px; }
-    .added .events .shiki { bottom: 84px; }
-    .names { position: absolute; right: 22px; bottom: 22px; left: 22px; display: flex; flex-wrap: wrap; gap: 6px; list-style: none; }
-    .names li {
-      padding: 3px 9px; border: 1px solid #2424241a; border-radius: 8px; background: #ffffffb8;
-      color: #5f5a68; font: 500 11.5px/1.5 "SF Mono", ui-monospace, Menlo, monospace;
-    }
     .pic { position: absolute; left: 22px; bottom: 22px; }
     .files .pic { width: 300px; }
     .voice .pic { width: 318px; }
-    .ratings .pic { left: 12px; bottom: 16px; width: 236px; }
-    .replies .pic { left: 16px; bottom: 18px; max-width: 258px; }
-    .added .locale .shiki, .added .embed .shiki, .added .human .shiki { bottom: 60px; }
-    .added .languages .shiki { bottom: 84px; }
-    .deploy ol { position: absolute; right: 22px; bottom: 22px; left: 22px; display: grid; gap: 8px; list-style: none; counter-reset: step; }
-    .deploy li { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600; counter-increment: step; }
-    .deploy li::before {
-      content: counter(step); display: grid; place-items: center; flex: none; width: 22px; height: 22px;
-      border-radius: 99px; background: #e2dbff; color: #4b3aa8; font-size: 12px; font-weight: 800;
-    }
+    .shot { position: absolute; right: 26px; left: 26px; top: 126px; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px #24242414, 0 18px 36px -24px #3b1d5a40; }
+    .shot img { display: block; width: 100%; }
+    .console .shot { right: -190px; }
     .secure ul { display: grid; gap: 9px; margin-top: 14px; list-style: none; font-size: 14.5px; font-weight: 600; }
     .secure li { display: flex; align-items: center; gap: 10px; }
     .secure svg {
       flex: none; width: 20px; height: 20px; padding: 3px; border-radius: 99px; background: #d2f3ec;
       fill: none; stroke: #1c7a5e; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
     }
-    .strip { display: flex; align-items: center; gap: 10px; margin-top: 22px; }
-    .strip strong { margin-right: 6px; font-size: 15px; }
-    .strip .tags li { font-size: 13px; }
+    .strip { display: flex; align-items: center; gap: 10px; margin-top: 24px; }
+    .strip .tags li { font-size: 13px; white-space: nowrap; }
   </style>
   <div class="poster features">
     <p class="eyebrow">What it does</p>
     <h2><span>Everything a website chat needs,</span><br><strong>nothing it doesn't</strong></h2>
     <div class="grid">
       <div class="tile card kb"><h3>Answers from your documents</h3>
-        <p>Upload a folder once with kb sync. Every answer cites its sources as links to your pages.</p>
+        <p>Upload a folder once with kb sync. Answers cite their sources as links to your pages.</p>
         <img src="${shots.answer}" alt=""></div>
       <div class="tile card tools"><h3>Your own tools</h3>
         <p>Let it check an order or a price. Zod validates the arguments.</p>${toolCode}</div>
@@ -529,56 +412,19 @@ const features = () => `
           <li>${check}Visitors never pick the model or tools</li>
         </ul></div>
     </div>
-    <div class="grid added">
-      <div class="tile card inline"><h3>In your own page</h3>
-        <p>React components from @boldare/askdare/react put the chat in a page of your Next.js app.</p>${reactCode}</div>
-      <div class="tile card ratings"><h3>Answer ratings</h3>
-        <p>👍 or 👎 on every answer, sent to your onFeedback.</p>
-        <img class="pic" src="${shots.rating}" alt=""></div>
-      <div class="tile card usage"><h3>Observability</h3>
-        <p>Tokens, timings and tool calls of every turn, as OpenTelemetry spans with askdare-otel.</p>${usageCode}</div>
-      <div class="tile card events"><h3>Chat events</h3>
-        <p>Feed GA4 or GTM from the page. Metadata only, never what anyone wrote.</p>${eventsCode}
-        <ul class="names"><li>ready</li><li>open</li><li>message.sent</li><li>message.received</li><li>feedback</li></ul></div>
+    <div class="grid team">
+      <div class="tile card"><h3>Forms and leads</h3>
+        <p>The bot shows a short form when it needs one. The answers go to your code.</p>
+        <div class="shot"><img src="${shots.form}" alt=""></div></div>
+      <div class="tile card"><h3>Your team in the chat</h3>
+        <p>A visitor asks for a person, and your team answers in the same window from Slack.</p>
+        <div class="shot"><img src="${shots.live}" alt=""></div></div>
+      <div class="tile card console"><h3>A console for your team</h3>
+        <p>Costs, ratings, leads, handoffs and the conversations behind them.</p>
+        <div class="shot"><img src="${shots.dashboard}" alt=""></div></div>
     </div>
-    <div class="grid added">
-      <div class="tile card replies"><h3>Clickable answers</h3>
-        <p>The model suggests the next steps under its answer. A click sends one as the visitor's message.</p>
-        <img class="pic" src="${shots.replies}" alt=""></div>
-      <div class="tile card tool-replies"><h3>Options from tools</h3>
-        <p>A tool turns its result into the next steps. The same result gives the same options.</p>${repliesCode}</div>
-      <div class="tile card locale"><h3>Language switch</h3>
-        <p>The page sets the chat's language. The chat switches in place and keeps the conversation.</p>${localeCode}
-        <ul class="names"><li>data-follow-lang</li></ul></div>
-      <div class="tile card deploy"><h3>One-click deploy</h3>
-        <p>From the starter to a running chat on Vercel in about five minutes. No code to write.</p>
-        <ol><li>Click Deploy</li><li>Paste your OpenAI key</li><li>Embed the script tag</li></ol></div>
-    </div>
-    <div class="grid added">
-      <div class="tile card cards"><h3>Tool cards</h3>
-        <p>A tool picks what the visitor may see of its result. Only that reaches the browser.</p>${cardCode}</div>
-      <div class="tile card renderers"><h3>Your components</h3>
-        <p>Your React components draw each tool's card under the answer, typed from the tool.</p>${renderersCode}</div>
-      <div class="tile card embed"><h3>Your widget page</h3>
-        <p>The widget on any site shows a page of your app, with your look and your cards.</p>${embedCode}
-        <ul class="names"><li>EmbedRoot</li></ul></div>
-      <div class="tile card texts"><h3>Texts per language</h3>
-        <p>Your own greeting and texts in every language the chat speaks.</p>${textsCode}</div>
-    </div>
-    <div class="grid added">
-      <div class="tile card moderation"><h3>Moderation ${isNew}</h3>
-        <p>OpenAI moderation of visitors' messages, of answers, or both. Opt-in.</p>${moderationCode}</div>
-      <div class="tile card hooks"><h3>Your rules ${isNew}</h3>
-        <p>Allow, block or redact each message and answer. A blocked answer never reaches the browser.</p>${hooksCode}</div>
-      <div class="tile card human"><h3>Human check ${isNew}</h3>
-        <p>Visitors pass Cloudflare Turnstile before a chat starts.</p>${humanCode}
-        <ul class="names"><li>HumanCheck</li></ul></div>
-      <div class="tile card languages"><h3>Seven languages ${isNew}</h3>
-        <p>Czech, German, Spanish, French and Italian join English and Polish.</p>${languagesCode}
-        <ul class="names"><li>cs</li><li>de</li><li>en</li><li>es</li><li>fr</li><li>it</li><li>pl</li></ul></div>
-    </div>
-    <div class="strip"><strong>No database.</strong><ul class="tags">
-      <li>Conversations live in OpenAI</li><li>Vercel or Heroku</li><li>Next.js 16</li><li>TypeScript</li><li>WCAG 2.2 AA</li>
+    <div class="strip"><ul class="tags">
+      <li>React, AI SDK, AG-UI</li><li>MCP tools</li><li>HubSpot, Zendesk</li><li>Tests for answers</li><li>Prompt versions</li><li>Your own Postgres</li><li>Models on OpenRouter</li><li>7 languages</li>
     </ul></div>
   </div>`;
 
@@ -615,14 +461,16 @@ async function render(html, { width, height, path, scale = 2 }) {
     `<!doctype html><html><head><style>${base}</style></head><body>${html}</body></html>`,
   );
   await page.evaluate(() => document.fonts.ready);
-  await writeFile(path, await page.screenshot({ omitBackground: true }));
+  await sharp(await page.screenshot({ omitBackground: true }))
+    .png({ palette: true, quality: 90, effort: 10 })
+    .toFile(path);
   await page.close();
   console.log(`  ${path}`);
 }
 
 await mkdir(assets, { recursive: true });
 await render(hero(), { width: 1280, height: 640, path: join(assets, 'askdare-hero.png') });
-await render(features(), { width: 1280, height: 2140, path: join(assets, 'askdare-features.png') });
+await render(features(), { width: 1280, height: 1230, path: join(assets, 'askdare-features.png') });
 await render(how(), { width: 1280, height: 640, path: join(assets, 'askdare-how-it-works.png') });
 await render(themes(), { width: 1280, height: 640, path: join(assets, 'askdare-themes.png') });
 // The link preview: square corners, at the size it is shown.

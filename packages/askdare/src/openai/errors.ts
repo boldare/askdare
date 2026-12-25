@@ -18,7 +18,8 @@ function redacted(error: APIError): Error {
   copy.name = error.name;
   return Object.assign(copy, {
     status: error.status,
-    code: error.code,
+    // Some answers name the failure in `type` only.
+    code: error.code ?? error.type,
     requestId: error.requestID,
   });
 }

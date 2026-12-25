@@ -81,7 +81,7 @@ limits: { store: upstashStore(), requireSharedStore: process.env.NODE_ENV === 'p
 ## 6. Privacy and transparency
 
 - **Retention:**
-  - With the default store, OpenAI keeps conversations until they are deleted (ADR-0003), and nothing can list or sweep them.
+  - With the default store, OpenAI keeps conversations with no expiry (ADR-0003), nothing can list or sweep them, and deleting one [doesn't erase its messages](privacy.md#what-deleting-does-at-openai). If you must honour erasure requests, use your own store.
   - Decide on and document a retention policy.
   - With your own store, sweep old conversations on a schedule ([Own your data](own-your-data.md#8-sweep-old-conversations)).
 - **Disclosures:**

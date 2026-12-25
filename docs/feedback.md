@@ -16,7 +16,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 });
 ```
 
-The function may be async. It runs after the response, and nothing it throws reaches the chat. The fields of the report are listed under [`onFeedback` in Configuration](configuration.md#onfeedback).
+The function may be async. It runs after the response, and nothing it throws reaches the chat. The fields of the report are listed under [`onFeedback` in Configuration](route-handler.md#onfeedback).
 
 To hide the buttons for one bot, set `widget: { feedback: false }` in its `defineBot`.
 

@@ -326,6 +326,51 @@ describe('compaction (ADR-0029)', () => {
     );
   });
 
+  it('goes on from a compaction stored after the turn read its context, instead of being busy', async () => {
+    const memory = await conversation([user('first'), assistant('one')]);
+    const store: ConversationStore = {
+      ...memory.store,
+      async context(conversationId, options) {
+        const context = await memory.store.context(conversationId, options);
+        await memory.store.append(conversationId, [compaction('gpt-6.1', 'just-stored')]);
+        return context;
+      },
+    };
+    serve(textTurnEvents(['Two.']));
+    await turn({ store, conversationId: memory.conversationId }, { text: 'second' });
+
+    expect(inputOf(bodies[0])).toEqual([
+      { type: 'compaction', id: 'cmp_just-stored', encrypted_content: 'just-stored' },
+      { role: 'user', content: 'second' },
+    ]);
+    expect((await stored(memory)).map((item) => item.type)).toEqual([
+      'message',
+      'message',
+      'native',
+      'message',
+      'message',
+    ]);
+  });
+
+  it('keeps the full history when that compaction belongs to another model family', async () => {
+    const memory = await conversation([user('first'), assistant('one')]);
+    const store: ConversationStore = {
+      ...memory.store,
+      async context(conversationId, options) {
+        const context = await memory.store.context(conversationId, options);
+        await memory.store.append(conversationId, [compaction('gpt-5', 'other')]);
+        return context;
+      },
+    };
+    serve(textTurnEvents(['Two.']));
+    await turn({ store, conversationId: memory.conversationId }, { text: 'second' });
+    expect(inputOf(bodies[0])).toEqual([
+      { role: 'user', content: 'first' },
+      expect.objectContaining({ role: 'assistant' }),
+      { role: 'user', content: 'second' },
+    ]);
+  });
+
   it('replays the full history to another model family, without its compaction items', async () => {
     const where = await conversation([
       user('first'),

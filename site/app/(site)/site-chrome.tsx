@@ -41,7 +41,8 @@ export function SiteFooter() {
         <a href="/docs">Docs</a>
         <a href="/docs/getting-started">Getting started</a>
         <a href="/deploy">Deploy in 5 minutes</a>
-        <a href="/docs/configuration">Configuration</a>
+        <a href="/examples">Examples</a>
+        <a href="/docs/whats-new">What's new</a>
         <a href="/docs/troubleshooting">Troubleshooting</a>
         <a href={GITHUB_URL}>GitHub</a>
         <a href={NPM_URL}>npm</a>

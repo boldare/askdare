@@ -70,7 +70,7 @@ export default async function SpacePage({ searchParams }: { readonly searchParam
       <SiteHeader
         links={[
           { href: '/#features', label: 'Features' },
-          { href: '/docs/examples', label: 'Examples' },
+          { href: '/examples', label: 'Examples' },
           { href: '/docs', label: 'Docs' },
         ]}
         action={{ href: '/docs/getting-started', label: 'Get started' }}

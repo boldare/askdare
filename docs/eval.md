@@ -340,7 +340,7 @@ Every run has a budget in tokens, `--max-tokens`, 1,000,000 by default. Before i
 
 askdare holds no prices, so the report lists input and output tokens per model for you to price. askdare's own docs bot, on `file_search`, spent about 8,000 tokens per run of a one-turn case and 2,000 per grader call in the live run at the 0.8 release. Its set of 32 cases is estimated at about 474,000 tokens for a run without a baseline, and 948,000 for a 3-run baseline, close to the default budget. Once you have a baseline, the estimate follows what your own cases spent.
 
-When OpenAI keeps failing, for example because the project is out of credit or hit its spend limit, the CLI tries a case twice more, then starts nothing new and reports what finished (exit `2`). Your bot's own `dailyTokens` budget counts eval turns too; when it is used up, the app answers `budget_exceeded`, and the run stops the same way.
+When the OpenAI project is out of credit or reached its spend limit, the CLI says so, starts nothing new and reports what finished (exit `2`). When OpenAI keeps failing for another reason, it tries a case twice more first. Your bot's own `dailyTokens` budget counts eval turns too; when it is used up, the app answers `budget_exceeded`, and the run stops the same way.
 
 ## Paying less: Flex
 

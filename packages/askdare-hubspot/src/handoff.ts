@@ -75,7 +75,7 @@ function contactId(result: unknown): string | undefined {
  * On an account that requires a legal basis for new contacts, the contact is created with
  * `legalBasis`, or left out without it.
  * Throws a `HubSpotHandoffError` when HubSpot did not take the ticket. `askdare doctor` checks the
- * key and the `askdare_handoff_id` property through its `diagnose`.
+ * key, the `askdare_handoff_id` property and where the tickets go through its `diagnose`.
  */
 export function hubspotHandoff(
   options: HubSpotHandoffOptions,
@@ -183,5 +183,12 @@ export function hubspotHandoff(
         throw statusError('ticket', answer.status, answer.body);
     }
   };
-  return Object.assign(deliver, { diagnose: () => diagnoseHubSpot(token) });
+  return Object.assign(deliver, {
+    diagnose: () =>
+      diagnoseHubSpot(token, {
+        pipeline: pipeline ?? DEFAULT_PIPELINE,
+        stage: stage ?? DEFAULT_STAGE,
+        owner,
+      }),
+  });
 }

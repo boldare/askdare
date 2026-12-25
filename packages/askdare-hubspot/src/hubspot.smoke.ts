@@ -53,9 +53,13 @@ describe.skipIf(!token)('hubspotHandoff against HubSpot', () => {
   }, 30_000);
 
   it('passes the checks of askdare doctor', async () => {
-    expect(await hubspotHandoff({ token: token ?? '' }).diagnose()).toEqual([
+    expect(await hubspotHandoff({ token: token ?? '', owner: owner ?? '1' }).diagnose()).toEqual([
+      expect.objectContaining({ status: 'ok' }),
+      { status: 'ok', title: 'The ticket pipeline 0 has the status 1.' },
       expect.objectContaining({ status: 'ok' }),
     ]);
+    const missing = { token: token ?? '', pipeline: '999999', stage: '1' };
+    expect((await hubspotHandoff(missing).diagnose())[1]).toMatchObject({ status: 'fail' });
     const wrong = await hubspotHandoff({ token: 'pat-na1-not-a-key' }).diagnose();
     expect(wrong).toEqual([expect.objectContaining({ status: 'fail' })]);
   }, 20_000);

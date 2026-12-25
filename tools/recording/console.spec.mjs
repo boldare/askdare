@@ -113,10 +113,10 @@ const shot = (page, name, options = {}) =>
 
 /** The conversation of the visitor who asked for a demo, then for a person. */
 async function openReview(page, click = (locator) => locator.click()) {
-  const rows = page.getByRole('row').filter({ has: page.getByText('sage', { exact: true }) });
+  const rows = page.getByRole('row').filter({ has: page.getByText('demo', { exact: true }) });
   await expect(rows.first()).toBeVisible();
   await click(rows.first().getByRole('button', { name: /Review/ }));
-  const review = page.getByRole('region', { name: /Conversation with sage/ });
+  const review = page.getByRole('region', { name: /Conversation with demo/ });
   await expect(review.getByText(/^Handoff /)).toBeVisible();
   return review;
 }
@@ -124,11 +124,33 @@ async function openReview(page, click = (locator) => locator.click()) {
 test('visitors chat with the demo bots', async ({ browser }) => {
   // Six visitors: answers rated 👍 and 👎, two leads and two handoffs for the dashboard. All
   // names and addresses are made up (example.com), and the webhook is the e2e test receiver.
-  await visit(browser, 'support', async (chat) => {
+  await visit(browser, 'demo', async (chat) => {
     await chat.rate(await chat.ask('What does the Business plan include?'), 'up');
     await chat.rate(await chat.ask('How do I cancel?'), 'up');
   });
-  await visit(browser, 'sage', async (chat) => {
+  await visit(browser, 'demo', async (chat) => {
+    await chat.rate(
+      await chat.ask('Can you import our boards from another tool?'),
+      'down',
+      'I wanted to know if boards can be imported.',
+    );
+    await chat.handoff('Robin Test', 'robin@example.com', 'How do we move our boards over?');
+  });
+  await visit(browser, 'demo', async (chat) => {
+    await chat.rate(await chat.ask('Is there a discount for schools?'), 'up');
+  });
+  await visit(browser, 'demo', async (chat) => {
+    await chat.ask('What are your support hours?');
+  });
+  await visit(browser, 'demo', async (chat) => {
+    await chat.lead(
+      await chat.ask('Can we get a demo for our team?'),
+      'Sam Placeholder',
+      'sam@example.com',
+    );
+  });
+  // Last, so it is the first row of the conversations (openReview).
+  await visit(browser, 'demo', async (chat) => {
     await chat.lead(
       await chat.ask('Can we get a demo for our team?'),
       'Jordan Sample',
@@ -139,28 +161,6 @@ test('visitors chat with the demo bots', async ({ browser }) => {
       'Jordan Sample',
       'jordan@example.com',
       'We need SSO for about 40 people. Can someone call us?',
-    );
-  });
-  await visit(browser, 'halo', async (chat) => {
-    await chat.rate(
-      await chat.ask('Can you import our boards from another tool?'),
-      'down',
-      'I wanted to know if boards can be imported.',
-    );
-    await chat.handoff('Robin Test', 'robin@example.com', 'How do we move our boards over?');
-  });
-  await visit(browser, 'bldr', async (chat) => {
-    await chat.rate(await chat.ask('Is there a discount for schools?'), 'up');
-  });
-  // Care asks for no ratings.
-  await visit(browser, 'care', async (chat) => {
-    await chat.ask('What are your support hours?');
-  });
-  await visit(browser, 'support', async (chat) => {
-    await chat.lead(
-      await chat.ask('Can we get a demo for our team?'),
-      'Sam Placeholder',
-      'sam@example.com',
     );
   });
 });
@@ -181,15 +181,15 @@ test('screenshots', async ({ browser }) => {
   // Bots: the resolved configuration of the bot the review shows, a section open.
   await page
     .getByRole('navigation', { name: 'Bots' })
-    .getByRole('button', { name: /^sage/ })
+    .getByRole('button', { name: /^demo/ })
     .click();
-  await expect(page.getByRole('heading', { name: 'sage', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
   await shot(page, 'bots');
 
   // Doctor: mid-run (the mock answers slowly here), then finished.
   await tab(page, 'Doctor').click();
   await page.getByRole('button', { name: 'Run doctor' }).click();
-  await expect(page.getByText(/^Checked 3 of \d+ bots, now/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^Checked 1 of \d+ bots, now/)).toBeVisible({ timeout: 60_000 });
   await shot(page, 'doctor-running');
   await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible({ timeout: 60_000 });
   await shot(page, 'doctor');
@@ -221,7 +221,7 @@ test('screenshots', async ({ browser }) => {
   // Bots on a phone, shown as a phone on a backdrop as wide as the other screenshots, so it isn't
   // twice their height where images take the page's width (GitHub).
   const phone = await signedIn(browser, { width: 360, height: 720 });
-  await expect(phone.getByRole('heading', { name: 'support', exact: true })).toBeVisible();
+  await expect(phone.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
   const screen = (await phone.screenshot()).toString('base64');
   // A blank page of its own: the console's CSP would block the inline image and styles.
   const frame = await phone.context().newPage();
@@ -268,9 +268,9 @@ test('video', async ({ browser }) => {
   await pause(500);
   await clickOn(
     page,
-    page.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^sage/ }),
+    page.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^demo/ }),
   );
-  await expect(page.getByRole('heading', { name: 'sage', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
   await pause(900);
   // Down to its instructions and settings.
   await smoothScroll(page, 280, 1100);
@@ -296,7 +296,7 @@ test('video', async ({ browser }) => {
   await clickOn(page, tab(page, 'Playground'));
   caption(page, 'Try a bot in the <b>playground</b>');
   await pause(700);
-  const field = page.getByLabel('Message to support');
+  const field = page.getByLabel('Message to demo');
   await clickOn(page, field);
   await field.pressSequentially('What does the Business plan include?', { delay: 40 });
   await pause(250);
@@ -314,7 +314,7 @@ test('video', async ({ browser }) => {
   await pause(700);
   await openReview(page, (locator) => clickOn(page, locator));
   await pause(900);
-  const thread = page.getByRole('region', { name: /Conversation with sage/ });
+  const thread = page.getByRole('region', { name: /Conversation with demo/ });
   const handoff = thread.getByText(/^Handoff /);
   const top = await handoff.evaluate(
     (el) => el.getBoundingClientRect().top + scrollY - innerHeight / 2,

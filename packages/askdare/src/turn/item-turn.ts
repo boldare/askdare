@@ -67,8 +67,9 @@ function unapproved(request: TurnRequest, items: readonly StoredItem[]): StoredI
  */
 export class ItemTurn {
   readonly #request: TurnRequest;
+  readonly #model: TurnPort['model'];
   /** The replayed window: the stored items from the latest compaction on, and the turn's own. */
-  readonly #items: StoredItem[];
+  #items: StoredItem[];
   /** The items the turn opened with (`start`). */
   #opening: readonly StoredItem[] = [];
   /** The file store's files the window sends, read once per turn (ADR-0037). */
@@ -82,8 +83,9 @@ export class ItemTurn {
   /** Whether the conversation stopped compacting (ADR-0029, decision 7). */
   #stopped = false;
 
-  private constructor(request: TurnRequest, version: number) {
+  private constructor(request: TurnRequest, model: TurnPort['model'], version: number) {
     this.#request = request;
+    this.#model = model;
     this.#items = [];
     this.#version = version;
   }
@@ -99,7 +101,7 @@ export class ItemTurn {
     port: Pick<TurnPort, 'model' | 'inlineFiles'>,
   ): Promise<ItemTurn> {
     const { model } = port;
-    const replay = new ItemTurn(request, context.version);
+    const replay = new ItemTurn(request, model, context.version);
     // The store starts at the latest compaction item; this cut is for one that ignores `model`.
     // Without what a provider's guardrail blocked, so neither its text nor its files are sent again.
     const items = withoutBlocked(contextWindow(context.items, { model }));
@@ -194,10 +196,21 @@ export class ItemTurn {
     return (providerId) => stored.ids.get(providerId) ?? lastMessage;
   }
 
+  /** Cuts the window at a compaction that landed after the context was read. */
+  #rewindow(): void {
+    this.#items = [...contextWindow(this.#items, { model: this.#model })];
+    const { compactAt } = this.#request.bot.limits;
+    if (compactAt !== undefined && firstAfterCompaction(this.#items, this.#model)) {
+      this.#floorAt = compactAt;
+    }
+  }
+
   /**
    * Appends at the version the turn last wrote. A handoff or form note the server appended
    * meanwhile (ADR-0030, ADR-0031) is not another turn: the turn reads it into its window, so the
    * rest of the turn and every later one replay the same order, and appends once more after it.
+   * Nor is a compaction that landed right before the turn's first append (ADR-0029, decision 4):
+   * the window starts at it, as it will in every later turn.
    */
   async #append(items: readonly StoredItem[]): Promise<void> {
     const { conversations, conversationId, signal } = this.#request;
@@ -219,10 +232,14 @@ export class ItemTurn {
         if (!notes) throw conversationBusy(error);
         this.#items.push(...notes.items);
         this.#version = notes.version;
+        if (notes.items.some(isCompactionItem)) this.#rewindow();
       }
     }
   }
 }
+
+const isCompactionItem = (item: StoredItem): boolean =>
+  item.type === 'native' && item.kind === 'compaction';
 
 /** Whether these items answer a call stored before them, as an approval's opening does. */
 function answersEarlierCall(items: readonly StoredItem[]): boolean {
@@ -235,9 +252,11 @@ const MAX_NOTES = 8;
 
 /**
  * The items appended since the turn's last write, when every one is a handoff or form note
- * (ADR-0030, ADR-0031) or the form values that follow one, and the version they leave. Undefined
- * when anything else landed: a visitor's message, another turn's step, or more than `MAX_NOTES`.
- * Notes are only ever appended whole and on their own, so they never split a call from its output.
+ * (ADR-0030, ADR-0031), the form values that follow one, or a compaction, and the version they
+ * leave. Undefined when anything else landed: a visitor's message, another turn's step, or more
+ * than `MAX_NOTES`.
+ * Notes are only ever appended whole and on their own, so they never split a call from its output,
+ * and a compaction only when nothing was written since the turn it follows.
  */
 async function notesSince(
   request: TurnRequest,
@@ -263,7 +282,7 @@ async function notesSince(
     const followsSent = afterSent;
     const note = storedHandoffNote(item);
     afterSent = note?.kind === 'form' && note.state === 'sent';
-    if (!note && !(followsSent && isFormValues(item))) return undefined;
+    if (!note && !(followsSent && isFormValues(item)) && !isCompactionItem(item)) return undefined;
   }
   return { items, version: conflict.actual };
 }

@@ -10,7 +10,7 @@ This page lists what data the chat handles, where it goes and how long it stays,
 | Which answers the visitor rated 👍 or 👎 | The same `localStorage`, when ratings are on, in askdare's own chat. A chat built with `@boldare/askdare-ai-sdk` or `@boldare/askdare-ag-ui` stores none | The latest hundred ratings. Never sent anywhere |
 | That the visitor dismissed the [greeting next to the launcher](embedding.md#a-greeting-and-an-unread-badge) or opened the chat | `sessionStorage` of your site's origin, only for a bot with a greeting | Until the browser session ends |
 | A session token | The chat's memory (the iframe's, or the page's for a chat inside your page, the AI SDK transport or the AG-UI agent), never stored | 15 minutes |
-| Messages, answers, page context, tool calls and their results | OpenAI, as a conversation in your project; or your own [conversation store](#with-your-own-conversation-store) | Until deleted |
+| Messages, answers, page context, tool calls and their results | OpenAI, as a conversation in your project; or your own [conversation store](#with-your-own-conversation-store) | In your own store, until deleted. At OpenAI, [also after that](#what-deleting-does-at-openai) |
 | Model responses | OpenAI, unless you use your own conversation store | OpenAI's retention for stored responses |
 | Uploaded images and PDFs | OpenAI, as files in your project | 30 days, or until the conversation is deleted |
 | Dictations | Sent to OpenAI for transcription | askdare keeps no audio |
@@ -190,7 +190,7 @@ Everything below lives in the OpenAI project whose key the app uses. Name OpenAI
 
 Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the text it checks to OpenAI's moderation endpoint (`POST /v1/moderations`), with the same API key, as a separate request.
 
-- With `check: 'input'` (the default), that is each visitor message, after your `onInput` hook, and the page context for bots with `pageContext: true`. With `'output'`, each complete answer; with `'both'`, both.
+- With `check: 'input'` (the default), that is each visitor message, after your `onInput` hook, what a visitor typed into a form's `toModel` fields, and the page context for bots with `pageContext: true`. With `'output'`, each complete answer; with `'both'`, both.
 - Attached files aren't sent to moderation.
 - askdare keeps no scores. When moderation blocks a message, the report to `onError` names the categories, never the text.
 - For bots that check answers, askdare also adds a short fixed note without content to the conversation after each check (`[askdare:allowed]`, `[askdare:withheld]` or `[askdare:replaced]`), and a replacement text from `onOutput` as an answer. A withheld answer stays in the conversation until it is deleted. See [Guardrails](guardrails.md#what-is-stored-and-logged).
@@ -198,11 +198,22 @@ Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the 
 
 ### Conversations
 
-- Conversations are stored with OpenAI's Conversations API, in your project, **until they are deleted** ([ADR-0003](adr/0003-conversation-state.md)). Each one carries the bot ID and the visitor ID as metadata (`askdare_bot`, `askdare_visitor`).
+- Conversations are stored with OpenAI's Conversations API, in your project, with no expiry ([ADR-0003](adr/0003-conversation-state.md)). Each one carries the bot ID and the visitor ID as metadata (`askdare_bot`, `askdare_visitor`).
 - A conversation holds the visitor's messages, the page context, the answers, and the tool calls with their results. [Reply options](reply-options.md) the model suggested are stored there as a call of `suggest_replies`; options a tool defines aren't stored on their own, since they are derived again from the stored result. A clicked option is an ordinary visitor message. [Tool cards](react.md#tool-cards) work the same way: what a tool's `ui` picks from its result is sent to the visitor's browser and shown, and is derived again from the stored result after a reload, so pick only what the visitor may see. The instructions are sent with each request rather than stored in the conversation.
-- **The visitor can delete it.** "Start a new conversation" asks "Start a new conversation? The current one will be deleted." and then deletes it at OpenAI. For bots with attachments, the files attached in it are deleted too; a file that fails to delete expires on its own.
+- **The visitor can delete it.** "Start a new conversation" asks "Start a new conversation? The current one will be deleted." and then deletes the conversation at OpenAI: nobody can open it or list its messages any more, but [OpenAI keeps the messages themselves](#what-deleting-does-at-openai). For bots with attachments, the files attached in it are deleted too; a file that fails to delete expires on its own.
 - **Nothing else deletes it,** unless you set an [admin store](#admin-store). When the browser's handle expires after 30 days, or the visitor clears the browser, the conversation stays in your project. Without an admin store, askdare keeps no list of conversations, and OpenAI's API has no endpoint to list them, so there is no tool to find, export or delete one visitor's conversation. With one and the console, an `owner` finds the conversations of the last `admin.retentionDays` in the [admin console](admin.md#deletion-requests) and deletes one there, with its files. Take this into account in your retention decision ([Going public](going-public.md#6-privacy-and-transparency)).
 - **Who can read it:** whoever uses the same browser can continue an anonymous conversation and see its history while the handle works. On a shared computer, that includes the next person, unless the visitor started a new conversation. A conversation started while signed in is shown only to that user ([Signed-in visitors](identity.md)).
+
+### What deleting does at OpenAI
+
+**Deleting a conversation at OpenAI doesn't erase its messages.** OpenAI's [reference](https://developers.openai.com/api/reference/resources/conversations/methods/delete) says that its items aren't deleted with it. We checked on 2026-12-25:
+
+- The conversation can no longer be opened, and its messages can no longer be listed.
+- Someone who has both your project's API key and a message's ID can still read that message. The IDs are random and OpenAI has no endpoint to list them. A visitor's own browser gets the IDs of their own messages with the history, but they open nothing without the key.
+- Deleting each message first changes nothing, so askdare can't do more than it does. This holds for a visitor's "Start a new conversation" and for a delete in the [admin console](admin.md#deletion-requests).
+- Attached files are erased: they are separate objects, which OpenAI deletes.
+
+**If you must be able to erase what a person wrote,** for example for a request under Article 17 of the GDPR, use [your own conversation store](#with-your-own-conversation-store): there a delete removes the rows, and OpenAI keeps no conversation. With OpenAI's store, say in your privacy notice what a delete does, and ask OpenAI how it erases the rest. You can change the chat's question with the text `confirm.newConversation` ([Texts](texts.md)).
 
 ### With your own conversation store
 
