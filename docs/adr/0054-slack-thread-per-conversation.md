@@ -34,32 +34,47 @@ So once a person has joined, **nothing is new**: the bot is silent, messages go 
 
 ## Decision
 
-### The setting
+### The setting: options, with one default each
+
+askdare gives the site's developers choices and doesn't decide for them (the maintainer, 2026-12-25). Where teams reasonably differ, this ADR settles the default and names the other answers as options.
 
 ```ts
 handoff: {
-  content: 'transcript',      // required, see decision 2
+  content: 'transcript',      // the existing content level, required (decision 2)
   live: { mirror: true },     // or an object with any of the options below
 }
 ```
 
-| Option | Default | Values | What it decides |
+`mirror: true` is enough to start. The content level isn't one of its options: it is the site's existing, separate choice of what may leave askdare, and the startup error names it.
+
+| Option | Default | Other values | What it decides |
 | --- | --- | --- | --- |
-| `messages` | `'all'` | `'all'`, `'first'` | Every message, or only the opening until a person joins (decision 2) |
-| `from` | `1` | 1 to 10 | The visitor's message that opens the thread (decision 6) |
-| `when` | every conversation | a function of bot, language and identity | Which conversations get a thread (decision 6) |
-| `limits` | `{ perMinute: 40, perVisitorPerDay: 5, perBotPerDay: 200 }` | up to 50, 100 and 10,000 | Posts a minute, and new threads a day (decisions 3 and 6) |
-| `notice` | `true` | `true`, `false` | Whether askdare tells the visitor (decision 1) |
-| `onDelete` | `'delete'` | `'delete'`, `'keep'` | What happens in Slack when a conversation is deleted (decision 7) |
+| `messages` | `'all'` | `'first'` | Every message, or only the opening until a person joins (2) |
+| `from` | `1` | 2 to 10 | The visitor's message that opens the thread (6) |
+| `when` | every conversation | a function of bot, language and identity | Which conversations get a thread (6) |
+| `identity` | `false` | `true` | Whether the thread names a signed-in visitor (1) |
+| `notice` | `true` | `false`; the words are a text | Whether askdare tells the visitor (1) |
+| `limits` | `{ perMinute: 40, perVisitorPerDay: 5, perBotPerDay: 200 }` | up to 50, 100 and 10,000 | Posts a minute, and new threads a day (3, 6) |
+| `whenBusy` | `'gaps'` | `'fewer'` | Near Slack's limit: posts are skipped, or fewer threads open (3) |
+| `checkSeconds` | `15` | 5 to 60, or `false` | How often an open page looks for a person who joined (5) |
+| `onDelete` | `'delete'` | `'keep'` | What happens in Slack when a conversation is deleted (7) |
+| `takeOver`, in `slackLiveChannel` | `'reply'` | `'reaction'` | Whether any reply joins the chat, or a ✋ does first (4) |
+| `people`, in `slackLiveChannel` | everyone in the channel | 1 to 50 Slack user IDs, or a function of the bot | Who may take over (4) |
+| `idleMinutes`, existing, beside `mirror` | `30` | 1 to 240 | When the bot comes back by itself; ✅ brings it back at once (4) |
 
-Two more belong to `slackLiveChannel`, since they are about Slack's people:
+**Fixed for security or privacy:**
 
-| Option | Default | Values | What it decides |
-| --- | --- | --- | --- |
-| `takeOver` | `'reply'` | `'reply'`, `'reaction'` | Whether any reply joins the chat, or a ✋ does first (decision 4) |
-| `people` | everyone in the channel | 1 to 50 Slack user IDs, or a function of the bot | Who may take over (decision 4) |
+| What | Why |
+| --- | --- |
+| Off by default | It sends every visitor's words to a second system |
+| Never more than `content` allows | One setting says what may leave askdare, and no other may widen it |
+| The bot's input and output checks run first | Otherwise Slack gets what they block or redact |
+| Every text is escaped and quoted | A visitor could mention people or fake the bot's words (T48, T50) |
+| Every limit has an upper bound | A script could flood the channel or use up Slack's limit for live chats |
+| Nothing goes out before a consent the bot requires | The consent would be worthless |
+| Only visitors' conversations, never the playground's or `askdare eval`'s | Nobody there is told, and nobody can be helped |
 
-**Fixed, because they are about security or privacy:** the setting is off by default; it never sends more than `content` allows; the bot's input and output checks run first; every text is escaped and quoted; every limit has an upper bound; the playground and `askdare eval` are never mirrored; nothing goes out before a consent the bot requires.
+**Fixed because there is no second way that works:** an answer that is streaming finishes first (decision 4), and nothing is queued for later (decision 3).
 
 ### 1. Privacy: the visitor is told before they write
 
@@ -70,9 +85,9 @@ Two more belong to `slackLiveChannel`, since they are about Slack's people:
   - `'first-message'` needs no extra code: `/messages` refuses the message before a turn, and only a finished turn is posted.
   - `'first-form'` doesn't cover the chat, so it doesn't hold back the thread. The docs say so.
   - The built-in consent text must name the team as a reader for a bot with `mirror`, and that text needs its own version, so visitors who agreed to the old one are asked again. Whichever of the two features lands second does this.
-- **Signed-in visitors:** the thread says "signed in" and the visitor's pseudonym, not their name or e-mail. Those come with a request for a person, as today.
+- **Signed-in visitors:** with `identity: false` the thread says "signed in" and the visitor's pseudonym. With `true`, the opening post has the user's ID, name and e-mail, as a request has today. A support team often needs them; a team that only watches doesn't. A request for a person carries them either way.
 
-**Why not** tell the visitor only when a person joins: by then the team has read everything. **Why not** require consent always: it is often the wrong legal basis (ADR-0050).
+**Why not** tell the visitor only when a person joins: by then the team has read everything. **Why not** require consent always: that is the site's decision, and consent is often the wrong legal basis (ADR-0050).
 
 ### 2. What the thread holds: whole turns, one post each
 
@@ -88,13 +103,13 @@ Two more belong to `slackLiveChannel`, since they are about Slack's people:
 | Option | Slack calls for a conversation of 10 turns | Personal data in Slack when nobody joins |
 | --- | --- | --- |
 | Visitor and bot posted apart | 20 | Everything |
-| **`'all'`: one post per turn (recommended)** | 10 | Everything |
+| **`'all'`: one post per turn (the default)** | 10 | Everything |
 | `'first'` | 1 | The opening |
 | A summary by the model | 1 or more, plus a model call each time | A summary, which can name a person too |
 
 **Why not a summary until a person joins:** it needs a model call per update, is late, and isn't clearly less personal. `'first'` gives the smaller footprint without a model. **Why not Slack's streaming methods:** [`chat.startStream`](https://docs.slack.dev/reference/methods/chat.startStream) allows about 20 calls a minute and requires a recipient user when streaming to a channel.
 
-### 3. Slack's limits: skip and show the gap
+### 3. Slack's limits: gaps in the threads, or fewer threads
 
 What Slack documents ([rate limits](https://docs.slack.dev/apis/web-api/rate-limits), [`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage)):
 - about one message a second per channel, with short bursts allowed;
@@ -104,13 +119,15 @@ What Slack documents ([rate limits](https://docs.slack.dev/apis/web-api/rate-lim
 
 Therefore:
 - **`limits.perMinute`, 40 per bot,** counted in the rate-limit store before each post. It leaves room for live chats in the same channel. One post per turn makes that 40 turns a minute.
-- **Above it, a post is skipped, not queued.** The next post's number shows the gap, and the conversation itself is complete in askdare. If the opening post was skipped, the next turn tries again.
+- **Near the limit, `whenBusy` decides.** The conversation itself is complete in askdare either way.
+  - `'gaps'`: every conversation gets a thread. Above the limit a post is skipped, and the next post's number shows the gap. If the opening post was skipped, the next turn tries again.
+  - `'fewer'`: new threads open only while less than half of `perMinute` is used, so the threads that exist rarely miss a post. A conversation without a thread tries again at its next turn.
 - **Live chat goes first.** A mirrored post is never retried after a `429`. The instance then sends no mirrored posts until `Retry-After` has passed. Requests, live messages and closing lines keep their one retry.
 - **`onError` hears once a day per bot** that posts were skipped, with the count's name and no content.
 - **Each mirrored bot should have its own channel,** which `channel` already allows. Bots that share a channel share its limit.
 - **Inbound load:** Slack may send the app an event for each of its own posts. The docs don't say. `receive` already drops them after the signature check. They would count toward Slack's [30,000 events an hour](https://docs.slack.dev/apis/events-api/) and the route's 600 requests a minute per IP.
 
-**Why no option for "what happens above the limit":** without a queue there is nothing else to do later. A site that reaches the limit uses `'first'`, `from`, `when` or more channels.
+**Why not "send it later":** without a queue or a scheduler, nothing runs between requests to send it. A site that reaches the limit often also has `'first'`, `from`, `when` and more channels.
 
 ### 4. Taking over: after the answer, by anyone in the channel
 
@@ -121,7 +138,7 @@ Therefore:
 - **The person may wait** as long as the answer takes, usually seconds. They aren't told.
 - **Who:** everyone in the channel, by default. Slack's channel membership is the control teams already use. With `people`, a reply from anyone else doesn't reach the visitor, and the thread says so once.
 - **`takeOver: 'reply'` or `'reaction'`.** With `'reply'`, every reply in the thread goes to the visitor, a colleague's side remark too. The opening post says so. With `'reaction'`, replies stay internal until someone reacts with ✋ (`raised_hand`) to a message in the thread. It uses the `reaction_added` event the app already gets, and no new scope.
-- **The bot comes back** as today: ✅, or `idleMinutes` without a message (30 by default). No new option. After that the thread goes on following the conversation, and a new reply takes over again. The closing line says that.
+- **The bot comes back** as today: a ✅ at once, or `idleMinutes` without a message, which the site sets. After that the thread goes on following the conversation, and a new reply takes over again. The closing line says that.
 - **A request for a person** in a mirrored conversation goes to the same thread, also shown in the channel (`reply_broadcast`), so it stands out. One conversation has one thread.
 - **After 30 days** the sealed reference expires. The next turn then opens a new thread.
 
@@ -130,20 +147,21 @@ Therefore:
 ### 5. What the visitor sees, and how the page learns it
 
 - **The same as after a request:** the line "Anna joined the chat.", the reply, and the footer that says a person writes. All exist, in every language. If the widget is closed, the badge counts the reply.
-- **The page reads `POST /live` every 15 seconds** while the bot has `mirror`, the page is visible, a conversation exists and no answer is streaming. It stops 10 minutes after the last message, and reads once when the page shows again. Once a person has joined, today's 3 seconds apply. The intervals are fixed, as today's are.
-- **The configuration tells the page** with one flag, `mirror: true`. Nothing else of the setting reaches the client.
+- **The page reads `POST /live` every `checkSeconds`,** 15 by default, while the bot has `mirror`, the page is visible, a conversation exists and no answer is streaming. It stops 10 minutes after the last message, and reads once when the page shows again. Once a person has joined, today's 3 seconds apply.
+- **`checkSeconds: false`** turns these reads off. The page then learns that a person joined with the visitor's next message or a reload. It suits a site that wants no extra requests. The ten minutes are a constant, as today's intervals are; it can become an option when someone needs it.
+- **The configuration gives the page** the number of seconds. Nothing else of the setting reaches the client.
 
 | Way to learn it | Added to the React entry / headless / embed | Requests while nobody joins | Delay |
 | --- | --- | --- | --- |
-| Only with the visitor's next message (works today) | 0 B | 0 | Until they write or reload |
-| **Every 15 s, for 10 minutes (recommended)** | **+67 / +89 / +89 B** | 4 a minute, about 40 after the last message | Up to 15 s |
-| Every 3 s | about the same | 20 a minute | Up to 3 s |
+| `false`: only with the visitor's next message | 0 B more | 0 | Until they write or reload |
+| **`15`, for 10 minutes (the default)** | **+74 / +97 / +94 B** | 4 a minute, about 40 after the last message | Up to 15 s |
+| `5`, the fastest | the same | 12 a minute, about 120 after the last message | Up to 5 s |
 | A held stream | not measured; more code (ADR-0044) | 1 open function per visitor | About 1 s |
 
-- **Measured** on 2026-12-25 with `scripts/react-size.mjs`, gzipped, on a laptop: 38,443 → 38,510 B, 13,850 → 13,939 B and 14,835 → 14,924 B. The change also shows the "joined" line for a chat nobody asked for, and for a second takeover. Two tests of it passed. The final code will be somewhat larger. Every budget holds, and the loader doesn't change.
-- **The price is on the server.** Each read is a function call and three store reads today (the conversation twice, then its newest page). Reusing the first makes it two. With 100 visible chats, that is 400 calls and 800 store reads a minute. On OpenAI Conversations they use no tokens but count toward the project's request limit. The docs must show this, and recommend your own store for a busy site.
+- **Measured** on 2026-12-25 with `scripts/react-size.mjs`, gzipped, on a laptop: 38,443 → 38,517 B, 13,850 → 13,947 B and 14,835 → 14,929 B. The change also shows the "joined" line for a chat nobody asked for, and for a second takeover. Two tests of it passed. The final code will be somewhat larger. Every budget holds, and the loader doesn't change.
+- **The price is on the server.** Each read is a function call and three store reads today (the conversation twice, then its newest page). Reusing the first makes it two. With 100 visible chats at 15 seconds, that is 400 calls and 800 store reads a minute. On OpenAI Conversations they use no tokens but count toward the project's request limit. The docs must show this, and recommend your own store for a busy site.
 
-**Why not the free way:** a person writes "Can I help?", the visitor sits reading, and never sees it.
+**Why `false` isn't the default:** a person writes "Can I help?", the visitor sits reading, and never sees it.
 
 ### 6. Limits and abuse
 
@@ -213,9 +231,9 @@ After l1 and l2, which own the same files, and after g3, g7 and g8 for `handler.
 | --- | --- | --- | --- |
 | **m0** Slack live check | acceptance, a test workspace | `spikes/slack-mirror/` | `FINDINGS.md` answers the five questions, and this ADR is amended |
 | **m1** settings, port, note, reference | m0, l2 | `bot/define-bot.ts`, `handoff/live.ts`, `conversations/handoff-notes.ts`, `security/tokens.ts`, `limits/limits.ts`, `testing/` | Options, ranges and startup refusals tested; nothing changes without the setting |
-| **m2** posts after each turn | m1, g3, g7, g8 | a new `server/mirror.ts`, `server/stream-turn.ts`, `server/handoff.ts`, `server/handler.ts`, `turn/item-turn.ts` | Checks, failed turns, limits, `when`, two turns at once, and no content in logs tested |
+| **m2** posts after each turn | m1, g3, g7, g8 | a new `server/mirror.ts`, `server/stream-turn.ts`, `server/handoff.ts`, `server/handler.ts`, `turn/item-turn.ts` | Checks, failed turns, limits, both `whenBusy` values, `when`, `identity`, two turns at once, and no content in logs tested |
 | **m3** taking over | m2 | `server/live.ts`, `conversations/history.ts` | A reply during an answer, a second takeover and a reload tested on each store |
-| **m4** the chat | m1; beside m2 | `chat/store.ts`, `chat/reducer.ts`, `chat/config.ts`, `server/public-config.ts`, the texts, `BUDGETS.md` if needed | Reads start and stop as decided; the notice shows in seven languages |
+| **m4** the chat | m1; beside m2 | `chat/store.ts`, `chat/reducer.ts`, `chat/config.ts`, `server/public-config.ts`, the texts, `BUDGETS.md` if needed | Reads start and stop as decided, also with `checkSeconds: false`; the notice shows in seven languages |
 | **m5** Slack | m1, l1, l2; beside m2 to m4 | `packages/askdare-slack/` | Posts, `people`, both `takeOver` values, `429` and clean-up tested against the fake Slack |
 | **m6** deletion | m3, m5 | `server/handler.ts` (`deleteOwned`), `server/mirror.ts` | Both `onDelete` values; Slack failing never stops a deletion |
 | **m7** docs and review | all | `docs/handoff.md`, `configuration.md`, `privacy.md`, `costs.md`, `protocol.md`, `THREAT_MODEL.md`, ADR-0006, ADR-0044, the skill, `llms.txt`, `ROADMAP.md` | `/security-review`, and a live run of the whole path |
@@ -226,11 +244,11 @@ Each of m1 to m6 has a changeset: a minor of `@boldare/askdare`, of `@boldare/as
 
 - **A team can watch its bot and step in,** with one line of configuration and no new scope in Slack.
 - **Every mirrored conversation is personal data in a second system,** readable by everyone in the channel, under Slack's retention. The docs start with that.
-- **More requests:** one Slack call per turn, and up to four `POST /live` a minute per visible chat.
+- **More requests:** one Slack call per turn, and by default up to four `POST /live` a minute per visible chat.
 - **A thread can have gaps** above the limit. It is a view of the conversation, not its record.
 - **A reply is public to the visitor,** which people may forget in a thread they only watch. `takeOver: 'reaction'` exists for that.
 - **ADR-0044's request path doesn't change** for a bot without the setting.
-- **New public API:** `handoff.live.mirror` and its types, `LiveChannel.mirror` with `MirrorPost`, the `join` event, `live.target`, `slackLiveChannel`'s `takeOver` and `people`, the text `handoff.mirrored`, and `mirror` in the public configuration.
+- **New public API:** `handoff.live.mirror` and its types, `LiveChannel.mirror` with `MirrorPost`, the `join` event, `live.target`, `slackLiveChannel`'s `takeOver` and `people`, the text `handoff.mirrored`, and the seconds in the public configuration.
 
 ## Alternatives considered
 
@@ -246,10 +264,10 @@ Reading along without Slack, a live view of the answer while it streams, files, 
 
 ## Open questions
 
-Only the maintainer can decide these. Each has a recommendation.
-1. **Are full texts the default?** Recommended: yes, `messages: 'all'`, as first suggested. Alternative: `'first'`, with less data in Slack.
-2. **Does any reply take over?** Recommended: yes, `takeOver: 'reply'`, as first suggested. Alternative: `'reaction'`, which is safer when a team discusses in threads.
-3. **May a site turn the notice off?** Recommended: yes, with a warning from `doctor`. Alternative: always shown.
-4. **Does a deletion clear the thread by default?** Recommended: yes, although "Start a new conversation" then clears it too. Alternative: `'keep'`.
-5. **Is a read every 15 seconds per visible chat acceptable?** Recommended: yes, for bots with the setting only.
+Only the maintainer can decide these. Both answers to questions 1 to 5 stay available as options; the question is the default.
+1. **Full texts by default?** Recommended: `messages: 'all'`, as first suggested. `'first'` puts less data in Slack.
+2. **Does any reply take over by default?** Recommended: `takeOver: 'reply'`, as first suggested. `'reaction'` is safer when a team discusses in threads.
+3. **Is the visitor told by default, and may a site turn that off?** Recommended: yes to both, with a warning from `doctor`. This is the one option that could instead be fixed for privacy.
+4. **Does a deletion clear the thread by default?** Recommended: `onDelete: 'delete'`, although "Start a new conversation" then clears it too.
+5. **Does an open page look every 15 seconds by default?** Recommended: `checkSeconds: 15`. A longer one costs less and shows a person later.
 6. **When is it built?** Recommended: after l2, in 0.10 if there is time before its release, otherwise in 0.11 beside consent, whose text it changes.
