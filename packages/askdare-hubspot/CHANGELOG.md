@@ -1,5 +1,18 @@
 # @boldare/askdare-hubspot
 
+## 0.1.1
+
+### Patch Changes
+
+- a6e8276: `askdare doctor` now also checks where HubSpot tickets go: that the pipeline has the status they start in, and, when `owner` is set and the key may read owners, that the owner exists. Before, a wrong `pipeline`, `stage` or `owner` showed only when a visitor's request failed.
+- Updated dependencies [a6e8276]
+- Updated dependencies [795c053]
+- Updated dependencies [a6e8276]
+- Updated dependencies [a6e8276]
+- Updated dependencies [a6e8276]
+- Updated dependencies [0c04d73]
+  - @boldare/askdare@0.9.1
+
 ## 0.1.0
 
 ### Minor Changes
