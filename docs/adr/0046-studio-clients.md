@@ -1,9 +1,9 @@
 # ADR-0046: Clients in the studio: one installation for an agency's clients
 
-- **Status:** Proposed. Every question has a recommended answer; the maintainer decides ([Decisions for the maintainer](#decisions-for-the-maintainer)). Nothing here is built, and studio 0.1 doesn't wait for it, except for the short list in [What studio 0.1 must already do](#what-studio-01-must-already-do).
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-25)). Nothing here is built, and studio 0.1 doesn't wait for it, except for the short list in [What studio 0.1 must already do](#what-studio-01-must-already-do).
 - **Date:** 2026-12-25
 - **Extends:** [ADR-0040](0040-studio.md) (the studio, for one team).
-- **Would extend, once accepted:** [ADR-0009](0009-visitor-identity.md) (an identity secret per bot), [ADR-0024](0024-conversation-store.md) and [ADR-0032](0032-admin-store.md) (`sweep()` for named bots), [ADR-0034](0034-console-roles.md) (roles in a client's space), [ADR-0047](0047-native-adapters-and-state.md), decision 5 (what the provider resolver is told). Their texts stay as they are.
+- **Also extends:** [ADR-0009](0009-visitor-identity.md) (an identity secret per bot), [ADR-0024](0024-conversation-store.md) and [ADR-0032](0032-admin-store.md) (`sweep()` for named bots), [ADR-0034](0034-console-roles.md) (roles in a client's space), [ADR-0047](0047-native-adapters-and-state.md), decision 5 (what the provider resolver is told). Their texts stay as they are.
 - **Related:** [ADR-0004](0004-threat-model.md), [ADR-0006](0006-support-matrix-and-versioning.md), [ADR-0039](0039-prompt-versions.md), [ADR-0044](0044-live-chat.md).
 - **Evidence:** s12's [audit](../../spikes/s12-studio/AUDIT.md) (risks R1–R17) and [findings](../../spikes/s12-studio/FINDINGS.md), and core's code as 0.9.0 ships it. "Shown" means s12 ran it. "Checked" means a throwaway script ran it for this ADR, on Postgres 17 in Docker on 2026-12-25. The rest follows from the code or the docs, and nobody ran it.
 
@@ -142,7 +142,7 @@ Names are drafts. **Without `clients`, the studio is ADR-0040's:** one space, no
 - **Per client and provider,** with an optional key for one bot.
 - **Or the agency's key,** when the agency chose that for this client and provider. **Never as a fallback:** a client without a key gets `bot_unavailable`. Otherwise a deleted key would quietly send that client's conversations, and the bill, to the agency's account. ADR-0047 has the same rule.
 - **The studio keeps a decrypted key in memory** and looks for a change at most every 30 seconds. It returns the same handle while the key is the same.
-- **0.10's resolver must also be told the revision.** ADR-0047 passes `{ botId }`. A draft in the playground, an eval of a named revision, or an instance still on the previous revision may need another provider than the live one. Recommended: `{ botId, revision }`, with `revision` set only for a bot from a source. The resolver isn't built yet, so this costs little now.
+- **0.10's resolver must also be told the revision.** ADR-0047 passes `{ botId }`. A draft in the playground, an eval of a named revision, or an instance still on the previous revision may need another provider than the live one. Recommended: `{ botId, revision }`, with `revision` set only for a bot from a source. No bot has a revision before ADR-0040's p1, so p1 adds the field to 0.10's resolver. A new field in its argument breaks no app.
 
 **Conversations.** s12 asked for a conversation store per client when OpenAI keeps the conversations. ADR-0047 has settled it since: with a resolver, `openaiConversations()` is refused, and attachments need a file store. So all clients share the app's own store.
 
@@ -273,7 +273,7 @@ Each addition to core is worth having without the studio, and none names a clien
 | `createChatHandler` | `identitySecret` also takes a function | Before 0.2 |
 | `createChatHandler` | `admin.console.identitySecret`, or `ADMIN_IDENTITY_SECRET` | Before 0.2 |
 | `BotSourceEntry` | `budget` | Before 0.2 |
-| The provider resolver (ADR-0047) | `revision` beside `botId` | With 0.10's resolver |
+| The provider resolver (ADR-0047) | `revision` beside `botId` | With p1 |
 | `sweep()` and the two stores | A `bots` filter | Before 0.2 |
 
 From **`@boldare/askdare-studio`:** `studio`, `postgresStudioStore`, `memoryStudioStore`, their option types and the `StudioStore` port. From its `./testing`: the store's contract suite, with the two-client cases. The object `studio()` returns gains `provider` and `identitySecret` beside ADR-0040's `bots()` and `allow`. The commands are `migrate` and `rekey`. Tables, the cipher and the policies stay internal.
@@ -361,7 +361,7 @@ After ADR-0040's p1, p2 and studio 0.1. S, M and L are relative sizes.
 
 | # | Task | Where | Size | After |
 |---|---|---|---|---|
-| 1 | `revision` for the provider resolver | Core, in 0.10's own task | S | — |
+| 1 | `revision` for the provider resolver | Core, with p1 | S | 0.10's resolver |
 | 2 | Identity secret per bot, the console's own, the pseudonym | Core | M | p2 |
 | 3 | A shared budget | Core | S | p1 |
 | 4 | `sweep()` for named bots | Core and the store add-ons | M | — |
@@ -391,16 +391,16 @@ Each section lists its own. For the whole:
 - **Clients in core.** Every app would carry an idea most don't need, and ADR-0003's promise of two variables would be gone.
 - **A workspace product hosted by us.** Rejected in ADR-0016 and ADR-0040.
 
-## Decisions for the maintainer
+## Settled with the maintainer (2026-12-25)
 
-| # | Decision | Recommended | If not |
+| # | Decision | Settled | The other choice |
 |---|---|---|---|
 | 1 | Conversations aren't separated by the database, only by core's own checks | Accept it and say so in the docs | Core's tables get a `tenant_id`, against the decision of 2026-12-04 |
 | 2 | Bot IDs are `acme--support`, instead of `acme/support` | Yes | Core's routes, themes and CSS change to allow a slash |
 | 3 | Clients' own provider keys and embed origins come in 0.2, not in 0.3 as the roadmap has it | Yes. Without a list per client, each one sees every origin in code, and identity secrets need the same encryption anyway | 0.2 ships with the agency's key only, and origins in code |
 | 4 | Code may let the agency's `owner` keep clients' origins | Yes, as an option. Off by default | Every new client site needs a deploy |
 | 5 | A person belongs to one client or to the agency | Yes | `allow` returns several roles, and p2 changes before it is built |
-| 6 | Core's five additions (section 9) | Yes. `revision` is the urgent one, since 0.10's resolver is next | Drafts can't use another provider than the live bot |
+| 6 | Core's five additions (section 9) | Yes. `revision` comes with ADR-0040's p1: before it no bot has a revision, and adding the field later breaks nobody | Drafts can't use another provider than the live bot |
 | 7 | In 0.2 clients share the agency's Slack workspace | Yes | Several live channels per app come first, as a core task |
 | 8 | Clients see what their bots cost | Yes, as every `viewer` does | An option to hide it, which tokens would still give away |
 | 9 | A deleted client waits 7 days | Yes, from 0 to 30 | Deleting is final at once |

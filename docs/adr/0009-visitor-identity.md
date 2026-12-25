@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-29
+- **Extended by:** [ADR-0046](0046-studio-clients.md) (2026-12-25): an identity secret per bot.
 
 ## Context
 
