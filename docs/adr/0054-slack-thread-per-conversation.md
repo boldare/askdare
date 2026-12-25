@@ -1,8 +1,8 @@
 # ADR-0054: A Slack thread for every conversation, and taking a chat over by writing in it
 
-- **Status:** Proposed. Waits for the maintainer's answers under "Open questions". Task m0, a live check in Slack, comes before the rest is built.
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see "Settled with the maintainer"). Not built. Task m0, a live check in Slack, comes first and may change constants and defaults.
 - **Date:** 2026-12-25
-- **Amends when accepted:** [ADR-0044](0044-live-chat.md) (decision 1: a chat can also begin without a request; decision 4: the page also reads `POST /live` before one; decision 5: the port; decision 8: a second kind of thread).
+- **Amends:** [ADR-0044](0044-live-chat.md) (decision 1: a chat can also begin without a request; decision 4: the page also reads `POST /live` before one; decision 5: the port; decision 8: a second kind of thread).
 - **Related:** [ADR-0004](0004-threat-model.md), [ADR-0022](0022-guardrails-implementation.md) (input and output checks), [ADR-0030](0030-handoff.md) (content levels), [ADR-0049](0049-size-budgets.md), [ADR-0050](0050-consent-settings.md) (consent). Tasks l1 (Slack availability) and l2 (the whole conversation) of 0.10.
 - **Evidence:** the code of `release/0.10` at `f4dbdb9a`; a throwaway change to the chat, measured and then dropped; Slack's docs, read on 2026-12-25 (links where used).
 
@@ -214,7 +214,7 @@ mirror?(
 
 ## A prototype before the decision?
 
-**Not for the decision.** The parts that were uncertain in the code are settled above: the size is measured, and the takeover's race is known, with its fix. No answer to the open questions depends on more code.
+**Not for the decision.** The parts that were uncertain in the code are settled above: the size is measured, and the takeover's race is known, with its fix. None of the settled questions depended on more code.
 
 **But m0 comes before the build:** about an hour in a real workspace, for what Slack doesn't document. It sets constants and defaults, not the design:
 - Do thread replies count toward the channel's limit, and how large a burst passes? If 40 a minute fails, the default drops, or `'first'` becomes the default.
@@ -229,7 +229,7 @@ After l1 and l2, which own the same files, and after g3, g7 and g8 for `handler.
 
 | Task | Waits for | Owns | Done when |
 | --- | --- | --- | --- |
-| **m0** Slack live check | acceptance, a test workspace | `spikes/slack-mirror/` | `FINDINGS.md` answers the five questions, and this ADR is amended |
+| **m0** Slack live check | a test workspace | `spikes/slack-mirror/` | `FINDINGS.md` answers the five questions, and this ADR is amended |
 | **m1** settings, port, note, reference | m0, l2 | `bot/define-bot.ts`, `handoff/live.ts`, `conversations/handoff-notes.ts`, `security/tokens.ts`, `limits/limits.ts`, `testing/` | Options, ranges and startup refusals tested; nothing changes without the setting |
 | **m2** posts after each turn | m1, g3, g7, g8 | a new `server/mirror.ts`, `server/stream-turn.ts`, `server/handoff.ts`, `server/handler.ts`, `turn/item-turn.ts` | Checks, failed turns, limits, both `whenBusy` values, `when`, `identity`, two turns at once, and no content in logs tested |
 | **m3** taking over | m2 | `server/live.ts`, `conversations/history.ts` | A reply during an answer, a second takeover and a reload tested on each store |
@@ -262,12 +262,12 @@ Each of m1 to m6 has a changeset: a minor of `@boldare/askdare`, of `@boldare/as
 
 Reading along without Slack, a live view of the answer while it streams, files, internal notes in `'reply'` mode, spreading one bot over several channels, choosing the thread's content per visitor, and HubSpot or Zendesk.
 
-## Open questions
+## Settled with the maintainer
 
-Only the maintainer can decide these. Both answers to questions 1 to 5 stay available as options; the question is the default.
-1. **Full texts by default?** Recommended: `messages: 'all'`, as first suggested. `'first'` puts less data in Slack.
-2. **Does any reply take over by default?** Recommended: `takeOver: 'reply'`, as first suggested. `'reaction'` is safer when a team discusses in threads.
-3. **Is the visitor told by default, and may a site turn that off?** Recommended: yes to both, with a warning from `doctor`. This is the one option that could instead be fixed for privacy.
-4. **Does a deletion clear the thread by default?** Recommended: `onDelete: 'delete'`, although "Start a new conversation" then clears it too.
-5. **Does an open page look every 15 seconds by default?** Recommended: `checkSeconds: 15`. A longer one costs less and shows a person later.
-6. **When is it built?** Recommended: after l2, in 0.10 if there is time before its release, otherwise in 0.11 beside consent, whose text it changes.
+Accepted on 2026-12-25 with every recommended default. The other answers stay available as options.
+1. **Full texts by default:** `messages: 'all'`. `'first'` puts less data in Slack.
+2. **Any reply takes over by default:** `takeOver: 'reply'`. `'reaction'` is safer when a team discusses in threads.
+3. **The visitor is told by default, and a site may turn that off,** with a warning from `doctor`.
+4. **A deletion clears the thread by default:** `onDelete: 'delete'`, although "Start a new conversation" then clears it too.
+5. **An open page looks every 15 seconds by default:** `checkSeconds: 15`.
+6. **When it is built:** after l2, in 0.10 if there is time before its release, otherwise in 0.11 beside consent, whose text it changes.
