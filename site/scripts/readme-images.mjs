@@ -3,7 +3,8 @@
 // laid out in the site's Aura look. Run it with the site's dev server up and the gallery on
 // (ASKDARE_GALLERY=1, as in .claude/launch.json):
 //   node site/scripts/readme-images.mjs [http://localhost:3000]
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
@@ -12,6 +13,9 @@ import { codeToHtml } from 'shiki';
 const origin = process.argv[2] ?? 'http://localhost:3000';
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const assets = join(site, '..', '.github', 'assets');
+
+// Next.js brings sharp for its own images; a palette makes the pictures a third of the size.
+const sharp = createRequire(createRequire(import.meta.url).resolve('next/package.json'))('sharp');
 
 const uri = (bytes, type) => `data:${type};base64,${Buffer.from(bytes).toString('base64')}`;
 const file = async (path, type) => uri(await readFile(join(site, path)), type);
@@ -457,7 +461,9 @@ async function render(html, { width, height, path, scale = 2 }) {
     `<!doctype html><html><head><style>${base}</style></head><body>${html}</body></html>`,
   );
   await page.evaluate(() => document.fonts.ready);
-  await writeFile(path, await page.screenshot({ omitBackground: true }));
+  await sharp(await page.screenshot({ omitBackground: true }))
+    .png({ palette: true, quality: 90, effort: 10 })
+    .toFile(path);
   await page.close();
   console.log(`  ${path}`);
 }
