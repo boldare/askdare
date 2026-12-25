@@ -4,7 +4,7 @@
 - **Date:** 2026-12-25
 - **Extends:** [ADR-0024](0024-conversation-store.md) (the `ConversationStore` port gains an optional method).
 - **Related:** [ADR-0003](0003-conversation-state.md) (OpenAI Conversations as the default), [ADR-0004](0004-threat-model.md) (tokens, no content in logs), [ADR-0009](0009-visitor-identity.md) (owners), [ADR-0022](0022-guardrails-implementation.md) (fixed notes), [ADR-0029](0029-compaction-for-item-stores.md) (compaction), [ADR-0032](0032-admin-store.md) (the admin store's list of conversations), [ADR-0037](0037-file-store.md) (files), [ADR-0039](0039-prompt-versions.md) (prompt versions), [ADR-0042](0042-provider-profiles.md) and [ADR-0047](0047-native-adapters-and-state.md) (other providers need an item store).
-- **Evidence:** askdare's code on `release/0.10` at `f4dbdb9a`, spike S7 ([findings](../../spikes/s7-store/FINDINGS.md)) and OpenAI's public docs, read on 2026-12-25 (see [Sources](#sources)). No request was sent to any API for this ADR.
+- **Evidence:** askdare's code on `release/0.10` at `f4dbdb9a`, spike S7 ([findings](../../spikes/s7-store/FINDINGS.md)) and OpenAI's public docs, read on 2026-12-25 (see [Sources](#sources)). No request was sent to any API for this ADR. What deleting does was checked live on the same day in separate work, with test text only; its write-up is due with the docs corrections in [boldare/askdare#418](https://github.com/boldare/askdare/pull/418).
 
 ## Context
 
@@ -16,7 +16,7 @@ A bot that starts on OpenAI's default keeps its conversations in OpenAI's Conver
 | --- | --- | --- |
 | Finding conversations | The reference has create, retrieve, update and delete for a conversation, and create, list, retrieve and delete for its items. **Nothing lists conversations** | The IDs must come from somewhere else (decision 1) |
 | Reading one | `created_at` and `metadata`; items in pages of up to 100. Items carry **no time and no model** | Times and reasoning can't be copied faithfully (decisions 7 and 8) |
-| Deleting one | "Items in the conversation will not be deleted." Items have a delete endpoint of their own | Deleting the source takes both (decision 11) |
+| Deleting one | "Items in the conversation will not be deleted." **The live check agrees:** the conversation and its items answer 404, but an `item_reference` with an old message's ID, added to another conversation of the same project, brings its full text back. Deleting each item first changes nothing, and of 20 items deleted in parallel, 17 were still listed | Deleting the source hides it and doesn't erase it (decision 11) |
 | Retention | Conversations and items are kept until deleted, not for 30 days. `/v1/conversations` isn't eligible for Zero Data Retention (ZDR) | Nothing disappears by itself after a move |
 | Rate limits | The guide doesn't mention the Conversations endpoints | Slow by default (decision 10) |
 | Region | The data residency page doesn't list `/v1/conversations` | A move to the EU includes this one |
@@ -142,12 +142,15 @@ interface ImportedConversation extends ConversationOwner {
 - **An estimate, not a measurement:** S7 saw 310 to 675 ms per page of items. With two requests per conversation, 10,000 conversations take around 40 minutes.
 - In the app, the first request of a returning visitor waits about a second longer, once.
 
-### 11. The source is deleted only on request, and then completely
+### 11. The source is deleted only on request, and that isn't erasure
 
 **Recommended:** `--delete-source`, off by default, asks for confirmation (`--yes` in scripts). Until then the operator can still go back.
 
-- It deletes a source only if every item that should be in the copy is there. It deletes the **items first, then the conversation**, because of what OpenAI's reference says. It never deletes files that a copy still refers to.
-- **Without it, the move isn't finished.** Two copies exist, and a visitor who deletes a chat after a bulk copy deletes only the new one. The report says how many sources remain. The copies know their original IDs, so `--delete-source` without a list goes through every imported conversation in the store, including those imported on return.
+- **It removes the conversation, not the data.** Afterwards the conversation and its list of items answer 404. But OpenAI keeps the messages: anyone with a key of that project and a message's ID can still read the text (see "What OpenAI's API offers"). askdare has no call that erases them.
+- **So nothing may promise erasure:** not the command's name, its confirmation, its report or the docs. The report says "conversation deleted at OpenAI", and the confirmation says that the messages stay readable by their ID.
+- **It doesn't delete items one by one.** That costs a request per item and doesn't erase the text either.
+- It deletes a source only if every item that should be in the copy is there, and never files that a copy still refers to.
+- **Without it, the move isn't finished.** Two conversations exist, and a visitor who deletes a chat after a bulk copy deletes only the new one. The report says how many sources remain. The copies know their original IDs, so `--delete-source` without a list goes through every imported conversation in the store, including those imported on return.
 - **The wrapper deletes at both places** when a visitor deletes an imported conversation or a sweep removes it. Otherwise an old handle would import a deleted conversation again. A visitor's delete does the source first, so if OpenAI fails, it can be repeated. A sweep does it afterwards, and logs the ID if it fails.
 
 ### 12. Which live conversations go on
@@ -168,16 +171,16 @@ interface ImportedConversation extends ConversationOwner {
 
 ## What isn't confirmed
 
-The task checks these with a key. None changes the shape of the decision.
+The task checks the last three with a key; the first is a question for OpenAI. None changes the shape of the decision.
 
-- What "items will not be deleted" means in practice, and whether an item can still be read after its conversation is gone.
+- Whether anything erases the messages at OpenAI, such as deleting the project or a request to OpenAI, and whether they are ever deleted by themselves. Until OpenAI answers, the docs say it isn't known.
 - The rate limits of the Conversations endpoints.
 - That a `file_search_call` read from a conversation can be replayed with `store: false`. If not, it is left out: the citations are already resolved.
 - Whether an organisation with ZDR can still read its older conversations.
 
 ## Consequences
 
-- A site can launch on the default and move later without losing its visitors' conversations. "Move before launch" becomes advice rather than a warning.
+- A site can launch on the default and move later without losing its visitors' conversations. "Move before launch" stays the advice for a site that must be able to erase what visitors wrote: the move takes conversations along, but doesn't take the originals' text out of OpenAI.
 - The hot files stay untouched, so this can be built beside the rest of 0.10.
 - askdare gains public surface to maintain, for ADR-0006: `importOnReturn`, `ConversationStore.import`, `ImportedConversation`, `openaiConversations({ baseURL })` and the CLI command with its two variables.
 - Postgres sites run `askdare-postgres migrate` once more.
@@ -192,7 +195,8 @@ The task checks these with a key. None changes the shape of the decision.
 - **New IDs with a table of old ones.** The server would have to translate IDs in every route, in `server/handler.ts`, and in the admin records.
 - **Changing the Postgres `id` column to `text`.** It rewrites both tables and their keys, under a lock, for a few imported rows.
 - **Copying encrypted reasoning.** Its family would be a guess, and a wrong guess sends state the model drops anyway.
-- **Deleting the source right after each import.** One bug in the mapping would be permanent.
+- **Deleting the source right after each import.** One bug in the mapping would lose the conversation, and it wouldn't erase the text anyway.
+- **Deleting the items first, then the conversation.** This ADR's first draft. The live check showed that the text stays readable all the same.
 
 ## Settled with the maintainer (2026-12-25)
 
@@ -202,7 +206,7 @@ Accepted with every recommendation:
 2. **Keep `conv_…` IDs, with an optional `import` in the port** (decisions 2 and 3)? Recommended: yes.
 3. **Leave out reasoning and files** (decisions 6 and 7)? Recommended: yes.
 4. **Unknown last activity counts as the day of the import** (decision 8)? Recommended: yes, with the stricter flag.
-5. **Never delete the source by default** (decision 11)? Recommended: yes, and say plainly that the move isn't finished until it is deleted.
+5. **Never delete the source by default** (decision 11)? Recommended: yes. And say plainly that deleting it removes the conversation but doesn't erase the messages at OpenAI.
 6. **Ship in 0.10?** Recommended: yes, without holding the release for it.
 
 ## Sources
