@@ -1,0 +1,21 @@
+{
+  "name": "askdare-spike-s15-claude-native",
+  "private": true,
+  "type": "module",
+  "description": "Spike S15: ADR-0047's rules for Claude (prefix check, reply options, last step, citations, refusals, output limit) on a throwaway adapter.",
+  "scripts": {
+    "typecheck": "../../node_modules/.bin/tsc -p tsconfig.json",
+    "selftest": "node --test selftest.ts",
+    "dry": "node s15.ts --fake",
+    "preflight": "node --env-file=.env s15.ts --preflight",
+    "start": "node --env-file=.env s15.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/pg": "8.23.0"
+  }
+}
