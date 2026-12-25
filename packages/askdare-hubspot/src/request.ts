@@ -10,7 +10,7 @@ const REQUEST_TIMEOUT_MS = 4000;
 const MIN_REQUEST_MS = 1000;
 const RETRY_DELAY_MS = 1000;
 
-export type HubSpotStep = 'contact' | 'ticket' | 'property';
+export type HubSpotStep = 'contact' | 'ticket' | 'property' | 'pipeline' | 'owner';
 
 export interface HubSpotRequest {
   readonly token: string;
