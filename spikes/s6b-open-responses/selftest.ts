@@ -34,7 +34,7 @@ test('worst case: dearest input price, full output, the long tier, an unknown mo
   assert.ok(Math.abs(worstCaseUsd(small, prices) - ((small.length / 2.5) * 1.25 + 10_000) / 1e6) < 1e-9);
   const big = JSON.stringify({ model: 'm', max_output_tokens: 0, input: 'x'.repeat(500_000) });
   assert.ok(worstCaseUsd(big, prices) > 1.2);
-  assert.equal(worstCaseUsd(small.replace('"m"', '"?"'), prices), worstCaseUsd(small.replace('"m"', '"m"'), prices));
+  assert.equal(worstCaseUsd(small.replace('"m"', '"?"'), prices), worstCaseUsd(small, prices));
 });
 
 test('cost: OpenRouter, helping.io, list price, and a stream', () => {
