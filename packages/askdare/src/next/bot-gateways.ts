@@ -289,8 +289,8 @@ function serviceGateways(): (
     const created = createGateway(resolved, bot, service);
     if (!servesBoth(created)) {
       return unavailable(
-        `[askdare] Bot "${bot.id}": ${optionOf(service)} has no ${service}.`,
-        `${optionOf(service)} has no ${service}.`,
+        `[askdare] Bot "${bot.id}": the provider of ${optionOf(service)} has no ${service}.`,
+        `The provider of ${optionOf(service)} has no ${service}.`,
         `Pass openai() from @boldare/askdare/next as ${optionOf(service)}.`,
       );
     }
