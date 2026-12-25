@@ -235,7 +235,7 @@ In this order:
   - prior art (prompt management tools, bot builders, edge config).
 
   The spike then prototypes only what the audit ranks as risky, on a branch that is never merged. It measures the cache's latency, publishing during a live conversation, a database outage, and access through a function form of `allow`. `FINDINGS.md` gives evidence for each open question and a go or no-go for the port.
-- [**x1**](tasks/studio-x1-clients-adr.md), ADR-0046: clients in the studio. It extends ADR-0040 with the decisions above, plus embed origins per client from the database within what code allows, as a new case in the threat model.
+- **x1**, clients in the studio: written on 2026-12-25 as [ADR-0046](docs/adr/0046-studio-clients.md), Proposed, and waiting for the maintainer. It extends ADR-0040 with the decisions above and says where s12 changed them: bot IDs are `acme--support`, conversations get no `tenant_id`, and core gains five small additions. It also proposes to move clients' own keys and embed origins from 0.3 to 0.2.
 - **The bot source port in core,** in the first core minor after 0.9, before 1.0 freezes the API: [p1](tasks/studio-p1-bot-source.md), the source, then [p2](tasks/studio-p2-console-access.md), `allow` as a function. Both change hot files, so neither starts before 0.9 is on `main`. 0.10 adds the provider and key per bot.
 - **studio 0.1.0:** instructions, texts, greeting, model and settings, limits and an off switch per bot; drafts, publish and rollback as prompt versions (ADR-0039); users, invitations and roles (ADR-0034's four); the audit log; memory and Postgres stores. It has one default space, with a data model ready for clients.
 - **studio 0.2, for agencies:**
