@@ -255,7 +255,11 @@ export function liveChatsContract(context: LiveChatsContractContext): void {
       await refused(live.put({ ...refusedChat, state: unknownState }));
       await refused(live.put({ ...refusedChat, openedAt: 1.5 }));
       await refused(live.put({ ...refusedChat, activityAt: 1.5 }));
+      await refused(live.put({ ...refusedChat, openedAt: -1 }));
+      await refused(live.put({ ...refusedChat, activityAt: -1 }));
       await refused(live.put({ ...refusedChat, target: '' }));
+      await refused(live.put({ ...refusedChat, conversationId: '' }));
+      await refused(live.put({ ...refusedChat, bot: '' }));
       await refused(live.attend(bot('who'), [support], Number.NaN));
       expect(ids(await live.list({ bots: [support], limit: 10 }))).toEqual(order);
       expect((await live.desk(support)).attended).toBe(false);
@@ -348,9 +352,10 @@ export function liveChatsContract(context: LiveChatsContractContext): void {
       }
       const read = async () => ids(await live.list({ bots: [support], limit: 100 }));
       expect(await read()).toEqual([open, ...missed.slice(-99).reverse()]);
-      // With the 101 newest removed, the oldest that are left come into view.
-      for (const id of missed.slice(-101)) await live.remove(id, 'thread-1');
-      expect(await read()).toEqual([open, ...missed.slice(1, 100).reverse()]);
+      // With the 102 newest removed, the open chat and every missed one left fit in one page, so
+      // the page shows whether the oldest is still stored.
+      for (const id of missed.slice(-102)) await live.remove(id, 'thread-1');
+      expect(await read()).toEqual([open, ...missed.slice(1, 99).reverse()]);
       expect(ids(await live.list({ bots: [other], limit: 10 }))).toEqual([elsewhere]);
       expect((await live.desk(support)).open).toBe(1);
     });
