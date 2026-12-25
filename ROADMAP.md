@@ -174,12 +174,12 @@ In this order:
 - **studio 0.2, for agencies:**
   - a space per client, with invitations and roles limited to that space;
   - cost and usage per client, with an export for re-invoicing;
-  - limits per client;
+  - limits per client, with a budget its bots share;
+  - each client's own provider key (after 0.10), and its own list of embed origins;
   - bot templates for setting up a new client.
 - **studio 0.3, white-label:**
   - the console's logo, colors and domain per agency;
   - embed domains per client;
-  - each client's own provider key;
   - uploading documents to a client's knowledge (after 0.12).
 - **Later, a task each:** tools picked from code's registry, experiments in the UI, eval and QA per client (after 0.13), the evidence record per client (after 0.11), Upstash if asked.
 
