@@ -1,6 +1,6 @@
 {
   "name": "@boldare/askdare-hubspot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A handoff transport for @boldare/askdare: each request for a person becomes a HubSpot ticket, associated with the visitor's contact.",
   "license": "MIT",
   "author": {

@@ -1,5 +1,16 @@
 # @boldare/askdare
 
+## 0.9.1
+
+### Patch Changes
+
+- a6e8276: The docs now say what deleting a conversation does with OpenAI's store: the conversation is gone, but OpenAI keeps its messages, also when each is deleted first. If you must be able to erase what a visitor wrote, use your own conversation store, such as `@boldare/askdare-postgres`. See [Privacy](https://github.com/boldare/askdare/blob/main/docs/privacy.md#what-deleting-does-at-openai).
+- 795c053: Live chat: a person's reply that arrives at the moment the bot's turn ends is no longer lost. Before, the server could take the chat for one that was over, tell the channel so and leave the visitor waiting.
+- a6e8276: `askdare eval` stops at once and says so when the OpenAI project is out of credit or reached its spend limit, instead of retrying and reporting it like an outage.
+- a6e8276: A form's `toModel` values now go through the bot's input checks (`onInput`, then `moderation`) before the model reads them, as a visitor's message does. The model gets a redacted value redacted, and never sees a blocked one; the form still arrives whole at `onLead` or `onHandoff`. Bots without input checks work as before.
+- a6e8276: A message sent at the very moment a long conversation was compacted (`limits.compactAt`) no longer gets a "please wait" error: the turn goes on from the compacted conversation.
+- 0c04d73: The README and the guides are grouped by topic, with new pages for the add-ons and for what's new in each release.
+
 ## 0.9.0
 
 ### Minor Changes
