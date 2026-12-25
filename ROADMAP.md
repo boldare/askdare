@@ -213,6 +213,23 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - notes and a status per conversation;
   - a record of who opened which transcript.
 
+### The 0.11 order so far
+
+Task files exist for consent (`c1` to `c6`, `e1`, [ADR-0050](docs/adr/0050-consent-settings.md), accepted) and for the guards (`g0` to `g7`, [ADR-0052](docs/adr/0052-commitments-guard.md) and [ADR-0053](docs/adr/0053-scope-and-abuse.md), both proposed: their tasks wait for the maintainer's yes). The rest of 0.11 gets its files when the release is next.
+
+| Step | Hot files on the server (`bot/define-bot.ts`, `server/handler.ts`, `protocol/*`, `i18n/*`) | Hot files in the chat (`chat/*`, `react/headless.ts`) | No hot file |
+|---|---|---|---|
+| 1 | `c1` | | `g0`, `g1` |
+| 2 | `g7`, then `g4` | `c2` | `c5`, `c6` |
+| 3 | `c3` (also `chat/store.ts`) | (`c3`) | `c4` |
+| 4 | `e1` (also `embed/loader.ts`), then `g2` | | |
+| 5 | `g5` | `g3` | |
+| 6 | `g6` | | |
+
+- **One task at a time per column,** and `c3` takes both. Consent goes first: if `c2` is done before `g4` has started, `c3` goes next and `g4` follows it.
+- **`g1` and `c1` both change `limits/limits.ts`,** in different functions. The second one rebases.
+- **"Never trapped"** reuses the button `g3` adds under a message, so it comes after `g3`.
+
 ## The studio: bots managed in a database (own track)
 
 An opt-in package, `@boldare/askdare-studio`, released on its own from 0.1.0. It keeps bots, console users, roles and an audit log in the app's own database, edited in the console. Code still decides which tools, knowledge, models and budget ceilings a bot may use. Core stays database-free and gains one port. Decided in [ADR-0040](docs/adr/0040-studio.md), accepted on 2026-12-24 after s12.
