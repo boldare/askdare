@@ -57,6 +57,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0051](0051-migrate-conversations.md) | Moving conversations from OpenAI into your own store | Accepted (for 0.10) |
 | [0052](0052-commitments-guard.md) | A commitments guard for promises about prices, refunds and rules | Accepted (for 0.11) |
 | [0053](0053-scope-and-abuse.md) | Scope and abuse: a topic scope, a token cap per conversation, anomaly reports and a bound session | Accepted (for 0.11) |
+| [0054](0054-slack-thread-per-conversation.md) | A Slack thread for every conversation, and taking a chat over by writing in it | Accepted (not built; a live check in Slack comes first) |
 
 ## Template
 
