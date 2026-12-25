@@ -121,7 +121,9 @@ export interface HandlerConfig {
   readonly assets: EmbedAssets;
   /**
    * The bot's gateway, resolved on use, so importing the route never needs secrets (e.g. during
-   * build). A failure is the bot's: a `GatewayUnavailableError` carries its doctor check.
+   * build). A failure is the bot's: a `GatewayUnavailableError` carries its doctor check. It
+   * carries the transcription and moderation of `services` (ADR-0047, decision 6), so every caller
+   * that moderates or transcribes must take its gateway from here.
    */
   readonly gateway: (bot: Bot) => ModelGateway | Promise<ModelGateway>;
   /**

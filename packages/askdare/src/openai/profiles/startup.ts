@@ -16,6 +16,8 @@ export interface ProviderSetup {
         readonly serviceTier: 'flex' | undefined;
       }
     | undefined;
+  /** Which entries of `services` the app set: those serve every bot, whatever its provider. */
+  readonly services?: { readonly transcription: boolean; readonly moderation: boolean } | undefined;
 }
 
 /** The settings of a model that the provider doesn't honour, by their `defineBot` names. */
@@ -53,14 +55,17 @@ export function checkBotOnProvider(bot: Bot, profile: ProviderProfile, setup: Pr
     );
   }
   checkHostedTools([bot], { webSearch: false });
-  if (bot.guardrails.moderation) {
+  if (bot.guardrails.moderation && setup.services?.moderation !== true) {
     refuse(
       "but moderation uses OpenAI's moderation model",
-      'Remove it, and check messages in your own onInput and onOutput.',
+      'Set services.moderation in createChatHandler, such as openai({ apiKey }), or remove it and check messages in your own onInput and onOutput.',
     );
   }
-  if (bot.voice) {
-    refuse("but voice input uses OpenAI's transcription", 'Turn voice off.');
+  if (bot.voice && setup.services?.transcription !== true) {
+    refuse(
+      "but voice input uses OpenAI's transcription",
+      'Set services.transcription in createChatHandler, such as openai({ apiKey }). Turn voice off otherwise.',
+    );
   }
   if (bot.attachments && !setup.files) {
     refuse(

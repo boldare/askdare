@@ -1,5 +1,5 @@
 import type { Bot } from '../bot/define-bot';
-import type { ModelGateway } from '../gateway';
+import type { DiagnoseRequest, ModelGateway, TranscriptionRequest } from '../gateway';
 import { createOpenAIGateway } from '../openai/gateway';
 import { createProfileGateway } from '../openai/profiles/gateway';
 import {
@@ -12,7 +12,9 @@ import {
   type ProviderSetup,
   unconfiguredModels,
 } from '../openai/profiles/startup';
+import type { DoctorCheck } from '../protocol/doctor';
 import { GatewayUnavailableError } from '../server/gateway-unavailable';
+import type { CheckedServices, ServiceEntry, ServiceName } from './services';
 
 /** The resolver gets no signal, so askdare bounds it. */
 export const RESOLVER_TIMEOUT_MS = 10_000;
@@ -28,6 +30,8 @@ export interface BotGatewaysOptions {
   readonly openaiApiKey: string | undefined;
   /** What a resolved provider's check of a bot reads, as at startup. Called on the first check. */
   readonly setup: () => ProviderSetup;
+  /** Who transcribes and moderates for every bot that uses it (ADR-0047, decision 6). */
+  readonly services?: CheckedServices | undefined;
 }
 
 export interface BotGateways {
@@ -42,6 +46,10 @@ const NO_OPENAI_FILES: Pick<ModelGateway, 'deleteFiles'> = { deleteFiles: async 
 
 const prefix = /^\[askdare\] /;
 
+/** The option a handle came from: `provider`, or the entry of `services` it serves. */
+const optionOf = (service: ServiceName | undefined): string =>
+  service === undefined ? 'provider' : `services.${service}`;
+
 function missingVariable(resolved: ResolvedHandle): GatewayUnavailableError {
   const { keyVariable, kind, label } = resolved;
   return new GatewayUnavailableError(`${keyVariable} is not configured.`, {
@@ -54,20 +62,34 @@ function missingVariable(resolved: ResolvedHandle): GatewayUnavailableError {
   });
 }
 
+/** `openai()` without a key, in `services`: it reads `OPENAI_API_KEY`, never the bot's key. */
+function missingServiceVariable(service: ServiceName, bot: Bot): GatewayUnavailableError {
+  const option = optionOf(service);
+  return new GatewayUnavailableError(
+    `[askdare] Bot "${bot.id}": ${option} is openai() without an apiKey, and OPENAI_API_KEY is not set.`,
+    {
+      status: 'fail',
+      title: `OPENAI_API_KEY, which ${option} reads, is not set where the app runs.`,
+      fix: `Add an OpenAI key to the app's environment, or pass one to openai({ apiKey }) in ${option}.`,
+    },
+  );
+}
+
 /** The key a gateway uses: the one given, and only that, or the variable's when none was given. */
-function keyOf(resolved: ResolvedHandle, bot: Bot): string {
+function keyOf(resolved: ResolvedHandle, bot: Bot, service: ServiceName | undefined): string {
   if (!resolved.keyGiven) {
     const key = process.env[resolved.keyVariable];
-    if (!key) throw missingVariable(resolved);
-    return key;
+    if (key) return key;
+    throw service === undefined ? missingVariable(resolved) : missingServiceVariable(service, bot);
   }
   const { apiKey } = resolved;
   if (typeof apiKey === 'string' && apiKey !== '') return apiKey;
   const factory = resolved.kind === 'profile' ? resolved.profile.factory : 'openai';
+  const given = service === undefined ? `${factory}()` : `${factory}() in ${optionOf(service)}`;
   return unavailable(
-    `[askdare] Bot "${bot.id}": the apiKey given to ${factory}() is empty.`,
-    `The apiKey given to ${factory}() is empty.`,
-    `Check what the app passes to ${factory}() for this bot: a key lookup that found nothing gives undefined.`,
+    `[askdare] Bot "${bot.id}": the apiKey given to ${given} is empty.`,
+    `The apiKey given to ${given} is empty.`,
+    `Check what the app passes to ${given} for this bot: a key lookup that found nothing gives undefined.`,
   );
 }
 
@@ -75,8 +97,8 @@ function unavailable(cause: string, title: string, fix: string): never {
   throw new GatewayUnavailableError(cause, { status: 'fail', title, fix });
 }
 
-function createGateway(resolved: ResolvedHandle, bot: Bot): ModelGateway {
-  const apiKey = keyOf(resolved, bot);
+function createGateway(resolved: ResolvedHandle, bot: Bot, service?: ServiceName): ModelGateway {
+  const apiKey = keyOf(resolved, bot, service);
   if (resolved.kind === 'profile') {
     return createProfileGateway({ profile: resolved.profile, apiKey, givenKey: resolved.keyGiven });
   }
@@ -90,11 +112,16 @@ function createGateway(resolved: ResolvedHandle, bot: Bot): ModelGateway {
 
 const TIMEOUT = Symbol('timeout');
 
-/** The resolver's answer for a bot: nothing of what it threw or returned leaves this function. */
+/**
+ * The resolver's answer for a bot: nothing of what it threw or returned leaves this function. A
+ * `service` function must return `openai()`, the only provider that serves one.
+ */
 async function resolve(
   resolver: ProviderResolver,
   bot: Bot,
+  service?: ServiceName,
 ): Promise<{ readonly handle: object; readonly resolved: ResolvedHandle }> {
+  const option = optionOf(service);
   const context = Object.freeze({ botId: bot.id });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<typeof TIMEOUT>((done) => {
@@ -102,8 +129,8 @@ async function resolve(
   });
   const fail = (what: string, fix: string): never =>
     unavailable(
-      `[askdare] The provider resolver ${what} for bot "${bot.id}".`,
-      `The provider resolver ${what} for this bot.`,
+      `[askdare] The ${option} resolver ${what} for bot "${bot.id}".`,
+      `The ${option} resolver ${what} for this bot.`,
       fix,
     );
   let returned: unknown;
@@ -116,7 +143,7 @@ async function resolve(
   } catch {
     return fail(
       'failed',
-      "Check the function given as provider in createChatHandler. askdare doesn't log its error, which could hold a key.",
+      `Check the function given as ${option} in createChatHandler. askdare doesn't log its error, which could hold a key.`,
     );
   } finally {
     clearTimeout(timer);
@@ -124,31 +151,42 @@ async function resolve(
   if (returned === TIMEOUT) {
     return fail(
       `took longer than ${RESOLVER_TIMEOUT_MS / 1000} s`,
-      'Make the function given as provider answer sooner, for example by caching its lookups.',
+      `Make the function given as ${option} answer sooner, for example by caching its lookups.`,
     );
   }
   if (returned === undefined) {
     return fail(
       'returned no provider',
-      'Return a provider for every bot, such as openai() or openRouter(). A bot without one is never moved to another account.',
+      service === undefined
+        ? 'Return a provider for every bot, such as openai() or openRouter(). A bot without one is never moved to another account.'
+        : `Return openai() for every bot with ${service === 'transcription' ? 'voice' : 'moderation'}. A bot without one never falls back to another key.`,
     );
   }
   const resolved = handleOrUndefined(returned);
   if (!resolved) {
     return fail(
       'returned something other than a provider',
-      'Return a provider made by openai() or openRouter(), imported from @boldare/askdare/next.',
+      service === undefined
+        ? 'Return a provider made by openai() or openRouter(), imported from @boldare/askdare/next.'
+        : 'Return a provider made by openai(), imported from @boldare/askdare/next.',
+    );
+  }
+  if (service !== undefined && resolved.kind !== 'openai') {
+    return unavailable(
+      `[askdare] The ${option} resolver returned ${resolved.label} for bot "${bot.id}", which has no ${service}.`,
+      `The ${option} resolver returned ${resolved.label} for this bot, which has no ${service}.`,
+      `Return openai() from @boldare/askdare/next: only OpenAI serves ${option}.`,
     );
   }
   return { handle: returned as object, resolved };
 }
 
 /**
- * The gateway of each bot (ADR-0047, decision 5). Without a provider or with one handle, one
- * gateway, created on first use. With a resolver, the resolver runs for every operation, and
- * the gateway and each bot's check are kept per handle it returned.
+ * The gateway of each bot, on its own provider (ADR-0047, decision 5). Without a provider or with
+ * one handle, one gateway, created on first use. With a resolver, the resolver runs for every
+ * operation, and the gateway and each bot's check are kept per handle it returned.
  */
-export function botGateways(options: BotGatewaysOptions): BotGateways {
+function providerGateways(options: BotGatewaysOptions): BotGateways {
   const { provider } = options;
   if (provider === undefined) {
     let gateway: ModelGateway | undefined;
@@ -227,6 +265,117 @@ export function botGateways(options: BotGatewaysOptions): BotGateways {
       return gateway;
     },
     openaiFiles: () => NO_OPENAI_FILES,
+  };
+}
+
+/** A gateway that can serve both services: only `openai()` makes one. */
+type ServiceGateway = ModelGateway & Required<Pick<ModelGateway, 'moderate' | 'diagnoseService'>>;
+
+const servesBoth = (gateway: ModelGateway): gateway is ServiceGateway =>
+  gateway.moderate !== undefined && gateway.diagnoseService !== undefined;
+
+/** The gateway of a service for a bot: one per handle, created on first use, as for a provider. */
+function serviceGateways(): (
+  entry: ServiceEntry,
+  service: ServiceName,
+  bot: Bot,
+) => Promise<ServiceGateway> {
+  const gateways = new WeakMap<object, ServiceGateway>();
+  return async (entry, service, bot) => {
+    const { handle, resolved } =
+      typeof entry === 'function' ? await resolve(entry, bot, service) : entry;
+    const known = gateways.get(handle);
+    if (known) return known;
+    const created = createGateway(resolved, bot, service);
+    if (!servesBoth(created)) {
+      return unavailable(
+        `[askdare] Bot "${bot.id}": ${optionOf(service)} has no ${service}.`,
+        `${optionOf(service)} has no ${service}.`,
+        `Pass openai() from @boldare/askdare/next as ${optionOf(service)}.`,
+      );
+    }
+    gateways.set(handle, created);
+    return created;
+  };
+}
+
+/** Where a bot's texts go for moderation, for doctor: only what its settings check. */
+function moderatedLine(bot: Bot): DoctorCheck {
+  const checks = bot.guardrails.moderation;
+  const what = !checks?.input ? 'answers' : checks.output ? 'messages and answers' : 'messages';
+  return {
+    status: 'ok',
+    title: `This bot's ${what} go to OpenAI for moderation (services.moderation).`,
+  };
+}
+
+const TRANSCRIBED: DoctorCheck = {
+  status: 'ok',
+  title: "This bot's recordings go to OpenAI for transcription (services.transcription).",
+};
+
+/**
+ * The gateway of each bot (ADR-0047, decisions 5 and 6): its provider's, with the transcription
+ * and moderation of `services` in place of the provider's for a bot that uses them.
+ */
+export function botGateways(options: BotGatewaysOptions): BotGateways {
+  const own = providerGateways(options);
+  const { services } = options;
+  if (!services || (services.transcription === undefined && services.moderation === undefined)) {
+    return own;
+  }
+  const served = serviceGateways();
+
+  return {
+    async gatewayFor(bot) {
+      const gateway = await own.gatewayFor(bot);
+      const transcribing = bot.voice ? services.transcription : undefined;
+      const moderating = bot.guardrails.moderation ? services.moderation : undefined;
+      if (transcribing === undefined && moderating === undefined) return gateway;
+      // Resolved before any caller gets the gateway: none can moderate on the bot's own provider,
+      // or skip moderation, when the service can't be had.
+      const moderator = moderating && (await served(moderating, 'moderation', bot));
+      return {
+        ...gateway,
+        ...(moderator ? { moderate: moderator.moderate } : {}),
+        // Resolved per dictation, so a broken entry never blocks text messages.
+        ...(transcribing
+          ? {
+              transcribe: async (request: TranscriptionRequest) =>
+                (await served(transcribing, 'transcription', bot)).transcribe(request),
+            }
+          : {}),
+        async diagnose(request: DiagnoseRequest) {
+          const transcriptionModel = transcribing ? request.transcriptionModel : undefined;
+          const checks = [
+            ...(await gateway.diagnose(
+              transcribing ? { ...request, transcriptionModel: undefined } : request,
+            )),
+          ];
+          if (transcribing && transcriptionModel !== undefined) {
+            try {
+              const transcriber = await served(transcribing, 'transcription', bot);
+              checks.push(
+                TRANSCRIBED,
+                ...(await transcriber.diagnoseService({ transcriptionModel })),
+              );
+            } catch (error) {
+              if (!(error instanceof GatewayUnavailableError)) throw error;
+              checks.push(error.check);
+            }
+          }
+          const moderation = bot.guardrails.moderation;
+          if (moderator && moderation) {
+            checks.push(
+              moderatedLine(bot),
+              ...(await moderator.diagnoseService({ moderationModel: moderation.model })),
+            );
+          }
+          return checks;
+        },
+      };
+    },
+    openaiFiles: own.openaiFiles,
   };
 }
 

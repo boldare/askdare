@@ -53,6 +53,7 @@ export type {
   ChatHandlerLimitsOptions,
   ChatHandlerOptions,
   ChatHandlerResumeOptions,
+  ChatHandlerServicesOptions,
   ChatHandlers,
   ChatSweepOptions,
   ChatSweepResult,

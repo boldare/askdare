@@ -50,6 +50,7 @@ import { type ChatSweepOptions, type ChatSweepResult, createSweep } from '../ser
 import type { ChatTranscriptReport } from '../server/transcript-report';
 import type { ChatUsageReport } from '../server/usage-report';
 import { botGateways } from './bot-gateways';
+import { checkServices } from './services';
 
 /** OpenAI's limit on the files of one request, together (ADR-0037). */
 const MAX_REQUEST_FILE_BYTES = 50_000_000;
@@ -72,6 +73,14 @@ export interface ChatHandlerOptions {
   readonly provider?:
     | ModelProvider
     | ((context: { readonly botId: string }) => ModelProvider | Promise<ModelProvider>);
+  /**
+   * Who transcribes dictations and who moderates texts (ADR-0047, decision 6), such as
+   * `{ transcription: openai({ apiKey }), moderation: openai({ apiKey }) }`, so that bots on a
+   * provider without them, such as `openRouter()`, keep `voice` and `moderation`. An entry serves
+   * every bot that uses it, bots on OpenAI included. Never implied: without an entry, a bot's own
+   * provider serves, and one that has no such service is refused. See docs/providers.md.
+   */
+  readonly services?: ChatHandlerServicesOptions;
   /** Token secret, at least 32 characters. Default `process.env.CHAT_SECRET`. */
   readonly secret?: string;
   /** Former secrets still accepted during rotation. Default: comma-separated `process.env.CHAT_SECRET_PREVIOUS`. */
@@ -181,6 +190,25 @@ export interface ChatHandlerFilesOptions {
    * while their conversation lives on, and the model then gets a placeholder. Default 30, at most 400.
    */
   readonly retentionDays?: number;
+}
+
+/**
+ * The providers of transcription and moderation (ADR-0047, decision 6). Only `openai()` serves
+ * them. A function gets `{ botId }` and returns one, with the rules of a `provider` function: it
+ * runs for each operation that needs the service, and the bot answers `bot_unavailable` when it
+ * returns nothing or another provider, throws or takes longer than 10 s. See docs/providers.md.
+ */
+export interface ChatHandlerServicesOptions {
+  /** Transcribes the dictations of every bot with `voice`, whatever its provider. */
+  readonly transcription?:
+    | ModelProvider
+    | ((context: { readonly botId: string }) => ModelProvider | Promise<ModelProvider>)
+    | undefined;
+  /** Moderates the texts of every bot with `moderation`, whatever its provider. */
+  readonly moderation?:
+    | ModelProvider
+    | ((context: { readonly botId: string }) => ModelProvider | Promise<ModelProvider>)
+    | undefined;
 }
 
 export interface ChatHandlerAdminOptions {
@@ -354,10 +382,15 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   const resolver = typeof option === 'function' ? option : undefined;
   const provider =
     option === undefined || typeof option === 'function' ? undefined : resolveHandle(option);
+  const services = checkServices(options.services);
   const setup = (): ProviderSetup => ({
     conversations: options.conversations,
     files: options.files !== undefined,
     eval: options.eval && resolveEvalOptions(options.eval),
+    services: {
+      transcription: services.transcription !== undefined,
+      moderation: services.moderation !== undefined,
+    },
   });
   if (resolver || provider) {
     if (options.openaiApiKey !== undefined) {
@@ -402,6 +435,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     provider: resolver ?? provider,
     openaiApiKey: options.openaiApiKey,
     setup,
+    services,
   });
   for (const warning of compactionWarnings(bots, historyReader(conversations) !== undefined)) {
     console.warn(`[askdare] ${warning}`);
