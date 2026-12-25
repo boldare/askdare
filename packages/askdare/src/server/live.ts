@@ -456,20 +456,23 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     };
   };
 
-  /** Whether any state note names this target: a chat that was noted once, and is over now. */
-  const noted = async (conversationId: string, target: string): Promise<boolean> => {
+  /** The state in the newest note that names this target; undefined for a chat never noted. */
+  const noted = async (
+    conversationId: string,
+    target: string,
+  ): Promise<LiveRecord['state'] | undefined> => {
     let before: string | undefined;
     for (let read = 0; read < MAX_SCAN; ) {
       const page = await conversations.page(conversationId, { before, limit: NEXT_PAGE });
-      for (const item of page.items) {
+      for (const item of page.items.toReversed()) {
         const note = storedLiveNote(item);
-        if (note?.kind === 'state' && note.target === target) return true;
+        if (note?.kind === 'state' && note.target === target) return note.state;
       }
       read += page.items.length;
-      if (page.before === undefined || page.items.length === 0) return false;
+      if (page.before === undefined || page.items.length === 0) return undefined;
       before = page.before;
     }
-    return false;
+    return undefined;
   };
 
   /** Tells the channel a chat ended; a failure is reported, never thrown. */
@@ -667,8 +670,10 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             // Another chat is going on here, or none: this one is over, unless it was opened
             // moments ago by a model's call in a turn that hasn't noted it yet.
             if (record && isActive(record.state)) throw new Gone();
-            const young = now() < noteBy;
-            if (!young || (await noted(conversationId, event.target))) throw new Gone();
+            if (now() >= noteBy) throw new Gone();
+            // An active note means that the turn noted the chat after the read above: read again.
+            const state = await noted(conversationId, event.target);
+            if (state !== undefined && !isActive(state)) throw new Gone();
             throw new NotNoted();
           }
           if (!isActive(record.state)) {
