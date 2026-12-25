@@ -2,6 +2,7 @@
 
 - **Status:** Accepted on 2026-12-22 by the maintainer, with every recommendation but the split of t1 (see "Settled with the maintainer"). Written by task 0.9-x5; built by 0.9-t1; amended below ("As built in 0.9-t1").
 - **Date:** 2026-12-19
+- **Amended by:** [ADR-0052](0052-commitments-guard.md) (2026-12-25): an answer replaced with the site's own text carries no AI mark.
 - **Extends:** [ADR-0019](0019-compliance-and-guardrails.md) (compliance by default). ADR-0019 stays as written: the visible notice (`widget.disclosure` and the `Disclosure` primitive) doesn't change.
 - **Related:** [ADR-0004](0004-threat-model.md) (the model never reaches the browser), [ADR-0006](0006-support-matrix-and-versioning.md) (the public surface), [ADR-0022](0022-guardrails-implementation.md) (replaced answers), [ADR-0028](0028-react-budget-34-kb.md) (the React budget), [ADR-0033](0033-greeting-and-loader-budget.md) (the loader's budget), [ADR-0035](0035-eval.md) (eval cases), [ADR-0039](0039-prompt-versions.md), [ADR-0043](0043-ai-sdk-and-ag-ui-adapters.md) (the adapters), [ADR-0044](0044-live-chat.md) (a person's messages in the chat).
 - **Evidence:** a prototype on a local branch, `spike/ai-transparency`, never pushed or merged, measured on `main` and on `release/0.9`. The law, the Commission's guidelines, the code of practice, OpenAI's announcement and the W3C report were read on 2026-12-19 ([Sources](#sources)).
