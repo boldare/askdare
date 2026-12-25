@@ -506,15 +506,28 @@ describe('two bots, two keys', () => {
     }
   });
 
-  it('deletes conversations and sweeps without the function', async () => {
+  it('deletes and sweeps conversations with OpenAI Files without the function', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const conversations = memoryConversations();
-    const { POST, DELETE, sweep } = handler({ ...keyed(), conversations });
-    await message(POST, 'support');
-    await settle();
-    resolver.mockClear();
+    const { DELETE, sweep } = handler({ ...keyed(), conversations });
     const service = await tokens();
     const visitorId = `v_${'b8'.repeat(16)}`;
-    const id = await conversations.create({ botId: 'support', owner: `visitor:${visitorId}` });
+    // Conversations from before the move to a provider function, with a file at OpenAI Files.
+    const withFile = async (fileId: string): Promise<string> => {
+      const id = await conversations.create({ botId: 'support', owner: `visitor:${visitorId}` });
+      await conversations.append(id, [
+        {
+          id: `itm_${fileId}`,
+          type: 'message',
+          role: 'user',
+          parts: [{ type: 'file', fileId, kind: 'image' }],
+        },
+      ]);
+      return id;
+    };
+    const id = await withFile('file-deletedByTheVisitor');
+    await withFile('file-sweptAsIdle');
+    vi.setSystemTime(Date.now() + 60_000);
     const access = (await service.issueAccess('support', visitorId)).token;
     const resume = (await service.issueResume('support', { visitorId, conversationId: id })).token;
     const deleted = await DELETE(
@@ -526,8 +539,10 @@ describe('two bots, two keys', () => {
       ),
     );
     expect(deleted.status).toBe(204);
-    await sweep({ idleDays: 0 });
+    expect(await conversations.info(id)).toBeUndefined();
+    expect(await sweep({ idleDays: 0 })).toMatchObject({ conversations: 1, files: 1 });
     expect(resolver).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
   });
 });
 
