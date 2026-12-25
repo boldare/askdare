@@ -42,6 +42,7 @@ export default function Deploy() {
           { href: '/#features', label: 'Features' },
           { href: '/#how', label: 'How it works' },
           { href: '/#themes', label: 'Themes' },
+          { href: '/examples', label: 'Examples' },
           { href: '/docs', label: 'Docs' },
         ]}
         action={{ href: '/docs/getting-started', label: 'Get started' }}

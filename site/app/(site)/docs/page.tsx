@@ -19,9 +19,9 @@ export default async function DocsIndex() {
     <article className="d-article d-index">
       <h1>askdare documentation</h1>
       <p className="d-lead">
-        askdare serves an AI chat from your Next.js app: one route, one script tag, on the official
-        OpenAI SDK. New here? Start with <Link href="/docs/getting-started">Getting started</Link>.
-        It takes about 15 minutes.
+        askdare serves an AI chat from your Next.js app: one route and one script tag, for OpenAI
+        and other models. New here? Start with{' '}
+        <Link href="/docs/getting-started">Getting started</Link>. It takes about 15 minutes.
       </p>
       {groups.map((group) => (
         <section key={group.title} aria-labelledby={`group-${group.title}`}>

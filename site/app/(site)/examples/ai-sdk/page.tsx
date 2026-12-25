@@ -55,7 +55,7 @@ export default async function AiSdkPage() {
       <SiteHeader
         links={[
           { href: '/#features', label: 'Features' },
-          { href: '/docs/examples', label: 'Examples' },
+          { href: '/examples', label: 'Examples' },
           { href: '/docs', label: 'Docs' },
         ]}
         action={{ href: '/docs/ai-sdk', label: 'AI SDK guide' }}

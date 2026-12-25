@@ -39,122 +39,204 @@ const MODES = [
 ] as const;
 type Mode = (typeof MODES)[number]['id'];
 
-const FEATURES = [
-  {
-    title: 'One script tag',
-    text: 'Your Next.js app serves the chat. Any website, Next.js or not, embeds it with one line.',
-    href: '/docs/embedding',
-    more: 'Embedding the chat',
-  },
-  {
-    title: 'Answers from your documents',
-    text: 'Upload a folder once with kb sync. Every answer cites its sources as links to your pages.',
-    href: '/docs/knowledge-base',
-    more: 'Knowledge base',
-  },
-  {
-    title: 'Your own tools',
-    text: 'Let the assistant check an order or a price, and show the result as your own card. Zod validates the arguments.',
-    href: '/docs/tools',
-    more: 'Tools',
-    example: { href: '/examples/space', label: 'See them on live data' },
-  },
-  {
-    title: 'Images, PDFs and voice',
-    text: 'Visitors attach files or dictate. The transcript lands in the field for them to check.',
-    href: '/docs/attachments',
-    more: 'Attachments and voice',
-  },
-  {
-    title: 'Inside your React pages',
-    text: 'Render the chat in your own Next.js pages, ready-made or in your own markup, and show that page in the widget too.',
-    href: '/docs/react',
-    more: 'The chat inside your page',
-  },
-  {
-    title: 'Answers your visitors rate',
-    text: '👍 and 👎 under every answer, with a comment after 👎. Ratings and token usage go to your code.',
-    href: '/docs/feedback',
-    more: 'Answer ratings',
-  },
-  {
-    title: 'Secure by default',
-    text: 'Short-lived tokens, rate limits and daily budgets. Visitors never pick the model or tools.',
-    href: '/docs/going-public',
-    more: 'Going public',
-  },
-  {
-    title: 'No database required',
-    text: 'Conversations live in OpenAI by default. Deploy to Vercel or Heroku with two environment variables. Add Postgres or Upstash only when you want your own data or the dashboard.',
-    href: '/docs/deployment',
-    more: 'Deployment',
-  },
-] as const;
-
-/** What the latest release added. Update it with each minor release. */
-const NEW: readonly {
+interface Feature {
   readonly title: string;
   readonly text: string;
   readonly href: string;
   readonly more: string;
+  /** A live example on this site. */
+  readonly example?: { readonly href: string; readonly label: string };
   /** A screenshot or video under the text, made by tools/recording. */
   readonly media?: ReactNode;
   /** Shows "Open the demo console": the public, read-only console on made-up data (0.8-e1). */
   readonly demo?: true;
+}
+
+/**
+ * What askdare does, by topic. A feature stays here for good; NEW below only points at the latest
+ * ones. Keep each group at four to six cards: the docs hold the rest.
+ */
+const FEATURE_GROUPS: readonly {
+  readonly title: string;
+  readonly text: string;
+  readonly features: readonly Feature[];
 }[] = [
   {
+    title: 'It answers and acts',
+    text: 'From your documents and your systems, with the source under the answer.',
+    features: [
+      {
+        title: 'Answers from your documents',
+        text: 'Upload a folder once with kb sync. Answers cite their sources as links to your pages.',
+        href: '/docs/knowledge-base',
+        more: 'Knowledge base',
+      },
+      {
+        title: 'Your own tools',
+        text: 'Let the assistant check an order or a price, and show the result as your own card. A tool that writes can wait for the visitor’s approval.',
+        href: '/docs/tools',
+        more: 'Tools',
+        example: { href: '/examples/space', label: 'See them on live data' },
+      },
+      {
+        title: 'Tools from an MCP server',
+        text: 'Connect the CRM, booking system or docs server you already run. You list the tools the bot may call.',
+        href: '/docs/tools#tools-from-an-mcp-server',
+        more: 'MCP tools',
+      },
+      {
+        title: 'Images, PDFs and voice',
+        text: 'Visitors attach files or dictate. The transcript lands in the field for them to check.',
+        href: '/docs/attachments',
+        more: 'Attachments and voice',
+      },
+    ],
+  },
+  {
+    title: 'It brings in your team',
+    text: 'When a visitor wants a person, an offer or a call.',
+    features: [
+      {
+        title: 'Forms and leads',
+        text: 'The bot shows a short form when the conversation calls for it, and the answers go to your code.',
+        href: '/docs/forms',
+        more: 'Forms and leads',
+      },
+      {
+        title: 'Handoff to a person',
+        text: 'A visitor asks for a person, or the bot suggests one. The request goes out by email, webhook or your own function.',
+        href: '/docs/handoff',
+        more: 'Handoff',
+      },
+      {
+        title: 'Live chat from Slack',
+        text: 'Your team answers in the same chat from a Slack thread. The bot stays silent until a ✅ ends it.',
+        href: '/docs/handoff#live-chat',
+        more: 'Live chat',
+      },
+      {
+        title: 'Tickets in HubSpot and Zendesk',
+        text: 'Each request for a person becomes a ticket, and your team answers the visitor by email.',
+        href: '/docs/handoff#hubspot',
+        more: 'Ticket add-ons',
+      },
+    ],
+  },
+  {
+    title: 'It fits your site',
+    text: 'One line to embed, and as much control over the look as you want.',
+    features: [
+      {
+        title: 'One script tag',
+        text: 'Your Next.js app serves the chat. Any website, Next.js or not, embeds it with one line.',
+        href: '/docs/embedding',
+        more: 'Embedding the chat',
+      },
+      {
+        title: 'Inside your React pages',
+        text: 'Render the chat in your own Next.js pages, ready-made or in your own markup.',
+        href: '/docs/react',
+        more: 'The chat inside your page',
+      },
+      {
+        title: 'Your AI SDK chat, our backend',
+        text: 'Keep your useChat components, assistant-ui or CopilotKit, and put askdare’s backend behind them.',
+        href: '/docs/ai-sdk',
+        more: 'AI SDK UI',
+        example: { href: '/examples/ai-sdk', label: 'See it running' },
+      },
+      {
+        title: 'Seven languages',
+        text: 'English, Czech, German, Spanish, French, Italian and Polish are built in, and you can change every text.',
+        href: '/docs/texts',
+        more: 'Texts and languages',
+      },
+    ],
+  },
+  {
+    title: 'You stay in control',
+    text: 'Of the costs, the quality and where the data lives.',
+    features: [
+      {
+        title: 'A console for your team',
+        text: 'Costs, ratings, unanswered questions, leads and conversations in one place, with a role for each person.',
+        href: '/docs/admin',
+        more: 'Admin console',
+        demo: true,
+        media: (
+          <LoopVideo
+            src="/admin-console.mp4"
+            poster="/admin-console.jpg"
+            width={1280}
+            height={800}
+            label="The admin console in 31 seconds: signing in, a bot's configuration, doctor checking every bot, a question in the playground, a conversation with a lead form and a handoff, and the dashboard."
+          />
+        ),
+      },
+      {
+        title: 'Tests for the answers',
+        text: 'Keep test cases in your repository. A change that breaks an answer fails its check before visitors see it.',
+        href: '/docs/eval',
+        more: 'Testing answers',
+      },
+      {
+        title: 'Prompt versions',
+        text: 'Give a share of new conversations new instructions, and compare cost, ratings and handoffs.',
+        href: '/docs/prompt-versions',
+        more: 'Prompt versions',
+      },
+      {
+        title: 'Secure by default',
+        text: 'Short-lived tokens, rate limits and daily budgets. Visitors never pick the model or tools.',
+        href: '/docs/going-public',
+        more: 'Going public',
+      },
+      {
+        title: 'Your data, your choice',
+        text: 'Start with no database: conversations live in OpenAI. Move them and your documents to your own Postgres when you want to.',
+        href: '/docs/own-your-data',
+        more: 'Own your data',
+      },
+      {
+        title: 'Not only OpenAI',
+        text: 'Run your bots on Claude and other models through OpenRouter, with conversations in your own store.',
+        href: '/docs/providers',
+        more: 'Model providers',
+      },
+    ],
+  },
+];
+
+/**
+ * What the latest minor release added: three or four short lines, replaced with each release. The
+ * features themselves go into FEATURE_GROUPS, and the full list into docs/whats-new.md.
+ */
+const NEW: readonly Feature[] = [
+  {
     title: 'Live chat from Slack',
-    text: 'After a handoff, your team answers the visitor in the same chat from a Slack thread. The bot stays silent until a ✅ ends the chat.',
+    text: 'After a handoff, a person answers the visitor in the same window.',
     href: '/docs/handoff#live-chat',
     more: 'Live chat',
   },
   {
     title: 'Tickets in HubSpot and Zendesk',
-    text: 'Each request for a person becomes a ticket, with @boldare/askdare-hubspot or @boldare/askdare-zendesk. Your team answers the visitor by email.',
+    text: 'Two add-ons turn a request for a person into a ticket.',
     href: '/docs/handoff#hubspot',
     more: 'Ticket add-ons',
   },
   {
-    title: 'Open about being an AI',
-    text: 'Answers the model wrote are marked as AI-generated for software, and the bot is told to say it is an AI when a visitor asks. Both are on by default.',
-    href: '/docs/configuration#transparency',
-    more: 'Transparency',
+    title: 'Models beyond OpenAI',
+    text: 'Claude Haiku 5.5, Claude Sonnet 5.6 and GLM 5.3 are tested through OpenRouter.',
+    href: '/docs/providers',
+    more: 'Model providers',
   },
   {
-    title: 'Looks that switch in place',
-    text: "Give one bot up to 8 more looks and switch them from your page, or follow your site's own dark-mode switch. The conversation goes on.",
-    href: '/docs/themes#several-looks-for-one-bot',
-    more: 'Several looks',
-  },
-  {
-    title: 'Your AI SDK chat, our backend',
-    text: "Keep your useChat components and put askdare's backend behind them with @boldare/askdare-ai-sdk. For assistant-ui's AG-UI runtime or CopilotKit, add @boldare/askdare-ag-ui.",
+    title: 'AI SDK and AG-UI',
+    text: 'askdare’s backend behind the chat components you already have.',
     href: '/docs/ai-sdk',
     more: 'AI SDK UI',
   },
-  {
-    title: 'Tests that skip unchanged cases',
-    text: 'askdare eval takes a case from the baseline when neither the case nor the bot changed, so a run spends tokens only on what may answer differently.',
-    href: '/docs/eval#unchanged-cases',
-    more: 'Unchanged cases',
-  },
-  {
-    title: 'Search fees in the console',
-    text: "For the site's owner and their team, not visitors: the dashboard counts web searches and adds their fee to the costs, and transcripts say which answers are AI-generated. Two minutes to try locally, or open the demo: a read-only console on made-up conversations.",
-    href: '/docs/admin',
-    more: 'Admin console',
-    demo: true,
-    media: (
-      <LoopVideo
-        src="/admin-console.mp4"
-        poster="/admin-console.jpg"
-        width={1280}
-        height={800}
-        label="The admin console in 31 seconds: signing in, a bot's configuration, doctor checking every bot, a question in the playground, a conversation with a lead form and a handoff, and the dashboard."
-      />
-    ),
-  },
-] as const;
+];
 
 const STEPS = [
   {
@@ -197,6 +279,41 @@ const REPLY_STEPS = [
 const pick = <T extends string>(value: unknown, options: readonly { readonly id: T }[]): T =>
   options.find((option) => option.id === value)?.id ?? (options[0] as { id: T }).id;
 
+function FeatureList({
+  features,
+  heading: Heading,
+}: {
+  readonly features: readonly Feature[];
+  readonly heading: 'h3' | 'h4';
+}) {
+  return (
+    <ul className="features-list">
+      {features.map((feature) => (
+        <li key={feature.title}>
+          <span className="dot" aria-hidden="true" />
+          <Heading>{feature.title}</Heading>
+          <p>{feature.text}</p>
+          {feature.media && <div className="feature-media">{feature.media}</div>}
+          {feature.demo && (
+            // A plain link, never prefetched: each click signs the demo's user in.
+            <a className="button small feature-demo" href="/demo-console" rel="nofollow">
+              Open the demo console
+            </a>
+          )}
+          {feature.example && (
+            <a className="more" href={feature.example.href}>
+              {feature.example.label} <span className="arrow">→</span>
+            </a>
+          )}
+          <a className="more" href={feature.href}>
+            {feature.more} <span className="arrow">→</span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * The demo and promo page: one assistant in each theme, as a bubble or inside the page. The theme
  * switches in place, and the conversation goes on (demo-theme.tsx); `?theme=` opens the page in
@@ -216,6 +333,7 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
           { href: '#features', label: 'Features' },
           { href: '#how', label: 'How it works' },
           { href: '#themes', label: 'Themes' },
+          { href: '/examples', label: 'Examples' },
           { href: '/docs', label: 'Docs' },
         ]}
         action={{ href: '/docs/getting-started', label: 'Get started' }}
@@ -229,8 +347,9 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
               <strong>in one script tag</strong>
             </h1>
             <p className="lead">
-              askdare is an open source Next.js library by Boldare, on the OpenAI API. It answers
-              from your documents, calls your tools and fits your brand, with security built in.
+              askdare is an open source Next.js library by Boldare, for OpenAI and other models. It
+              answers from your documents, calls your tools and hands over to your team, with
+              security built in.
             </p>
             <div className="actions">
               <a className="button" href="/deploy">
@@ -270,52 +389,31 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
           </div>
         </section>
 
-        <section id="features" className="section features" aria-labelledby="features-title">
+        <section id="features" className="section" aria-labelledby="features-title">
           <h2 id="features-title">
             <span>Everything a website chat needs,</span> <strong>nothing it doesn't</strong>
           </h2>
-          <ul className="features-list">
-            {FEATURES.map((feature) => (
-              <li key={feature.title}>
-                <span className="dot" aria-hidden="true" />
-                <h3>{feature.title}</h3>
-                <p>{feature.text}</p>
-                {'example' in feature && (
-                  <a className="more" href={feature.example.href}>
-                    {feature.example.label} <span className="arrow">→</span>
-                  </a>
-                )}
-                <a className="more" href={feature.href}>
-                  {feature.more} <span className="arrow">→</span>
-                </a>
-              </li>
-            ))}
-          </ul>
+          {FEATURE_GROUPS.map((group) => (
+            <div key={group.title} className="features feature-group">
+              <div className="feature-group-title">
+                <h3>{group.title}</h3>
+                <p>{group.text}</p>
+              </div>
+              <FeatureList features={group.features} heading="h4" />
+            </div>
+          ))}
         </section>
 
         <section id="new" className="section features" aria-labelledby="new-title">
-          <h2 id="new-title">
-            <span>New in 0.9:</span> <strong>more ways in</strong>
-          </h2>
-          <ul className="features-list">
-            {NEW.map((feature) => (
-              <li key={feature.title}>
-                <span className="dot" aria-hidden="true" />
-                <h3>{feature.title}</h3>
-                <p>{feature.text}</p>
-                {feature.media && <div className="feature-media">{feature.media}</div>}
-                {feature.demo && (
-                  // A plain link, never prefetched: each click signs the demo's user in.
-                  <a className="button small feature-demo" href="/demo-console" rel="nofollow">
-                    Open the demo console
-                  </a>
-                )}
-                <a className="more" href={feature.href}>
-                  {feature.more} <span className="arrow">→</span>
-                </a>
-              </li>
-            ))}
-          </ul>
+          <div className="feature-group-title">
+            <h2 id="new-title">
+              <span>New in 0.9:</span> <strong>more ways in</strong>
+            </h2>
+            <a className="link-button" href="/docs/whats-new">
+              Everything new
+            </a>
+          </div>
+          <FeatureList features={NEW} heading="h3" />
         </section>
 
         <section id="how" className="section how" aria-labelledby="how-title">

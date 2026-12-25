@@ -53,6 +53,25 @@ test('the examples lead to a recipe, whose code links to GitHub', async ({ page 
   );
 });
 
+test('the examples page links to every live example and recipe', async ({ page, request }) => {
+  await page.goto(`${APP}/examples`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Examples to try and to copy');
+  const links = await page
+    .getByRole('main')
+    .locator('a[href^="/"]')
+    .evaluateAll((all) => [...new Set(all.map((link) => link.getAttribute('href') ?? ''))]);
+  for (const path of ['/examples/space', '/examples/ai-sdk', '/examples/ag-ui', '/demo-console']) {
+    expect(links).toContain(path);
+  }
+  for (const path of links) {
+    // The demo console allows five visits a minute; e2e/demo-console.spec.ts opens it.
+    if (path === '/demo-console') continue;
+    expect((await request.get(`${APP}${path}`)).status(), path).toBe(200);
+  }
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(results.violations).toEqual([]);
+});
+
 test('a guide has no axe violations', async ({ page }) => {
   await page.goto(`${APP}/docs/configuration`);
   const results = await new AxeBuilder({ page }).include('.docs').analyze();

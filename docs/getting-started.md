@@ -116,21 +116,14 @@ mkdir -p .claude/skills && cp -R node_modules/@boldare/askdare/skills/askdare .c
 
 | To… | Read |
 |---|---|
-| See your bots, run doctor, try a playground and read conversations in a console, in two minutes | [Admin console: try it locally](admin.md#try-it-locally) |
-| Look up every option of a bot | [Configuration](configuration.md) |
-| Embed the chat on other sites, inline or behind your own button | [Embedding](embedding.md) |
-| Look up a command or its options | [Command line](cli.md) |
-| Fix a chat that doesn't work | [Troubleshooting](troubleshooting.md) |
 | Answer from your documents, with citations | [Knowledge base](knowledge-base.md) |
 | Let the bot call your own functions | [Tools](tools.md) |
-| See features put together for a use case: order status, bookings, leads to a CRM | [Examples](examples.md) |
-| Know who is signed in | [Signed-in visitors](identity.md) |
-| Accept images and PDFs | [Attachments](attachments.md) |
-| Let visitors dictate | [Voice input](voice-input.md) |
-| Change texts, language, colors or the button | [Styling](styling.md) and [Themes](themes.md) |
-| Put the chat inside a page of your app, without an iframe | [The chat inside your page](react.md) |
-| Let visitors rate answers | [Answer ratings](feedback.md) |
-| Track costs per turn, or trace with OpenTelemetry | [Observability](observability.md) |
-| Deploy to Vercel or Heroku | [Deployment](deployment.md) |
-| Keep conversations and knowledge in your own Postgres | [Own your data](own-your-data.md) |
-| Open the chat to the public | [Going public](going-public.md) |
+| Collect leads, or hand the visitor over to your team | [Forms and leads](forms.md) and [Handoff to a person](handoff.md) |
+| Change the look, the texts or the language | [Styling](styling.md) and [Themes](themes.md) |
+| See your bots and conversations in a console, in two minutes | [Admin console: try it locally](admin.md#try-it-locally) |
+| See features put together for a use case | [Examples](examples.md) |
+| Connect Slack, HubSpot, Postgres and others | [Add-ons](add-ons.md) |
+| Run your bots on Claude or another model | [Model providers](providers.md) |
+| Open the chat to the public | [Going public](going-public.md) and [Deployment](deployment.md) |
+
+Every option is in [Configuration](configuration.md), and a chat that doesn't work is in [Troubleshooting](troubleshooting.md).

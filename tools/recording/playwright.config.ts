@@ -36,6 +36,8 @@ export default defineConfig({
       env['ASKDARE_MODEL'] = MODEL;
       env['ASKDARE_TRANSCRIBE_MODEL'] = TRANSCRIBE_MODEL;
       env['ASKDARE_ADMIN_PRICES'] = PRICES;
+      // The site's own bots only, without the tests' live chat bot.
+      env['ASKDARE_E2E_LIVE'] = '';
     }
     return { ...server, cwd: resolve(ROOT, server.cwd ?? '.'), env };
   }),

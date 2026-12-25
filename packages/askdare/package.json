@@ -1,7 +1,7 @@
 {
   "name": "@boldare/askdare",
   "version": "0.9.0",
-  "description": "Embeddable AI chatbot for Next.js, as a script-tag widget or React components, built on the official OpenAI SDK.",
+  "description": "Embeddable AI chatbot for Next.js, as a script-tag widget or React components, for OpenAI and other models.",
   "license": "MIT",
   "author": {
     "name": "Boldare",
