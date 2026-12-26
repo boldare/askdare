@@ -29,6 +29,8 @@ Already set up `site/.env.local` or `examples/starter/.env.local` (from `.env.ex
 
 The file search smoke tests run only with `SMOKE_VECTOR_STORE_ID` (or the starter's `KB_VECTOR_STORE_ID`): a store synced from `site/knowledge` with `pnpm --dir site kb:sync`. It is not deleted afterwards, so the next run reuses it. One of them checks that `handoff` and `show_form` are left out of `allowed_tools` on a turn's last step, which keeps `allowed_tools` only with a hosted tool such as file search.
 
+Another one runs a bot with `handoff.unavailable.hide: true` while nobody is available ([ADR-0056](adr/0056-when-nobody-is-available.md)), and a visitor asks for a person. It checks that no request allows `handoff`, that every request's instructions hold the fixed sentence, and that the turn ends `completed` with text, not `max_steps` or `max_output_tokens`.
+
 ## 3. Run
 
 ```bash
