@@ -2166,8 +2166,9 @@ describe('history pages (ADR-0024, decision 7)', () => {
     const ids = pages.toReversed().flatMap((page) => page.messages.map((message) => message.id));
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.filter((id) => id.startsWith('itm_u'))).toHaveLength(41);
-    // Opaque: no store cursor or item ID shows through.
-    expect(pages[0]?.before).not.toMatch(/itm_|^\d+$/);
+    // Opaque: a sealed token (no key part, so two dots), never the store's cursor or an item ID.
+    // Its random text can hold any four letters, `itm_` too, so only its shape is checked.
+    expect(pages[0]?.before).toMatch(/^[\w-]+\.\.[\w-]+\.[\w-]+\.[\w-]+$/);
   });
 
   it("refuses a cursor from another conversation, even the same visitor's", async () => {

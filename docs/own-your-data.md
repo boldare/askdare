@@ -149,7 +149,7 @@ The [sweep in step 8](#8-sweep-old-conversations) calls these handlers' `sweep()
 - a "load earlier messages" cursor issued before the move: the chat needs a reload
 - a conversation with a compaction item, which askdare never writes on OpenAI's store: it is refused and reported, and its visitor starts a new one
 
-**Another project.** `openaiConversations({ apiKey, baseURL })` reads the conversations from another project or region. When `OPENAI_BASE_URL` points at the new project, pass the old address as `baseURL`, such as `https://api.openai.com/v1`. The CLI reads the pair `ASKDARE_SOURCE_OPENAI_API_KEY` and `ASKDARE_SOURCE_OPENAI_BASE_URL`.
+**Another project.** `openaiConversations({ apiKey, baseURL })` reads the conversations from another project or region. When `OPENAI_BASE_URL` points at the new project, pass the old address as `baseURL`, such as `https://api.openai.com/v1`. With both options, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` and `OPENAI_CUSTOM_HEADERS` aren't sent there, since they belong to the new project. The CLI reads the pair `ASKDARE_SOURCE_OPENAI_API_KEY` and `ASKDARE_SOURCE_OPENAI_BASE_URL`.
 
 **The order,** all of it before you turn on ZDR or close the old project:
 
@@ -235,7 +235,7 @@ Bot "support"
   ✓ Postgres conversation store: schema version 1.
 ```
 
-A schema that is behind fails with "Run `npx askdare-postgres migrate`"; an index synced with another embedder, or not at all, fails with the `kb sync` command to run. With your own store, `doctor` no longer creates a test conversation at OpenAI: nothing of yours uses the Conversations API.
+A schema that is behind fails with "Run `npx askdare-postgres migrate`"; an index synced with another embedder, or not at all, fails with the `kb sync` command to run. With your own store, `doctor` no longer creates a test conversation at OpenAI. Nothing of yours uses the Conversations API then, except `importOnReturn` while it is on, which reads and deletes the conversations left there.
 
 ## 5. Resume answers across instances
 

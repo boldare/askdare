@@ -1807,7 +1807,8 @@ interface OpenAIConversationsOptions {
   /**
    * The address of that project, such as another region's while the bot moves (ADR-0051). Must be
    * https, or http on this machine. Default: what the SDK reads from `OPENAI_BASE_URL`, else
-   * OpenAI's own address.
+   * OpenAI's own address. Together with `apiKey` it names another project, so nothing else from
+   * the environment goes there: no `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` or `OPENAI_CUSTOM_HEADERS`.
    */
   readonly baseURL?: string;
 }

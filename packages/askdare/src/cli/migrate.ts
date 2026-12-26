@@ -12,7 +12,7 @@ import type { ConversationStore, ConversationStoreCheck } from '../conversations
 import { AskdareError } from '../errors';
 import type { Embedder, KnowledgeIndex } from '../knowledge/port';
 import { OPENAI_BASE_URL } from '../openai/client';
-import { openaiConversations } from '../openai/conversations';
+import { conversationsAt } from '../openai/conversations';
 import {
   loadFromProject,
   type ModuleLoader,
@@ -328,12 +328,14 @@ export async function migrateConversations(
   if (!url) throw new UsageError('Set DATABASE_URL, the Postgres to copy the conversations into.');
   let source: ConversationStore;
   try {
-    source = openaiConversations({ apiKey: pair.apiKey, baseURL: pair.baseURL });
+    // The app's own pair keeps the organization, project and headers set beside it.
+    const otherProject = pair.variable === 'ASKDARE_SOURCE_OPENAI_BASE_URL';
+    source = conversationsAt({ apiKey: pair.apiKey, baseURL: pair.baseURL }, otherProject);
   } catch {
     throw new UsageError(`${pair.variable} must be an https URL such as ${OPENAI_BASE_URL}.`);
   }
   const exporter: ConversationExporter | undefined = conversationExporter(source);
-  if (!exporter) throw new Error('openaiConversations() has no exporter.');
+  if (!exporter) throw new Error('The OpenAI store has no exporter.');
   const addOn = await loadAddOn(
     dependencies.load ?? loadFromProject(root),
     values.index !== undefined,
@@ -463,9 +465,7 @@ export async function migrateConversations(
     if (stored && !ownCopy && stored.updatedAt > now() - RECENT_MS)
       return { id, outcome: 'recent' };
     const exported = await exporter(id, { signal });
-    if (exported.outcome !== 'found') {
-      return { id, outcome: exported.outcome === 'not_askdare' ? 'incomplete' : exported.outcome };
-    }
+    if (exported.outcome !== 'found') return { id, outcome: exported.outcome };
     if (!stored) return { id, outcome: 'incomplete' };
     const copied = new Set<string>();
     let before: string | undefined;
@@ -556,6 +556,11 @@ export async function migrateConversations(
 
   const count = (results: readonly Result[], outcome: Outcome): number =>
     results.filter((result) => result.outcome === outcome).length;
+  for (const result of deletions) {
+    if (result.outcome === 'not_askdare') {
+      print(`Not askdare's: ${result.id} has lost askdare's metadata, so it stays at OpenAI.`);
+    }
+  }
   for (const result of all) {
     if (result.outcome === 'failed') printError(`Failed: ${result.id} (${result.error})`);
     if (result.outcome === 'refused') print(`Refused: ${result.id} has items askdare can't copy.`);
@@ -585,7 +590,7 @@ export async function migrateConversations(
         ? `Would delete ${deleted} ${noun} at OpenAI.`
         : `${deleted} ${noun} deleted at OpenAI. Their messages stay readable there by their ID.`,
     );
-    const kept = (['incomplete', 'recent', 'refused', 'failed'] as const).reduce(
+    const kept = (['incomplete', 'recent', 'refused', 'not_askdare', 'failed'] as const).reduce(
       (sum, outcome) => sum + count(deletions, outcome),
       0,
     );
