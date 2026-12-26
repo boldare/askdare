@@ -6,6 +6,7 @@ import { AskdareError } from '../errors';
 import type { InlineFile, TokenUsage, TurnRequest, TurnResult } from '../gateway';
 import type { Passage } from '../knowledge/port';
 import type { ProtocolEvent } from '../protocol/events';
+import { handoffWordsOf } from '../protocol/handoff';
 import type { ToolUi } from '../protocol/tool-ui';
 import { needsApproval } from '../tools/define-tool';
 import { HANDOFF, handoffOutput } from '../tools/handoff';
@@ -32,6 +33,7 @@ import {
   LAST_STEP_REFUSED,
   lastStepRule,
   NOT_OFFERED,
+  withHiddenHandoff,
 } from './step-offer';
 import { WebSearchSteps } from './web-search-steps';
 
@@ -207,11 +209,19 @@ async function turn<Step extends PortStep>(
       : request.approval
         ? storedOutputs(await answer())
         : [visitorItem(request)];
+    // Read once, before the first model call, and kept for the whole turn (ADR-0056): with the
+    // tool hidden, no step offers it, and every step's instructions say why. A check still running
+    // leaves the tool offered, and a call checks again.
+    const hidden = request.handoff?.offered === true && request.handoff.hidden?.() === true;
+    if (hidden) handedOff = true;
+    const instructionsNow = (): string =>
+      withHiddenHandoff(
+        guardedInstructions(bot, instructionsFor(bot, request.promptVersion)(request.context)),
+        hidden,
+      );
     // Once per turn on an append-only port: during a tool loop the turn's own reasoning goes back,
     // and instructions that changed before it, such as a clock, fail the call (ADR-0047, decision 3).
-    const turnInstructions = port.appendOnly
-      ? guardedInstructions(bot, instructionsFor(bot, request.promptVersion)(request.context))
-      : undefined;
+    const turnInstructions = port.appendOnly ? instructionsNow() : undefined;
     for (let step = 1; step <= bot.limits.maxSteps; step += 1) {
       // The model suggests once, and not after a tool defined options, which win anyway.
       const offer: StepOffer = {
@@ -229,9 +239,7 @@ async function turn<Step extends PortStep>(
           items: port.appendOnly && replay ? appendOnlyItems(input, port.model.provider) : input,
           opening: replay?.opening ?? [],
           files: replay?.files ?? NO_FILES,
-          instructions:
-            turnInstructions ??
-            guardedInstructions(bot, instructionsFor(bot, request.promptVersion)(request.context)),
+          instructions: turnInstructions ?? instructionsNow(),
           rule: lastStepRule(bot, last, offer, mode),
           last,
           offer,
@@ -313,7 +321,10 @@ async function turn<Step extends PortStep>(
       const handedBack: CallOutput[] = [];
       for (const call of handoffs) {
         let output: string;
-        if (handedOff || !request.handoff) {
+        if (hidden) {
+          // An adapter sends every tool, so a call can come though no step offered it.
+          output = NOT_OFFERED;
+        } else if (handedOff || !request.handoff) {
           output = handoffOutput('limited');
         } else {
           handedOff = true;
@@ -323,14 +334,18 @@ async function turn<Step extends PortStep>(
             callId: call.callId,
             arguments: call.arguments,
           });
-          if (result.state !== 'requested') {
-            request.emit({ type: 'handoff', messageId, state: result.state });
+          const { state, form, ...rest } = result;
+          const words = handoffWordsOf(rest);
+          const spoken = words.message !== undefined || words.link !== undefined;
+          // A message form's words come with a second `requested`, before the form.
+          if (state !== 'requested' || spoken) {
+            request.emit({ type: 'handoff', messageId, state, ...words });
           }
-          if (result.form) {
+          if (form) {
             formShown = true;
-            forms.push({ type: 'form', messageId, callId: call.callId, ...result.form });
+            forms.push({ type: 'form', messageId, callId: call.callId, ...form });
           }
-          output = handoffOutput(result.state, result.form, request.context.locale);
+          output = handoffOutput(state, form, request.context.locale, words);
         }
         handedBack.push({ callId: call.callId, output });
       }

@@ -743,10 +743,26 @@ describe('POST /handoff', () => {
       define({ handoff: { form: 'contact', available: () => false }, forms: [contact] }),
     ]);
     const visitor = await converse(handler);
-    expect(await (await askForPerson(handler, visitor)).json()).toMatchObject({
+    const first = (await (await askForPerson(handler, visitor)).json()) as {
+      state: string;
+      form: { handle: string };
+    };
+    expect(first).toMatchObject({ state: 'requested', form: { purpose: 'message' } });
+    // While it is open and unsent, a press answers with the same form, counted once.
+    const again = (await (await askForPerson(handler, visitor)).json()) as {
+      state: string;
+      form: { name: string; handle: string; purpose: string };
+    };
+    expect(again).toEqual({
       state: 'requested',
+      form: { name: 'contact', handle: expect.any(String), purpose: 'message' },
     });
+    const response = await submit(handler, visitor, again.form.handle, { email: SECRET_EMAIL });
+    expect(await response.json()).toEqual({ state: 'sent', handoff: 'saved' });
+    // Once it was sent, a press is limited, whatever the form's copies say.
     expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'limited' });
+    const copy = await submit(handler, visitor, first.form.handle, { email: SECRET_EMAIL });
+    expect(copy.status).toBe(409);
   });
 
   it('saves the message through onLead when the delivery fails after the form', async () => {

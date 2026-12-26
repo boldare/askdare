@@ -5,7 +5,7 @@ import type { ConversationStore, StoredItem } from './conversations/port';
 import type { KnowledgeIndex } from './knowledge/port';
 import type { DoctorCheck } from './protocol/doctor';
 import type { MessageEndReason, ProtocolEvent } from './protocol/events';
-import type { HandoffForm, HandoffState } from './protocol/handoff';
+import type { HandoffForm, HandoffState, HandoffWords } from './protocol/handoff';
 import type { ToolUi } from './protocol/tool-ui';
 
 export interface TokenUsage {
@@ -262,11 +262,22 @@ export interface TurnObserver {
 /** What a turn needs to run the model's handoff: the server decides everything else. */
 export interface TurnHandoff {
   readonly offered: boolean;
-  /** Takes the call's raw arguments; never throws: a failure is a state. */
-  run(call: {
-    readonly callId: string;
-    readonly arguments: string;
-  }): Promise<{ readonly state: HandoffState; readonly form?: HandoffForm | undefined }>;
+  /**
+   * True when the check beside the turn has answered that nobody is available, for a bot with
+   * `handoff.unavailable.hide: true` (ADR-0056). Read once, before the turn's first model call:
+   * then no step offers the tool, and the instructions say why.
+   */
+  readonly hidden?: (() => boolean) | undefined;
+  /**
+   * Takes the call's raw arguments; never throws: a failure is a state. While nobody is available,
+   * the result may carry the site's `message` and `link` (ADR-0056).
+   */
+  run(call: { readonly callId: string; readonly arguments: string }): Promise<
+    {
+      readonly state: HandoffState;
+      readonly form?: HandoffForm | undefined;
+    } & HandoffWords
+  >;
 }
 
 export interface TurnResult {
