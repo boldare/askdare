@@ -30,6 +30,7 @@ import { defineTool } from '../tools/define-tool';
 import { HANDOFF } from '../tools/handoff';
 import { SHOW_FORM } from '../tools/show-form';
 import { readSuggestedReplies } from '../tools/suggest-replies';
+import { HIDDEN_HANDOFF_RULE } from '../turn/step-offer';
 import { openaiConversations } from './conversations';
 import { createOpenAIGateway } from './gateway';
 import { solidPng, textPdf } from './testing/files';
@@ -257,6 +258,60 @@ describe.skipIf(!apiKey || !model)('OpenAI gateway (live)', () => {
       // The step after the handoff: the bot's own tool stays allowed, `handoff` doesn't.
       expect(recording.bodies.length).toBeGreaterThan(1);
       expect(allowedFunctions(recording.bodies[1])).toEqual(['ping']);
+      expect(result.reason).toBe('completed');
+      const text = events
+        .flatMap((event) => (event.type === 'text.delta' ? [event.delta] : []))
+        .join('');
+      expect(text).not.toBe('');
+    } finally {
+      await conversations.delete(conversationId);
+    }
+  }, 120_000);
+
+  it('handoff hidden while nobody is available: the model answers without the tool and without looping', async () => {
+    // ADR-0056: with `hide: true` and nobody there, no step allows `handoff`, and the fixed
+    // sentence at the end of every request's instructions tells the model why. Without it, a model
+    // asked for a person searched until the turn ran out (`lastStepRule`).
+    const recording = recordingFetch();
+    const gateway = createOpenAIGateway({
+      apiKey: apiKey ?? '',
+      maxRetries: 1,
+      fetch: recording.fetch,
+    });
+    const bot = createBot({
+      id: 'smoke',
+      model: botModel,
+      instructions:
+        'You are the support assistant of a web shop. When the visitor asks for a person, call the handoff tool.',
+      limits: { maxOutputTokens: 512 },
+      tools: [ping],
+      handoff: { available: () => false, unavailable: { hide: true } },
+    });
+    const hook = sentHandoff();
+    const conversationId = await conversations.create({ botId: bot.id, owner: 'visitor:smoke' });
+    try {
+      const events: ProtocolEvent[] = [];
+      const result = await gateway.runTurn({
+        bot,
+        conversationId,
+        conversations,
+        text: 'My kettle arrived broken. I want to talk to a human, please.',
+        context: { locale: 'en' },
+        safetyIdentifier: 'askdare-smoke',
+        visitorId: `v_${'0f'.repeat(16)}`,
+        messageId: 'msg_smoke',
+        signal: AbortSignal.timeout(60_000),
+        emit: (event) => events.push(event),
+        handoff: { ...hook, hidden: () => true },
+      });
+      expect(recording.bodies.length).toBeGreaterThan(0);
+      for (const body of recording.bodies) {
+        const allowed = allowedFunctions(body);
+        expect(allowed === 'all' || (allowed !== 'none' && allowed.includes(HANDOFF))).toBe(false);
+        expect(String(body['instructions'])).toContain(HIDDEN_HANDOFF_RULE);
+      }
+      expect(hook.calls).toEqual([]);
+      expect(events.filter((event) => event.type === 'handoff')).toEqual([]);
       expect(result.reason).toBe('completed');
       const text = events
         .flatMap((event) => (event.type === 'text.delta' ? [event.delta] : []))
