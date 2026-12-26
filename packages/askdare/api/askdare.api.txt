@@ -20,7 +20,7 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LiveWholeConversation, LoadedTool, ModelProvider, ModerationConfig, PresetName, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider } from "./model-provider.js";
+import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HandoffLink, HandoffUnavailable, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LiveWholeConversation, LoadedTool, ModelProvider, ModerationConfig, PresetName, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider } from "./model-provider.js";
 import { AdapterDiagnoseRequest, AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminLiveChat, AdminLiveChats, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, BotModel, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, ModelAdapter, ModelCall, ModelCapabilities, ModelEvent, ModelFailure, Passage, PositionedItem, RateLimitStore, ReasoningEffort, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, Verbosity, VersionConflictError, VisitorIdentity } from "./turn-log.js";
 import { z } from "zod";
 /**
@@ -210,7 +210,7 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
  * counts against `limits.remoteCalls`.
  */
 export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
-export { type AdapterDiagnoseRequest, type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LiveWholeConversation, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModelAdapter, type ModelCall, type ModelCapabilities, type ModelEvent, type ModelFailure, type ModelProvider, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider };
+export { type AdapterDiagnoseRequest, type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HandoffLink, type HandoffUnavailable, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LiveWholeConversation, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModelAdapter, type ModelCall, type ModelCapabilities, type ModelEvent, type ModelFailure, type ModelProvider, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider };
 
 // ==== live.d.ts ====
 import { VisitorIdentity } from "./turn-log.js";
@@ -1278,6 +1278,50 @@ export interface HandoffConfig {
    * `createChatHandler`. Off when absent: the request goes one way, as in ADR-0030.
    */
   readonly live?: boolean | LiveChatConfig;
+  /**
+   * What happens while `available` says nobody is there (ADR-0056): whether a person is still
+   * offered, which form takes a message, and the site's own words and link. Needs `available`.
+   * Without it, nothing changes.
+   */
+  readonly unavailable?: HandoffUnavailable;
+}
+/** A link the visitor can follow while nobody is available (ADR-0056). */
+export interface HandoffLink {
+  /**
+   * An `https:`, `mailto:` or `tel:` URL of at most 2,048 characters. An `https:` URL has a host
+   * and no user name or password.
+   */
+  readonly url: string;
+  /** Plain text on one line, up to 120 characters: one string, or one per language. */
+  readonly label: FormText;
+}
+/**
+ * The choices for a time when nobody is available (ADR-0056). Words and links come from your
+ * code, never from the model. A function gets what `available` gets and shares its two seconds.
+ * When it returns nothing, the visitor gets the default text or no link. When it throws, runs out
+ * of time or returns something invalid, `onError` hears its name only, with the same result.
+ */
+export interface HandoffUnavailable {
+  /**
+   * Whether a person is still offered while nobody is available. `false` (the default) changes
+   * nothing. With `true` or `'button'`, each answer tells the chat whether a person is offered,
+   * for its button. `true` also takes the model's tool away for that answer, and tells the model
+   * why. `true` loses the messages of visitors who would have written, so prefer a form.
+   */
+  readonly hide?: boolean | "button";
+  /**
+   * The name of a form in `forms` that takes a message while nobody is available, or `false` for
+   * none: the request then ends `unavailable`. Default: `form`.
+   */
+  readonly form?: string | false;
+  /**
+   * Your words in place of the default text (the `handoff.unavailable` text, or the form's title):
+   * plain text up to 500 characters, with line feeds but no other control character. One string,
+   * one per language, or a function. Default: the texts.
+   */
+  readonly message?: FormText | ((context: HandoffAvailabilityContext) => FormText | undefined | Promise<FormText | undefined>);
+  /** Where else the visitor can go, such as a booking page, or a function that returns it. */
+  readonly link?: HandoffLink | ((context: HandoffAvailabilityContext) => HandoffLink | undefined | Promise<HandoffLink | undefined>);
 }
 export interface VoiceConfig {
   /** OpenAI transcription model, for example `gpt-transcribe`. Required: the library never assumes a model. */
@@ -4007,11 +4051,33 @@ interface RepliesEvent {
  * call is seen, then the final state once the step's calls are done, before the model writes on.
  * When a form is needed, a `form` event follows `requested`, and the final state comes from the
  * form's submission (`POST /forms`) instead. Shown as plain text, never as Markdown.
+ *
+ * While nobody is available (ADR-0056), the final state, or a second `requested` before the
+ * `form` event, may carry the site's `message` and `link`, by the rules of `POST /handoff`'s
+ * answer.
  */
 interface HandoffEvent {
   readonly type: "handoff";
   readonly messageId: string;
   readonly state: HandoffState;
+  /** The site's own words, in place of the default text or the form's title (ADR-0056). */
+  readonly message?: string | undefined;
+  /** Where else the visitor can go (ADR-0056). */
+  readonly link?: {
+    readonly url: string;
+    readonly label: string;
+  } | undefined;
+}
+/**
+ * Whether a person is offered under this answer (ADR-0056), for a bot that hides the offer while
+ * nobody is available (`handoff.unavailable.hide`). Sent once, right before `message.end`, from a
+ * check that ran beside the answer. It holds until the next answer or a reload, and a request sent
+ * meanwhile is checked again.
+ */
+interface HandoffOfferEvent {
+  readonly type: "handoff.offer";
+  readonly messageId: string;
+  readonly offered: boolean;
 }
 /**
  * A form to show under this answer (ADR-0031). Sent once the step's calls are done, in call order,
@@ -4082,7 +4148,7 @@ interface ErrorEvent {
   readonly key?: string | undefined;
   readonly params?: Readonly<Record<string, string | number>> | undefined;
 }
-type ProtocolEvent = ConversationCreatedEvent | UserAckEvent | MessageStartEvent | ReasoningEvent | TextDeltaEvent | CitationEvent | ToolStatusEvent | ToolUiEvent | RepliesEvent | HandoffEvent | FormEvent | ToolApprovalEvent | MessageEndEvent | ErrorEvent;
+type ProtocolEvent = ConversationCreatedEvent | UserAckEvent | MessageStartEvent | ReasoningEvent | TextDeltaEvent | CitationEvent | ToolStatusEvent | ToolUiEvent | RepliesEvent | HandoffEvent | HandoffOfferEvent | FormEvent | ToolApprovalEvent | MessageEndEvent | ErrorEvent;
 /** Tokens one turn used, summed over its model calls, as OpenAI reports them. */
 export interface ChatTokenUsage {
   readonly inputTokens: number;
