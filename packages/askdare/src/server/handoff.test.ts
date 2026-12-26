@@ -1658,3 +1658,43 @@ describe("the model's call while nobody is available (ADR-0056)", () => {
     expect(errors).toEqual([]);
   });
 });
+
+describe("the words share available's two seconds (ADR-0056)", () => {
+  it('gives the functions only what is left once available answered', async () => {
+    const later = <T>(ms: number, value: T) =>
+      new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+    const link = { url: 'https://example.com/book', label: 'Book a call' };
+    const handler = makeHandler([
+      define({
+        handoff: {
+          // 1.5 s of the two seconds go to the check, so 0.5 s are left for the words.
+          available: () => later(1_500, false),
+          unavailable: {
+            form: false,
+            message: () => later(800, 'Back at 9.'),
+            link: () => later(300, link),
+          },
+        },
+      }),
+    ]);
+    const visitor = await converse(handler);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      let answered = false;
+      const asked = askForPerson(handler, visitor)
+        .then((response) => response.json())
+        .finally(() => {
+          answered = true;
+        });
+      for (let step = 0; step < 100 && !answered; step += 1) {
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(await asked).toEqual({ state: 'unavailable', link });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(errors).toEqual([
+      'internal_error: The handoff.unavailable.message function failed: HandoffTimeoutError.',
+    ]);
+  });
+});
