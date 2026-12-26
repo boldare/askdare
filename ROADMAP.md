@@ -71,6 +71,7 @@ Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done
 
 - **Live chat answered from the admin console** ([ADR-0055](docs/adr/0055-live-chat-from-the-console.md), moved here from 0.16 on 2026-12-25): a Live view with waiting chats, replies, a notice to the team and a longer session, for teams without Slack or beside it. Tasks j1 to j7.
 - **What the chat does while nobody is available** ([ADR-0056](docs/adr/0056-when-nobody-is-available.md)): the site chooses its own message, another form, a link, or no offer of a person at all, also after a live chat that nobody joined. Without the setting, nothing changes. Tasks u1 to u3.
+- **Live chat only while chosen people are available in Slack** (moved here from 0.16 on 2026-12-25): `slackAvailability()` in `@boldare/askdare-slack` is a bot's `handoff.available`. It asks Slack's `users.getPresence` for 1 to 20 chosen people (the `users:read` scope), optionally their Do Not Disturb schedule with `dnd.info` (`dnd:read`), and keeps each answer for `cacheSeconds`. While none of them is active, the chat offers what it offers when nobody is available: the form as a message to leave, or `unavailable`. Core doesn't change. Task l1.
 
 ### The 0.10 order
 
@@ -144,7 +145,6 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - three live chat settings, each off by default, suggested after the first Slack test on 2026-12-21:
     - the whole conversation for the person when a live chat starts, from its first message. Today the request keeps within 4,000 characters and leaves the oldest messages out (ADR-0044); with this setting, the rest follows in the thread. It sends more personal data to Slack, so the bot's content level still applies;
     - a thread for every conversation, opened when it starts and kept in step with the chat, where a person takes the conversation over by writing in it: a handoff the visitor didn't ask for, after which the bot is silent and the chat shows that a person joined. It needs an ADR, since it sends every conversation to Slack, adds Slack calls per message and changes ADR-0044's rule that only a request counts;
-    - live chat offered only while chosen people are available in Slack (`users.getPresence`, with the `users:read` scope that names already need, cached briefly). When no one is, the chat offers what it offers without live chat (the form or e-mail), as the offline mode does;
   - notes and a status per conversation;
   - a record of who opened which transcript.
 

@@ -159,6 +159,30 @@ defineBot({
 
 While nobody is available, a bot with a form takes a message (see above), and one without says so (`unavailable`). The model's tool stays offered: it hears `unavailable` and tells the visitor.
 
+### Only while your team is in Slack
+
+`slackAvailability({ token, people })` from [`@boldare/askdare-slack`](../packages/askdare-slack/README.md#only-while-your-team-is-available) returns an `available` function. It counts the bot as available while one of the chosen Slack people is active, asked with Slack's `users.getPresence` (the `users:read` scope), and answers within 1.5 seconds. Combine it with your office hours in one function:
+
+```ts
+import { slackAvailability } from '@boldare/askdare-slack';
+
+const teamInSlack = slackAvailability({
+  token: process.env.SLACK_BOT_TOKEN ?? '',
+  people: ['U0123ABCD', 'U0456EFGH'], // Slack member IDs
+});
+
+defineBot({
+  // …
+  handoff: {
+    form: 'handoff',
+    live: true,
+    available: async (context) => isOfficeHours() && (await teamInSlack(context)),
+  },
+});
+```
+
+It works for one-way requests too. Its options (`doNotDisturb`, `whenUnknown`, `cacheSeconds`), scopes and limits are in the [README](../packages/askdare-slack/README.md#only-while-your-team-is-available).
+
 ## Where requests go
 
 `onHandoff` is any function that takes the report and resolves when the request was delivered. It is **awaited**, unlike the other hooks, because its outcome is what the visitor sees, and it has ten seconds. A throw or the deadline means the request failed: the visitor is told (or the message saved), and `onError` receives `internal_error` with the name of the error's class only, never its message, since a receiver's error can quote what it was sent.
@@ -499,11 +523,12 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `names` | `false` | Reads people's full names (else display names) with `users:read`, shown for a bot with `handoff.live.names`. |
 | `avatars` | `false` | Reads people's Slack pictures with the same call, shown for a bot with `handoff.live.names` in place of their initials. Visitors' browsers then load them from Slack (`*.slack-edge.com`): see the [README](../packages/askdare-slack/README.md#pictures). |
 
-- **Your own Slack app,** created from the manifest in the [add-on's README](../packages/askdare-slack/README.md#set-up-slack): the scopes `chat:write`, `channels:history` (or `groups:history` for a private channel) and `reactions:read`, the events `message.channels` (or `message.groups`) and `reaction_added`, the Request URL `<basePath>/handoff/slack`, verified in the app's settings once the deployment has the signing secret, and Socket Mode off.
+- **Only while your team is available:** `slackAvailability({ token, people })` from the same add-on is a bot's `handoff.available`. While none of the chosen people is active in Slack, the chat offers the form or says `unavailable` ([Office hours](#only-while-your-team-is-in-slack)).
+- **Your own Slack app,** created from the manifest in the [add-on's README](../packages/askdare-slack/README.md#set-up-slack): the scopes `chat:write`, `channels:history` (or `groups:history` for a private channel) and `reactions:read`, plus `users:read` only with `names`, `avatars` or `slackAvailability`, and `dnd:read` only with its `doNotDisturb: 'unavailable'`, the events `message.channels` (or `message.groups`) and `reaction_added`, the Request URL `<basePath>/handoff/slack`, verified in the app's settings once the deployment has the signing secret, and Socket Mode off.
 - **The request** is plain text with the report's fields and the content the bot allows, marked as in the [email](#email), without the conversation's ID; its metadata carries the encrypted reference. The instructions follow in the thread. A bot without `live` gets the same post, one-way, with a line saying replies there don't reach the visitor.
 - **A post that starts with "Visitor" is the visitor's, to its end.** Their words are a quote under that label, and the notification is one line that starts with "Visitor:". If Slack refuses the quote, that line is the post. The add-on's own sentences (the instructions, the closing line) never start that way, so your team can tell them apart whatever the visitor types; the instructions say so in the thread.
 - **Both ways, inert:** a typed `<!channel>` or link in the visitor's text stays text and notifies nobody. A person's reply becomes Markdown (`<url|label>` a link, mentions plain text) for the chat's sanitizer. Files get an answer in the thread and aren't forwarded; edits and deletions are ignored.
-- **Verified:** Slack's signature (HMAC-SHA256 over the raw body, constant-time) and a five-minute window on every request; a reply counts only in a thread whose request this app posted. The add-on logs only a setup mistake that makes replies do nothing, such as a missing scope, once per Slack error code and with no message text.
+- **Verified:** Slack's signature (HMAC-SHA256 over the raw body, constant-time) and a five-minute window on every request; a reply counts only in a thread whose request this app posted. The add-on logs only a setup mistake, once per Slack error code and with no message text: one that makes replies do nothing, such as a missing scope, and one that keeps `slackAvailability` from reading Slack, with no token or member ID.
 - **Within Slack's limits:** one `conversations.history` read per thread and instance to find a reply's chat, and one retry of a `429` within the ten seconds. See the README for [timing and limits](../packages/askdare-slack/README.md#limits-and-timing).
 
 ### Your own live channel
