@@ -76,7 +76,7 @@ You don't need it on a single server or a single dyno: the in-memory default res
 
 Each answer is a Redis stream under `<prefix>turn:<id>`, written in batches of events (a few writes per answer, not one per word). **The stream holds the answer's text.** It expires a few minutes after the answer's last event, with the time to live askdare gives it, and the add-on logs nothing about what it holds. Mention the database in your privacy notice as you would any store of chat content.
 
-Upstash's REST API can't block until a stream grows, so a reader that waits for the rest of an answer checks every 150 ms: about 7 commands a second for each visitor resuming a running answer, and none otherwise. `pollMs` changes the interval; longer saves commands, shorter shows the resumed text sooner.
+Upstash's REST API can't block until a stream grows, so a reader that waits for the rest of an answer checks every 150 ms. Each check is a script that Upstash [bills as three commands](https://upstash.com/docs/redis/overall/billing), the script and the two it runs, so that is about 20 commands a second for each visitor resuming a running answer, and none otherwise. `pollMs` changes the interval. Longer saves commands, shorter shows the resumed text sooner.
 
 | Option | Default | What it does |
 | --- | --- | --- |

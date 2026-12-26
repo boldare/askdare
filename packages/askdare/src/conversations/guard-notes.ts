@@ -29,7 +29,9 @@ export function guardNoteAction(text: string): AnswerVerdict['action'] | undefin
 
 /**
  * The items that record what output checks decided, appended after the turn's items: history
- * shows the answer only once it is settled, and the next model call reads the note too.
+ * shows the answer only once it is settled, and the next model call reads the note too. On a
+ * provider that checks that a conversation is append-only, the model reads the wording of
+ * `placedNoteText` instead, possibly only after the visitor's next message.
  */
 export function settledAnswerItems(verdict: AnswerVerdict): StoredItem[] {
   const items: StoredItem[] = [

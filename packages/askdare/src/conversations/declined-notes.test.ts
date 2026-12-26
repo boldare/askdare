@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { compactionStopNote, compactionStopped } from './compaction';
 import { declinedNote, storedDeclinedNote, withoutDeclined } from './declined-notes';
 import { formSentNote, formValuesItem, handoffNote } from './handoff-notes';
 import type { StoredItem } from './port';
@@ -131,6 +132,24 @@ describe('withoutDeclined (ADR-0047, decision 4)', () => {
     const note = declinedNote(false);
     const cut = [call('call_2'), output('call_2'), assistant('Partial'), note, next];
     expect(withoutDeclined(cut)).toEqual([note, next]);
+  });
+
+  it('keeps a compaction and the note that stopped compaction, which outlive the turn', () => {
+    const compaction: StoredItem = {
+      id: id(),
+      type: 'native',
+      provider: 'fake',
+      family: 'fake-model',
+      kind: 'compaction',
+      data: { summary: 'encrypted' },
+    };
+    const stopped = compactionStopNote(9_000, 10_000);
+    const first = call('call_1');
+    const note = declinedNote(true);
+    // An approval's turn has no visitor message after the compaction, so it starts at the window's.
+    const items = [compaction, native([first.id]), first, output('call_1'), stopped, note];
+    expect(withoutDeclined(items)).toEqual([compaction, stopped, note]);
+    expect(compactionStopped(withoutDeclined(items))).toBe(true);
   });
 
   it("doesn't count a look-alike text in a visitor's message, or a developer message with other text", () => {

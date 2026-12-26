@@ -134,8 +134,9 @@ const scenarios: [string, Scenario][] = [
       action: 'dictation',
     },
   ],
-  [
-    'the doctor over all of them',
+  // A rejected key (401) ends OpenRouter's checks early. Other statuses reach the later ones.
+  ...[401, 400, 403, 404, 429, 500].map((status): [string, Scenario] => [
+    `the doctor over all of them, answered with ${status}`,
     {
       bots: [
         definition('throws'),
@@ -164,10 +165,10 @@ const scenarios: [string, Scenario][] = [
             return openRouter({ apiKey: OR_KEY, models });
         }
       },
-      upstream: quoting(401),
+      upstream: quoting(status),
       action: 'doctor',
     },
-  ],
+  ]),
   [
     'a services.transcription function that throws',
     {

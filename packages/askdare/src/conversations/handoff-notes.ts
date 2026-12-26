@@ -9,7 +9,9 @@ import type { StoredItem } from './port';
  * The fixed developer notes that record a handoff (ADR-0030) and a form (ADR-0031) in the
  * conversation, as ADR-0022's notes do for checked answers. Their first line is machine-readable
  * and carries only what the server decided (a state, a form's name, a call's ID); the sentence
- * after it is fixed. The next model call reads them, and the history rebuilds the states from them.
+ * after it is fixed. The next model call reads them as stored, except on a provider that checks that
+ * a conversation is append-only: there the model reads the wording of `placedNoteText`, possibly
+ * only after the visitor's next message. The history rebuilds the states from the stored notes.
  * Only developer messages count, which only the server writes.
  */
 

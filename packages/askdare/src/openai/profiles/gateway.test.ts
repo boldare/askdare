@@ -1092,4 +1092,22 @@ describe('diagnose', () => {
     ]);
     expect(JSON.stringify(checks)).not.toContain(KEY);
   });
+
+  it('names the option, not the variable, for a rejected key the app gave', async () => {
+    serve(HttpResponse.json({ error: { code: 401, message: `Bad ${KEY}` } }, { status: 401 }));
+    const { profile } = resolveProvider(
+      openRouter({ apiKey: KEY, baseURL: BASE_URL, models: { [MODEL]: {} } }),
+    );
+    const gateway = createProfileGateway({ profile, apiKey: KEY, givenKey: true });
+    const checks = await gateway.diagnose({ model: MODEL } as Parameters<
+      ModelGateway['diagnose']
+    >[0]);
+    expect(checks).toEqual([
+      {
+        status: 'fail',
+        title: expect.stringContaining('HTTP 401'),
+        fix: 'Check the key the app passes to openRouter() for this bot, and that it is not disabled or expired.',
+      },
+    ]);
+  });
 });

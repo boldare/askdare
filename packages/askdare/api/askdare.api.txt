@@ -4400,8 +4400,9 @@ export interface AdminLiveChats {
   /**
    * Someone with a console open takes chats for these bots, or all, until `until`. Each `who`, a
    * pseudonym kept as given, has one attend, which a later call replaces. `[]` counts for no bot,
-   * and an `until` that has passed ends it. Expired attends go at the next `attend` or `sweep`. An
-   * `until` that isn't finite is refused.
+   * and an `until` that has passed ends it. Each `attend` and `sweep` deletes expired attends, and
+   * a store may delete a batch per call and leave the rest to later ones. An `until` that isn't
+   * finite is refused.
    */
   attend(who: string, bots: readonly string[] | undefined, until: number, signal?: AbortSignal): Promise<void>;
   /**
