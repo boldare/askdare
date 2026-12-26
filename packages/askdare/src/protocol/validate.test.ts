@@ -665,3 +665,130 @@ describe('a live chat on the wire (ADR-0044)', () => {
     expect(parseLive({ state: 'live', messages: [{ ...MESSAGE, citations: [] }] })).toBe(undefined);
   });
 });
+
+describe("the site's words and the offer on the wire (ADR-0056)", () => {
+  const link = { url: 'https://example.com/book?when=9', label: 'Book a call' };
+  const words = { message: 'We answer on weekdays from 9:00.\nThank you!', link };
+  /** Messages and links each side must refuse, or accept exactly as zod does. */
+  const ODD_MESSAGES: readonly unknown[] = [
+    '',
+    ' padded',
+    'x'.repeat(500),
+    'x'.repeat(501),
+    'Tab\there',
+    'Carriage\rreturn',
+    'Bell\u0007',
+    'C1\u0085',
+    'Line\u2028separator',
+    '😀'.repeat(250),
+    '😀'.repeat(251),
+    42,
+    null,
+  ];
+  const ODD_LINKS: readonly unknown[] = [
+    { url: 'mailto:team@example.com', label: 'Write to us' },
+    { url: 'tel:+48123456789', label: 'Call us' },
+    { url: 'http://example.com/', label: 'Go' },
+    { url: 'javascript:alert(1)', label: 'Go' },
+    { url: 'data:text/html,hi', label: 'Go' },
+    { url: 'https:example.com', label: 'Go' },
+    { url: 'HTTPS://example.com/', label: 'Go' },
+    { url: 'https://anna@example.com/', label: 'Go' },
+    { url: 'https://a:b@example.com/', label: 'Go' },
+    { url: 'https://', label: 'Go' },
+    { url: 'https://example.com/a b', label: 'Go' },
+    { url: 'https://example.com/\u0000', label: 'Go' },
+    { url: `https://example.com/${'a'.repeat(2_028)}`, label: 'Go' },
+    { url: `https://example.com/${'a'.repeat(2_029)}`, label: 'Go' },
+    { url: 'https://example.com/', label: '' },
+    { url: 'https://example.com/', label: ' Go' },
+    { url: 'https://example.com/', label: 'Two\nlines' },
+    { url: 'https://example.com/', label: 'Two\u2028lines' },
+    { url: 'https://example.com/', label: 'x'.repeat(120) },
+    { url: 'https://example.com/', label: 'x'.repeat(121) },
+    { url: 'https://example.com/', label: 'Go', target: '_top' },
+    { url: 42, label: 'Go' },
+    { url: 'https://example.com/' },
+    'https://example.com/',
+    null,
+  ];
+  const withWords = (sample: Record<string, unknown>): Record<string, unknown>[] => [
+    { ...sample, ...words },
+    ...ODD_MESSAGES.map((message) => ({ ...sample, message })),
+    ...ODD_LINKS.map((each) => ({ ...sample, link: each })),
+  ];
+
+  it('reads handoff and handoff.offer events no more leniently than zod, valid ones as zod does', () => {
+    const valid = [
+      { type: 'handoff', messageId: 'm1', state: 'unavailable', ...words },
+      { type: 'handoff', messageId: 'm1', state: 'requested', message: 'Leave us a note.' },
+      { type: 'handoff.offer', messageId: 'm1', offered: false },
+      { type: 'handoff.offer', messageId: 'm1', offered: true },
+    ];
+    for (const value of valid) expect(parseEvent(value)).toEqual(protocolEventSchema.parse(value));
+    const values = [
+      ...mutations(valid),
+      ...withWords({ type: 'handoff', messageId: 'm1', state: 'unavailable' }),
+      { type: 'handoff.offer', messageId: 'm1', offered: 'false' },
+      { type: 'handoff.offer', messageId: 'm1' },
+    ];
+    for (const value of values) {
+      expectNoMoreLenient(parseEvent(value), protocolEventSchema.safeParse(value), value);
+    }
+  });
+
+  it('reads the words and the offer in history no more leniently than zod', () => {
+    const values = [
+      ...withWords({ state: 'unavailable' }).map((handoff) => ({
+        messages: [{ ...MESSAGE, handoff }],
+      })),
+      ...mutations([{ offered: false }]).map((handoff) => ({ messages: [MESSAGE], handoff })),
+      { messages: [MESSAGE], handoff: true },
+    ];
+    for (const value of values) {
+      expectNoMoreLenient(parseHistory(value), historyResponseSchema.safeParse(value), value);
+    }
+    const page = {
+      messages: [{ ...MESSAGE, handoff: { state: 'saved', ...words } }],
+      handoff: { offered: true },
+    };
+    expect(parseHistory(page)).toEqual(page);
+    expect(parseHistory(page)).toEqual(historyResponseSchema.parse(page));
+  });
+
+  it('reads the words in the answers of POST /handoff and POST /live exactly as zod does', () => {
+    const form = { name: 'note', handle: 'h', purpose: 'message' };
+    for (const value of [
+      ...withWords({ state: 'unavailable' }),
+      ...withWords({ state: 'requested', form }),
+    ]) {
+      const ours = parseHandoffResponse(value);
+      const zod = handoffResponseSchema.safeParse(value);
+      expect(ours !== undefined, JSON.stringify(value)).toBe(zod.success);
+      if (ours !== undefined) expect(ours).toEqual(zod.data);
+    }
+    expect(parseHandoffResponse({ state: 'requested', form, ...words })).toEqual({
+      state: 'requested',
+      form,
+      ...words,
+    });
+    for (const value of withWords({ state: 'missed', messages: [] })) {
+      expectNoMoreLenient(parseLive(value), liveResponseSchema.safeParse(value), value);
+    }
+    const live = { state: 'missed', messages: [], ...words };
+    expect(parseLive(live)).toEqual(liveResponseSchema.parse(live));
+  });
+
+  it("takes POST /handoff's locale as POST /live's, and refuses an invalid one", () => {
+    const body = { botId: 'support', resumeToken: 'r.t' };
+    expect(handoffRequestSchema.parse({ ...body, locale: 'pl-PL' })).toEqual({
+      ...body,
+      locale: 'pl-PL',
+    });
+    for (const locale of ['not a tag!', '', 'x'.repeat(36), 42]) {
+      expect(handoffRequestSchema.safeParse({ ...body, locale }).success, String(locale)).toBe(
+        false,
+      );
+    }
+  });
+});

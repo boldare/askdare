@@ -1,7 +1,7 @@
 import { SignJWT } from 'jose';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { createBot } from '../bot/define-bot';
+import { type BotDefinition, createBot } from '../bot/define-bot';
 import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import { ownerOf } from '../conversations/owner';
@@ -10,6 +10,7 @@ import type { HistoryReader } from '../conversations/provider-history';
 import { type FakeConversations, fakeConversations } from '../conversations/testing/fake-store';
 import { longConversation } from '../conversations/testing/long-conversation';
 import { AskdareError, TurnAbortedError } from '../errors';
+import { defineForm } from '../forms/define-form';
 import type {
   DiagnoseRequest,
   ModelGateway,
@@ -2185,5 +2186,89 @@ describe('history pages (ADR-0024, decision 7)', () => {
     for (const before of ['100', 'itm_u20', 'eyJhbGciOiJkaXIifQ..x.y.z']) {
       expect((await read(resumeToken, before)).status).toBe(400);
     }
+  });
+});
+
+describe('doctor: the form for a message while nobody is available (ADR-0056)', () => {
+  const contact = defineForm({
+    name: 'contact',
+    model: false,
+    title: 'Contact',
+    fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+  });
+  const note = defineForm({
+    name: 'note',
+    model: false,
+    title: 'Leave a message',
+    fields: [
+      { name: 'email', type: 'email', label: 'Email' },
+      { name: 'message', type: 'textarea', label: 'Message', required: true },
+    ],
+  });
+  const phone = defineForm({
+    name: 'phone',
+    model: false,
+    title: 'Call me back',
+    fields: [{ name: 'phone', type: 'phone', label: 'Phone', required: true }],
+  });
+  const checksOf = async (handoff: Exclude<BotDefinition['handoff'], boolean | undefined>) => {
+    const own = createRequestHandler({
+      openaiFiles: () => gateway,
+      bots: [
+        createBot({
+          id: 'support',
+          model: 'test-model',
+          instructions: 'x',
+          handoff: { form: 'contact', available: () => false, ...handoff },
+          forms: [contact, note, phone],
+        }),
+      ],
+      basePath: '/api/chat',
+      assets,
+      gateway: () => gateway,
+      conversations,
+      tokens: async () => tokens,
+      limits: createLimits({ store: memoryStore() }),
+      clientIp: () => 'test',
+      onError: () => {},
+      identity: () => identityVerifier,
+      onHandoff: async () => {},
+      onLead: async () => {},
+    });
+    const response = await own(
+      new Request(`${BASE}/doctor`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${(await tokens.issueDoctor()).token}` },
+      }),
+    );
+    return doctorReportSchema.parse(await response.json()).bots[0]?.checks ?? [];
+  };
+  const TITLE =
+    'The form "note" that takes a message while nobody is available has no required email or phone field, so nobody could answer the message.';
+
+  it('warns when the form has no required email or phone field, with a fix', async () => {
+    expect(await checksOf({ unavailable: { form: 'note' } })).toContainEqual({
+      status: 'warn',
+      title: TITLE,
+      fix: expect.stringContaining('required: true'),
+    });
+  });
+
+  it('stays quiet with form: false, a form that can be answered, or without the option', async () => {
+    for (const handoff of [
+      { unavailable: { form: false as const } },
+      { unavailable: { form: 'phone' } },
+      { unavailable: {} },
+      {},
+    ]) {
+      const checks = await checksOf(handoff);
+      expect(
+        checks.filter((check) => check.status === 'warn'),
+        JSON.stringify(handoff),
+      ).toEqual([]);
+    }
+    // Without the option, even a form nobody could answer gets no warning.
+    const plain = await checksOf({ form: 'note' });
+    expect(plain.some((check) => check.title.includes('nobody could answer'))).toBe(false);
   });
 });
