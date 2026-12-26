@@ -110,9 +110,11 @@ export interface HandoffsConfig {
   /**
    * The conversation's latest history page, as `POST /history` reads it, where the visitor's
    * button looks for a handoff form still open (ADR-0056, decision 2). Without it, the button
-   * always takes the steps of a handoff.
+   * always takes the steps of a handoff. `signal` is the request's.
    */
-  readonly latestPage?: ((bot: Bot, conversationId: string) => Promise<HistoryPage>) | undefined;
+  readonly latestPage?:
+    | ((bot: Bot, conversationId: string, signal?: AbortSignal) => Promise<HistoryPage>)
+    | undefined;
 }
 
 /** The answer of a form's submission, before it becomes a response. */
@@ -237,13 +239,15 @@ export interface Handoffs {
    * The visitor's "Talk to a person" (`POST /handoff`): the same steps with `visitor_asked`,
    * recorded in the conversation as notes, since no model call holds them. A handoff form still
    * open and unsent on the latest history page is answered instead, with a fresh handle: nothing
-   * is asked, counted or noted (ADR-0056, decision 2).
+   * is asked, counted or noted (ADR-0056, decision 2). `signal`, the request's, stops that read
+   * once the visitor is gone.
    */
   fromVisitor(
     tokens: TokenService,
     bot: Bot,
     visitor: HandoffVisitor,
     conversationId: string,
+    signal?: AbortSignal,
   ): Promise<HandoffResult>;
   /** A fresh handle for a form that is still open after a reload; undefined when it can't be. */
   reissue(
@@ -631,22 +635,26 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
    * The newest handoff form on the latest history page that is open and unsent (ADR-0056,
    * decision 2), with a fresh handle in the language it was shown in, and the words stored with
    * its handoff. Undefined when there is none, when no handle can be issued for it, or when the
-   * page can't be read, which is reported by the error's class name.
+   * page can't be read, which is reported by the error's class name. Throws when `signal` ended
+   * the read: the visitor is gone, so nobody is asked for them.
    */
   const openForm = async (
     tokens: TokenService,
     bot: Bot,
     visitor: HandoffVisitor,
     conversationId: string,
+    signal: AbortSignal | undefined,
   ): Promise<HandoffResult | undefined> => {
-    if (!config.latestPage) return undefined;
+    // A handoff's form is one of the bot's forms, and is issued again only while it is one.
+    if (!config.latestPage || bot.forms.length === 0) return undefined;
     // A form a handoff showed keeps its count, so without one there is nothing to read for.
     const taken = await config.limits.handoffTaken(conversationId).catch(() => true);
     if (!taken) return undefined;
     let page: HistoryPage;
     try {
-      page = await config.latestPage(bot, conversationId);
+      page = await config.latestPage(bot, conversationId, signal);
     } catch (error) {
+      if (signal?.aborted) throw error;
       config.onError(
         new AskdareError('internal_error', {
           message: `The history could not be read for a request for a person: ${hookError(error)}.`,
@@ -730,12 +738,12 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       };
     },
 
-    fromVisitor: (tokens, bot, visitor, conversationId) =>
+    fromVisitor: (tokens, bot, visitor, conversationId, signal) =>
       holding(bot, conversationId, async () => {
         // A person is already asked or writing: the button asks nobody else (ADR-0044).
         const current = await liveState(bot, conversationId);
         if (current) return { state: current };
-        const shown = await openForm(tokens, bot, visitor, conversationId);
+        const shown = await openForm(tokens, bot, visitor, conversationId, signal);
         if (shown) return shown;
         const callId = `hv_${crypto.randomUUID().replaceAll('-', '')}`;
         const result = await start(tokens, bot, visitor, conversationId, {

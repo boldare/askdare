@@ -792,3 +792,24 @@ describe("the site's words and the offer on the wire (ADR-0056)", () => {
     }
   });
 });
+
+describe("the site's words are sent trimmed (ADR-0056)", () => {
+  it('refuses a message or label with leading or trailing whitespace, on both sides', () => {
+    const event = { type: 'handoff', messageId: 'm1', state: 'unavailable' };
+    const link = { url: 'https://example.com/book', label: 'Book a call' };
+    for (const words of [
+      { message: ' Back at 9.' },
+      { message: 'Back at 9.\n' },
+      { link: { ...link, label: 'Book a call ' } },
+    ]) {
+      const value = { ...event, ...words };
+      expect(parseEvent(value), JSON.stringify(words)).toBeUndefined();
+      expect(protocolEventSchema.safeParse(value).success, JSON.stringify(words)).toBe(false);
+    }
+    expect(parseEvent({ ...event, message: 'Back at 9.', link })).toEqual({
+      ...event,
+      message: 'Back at 9.',
+      link,
+    });
+  });
+});

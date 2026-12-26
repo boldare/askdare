@@ -1698,3 +1698,96 @@ describe("the words share available's two seconds (ADR-0056)", () => {
     ]);
   });
 });
+
+describe('a press on an open form, and the checks beside a turn and a read (ADR-0056)', () => {
+  const press = async (handler: RequestHandler, visitor: Visitor, locale?: string) =>
+    (await (
+      await handler(
+        post(
+          '/handoff',
+          { botId: 'support', resumeToken: visitor.resumeToken, ...(locale ? { locale } : {}) },
+          visitor.auth,
+        ),
+      )
+    ).json()) as { state: string; form?: { handle: string } };
+  const conversationOf = async (visitor: Visitor): Promise<string> =>
+    (await tokens.verifyResume(visitor.resumeToken, 'support')).conversationId;
+  /** Counts the store's page reads, and ends the request's signal on the next one when asked. */
+  const probe = (controller?: AbortController) => {
+    const counted = { pages: 0, abortNext: false };
+    const page = conversations.page.bind(conversations);
+    conversations.page = async (id, options) => {
+      counted.pages += 1;
+      if (counted.abortNext) controller?.abort();
+      if (options?.signal?.aborted) throw new DOMException('The request ended.', 'AbortError');
+      return page(id, options);
+    };
+    return counted;
+  };
+
+  it('issues the handle in the language the form was shown in, not the press’s', async () => {
+    const handler = makeHandler([
+      define({ handoff: { form: 'contact', available: () => true }, forms: [contact] }),
+    ]);
+    const visitor = await converse(handler);
+    await press(handler, visitor, 'pl');
+    const again = await press(handler, visitor, 'de');
+    await submit(handler, visitor, again.form?.handle ?? '', { email: SECRET_EMAIL });
+    expect(handoffs).toEqual([expect.objectContaining({ locale: 'pl' })]);
+  });
+
+  it('stops the read when the request ends, and asks nobody', async () => {
+    const handler = makeHandler([
+      define({ handoff: { form: 'contact', available: () => true }, forms: [contact] }),
+    ]);
+    const visitor = await converse(handler);
+    const shown = await press(handler, visitor);
+    await submit(handler, visitor, shown.form?.handle ?? '', { email: SECRET_EMAIL });
+    const id = await conversationOf(visitor);
+    const stored = (await conversations.page(id)).items.length;
+    const controller = new AbortController();
+    const counted = probe(controller);
+    counted.abortNext = true;
+    await handler(
+      new Request(`${BASE}/handoff`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: APP,
+          host: 'app.example.com',
+          ...visitor.auth,
+        },
+        body: JSON.stringify({ botId: 'support', resumeToken: visitor.resumeToken }),
+        signal: controller.signal,
+      }),
+    );
+    counted.abortNext = false;
+    // Neither a `limited` note nor a report that the read failed: the steps never ran.
+    expect((await conversations.page(id)).items).toHaveLength(stored);
+    expect(errors.join('\n')).not.toContain('could not be read');
+  });
+
+  it("doesn't read the history for a bot without any form", async () => {
+    const handler = makeHandler([define({ handoff: { available: () => true } })]);
+    const visitor = await converse(handler);
+    expect(await press(handler, visitor)).toEqual({ state: 'sent' });
+    const counted = probe();
+    expect(await press(handler, visitor)).toEqual({ state: 'limited' });
+    expect(counted.pages).toBe(0);
+  });
+
+  it("gives available the verified identity: the visitor's language beside a turn, the bot's beside a read", async () => {
+    const available = vi.fn(() => false);
+    const handler = makeHandler([
+      define({ handoff: { available, unavailable: { hide: true } }, widget: { locale: 'auto' } }),
+    ]);
+    const identityToken = await identity({ sub: 'u1', email: 'user@example.com' });
+    const visitor = await converse(handler, { identityToken, locale: 'pl' });
+    const user = expect.objectContaining({ id: 'u1', email: 'user@example.com' });
+    expect(available).toHaveBeenCalledTimes(1);
+    expect(available).toHaveBeenLastCalledWith({ bot: 'support', locale: 'pl', identity: user });
+    await history(handler, visitor);
+    expect(available).toHaveBeenCalledTimes(2);
+    expect(available).toHaveBeenLastCalledWith({ bot: 'support', locale: 'en', identity: user });
+  });
+});

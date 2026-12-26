@@ -218,3 +218,29 @@ describe("a handoff note with the site's words (ADR-0056)", () => {
     }
   });
 });
+
+describe("a handoff note's words read back (ADR-0056)", () => {
+  it('keeps only the url and label of a stored link, whatever else the line holds', () => {
+    const stored: StoredItem = {
+      id: 'itm_k',
+      type: 'message',
+      role: 'developer',
+      parts: [
+        {
+          type: 'text',
+          text: '[askdare:handoff] unavailable\nSentence.\n[askdare:handoff-words] {"message":"Fine.","link":{"url":"https://example.com/book","label":"Book","target":"_top","rel":"opener"},"extra":true}',
+        },
+      ],
+    };
+    const note = storedHandoffNote(stored);
+    expect(note).toEqual({
+      kind: 'handoff',
+      state: 'unavailable',
+      words: { message: 'Fine.', link: { url: 'https://example.com/book', label: 'Book' } },
+    });
+    expect(note?.kind === 'handoff' && Object.keys(note.words?.link ?? {})).toEqual([
+      'url',
+      'label',
+    ]);
+  });
+});

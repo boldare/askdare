@@ -843,10 +843,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     waitUntil: config.waitUntil,
     admin: adminWriter,
     availability,
-    latestPage: (bot, conversationId) => {
+    latestPage: (bot, conversationId, signal) => {
       const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
+      const timeout = AbortSignal.timeout(DELETE_TIMEOUT_MS);
       return read(conversationId, {
-        signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         ...historyOptions(bot),
       });
     },
@@ -1830,6 +1831,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       bot,
       visitorOf(owner, request, locale, grant.version ?? bot.version, identity),
       conversationId,
+      request.signal,
     );
     return jsonResponse({
       state: result.state,
