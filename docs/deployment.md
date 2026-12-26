@@ -76,7 +76,7 @@ A variable marked **Sensitive** on Vercel comes back empty from `vercel env pull
    });
    ```
 
-4. Keep `export const maxDuration = 300` in the route file. That is the longest a streamed answer may take; each bot's `limits.turnTimeoutMs` (120 s by default) must stay below it.
+4. Keep `export const maxDuration = 300` in the route file. That is the longest a streamed answer may take; each bot's `limits.turnTimeoutMs` (120 s by default) must stay below it. A bot with `handoff.live.wholeConversation` needs a `maxDuration` of at least its `turnTimeoutMs` plus 160 s ([The whole conversation](handoff.md#the-whole-conversation)).
 5. Deploy, then check the live app:
 
    ```bash
