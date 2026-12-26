@@ -54,6 +54,13 @@ describe('the contract suite', () => {
     ],
     ['foreign-native', "returns another provider's native item", 'text: returns only valid items'],
     ['covers-outside', 'covers an item outside its done', 'text: returns only valid items'],
+    ['data-not-json', 'returns data no store can keep', 'text: returns only valid items'],
+    ['zero-usage', 'reports no tokens for a call', 'text: reports valid usage'],
+    [
+      'long-call-id',
+      'returns a call ID the chat cannot read',
+      'parallel calls: returns only valid items',
+    ],
     [
       'ignores-abort',
       'ignores an aborted signal',

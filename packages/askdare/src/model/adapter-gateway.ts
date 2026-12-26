@@ -20,6 +20,15 @@ const MAX_TEXT = 500;
 
 const STATUSES: ReadonlySet<unknown> = new Set(['ok', 'warn', 'fail']);
 
+/** An adapter's text for the terminal: at most 500 characters, no control characters. */
+const printable = (value: unknown): string | undefined =>
+  (typeof value === 'string' &&
+    value
+      .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
+      .trim()
+      .slice(0, MAX_TEXT)) ||
+  undefined;
+
 /** At most 8 of the adapter's checks, each in the doctor's bounds. */
 function boundedChecks(returned: unknown): DoctorCheck[] {
   if (!Array.isArray(returned)) throw new TypeError('The checks are not a list.');
@@ -32,11 +41,14 @@ function boundedChecks(returned: unknown): DoctorCheck[] {
         typeof (check as DoctorCheck).title === 'string',
     )
     .slice(0, MAX_CHECKS)
-    .map(({ status, title, fix }) => ({
-      status,
-      title: title.slice(0, MAX_TEXT),
-      ...(typeof fix === 'string' ? { fix: fix.slice(0, MAX_TEXT) } : {}),
-    }));
+    .map(({ status, title, fix }) => {
+      const how = printable(fix);
+      return {
+        status,
+        title: printable(title) ?? 'A check without a title.',
+        ...(how === undefined ? {} : { fix: how }),
+      };
+    });
 }
 
 /** The adapter's checks for one bot, or one failed check that names only the error's class. */

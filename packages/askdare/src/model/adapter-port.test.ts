@@ -17,7 +17,7 @@ import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
 import { APPROVAL_SENTENCE } from '../tools/outputs';
 import { runTurn } from '../turn/run-turn';
-import { LAST_STEP_RULE, NOT_OFFERED } from '../turn/step-offer';
+import { LAST_STEP_REFUSED, LAST_STEP_RULE, NOT_OFFERED } from '../turn/step-offer';
 import { adapterTurnPort } from './adapter-port';
 import {
   BrokenStreamError,
@@ -1393,5 +1393,156 @@ describe('a function the step does not offer (ADR-0047, decision 1)', () => {
     expect(adapter.calls[1]?.items).toContainEqual(
       expect.objectContaining({ type: 'call_output', callId: 'call_1', output: NOT_OFFERED }),
     );
+  });
+});
+
+/*
+ * The security review of the port (2026-12-26): what an adapter with a bug, or a model that calls
+ * what it wasn't offered, can't break.
+ */
+describe('an adapter that breaks a rule', () => {
+  const numbered = (name: string): FakeStep => {
+    let count = 0;
+    return () => {
+      count += 1;
+      return calling({ ...call(`call_${count}`, name), id: `itm_${count}` } as StoredItem);
+    };
+  };
+
+  it.each([
+    ['a handoff the conversation has no more of', 'handoff', { handoff: { model: true } }, 'after'],
+    ['replies on a bot whose replies are off', 'suggest_replies', {}, 'off'],
+    ['a function the bot does not have', 'made_up', {}, 'after'],
+  ] as const)('takes no step the budget refuses after %s', async (_, name, bot, replies) => {
+    const reserveCall = vi.fn(async () => false);
+    const { adapter, result, items } = await turn([numbered(name)], {
+      adapter: { replies },
+      bot: { ...bot, limits: { maxSteps: 8 } },
+      request: {
+        reserveCall,
+        ...(name === 'handoff'
+          ? { handoff: { offered: false, run: async () => ({ state: 'limited' as const }) } }
+          : {}),
+      },
+    });
+    expect(adapter.calls).toHaveLength(1);
+    expect(reserveCall).toHaveBeenCalledTimes(1);
+    expect(result.reason).toBe('max_steps');
+    expect(items.at(-1)).toMatchObject({ type: 'call_output', output: LAST_STEP_REFUSED });
+  });
+
+  it('refuses a call ID the conversation already has, before its tool runs', async () => {
+    const execute = vi.fn(() => ({ tempC: 12 }));
+    const context = await setup({ tools: [weather(execute)] });
+    const scripted = scriptedAdapter([calling(call('call_0', 'get_weather'))]);
+    await expect(
+      runTurn(adapterTurnPort(checkedOf(scripted), context.request), context.request),
+    ).rejects.toMatchObject({ code: 'upstream_error' });
+    expect(scripted.calls).toHaveLength(2);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(types(await context.stored())).toEqual(['message:user', 'call', 'call_output']);
+  });
+
+  it.each([
+    ['a function', { run: () => undefined }],
+    ['a BigInt', { tokens: 1n }],
+    ['nothing', undefined],
+    ['more than a store should replay', 'x'.repeat(1_000_001)],
+  ])('drops native data that is %s, and stores the turn', async (_, data) => {
+    const native = { id: 'n1', type: 'native', provider: 'fake', data };
+    const { items, result } = await turn([answer('Hello there!', [native])]);
+    expect(result.reason).toBe('completed');
+    const kept = items.filter((item) => item.type === 'native');
+    // JSON leaves a function out of its object, so that one is stored without it.
+    expect(kept).toEqual(
+      typeof data === 'object' && 'run' in data ? [expect.objectContaining({ data: {} })] : [],
+    );
+    expect(warnLog).toHaveBeenCalledTimes(kept.length === 0 ? 1 : 0);
+  });
+
+  it.each([
+    ['all zeros', { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 }],
+    ['no input', { inputTokens: 0, cachedInputTokens: 0 }],
+    ['no output for an answer', { outputTokens: 0, reasoningTokens: 0 }],
+  ])('takes usage of %s as unknown, never as free', async (_, counts) => {
+    const said = message('msg_a', 'Hello there!');
+    const { steps } = await turn([
+      [text('Hello there!'), finish([said], { usage: { ...FAKE_USAGE, ...counts } })],
+    ]);
+    expect(steps).toEqual([expect.objectContaining({ usageMissing: true })]);
+  });
+
+  it('shows a name the model made up to nobody', async () => {
+    const calls: string[] = [];
+    const { events } = await turn(
+      [calling(call('call_1', 'my SSN is 123-45-6789')), answer('Hello there!')],
+      { request: { onToolCall: ({ name }) => calls.push(name) } },
+    );
+    expect(calls).toEqual(['unknown']);
+    expect(JSON.stringify(events)).not.toContain('SSN');
+    expect(events).toContainEqual(expect.objectContaining({ name: 'unknown', state: 'error' }));
+  });
+
+  it('fails a step that stops for calls none of which can run', async () => {
+    const long = call('x'.repeat(129), 'get_weather');
+    await expect(failure([calling(long)])).resolves.toMatchObject({ code: 'upstream_error' });
+    await expect(failure([calling()])).resolves.toMatchObject({ code: 'upstream_error' });
+  });
+
+  it('caps the wait an adapter asks for, which the chat could not read', async () => {
+    const error = await failure([[{ type: 'throw', error: new Error('Busy.') }]], {
+      classify: () => ({ kind: 'temporary', retryAfterMs: 1e300 }),
+    });
+    expect(error).toMatchObject({ code: 'upstream_error', retryAfterMs: 86_400_000 });
+  });
+
+  it('ends at the deadline while events are always ready', async () => {
+    const context = await setup({}, { signal: AbortSignal.timeout(50) });
+    const startedAt = Date.now();
+    const busy = {
+      ...scriptedAdapter([]),
+      async *respond() {
+        while (Date.now() - startedAt < 2_000) yield { type: 'ping' };
+      },
+    } as unknown as ModelAdapter;
+    await expect(
+      runTurn(adapterTurnPort(checkedOf(busy), context.request), context.request),
+    ).rejects.toMatchObject({ code: 'timeout' });
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+  });
+
+  it('stops a stream of text without an end', async () => {
+    const error = await failure([Array.from({ length: 5 }, () => text('x'.repeat(500_000)))]);
+    expect(error).toMatchObject({ code: 'upstream_error' });
+    expect(String((error as AskdareError).cause)).toContain('more than 2000000 characters');
+  });
+
+  it('leaves no rejection unhandled when the adapter returns a promise for a value', async () => {
+    const unhandled: unknown[] = [];
+    const listener = (error: unknown): void => void unhandled.push(error);
+    const others = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    process.on('unhandledRejection', listener);
+    try {
+      const rejects = async (): Promise<never> => {
+        throw new Error('401 for a key');
+      };
+      const broken = [[{ type: 'throw', error: new Error('Broken.') }]] as FakeStep[];
+      await expect(failure(broken, { classify: rejects as never })).resolves.toMatchObject({
+        code: 'upstream_error',
+      });
+      const context = await setup();
+      const late = { ...scriptedAdapter([]), respond: rejects } as unknown as ModelAdapter;
+      await expect(
+        runTurn(adapterTurnPort(checkedOf(late), context.request), context.request),
+      ).rejects.toMatchObject({ code: 'upstream_error' });
+      const undecided = checkedOf(scriptedAdapter([], { model: rejects as never }));
+      expect(() => adapterTurnPort(undecided, context.request)).toThrow(AskdareError);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.removeListener('unhandledRejection', listener);
+      for (const each of others) process.on('unhandledRejection', each);
+    }
   });
 });

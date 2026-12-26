@@ -220,9 +220,8 @@ async function turn<Step extends PortStep>(
         form: !formShown,
         webSearch: (await web.prepare()) > 0,
       };
-      const last =
-        step === bot.limits.maxSteps ||
-        (callsFunctions(bot, offer, mode) && !(await covers(step + 1)));
+      const offers = callsFunctions(bot, offer, mode);
+      const last = step === bot.limits.maxSteps || (offers && !(await covers(step + 1)));
       let outcome: Step;
       try {
         outcome = await port.step({
@@ -270,11 +269,13 @@ async function turn<Step extends PortStep>(
         return { reason: 'content_filter', usage, ...replay?.state };
       }
       // The last step allows no function, but a provider may not hold its model to that. Such a call
-      // never runs, and no step follows, so the turn stays within its limits and budget (T51).
-      if (
-        last &&
-        outcome.functionCalls.some((call) => call.name !== SUGGEST_REPLIES || !outcome.textItemId)
-      ) {
+      // never runs, and no step follows, so the turn stays within its limits and budget (T51). The
+      // same goes for a call on a step that offered no function, when the budget doesn't hold the
+      // step it asks for: nothing asked before, since no call was expected.
+      const needsStep = outcome.functionCalls.some(
+        (call) => call.name !== SUGGEST_REPLIES || !outcome.textItemId,
+      );
+      if (needsStep && (last || (!offers && !(await covers(step + 1))))) {
         const refused = outcome.functionCalls.map(
           (call): CallOutput => ({ callId: call.callId, output: LAST_STEP_REFUSED }),
         );

@@ -149,8 +149,9 @@ export interface ModelCall {
  *   in order: askdare stores only text that was streamed. Calls belong only in a `done` with
  *   `stop: 'tool_calls'`. Native items are stored after the messages and calls, whatever their
  *   place in `items`: one whose place matters needs `covers`. A `refusal` declines the turn.
- *   `usage` and `model` are as the provider reports them, and `costUsd` what it charged, if it
- *   says.
+ *   A call's `callId` must be new in the conversation and at most 128 characters: approvals, forms
+ *   and outputs find their call by it. `usage` and `model` are as the provider reports them, and
+ *   `costUsd` what it charged, if it says.
  *
  * @experimental A minor release may change it until 1.0.
  */

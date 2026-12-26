@@ -70,6 +70,22 @@ describe("an adapter's doctor checks", () => {
     ).not.toThrow();
   });
 
+  it('takes control characters out of the checks, which a terminal would obey', async () => {
+    const gateway = adapterGateway(
+      checkedOf({
+        diagnose: async () => [
+          { status: 'fail', title: 'Bad\u001b[2J\nkey.', fix: 'Set\u0007it.' },
+          { status: 'ok', title: '\u001b' },
+        ],
+      }),
+    );
+    const checks = await gateway.diagnose({ ...REQUEST, modelSettings: {} });
+    expect(checks).toEqual([
+      { status: 'fail', title: 'Bad [2J key.', fix: 'Set it.' },
+      { status: 'ok', title: 'A check without a title.' },
+    ]);
+  });
+
   it('gives one failed check that names only the error class when diagnose throws', async () => {
     const gateway = adapterGateway(
       checkedOf({

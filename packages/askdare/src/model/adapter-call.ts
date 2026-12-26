@@ -4,6 +4,7 @@ import { pageContextText } from '../conversations/page-context';
 import type { StoredItem, StoredPart } from '../conversations/port';
 import type { InlineFile } from '../gateway';
 import type { RepliesMode } from '../turn/port';
+import { ignorePromise } from './adapter-failure';
 import type { CheckedAdapter, ModelSettingName } from './model-provider';
 import type { ModelCall } from './port';
 
@@ -20,6 +21,7 @@ export function frozen<T>(value: T): T {
 export function modelReplies(checked: CheckedAdapter, model: string): RepliesMode | undefined {
   try {
     const described: unknown = checked.capabilities.model(model);
+    ignorePromise(described);
     const replies =
       typeof described === 'object' && described !== null
         ? (described as { readonly replies?: unknown }).replies

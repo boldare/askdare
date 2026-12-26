@@ -258,8 +258,9 @@ describe('tool loop', () => {
       'echo:error',
       'echo:error',
       'fails:error',
-      'nope:error',
       'slow:timeout',
+      // A name the model made up is its own text: neither a report nor the chat shows it.
+      'unknown:error',
     ]);
     expect(outputs.map((item) => item.call_id)).toEqual(['a', 'b', 'c', 'd', 'e']);
     expect(outputs[0]?.output).toMatchObject({
