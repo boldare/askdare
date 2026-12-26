@@ -120,7 +120,7 @@
                 },
                 "patterns": [
                   {
-                    "group": ["openai/**", "../openai", "../openai/**"],
+                    "group": ["**/openai", "**/openai/**"],
                     "message": "src/turn is the provider-neutral turn loop: it imports neither openai nor src/openai/ (ADR-0047, decision 1)."
                   }
                 ]

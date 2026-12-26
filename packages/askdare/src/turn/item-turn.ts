@@ -154,7 +154,7 @@ export class ItemTurn {
    * What the next model call sends: the window so far. An append-only port gets it as
    * `appendOnlyItems` shapes it.
    */
-  get items(): StoredItem[] {
+  get items(): readonly StoredItem[] {
     return [...this.#items];
   }
 

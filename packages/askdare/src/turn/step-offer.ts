@@ -13,6 +13,7 @@ export function suggestsReplies(bot: Bot, replies: RepliesMode): boolean {
   return bot.widget.replies === 'suggest' && replies !== 'off';
 }
 
+/** The offer of a step that nothing has narrowed: every function and web search. */
 export const EVERYTHING: StepOffer = { suggest: true, handoff: true, form: true, webSearch: true };
 
 /** The functions the model may call on a step but the last. */

@@ -459,7 +459,7 @@ describe('a handoff the model asks for', () => {
     const handler = makeHandler([define({ handoff: true })]);
     script = async (request) => {
       await modelHandoff(request, { reason: 'sales' });
-      // turn.ts answers a second call in the same turn without running it.
+      // The turn loop answers a second call in the same turn without running it.
       await request.conversations.append(request.conversationId, [
         {
           id: newItemId(),
