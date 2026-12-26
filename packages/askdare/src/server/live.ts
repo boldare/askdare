@@ -803,8 +803,9 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       const active = async (): Promise<boolean> => {
         const info = await conversations.info(conversationId, signal);
         if (!info || info.botId !== bot.id) return false;
-        const { record, capped } = await scan(conversationId, { messages: false, signal });
-        return !capped && record?.target === target && isActive(record.state);
+        // A capped scan has no record, so a chat whose state is out of reach counts as over.
+        const { record } = await scan(conversationId, { messages: false, signal });
+        return record?.target === target && isActive(record.state);
       };
       try {
         const found = await Promise.race([collect(signal), late]);

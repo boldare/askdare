@@ -381,6 +381,39 @@ function expectPlainTranscript(report: ChatHandoffReport): void {
     expect(Object.keys(each).sort()).toEqual(['role', 'text']);
 }
 
+describe('the report', () => {
+  it("carries a person's earlier message as role and text only, with the setting on and off", async () => {
+    for (const bot of [define(), withoutSetting()]) {
+      const on = bot.handoff?.live?.wholeConversation !== undefined;
+      store = probed(memoryConversations());
+      channel = liveChannel();
+      const handler = makeHandler([bot]);
+      const visitor = await converse(handler);
+      const at = clock - 60_000;
+      await store.append(visitor.conversationId, [
+        liveStateNote('waiting', at, 'memory:old'),
+        liveStateNote('live', at + 1, 'memory:old'),
+        ...personItems(TEAM_TEXT, at + 1, 'Anna'),
+        liveStateNote('ended', at + 2, 'memory:old'),
+      ]);
+      expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'waiting' });
+      await settled();
+      const report = openedReport();
+      expect(report.transcript, String(on)).toEqual([
+        { role: 'user', text: 'Hi' },
+        { role: 'assistant', text: 'Answer.' },
+        { role: 'assistant', text: TEAM_TEXT },
+      ]);
+      expectPlainTranscript(report);
+      // The author stays inside askdare, for the earlier messages only.
+      expect(
+        earlierCalls().map((call) => call.messages.at(-1)),
+        String(on),
+      ).toEqual(on ? [{ role: 'assistant', author: 'person', text: TEAM_TEXT }] : []);
+    }
+  });
+});
+
 describe('the setting at startup', () => {
   it('refuses a live channel without earlier() for a bot with the setting', () => {
     const inner = memoryLiveChannel({ name: 'helpdesk' });
@@ -656,19 +689,79 @@ describe('active()', () => {
 
   it('is true while the chat waits or is live, and false once a person ends it', async () => {
     const got = capturing();
-    const handler = makeHandler([define()]);
-    await opened(handler);
-    const active = () => got.conversation?.active() ?? Promise.reject(new Error('no call'));
-    expect(await active()).toBe(true);
+    const handler = makeHandler([
+      define({
+        handoff: {
+          content: 'transcript',
+          limits: { perConversation: 2 },
+          live: { wholeConversation: true },
+        },
+      }),
+    ]);
+    const visitor = await opened(handler);
+    const first = got.conversation;
+    if (!first) throw new Error('no earlier() call');
+    expect(await first.active()).toBe(true);
     const ref = channel.refOf('memory:1') ?? '';
     await handler(
       await channel.inbound(INBOUND, [{ kind: 'message', ref, id: 'Ev1', text: 'Hi!' }]),
     );
     await settled();
-    expect(await active()).toBe(true);
+    expect(await first.active()).toBe(true);
     await handler(await channel.inbound(INBOUND, [{ kind: 'end', ref, id: 'Ev2' }]));
     await settled();
-    expect(await active()).toBe(false);
+    expect(await first.active()).toBe(false);
+
+    // A second chat in the same conversation is going on, but under another target.
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'waiting' });
+    await settled();
+    expect(got.conversation).not.toBe(first);
+    expect(await got.conversation?.active()).toBe(true);
+    expect(await first.active()).toBe(false);
+  });
+
+  it("is false for a chat whose state is out of a scan's reach", async () => {
+    const got = capturing();
+    const handler = makeHandler([define()]);
+    const visitor = await opened(handler);
+    expect(await got.conversation?.active()).toBe(true);
+    // 1,200 live items with no state note among them: more than a scan reads (1,000).
+    const items = Array.from({ length: 600 }, (_, n) => visitorItems(`m${n}`, clock + n)).flat();
+    await store.append(visitor.conversationId, items);
+    expect(await got.conversation?.active()).toBe(false);
+  });
+
+  it("is false for another bot's conversation", async () => {
+    const conversations = memoryConversations();
+    const bot = define();
+    let active: LiveEarlierConversation['active'] | undefined;
+    const live = createLiveChats({
+      channel: {
+        ...memoryLiveChannel(),
+        earlier: async (_target, conversation) => {
+          active = conversation.active;
+        },
+      },
+      conversations,
+      limits: createLimits({ store: memoryStore() }),
+      tokens: async () => tokens,
+      bots: new Map([[bot.id, bot]]),
+      onError: (error) => errors.push(`${error.code}: ${error.message}`),
+    });
+    const collect = async (): Promise<EarlierMessages> => ({
+      messages: [{ role: 'user', text: 'Hi' }],
+      omitted: { messages: 0, exact: true },
+    });
+    for (const [owner, expected] of [
+      ['other', false],
+      ['support', true],
+    ] as const) {
+      const id = await conversations.create({ botId: owner, owner: 'visitor:v_1' });
+      await conversations.append(id, [liveStateNote('waiting', clock, 'memory:1')]);
+      await live.earlier(bot, id, 'memory:1', { conversationId: id } as ChatHandoffReport, collect);
+      expect(await active?.(), owner).toBe(expected);
+    }
+    expect(errors).toEqual([]);
   });
 
   it('is false once the visitor deletes the conversation', async () => {

@@ -4,7 +4,6 @@ import type { LiveEarlierMessage } from '../handoff/live';
 import {
   type EarlierLimits,
   earlierConversation,
-  MAX_EARLIER_PAGES,
   type OpenRead,
   type TranscriptPage,
   type TranscriptReader,
@@ -153,8 +152,8 @@ describe('earlierConversation', () => {
     );
     expect(found.messages).toEqual(messages.slice(-6));
     // The open's read and 49 more: 50 pages of 4 messages, of which 6 were kept.
-    expect(reads).toHaveLength(MAX_EARLIER_PAGES - 1);
-    expect(found.omitted).toEqual({ messages: MAX_EARLIER_PAGES * 4 - 6, exact: false });
+    expect(reads).toHaveLength(49);
+    expect(found.omitted).toEqual({ messages: 194, exact: false });
     expect(found).not.toHaveProperty('failure');
   });
 
