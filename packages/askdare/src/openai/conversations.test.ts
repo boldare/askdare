@@ -392,6 +392,34 @@ describe('openaiConversations()', () => {
       expect(keys).toEqual(['Bearer sk-old-project']);
     });
 
+    it("sends another project nothing of the environment's: no organization, project or headers", async () => {
+      vi.stubEnv('OPENAI_ORG_ID', 'org-new');
+      vi.stubEnv('OPENAI_PROJECT_ID', 'proj_new');
+      vi.stubEnv('OPENAI_CUSTOM_HEADERS', 'X-Proxy-Token: of-the-new-one');
+      const sent: Record<string, string | null>[] = [];
+      const base = 'https://old-project.openai.test/v1';
+      const names = ['openai-organization', 'openai-project', 'x-proxy-token'];
+      for (const address of [base, 'https://api.openai.com/v1']) {
+        server.use(
+          http.get(`${address}/conversations/conv_x`, ({ request }) => {
+            sent.push(Object.fromEntries(names.map((name) => [name, request.headers.get(name)])));
+            return conversation({ askdare_bot: 'support', askdare_owner: 'visitor:v1' });
+          }),
+        );
+      }
+      await openaiConversations({ apiKey: 'sk-old-project', baseURL: base }).info('conv_x');
+      // The app's own project, whose key they belong to, still gets them.
+      await openaiConversations({ apiKey: 'sk-own' }).info('conv_x');
+      expect(sent).toEqual([
+        { 'openai-organization': null, 'openai-project': null, 'x-proxy-token': null },
+        {
+          'openai-organization': 'org-new',
+          'openai-project': 'proj_new',
+          'x-proxy-token': 'of-the-new-one',
+        },
+      ]);
+    });
+
     it('takes plain http only on this machine', async () => {
       for (const base of ['http://localhost:4010/v1', 'http://127.0.0.1:4010/v1']) {
         const keys: (string | null)[] = [];

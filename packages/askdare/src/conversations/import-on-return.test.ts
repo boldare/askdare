@@ -278,6 +278,17 @@ describe('importOnReturn (ADR-0051)', () => {
     expect([from.infos, from.exports, from.deletes]).toEqual([[], [], []]);
   });
 
+  it('reads the store no more than without the wrapper for a conversation started there', async () => {
+    const to = memoryConversations();
+    const store = importOnReturn({ from: source(), to });
+    const id = await store.create(OWNER);
+    const info = vi.spyOn(to, 'info');
+    await store.append(id, items);
+    await store.context(id);
+    await store.page(id);
+    expect(info).not.toHaveBeenCalled();
+  });
+
   it('deletes at the source first, keeps the copy when that fails, and returns each file once', async () => {
     const from = source();
     const to = memoryConversations();

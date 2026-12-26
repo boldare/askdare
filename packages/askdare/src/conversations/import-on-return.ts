@@ -111,7 +111,8 @@ export function importOnReturn(options: ImportOnReturnOptions): ConversationStor
 
   /** Makes sure the copy of a source conversation is there before `to` answers. */
   const imported = async (id: string, signal: AbortSignal | undefined): Promise<void> => {
-    if ((await to.info(id, signal)) !== undefined || !SOURCE_ID.test(id)) return;
+    // The ID first: a conversation started since the move costs no extra read of the store.
+    if (!SOURCE_ID.test(id) || (await to.info(id, signal)) !== undefined) return;
     let work = pending.get(id);
     if (!work) {
       // Its own deadline: one caller that leaves doesn't fail the others.

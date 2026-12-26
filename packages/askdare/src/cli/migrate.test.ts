@@ -401,6 +401,31 @@ describe('askdare migrate conversations (ADR-0051)', () => {
     expect(target.imports.map((conversation) => conversation.id)).toEqual(['conv_a']);
   });
 
+  it("sends the app's organization, project and headers only with its own key", async () => {
+    vi.stubEnv('OPENAI_ORG_ID', 'org-new');
+    vi.stubEnv('OPENAI_PROJECT_ID', 'proj_new');
+    vi.stubEnv('OPENAI_CUSTOM_HEADERS', 'X-Proxy-Token: of-the-new-one');
+    try {
+      const sent: (string | null)[][] = [];
+      const record = http.get('https://*/v1/conversations/:id', ({ request }) => {
+        const names = ['openai-organization', 'openai-project', 'x-proxy-token'];
+        sent.push(names.map((name) => request.headers.get(name)));
+        return HttpResponse.json({ error: { message: 'No.' } }, { status: 404 });
+      });
+      server.use(record);
+      const file = await idsFile('conv_a');
+      await run(['--ids', file, '--dry-run']);
+      const shell = { OPENAI_API_KEY: NEW_KEY, DATABASE_URL: 'postgres://localhost/askdare' };
+      await run(['--ids', file, '--dry-run'], { shell });
+      expect(sent).toEqual([
+        [null, null, null],
+        ['org-new', 'proj_new', 'of-the-new-one'],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('refuses a source address that would expose the key', async () => {
     await expect(
       run(['--ids', await idsFile('conv_a')], {
@@ -757,6 +782,40 @@ describe('askdare migrate conversations (ADR-0051)', () => {
       expect(await readFile(report, 'utf8')).toBe('{"id":"conv_a","outcome":"incomplete"}\n');
       expect(calls.filter((call) => call.startsWith('DELETE'))).toEqual([]);
       expect(sources.has('conv_a')).toBe(true);
+    });
+
+    it("leaves an original without askdare's metadata, and says so", async () => {
+      await run(['--ids', await idsFile('conv_a')]);
+      const original = sources.get('conv_a');
+      if (original) original.metadata = {};
+      out = [];
+      calls = [];
+      const report = join(folder, 'report.jsonl');
+      expect(await run(['--delete-source', '--yes', '--report', report], later)).toBe(0);
+      expect(await readFile(report, 'utf8')).toBe('{"id":"conv_a","outcome":"not_askdare"}\n');
+      expect(calls.filter((call) => call.startsWith('DELETE'))).toEqual([]);
+      expect(out.join('\n')).toContain("Not askdare's: conv_a");
+      expect(out.join('\n')).not.toContain('Incomplete');
+      expect(out.join('\n')).toContain('1 original stays at OpenAI, each listed above.');
+    });
+
+    it('asks OpenAI only about IDs it issued', async () => {
+      const started = 'itm_started_in_the_new_store';
+      const own: ImportedConversation = {
+        id: started,
+        botId: 'support',
+        owner: OWNER,
+        createdAt: NOW,
+        updatedAt: NOW,
+        items: [],
+      };
+      const report = join(folder, 'report.jsonl');
+      expect(await run(['--ids', await idsFile(started), '--report', report])).toBe(0);
+      expect(await readFile(report, 'utf8')).toBe(`{"id":"${started}","outcome":"not_found"}\n`);
+      // Stored by an import of the app's own, so the store lists it.
+      await target.import(own);
+      expect(await run(['--delete-source', '--yes'], later)).toBe(0);
+      expect(calls).toEqual([]);
     });
 
     it('counts an original that is refused now among those that stay', async () => {
