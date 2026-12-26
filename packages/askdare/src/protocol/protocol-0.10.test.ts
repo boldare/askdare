@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest';
+import type { ProtocolEvent } from './events';
+import { decodeEvent as decodeEvent09, SseParser as SseParser09 } from './fixtures/0.9/sse';
+import {
+  parseEvent as parseEvent09,
+  parseHandoffResponse as parseHandoffResponse09,
+  parseHistory as parseHistory09,
+  parseLive as parseLive09,
+} from './fixtures/0.9/validate';
+import {
+  handoffRequestSchema,
+  handoffResponseSchema,
+  historyResponseSchema,
+  liveResponseSchema,
+  protocolEventSchema,
+} from './schemas';
+import { decodeEvent, encodeEvent, SseParser } from './sse';
+import { parseEvent, parseHandoffResponse, parseHistory, parseLive } from './validate';
+
+/*
+ * What happens while nobody is available is additive in protocol version 1 (ADR-0056): the
+ * `handoff.offer` event, the history's top-level `handoff: { offered }`, the site's `message` and
+ * `link` beside a handoff's state (in the `handoff` event, the history and the answers of
+ * `POST /handoff` and `POST /live`), and an optional `locale` in `POST /handoff`'s body. A 0.9
+ * client, whose validator ./fixtures/0.9 keeps as released, skips the event and drops the fields,
+ * and keeps the rest of each value. Today's client reads a 0.9 server's answers as before.
+ */
+
+const WORDS = {
+  message: 'We answer on weekdays from 9:00.',
+  link: { url: 'https://example.com/book', label: 'Book a call' },
+} as const;
+
+const ANSWER = {
+  id: 'm1',
+  role: 'assistant',
+  text: 'Nobody from the team is around right now.',
+  citations: [],
+  attachments: 0,
+} as const;
+
+const FORM = { name: 'note', handle: 'form.handle', purpose: 'message' } as const;
+
+const TURN: readonly ProtocolEvent[] = [
+  { type: 'user.ack', messageId: 'u1' },
+  { type: 'message.start', messageId: 'm1' },
+  { type: 'handoff', messageId: 'm1', state: 'requested' },
+  { type: 'handoff', messageId: 'm1', state: 'requested', ...WORDS },
+  { type: 'form', messageId: 'm1', callId: 'call_1', ...FORM },
+  { type: 'text.delta', messageId: 'm1', delta: ANSWER.text },
+  { type: 'handoff.offer', messageId: 'm1', offered: false },
+  { type: 'message.end', messageId: 'm1', reason: 'completed' },
+];
+
+/** What a 0.9 client keeps of an event: the event without the site's words. */
+const without = (event: ProtocolEvent): ProtocolEvent => {
+  if (event.type !== 'handoff') return event;
+  const { message: _message, link: _link, ...rest } = event;
+  return rest;
+};
+
+describe('the 0.10 server', () => {
+  it('sends the offer, the words and the locale within the protocol', () => {
+    for (const event of TURN) expect(protocolEventSchema.parse(event)).toEqual(event);
+    for (const event of TURN) expect(parseEvent(event)).toEqual(event);
+    const page = {
+      messages: [{ ...ANSWER, handoff: { state: 'unavailable', ...WORDS } }],
+      handoff: { offered: false },
+    };
+    expect(historyResponseSchema.parse(page)).toEqual(page);
+    expect(parseHistory(page)).toEqual(page);
+    const answer = { state: 'requested', form: FORM, ...WORDS };
+    expect(handoffResponseSchema.parse(answer)).toEqual(answer);
+    expect(parseHandoffResponse(answer)).toEqual(answer);
+    const live = { state: 'missed', messages: [], ...WORDS };
+    expect(liveResponseSchema.parse(live)).toEqual(live);
+    expect(parseLive(live)).toEqual(live);
+    const body = { botId: 'support', resumeToken: 'r.t', locale: 'pl' };
+    expect(handoffRequestSchema.parse(body)).toEqual(body);
+  });
+});
+
+describe('a 0.9 client', () => {
+  it('skips handoff.offer and reads the handoff events without the words', () => {
+    const wire = TURN.map((event, index) => encodeEvent(event, index + 1)).join(': ping\n\n');
+    const parser = new SseParser09();
+    const raw = [wire.slice(0, 97), wire.slice(97)].flatMap((chunk) => parser.push(chunk));
+    expect(raw).toHaveLength(TURN.length);
+    for (const [index, result] of raw.map(decodeEvent09).entries()) {
+      const event = TURN[index];
+      if (!event) throw new Error('missing event');
+      if (event.type === 'handoff.offer') {
+        expect(result).toEqual({ ok: false, reason: 'unknown_type', type: 'handoff.offer' });
+      } else {
+        expect(result).toEqual({ ok: true, event: without(event) });
+      }
+    }
+    expect(
+      parseEvent09({ type: 'handoff', messageId: 'm1', state: 'unavailable', ...WORDS }),
+    ).toEqual({ type: 'handoff', messageId: 'm1', state: 'unavailable' });
+  });
+
+  it("drops the history's words and offer, and keeps the rest of the page", () => {
+    const question = {
+      id: 'u1',
+      role: 'user',
+      text: 'A person, please.',
+      citations: [],
+      attachments: 0,
+    };
+    const forms = [{ callId: 'hv_1', ...FORM, state: 'open' }];
+    const page = {
+      messages: [question, { ...ANSWER, handoff: { state: 'requested', ...WORDS }, forms }],
+      before: 'cursor',
+      handoff: { offered: false },
+    };
+    expect(historyResponseSchema.parse(page)).toEqual(page);
+    expect(parseHistory09(page)).toEqual({
+      messages: [question, { ...ANSWER, handoff: { state: 'requested' }, forms }],
+      before: 'cursor',
+    });
+  });
+
+  it('reads the answers of POST /handoff and POST /live that carry the words as before', () => {
+    expect(parseHandoffResponse09({ state: 'unavailable', ...WORDS })).toEqual({
+      state: 'unavailable',
+    });
+    expect(parseHandoffResponse09({ state: 'requested', form: FORM, ...WORDS })).toEqual({
+      state: 'requested',
+      form: FORM,
+    });
+    expect(parseLive09({ state: 'missed', messages: [], after: 'c1', ...WORDS })).toEqual({
+      state: 'missed',
+      messages: [],
+      after: 'c1',
+    });
+  });
+});
+
+describe('today’s client on a 0.9 server', () => {
+  it('reads its turns, answers and history as before', () => {
+    const turn: readonly ProtocolEvent[] = [
+      { type: 'user.ack', messageId: 'u1' },
+      { type: 'message.start', messageId: 'm1' },
+      { type: 'handoff', messageId: 'm1', state: 'requested' },
+      { type: 'form', messageId: 'm1', callId: 'call_1', ...FORM },
+      { type: 'message.end', messageId: 'm1', reason: 'completed' },
+    ];
+    const parser = new SseParser();
+    const raw = parser.push(turn.map((event, index) => encodeEvent(event, index + 1)).join(''));
+    expect(raw.map(decodeEvent)).toEqual(turn.map((event) => ({ ok: true, event })));
+    const page = { messages: [{ ...ANSWER, handoff: { state: 'unavailable' } }] };
+    expect(parseHistory(page)).toEqual(page);
+    expect(parseHandoffResponse({ state: 'unavailable' })).toEqual({ state: 'unavailable' });
+    expect(parseHandoffResponse({ state: 'requested', form: FORM })).toEqual({
+      state: 'requested',
+      form: FORM,
+    });
+    expect(parseLive({ state: 'ended', messages: [] })).toEqual({ state: 'ended', messages: [] });
+    // A 0.9 server strips the locale it doesn't know: its schema isn't strict.
+    expect(handoffRequestSchema.parse({ botId: 'support', resumeToken: 'r.t' })).toEqual({
+      botId: 'support',
+      resumeToken: 'r.t',
+    });
+  });
+});
