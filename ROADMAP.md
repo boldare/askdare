@@ -70,6 +70,7 @@ Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done
   - a recipe for keeping data in the EU (OpenAI's EU endpoint, Azure, a local model).
 
 - **Live chat answered from the admin console** ([ADR-0055](docs/adr/0055-live-chat-from-the-console.md), moved here from 0.16 on 2026-12-25): a Live view with waiting chats, replies, a notice to the team and a longer session, for teams without Slack or beside it. Tasks j1 to j7.
+- **What the chat does while nobody is available** ([ADR-0056](docs/adr/0056-when-nobody-is-available.md)): the site chooses its own message, another form, a link, or no offer of a person at all, also after a live chat that nobody joined. Without the setting, nothing changes. Tasks u1 to u3.
 - **Live chat only while chosen people are available in Slack** (moved here from 0.16 on 2026-12-25): `slackAvailability()` in `@boldare/askdare-slack` is a bot's `handoff.available`. It asks Slack's `users.getPresence` for 1 to 20 chosen people (the `users:read` scope), optionally their Do Not Disturb schedule with `dnd.info` (`dnd:read`), and keeps each answer for `cacheSeconds`. While none of them is active, the chat offers what it offers when nobody is available: the form as a message to leave, or `unavailable`. Core doesn't change. Task l1.
 
 ### The 0.10 order
@@ -105,7 +106,7 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - personal data redacted in stored transcripts;
   - consent before the chat, as a setting per bot. Off by default. Turned on, it uses defaults that work as they are: built-in texts in the seven languages, consent required before the first message (`consent_required` from the server), a record kept with the conversation and shown in its review, and a new request when a new version of the text is published. The site can change each part: the text and its versions, when it is asked (before the first message or before the first form), whether a new version asks again, and whether the record is kept. It needs an ADR, since it amends ADR-0019 and ADR-0031;
   - chat events and consent to analytics, as a setting: by default events go out as they do today; a site can hold them until the page reports consent, and choose which events wait. A recipe for common cookie banners;
-  - "never trapped": a way to a person always in view, detection of loops and frustration, and a fallback when no one is available;
+  - "never trapped": a way to a person always in view, and detection of loops and frustration, with 0.10's answers for when no one is available (ADR-0056);
   - a statement against EN 301 549 v4.1.1.
 - **0.12, knowledge that keeps up:**
   - sources by URL, sitemap and crawl;
