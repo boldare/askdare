@@ -813,3 +813,53 @@ describe("the site's words are sent trimmed (ADR-0056)", () => {
     });
   });
 });
+
+describe("the site's words refuse DEL, C1 controls and labels over 120 characters (ADR-0056)", () => {
+  // From code points: these characters are invisible, and a stray escape could hide them.
+  const CONTROLS = [0x7f, 0x80, 0x85, 0x9f].map((code) => String.fromCharCode(code));
+  const event = { type: 'handoff', messageId: 'm1', state: 'unavailable' };
+  const link = { url: 'https://example.com/book', label: 'Book a call' };
+  /** Refused by the browser and by zod, in the event and in the answer of `POST /handoff`. */
+  const expectRefused = (words: Record<string, unknown>) => {
+    const label = JSON.stringify(words);
+    expect(parseEvent({ ...event, ...words }), label).toBeUndefined();
+    expect(protocolEventSchema.safeParse({ ...event, ...words }).success, label).toBe(false);
+    expect(parseHandoffResponse({ state: 'unavailable', ...words }), label).toBeUndefined();
+    expect(handoffResponseSchema.safeParse({ state: 'unavailable', ...words }).success, label).toBe(
+      false,
+    );
+  };
+
+  it('refuses DEL and C1 controls in a message, a label and a URL', () => {
+    for (const control of CONTROLS) {
+      expectRefused({ message: `Back${control} at 9.` });
+      expectRefused({ link: { ...link, label: `Book${control} a call` } });
+      expectRefused({ link: { ...link, url: `https://example.com/bo${control}ok` } });
+    }
+  });
+
+  it('refuses a label of 121 characters and takes one of 120', () => {
+    expectRefused({ link: { ...link, label: 'x'.repeat(121) } });
+    const longest = { ...event, link: { ...link, label: 'x'.repeat(120) } };
+    expect(parseEvent(longest)).toEqual(longest);
+    expect(protocolEventSchema.parse(longest)).toEqual(longest);
+  });
+});
+
+describe("a link's label and URL on the wire (ADR-0056)", () => {
+  it('refuses an empty label, and an https: URL with a password but no user name', () => {
+    const event = { type: 'handoff', messageId: 'm1', state: 'unavailable' };
+    for (const link of [
+      { url: 'https://example.com/book', label: '' },
+      { url: 'https://:secret@example.com/book', label: 'Book' },
+    ]) {
+      const label = JSON.stringify(link);
+      expect(parseEvent({ ...event, link }), label).toBeUndefined();
+      expect(protocolEventSchema.safeParse({ ...event, link }).success, label).toBe(false);
+      expect(parseHandoffResponse({ state: 'unavailable', link }), label).toBeUndefined();
+      expect(handoffResponseSchema.safeParse({ state: 'unavailable', link }).success, label).toBe(
+        false,
+      );
+    }
+  });
+});

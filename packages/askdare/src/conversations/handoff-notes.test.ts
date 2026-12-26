@@ -244,3 +244,76 @@ describe("a handoff note's words read back (ADR-0056)", () => {
     ]);
   });
 });
+
+describe("a handoff note's words that break the rules are dropped on read (ADR-0056)", () => {
+  const stored = (words: unknown): StoredItem => ({
+    id: 'itm_r',
+    type: 'message',
+    role: 'developer',
+    parts: [
+      {
+        type: 'text',
+        text: `[askdare:handoff] unavailable\nSentence.\n[askdare:handoff-words] ${JSON.stringify(words)}`,
+      },
+    ],
+  });
+  const message = 'Back at 9.';
+  const link = { url: 'https://example.com/book', label: 'Book' };
+  const kept = (words: Record<string, unknown>) => ({
+    kind: 'handoff',
+    state: 'unavailable',
+    words,
+  });
+
+  it('drops a label over 120 characters, and keeps one of 120', () => {
+    const long = { ...link, label: 'x'.repeat(121) };
+    expect(storedHandoffNote(stored({ message, link: long }))).toEqual(kept({ message }));
+    const longest = { ...link, label: 'x'.repeat(120) };
+    expect(storedHandoffNote(stored({ message, link: longest }))).toEqual(
+      kept({ message, link: longest }),
+    );
+  });
+
+  it('drops a message, label or URL with DEL or a C1 control', () => {
+    // From code points: these characters are invisible, and a stray escape could hide them.
+    for (const control of [0x7f, 0x80, 0x85, 0x9f].map((code) => String.fromCharCode(code))) {
+      expect(storedHandoffNote(stored({ message: `Back${control} at 9.`, link }))).toEqual(
+        kept({ link }),
+      );
+      expect(
+        storedHandoffNote(stored({ message, link: { ...link, label: `Bo${control}ok` } })),
+      ).toEqual(kept({ message }));
+      expect(
+        storedHandoffNote(
+          stored({ message, link: { ...link, url: `https://example.com/bo${control}ok` } }),
+        ),
+      ).toEqual(kept({ message }));
+    }
+  });
+});
+
+describe("a handoff note's link read back (ADR-0056)", () => {
+  it('drops an empty label and an https: URL with a password, and keeps the message', () => {
+    for (const link of [
+      { url: 'https://example.com/book', label: '' },
+      { url: 'https://:secret@example.com/book', label: 'Book' },
+    ]) {
+      const stored: StoredItem = {
+        id: 'itm_l',
+        type: 'message',
+        role: 'developer',
+        parts: [
+          {
+            type: 'text',
+            text: `[askdare:handoff] unavailable\nSentence.\n[askdare:handoff-words] ${JSON.stringify({ message: 'Back at 9.', link })}`,
+          },
+        ],
+      };
+      expect(storedHandoffNote(stored), JSON.stringify(link)).toEqual({
+        kind: 'handoff',
+        state: 'unavailable',
+        words: { message: 'Back at 9.' },
+      });
+    }
+  });
+});

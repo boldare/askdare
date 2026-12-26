@@ -691,3 +691,44 @@ describe('handoff.unavailable (ADR-0056)', () => {
     refuses({ link: 'https://example.com/' }, 'handoff.unavailable.link', '{ url, label }');
   });
 });
+
+describe('handoff.unavailable refuses DEL and C1 controls at startup (ADR-0056)', () => {
+  const build = (unavailable: unknown) => () =>
+    createBot({
+      id: 'a',
+      model: 'm',
+      instructions: 'x',
+      handoff: { available: () => false, unavailable } as BotDefinition['handoff'],
+    });
+
+  it('names the option for a control in a message, a URL or a label', () => {
+    // From code points: these characters are invisible, and a stray escape could hide them.
+    for (const control of [0x7f, 0x80, 0x85, 0x9f].map((code) => String.fromCharCode(code))) {
+      expect(build({ message: `Back${control} at 9.` })).toThrow(
+        'handoff.unavailable.message must be plain text with no control character but a line feed',
+      );
+      expect(build({ link: { url: `https://example.com/bo${control}ok`, label: 'Book' } })).toThrow(
+        'handoff.unavailable.link.url must be an https:, mailto: or tel: URL',
+      );
+      expect(build({ link: { url: 'https://example.com/', label: `Bo${control}ok` } })).toThrow(
+        'handoff.unavailable.link.label must be plain text on one line',
+      );
+    }
+  });
+});
+
+describe('handoff.unavailable refuses a password in a link (ADR-0056)', () => {
+  it('names the URL for an https: URL with a password but no user name', () => {
+    expect(() =>
+      createBot({
+        id: 'a',
+        model: 'm',
+        instructions: 'x',
+        handoff: {
+          available: () => false,
+          unavailable: { link: { url: 'https://:secret@example.com/', label: 'Book' } },
+        },
+      }),
+    ).toThrow('handoff.unavailable.link.url must be an https:, mailto: or tel: URL');
+  });
+});

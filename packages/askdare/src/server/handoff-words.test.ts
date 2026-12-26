@@ -157,3 +157,32 @@ describe('handoffWords', () => {
     ]);
   });
 });
+
+describe('handoffWords and DEL or C1 controls', () => {
+  it("reports a function's message, label or URL with one as invalid, by name only", async () => {
+    // From code points: these characters are invisible, and a stray escape could hide them.
+    for (const control of [0x7f, 0x80, 0x85, 0x9f].map((code) => String.fromCharCode(code))) {
+      const cases: [HandoffUnavailable, string][] = [
+        [{ message: () => `Back${control} at 9.` }, 'message'],
+        [{ link: () => ({ url: 'https://example.com/', label: `Bo${control}ok` }) }, 'link'],
+        [{ link: () => ({ url: `https://example.com/bo${control}ok`, label: 'Book' }) }, 'link'],
+      ];
+      for (const [unavailable, option] of cases) {
+        const { result, errors } = await words(unavailable);
+        expect(result, option).toEqual({});
+        expect(errors).toEqual([
+          `The handoff.unavailable.${option} function returned an invalid value.`,
+        ]);
+      }
+    }
+  });
+});
+
+describe('handoffWords and a URL that is not a string', () => {
+  it('reports it as invalid, though it reads as an https: URL', async () => {
+    const url = { toString: () => 'https://example.com/book' } as unknown as string;
+    const { result, errors } = await words({ link: () => ({ url, label: 'Book' }) });
+    expect(result).toEqual({});
+    expect(errors).toEqual(['The handoff.unavailable.link function returned an invalid value.']);
+  });
+});
