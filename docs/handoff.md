@@ -402,7 +402,7 @@ A handoff reaches a person, so it costs someone's time and has its own budget, c
 handoff: { form: 'handoff', limits: { perVisitorPerDay: 2, perBotPerDay: 50 } },
 ```
 
-A request counts when it is accepted, before delivery, and a failed delivery stays counted. Besides these, the button's endpoint allows 5 requests a minute per visitor and answers `429` above that. The human check, same-origin and token checks apply as to every request.
+A request counts when it is accepted, before delivery, and a failed delivery stays counted. One that ends as `unavailable` doesn't count: nobody was asked, so the visitor can ask again once someone is there. Besides these, the button's endpoint allows 5 requests a minute per visitor and answers `429` above that. The human check, same-origin and token checks apply as to every request.
 
 ## Privacy
 

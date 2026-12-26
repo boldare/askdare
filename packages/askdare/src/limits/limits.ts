@@ -85,6 +85,12 @@ export interface EvalGradeLimitKeys {
   readonly maxOutputTokens: number;
 }
 
+/** An accepted handoff, counted against its limits. */
+export interface TakenHandoff {
+  /** Takes the counts back, on the day they were made for. */
+  giveBack(): Promise<void>;
+}
+
 export interface HandoffLimitKeys {
   readonly conversationId: string;
   /** The signed-in user's key, else the visitor's ID. */
@@ -186,10 +192,11 @@ export interface Limits {
   checkFeedback(bot: Bot, visitorId: string): Promise<void>;
   /**
    * Takes one handoff (ADR-0030, decision 7): per conversation, per visitor or user and per IP a
-   * day, and per bot a day. False when a limit refuses it; nothing is counted then. An accepted
-   * one stays counted whatever its delivery does.
+   * day, and per bot a day. Undefined when a limit refuses it; nothing is counted then. An accepted
+   * one stays counted whatever its delivery does, unless it is given back: nobody was available,
+   * so nobody was asked.
    */
-  takeHandoff(bot: Bot, keys: HandoffLimitKeys): Promise<boolean>;
+  takeHandoff(bot: Bot, keys: HandoffLimitKeys): Promise<TakenHandoff | undefined>;
   /**
    * Takes one remote call (ADR-0038, decision 5): per visitor or user and per IP a day, and per
    * bot a day (`limits.remoteCalls`). False when a limit refuses it, or the kill switch is on;
@@ -467,6 +474,10 @@ export function createLimits(options: LimitsOptions): Limits {
     };
   };
 
+  const giveBack = async (counters: readonly Counter[]): Promise<void> => {
+    await Promise.all(counters.map((item) => store.hit(item.key, item.windowMs, -1)));
+  };
+
   /**
    * Counts one against each counter, in order. When one is over its limit, refunds all and
    * returns false; a bot-wide one reports once a day.
@@ -477,7 +488,7 @@ export function createLimits(options: LimitsOptions): Limits {
       const { count } = await store.hit(counter.key, counter.windowMs, 1);
       taken.push(counter);
       if (count > counter.limit) {
-        await Promise.all(taken.map((item) => store.hit(item.key, item.windowMs, -1)));
+        await giveBack(taken);
         if (counter.exhausted) report(counter.key, counter.exhausted);
         return false;
       }
@@ -555,7 +566,7 @@ export function createLimits(options: LimitsOptions): Limits {
     async takeHandoff(bot, keys) {
       assertEnabled();
       const limits = bot.handoff?.limits;
-      if (!limits) return false;
+      if (!limits) return undefined;
       const counters: Counter[] = [
         {
           key: `ask:hc:${keys.conversationId}`,
@@ -579,7 +590,7 @@ export function createLimits(options: LimitsOptions): Limits {
           exhausted: `The daily handoff limit of bot "${bot.id}" (handoff.limits.perBotPerDay) is used up until 00:00 UTC.`,
         },
       ];
-      return take(counters);
+      return (await take(counters)) ? { giveBack: () => giveBack(counters) } : undefined;
     },
     async takeRemoteCall(bot, keys) {
       if (options.disabled?.()) return false;
