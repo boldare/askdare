@@ -1,6 +1,7 @@
 import { liveStateNote, personItems, visitorItems } from '../conversations/handoff-notes';
 import {
   type ConversationStore,
+  type ImportedConversation,
   type StoredItem,
   VersionConflictError,
 } from '../conversations/port';
@@ -79,6 +80,24 @@ const compaction = (family: string): StoredItem => ({
   data: { type: 'compaction', encrypted_content: `summary-${counter}` },
 });
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A conversation as another store had it, under an ID such as OpenAI's (ADR-0051). */
+const copied = (
+  items: readonly StoredItem[],
+  times: { readonly createdAt: number; readonly updatedAt: number } = {
+    createdAt: Date.UTC(2026, 10, 1, 9, 30, 15, 250),
+    updatedAt: Date.UTC(2026, 10, 2, 17, 5, 40, 125),
+  },
+): ImportedConversation => ({
+  id: `conv_contract_${crypto.randomUUID().replaceAll('-', '')}`,
+  botId: OWNER.botId,
+  owner: 'visitor:imported',
+  ...times,
+  items,
+});
+/** Items as an import stores them: numbered from 1, at an unknown time. */
+const positionedImport = (items: readonly StoredItem[]): Record<string, unknown>[] =>
+  items.map((item, index) => ({ ...item, seq: index + 1, at: 0 }));
 const failure = async (work: Promise<unknown>): Promise<unknown> => {
   try {
     await work;
@@ -109,10 +128,17 @@ export function conversationStoreContract(
   const { describe, it, expect } = options;
   const items = (options.kind ?? 'items') === 'items';
 
-  /** A test with a fresh store and a `create` whose conversations are always deleted after it. */
+  /**
+   * A test with a fresh store, and a `create` and an `importing` whose conversations are always
+   * deleted after it.
+   */
   const test = (
     title: string,
-    body: (store: ConversationStore, create: () => Promise<string>) => Promise<void>,
+    body: (
+      store: ConversationStore,
+      create: () => Promise<string>,
+      importing: (conversation: ImportedConversation) => Promise<boolean>,
+    ) => Promise<void>,
   ): void => {
     it(
       title,
@@ -124,8 +150,14 @@ export function conversationStoreContract(
           created.push(id);
           return id;
         };
+        const importing = async (conversation: ImportedConversation): Promise<boolean> => {
+          if (!store.import) throw new Error('The store has no import.');
+          // Before the import, so a half-finished one is deleted too.
+          created.push(conversation.id);
+          return store.import(conversation);
+        };
         try {
-          await body(store, create);
+          await body(store, create, importing);
         } finally {
           for (const id of created) await store.delete(id).catch(() => undefined);
         }
@@ -396,6 +428,118 @@ export function conversationStoreContract(
       expect(swept.has(active)).toBe(false);
       expect(await store.info(idle)).toBe(undefined);
       expect((await store.info(active))?.id).toBe(active);
+    });
+
+    // For stores with `import` (ADR-0051, decision 3). The others pass them without running them.
+
+    test('import: keeps the ID, owner, times and items, numbered from 1 at an unknown time', async (store, _create, importing) => {
+      if (!store.import) return;
+      const written = [...turn(1), ...turn(2)];
+      const conversation = copied(written);
+      expect(await importing(conversation)).toBe(true);
+      expect(await store.info(conversation.id)).toEqual({
+        id: conversation.id,
+        botId: conversation.botId,
+        owner: conversation.owner,
+        createdAt: conversation.createdAt,
+        updatedAt: conversation.updatedAt,
+        version: written.length,
+      });
+      const page = await store.page(conversation.id, { limit: 100 });
+      expect(page.items).toEqual(positionedImport(written));
+      expect(page.before).toBe(undefined);
+      expect(await store.context(conversation.id)).toEqual({
+        kind: 'items',
+        items: positionedImport(written),
+        version: written.length,
+      });
+
+      const empty = copied([]);
+      expect(await importing(empty)).toBe(true);
+      expect((await store.info(empty.id))?.version).toBe(0);
+      expect((await store.page(empty.id)).items).toEqual([]);
+    });
+
+    test('import: lets a later append continue after the imported items', async (store, _create, importing) => {
+      if (!store.import) return;
+      const conversation = copied(turn(1));
+      await importing(conversation);
+      const version = await store.append(conversation.id, [user('after the move')], {
+        expect: 4,
+      });
+      expect(version).toBe(5);
+      const { items } = await store.page(conversation.id);
+      expect(items.map((item) => item.seq)).toEqual([1, 2, 3, 4, 5]);
+      expect(items[4]?.at ?? 0).toBeGreaterThan(0);
+      expect((await store.info(conversation.id))?.updatedAt ?? 0).toBeGreaterThan(
+        conversation.updatedAt,
+      );
+    });
+
+    test('import: changes nothing and resolves to false when the ID is already there', async (store, _create, importing) => {
+      if (!store.import) return;
+      const conversation = copied(turn(1));
+      await importing(conversation);
+      const again = await importing({
+        ...conversation,
+        botId: 'another-bot',
+        owner: 'visitor:another',
+        updatedAt: Date.now(),
+        items: turn(2),
+      });
+      expect(again).toBe(false);
+      const info = await store.info(conversation.id);
+      expect([info?.botId, info?.owner, info?.updatedAt, info?.version]).toEqual([
+        conversation.botId,
+        conversation.owner,
+        conversation.updatedAt,
+        4,
+      ]);
+      expect((await store.page(conversation.id)).items).toEqual(
+        positionedImport(conversation.items),
+      );
+    });
+
+    test('import: stores one copy when two imports of an ID run at once', async (store, _create, importing) => {
+      if (!store.import) return;
+      const conversation = copied(turn(1));
+      const results = await Promise.all([
+        importing(conversation),
+        importing({ ...conversation, items: turn(2) }),
+      ]);
+      expect(results.filter((result) => result).length).toBe(1);
+      expect((await store.page(conversation.id)).items).toHaveLength(4);
+      expect((await store.info(conversation.id))?.version).toBe(4);
+    });
+
+    test('import: stores nothing when an item ID is used twice', async (store, _create, importing) => {
+      if (!store.import) return;
+      const twice = user('twice');
+      const conversation = copied([twice, assistant('between'), twice]);
+      expect(await failure(importing(conversation))).toBeInstanceOf(Error);
+      expect(await store.info(conversation.id)).toBe(undefined);
+    });
+
+    test('import: deletes a copy by its original ID, with its files', async (store, _create, importing) => {
+      if (!store.import) return;
+      const conversation = copied([user('look', 'file-contract-imported'), assistant('seen')]);
+      await importing(conversation);
+      expect((await store.delete(conversation.id)).fileIds).toEqual(['file-contract-imported']);
+      expect(await store.info(conversation.id)).toBe(undefined);
+    });
+
+    test('import: sweeps an idle copy and reports it by its original ID', async (store, _create, importing) => {
+      if (!store.import || !store.sweep) return;
+      const now = Date.now();
+      const idle = copied([user('old')], { createdAt: now - 2 * DAY_MS, updatedAt: now - DAY_MS });
+      const recent = copied([user('new')], { createdAt: now - DAY_MS, updatedAt: now });
+      await importing(idle);
+      await importing(recent);
+      const swept = (await store.sweep(now - DAY_MS / 2, 10_000)).map((each) => each.id);
+      expect(swept.includes(idle.id)).toBe(true);
+      expect(swept.includes(recent.id)).toBe(false);
+      expect(await store.info(idle.id)).toBe(undefined);
+      expect((await store.info(recent.id))?.id).toBe(recent.id);
     });
   });
 }

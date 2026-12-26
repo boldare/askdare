@@ -1,5 +1,6 @@
 import type OpenAI from 'openai';
 import { NotFoundError } from 'openai';
+import { withExport } from '../conversations/export';
 import type { ConversationStore, PositionedItem } from '../conversations/port';
 import { withHistory } from '../conversations/provider-history';
 import type { KnowledgeSources } from '../turn/citation-registry';
@@ -7,6 +8,7 @@ import { attachedFileIds } from './attachments';
 import { addSources, consultedByAnswer } from './citations';
 import { checkConversations } from './diagnose';
 import { fromOpenAIError } from './errors';
+import { createConversationExporter } from './export-conversation';
 import { listHistory } from './history';
 import { fromConversationItem, toResponseInput } from './items';
 
@@ -23,6 +25,25 @@ type ConversationInput = Parameters<OpenAI['conversations']['items']['create']>[
 
 const timedOut = (signal: AbortSignal | undefined): boolean =>
   signal?.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
+
+/** The bot and owner askdare tagged a conversation with, undefined where its metadata has none. */
+export interface ConversationTags {
+  readonly botId: string | undefined;
+  readonly owner: string | undefined;
+}
+
+/** What `info()` reads from a conversation's metadata, which an export reads too. */
+export function conversationTags(metadata: unknown): ConversationTags {
+  const values = (metadata ?? {}) as Record<string, unknown>;
+  const text = (key: string): string | undefined =>
+    typeof values[key] === 'string' ? values[key] : undefined;
+  const visitor = text('askdare_visitor');
+  return {
+    botId: text('askdare_bot'),
+    // Conversations from 0.5 and earlier name their visitor only.
+    owner: text('askdare_owner') ?? (visitor ? `visitor:${visitor}` : undefined),
+  };
+}
 
 /** `openaiConversations()` with a given client, for tests. */
 export function createOpenAIConversations(client: () => OpenAI): ConversationStore {
@@ -47,16 +68,12 @@ export function createOpenAIConversations(client: () => OpenAI): ConversationSto
           id,
           signal ? { signal } : undefined,
         );
-        const metadata = (conversation.metadata ?? {}) as Record<string, unknown>;
-        const text = (key: string): string | undefined =>
-          typeof metadata[key] === 'string' ? metadata[key] : undefined;
-        const visitor = text('askdare_visitor');
+        const { botId, owner } = conversationTags(conversation.metadata);
         const createdAt = conversation.created_at * 1000;
         return {
           id: conversation.id,
-          botId: text('askdare_bot') ?? '',
-          // Conversations from 0.5 and earlier name their visitor only.
-          owner: text('askdare_owner') ?? (visitor ? `visitor:${visitor}` : ''),
+          botId: botId ?? '',
+          owner: owner ?? '',
           createdAt,
           // OpenAI reports neither the last change nor a version.
           updatedAt: createdAt,
@@ -156,6 +173,7 @@ export function createOpenAIConversations(client: () => OpenAI): ConversationSto
       return [await checkConversations(openai, signal)];
     },
   };
+  withExport(store, createConversationExporter(client, conversationTags));
   return withHistory(store, async (id, request) => {
     try {
       return await listHistory(client(), id, request);

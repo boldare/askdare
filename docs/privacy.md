@@ -205,6 +205,7 @@ Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the 
 - **The visitor can delete it.** "Start a new conversation" asks "Start a new conversation? The current one will be deleted." and then deletes the conversation at OpenAI: nobody can open it or list its messages any more, but [OpenAI keeps the messages themselves](#what-deleting-does-at-openai). For bots with attachments, the files attached in it are deleted too; a file that fails to delete expires on its own.
 - **Nothing else deletes it,** unless you set an [admin store](#admin-store). When the browser's handle expires after 30 days, or the visitor clears the browser, the conversation stays in your project. Without an admin store, askdare keeps no list of conversations, and OpenAI's API has no endpoint to list them, so there is no tool to find, export or delete one visitor's conversation. With one and the console, an `owner` finds the conversations of the last `admin.retentionDays` in the [admin console](admin.md#deletion-requests) and deletes one there, with its files. Take this into account in your retention decision ([Going public](going-public.md#6-privacy-and-transparency)).
 - **Who can read it:** whoever uses the same browser can continue an anonymous conversation and see its history while the handle works. On a shared computer, that includes the next person, unless the visitor started a new conversation. A conversation started while signed in is shown only to that user ([Signed-in visitors](identity.md)).
+- **After a move to your own store** ([Own your data](own-your-data.md#bring-existing-conversations-along)), a copied conversation keeps its owner, so only its visitor or user reads it there. The original stays at OpenAI until `askdare migrate conversations --delete-source` or the `importOnReturn` wrapper deletes it, and its messages then stay as [What deleting does at OpenAI](#what-deleting-does-at-openai) says. Conversations nobody copied stay at OpenAI as they are.
 
 ### What deleting does at OpenAI
 
@@ -215,14 +216,14 @@ Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the 
 - Deleting each message first changes nothing, so askdare can't do more than it does. This holds for a visitor's "Start a new conversation" and for a delete in the [admin console](admin.md#deletion-requests).
 - Attached files are erased: they are separate objects, which OpenAI deletes.
 
-**If you must be able to erase what a person wrote,** for example for a request under Article 17 of the GDPR, use [your own conversation store](#with-your-own-conversation-store): there a delete removes the rows, and OpenAI keeps no conversation. With OpenAI's store, say in your privacy notice what a delete does, and ask OpenAI how it erases the rest. You can change the chat's question with the text `confirm.newConversation` ([Texts](texts.md)).
+**If you must be able to erase what a person wrote,** for example for a request under Article 17 of the GDPR, use [your own conversation store](#with-your-own-conversation-store): there a delete removes the rows, and OpenAI keeps no conversation. A conversation moved there from OpenAI's store is the exception: the messages of its original stay at OpenAI. With OpenAI's store, say in your privacy notice what a delete does, and ask OpenAI how it erases the rest. You can change the chat's question with the text `confirm.newConversation` ([Texts](texts.md)).
 
 ### With your own conversation store
 
 A [conversation store](custom-store.md#conversation-store) that keeps the items itself, such as `@boldare/askdare-postgres` or `memoryConversations()`, changes what stays at OpenAI ([ADR-0024](adr/0024-conversation-store.md)):
 
 - **Conversations live in your store,** with the bot ID and the owner (the visitor ID, or a key of the signed-in user). Every message, answer, tool call and result goes there, and so does the model's encrypted reasoning, which only OpenAI can read. You decide how long they stay, and the store can delete idle ones.
-- **Nothing of the conversation stays at OpenAI.** Each request sends the whole conversation with `store: false`, and OpenAI keeps no conversation and no response. What OpenAI keeps is its abuse monitoring logs of the requests, up to 30 days, as for any API request; see its [data controls](https://developers.openai.com/api/docs/guides/your-data).
+- **Nothing of a conversation it created stays at OpenAI.** Each request sends the whole conversation with `store: false`, and OpenAI keeps no conversation and no response. A conversation copied from OpenAI's store is the exception: its original stays there, as described [above](#conversations). What OpenAI keeps is its abuse monitoring logs of the requests, up to 30 days, as for any API request (see its [data controls](https://developers.openai.com/api/docs/guides/your-data)).
 - **Files still go to OpenAI**: attached images and PDFs are uploaded and referenced as above, and deleted with the conversation. The knowledge base stays in your OpenAI vector store, unless you move it to [your own index](knowledge-base.md#your-own-index) too.
 - **Old conversations are swept** when you call the store's `sweep` from a scheduled job ([Own your data](own-your-data.md#8-sweep-old-conversations)). A sweep calls no hook, so transcripts you keep need a retention of their own.
 - Answers are rated by their ID in your store; the rating handle carries it encrypted, as before.
@@ -358,6 +359,7 @@ There is no previous-secret setting for `IDENTITY_SECRET`. When you change it:
 - [ ] Name OpenAI, and Upstash and Cloudflare if you use them, as processors, and your hosting provider. With `provider: openRouter()`, name OpenRouter and the providers it may pass messages to.
 - [ ] If you turn on `moderation`, say that messages or answers are also checked by OpenAI's moderation.
 - [ ] Say that conversations, including what visitors type and attach, are stored by OpenAI until deleted, and how visitors delete them.
+- [ ] If you moved conversations from OpenAI to your own store, say that copies were made, that the originals stay at OpenAI until you delete them there, and that deleting them there doesn't erase their messages.
 - [ ] Describe the `localStorage` entries and their purpose: the conversation, and the ratings if you use `onFeedback`.
 - [ ] With `widget.launcherGreeting`, describe the `sessionStorage` entry on your site that keeps the greeting away once dismissed.
 - [ ] If you collect ratings, say that visitors' comments reach you and how long you keep them.

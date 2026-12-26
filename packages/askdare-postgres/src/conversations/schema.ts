@@ -68,5 +68,13 @@ create index if not exists ${COMPACTION_INDEX}
   on ${ITEMS_TABLE} (conversation_id, (item->>'provider'), (item->>'family'), seq)
   where type = 'native' and item->>'kind' = 'compaction'`,
     },
+    {
+      version: 3,
+      name: 'keep the original ID of imported conversations',
+      // An imported conversation's UUID is derived from its original ID, such as OpenAI's
+      // `conv_…`, which `info` and `sweep` return (ADR-0051, decision 3). A nullable column with no
+      // default rewrites no rows.
+      sql: `alter table ${CONVERSATIONS_TABLE} add column source_id text`,
+    },
   ],
 };

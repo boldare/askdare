@@ -13,6 +13,7 @@ npx @boldare/askdare <command> [options]
 | [`eval`](#eval) | Runs the app's test cases against the running app and compares them with the committed baseline. |
 | [`kb sync <folder>`](#kb-sync) | Makes an OpenAI vector store, or your own knowledge index in Postgres, mirror a folder of documents. |
 | [`add ui`](#add-ui) | Copies the chat's default look into the app as your own React components. |
+| [`migrate conversations`](#migrate-conversations) | Copies conversations from OpenAI's Conversations API into your own Postgres store, and on request deletes the originals at OpenAI. |
 | [`-v`, `--version`](#version-and-help) | Prints the installed version. |
 | [`-h`, `--help`](#version-and-help) | Prints the usage. |
 
@@ -308,6 +309,58 @@ Then change one import where you render the chat:
 + import { DefaultChat } from '@/components/askdare';
 ```
 
+## migrate conversations
+
+```bash
+npx @boldare/askdare migrate conversations --from-admin-store --dry-run
+npx @boldare/askdare migrate conversations --ids conversations.txt
+npx @boldare/askdare migrate conversations --delete-source
+```
+
+Copies conversations from OpenAI's Conversations API, the default store, into `postgresConversations()` from `@boldare/askdare-postgres` ([ADR-0051](adr/0051-migrate-conversations.md)). A copy keeps its `conv_…` ID, its bot, its owner and its items, so resume and rating handles issued before the move keep working. Each conversation is copied whole or not at all, and one already there is left as it is: run the same command again to resume. Run one at a time: an import that finds its original gone deletes its copy, so it must not race another run's `--delete-source`. [Own your data](own-your-data.md#bring-existing-conversations-along) explains the move, and `importOnReturn` copies the conversations visitors come back to.
+
+OpenAI's API can't list conversations, so the command copies those whose IDs you have. Conversations nobody has the ID of stay at OpenAI.
+
+`askdare migrate` alone prints the usage. The Postgres schema is created by `npx askdare-postgres migrate`, which must have run first: the command checks the store and stops before any import when its schema is behind.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--from-admin-store` | | Copies the conversations the [admin store](admin.md) in `DATABASE_URL` lists, started in the last 400 days. Only `conv_…` IDs: the others were created by an item store. |
+| `--ids <file\|->` | | Copies the IDs in a file, one per line, or from standard input with `-`. Blank lines and repeated IDs are skipped. A line that isn't a conversation ID stops the command, named by its number. |
+| `--dry-run` | off | Reads OpenAI and the store and reports what would happen. Writes and deletes nothing. |
+| `--report <file>` | none | Writes one JSON line per conversation: `{"id","outcome","leftOut"?,"error"?}`. |
+| `--concurrency <n>` | `4` | Conversations read at a time, 1 to 16. |
+| `--idle-since <from>` | `activity` | What retention counts from. `activity`: the last activity the admin store knows, else the time of the copy. `created`: when the conversation started, for operators who must never keep one longer than their retention. |
+| `--index <id>` | none | Your own knowledge index, so copied answers keep the links of their sources. Without it, they keep their titles. It only looks passages up, and embeds nothing. |
+| `--delete-source` | off | Then deletes, at OpenAI, each original whose copy is complete. Alone, it goes through every conversation copied so far, those copied on return included. An original whose copy changed in the last 5 minutes waits for a later run, unless this run made the copy. |
+| `--yes` | off | Deletes without asking. Needed with `--delete-source` when nobody can answer: without a terminal, and with `--ids -`. |
+| `--env-file <path>` | `.env.development.local`, `.env.local`, `.env.development` and `.env` | Where to read the variables. |
+| `-h`, `--help` | | Prints the usage. |
+
+Exactly one of `--from-admin-store` and `--ids` is needed, unless `--delete-source` is given alone. No option takes a key.
+
+| Variable | What it is |
+| --- | --- |
+| `ASKDARE_SOURCE_OPENAI_API_KEY` | The key of the OpenAI project the conversations are in. |
+| `ASKDARE_SOURCE_OPENAI_BASE_URL` | That project's address. Default `https://api.openai.com/v1`. Only with `ASKDARE_SOURCE_OPENAI_API_KEY`. |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | Read as the pair instead when `ASKDARE_SOURCE_OPENAI_API_KEY` isn't set. The two pairs are never mixed, so one project's key never goes to the other's address. |
+| `DATABASE_URL` | The Postgres to copy into, with the conversations schema at version 3 or later. |
+
+Each conversation gets one outcome: `imported`, `already_there`, `not_found`, `not_askdare` (the project holds it, but askdare didn't create it), `refused` (it has a compaction item, which askdare can't copy faithfully) or `failed`, with the error's code. `--delete-source` adds `deleted`, `incomplete`, `recent`, and `not_found` for an original already gone. A dry run reports `would_import` and `would_delete` instead. Once a copy is stored, the command asks OpenAI whether the original is still there: a conversation deleted meanwhile, as by a visitor, has its copy deleted and is reported as `not_found`. When OpenAI doesn't answer that question, the copy stays. Items askdare can't copy, such as types it never writes, are left out and counted. Reasoning is left out without being counted. A conversation that fails with a rate limit, an OpenAI error or a timeout is tried up to 3 more times, after the wait OpenAI asks for, else 1, 2 and 4 seconds. The output and the report hold IDs, outcomes, counts and error codes: never message text, owners, keys or error messages.
+
+```text
+Imported: 120, already there: 4, not found: 2, not askdare's: 0, refused: 0, failed: 0. Items left out: 3.
+124 copies may still have an original at OpenAI. The move isn’t finished until --delete-source deletes them.
+```
+
+**`--delete-source`** exports each original again and deletes it only when every item of that export is in the copy. Otherwise the original stays and is reported as `incomplete`, as when a turn was written at OpenAI after the copy. It also leaves an original whose copy changed in the last 5 minutes, reported as `recent`, unless this run made that copy: `importOnReturn` asks for the original once it has stored a copy, and deletes the copy when the original is gone. Run the command again later for those. It deletes the conversation, never files or single items. Unless `--yes` is given, it asks once before the first delete:
+
+```text
+1 conversation deleted at OpenAI. Their messages stay readable there by their ID.
+```
+
+**A deleted conversation's messages stay at OpenAI.** The conversation can no longer be opened or listed, but anyone with a key of that project and a message's ID can still read the message, and askdare can't erase it ([What deleting does at OpenAI](privacy.md#what-deleting-does-at-openai)).
+
 ## Version and help
 
 ```bash
@@ -316,7 +369,7 @@ npx @boldare/askdare --help
 ```
 
 - `-v` or `--version` prints the installed version of `@boldare/askdare`. After `eval`, `--version` names a prompt version instead.
-- `-h`, `--help` or no command prints the usage of every command. `init --help` and `doctor --help` print the same text; `eval --help` and `kb sync --help` print the usage of their command.
+- `-h`, `--help` or no command prints the usage of every command. `init --help` and `doctor --help` print the same text. `eval --help`, `kb sync --help` and `migrate conversations --help` print the usage of their command.
 
 ## Exit codes
 
@@ -327,6 +380,7 @@ npx @boldare/askdare --help
 | `kb sync` | Done, or nothing to do. | At least one file failed to upload. |
 | `add ui` | Done. | The folder isn't a Next.js app with React, `--dir` is outside it, or a file is already there. |
 | `eval` | Nothing regressed and no forbidden string was said. See below. | See below. |
+| `migrate conversations` | No conversation failed. Refused, incomplete and recent ones are reported, and don't count. | A conversation failed, or the run couldn't finish: no key, no `DATABASE_URL`, no `@boldare/askdare-postgres`, a schema that is behind, or Ctrl-C, after reporting what finished. |
 | All | | An unknown command or option, or a missing or invalid value, such as a `--url` without `https`, no `OPENAI_API_KEY` for `kb sync`, or `kb sync --index` without `@boldare/askdare-postgres` installed. The usage is printed with the error. Any other error is printed as `askdare: <message>`. |
 
 `doctor` exits with `1` while there is a problem, so you can run it in CI after a deploy.
