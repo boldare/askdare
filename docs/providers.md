@@ -43,7 +43,7 @@ const customers = new Map<string, ModelProvider>(); // one handle per key
 export const { GET, POST, DELETE } = createChatHandler({
   bots,
   conversations: postgresConversations(),
-  files: { store: s3Files() }, // for bots with attachments
+  files: { store: s3Files({ bucket, region, credentials }) }, // for bots with attachments
   provider: async ({ botId }) => {
     if (botId === 'docs') return docs;
     const apiKey = await keyFor(botId); // your own lookup: it throws when there is none
@@ -87,7 +87,7 @@ With `openai()`, vector stores, web search and compaction run on its key, and so
 | `apiKey` | `process.env.OPENROUTER_API_KEY` | Read on the first request, so `next build` needs no key. Given but `undefined` or empty, the bot answers `bot_unavailable` and `OPENROUTER_API_KEY` is never read |
 | `models` | `{}` | How each model behaves; see below |
 | `routing` | `{ zdr: true, dataCollection: 'deny' }` | Which upstream providers may get your visitors' messages; see [Where messages go](#where-messages-go) |
-| `baseURL` | `https://openrouter.ai/api/v1` | `https://eu.openrouter.ai/api/v1` keeps processing in the EU. It needs OpenRouter's Business or Enterprise plan |
+| `baseURL` | `https://openrouter.ai/api/v1` | `https://eu.openrouter.ai/api/v1` sends requests only to providers in Europe, the UK and Switzerland included, and fails when none serves the model. It needs OpenRouter's Business or Enterprise plan. See [Keeping chat data in the EU](recipe-eu.md) |
 | `attribution` | none | `{ url, title? }` names your app to OpenRouter. **It gives the app a public page on openrouter.ai**, so leave it out for anything you haven't announced |
 
 `models` describes a model on OpenRouter, by its ID. A model without an entry runs with the defaults, and the server logs a warning: at startup, or with a provider function when a bot first gets a handle.
