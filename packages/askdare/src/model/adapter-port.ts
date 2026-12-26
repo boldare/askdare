@@ -2,14 +2,12 @@ import { newItemId } from '../conversations/items';
 import type {
   CompactionModel,
   ConversationContext,
-  StoredCitation,
   StoredItem,
   StoredPart,
 } from '../conversations/port';
 import { AskdareError, TurnAbortedError } from '../errors';
 import type { TurnRequest } from '../gateway';
 import type { CitationRegistry } from '../turn/citation-registry';
-import { withConsulted } from '../turn/consulted';
 import type { PortCall, PortRecord, PortStep, RepliesMode, TurnPort } from '../turn/port';
 import { TextPipeline } from '../turn/text-pipeline';
 import { callFiles, callItems, callSettings, modelReplies } from './adapter-call';
@@ -174,10 +172,8 @@ class AdapterPort implements TurnPort<AdapterStep> {
     };
   }
 
-  stored(
-    step: AdapterStep,
-    consulted: ReadonlyMap<string, readonly StoredCitation[]> | undefined,
-  ): PortRecord {
+  /** Never with consulted sources: only OpenAI's own file search has them (task 0.8.x-p5). */
+  stored(step: AdapterStep): PortRecord {
     const ids = new Map<string, string>();
     for (const item of step.items) ids.set(item.id, newItemId());
     const passages = step.citations.passages;
@@ -201,7 +197,7 @@ class AdapterPort implements TurnPort<AdapterStep> {
           ? { type: 'text', text: part.text, citations }
           : { type: 'text', text: part.text };
       });
-      return { ...item, id, parts: withConsulted(parts, consulted?.get(item.id)) };
+      return { ...item, id, parts };
     });
     return { items, ids };
   }

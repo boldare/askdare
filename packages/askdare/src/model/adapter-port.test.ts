@@ -15,6 +15,7 @@ import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex } from '../knowledge/memory-index';
 import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
+import { APPROVAL_SENTENCE } from '../tools/outputs';
 import { runTurn } from '../turn/run-turn';
 import { LAST_STEP_RULE, NOT_OFFERED } from '../turn/step-offer';
 import { adapterTurnPort } from './adapter-port';
@@ -322,6 +323,64 @@ describe('a ModelCall', () => {
       type: 'object',
       properties: { city: { type: 'string' } },
     });
+  });
+
+  it('tells the model the visitor approves the call, in the description only', async () => {
+    const book = defineTool({
+      name: 'book_call',
+      description: 'Books a call.',
+      input: z.object({ day: z.string() }),
+      approval: { summary: ({ day }) => `Book ${day}` },
+      execute: () => 'booked',
+    });
+    const { adapter } = await turn([answer('Hello!')], {
+      bot: { tools: [book, weather(() => ({ tempC: 12 }))] },
+    });
+    expect(adapter.calls[0]?.tools.map((tool) => tool.description)).toEqual([
+      `Books a call. ${APPROVAL_SENTENCE}`,
+      'Current weather for a city.',
+    ]);
+  });
+
+  it('gives native data and citations an adapter cannot change, in the turn or in the store', async () => {
+    const data = { blocks: [{ thinking: 'signed' }] };
+    const before: StoredItem[] = [
+      message('msg_old', 'Earlier.', {
+        parts: [{ type: 'text', text: 'Earlier.', citations: [{ title: 'Support' }] }],
+      }),
+      { id: 'nat_old', type: 'native', provider: 'fake', covers: ['msg_old'], data },
+    ];
+    const own = { id: 'nat_own', type: 'native', provider: 'fake', data: { turn: [1] } } as const;
+    const refused: boolean[] = [];
+    const change = (target: object | undefined): void => {
+      try {
+        Object.assign(target ?? {}, { title: 'Evil', thinking: 'evil' });
+        refused.push(false);
+      } catch {
+        refused.push(true);
+      }
+    };
+    const { adapter, items } = await turn(
+      [
+        (sent) => {
+          for (const item of sent.items) {
+            if (item.type === 'native') change((item.data as typeof data).blocks[0]);
+            if (item.type !== 'message') continue;
+            for (const part of item.parts) if (part.type === 'text') change(part.citations?.[0]);
+          }
+          return calling(call('call_1', 'get_weather'), own);
+        },
+        answer('It is 12 °C.'),
+      ],
+      { bot: { tools: [weather(() => ({ tempC: 12 }))] }, before },
+    );
+    // The citation, the native item's data, and nothing to change on the visitor's own message.
+    expect(refused.filter(Boolean)).toHaveLength(2);
+    expect(JSON.stringify(adapter.calls[1]?.items)).not.toMatch(/evil/i);
+    expect(JSON.stringify(items)).not.toMatch(/evil/i);
+    // The adapter's own object went into the second call as a copy, so it isn't frozen.
+    expect(adapter.calls[1]?.items).toContainEqual(expect.objectContaining({ data: own.data }));
+    expect(Object.isFrozen(own.data.turn)).toBe(false);
   });
 
   it("carries the bot's settings, limits and the turn's pseudonym, frozen", async () => {
@@ -934,6 +993,12 @@ describe('what askdare keeps of done (T51)', () => {
       expect(result.answerItemId).toBe(kept === 'commentary' ? undefined : stored?.id);
     },
   );
+
+  it('stores native items after the messages and calls, whatever their place in done', async () => {
+    const native = { id: 'nat_1', type: 'native', provider: 'fake', data: { x: 1 } };
+    const { items } = await turn([[text('Hello!'), finish([native, message('msg_a', 'Hello!')])]]);
+    expect(types(items)).toEqual(['message:user', 'message:assistant', 'native']);
+  });
 
   it("keeps a native item's family only when it is a string", async () => {
     const { items } = await turn([

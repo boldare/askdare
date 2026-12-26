@@ -40,7 +40,7 @@ export interface ReportedUsage {
 }
 
 /**
- * A call's usage as askdare counts it; undefined when it reports none, or no counts that can be
+ * A call's usage as askdare counts it, or undefined when it reports none, or no counts that can be
  * true. The details are optional, and one larger than its whole reads as zero.
  */
 export function checkedUsage(usage: ReportedUsage | null | undefined): TokenUsage | undefined {

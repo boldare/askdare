@@ -47,8 +47,8 @@ export interface ModelAdapter {
 }
 
 /**
- * What an adapter can do. askdare reads it once, at `modelProvider()`, and refuses at startup a bot
- * that needs more.
+ * What an adapter can do. askdare copies the values once, at `modelProvider()`, and refuses at
+ * startup a bot that needs more. It keeps calling `model()`.
  *
  * @experimental A minor release may change it until 1.0.
  */
@@ -65,8 +65,9 @@ export interface ModelCapabilities {
   readonly modelSettings: readonly ('model.reasoning.effort' | 'model.verbosity')[];
   /**
    * How one model behaves. `replies`: whether it calls `suggest_replies` after the answer, before
-   * it, or never (ADR-0026, decision 6). askdare calls it at startup for each bot's model, and
-   * refuses a bot when it throws.
+   * it, or never (ADR-0026, decision 6). askdare calls it at startup for each bot's model and
+   * refuses a bot when it throws, then again on every turn, so keep it quick and its answers the
+   * same.
    */
   model(id: string): { readonly replies: 'after' | 'before' | 'off' };
 }
@@ -146,8 +147,10 @@ export interface ModelCall {
  * - `done`: the end of the call, once. `items` are what the call produced: assistant messages,
  *   calls, and native items of the adapter's `id`. Their text must equal the `text` deltas joined
  *   in order: askdare stores only text that was streamed. Calls belong only in a `done` with
- *   `stop: 'tool_calls'`. A `refusal` declines the turn. `usage` and `model` are as the provider
- *   reports them, and `costUsd` what it charged, if it says.
+ *   `stop: 'tool_calls'`. Native items are stored after the messages and calls, whatever their
+ *   place in `items`: one whose place matters needs `covers`. A `refusal` declines the turn.
+ *   `usage` and `model` are as the provider reports them, and `costUsd` what it charged, if it
+ *   says.
  *
  * @experimental A minor release may change it until 1.0.
  */
