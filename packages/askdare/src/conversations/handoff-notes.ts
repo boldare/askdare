@@ -103,7 +103,7 @@ export function handoffNote(
   return developer(`[askdare:handoff] ${state}${id}\n${HANDOFF_SENTENCES[state]}${line}`);
 }
 
-/** Where the site's words are in a stored note's text, checked again; undefined without any. */
+/** The site's words in a stored note's text, checked again. Undefined without any. */
 function noteWords(text: string): HandoffWords | undefined {
   const line = text.split('\n').find((each) => each.startsWith(`${WORDS_MARKER} `));
   if (line === undefined) return undefined;

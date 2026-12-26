@@ -107,7 +107,7 @@ const formName = z.string().regex(FORM_NAME);
 const formText = (max: number) => z.string().min(1).max(max);
 const formHandle = z.string().min(1).max(MAX_FORM_HANDLE);
 const formPurpose = z.enum(FORM_PURPOSES);
-/** The site's words while nobody is available (ADR-0056); the rules live in ./handoff.ts. */
+/** The site's words while nobody is available (ADR-0056). The rules live in ./handoff.ts. */
 const handoffWords = {
   message: z
     .string()
