@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type BotDefinition, createBot } from '../bot/define-bot';
 import { declinedNote } from '../conversations/declined-notes';
-import { formSentNote, formValuesItem, handoffNote } from '../conversations/handoff-notes';
+import {
+  formSentNote,
+  formValuesItem,
+  handoffNote,
+  storedHandoffNote,
+} from '../conversations/handoff-notes';
 import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import type { StoredItem } from '../conversations/port';
@@ -13,9 +18,10 @@ import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex } from '../knowledge/memory-index';
 import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
+import { handoffOutput } from '../tools/handoff';
 import type { FunctionCall, PortCall, PortRecord, PortStep, TurnPort } from './port';
 import { runTurn } from './run-turn';
-import { LAST_STEP_REFUSED, LAST_STEP_RULE, NOT_OFFERED } from './step-offer';
+import { HIDDEN_HANDOFF_RULE, LAST_STEP_REFUSED, LAST_STEP_RULE, NOT_OFFERED } from './step-offer';
 
 /**
  * Core's turn loop against a provider written here (ADR-0047, decision 1): what the loop decides
@@ -966,5 +972,209 @@ describe('runTurn on a port that sends every function (ADR-0047, decision 1)', (
     const result = await runTurn(port, request);
 
     expect(result.replies).toEqual(['Other']);
+  });
+});
+
+describe('a turn while nobody is available (ADR-0056)', () => {
+  const WORDS = {
+    message: 'We answer on weekdays from 9:00.',
+    link: { url: 'https://example.com/book', label: 'Book a call' },
+  };
+  const handoffCall: FunctionCall = {
+    callId: 'call_h',
+    name: 'handoff',
+    arguments: '{"reason":"visitor_asked"}',
+  };
+  const hiding = {
+    tools: [weatherTool(() => ({ tempC: 12 }))],
+    handoff: { available: () => false, unavailable: { hide: true as const } },
+  };
+  /** The instructions, rules and offers of every call of one turn. */
+  async function turnCalls(
+    handoff: TurnRequest['handoff'],
+    overrides: Partial<TurnPort<FakeStep>> = {},
+    definition: Partial<BotDefinition> = hiding,
+  ) {
+    const { request, events, stored } = await setup(definition, { handoff });
+    const { port, calls } = fakePort(
+      request,
+      [() => calling(oslo, handoffCall), () => answer('Nobody is around right now.')],
+      overrides,
+    );
+    const result = await runTurn(port, request);
+    return { result, calls, events, stored };
+  }
+
+  it('offers the tool on no step, ends every instructions with the sentence, and keeps the rule', async () => {
+    const run = vi.fn(async () => ({ state: 'sent' as const }));
+    const hidden = await turnCalls({ offered: true, hidden: () => true, run });
+    const shown = await turnCalls({
+      offered: true,
+      hidden: () => false,
+      run: async () => ({ state: 'unavailable' as const }),
+    });
+    expect(hidden.calls.map((call) => call.offer.handoff)).toEqual([false, false]);
+    for (const call of hidden.calls) {
+      expect(call.instructions.endsWith(`\n\n${HIDDEN_HANDOFF_RULE}`)).toBe(true);
+      expect(call.instructions).toBe(`${shown.calls[0]?.instructions}\n\n${HIDDEN_HANDOFF_RULE}`);
+    }
+    expect(hidden.calls.map((call) => call.rule)).toEqual(shown.calls.map((call) => call.rule));
+    // A call that comes anyway never runs and shows nothing.
+    expect(run).not.toHaveBeenCalled();
+    expect(outputOf(hidden.calls[1], 'call_h')).toBe(NOT_OFFERED);
+    expect(hidden.events.filter((event) => event.type === 'handoff')).toEqual([]);
+    expect(hidden.result.reason).toBe('completed');
+  });
+
+  it('keeps the instructions byte-identical while someone is available or the check is still running', async () => {
+    const without = await turnCalls({
+      offered: true,
+      run: async () => ({ state: 'sent' as const }),
+    });
+    const available = await turnCalls({
+      offered: true,
+      hidden: () => false,
+      run: async () => ({ state: 'sent' as const }),
+    });
+    expect(available.calls.map((call) => [call.instructions, call.rule, call.offer])).toEqual(
+      without.calls.map((call) => [call.instructions, call.rule, call.offer]),
+    );
+    expect(without.calls[0]?.instructions).not.toContain(HIDDEN_HANDOFF_RULE);
+    expect(without.calls[0]?.offer.handoff).toBe(true);
+  });
+
+  it('reads hidden once: a check that answers after the first model call leaves the tool all turn', async () => {
+    let answered = false;
+    const hidden = vi.fn(() => answered);
+    const run = vi.fn(async () => ({ state: 'unavailable' as const, ...WORDS }));
+    const { request } = await setup(hiding, { handoff: { offered: true, hidden, run } });
+    const { port, calls } = fakePort(request, [
+      () => {
+        answered = true;
+        return calling(oslo);
+      },
+      () => calling(handoffCall),
+      () => answer('Nobody is around.'),
+    ]);
+    await runTurn(port, request);
+    expect(hidden).toHaveBeenCalledTimes(1);
+    expect(calls.map((call) => call.offer.handoff)).toEqual([true, true, false]);
+    expect(calls.every((call) => !call.instructions.includes(HIDDEN_HANDOFF_RULE))).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds no sentence when the handoffs are used up', async () => {
+    const used = await turnCalls({
+      offered: false,
+      hidden: () => true,
+      run: async () => ({ state: 'sent' as const }),
+    });
+    expect(used.calls.some((call) => call.instructions.includes(HIDDEN_HANDOFF_RULE))).toBe(false);
+    expect(outputOf(used.calls[1], 'call_h')).toBe(handoffOutput('limited'));
+  });
+
+  it('keeps the same instructions on every step of an append-only port, and the rule for the last', async () => {
+    const definition = { ...hiding, limits: { maxSteps: 2 } };
+    const { calls } = await turnCalls(
+      { offered: true, hidden: () => true, run: async () => ({ state: 'sent' as const }) },
+      { appendOnly: true, sendsEveryTool: true },
+      definition,
+    );
+    expect(calls).toHaveLength(2);
+    expect(new Set(calls.map((call) => call.instructions)).size).toBe(1);
+    expect(calls[0]?.instructions.endsWith(HIDDEN_HANDOFF_RULE)).toBe(true);
+    expect(calls.map((call) => call.rule === undefined)).toEqual([true, false]);
+    expect(outputOf(calls[1], 'call_h')).toBe(NOT_OFFERED);
+  });
+
+  it("carries the site's words in the final event and the call's output", async () => {
+    const { events, calls } = await turnCalls(
+      { offered: true, run: async () => ({ state: 'unavailable' as const, ...WORDS }) },
+      {},
+      { tools: hiding.tools, handoff: { available: () => false, unavailable: {} } },
+    );
+    expect(events.filter((event) => event.type === 'handoff')).toEqual([
+      { type: 'handoff', messageId: 'msg_r', state: 'requested' },
+      { type: 'handoff', messageId: 'msg_r', state: 'unavailable', ...WORDS },
+    ]);
+    const output = JSON.parse(outputOf(calls[1], 'call_h') ?? '{}') as Record<string, unknown>;
+    expect(output).toMatchObject({ state: 'unavailable', ...WORDS });
+    expect(output['note']).toContain(
+      'You may repeat them, and never give the visitor another link for this.',
+    );
+  });
+
+  it('sends a second requested with the words before the form of a message', async () => {
+    const order: string[] = [];
+    const { request } = await setup(
+      { tools: hiding.tools, handoff: { available: () => false, unavailable: {} } },
+      {
+        handoff: {
+          offered: true,
+          run: async () => ({
+            state: 'requested' as const,
+            form: { name: 'note', handle: 'form_h', purpose: 'message' as const },
+            message: WORDS.message,
+          }),
+        },
+        emit: (event) => order.push(JSON.stringify(event)),
+      },
+    );
+    const { port, calls } = fakePort(request, [
+      () => calling(handoffCall),
+      () => answer('Leave us a note.'),
+    ]);
+    await runTurn(port, request);
+    expect(
+      order
+        .filter((event) => /"type":"(handoff|form)"/.test(event))
+        .map((event) => JSON.parse(event)),
+    ).toEqual([
+      { type: 'handoff', messageId: 'msg_r', state: 'requested' },
+      { type: 'handoff', messageId: 'msg_r', state: 'requested', message: WORDS.message },
+      {
+        type: 'form',
+        messageId: 'msg_r',
+        callId: 'call_h',
+        name: 'note',
+        handle: 'form_h',
+        purpose: 'message',
+      },
+    ]);
+    expect(JSON.parse(outputOf(calls[1], 'call_h') ?? '{}')).toMatchObject({
+      state: 'requested',
+      form: 'note',
+      purpose: 'message',
+      message: WORDS.message,
+    });
+  });
+
+  it('takes a note with words appended during a step into the window, words kept in the store', async () => {
+    const { request, store, stored } = await setup({ tools: [weatherTool(() => ({ tempC: 12 }))] });
+    const { port, calls } = fakePort(
+      request,
+      [
+        async () => {
+          await store.append(request.conversationId, [
+            handoffNote('unavailable', undefined, WORDS),
+          ]);
+          return calling(oslo);
+        },
+        () => answer('It is 12°C in Oslo.'),
+      ],
+      { appendOnly: true },
+    );
+    const result = await runTurn(port, request);
+    expect(result.reason).toBe('completed');
+    expect(calls).toHaveLength(2);
+    const note = (await stored()).find(
+      (item) => item.type === 'message' && item.role === 'developer',
+    );
+    expect(note && storedHandoffNote(note)).toEqual({
+      kind: 'handoff',
+      state: 'unavailable',
+      words: WORDS,
+    });
+    expect(JSON.stringify(calls[1]?.items)).not.toContain('example.com/book');
   });
 });
