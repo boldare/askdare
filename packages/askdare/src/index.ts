@@ -15,6 +15,8 @@ export type {
   AdminDays,
   AdminHandoffCounts,
   AdminHandoffState,
+  AdminLiveChat,
+  AdminLiveChats,
   AdminPage,
   AdminRange,
   AdminRatingQuery,

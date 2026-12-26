@@ -1,4 +1,4 @@
-import type { AdminTurnRecord } from '@boldare/askdare';
+import type { AdminLiveChat, AdminTurnRecord } from '@boldare/askdare';
 import { adminStoreContract } from '@boldare/askdare/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CONVERSATIONS_PART, CONVERSATIONS_TABLE } from '../conversations/schema';
@@ -9,6 +9,7 @@ import { createTestSchema, TEST_DATABASE_URL, type TestSchema } from '../testing
 import {
   ADMIN_PART,
   BOT_DAYS_TABLE,
+  LIVE_MARKS_TABLE,
   RATINGS_TABLE,
   SUMMARIES_TABLE,
   SUMMARIES_VERSION_INDEX,
@@ -89,6 +90,38 @@ describe('postgresAdminStore without a database', () => {
     await expect(
       store.sweep({ recordsBefore: NOW, daysBefore: '2026-13-01', limit: 10 }),
     ).rejects.toThrow('YYYY-MM-DD');
+  });
+
+  it('has the list of live chats, and refuses its bad input before asking the database', async () => {
+    const asked = (): never => {
+      throw new Error('The database was asked.');
+    };
+    const store = postgresAdminStore({ pool: { query: asked, connect: asked } });
+    const live = store.liveChats;
+    expect(live).toBeDefined();
+    if (!live) return;
+    const chat: AdminLiveChat = {
+      bot: 'support',
+      conversationId: 'c',
+      target: 'thread-1',
+      state: 'waiting',
+      openedAt: NOW,
+      activityAt: NOW,
+    };
+    for (const work of [
+      live.put({ ...chat, state: 'ended' as AdminLiveChat['state'] }),
+      live.put({ ...chat, openedAt: 1.5 }),
+      live.put({ ...chat, activityAt: -1 }),
+      live.put({ ...chat, bot: '' }),
+      live.put({ ...chat, conversationId: '' }),
+      live.put({ ...chat, target: '' }),
+      live.list({ limit: 0 }),
+      live.list({ limit: 101 }),
+      live.list({ limit: 1.5 }),
+      live.attend('who', undefined, Number.NaN),
+    ]) {
+      await expect(work).rejects.toThrow('[askdare-postgres]');
+    }
   });
 });
 
@@ -209,6 +242,35 @@ describe.skipIf(!TEST_DATABASE_URL)('postgresAdminStore against Postgres', () =>
     await fresh.deleteConversation(conversationId);
   });
 
+  it('marks a removed chat and a deleted conversation with hashes that expire in an hour', async () => {
+    const conversationId = id();
+    const admin = store();
+    await admin.liveChats?.put({
+      bot: 'support',
+      conversationId,
+      target: 'thread-1',
+      state: 'waiting',
+      openedAt: NOW,
+      activityAt: NOW,
+    });
+    const before = Date.now();
+    await admin.liveChats?.remove(conversationId, 'thread-1');
+    await admin.deleteConversation(conversationId);
+    const after = Date.now();
+    // Earlier tests' marks expire before these two.
+    const { rows } = await schema.pool.query<{ hash: string; expires_at: number }>(
+      `select hash, expires_at::float8 as expires_at from ${LIVE_MARKS_TABLE}
+       where expires_at >= $1`,
+      [before + 3_600_000],
+    );
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.hash).toMatch(/^[0-9a-f]{64}$/);
+      expect(row.hash).not.toContain(conversationId);
+      expect(Number(row.expires_at)).toBeLessThanOrEqual(after + 3_600_000);
+    }
+  });
+
   describe('indexes', () => {
     beforeAll(async () => {
       // 20,000 conversations over 40 days, so the planner prefers an index where one serves.
@@ -273,6 +335,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.6 database', () => {
       { part: 'admin', version: 2, name: 'add prompt versions' },
       { part: 'admin', version: 3, name: 'add web search calls' },
       { part: 'admin', version: 4, name: 'add provider costs' },
+      { part: 'admin', version: 5, name: 'add live chats' },
     ]);
     expect((await conversations.info(conversationId))?.botId).toBe('support');
     const rows = await schema.pool.query(`select 1 from ${CONVERSATIONS_TABLE}`);
@@ -328,6 +391,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.7 database', () => {
       { part: 'admin', version: 2, name: 'add prompt versions' },
       { part: 'admin', version: 3, name: 'add web search calls' },
       { part: 'admin', version: 4, name: 'add provider costs' },
+      { part: 'admin', version: 5, name: 'add live chats' },
     ]);
     for (const table of [
       TURNS_TABLE,
@@ -418,6 +482,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.8 database', () => {
     expect(report.applied).toEqual([
       { part: 'admin', version: 3, name: 'add web search calls' },
       { part: 'admin', version: 4, name: 'add provider costs' },
+      { part: 'admin', version: 5, name: 'add live chats' },
     ]);
 
     const admin = postgresAdminStore({ pool: schema.pool });
@@ -457,7 +522,10 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before provider costs', () =
 
   it('upgrades without a backfill: a row that holds older turns never claims a whole cost', async () => {
     const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
-    expect(report.applied).toEqual([{ part: 'admin', version: 4, name: 'add provider costs' }]);
+    expect(report.applied).toEqual([
+      { part: 'admin', version: 4, name: 'add provider costs' },
+      { part: 'admin', version: 5, name: 'add live chats' },
+    ]);
 
     const admin = postgresAdminStore({ pool: schema.pool });
     await admin.recordTurn(turn({ conversationId: 'a', at: AT + 1, costUsd: 0.002 }));
@@ -468,4 +536,57 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before provider costs', () =
       [1, 0.002, undefined],
     ]);
   });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)('the admin part before live chats', () => {
+  let schema: TestSchema;
+  const chat: AdminLiveChat = {
+    bot: 'support',
+    conversationId: 'live-1',
+    target: 'thread-1',
+    state: 'waiting',
+    openedAt: NOW,
+    activityAt: NOW,
+  };
+
+  beforeAll(async () => {
+    schema = await createTestSchema();
+    const released = { ...ADMIN_PART, migrations: ADMIN_PART.migrations.slice(0, 4) };
+    await migrateParts(schema.pool, [CONVERSATIONS_PART, released]);
+  });
+
+  afterAll(async () => {
+    await schema.drop();
+  });
+
+  it('still writes records, reports the schema as behind, and needs only version 5', async () => {
+    const admin = postgresAdminStore({ pool: schema.pool });
+    await admin.recordTurn(turn({ conversationId: 'a', newConversation: true }));
+    const { turns } = await admin.days({ from: day(NOW), to: day(NOW) });
+    expect(turns.map((row) => row.turns)).toEqual([1]);
+    expect(await admin.diagnose()).toEqual([
+      {
+        status: 'fail',
+        title:
+          'Postgres admin store: the schema is at version 4; this version of @boldare/askdare-postgres needs 5.',
+        fix: 'Run `npx askdare-postgres migrate` before this code serves requests.',
+      },
+    ]);
+    // Both also clear the list of live chats, which isn't there yet.
+    await expect(admin.deleteConversation('a')).rejects.toThrow();
+    await expect(
+      admin.sweep({ recordsBefore: 0, daysBefore: '2000-01-01', limit: 10 }),
+    ).rejects.toThrow();
+
+    const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
+    expect(report.applied).toEqual([{ part: 'admin', version: 5, name: 'add live chats' }]);
+    await admin.liveChats?.put(chat);
+    expect(await admin.liveChats?.list({ limit: 10 })).toEqual([chat]);
+    expect((await admin.diagnose())[0]?.status).toBe('ok');
+    await admin.deleteConversation('a');
+    await admin.deleteConversation(chat.conversationId);
+    expect(await admin.liveChats?.list({ limit: 10 })).toEqual([]);
+  });
+
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 });

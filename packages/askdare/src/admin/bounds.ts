@@ -1,5 +1,5 @@
 import { AskdareError } from '../errors';
-import type { AdminRange, AdminSource } from './port';
+import type { AdminLiveChat, AdminRange, AdminSource } from './port';
 
 /** The longest range a query may cover, in days (ADR-0032). */
 export const MAX_RANGE_DAYS = 400;
@@ -56,4 +56,27 @@ export function checkLimit(limit: number): number {
     throw invalid(`A limit must be 1 to ${MAX_PAGE}.`);
   }
   return limit;
+}
+
+const LIVE_STATES: ReadonlySet<string> = new Set(['waiting', 'live', 'missed']);
+const isTime = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
+const isFilled = (value: string): boolean => typeof value === 'string' && value !== '';
+
+/** Checks a live chat before it is written (ADR-0055). */
+export function checkLiveChat(chat: AdminLiveChat): void {
+  if (!LIVE_STATES.has(chat.state)) {
+    throw invalid('A live chat state must be waiting, live or missed.');
+  }
+  if (!isTime(chat.openedAt) || !isTime(chat.activityAt)) {
+    throw invalid('A live chat time must be whole epoch milliseconds.');
+  }
+  if (!isFilled(chat.bot) || !isFilled(chat.conversationId) || !isFilled(chat.target)) {
+    throw invalid('A live chat needs a bot, a conversation ID and a target.');
+  }
+}
+
+/** Checks the end of an attend. */
+export function checkUntil(until: number): number {
+  if (!Number.isFinite(until)) throw invalid('An attend must end at a finite time.');
+  return until;
 }

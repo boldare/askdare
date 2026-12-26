@@ -1,6 +1,6 @@
 # ADR-0055: Live chat answered from the admin console
 
-- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see "Settled with the maintainer"). Not built.
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see "Settled with the maintainer"). Decision 2's list is built by task 0.10-j1, with the details below ("As built in 0.10-j1"). The rest isn't built yet.
 - **Date:** 2026-12-25
 - **Amends:** [ADR-0044](0044-live-chat.md) (decision 5: a second place where people answer; decision 11: the console only reviews), [ADR-0034](0034-console-roles.md) (decision 1: a reviewer writes nothing; decision 2: the action table; decision 6: no trace of who is signed in), [ADR-0032](0032-admin-store.md) (decision 6: counts only; decision 7: the console's contents; decision 8: a session ends after 15 minutes) and [ADR-0054](0054-slack-thread-per-conversation.md) (two settings move, decision 8 below).
 - **Related:** [ADR-0004](0004-threat-model.md), [ADR-0022](0022-guardrails-implementation.md), [ADR-0030](0030-handoff.md), [ADR-0031](0031-forms-and-leads.md), [ADR-0046](0046-studio-clients.md), [ADR-0049](0049-size-budgets.md), [ADR-0050](0050-consent-settings.md).
@@ -278,6 +278,17 @@ They join the 0.10 rollout. Paths are under `packages/askdare/src/` unless they 
 ## Out of scope
 
 Ready-made answers, internal notes and a status per conversation, transfers and queues, files, typing indicators, pictures, web push, a console in other languages, statistics per person, HubSpot or Zendesk two-way. Notes and statuses stay in 0.16.
+
+## As built in 0.10-j1
+
+Decision 2's list, in the three stores and `adminStoreContract`. Nothing uses it yet. Where it goes beyond the decision or departs from it:
+- **The query of `list`** is `{ readonly bots?: readonly string[] | undefined; readonly limit: number }`, as every optional property of the port takes `| undefined`. `bots` absent lists every bot, and `[]` none.
+- **One entry per conversation.** A write with the stored entry's target merges: the state only moves forward, from `waiting` to `live` to `missed`, the activity takes the later time, and `by` follows the write when it sets one and its activity is not older. The bot and `openedAt` keep their first values. A write with another target replaces the entry only when it opened later.
+- **Marks.** `remove` marks the conversation and target for an hour, and `deleteConversation` marks the whole conversation, with or without an entry. So every delete of a conversation leaves a mark, in any app with an admin store. A mark holds a hash, never the ID or the target: SHA-256 in the memory store and Postgres, and SHA-1 in Upstash, as its other key names.
+- **Attends.** `[]` counts for no bot, and an `until` that has passed ends the attend at once. Expired attends go at the next `attend` or `sweep`.
+- **Retention.** `sweep()` deletes entries whose activity is before `recordsBefore`, then expired marks and attends, before the records. All count toward its `limit`. An entry with recent activity stays when its conversation's records go.
+- **Postgres** has three tables in admin migration 5, not one: `askdare_admin_live_chats`, `askdare_admin_live_marks` and `askdare_admin_live_attends`. Deleting a conversation and `sweep()` need them, so both fail on a schema at version 4 until `migrate` runs. Records are still written there.
+- **Upstash** keeps the list in the hash `<prefix>admin:live` and the attends in `<prefix>admin:live:attend`. Each mark is a key of its own that expires in an hour. A write whose activity is already past the retention writes nothing, as a record past it.
 
 ## Settled with the maintainer
 

@@ -7,7 +7,9 @@
  *
  * Every query is fixed and bounded by a day range and a limit, so a key-value store can answer it
  * from aggregates kept at write time. Handoffs and leads are counted, never stored (ADR-0032,
- * decision 6): no lead values or handoff details reach this port.
+ * decision 6): no lead values or handoff details reach this port. The one exception is the list of
+ * live chats (`liveChats`, ADR-0055): which conversation waits for a person, the colleague who
+ * answers and who is taking chats. It never holds message text.
  */
 import type { ConversationStoreCheck } from '../conversations/port';
 import type { ErrorCode, MessageEndReason } from '../protocol/events';
@@ -293,6 +295,77 @@ export interface AdminWriteOptions {
 }
 
 /**
+ * A live chat on the admin console's list (ADR-0055). An index: the conversation's notes stay the
+ * truth (ADR-0044). Times are whole epoch milliseconds.
+ */
+export interface AdminLiveChat {
+  readonly bot: string;
+  /** The conversation store's ID. Kept on the server, sealed before it reaches a browser. */
+  readonly conversationId: string;
+  /** The live channel's target: one per chat, such as a Slack thread. */
+  readonly target: string;
+  readonly state: 'waiting' | 'live' | 'missed';
+  readonly openedAt: number;
+  readonly activityAt: number;
+  /** Who answers it: a name for the team's own list, never shown to the visitor from here. */
+  readonly by?: string | undefined;
+}
+
+/**
+ * The list of live chats (ADR-0055, decision 2): one entry per conversation, and no message text.
+ * "Now" is the calling process's `Date.now()`. A mark refuses a late `put` for an hour: it holds a
+ * hash of the conversation ID, or of the ID and the target, never either in clear. A refused `put`
+ * resolves. Every method stops before it writes when its signal is aborted, and nothing it holds
+ * is logged.
+ */
+export interface AdminLiveChats {
+  /**
+   * Writes the chat. With the same target as the stored entry, it merges: `state` only moves
+   * forward, from `waiting` to `live` to `missed`, `activityAt` takes the later value, and `by`
+   * takes the put's when it sets one and its `activityAt` is not older. `bot` and `openedAt` keep
+   * their first values. With another target, it replaces the entry only when its `openedAt` is
+   * later. A bot keeps at most 200 missed chats: a put that leaves more deletes the oldest by
+   * `openedAt`, without a mark. Refused: a state other than the three, a time that isn't whole
+   * non-negative epoch milliseconds, an empty `bot`, `conversationId` or `target`.
+   */
+  put(chat: AdminLiveChat, options?: AdminWriteOptions): Promise<void>;
+  /**
+   * Deletes the entry when its target is `target`, and marks the pair either way. Also refuses a
+   * late `put` of the same chat for an hour. An unknown pair, or a second call, is not an error.
+   */
+  remove(conversationId: string, target: string, signal?: AbortSignal): Promise<void>;
+  /**
+   * Open chats first, the longest waiting at the top, then missed ones, the newest first. At most
+   * 100. `bots` absent lists every bot, `[]` none. A limit outside 1 to 100 is refused.
+   */
+  list(
+    query: { readonly bots?: readonly string[] | undefined; readonly limit: number },
+    signal?: AbortSignal,
+  ): Promise<readonly AdminLiveChat[]>;
+  /**
+   * Someone with a console open takes chats for these bots, or all, until `until`. Each `who`, a
+   * pseudonym kept as given, has one attend, which a later call replaces. `[]` counts for no bot,
+   * and an `until` that has passed ends it. Expired attends go at the next `attend` or `sweep`. An
+   * `until` that isn't finite is refused.
+   */
+  attend(
+    who: string,
+    bots: readonly string[] | undefined,
+    until: number,
+    signal?: AbortSignal,
+  ): Promise<void>;
+  /**
+   * Asked before a chat opens: whether someone is there, and how many chats are open. `open` counts
+   * the bot's `waiting` and `live` entries. `attended` is true while an attend holds for the bot or
+   * for every bot.
+   */
+  desk(
+    bot: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly attended: boolean; readonly open: number }>;
+}
+
+/**
  * Where admin records live (ADR-0032). Every method takes an optional `signal` (the record writes in
  * their `AdminWriteOptions`); an aborted one
  * stops it before it writes or deletes more. Implementations never log the values they write: a
@@ -335,15 +408,17 @@ export interface AdminStore {
   ): Promise<readonly AdminTranscriptRecord[]>;
 
   /**
-   * Deletes every record of the conversation: turns, ratings, transcripts and its summary. Daily
-   * rows stay: they hold no conversation or visitor. An unknown conversation is not an error, and
-   * calling it twice is fine.
+   * Deletes every record of the conversation: turns, ratings, transcripts, its summary and its live
+   * chat entry. It also marks the conversation for an hour, with or without an entry, so that
+   * `liveChats.put` ignores it until then. Daily rows stay: they hold no conversation or visitor.
+   * An unknown conversation is not an error, and calling it twice is fine.
    */
   deleteConversation(conversationId: string, signal?: AbortSignal): Promise<void>;
   /**
-   * Retention: deletes up to `limit` records written before `recordsBefore` and daily rows of days
-   * before `daysBefore`, and resolves to how many it deleted. The caller calls again while that is
-   * `limit`.
+   * Retention: deletes up to `limit` records written before `recordsBefore`, live chat entries
+   * whose `activityAt` is before it, expired marks and attends, and daily rows of days before
+   * `daysBefore`. Resolves to how many it deleted. The caller calls again while that is `limit`.
+   * An entry with later activity stays, even when its conversation's records all go.
    */
   sweep(options: AdminSweepOptions, signal?: AbortSignal): Promise<number>;
 
@@ -353,4 +428,7 @@ export interface AdminStore {
    * isn't running), with a bounded `conversations()` query, so a store doesn't repeat it.
    */
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
+
+  /** The list of live chats for the admin console (ADR-0055). */
+  readonly liveChats?: AdminLiveChats | undefined;
 }

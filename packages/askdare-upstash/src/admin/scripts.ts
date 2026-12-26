@@ -24,6 +24,13 @@
  *   JSON key, `["t",src,bot,model,version]` or `["b",src,bot,version]`, then `␟` and the metric.
  *   Fields written before 0.8 have no version and read as `default`.
  * - `<p>days`: the days that have daily rows, for `sweep`.
+ * - `<p>live`: the list of live chats (ADR-0055), a hash with one field per conversation, `<h>` →
+ *   `state␟openedAt␟activityAt␟bk␟target␟by␟id`. The target and the conversation ID are
+ *   URI-encoded, and `by` is `=` and the URI-encoded name, or empty without one. No message text.
+ * - `<p>live:attend`: who takes chats (hash), the console's pseudonym → `until␟bots`, with `bots`
+ *   empty for every bot, else `=` and their `bk` joined by `,`.
+ * - `<p>live:m:<h>`: a deleted conversation's mark, and `<p>live:m:<h>:<k>` a removed chat's, with
+ *   `<k>` the SHA-1 of `[conversationId, target]` as JSON. Each keeps a late write out for an hour.
  *
  * The per-version indexes hold records written from 0.8 on: a conversation recorded before has no
  * version until a later record refreshes it, and a rating before 0.8 has none.
@@ -31,7 +38,9 @@
  * Conversation keys expire `ttl` after the conversation's latest record (the summary keeps it as
  * `ttl`, for a sweep's refresh; 400 days for a conversation written without one), and indexes no earlier
  * than their entries; daily rows 400 days after their day. Reads skip, and remove, index entries
- * whose conversation expired. `sweep` is the precise retention; the TTLs are the backstop.
+ * whose conversation expired. `sweep` is the precise retention; the TTLs are the backstop. The list
+ * of live chats expires no earlier than `ttl` after its latest entry's activity, and `<p>live:attend`
+ * with its latest `until`. A conversation whose records all go keeps its live chat entry.
  *
  * Strings in replies start with `~`, so a client that parses JSON in replies (`@upstash/redis` by
  * default) hands them back unchanged; numbers are integer replies.
@@ -43,6 +52,9 @@ local DAY = 86400000
 local LONGEST = 400 * DAY
 local SEP = '\\31'
 local MAXLAST = 9999999999999
+-- The list of live chats (ADR-0055), its attends, and how long a mark keeps a late write out.
+local LIVE, ATTEND = P .. 'live', P .. 'live:attend'
+local MARK_MS = 3600000
 
 local function dayOf(at) return tostring(math.floor(at / DAY)) end
 
@@ -299,16 +311,165 @@ for i = 1, #values do out[i] = '~' .. values[i] end
 return out
 `;
 
-/** ARGV: h. */
+/**
+ * ARGV: h. Also deletes the live chat entry and marks the conversation, here and not in `drop`,
+ * which a sweep's `refresh` calls too: an open chat outlives its conversation's records.
+ */
 export const DELETE_SCRIPT: string = `${PRELUDE}
 drop(ARGV[4])
+redis.call('HDEL', LIVE, ARGV[4])
+redis.call('SET', LIVE .. ':m:' .. ARGV[4], '1', 'PX', MARK_MS)
 return 1
+`;
+
+/**
+ * ARGV: h, the chat's mark `<k>`, state, openedAt, activityAt, bk, target, by, id (each as stored,
+ * see the list of keys). Writes the chat unless a mark holds, merging it into an entry with the
+ * same target, or replacing one with another target that opened earlier. Then keeps the newest 200
+ * missed chats of the entry's bot. Resolves to 1 when it wrote.
+ */
+export const LIVE_PUT_SCRIPT: string = `${PRELUDE}
+local h = ARGV[4]
+local state, opened, activity = ARGV[6], ARGV[7], ARGV[8]
+local bk, tk, by, id = ARGV[9], ARGV[10], ARGV[11], ARGV[12]
+local expiry = math.min(tonumber(activity) + TTL, MAXLAST)
+-- Past its retention already, as a record would be.
+if expiry <= NOW then return 0 end
+local mark = LIVE .. ':m:' .. h
+if redis.call('EXISTS', mark) == 1 or redis.call('EXISTS', mark .. ':' .. ARGV[5]) == 1 then
+  return 0
+end
+local RANK = { waiting = 1, live = 2, missed = 3 }
+local old = redis.call('HGET', LIVE, h)
+local o = old and split(old, 7)
+if o and o[5] == tk then
+  if RANK[state] <= (RANK[o[1]] or 0) then state = o[1] end
+  if by == '' or tonumber(activity) < tonumber(o[3]) then by = o[6] end
+  if tonumber(o[3]) > tonumber(activity) then activity = o[3] end
+  opened, bk, id = o[2], o[4], o[7]
+elseif o and tonumber(opened) <= tonumber(o[2]) then
+  return 0
+end
+redis.call('HSET', LIVE, h, table.concat({ state, opened, activity, bk, tk, by, id }, SEP))
+extend(LIVE, expiry)
+if state == 'missed' then
+  local all, missed = redis.call('HGETALL', LIVE), {}
+  for i = 1, #all, 2 do
+    local e = split(all[i + 1], 7)
+    if e and e[1] == 'missed' and e[4] == bk then missed[#missed + 1] = { all[i], tonumber(e[2]) } end
+  end
+  if #missed > 200 then
+    table.sort(missed, function(a, b)
+      if a[2] ~= b[2] then return a[2] > b[2] end
+      return a[1] > b[1]
+    end)
+    for i = 201, #missed do redis.call('HDEL', LIVE, missed[i][1]) end
+  end
+end
+return 1
+`;
+
+/** ARGV: h, the chat's mark `<k>`, target. Deletes the entry when it has that target, and marks the chat. */
+export const LIVE_REMOVE_SCRIPT: string = `${PRELUDE}
+local old = redis.call('HGET', LIVE, ARGV[4])
+local o = old and split(old, 7)
+if o and o[5] == ARGV[6] then redis.call('HDEL', LIVE, ARGV[4]) end
+redis.call('SET', LIVE .. ':m:' .. ARGV[4] .. ':' .. ARGV[5], '1', 'PX', MARK_MS)
+return 1
+`;
+
+/**
+ * ARGV: limit, then the bots' bk, none for every bot. The stored values: open chats first, the
+ * oldest at the top, then missed ones, the newest first.
+ */
+export const LIVE_LIST_SCRIPT: string = `${PRELUDE}
+local limit = tonumber(ARGV[4])
+local wanted = nil
+if #ARGV > 4 then
+  wanted = {}
+  for i = 5, #ARGV do wanted[ARGV[i]] = true end
+end
+local all, items = redis.call('HGETALL', LIVE), {}
+for i = 1, #all, 2 do
+  local e = split(all[i + 1], 7)
+  if e and (not wanted or wanted[e[4]]) then
+    items[#items + 1] = { all[i + 1], e[1] == 'missed', tonumber(e[2]), all[i] }
+  end
+end
+table.sort(items, function(a, b)
+  if a[2] ~= b[2] then return b[2] end
+  if a[3] ~= b[3] then
+    if a[2] then return a[3] > b[3] end
+    return a[3] < b[3]
+  end
+  return a[4] < b[4]
+end)
+local out = {}
+for i = 1, math.min(limit, #items) do out[i] = '~' .. items[i][1] end
+return out
+`;
+
+/**
+ * ARGV: who, until, bots (empty for every bot, else `=` and their bk joined by `,`). Deletes
+ * expired attends, then replaces who's, or ends it when `until` has passed.
+ */
+export const LIVE_ATTEND_SCRIPT: string = `${PRELUDE}
+local untilAt = tonumber(ARGV[5])
+local all = redis.call('HGETALL', ATTEND)
+for i = 1, #all, 2 do
+  local a = split(all[i + 1], 2)
+  if not a or tonumber(a[1]) <= NOW then redis.call('HDEL', ATTEND, all[i]) end
+end
+if untilAt > NOW then
+  redis.call('HSET', ATTEND, ARGV[4], ARGV[5] .. SEP .. ARGV[6])
+  extend(ATTEND, untilAt)
+else
+  redis.call('HDEL', ATTEND, ARGV[4])
+end
+return 1
+`;
+
+/** ARGV: bk. Resolves to [attended (1 or 0), the bot's open chats]. */
+export const LIVE_DESK_SCRIPT: string = `${PRELUDE}
+local bk, open, attended = ARGV[4], 0, 0
+local all = redis.call('HGETALL', LIVE)
+for i = 1, #all, 2 do
+  local e = split(all[i + 1], 7)
+  if e and e[4] == bk and e[1] ~= 'missed' then open = open + 1 end
+end
+local attends = redis.call('HGETALL', ATTEND)
+for i = 1, #attends, 2 do
+  local a = split(attends[i + 1], 2)
+  if a and tonumber(a[1]) > NOW then
+    if a[2] == '' then attended = 1 end
+    for b in string.gmatch(string.sub(a[2], 2), '[^,]+') do
+      if b == bk then attended = 1 end
+    end
+  end
+end
+return { attended, open }
 `;
 
 /** ARGV: records before (ms), days before (day number), limit. Resolves to how many it deleted. */
 export const SWEEP_SCRIPT: string = `${PRELUDE}
 local before, limit = tonumber(ARGV[4]), tonumber(ARGV[6])
 local deleted = 0
+
+-- The list of live chats first: entries without activity since \`before\`, then expired attends.
+-- Marks expire on their own.
+local function sweepFields(key, n, expired)
+  local all = redis.call('HGETALL', key)
+  for i = 1, #all, 2 do
+    if deleted >= limit then return end
+    local parts = split(all[i + 1], n)
+    if parts and expired(parts) then
+      redis.call('HDEL', key, all[i])
+      deleted = deleted + 1
+    end
+  end
+end
+sweepFields(LIVE, 7, function(e) return tonumber(e[3]) < before end)
+sweepFields(ATTEND, 2, function(a) return tonumber(a[1]) <= NOW end)
 
 -- Deletes up to n of the conversation's records written before \`before\`.
 local function purge(h, n)

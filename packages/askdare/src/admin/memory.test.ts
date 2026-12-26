@@ -1,9 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { adminStoreContract } from '../testing/admin-store-contract';
 import { memoryAdminStore } from './memory';
-import type { AdminTurnRecord } from './port';
+import type { AdminLiveChat, AdminStore, AdminTurnRecord } from './port';
 
 adminStoreContract('memoryAdminStore', () => memoryAdminStore(), { describe, it, expect });
+
+// A store written before 0.10, or outside this repo, may have no list of live chats.
+adminStoreContract(
+  'memoryAdminStore without liveChats',
+  () => {
+    const { liveChats: _liveChats, ...store } = memoryAdminStore();
+    return store;
+  },
+  { describe, it, expect },
+);
 
 const turn: AdminTurnRecord = {
   bot: 'support',
@@ -86,6 +96,64 @@ describe('memoryAdminStore', () => {
     const options = { recordsBefore: Date.now() + 1, daysBefore: '2100-01-01', limit: 10 };
     await expect(store.sweep(options, AbortSignal.abort())).rejects.toThrow();
     expect((await store.days(range)).turns[0]?.turns).toBe(1);
+  });
+});
+
+describe('memoryAdminStore live chats (ADR-0055)', () => {
+  const chat: AdminLiveChat = {
+    bot: 'support',
+    conversationId: 'c1',
+    target: 'thread-1',
+    state: 'waiting',
+    openedAt: Date.UTC(2026, 11, 25, 12),
+    activityAt: Date.UTC(2026, 11, 25, 12),
+  };
+  const MINUTE = 60_000;
+
+  it('has the list of live chats', () => {
+    expect(memoryAdminStore().liveChats).toBeDefined();
+  });
+
+  it.each([
+    ['remove', (store: AdminStore) => store.liveChats?.remove('c1', 'thread-1')],
+    ['deleteConversation', (store: AdminStore) => store.deleteConversation('c1')],
+  ])('keeps a late write out for an hour after %s', async (_name, end) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const store = memoryAdminStore();
+      const live = store.liveChats;
+      const start = Date.UTC(2026, 11, 25, 12);
+      vi.setSystemTime(start);
+      await live?.put(chat);
+      await end(store);
+      vi.setSystemTime(start + 59 * MINUTE);
+      await live?.put(chat);
+      expect(await live?.list({ limit: 10 })).toEqual([]);
+      vi.setSystemTime(start + 61 * MINUTE);
+      await live?.put(chat);
+      expect(await live?.list({ limit: 10 })).toEqual([chat]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns copies: changing a listed entry changes nothing stored', async () => {
+    const live = memoryAdminStore().liveChats;
+    const input = { ...chat };
+    await live?.put(input);
+    (input as { target: string }).target = 'changed';
+    const [listed] = (await live?.list({ limit: 10 })) ?? [];
+    if (listed) (listed as { state: string }).state = 'missed';
+    expect(await live?.list({ limit: 10 })).toEqual([chat]);
+  });
+
+  it('refuses bad input with invalid_input', async () => {
+    const live = memoryAdminStore().liveChats;
+    await expect(live?.list({ limit: 101 })).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(live?.put({ ...chat, bot: '' })).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(live?.attend('who', undefined, Number.POSITIVE_INFINITY)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
   });
 });
 

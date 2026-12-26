@@ -1107,7 +1107,7 @@ export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
 import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotModel, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LoadedTool, ModerationConfig, PresetName, ReasoningEffort, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, Verbosity, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool } from "./define-bot.js";
-import { AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, Passage, PositionedItem, RateLimitStore, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, VersionConflictError, VisitorIdentity } from "./turn-log.js";
+import { AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminLiveChat, AdminLiveChats, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, Passage, PositionedItem, RateLimitStore, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, VersionConflictError, VisitorIdentity } from "./turn-log.js";
 import { z } from "zod";
 /**
  * Admin records in this process's memory, for tests and local development. Every instance has its
@@ -1296,7 +1296,7 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
  * counts against `limits.remoteCalls`.
  */
 export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
-export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
+export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
 
 // ==== live.d.ts ====
 import { VisitorIdentity } from "./turn-log.js";
@@ -3195,6 +3195,9 @@ interface AdminStoreContractOptions extends ContractRunner {
  * when it ends, also when it fails: its conversations with `deleteConversation`, its daily rows
  * with `sweep`. Since `sweep` removes everything before a day, don't run the suite in parallel with
  * itself against one database.
+ *
+ * A store with `liveChats` is checked against the rules of the list of live chats too (ADR-0055).
+ * Their entries go with their conversations. The marks those deletes leave expire within an hour.
  */
 export declare function adminStoreContract(name: string, createStore: () => AdminStore, options: AdminStoreContractOptions): void;
 interface ConversationStoreContractOptions extends ContractRunner {
@@ -4324,6 +4327,70 @@ export interface AdminWriteOptions {
   readonly signal?: AbortSignal | undefined;
 }
 /**
+ * A live chat on the admin console's list (ADR-0055). An index: the conversation's notes stay the
+ * truth (ADR-0044). Times are whole epoch milliseconds.
+ */
+export interface AdminLiveChat {
+  readonly bot: string;
+  /** The conversation store's ID. Kept on the server, sealed before it reaches a browser. */
+  readonly conversationId: string;
+  /** The live channel's target: one per chat, such as a Slack thread. */
+  readonly target: string;
+  readonly state: "waiting" | "live" | "missed";
+  readonly openedAt: number;
+  readonly activityAt: number;
+  /** Who answers it: a name for the team's own list, never shown to the visitor from here. */
+  readonly by?: string | undefined;
+}
+/**
+ * The list of live chats (ADR-0055, decision 2): one entry per conversation, and no message text.
+ * "Now" is the calling process's `Date.now()`. A mark refuses a late `put` for an hour: it holds a
+ * hash of the conversation ID, or of the ID and the target, never either in clear. A refused `put`
+ * resolves. Every method stops before it writes when its signal is aborted, and nothing it holds
+ * is logged.
+ */
+export interface AdminLiveChats {
+  /**
+   * Writes the chat. With the same target as the stored entry, it merges: `state` only moves
+   * forward, from `waiting` to `live` to `missed`, `activityAt` takes the later value, and `by`
+   * takes the put's when it sets one and its `activityAt` is not older. `bot` and `openedAt` keep
+   * their first values. With another target, it replaces the entry only when its `openedAt` is
+   * later. A bot keeps at most 200 missed chats: a put that leaves more deletes the oldest by
+   * `openedAt`, without a mark. Refused: a state other than the three, a time that isn't whole
+   * non-negative epoch milliseconds, an empty `bot`, `conversationId` or `target`.
+   */
+  put(chat: AdminLiveChat, options?: AdminWriteOptions): Promise<void>;
+  /**
+   * Deletes the entry when its target is `target`, and marks the pair either way. Also refuses a
+   * late `put` of the same chat for an hour. An unknown pair, or a second call, is not an error.
+   */
+  remove(conversationId: string, target: string, signal?: AbortSignal): Promise<void>;
+  /**
+   * Open chats first, the longest waiting at the top, then missed ones, the newest first. At most
+   * 100. `bots` absent lists every bot, `[]` none. A limit outside 1 to 100 is refused.
+   */
+  list(query: {
+    readonly bots?: readonly string[] | undefined;
+    readonly limit: number;
+  }, signal?: AbortSignal): Promise<readonly AdminLiveChat[]>;
+  /**
+   * Someone with a console open takes chats for these bots, or all, until `until`. Each `who`, a
+   * pseudonym kept as given, has one attend, which a later call replaces. `[]` counts for no bot,
+   * and an `until` that has passed ends it. Expired attends go at the next `attend` or `sweep`. An
+   * `until` that isn't finite is refused.
+   */
+  attend(who: string, bots: readonly string[] | undefined, until: number, signal?: AbortSignal): Promise<void>;
+  /**
+   * Asked before a chat opens: whether someone is there, and how many chats are open. `open` counts
+   * the bot's `waiting` and `live` entries. `attended` is true while an attend holds for the bot or
+   * for every bot.
+   */
+  desk(bot: string, signal?: AbortSignal): Promise<{
+    readonly attended: boolean;
+    readonly open: number;
+  }>;
+}
+/**
  * Where admin records live (ADR-0032). Every method takes an optional `signal` (the record writes in
  * their `AdminWriteOptions`); an aborted one
  * stops it before it writes or deletes more. Implementations never log the values they write: a
@@ -4357,15 +4424,17 @@ export interface AdminStore {
   /** The conversation's transcript records, oldest first; empty without them. */
   transcript(conversationId: string, signal?: AbortSignal): Promise<readonly AdminTranscriptRecord[]>;
   /**
-   * Deletes every record of the conversation: turns, ratings, transcripts and its summary. Daily
-   * rows stay: they hold no conversation or visitor. An unknown conversation is not an error, and
-   * calling it twice is fine.
+   * Deletes every record of the conversation: turns, ratings, transcripts, its summary and its live
+   * chat entry. It also marks the conversation for an hour, with or without an entry, so that
+   * `liveChats.put` ignores it until then. Daily rows stay: they hold no conversation or visitor.
+   * An unknown conversation is not an error, and calling it twice is fine.
    */
   deleteConversation(conversationId: string, signal?: AbortSignal): Promise<void>;
   /**
-   * Retention: deletes up to `limit` records written before `recordsBefore` and daily rows of days
-   * before `daysBefore`, and resolves to how many it deleted. The caller calls again while that is
-   * `limit`.
+   * Retention: deletes up to `limit` records written before `recordsBefore`, live chat entries
+   * whose `activityAt` is before it, expired marks and attends, and daily rows of days before
+   * `daysBefore`. Resolves to how many it deleted. The caller calls again while that is `limit`.
+   * An entry with later activity stays, even when its conversation's records all go.
    */
   sweep(options: AdminSweepOptions, signal?: AbortSignal): Promise<number>;
   /**
@@ -4374,6 +4443,8 @@ export interface AdminStore {
    * isn't running), with a bounded `conversations()` query, so a store doesn't repeat it.
    */
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
+  /** The list of live chats for the admin console (ADR-0055). */
+  readonly liveChats?: AdminLiveChats | undefined;
 }
 /**
  * The retrieval port of ADR-0025: what a bot's own knowledge index is, with no OpenAI or database

@@ -5,6 +5,8 @@ import type {
   AdminDayRow,
   AdminDays,
   AdminHandoffState,
+  AdminLiveChat,
+  AdminLiveChats,
   AdminPage,
   AdminRange,
   AdminRecordKey,
@@ -23,6 +25,11 @@ import {
   DAYS_SCRIPT,
   DELETE_SCRIPT,
   LIST_SCRIPT,
+  LIVE_ATTEND_SCRIPT,
+  LIVE_DESK_SCRIPT,
+  LIVE_LIST_SCRIPT,
+  LIVE_PUT_SCRIPT,
+  LIVE_REMOVE_SCRIPT,
   OLDEST_SCRIPT,
   RATING_SCRIPT,
   SWEEP_SCRIPT,
@@ -111,6 +118,43 @@ function checkAt(at: number): string {
 /** Key names hold this hash, never the conversation ID. */
 const hashOf = (conversationId: string): string =>
   createHash('sha1').update(conversationId).digest('hex');
+/** A removed chat's mark: the SHA-1 of the ID and the target, never either in clear. */
+const chatMarkOf = (conversationId: string, target: string): string =>
+  createHash('sha1')
+    .update(JSON.stringify([conversationId, target]))
+    .digest('hex');
+
+const LIVE_STATES: ReadonlySet<string> = new Set(['waiting', 'live', 'missed']);
+/** The latest time a script turns back into text exactly: Lua prints a larger one as a float. */
+const MAX_SCRIPT_TIME = 9_999_999_999_999;
+
+function checkLiveChat(chat: AdminLiveChat): void {
+  if (!LIVE_STATES.has(chat.state))
+    throw invalid('A live chat state must be waiting, live or missed.');
+  checkAt(chat.openedAt);
+  checkAt(chat.activityAt);
+  for (const value of [chat.bot, chat.conversationId, chat.target]) {
+    if (typeof value !== 'string' || value === '') {
+      throw invalid('A live chat needs a bot, a conversation ID and a target.');
+    }
+  }
+}
+
+/** A live chat as `LIVE_PUT_SCRIPT` stores it (see scripts.ts). */
+function liveChatOf(value: string): AdminLiveChat {
+  const [state = '', openedAt, activityAt, bk = '', target = '', by = '', id = ''] =
+    value.split(SEP);
+  return {
+    bot: decodeURIComponent(bk),
+    conversationId: decodeURIComponent(id),
+    target: decodeURIComponent(target),
+    // Written by this store from a checked chat.
+    state: state as AdminLiveChat['state'],
+    openedAt: Number(openedAt),
+    activityAt: Number(activityAt),
+    ...(by === '' ? {} : { by: decodeURIComponent(by.slice(1)) }),
+  };
+}
 const botKey = (bot: string): string => encodeURIComponent(bot);
 /**
  * A record's prompt version (ADR-0039). Core always sets it; one without, as a caller written
@@ -207,10 +251,11 @@ const by = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * createChatHandler({ bots, admin: { store: upstashAdminStore(), retentionDays: 30 } });
  * ```
  *
- * Retention: `sweep()` (core's, on a schedule) deletes records older than `admin.retentionDays` and
- * daily rows older than 400 days. As a backstop, a conversation's keys also expire
- * `admin.retentionDays` after its latest record (core passes it with every write), and daily rows
- * 400 days after their day.
+ * Retention: `sweep()` (core's, on a schedule) deletes records older than `admin.retentionDays`,
+ * live chats without activity since then, and daily rows older than 400 days. As a backstop, a
+ * conversation's keys also expire `admin.retentionDays` after its latest record (core passes it
+ * with every write), the list of live chats no earlier than that after its latest activity, and
+ * daily rows 400 days after their day.
  */
 export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): AdminStore {
   const prefix = `${options.prefix ?? 'askdare:'}admin:`;
@@ -276,8 +321,70 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       : { items };
   };
 
+  // One hash read whole by `list`, `desk` and the missed trim: at most 200 open chats per bot,
+  // which core checks before one opens, and 200 missed ones.
+  const liveChats: AdminLiveChats = {
+    async put(chat, options) {
+      checkLiveChat(chat);
+      await run(
+        LIVE_PUT_SCRIPT,
+        [
+          hashOf(chat.conversationId),
+          chatMarkOf(chat.conversationId, chat.target),
+          chat.state,
+          chat.openedAt,
+          chat.activityAt,
+          botKey(chat.bot),
+          encodeURIComponent(chat.target),
+          chat.by === undefined ? '' : `=${encodeURIComponent(chat.by)}`,
+          encodeURIComponent(chat.conversationId),
+        ],
+        options?.signal,
+        ttlOf(options),
+      );
+    },
+
+    async remove(conversationId, target, signal) {
+      await run(
+        LIVE_REMOVE_SCRIPT,
+        [hashOf(conversationId), chatMarkOf(conversationId, target), encodeURIComponent(target)],
+        signal,
+      );
+    },
+
+    async list(query, signal) {
+      const limit = checkLimit(query.limit);
+      if (query.bots?.length === 0) {
+        signal?.throwIfAborted();
+        return [];
+      }
+      const bots = (query.bots ?? []).map(botKey);
+      const reply = await run<unknown[]>(LIVE_LIST_SCRIPT, [limit, ...bots], signal);
+      return reply.map((value) => liveChatOf(text(value)));
+    },
+
+    async attend(who, bots, until, signal) {
+      if (!Number.isFinite(until)) throw invalid('An attend must end at a finite time.');
+      await run(
+        LIVE_ATTEND_SCRIPT,
+        [
+          who,
+          String(Math.min(Math.ceil(until), MAX_SCRIPT_TIME)),
+          bots === undefined ? '' : `=${bots.map(botKey).join(',')}`,
+        ],
+        signal,
+      );
+    },
+
+    async desk(bot, signal) {
+      const [attended, open] = await run<unknown[]>(LIVE_DESK_SCRIPT, [botKey(bot)], signal);
+      return { attended: num(attended) === 1, open: num(open) };
+    },
+  };
+
   return {
     name: 'upstash',
+    liveChats,
 
     async recordTurn(record, options) {
       const at = checkAt(record.at);

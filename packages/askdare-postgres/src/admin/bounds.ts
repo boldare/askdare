@@ -1,4 +1,4 @@
-import type { AdminRange } from '@boldare/askdare';
+import type { AdminLiveChat, AdminRange } from '@boldare/askdare';
 
 /**
  * The bounds every `AdminStore` query has (ADR-0032), as core's memory store checks them: a day
@@ -83,6 +83,29 @@ export function checkAt(at: number): number {
     throw invalid('A record time must be whole epoch milliseconds.');
   }
   return at;
+}
+
+const LIVE_STATES: ReadonlySet<string> = new Set(['waiting', 'live', 'missed']);
+const isTime = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
+const isFilled = (value: string): boolean => typeof value === 'string' && value !== '';
+
+/** Checks a live chat before it is written (ADR-0055), or throws. */
+export function checkLiveChat(chat: AdminLiveChat): void {
+  if (!LIVE_STATES.has(chat.state)) {
+    throw invalid('A live chat state must be waiting, live or missed.');
+  }
+  if (!isTime(chat.openedAt) || !isTime(chat.activityAt)) {
+    throw invalid('A live chat time must be whole epoch milliseconds.');
+  }
+  if (!isFilled(chat.bot) || !isFilled(chat.conversationId) || !isFilled(chat.target)) {
+    throw invalid('A live chat needs a bot, a conversation ID and a target.');
+  }
+}
+
+/** The end of an attend as a `bigint` holds it, or throws for one that isn't finite. */
+export function checkUntil(until: number): number {
+  if (!Number.isFinite(until)) throw invalid('An attend must end at a finite time.');
+  return Math.max(-8.64e15, Math.min(8.64e15, Math.ceil(until)));
 }
 
 /**
