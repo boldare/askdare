@@ -56,8 +56,8 @@ export type Answer =
   | { readonly redirect: string }
   /** The connection fails. */
   | { readonly network: true }
-  /** A JSON body with status 200: a model or a token count. */
-  | { readonly json: Readonly<Json> };
+  /** A JSON body with status 200: a model or a token count, `afterMs` late when set. */
+  | { readonly json: Readonly<Json>; readonly afterMs?: number };
 
 export type Endpoint = 'messages' | 'count_tokens' | 'models';
 
@@ -260,6 +260,20 @@ function check(body: Json): string | null {
   return previous;
 }
 
+/** Resolves after `ms`, or as soon as the request is aborted. */
+const waited = (signal: AbortSignal, ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+
 const encoder = new TextEncoder();
 const frame = (event: Json): Uint8Array =>
   encoder.encode(`event: ${String(event['type'])}\ndata: ${JSON.stringify(event)}\n\n`);
@@ -362,7 +376,7 @@ export function fakeAnthropic(options: FakeOptions = {}): FakeAnthropic {
     });
   }
 
-  function answered(request: Request, answer: Answer, body: Json, previous: string | null) {
+  async function answered(request: Request, answer: Answer, body: Json, previous: string | null) {
     if ('network' in answer) return HttpResponse.error();
     if ('redirect' in answer) {
       const location = options.quoteKey
@@ -372,7 +386,10 @@ export function fakeAnthropic(options: FakeOptions = {}): FakeAnthropic {
     }
     if ('error' in answer)
       return errorResponse(request, answer.status, answer.error, answer.headers);
-    if ('json' in answer) return HttpResponse.json(answer.json);
+    if ('json' in answer) {
+      if (answer.afterMs !== undefined) await waited(request.signal, answer.afterMs);
+      return HttpResponse.json(answer.json);
+    }
     return stream(request, body, answer, previous);
   }
 

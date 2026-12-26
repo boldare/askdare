@@ -10,9 +10,9 @@ const PASSED: ReadonlySet<string> = new Set(['accept', 'content-type', 'user-age
 type FetchInput = string | URL | Request;
 
 /**
- * The `fetch` of the SDK's client (ADR-0047, decision 7, T51). `ANTHROPIC_CUSTOM_HEADERS` can't be
- * turned off by an option and the SDK merges it after the key, so only known headers go through,
- * and the version and the key are set last. A request to another origin never leaves, and a
+ * The `fetch` of the SDK's client (ADR-0047, decision 7, T51), a second line behind the client's
+ * options: only the names of headers the SDK sets itself go through, and the version and the key
+ * are set last, whatever else the SDK was given. A request to another origin never leaves, and a
  * redirect comes back as the error it is, never followed.
  */
 export function guardedFetch(

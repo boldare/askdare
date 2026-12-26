@@ -110,8 +110,9 @@ function replays(items: readonly StoredItem[]): {
   items.forEach((item, index) => {
     if (item.type !== 'native' || item.provider !== PROVIDER) return;
     const data = nativeData(item.data);
+    // An item that covers nothing gets no place: Math.min() of no places is Infinity.
     const covers = item.covers ?? [];
-    if (data === undefined || covers.length === 0) return;
+    if (data === undefined) return;
     const found = covers.map((id) => {
       const place = places.get(id);
       return place === undefined ? undefined : { place, item: items[place] };

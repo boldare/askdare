@@ -161,6 +161,29 @@ describe('thinking that goes back (ADR-0047, decision 3)', () => {
     expect(thinkingOf(lastBody())).toEqual([true, false]);
   });
 
+  it('drops a block that follows another block than the last one sent', async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    await chat.turn('And the price?');
+    await chat.turn('Thanks. One more?');
+    const natives = chat.items.filter((item) => item.type === 'native');
+    const [, second, third] = natives.map((item) =>
+      item.type === 'native' ? nativeData(item.data) : undefined,
+    );
+    // The second answer's `previous` names the first block, the third's names the second. Once the
+    // second block is dropped, the third follows another block than the last one sent.
+    expect(typeof second?.previous).toBe('string');
+    expect(typeof third?.previous).toBe('string');
+    expect(third?.previous).not.toBe(second?.previous);
+    chat.items = chat.items.map((item) =>
+      item === natives[1]
+        ? { ...item, data: { ...(item.data as object), prefix: '0'.repeat(64) } }
+        : item,
+    );
+    await chat.turn('Last one?');
+    expect(thinkingOf(lastBody())).toEqual([true, false, false]);
+  });
+
   it("sends another model's thinking, and keeps all of it after a switch back", async () => {
     const chat = new Conversation();
     await chat.turn('What is the square?', { model: 'claude-sonnet-5-6' });

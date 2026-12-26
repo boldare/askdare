@@ -1,6 +1,8 @@
 import type { AdapterDiagnoseRequest, ModelAdapter } from '@boldare/askdare';
 import { describe, expect, it, vi } from 'vitest';
 import { anthropicAdapter } from './adapter';
+import { anthropicClient } from './client';
+import { diagnoseAnthropic } from './diagnose';
 import { type Answer, FAKE_BASE_URL, FAKE_MODEL } from './fake-anthropic';
 import { useHostileEnvironment } from './hostile-environment';
 import { checkedOptions } from './options';
@@ -34,25 +36,44 @@ const failing = (status: number, type: string, message = 'Something failed.'): A
   headers: { 'x-should-retry': 'false' },
 });
 
+/** A failure the SDK would try again at once, as it does for a turn. */
+const retried = (status: number): Answer => ({
+  status,
+  error: { type: 'api_error', message: 'Something failed.' },
+  headers: { 'x-should-retry': 'true', 'retry-after-ms': '1' },
+});
+
+const MODEL_OK = { status: 'ok', title: `Anthropic has the model ${FAKE_MODEL} for this key.` };
+const COUNT_OK = {
+  status: 'ok',
+  title: `Anthropic counts a request with a system message on ${FAKE_MODEL}.`,
+};
+const STOPPED = { status: 'fail', title: 'The checks of Anthropic stopped before they ended.' };
+
+const endpoints = () => fake().requests.map((each) => each.endpoint);
+
 describe('diagnose (ADR-0047, decision 4)', () => {
   it('checks the model, then counts a request with a system message', async () => {
-    expect(await checks()).toEqual([
-      { status: 'ok', title: `Anthropic has the model ${FAKE_MODEL} for this key.` },
-      { status: 'ok', title: `Anthropic counts a request with a system message on ${FAKE_MODEL}.` },
-    ]);
+    expect(await checks()).toEqual([MODEL_OK, COUNT_OK]);
     const [model, count] = fake().requests;
     expect(model).toMatchObject({ method: 'GET', url: `${FAKE_BASE_URL}/v1/models/${FAKE_MODEL}` });
     expect(count?.url).toBe(`${FAKE_BASE_URL}/v1/messages/count_tokens`);
-    expect(count?.body).toMatchObject({
+    expect(count?.body).toEqual({
       model: FAKE_MODEL,
-      messages: [{ role: 'user' }, { role: 'system' }],
+      system: 'You answer questions about this website. Be brief.',
+      messages: [
+        { role: 'user', content: 'Hello.' },
+        {
+          role: 'system',
+          content: 'This app received the following while the visitor was writing.',
+        },
+      ],
     });
-    expect(count?.body).not.toHaveProperty('output_config');
   });
 
   it("counts with the bot's effort", async () => {
     await checks(testAdapter(), { settings: { reasoningEffort: 'high' } });
-    expect(fake().requests[1]?.body).toMatchObject({ output_config: { effort: 'high' } });
+    expect(fake().requests[1]?.body?.['output_config']).toEqual({ effort: 'high' });
   });
 
   it('fails once without a request when there is no key', async () => {
@@ -71,30 +92,53 @@ describe('diagnose (ADR-0047, decision 4)', () => {
   it('fails once for a key Anthropic refuses', async () => {
     fake().script('models', failing(401, 'authentication_error'));
     expect(await checks()).toEqual([
-      expect.objectContaining({
+      {
         status: 'fail',
         title: 'Anthropic refused the API key (HTTP 401).',
-      }),
+        fix: 'Check ANTHROPIC_API_KEY or the apiKey given to anthropic(), and that the key is active.',
+      },
     ]);
-    expect(fake().requests).toHaveLength(1);
+    expect(endpoints()).toEqual(['models']);
   });
 
   it('fails once for a model Anthropic doesn’t have', async () => {
     fake().script('models', failing(404, 'not_found_error'));
     expect(await checks()).toEqual([
-      expect.objectContaining({
+      {
         status: 'fail',
         title: `Anthropic doesn't have the model ${FAKE_MODEL} (HTTP 404).`,
-      }),
+        fix: 'Check the model in defineBot: it takes the ID of a Claude model.',
+      },
     ]);
+    expect(endpoints()).toEqual(['models']);
   });
 
   it('names the kind and status of another failure, and still counts', async () => {
     fake().script('models', failing(500, 'api_error'));
     expect(await checks()).toEqual([
       { status: 'fail', title: 'Could not read the model (HTTP 500, temporary).' },
-      expect.objectContaining({ status: 'ok' }),
+      COUNT_OK,
     ]);
+  });
+
+  it('says when Anthropic could not be reached', async () => {
+    fake().script('models', { network: true });
+    expect(await checks()).toEqual([
+      { status: 'fail', title: 'Could not reach Anthropic to read the model.' },
+      COUNT_OK,
+    ]);
+  });
+
+  it('gives the advice for a request its fetch refused, not a failed connection', async () => {
+    const client = anthropicClient(KEY, FAKE_BASE_URL);
+    client.baseURL = 'https://elsewhere.test';
+    const fix =
+      'anthropic() refused a request to another address than its baseURL. Check baseURL, and update @boldare/askdare-anthropic.';
+    expect(await diagnoseAnthropic(() => client, request())).toEqual([
+      { status: 'fail', title: 'Could not read the model (configuration).', fix },
+      { status: 'fail', title: 'Could not count the tokens of a request (configuration).', fix },
+    ]);
+    expect(fake().requests).toEqual([]);
   });
 
   it('finds an account without credits, which the models endpoint misses', async () => {
@@ -106,13 +150,14 @@ describe('diagnose (ADR-0047, decision 4)', () => {
         'Your credit balance is too low to access the Anthropic API.',
       ),
     );
-    const [model, count] = await checks();
-    expect(model?.status).toBe('ok');
-    expect(count).toEqual({
-      status: 'fail',
-      title: 'The Anthropic account has no credits left (HTTP 400).',
-      fix: expect.stringMatching(/Add credits/),
-    });
+    expect(await checks()).toEqual([
+      MODEL_OK,
+      {
+        status: 'fail',
+        title: 'The Anthropic account has no credits left (HTTP 400).',
+        fix: 'The Anthropic account has no credits left. Add credits in the Claude Console.',
+      },
+    ]);
   });
 
   it('finds a model or setting that refuses the request', async () => {
@@ -124,29 +169,57 @@ describe('diagnose (ADR-0047, decision 4)', () => {
         "messages.1: role 'system' is not supported on this model",
       ),
     );
-    const [, count] = await checks();
-    expect(count).toMatchObject({
-      status: 'fail',
-      title: `Anthropic refused a request with a system message on ${FAKE_MODEL} (HTTP 400).`,
-    });
-    expect(JSON.stringify(count)).not.toContain('not supported');
+    expect(await checks()).toEqual([
+      MODEL_OK,
+      {
+        status: 'fail',
+        title: `Anthropic refused a request with a system message on ${FAKE_MODEL} (HTTP 400).`,
+        fix: "Anthropic refused the request (HTTP 400). Check the bot's model and model.reasoning.effort, and the account's spend limit and data retention in the Claude Console.",
+      },
+    ]);
   });
 
   it('names the kind and status when the count fails otherwise', async () => {
     fake().script('count_tokens', failing(529, 'overloaded_error'));
-    const [, count] = await checks();
-    expect(count).toEqual({
-      status: 'fail',
-      title: 'Could not count the tokens of a request (HTTP 529, temporary).',
-    });
+    expect(await checks()).toEqual([
+      MODEL_OK,
+      { status: 'fail', title: 'Could not count the tokens of a request (HTTP 529, temporary).' },
+    ]);
+  });
+
+  it('makes each check once, where a turn would try again', async () => {
+    fake().script('models', retried(500));
+    fake().script('count_tokens', retried(500));
+    expect(await checks()).toEqual([
+      { status: 'fail', title: 'Could not read the model (HTTP 500, temporary).' },
+      { status: 'fail', title: 'Could not count the tokens of a request (HTTP 500, temporary).' },
+    ]);
+    expect(endpoints()).toEqual(['models', 'count_tokens']);
   });
 
   it('stops without a request when the signal is aborted', async () => {
     const controller = new AbortController();
     controller.abort();
-    expect(await checks(testAdapter(), { signal: controller.signal })).toEqual([
-      { status: 'fail', title: 'The checks of Anthropic stopped before they ended.' },
-    ]);
+    expect(await checks(testAdapter(), { signal: controller.signal })).toEqual([STOPPED]);
     expect(fake().requests).toEqual([]);
+  });
+
+  it('aborts the model check under way with the signal', async () => {
+    fake().script('models', { json: { type: 'model', id: FAKE_MODEL }, afterMs: 2_000 });
+    const controller = new AbortController();
+    const found = checks(testAdapter(), { signal: controller.signal });
+    await vi.waitUntil(() => endpoints().includes('models'));
+    controller.abort();
+    expect(await found).toEqual([STOPPED]);
+    expect(endpoints()).toEqual(['models']);
+  });
+
+  it('aborts the count under way with the signal', async () => {
+    fake().script('count_tokens', { json: { input_tokens: 20 }, afterMs: 2_000 });
+    const controller = new AbortController();
+    const found = checks(testAdapter(), { signal: controller.signal });
+    await vi.waitUntil(() => endpoints().includes('count_tokens'));
+    controller.abort();
+    expect(await found).toEqual([MODEL_OK, STOPPED]);
   });
 });

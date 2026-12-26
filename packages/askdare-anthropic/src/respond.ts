@@ -10,9 +10,7 @@ const PREFIX_REFUSAL = /bound to a different conversation/i;
 /** Whether Claude's prefix check refused a thinking block of the request. */
 export function isPrefixRefusal(error: unknown): boolean {
   return (
-    error instanceof APIError &&
-    error.status === 400 &&
-    PREFIX_REFUSAL.test((error.apiMessage ?? '').slice(0, 2_000))
+    error instanceof APIError && error.status === 400 && PREFIX_REFUSAL.test(error.apiMessage ?? '')
   );
 }
 

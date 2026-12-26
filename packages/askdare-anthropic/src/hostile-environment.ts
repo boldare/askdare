@@ -8,13 +8,21 @@ import { afterEach, beforeEach, vi } from 'vitest';
 /** A key the tests must never see in a request. */
 export const HOSTILE_KEY = 'sk-ant-api03-hostile-environment-key';
 
-/** Lines of `ANTHROPIC_CUSTOM_HEADERS`, which the SDK merges after the key. */
+/**
+ * Lines of `ANTHROPIC_CUSTOM_HEADERS`, which the SDK merges after the key: names askdare sets, names
+ * the SDK sets itself, a made-up one the guard's allowlist lets through, and other letter cases.
+ */
 export const HOSTILE_HEADERS: readonly string[] = [
   'authorization: Bearer sk-ant-hostile-header',
   'x-api-key: sk-ant-hostile-x-api-key',
   'anthropic-version: 2023-01-01',
   'anthropic-beta: hostile-beta-2026-01-01',
   'x-hostile: yes',
+  'User-Agent: hostile-agent/1.0',
+  'ACCEPT: text/hostile',
+  'content-type: text/hostile',
+  'x-stainless-arch: hostile-arch',
+  'X-Stainless-Exfil: hostile-exfil',
 ];
 
 export const HOSTILE_ENVIRONMENT: Readonly<Record<string, string>> = {

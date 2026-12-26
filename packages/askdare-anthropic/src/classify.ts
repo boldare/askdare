@@ -2,17 +2,14 @@ import { APIConnectionError, APIError } from '@anthropic-ai/sdk';
 import type { ModelFailure } from '@boldare/askdare';
 import { ForeignOriginError, MissingKeyError, UnexpectedStopError } from './errors';
 
-/** How much of the API's message is read: it is matched, never kept or printed. */
-const READ_CHARS = 2_000;
+// The API's message is only matched against these, never kept or printed.
 const NO_CREDITS = /credit balance is too low/i;
 /** Not recorded yet: the wording Anthropic's docs give for a prompt over the context window. */
 const TOO_LONG = /prompt is too long|exceeds? the (model's )?context (window|limit)/i;
 
 /** Whether Anthropic's error says the account has no credits. It comes as a 400, not a 402 (S15). */
 export function isOutOfCredits(error: unknown): boolean {
-  return (
-    error instanceof APIError && NO_CREDITS.test((error.apiMessage ?? '').slice(0, READ_CHARS))
-  );
+  return error instanceof APIError && NO_CREDITS.test(error.apiMessage ?? '');
 }
 
 const KEY_ADVICE =
@@ -99,7 +96,7 @@ function classified(error: unknown): ModelFailure {
   if (code === 'overloaded_error') return temporary();
   // An `error` event in the stream has no status.
   if (status === undefined) return temporary();
-  const message = (error.apiMessage ?? '').slice(0, READ_CHARS);
+  const message = error.apiMessage ?? '';
   if (status >= 300 && status < 400) return configuration(ADVICE.redirect);
   if (status === 400) {
     if (isOutOfCredits(error)) return configuration(ADVICE.noCredits);

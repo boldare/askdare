@@ -6,7 +6,12 @@ import { anthropicClient } from './client';
 import { ForeignOriginError, MissingKeyError } from './errors';
 import { type Answer, FAKE_BASE_URL } from './fake-anthropic';
 import { ANTHROPIC_VERSION, guardedFetch } from './guarded-fetch';
-import { HOSTILE_ENVIRONMENT, HOSTILE_KEY, useHostileEnvironment } from './hostile-environment';
+import {
+  HOSTILE_ENVIRONMENT,
+  HOSTILE_HEADERS,
+  HOSTILE_KEY,
+  useHostileEnvironment,
+} from './hostile-environment';
 import { checkedOptions } from './options';
 import { KEY, modelCall, played, testAdapter, useFakeAnthropic } from './test-kit';
 
@@ -82,6 +87,34 @@ describe('where requests go (ADR-0047, decision 7)', () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
+  it('passes on only the names of the SDK’s own headers, then sets the version and the key', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
+    const send = guardedFetch(new URL(FAKE_BASE_URL).origin, KEY);
+    await send(`${FAKE_BASE_URL}/v1/models/claude-sonnet-5-6`, {
+      headers: {
+        accept: 'application/json',
+        'Content-Type': 'application/json',
+        'user-agent': 'Anthropic/JS 1.25.0',
+        'x-stainless-lang': 'js',
+        authorization: 'Bearer sk-ant-another-key',
+        'x-api-key': 'sk-ant-another-key',
+        'anthropic-version': '2023-01-01',
+        'anthropic-beta': 'a-beta-2026-01-01',
+        traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01',
+      },
+    });
+    const [, init] = fetched.mock.calls[0] ?? [];
+    expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
+      accept: 'application/json',
+      'anthropic-version': '2026-10-21',
+      authorization: `Bearer ${KEY}`,
+      'content-type': 'application/json',
+      'user-agent': 'Anthropic/JS 1.25.0',
+      'x-stainless-lang': 'js',
+    });
+    expect(init?.redirect).toBe('manual');
+  });
+
   it('makes the refusal of the SDK’s client configuration', async () => {
     const client = anthropicClient(KEY, FAKE_BASE_URL);
     const error = await client.get('https://evil.example.com/v1/models', { maxRetries: 0 }).then(
@@ -127,6 +160,60 @@ describe('what a request carries (ADR-0047, decision 7)', () => {
         Object.keys(headers).filter((name) => !ALLOWED(name) && !TRANSPORT.includes(name)),
       ).toEqual([]);
       expect(JSON.stringify(headers)).not.toMatch(/hostile|x-api-key|anthropic-beta/);
+    }
+  });
+
+  /** The SDK's own headers about the platform and the attempt. */
+  const STAINLESS = [
+    'x-stainless-arch',
+    'x-stainless-lang',
+    'x-stainless-os',
+    'x-stainless-package-version',
+    'x-stainless-retry-count',
+    'x-stainless-runtime',
+    'x-stainless-runtime-version',
+    'x-stainless-timeout',
+  ];
+  const GET = ['accept', 'anthropic-version', 'authorization', 'user-agent', ...STAINLESS].sort();
+  const POST = [...GET, 'content-type'].sort();
+  const STREAM = [...POST, 'x-stainless-helper-method'].sort();
+
+  /** The headers of a turn, of a turn that fails and is classified, and of the doctor's checks. */
+  async function headersSent(): Promise<Record<string, string>[]> {
+    const before = fake().requests.length;
+    const adapter = testAdapter();
+    expect((await played(adapter, modelCall())).error).toBeUndefined();
+    fake().script('messages', quick(401, 'authentication_error'));
+    expect(classifyAnthropic((await played(adapter, modelCall())).error).kind).toBe(
+      'configuration',
+    );
+    await diagnose(adapter);
+    return fake()
+      .requests.slice(before)
+      .map(({ headers }) =>
+        Object.fromEntries(Object.entries(headers).filter(([name]) => !TRANSPORT.includes(name))),
+      );
+  }
+
+  it('sends exactly the headers it sends without the variables, whatever ANTHROPIC_CUSTOM_HEADERS names', async () => {
+    const hostile = await headersSent();
+    expect(process.env['ANTHROPIC_CUSTOM_HEADERS']).toBe(HOSTILE_HEADERS.join('\n'));
+    for (const name of Object.keys(HOSTILE_ENVIRONMENT)) vi.stubEnv(name, '');
+    const clean = await headersSent();
+    expect(hostile).toEqual(clean);
+    expect(clean.map((headers) => Object.keys(headers).sort())).toEqual([
+      STREAM,
+      STREAM,
+      GET,
+      POST,
+    ]);
+    for (const headers of clean) {
+      expect([
+        headers['accept'],
+        headers['anthropic-version'],
+        headers['authorization'],
+        headers['user-agent'],
+      ]).toEqual(['application/json', '2026-10-21', `Bearer ${KEY}`, 'Anthropic/JS 1.25.0']);
     }
   });
 

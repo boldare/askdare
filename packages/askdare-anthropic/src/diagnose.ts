@@ -25,10 +25,11 @@ const statusOf = (error: unknown): number | undefined =>
 
 /** The kind and status of a failure, never its message. */
 function failed(what: string, error: unknown): DoctorCheck {
-  if (error instanceof APIConnectionError) {
+  const failure = classifyAnthropic(error);
+  // The SDK reports a request its fetch refused as a connection error too.
+  if (failure.kind !== 'configuration' && error instanceof APIConnectionError) {
     return { status: 'fail', title: `Could not reach Anthropic to ${what}.` };
   }
-  const failure = classifyAnthropic(error);
   const status = statusOf(error);
   return {
     status: 'fail',

@@ -10,7 +10,7 @@ import {
   withPingAndUnknown,
 } from './built-events';
 import { classifyAnthropic } from './classify';
-import { type Answer, FAKE_MODEL, fixture } from './fake-anthropic';
+import { type Answer, FAKE_MODEL, fixture, type StreamEvent } from './fake-anthropic';
 import { useHostileEnvironment } from './hostile-environment';
 import { nativeData } from './native-data';
 import { modelCall, played, testAdapter, useFakeAnthropic } from './test-kit';
@@ -87,6 +87,46 @@ describe('the events of a stream', () => {
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
     expect(ids.every((id) => id.length <= 128)).toBe(true);
+  });
+
+  it('yields and stores text that comes with the start of its block', async () => {
+    const { events, done } = await play({
+      events: [
+        messageStart(),
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'It is ' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'sunny.' } },
+        { type: 'content_block_stop', index: 0 },
+        ...messageEnd('end_turn'),
+      ],
+    });
+    expect(events.slice(0, -1)).toEqual([
+      { type: 'text', delta: 'It is ' },
+      { type: 'text', delta: 'sunny.' },
+    ]);
+    expect(ofType(done?.items, 'message')[0]?.parts).toEqual([
+      { type: 'text', text: 'It is sunny.' },
+    ]);
+    expect(nativeOf(done?.items)?.content).toEqual([{ type: 'text', text: 'It is sunny.' }]);
+  });
+
+  it.each([
+    ['too high', 1_000],
+    ['negative', -1],
+    ['not whole', 0.5],
+  ])('ignores a block whose index is %s', async (_, index) => {
+    const events: StreamEvent[] = [
+      messageStart(),
+      ...textBlock(0, 'It is ', 'sunny.'),
+      ...textBlock(index, 'Never shown.'),
+      ...messageEnd('end_turn'),
+    ];
+    const { events: yielded, done, error } = await play({ events });
+    expect(error).toBeUndefined();
+    expect(yielded.slice(0, -1)).toEqual([
+      { type: 'text', delta: 'It is ' },
+      { type: 'text', delta: 'sunny.' },
+    ]);
+    expect(nativeOf(done?.items)?.content).toEqual([{ type: 'text', text: 'It is sunny.' }]);
   });
 
   it('ignores ping and event types it doesn’t know, and yields reasoning for redacted thinking', async () => {

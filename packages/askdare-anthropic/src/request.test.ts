@@ -220,9 +220,13 @@ describe('the request (ADR-0047, decisions 3 and 4)', () => {
     ['text that is no JSON', 'city=Oslo'],
     ['a list', '["Oslo"]'],
     ['a string', '"Oslo"'],
-  ])('sends call arguments that are %s as {}', (_, args) => {
+    ['null', 'null'],
+    ['empty', ''],
+  ])('sends call arguments that are %s as exactly {}', (_, args) => {
     const messages = messagesOf([visitor('Weather?'), call('toolu_1', args), output('toolu_1')]);
-    expect(messages[1]?.content[0]).toMatchObject({ type: 'tool_use', input: {} });
+    expect(messages[1]?.content).toEqual([
+      { type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: {} },
+    ]);
   });
 
   it('sends a refusal as text, and a file as a fixed placeholder', () => {
@@ -282,18 +286,109 @@ describe('a native item in place of what it covers', () => {
   it.each([
     ['of another version', (data: unknown) => ({ ...(data as object), v: 2 })],
     ['that is broken', () => ({ content: 'nothing' })],
-    [
-      'without any block but thinking',
-      (data: unknown) => ({
-        ...(data as object),
-        content: (data as { content: { type: string }[] }).content.filter(
-          (block) => block.type === 'thinking',
-        ),
-      }),
-    ],
   ])('gives way to the items it covers when its data is %s', async (_, data) => {
     const messages = messagesOf(changed(await conversation(), data));
     expect(messages[1]?.content.map((block) => block['type'])).toEqual(['text', 'tool_use']);
+  });
+
+  type Content = Record<string, unknown>[];
+
+  /** A visitor's question and an answer of thinking and text, as core stores them. */
+  async function textAnswer(): Promise<StoredItem[]> {
+    fake().answerWith({ fixture: 'sonnet-end_turn-thinking+text' });
+    const question = visitor('What is the square?');
+    const first = await played(testAdapter(), modelCall({ items: [question] }));
+    return [question, ...answeredItems(first.done)];
+  }
+
+  const nativeOf = (items: readonly StoredItem[]) => {
+    const native = items.find((item) => item.type === 'native');
+    if (native?.type !== 'native') throw new Error('The answer has no native item.');
+    return { ...native, data: native.data as { readonly content: Content } };
+  };
+
+  /** The answer's message as sent when its native item gives way. */
+  const ownMessage = (items: readonly StoredItem[]): Message => {
+    const message = items.find((item) => item.type === 'message' && item.role === 'assistant');
+    if (message?.type !== 'message') throw new Error('The answer has no message.');
+    return { role: 'assistant', content: message.parts };
+  };
+
+  it.each<[string, (content: Content) => Content]>([
+    [
+      'a thinking block without a signature',
+      (content) =>
+        content.map((block) => {
+          if (block['type'] !== 'thinking') return block;
+          const { signature: _, ...unsigned } = block;
+          return unsigned;
+        }),
+    ],
+    [
+      'a thinking block with an empty signature',
+      (content) =>
+        content.map((block) =>
+          block['type'] === 'thinking' ? { ...block, signature: '' } : block,
+        ),
+    ],
+    ['a blank text block', (content) => [...content, { type: 'text', text: ' \n' }]],
+    ['a text block without text', (content) => [...content, { type: 'text' }]],
+    ['nothing but thinking', (content) => content.filter((block) => block['type'] === 'thinking')],
+  ])('gives way to the message it covers when its content has %s', async (_, edit) => {
+    const items = await textAnswer();
+    const edited = changed(items, (data) => ({
+      ...(data as object),
+      content: edit((data as { content: Content }).content),
+    }));
+    expect(messagesOf(edited)[1]).toEqual(ownMessage(items));
+  });
+
+  it('gives way to the message it covers when it names that message twice', async () => {
+    const items = await textAnswer();
+    const twice = items.map((item) =>
+      item.type === 'native'
+        ? { ...item, covers: [...(item.covers ?? []), ...(item.covers ?? [])] }
+        : item,
+    );
+    expect(messagesOf(twice)[1]).toEqual(ownMessage(items));
+  });
+
+  it('sends the first of two native items that cover the same message', async () => {
+    const items = await textAnswer();
+    const first = nativeOf(items);
+    const second: StoredItem = {
+      ...first,
+      id: 'itm_second_native',
+      data: { ...first.data, content: [{ type: 'text', text: 'A second answer.' }] },
+    };
+    expect(messagesOf([...items, second])).toEqual(messagesOf(items));
+    expect(messagesOf(items)[1]?.content.map((block) => block['type'])).toEqual([
+      'thinking',
+      'text',
+    ]);
+  });
+
+  it.each([
+    ['an empty list', []],
+    ['no list', undefined],
+  ])('sends nothing of a native item whose covers are %s', async (_, covers) => {
+    const items = await textAnswer();
+    const first = nativeOf(items);
+    const coversNothing: StoredItem = {
+      ...first,
+      id: 'itm_covers_nothing',
+      covers,
+      data: { ...first.data, content: [{ type: 'text', text: 'Never sent.' }] },
+    };
+    expect(messagesOf([...items, coversNothing])).toEqual(messagesOf(items));
+  });
+
+  it('sends no thinking after another assistant message it is merged with', async () => {
+    const [question, ...answered] = await textAnswer();
+    if (question === undefined) throw new Error('No question.');
+    const messages = messagesOf([question, answer('itm_greeting', 'Hello there.'), ...answered]);
+    expect(messages[1]?.content.map((block) => block['type'])).toEqual(['text', 'text']);
+    expect(messages[1]?.content[0]).toEqual({ type: 'text', text: 'Hello there.' });
   });
 
   it('gives way to the items it covers when its tool_use blocks name other calls', async () => {
