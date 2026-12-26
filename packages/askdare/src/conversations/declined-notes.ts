@@ -1,3 +1,4 @@
+import { isCompactionStopNote } from './compaction';
 import { isVisitorMessage } from './handoff-notes';
 import { newItemId } from './items';
 import type { StoredItem } from './port';
@@ -38,7 +39,8 @@ export function storedDeclinedNote(item: StoredItem): { readonly acted: boolean 
  * The items a model may see: without the turn before each {@link declinedNote}. That turn runs from
  * the latest visitor message before the note, never from before an earlier declined note, and from
  * the window's start when no visitor message precedes it. Its developer notes and form values stay,
- * since what they record happened all the same. So does the note.
+ * since what they record happened all the same. So do the note, a compaction, which holds the
+ * conversation before it, and askdare's note that compaction stopped.
  */
 export function withoutDeclined<T extends StoredItem>(items: readonly T[]): readonly T[] {
   const left = new Set<number>();
@@ -55,9 +57,10 @@ export function withoutDeclined<T extends StoredItem>(items: readonly T[]): read
       const each = items[at];
       if (each === undefined) continue;
       const kept =
-        each.type === 'message' &&
-        (each.role === 'developer' ||
-          (each.role === 'user' && !isVisitorMessage(each, items[at - 1])));
+        each.type === 'message'
+          ? each.role === 'developer' ||
+            (each.role === 'user' && !isVisitorMessage(each, items[at - 1]))
+          : isCompactionStopNote(each) || (each.type === 'native' && each.kind === 'compaction');
       if (!kept) left.add(at);
     }
     start = index + 1;
