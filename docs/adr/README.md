@@ -59,6 +59,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0053](0053-scope-and-abuse.md) | Scope and abuse: a topic scope, a token cap per conversation, anomaly reports and a bound session | Accepted (for 0.11) |
 | [0054](0054-slack-thread-per-conversation.md) | A Slack thread for every conversation, and taking a chat over by writing in it | Accepted (not built; a live check in Slack comes first) |
 | [0055](0055-live-chat-from-the-console.md) | Live chat answered from the admin console | Accepted (for 0.10) |
+| [0056](0056-when-nobody-is-available.md) | What the chat does while nobody is available | Proposed |
 
 ## Template
 

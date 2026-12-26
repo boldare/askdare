@@ -1,0 +1,137 @@
+# ADR-0056: What the chat does while nobody is available
+
+- **Status:** Proposed on 2026-12-26. Waits for the maintainer's answers to "Questions for the maintainer".
+- **Date:** 2026-12-26
+- **Amends:** [ADR-0030](0030-handoff.md) (decision 2: when the button and the tool are offered; decision 3, step 3: which form a message is left in; decision 5: the note may carry the site's words; decision 9: the protocol) and [ADR-0044](0044-live-chat.md) (what follows a request that nobody joined).
+- **Related:** [ADR-0014](0014-runtime-language.md) (texts), [ADR-0031](0031-forms-and-leads.md) (forms), [ADR-0049](0049-size-budgets.md), [ADR-0054](0054-slack-thread-per-conversation.md) and [ADR-0055](0055-live-chat-from-the-console.md) (options with one default each; who is available in the console).
+- **Evidence:** the code of `release/0.10` at `b600f459`, and a test in a real Slack workspace on 2026-12-26. Nothing was prototyped. Numbers marked "estimate" aren't measured.
+
+## Context
+
+A bot's `handoff.available` says whether a person can take a request now: office hours, `slackAvailability()`, or an open console (ADR-0055). Teams differ in what should happen when the answer is no. Today they get this:
+
+| Wish | Today |
+| --- | --- |
+| Let the visitor leave a message | Yes, with `handoff.form`. The same form serves both cases |
+| Say it in the site's own words | Yes, with the texts `handoff.unavailable` and `handoff.unavailableTitle`, per bot and language. Fixed words only |
+| A different form for a message than for contact details | No |
+| Words that change, such as "We're back at 9:00" | No |
+| A link, such as a booking page or a help center | No |
+| Not offering a person at all while nobody is there | No. `button: false` and `model: false` are permanent |
+| Any of this after a live chat that nobody joined | No. The visitor reads that the team will get back to them "if you left a way to reach you", with no way to leave one |
+
+Two facts from the code shape the answer:
+
+- **The page doesn't know whether anyone is available.** Its public configuration is cached for five minutes and is the same for every visitor. `available()` runs only after a press.
+- **A model that loses the tool without a reason can loop.** When it was asked for a person on a step without the tool, a model searched the documents until the token limit ended the turn (`lastStepRule` in `turn/step-offer.ts`).
+
+## Decision
+
+### The setting: options, with one default each
+
+```ts
+handoff: {
+  form: 'contact',
+  live: true,
+  available: isOfficeHours,
+  unavailable: {
+    form: 'message',
+    message: { en: 'We answer on weekdays from 9:00.', pl: 'Odpowiadamy w dni robocze od 9:00.' },
+    link: { url: 'https://example.com/book', label: { en: 'Book a call', pl: 'Umów rozmowę' } },
+  },
+}
+```
+
+Without `unavailable`, everything stays as it is today. It needs `available`, or a live channel that knows who is there (ADR-0055), and the bot is refused at startup when it has neither.
+
+| Option of `handoff.unavailable` | Default | Other values | What it decides |
+| --- | --- | --- | --- |
+| `hide` | `false` | `true`, `'button'` | Whether a person is still offered while nobody is available (1) |
+| `form` | the bot's `handoff.form` | another form's name, or `false` | Where the visitor leaves a message (2) |
+| `message` | the texts of today | words per language, or a function | What the visitor reads (3) |
+| `link` | none | a URL with a label, or a function | Where else the visitor can go (3) |
+| `afterMissed` | `false` | `true` | Whether the same is offered after a live chat that nobody joined (4) |
+
+**Fixed:**
+
+| What | Why |
+| --- | --- |
+| The server checks again at every press and call | The page's knowledge can be minutes old, and a client may send anything |
+| The visitor gets the form, message and link when that check says no, also with `hide` | A person can leave between the check and the press |
+| Words and links come from the site's code, never from the model | A prompt injection could otherwise show its own link in the site's voice |
+| A check that throws or takes over two seconds means nobody is available | As today |
+
+### 1. Hiding: the whole offer, or only the button
+
+- **`hide: false`:** the button and the tool stay, and the visitor learns after asking. It is today's behavior, and the only choice that lets every visitor leave a message.
+- **`hide: true`:** no button and no tool while nobody is available. It suits a site that offers a person only as live chat.
+- **`hide: 'button'`:** no button, but the model keeps the tool. A visitor who asks for a person in words still gets the form, message or link.
+- **How the page learns it:** the server says so with each answer, in a new event and in the history. No polling and no extra request. The button appears only after the first answer (ADR-0030), so it is never shown and then taken away at the start.
+- **It can be stale until the next answer or reload.** A press then ends with the form, message or link. A button that is missing though someone came back appears with the next answer.
+- **No delay for the visitor:** the check starts with the turn and runs beside it. If it isn't done when the model is called, the tool is offered as today, and the call checks again.
+- **With `hide: true`, the model is told why the tool is missing,** by a fixed sentence after the instructions, as on a turn's last step. The sentence comes and goes with availability, so the part of the prompt after it is cached anew each time.
+- **Only bots with `hide` pay for the extra check,** once a turn. `slackAvailability()` already keeps its answers for a minute.
+
+### 2. Another form for a message
+
+- **`form` names one of the bot's `forms`.** A form for live chat can ask only for a name, and the one for a message for an email and the question.
+- **`form: false`** shows no form, for a site that wants contact details only when someone can reply.
+- **Its values go where they go today:** to `onLead`, else to `onHandoff` with `available: false`.
+- **`doctor` warns** when the form has no required `email` or `phone` field, since nobody could answer the message.
+- **A form that is open and unsent is shown again.** Today a second press says "You've already asked for a person", though nothing was sent. The press now brings the visitor to the open form and sends no request. The limits stay as they are, and the model isn't offered the tool a second time.
+
+### 3. Words and a link that can change
+
+- **`message` replaces the text or the form's title.** It is plain text of up to 500 characters: one string, one per language, or a function that gets what `available` gets and returns one of these. The function shares the two seconds of `available`.
+- **`link` is `{ url, label }`,** or a function that returns one, or nothing. Only `https:`, `mailto:` and `tel:` are accepted. It opens in a new tab, without a referrer.
+- **A function that throws, is late or returns something invalid** is reported to `onError` by name only, and the visitor gets the default text and no link.
+- **They are stored with the outcome,** in the conversation's note or the tool's output. So a reload shows the words the visitor read, "We're back at 9:00" included, and the model can repeat them. After a language switch they stay in the language they were sent in.
+- **The docs say not to put personal data in them,** because they are stored in the conversation.
+
+### 4. After a live chat that nobody joined
+
+- **`afterMissed: true`** offers the same form, message and link once a request has waited `waitMinutes` and nobody came.
+- **A visitor who already left an email** isn't shown the form again.
+- **The form's values carry the request's `id`,** so the team can put the two together. `why` gets a new value, `'missed'`.
+- **Off by default,** because the team already has the request and a form would ask some visitors twice.
+
+### Interface
+
+| Part | Change |
+| --- | --- |
+| Public types | `HandoffUnavailable` and `HandoffLink`, listed in ADR-0006 |
+| Protocol, additive in version 1 | An event that says whether a person is offered, and the same field in the history. `message` and `link` beside a handoff's state in the event, the history and the answers of `POST /handoff` and `POST /live` |
+| React | `HandoffButton` and `HandoffStatus` do it by themselves. A new part, `handoff-link`. No new component |
+| Built-in transports | Unchanged |
+
+### Tasks
+
+1. **Server:** the option, the check beside the turn, the model's sentence, the stored words, the protocol, `doctor`.
+2. **Chat:** hiding the button, the message and link, going back to an open form. The state gallery gets each case.
+3. **After a missed chat.**
+
+All three change files that `l2` and the console tasks also change, so they run one after another behind `l2`.
+
+## Consequences
+
+- **A site picks between four answers,** message, form, link or nothing, and can combine the first three. A site that sets nothing sees no change.
+- **`hide: true` loses messages.** A visitor who would have written gets no sign that a person exists. The docs say so next to the option and recommend a form.
+- **`hide` tells every visitor whether the team is there.** Today a press tells them the same.
+- **The note is no longer only fixed words.** It can hold the site's own text and link, which come from its code and not from the visitor.
+- **The React entry, headless and embed cases grow** by an estimated 300 to 500 bytes each. Task 2 measures it. Over 1 KiB needs the maintainer's yes (ADR-0049).
+
+## Questions for the maintainer
+
+1. **What should the default be?** Recommended: `hide: false`, so nothing changes for the sites that use 0.9.
+2. **Should `afterMissed` be on by default?** Recommended: no, for the reason in decision 4.
+3. **Is this part of 0.10?** Recommended: yes, behind `l2`. The console's live chat has the same question and would otherwise answer it on its own.
+
+## Alternatives considered
+
+- **`available()` returns the message and link itself.** One function less, but it mixes the question "is anyone there" with the words, and `slackAvailability()` couldn't be used as it is.
+- **A single choice of `'message'`, `'form'`, `'link'` or `'hide'`.** Simpler to explain, but a site often wants a form and a link together.
+- **Availability in the public configuration.** It is cached and the same for everyone, while `available()` can depend on the visitor.
+- **The page asks every minute.** The button would always be right, at the price of a request a minute per open chat, for a state that a press checks anyway.
+- **Showing the button as disabled.** Visitors with a screen reader or a keyboard meet a control that does nothing, and the reason needs a place too.
+- **Opening hours as askdare's own setting.** Time zones, holidays and shifts are the site's knowledge. A function of a few lines covers them, and the docs have one.
+- **Giving the limit back when a form is shown.** A visitor could then open any number of forms, and the limit would hit them after they have written the message.
