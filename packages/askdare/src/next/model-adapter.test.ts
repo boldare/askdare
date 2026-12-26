@@ -118,6 +118,14 @@ const refusals: [string, Refusal][] = [
       error: /model\.verbosity/,
     },
   ],
+  [
+    'a reasoning effort the adapter does not list',
+    {
+      bot: { model: { id: MODEL, reasoning: { effort: 'minimal' } } },
+      adapter: { reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      error: /model\.reasoning\.effort 'minimal'.*'low', 'medium', 'high', 'xhigh' or 'max'/s,
+    },
+  ],
   ['eval.serviceTier', { options: { eval: { serviceTier: 'flex' } }, error: /eval\.serviceTier/ }],
   [
     'a model whose capabilities.model() throws',

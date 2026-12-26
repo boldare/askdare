@@ -1,5 +1,5 @@
 import type { Bot } from '../bot/define-bot';
-import type { ModelSettings } from '../bot/model-settings';
+import type { ModelSettings, ReasoningEffort } from '../bot/model-settings';
 import { checkHostedTools } from '../bot/web-search';
 import type { ConversationStore } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
@@ -32,6 +32,8 @@ export interface CheckedProvider {
   readonly label: string;
   /** The model settings it honours. */
   readonly modelSettings: readonly ModelSettingName[];
+  /** The values of `model.reasoning.effort` it takes. Absent: every value. */
+  readonly reasoningEfforts?: readonly ReasoningEffort[] | undefined;
   /** Whether it reads images and PDFs sent inline, from the app's file store (ADR-0037). */
   readonly inlineFiles: boolean;
   /** Why bots and the grader may not use a model ID. Absent: no model is refused. */
@@ -40,16 +42,39 @@ export interface CheckedProvider {
   readonly structuredOutputs?: ((id: string) => boolean) | undefined;
 }
 
-/** The settings of a model that the provider doesn't honour, by their `defineBot` names. */
+/** Why the provider doesn't take a model's settings, and the efforts it takes when that is why. */
+interface UnsupportedSetting {
+  readonly problem: string;
+  readonly efforts?: readonly ReasoningEffort[] | undefined;
+}
+
+/** The first of a model's settings that the provider doesn't honour, by its `defineBot` name. */
 function unsupportedSetting(
   settings: ModelSettings,
   provider: CheckedProvider,
-): ModelSettingName | undefined {
+): UnsupportedSetting | undefined {
   const set: ModelSettingName[] = [
     ...(settings.reasoningEffort === undefined ? [] : ['model.reasoning.effort' as const]),
     ...(settings.verbosity === undefined ? [] : ['model.verbosity' as const]),
   ];
-  return set.find((name) => !provider.modelSettings.includes(name));
+  const name = set.find((each) => !provider.modelSettings.includes(each));
+  if (name !== undefined) return { problem: `where askdare hasn't verified ${name}` };
+  const effort = settings.reasoningEffort;
+  const efforts = provider.reasoningEfforts;
+  if (effort !== undefined && efforts !== undefined && !efforts.includes(effort)) {
+    return { problem: `which doesn't take model.reasoning.effort '${effort}'`, efforts };
+  }
+  return undefined;
+}
+
+/** What to do about an unsupported setting of `defineBot` or `eval.grader`. */
+function settingFix(setting: UnsupportedSetting, where: string): string {
+  const { efforts } = setting;
+  if (efforts === undefined) return `Remove it from ${where}.`;
+  const quoted = efforts.map((effort) => `'${effort}'`);
+  const listed =
+    quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} or ${quoted.at(-1)}` : quoted.join('');
+  return `Set it to ${listed}, or remove it from ${where}.`;
 }
 
 /**
@@ -114,9 +139,7 @@ export function checkProviderSupport(
   };
   checkModel(bot.model, 'its');
   const setting = unsupportedSetting(bot.modelSettings, provider);
-  if (setting !== undefined) {
-    refuse(`where askdare hasn't verified ${setting}`, 'Remove it from defineBot.');
-  }
+  if (setting !== undefined) refuse(setting.problem, settingFix(setting, 'defineBot'));
   if (setup.eval?.serviceTier !== undefined) {
     refuse("but eval.serviceTier 'flex' is OpenAI's", 'Remove eval.serviceTier.');
   }
@@ -132,7 +155,7 @@ export function checkProviderSupport(
     }
     const graderSetting = unsupportedSetting(grader.settings, provider);
     if (graderSetting !== undefined) {
-      refuse(`where askdare hasn't verified ${graderSetting}`, 'Remove it from eval.grader.');
+      refuse(graderSetting.problem, settingFix(graderSetting, 'eval.grader'));
     }
   }
 }

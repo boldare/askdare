@@ -64,6 +64,11 @@ export interface ModelCapabilities {
   /** The model settings of `defineBot` the adapter sends. A bot that sets another one is refused. */
   readonly modelSettings: readonly ('model.reasoning.effort' | 'model.verbosity')[];
   /**
+   * The values of `model.reasoning.effort` the adapter sends. A bot with another one is refused.
+   * Unset means every value.
+   */
+  readonly reasoningEfforts?: readonly ReasoningEffort[];
+  /**
    * How one model behaves. `replies`: whether it calls `suggest_replies` after the answer, before
    * it, or never (ADR-0026, decision 6). askdare calls it at startup for each bot's model and
    * refuses a bot when it throws, then again on every turn, so keep it quick and its answers the
@@ -128,8 +133,11 @@ export interface ModelCall {
   readonly outputSchema?:
     | { readonly name: string; readonly schema: Readonly<Record<string, unknown>> }
     | undefined;
-  /** The bot's `limits.maxOutputTokens`. */
-  readonly maxOutputTokens: number;
+  /**
+   * The bot's `limits.maxOutputTokens`, or undefined when the bot sets none and the call isn't a
+   * turn's last step. Then send the provider's default.
+   */
+  readonly maxOutputTokens: number | undefined;
   /**
    * A stable pseudonym of the end user for the provider's abuse checks: an HMAC, never an ID or an
    * e-mail. OpenAI gets the same value.

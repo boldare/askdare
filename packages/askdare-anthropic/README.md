@@ -1,0 +1,131 @@
+# @boldare/askdare-anthropic
+
+Bots of [`@boldare/askdare`](https://www.npmjs.com/package/@boldare/askdare) on Claude, straight from Anthropic's Messages API with its official SDK, `@anthropic-ai/sdk`.
+
+**[askdare website and docs](https://askdare.vercel.app)** · [GitHub](https://github.com/boldare/askdare/tree/main/packages/askdare-anthropic)
+
+`anthropic()` runs a bot's model calls on Claude behind askdare's model adapter port ([ADR-0047](https://github.com/boldare/askdare/blob/main/docs/adr/0047-native-adapters-and-state.md)): text, tools, reply options, prompt caching, errors, keys and `askdare doctor`. Budgets, tool checks, approvals, handoff, forms, guardrails and the order of stored messages stay askdare's own, as on OpenAI. The port is experimental until 1.0, so a minor release may change it.
+
+The package's tests run against a fake of Anthropic's API built from streams recorded in spike S15. It hasn't been run live yet: see [Live testing](https://askdare.vercel.app/docs/live-testing#claude-straight-from-anthropic).
+
+## Install
+
+```bash
+npm install @boldare/askdare-anthropic
+```
+
+## Use
+
+For every bot:
+
+```ts
+// app/api/chat/[...askdare]/route.ts
+import { anthropic } from '@boldare/askdare-anthropic';
+import { postgresConversations } from '@boldare/askdare-postgres';
+import { createChatHandler } from '@boldare/askdare/next';
+import { bots } from '@/askdare.config';
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  conversations: postgresConversations(),
+  provider: anthropic(), // ANTHROPIC_API_KEY, read on the first request
+});
+```
+
+The package names no model. Each bot names its Claude model, and sets its effort:
+
+```ts
+defineBot({
+  id: 'support',
+  model: { id: 'claude-sonnet-5-6', reasoning: { effort: 'low' } },
+  instructions: 'You answer questions about our product.',
+});
+```
+
+For some bots only, or with a key per bot, return the handle from a provider function:
+
+```ts
+const handles = new Map<string, ModelProvider>(); // one handle per key
+
+provider: async ({ botId }) => {
+  const apiKey = await keyFor(botId); // your own lookup, which throws when there is none
+  const handle = handles.get(apiKey) ?? anthropic({ apiKey });
+  handles.set(apiKey, handle);
+  return handle;
+},
+```
+
+Return the same handle while the key is the same: each handle has its own client. See [Model providers](https://askdare.vercel.app/docs/providers#a-provider-and-a-key-per-bot).
+
+## Options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `apiKey` | `process.env.ANTHROPIC_API_KEY`, read on the first request | A key given here is the only one used. Given as `undefined` or empty, the bot answers `bot_unavailable`, and no variable is read |
+| `baseURL` | `https://api.anthropic.com` | An https URL, or http on this machine, with no user, password or query. `ANTHROPIC_BASE_URL` is never read |
+| `models` | none | Settings by model ID. `{ [id]: { replies: 'off' } }` turns reply options off for that model. Otherwise a model asks for them before it answers, which costs one more call on the turns that offer them |
+
+`replies: 'after'` is refused: asked for options after the answer, Sonnet and Opus lost 7 of 10 answers in spike S15. A bad option throws a `TypeError` when `anthropic()` is called, without printing the key.
+
+**It needs a conversation store of your own,** such as `postgresConversations()` from `@boldare/askdare-postgres`. Anthropic's API keeps no conversation, so askdare sends each one whole, and stores Claude's own content beside its items ([ADR-0047](https://github.com/boldare/askdare/blob/main/docs/adr/0047-native-adapters-and-state.md), decision 2).
+
+## Refused at startup
+
+A bot that uses what askdare doesn't offer on Claude is refused when the app starts. With a provider function, it answers `bot_unavailable` from its first message instead, except without a conversation store, which a provider function needs at startup anyway. Refused:
+
+- no conversation store of your own
+- `knowledge.vectorStoreId` and `webSearch`
+- `moderation` and `voice`, unless `services` in `createChatHandler` names a provider for them
+- `attachments`
+- `limits.compactAt`. Bound conversations with `limits.maxTurns`.
+- `eval.serviceTier`
+- `model.verbosity`, and an effort Claude doesn't take. `model.reasoning.effort` takes `low`, `medium`, `high`, `xhigh` and `max`.
+
+## What it sends
+
+- **The output limit.** 4,096 tokens per call, thinking included, unless the bot sets `limits.maxOutputTokens`, and 1,024 on a turn's last step. A bot's own limit applies to every call.
+- **Budgets** still reserve 1,024 output tokens for each call of a Claude bot without a limit of its own, while the call may write 4,096. When the message ends, the real usage replaces the reservations. Set `limits.maxOutputTokens` to make the reservation and the limit the same.
+- **Prompt caching** is on, with Anthropic's 5-minute lifetime.
+- **`model.reasoning.effort`** goes as Claude's effort. Anthropic's docs advise setting it, since the default is `medium` on some models and `high` on others. More effort spends more output tokens.
+- **Claude's reasoning** goes back to Claude only where everything before it is what it was then. Instructions or tools that change between turns cost the reasoning written before the change, and part of the cache.
+- **The end user's pseudonym** that OpenAI gets, never an ID or an e-mail.
+
+### When instructions change between turns
+
+Instructions that hold something that changes, such as the date or a stock level, work, but each change drops Claude's earlier reasoning and part of the prompt cache. Outside production, the adapter warns once per handle and model:
+
+```text
+[askdare] Anthropic: the instructions of a bot on claude-sonnet-5-6 changed between two turns of a conversation. Claude then loses its earlier reasoning and part of the prompt cache. Put facts that change, such as the date or a stock level, in a tool. This warning shows once, and never in production.
+```
+
+The warning holds neither the instructions nor the conversation. Put such facts in a [tool](https://askdare.vercel.app/docs/tools) instead.
+
+## Keys
+
+- **The key lives in the handle's closure.** Printing the handle shows none, and neither does anything askdare logs or reports.
+- **It reads `ANTHROPIC_API_KEY` only when no `apiKey` is given,** and none of the SDK's other variables: not its base URL, custom headers, log level or tracing, and no other credential. A key in code is the SDK client's only credential.
+- **Only known headers go out:** the SDK's own, the API version the SDK was built for, and last the key's `Authorization` header. Any other, such as one from `ANTHROPIC_CUSTOM_HEADERS`, is dropped. A request to another address than `baseURL` never leaves, and redirects aren't followed.
+
+## Errors
+
+| What happened | What the visitor gets |
+| --- | --- |
+| A bad key, an unknown model, an account without credits, a spend limit, a request Anthropic refuses (400), 402, 403, a redirect | `bot_unavailable`, and the log says what to check |
+| A conversation too long for the model | "This conversation is too long. Please start a new one." |
+| Rate limits, overload (529), server errors, a broken connection | `upstream_error`, with `Retry-After` when Anthropic gives one |
+| Claude declines | The usual text for `content_filter`. No call of that answer runs, and later requests leave the declined turn out |
+| An empty answer | `upstream_error` |
+
+Errors are logged with their kind, status, code and request ID, never with Anthropic's message, which can quote the request. The SDK retries rate limits, server errors and broken connections twice, as askdare's OpenAI client does. When Claude's prefix check refuses a request anyway, the adapter sends it once more without the earlier turns' reasoning and logs one line without content. The answer to that call keeps the reasoning out of later requests.
+
+## `askdare doctor`
+
+`npx @boldare/askdare doctor` checks each bot on Claude with free requests: the key and the model through the models endpoint, then one token count with a `system` message in it. The second request finds an account without credits, which the models endpoint misses, and a model that refuses `system` messages. No check names the key or quotes Anthropic.
+
+## Cost
+
+Anthropic returns tokens, not a price, so askdare reports no charged cost for Claude. For the cost in the [admin dashboard](https://askdare.vercel.app/docs/admin), set `prices` for each model, with `cachedInput` and `cacheWrite`: Claude charges more for writing to the prompt cache than for plain input. See [Costs](https://askdare.vercel.app/docs/costs).
+
+## Where the data goes
+
+Anthropic's API has no EU region: inference runs worldwide or in the US, and data at rest stays in the US. For a site that must keep processing in the EU, see [Keeping chat data in the EU](https://askdare.vercel.app/docs/recipe-eu#anthropic-directly).

@@ -2,6 +2,7 @@
  * Adapters for askdare's own tests, never exported: one that plays a script of events per call,
  * and one that plays each scenario of the contract suite, with options to break each rule.
  */
+import type { ReasoningEffort } from '../bot/model-settings';
 import type { ModelAdapterScenario } from '../testing/model-adapter-contract';
 import type { RepliesMode } from '../turn/port';
 import type { ModelSettingName } from './model-provider';
@@ -31,6 +32,7 @@ export interface FakeAdapterOptions {
   readonly appendOnly?: boolean;
   readonly inlineFiles?: boolean;
   readonly modelSettings?: readonly ModelSettingName[];
+  readonly reasoningEfforts?: readonly ReasoningEffort[];
   readonly replies?: RepliesMode;
   readonly model?: ModelAdapter['capabilities']['model'];
   /** Plays every event even after the signal aborted. */
@@ -76,6 +78,7 @@ export function scriptedAdapter(
       appendOnly: options.appendOnly ?? false,
       inlineFiles: options.inlineFiles ?? true,
       modelSettings: options.modelSettings ?? ['model.reasoning.effort', 'model.verbosity'],
+      ...(options.reasoningEfforts ? { reasoningEfforts: options.reasoningEfforts } : {}),
       model: options.model ?? (() => ({ replies: options.replies ?? 'after' })),
     },
     respond(call) {
@@ -117,7 +120,8 @@ export type BrokenRule =
   | 'long-call-id'
   | 'zero-usage'
   | 'ignores-abort'
-  | 'broken-as-configuration';
+  | 'broken-as-configuration'
+  | 'needs-output-limit';
 
 const done = (
   fields: Omit<Done, 'type' | 'usage' | 'model'> & Pick<Partial<Done>, 'usage'>,
@@ -138,6 +142,9 @@ function scenarioEvents(
 ): FakeEvent[] {
   switch (scenario) {
     case 'text': {
+      if (breaks === 'needs-output-limit' && call.maxOutputTokens === undefined) {
+        return [{ type: 'throw', error: new TypeError('max_tokens must be a number.') }];
+      }
       const stored = breaks === 'stored-text' ? 'Hello there! Visit example.com.' : 'Hello there!';
       const end = done(
         {

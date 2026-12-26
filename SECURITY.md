@@ -31,7 +31,7 @@ In scope:
 - leakage of server configuration to the client, including what `getChatConfig` returns;
 - rating handles and `POST /feedback`;
 - the chat inside a page (`@boldare/askdare/react`): its same-origin checks and output rendering;
-- the add-ons `@boldare/askdare-upstash`, `@boldare/askdare-otel`, `@boldare/askdare-postgres`, `@boldare/askdare-admin`, `@boldare/askdare-s3`, `@boldare/askdare-mcp`, `@boldare/askdare-hubspot`, `@boldare/askdare-zendesk`, `@boldare/askdare-slack`, `@boldare/askdare-ai-sdk` and `@boldare/askdare-ag-ui`.
+- the add-ons `@boldare/askdare-upstash`, `@boldare/askdare-otel`, `@boldare/askdare-postgres`, `@boldare/askdare-admin`, `@boldare/askdare-s3`, `@boldare/askdare-mcp`, `@boldare/askdare-hubspot`, `@boldare/askdare-zendesk`, `@boldare/askdare-slack`, `@boldare/askdare-ai-sdk`, `@boldare/askdare-ag-ui` and `@boldare/askdare-anthropic`.
 
 Prompt injection that causes **only** off-topic answers is a known limitation of LLMs and is out of scope. Prompt injection that triggers tool misuse, data exposure or cost amplification is in scope.
 

@@ -114,6 +114,7 @@ Coming from `@boldare/openai-assistant`? It stopped working when OpenAI shut dow
 | [`@boldare/askdare-slack`](https://www.npmjs.com/package/@boldare/askdare-slack) | Live chat in a Slack thread after a handoff: your team answers the visitor from Slack and ends the chat with a ✅ |
 | [`@boldare/askdare-ai-sdk`](https://www.npmjs.com/package/@boldare/askdare-ai-sdk) | askdare's backend behind the Vercel AI SDK's `useChat`: a transport for a chat built with the AI SDK, AI Elements or assistant-ui |
 | [`@boldare/askdare-ag-ui`](https://www.npmjs.com/package/@boldare/askdare-ag-ui) | askdare's backend behind AG-UI clients: an agent for assistant-ui's AG-UI runtime or CopilotKit |
+| [`@boldare/askdare-anthropic`](https://www.npmjs.com/package/@boldare/askdare-anthropic) | Bots on Claude, straight from Anthropic's API with its official SDK: text, tools, reply options, prompt caching and `doctor` |
 
 ## Requirements
 
