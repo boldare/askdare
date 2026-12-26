@@ -48,9 +48,11 @@ export async function* respond(client: Anthropic, call: ModelCall): AsyncGenerat
       received = true;
     });
   } catch (error) {
+    // Both checks stay: this SDK raises a 400 only before the first event, but once an event went
+    // out, the visitor may have seen part of this answer, and a second call would repeat it.
     if (received || call.signal.aborted || !isPrefixRefusal(error)) throw error;
     console.warn(
-      "[askdare] Anthropic refused Claude's reasoning from earlier turns of a conversation (HTTP 400). askdare sent the call again without it, and leaves it out from now on.",
+      "[askdare] Anthropic refused Claude's reasoning from earlier turns of a conversation (HTTP 400). askdare sent the call again without that reasoning.",
     );
     yield* answer(client, buildRequest(call, { stripEarlierTurns: true }), call, true, () => {});
   }

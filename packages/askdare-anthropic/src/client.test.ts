@@ -20,11 +20,14 @@ describe("the SDK's client", () => {
     expect(client.credentials).toBeNull();
   });
 
-  it('sends to the given address, logs nothing, and traces nothing', () => {
+  it('sends to the given address, and logs nothing', () => {
     const client = anthropicClient(KEY, FAKE_BASE_URL);
     expect(client.baseURL).toBe(FAKE_BASE_URL);
     expect(client.logLevel).toBe('off');
-    expect(client.openTelemetry).toMatchObject({
+  });
+
+  it('turns off spans and trace context, which the variables turn on with conversations in spans', () => {
+    expect(anthropicClient(KEY, FAKE_BASE_URL).openTelemetry).toMatchObject({
       propagation: false,
       traces: { enabled: false, contentMode: 'metadata_only' },
     });

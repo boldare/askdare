@@ -4,10 +4,16 @@ import { ForeignOriginError, MissingKeyError, UnexpectedStopError } from './erro
 
 /** How much of the API's message is read: it is matched, never kept or printed. */
 const READ_CHARS = 2_000;
-/** An account without credits answers 400, not 402 (S15). */
 const NO_CREDITS = /credit balance is too low/i;
 /** Not recorded yet: the wording Anthropic's docs give for a prompt over the context window. */
 const TOO_LONG = /prompt is too long|exceeds? the (model's )?context (window|limit)/i;
+
+/** Whether Anthropic's error says the account has no credits. It comes as a 400, not a 402 (S15). */
+export function isOutOfCredits(error: unknown): boolean {
+  return (
+    error instanceof APIError && NO_CREDITS.test((error.apiMessage ?? '').slice(0, READ_CHARS))
+  );
+}
 
 const KEY_ADVICE =
   'Anthropic refused the API key. Check ANTHROPIC_API_KEY or the apiKey given to anthropic(), and that the key is active.';
@@ -96,7 +102,7 @@ function classified(error: unknown): ModelFailure {
   const message = (error.apiMessage ?? '').slice(0, READ_CHARS);
   if (status >= 300 && status < 400) return configuration(ADVICE.redirect);
   if (status === 400) {
-    if (NO_CREDITS.test(message)) return configuration(ADVICE.noCredits);
+    if (isOutOfCredits(error)) return configuration(ADVICE.noCredits);
     if (TOO_LONG.test(message)) return { kind: 'too_long', ...fields };
     return configuration(ADVICE.badRequest);
   }

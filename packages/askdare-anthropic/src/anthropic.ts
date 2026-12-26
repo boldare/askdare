@@ -15,9 +15,10 @@ import { type AnthropicOptions, checkedOptions } from './options';
  *
  * A provider function can return it for some bots only, or one per key. Return the same handle
  * while the key is the same, since each handle has its own client. It needs a conversation store
- * of your own, and bots that use what Claude doesn't have here are refused: at startup, or with a
- * provider function when the bot first gets it. Throws a `TypeError` for a bad option, without
- * printing the key.
+ * of your own. A bot that uses what Claude doesn't have here is refused at startup, or with a
+ * provider function when the bot first gets it. A missing store and attachments without `files`
+ * are refused at startup either way. Throws a `TypeError` for a bad option, without printing the
+ * key.
  */
 export function anthropic(options?: AnthropicOptions): ModelProvider {
   return modelProvider(anthropicAdapter(checkedOptions(options)));

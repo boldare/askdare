@@ -108,7 +108,11 @@ describe('diagnose (ADR-0047, decision 4)', () => {
     );
     const [model, count] = await checks();
     expect(model?.status).toBe('ok');
-    expect(count).toMatchObject({ status: 'fail', fix: expect.stringMatching(/Add credits/) });
+    expect(count).toEqual({
+      status: 'fail',
+      title: 'The Anthropic account has no credits left (HTTP 400).',
+      fix: expect.stringMatching(/Add credits/),
+    });
   });
 
   it('finds a model or setting that refuses the request', async () => {

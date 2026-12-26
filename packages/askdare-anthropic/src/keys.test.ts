@@ -149,6 +149,39 @@ describe('what a request carries (ADR-0047, decision 7)', () => {
     await diagnose(adapter);
     for (const spy of written) expect(spy).not.toHaveBeenCalled();
   });
+
+  it("starts no span in an app's tracer, so no conversation reaches its traces", async () => {
+    // Where every copy of the OpenTelemetry API 1.x registers an app's tracer, and the SDK looks.
+    const registry = Symbol.for('opentelemetry.js.api.1');
+    const before: unknown = Reflect.get(globalThis, registry);
+    const started: string[] = [];
+    const span = {
+      isRecording: () => true,
+      spanContext: () => ({ traceId: '1'.repeat(32), spanId: '1'.repeat(16), traceFlags: 1 }),
+      setAttribute: () => span,
+      setAttributes: () => span,
+      addEvent: () => span,
+      setStatus: () => span,
+      updateName: () => span,
+      recordException: () => {},
+      end: () => {},
+    };
+    const tracer = {
+      startSpan: (name: string) => {
+        started.push(name);
+        return span;
+      },
+    };
+    Reflect.set(globalThis, registry, { version: '1.10.0', trace: { getTracer: () => tracer } });
+    try {
+      expect((await played(testAdapter(), modelCall())).error).toBeUndefined();
+      await diagnose();
+    } finally {
+      Reflect.set(globalThis, registry, before);
+    }
+    expect(fake().requests).toHaveLength(3);
+    expect(started).toEqual([]);
+  });
 });
 
 describe('the key (ADR-0047, decision 7)', () => {

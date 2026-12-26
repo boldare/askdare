@@ -71,7 +71,7 @@ Return the same handle while the key is the same: each handle has its own client
 
 ## Refused at startup
 
-A bot that uses what askdare doesn't offer on Claude is refused when the app starts. With a provider function, it answers `bot_unavailable` from its first message instead, except without a conversation store, which a provider function needs at startup anyway. Refused:
+A bot that uses what askdare doesn't offer on Claude is refused when the app starts. With a provider function, it answers `bot_unavailable` from its first message instead, except without a conversation store or with attachments but no `files`: a provider function needs those at startup anyway. Refused:
 
 - no conversation store of your own
 - `knowledge.vectorStoreId` and `webSearch`
@@ -103,7 +103,7 @@ The warning holds neither the instructions nor the conversation. Put such facts 
 ## Keys
 
 - **The key lives in the handle's closure.** Printing the handle shows none, and neither does anything askdare logs or reports.
-- **It reads `ANTHROPIC_API_KEY` only when no `apiKey` is given,** and none of the SDK's other variables: not its base URL, custom headers, log level or tracing, and no other credential. A key in code is the SDK client's only credential.
+- **It reads `ANTHROPIC_API_KEY` only when no `apiKey` is given,** and honours none of the SDK's other variables: not its base URL, custom headers, log level or tracing, and no other credential. A key in code is the SDK client's only credential.
 - **Only known headers go out:** the SDK's own, the API version the SDK was built for, and last the key's `Authorization` header. Any other, such as one from `ANTHROPIC_CUSTOM_HEADERS`, is dropped. A request to another address than `baseURL` never leaves, and redirects aren't followed.
 
 ## Errors

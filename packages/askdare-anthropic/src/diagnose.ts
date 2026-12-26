@@ -1,7 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { APIConnectionError, APIError } from '@anthropic-ai/sdk';
 import type { AdapterDiagnoseRequest, ModelAdapter } from '@boldare/askdare';
-import { classifyAnthropic } from './classify';
+import { classifyAnthropic, isOutOfCredits } from './classify';
 import { MissingKeyError } from './errors';
 import { CLAUDE_EFFORTS } from './request';
 
@@ -119,7 +119,9 @@ export async function diagnoseAnthropic(
     if (failure.kind === 'configuration' && statusOf(error) === 400) {
       checks.push({
         status: 'fail',
-        title: `Anthropic refused a request with a system message on ${model} (HTTP 400).`,
+        title: isOutOfCredits(error)
+          ? 'The Anthropic account has no credits left (HTTP 400).'
+          : `Anthropic refused a request with a system message on ${model} (HTTP 400).`,
         fix: failure.advice,
       });
     } else {
