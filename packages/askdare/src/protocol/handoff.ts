@@ -155,7 +155,7 @@ export function isHandoffLink(value: unknown): value is { url: string; label: st
   return isHandoffLinkUrl(url) && isHandoffLinkLabel(label);
 }
 
-/** The words in `value` that pass these rules, as a fresh object; the others are dropped. */
+/** The words in `value` that pass these rules, as a fresh object. The others are dropped. */
 export function handoffWordsOf(value: unknown): HandoffWords {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
   const { message, link } = value as Record<string, unknown>;

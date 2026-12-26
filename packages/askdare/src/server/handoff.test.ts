@@ -1624,3 +1624,37 @@ describe('while nobody is available (ADR-0056)', () => {
     expect(JSON.stringify(leads).replace(`${MARK} value`, '')).not.toContain(MARK);
   });
 });
+
+describe("the model's call while nobody is available (ADR-0056)", () => {
+  it("shows the bot's handoff form for a message, with words from functions in the turn's language", async () => {
+    const handler = makeHandler([
+      define({
+        handoff: {
+          form: 'contact',
+          available: () => false,
+          unavailable: {
+            message: ({ locale }) => (locale === 'pl' ? 'Wracamy o 9.' : 'Back at 9.'),
+            link: async () => ({ url: 'https://example.com/book', label: { pl: 'Umów' } }),
+          },
+        },
+        forms: [contact],
+        widget: { locale: 'auto' },
+      }),
+    ]);
+    let result: unknown;
+    script = async (request) => {
+      result = await request.handoff?.run({
+        callId: 'call_m',
+        arguments: '{"reason":"visitor_asked"}',
+      });
+    };
+    await converse(handler, { locale: 'pl' });
+    expect(result).toEqual({
+      state: 'requested',
+      form: { name: 'contact', handle: expect.any(String), purpose: 'message' },
+      message: 'Wracamy o 9.',
+      link: { url: 'https://example.com/book', label: 'Umów' },
+    });
+    expect(errors).toEqual([]);
+  });
+});

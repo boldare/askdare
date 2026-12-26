@@ -1590,7 +1590,7 @@ describe('a ModelCall while nobody is available (ADR-0056, as built in 0.10-u1)'
       expect(sent.instructions).toBe(
         `${shown.adapter.calls[0]?.instructions}\n\n${HIDDEN_HANDOFF_RULE}`,
       );
-      // An adapter still sends every tool; the call is answered without running.
+      // An adapter still sends every tool. The call is answered without running.
       expect(sent.tools.map((tool) => tool.name)).toContain('handoff');
     }
     expect(hidden.adapter.calls.map((sent) => sent.note)).toEqual([
