@@ -209,10 +209,10 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
    - a new chat left alone for the bot's `waitMinutes` (set it to 1 to wait less): the next `live '' live` answers `"missed"`, and the thread says nobody joined in time.
 
    Then check `slackAvailability` on the same bot, which has no form. In `askdare.config.ts`, add `available: slackAvailability({ token: process.env.SLACK_BOT_TOKEN ?? '', people: ['<your member ID>'], cacheSeconds: 10, doNotDisturb: 'unavailable' })` to its `handoff`, with `slackAvailability` imported from `@boldare/askdare-slack`. Start a new conversation for each line (the `T` and `R` lines above), then `live '' handoff`, and record each in the pull request:
-   - while you are active in Slack: `{"state":"waiting"}`;
-   - **Set yourself as away** in Slack's menu under your picture, wait 10 seconds: `{"state":"unavailable"}`, and nothing new in the channel;
-   - back to active, with a notification schedule (**Preferences**, **Notifications**) that covers now: `{"state":"unavailable"}`;
-   - with no schedule that covers now, pause notifications by hand: record what happened. Slack doesn't show an app such a pause, so `waiting` is expected;
+   - while you are active in Slack: `{"state":"waiting"}`.
+   - **Set yourself as away** in Slack's menu under your picture, wait 10 seconds: `{"state":"unavailable"}`, and nothing new in the channel.
+   - back to active, with a notification schedule (**Preferences**, **Notifications**) that covers now: `{"state":"unavailable"}`.
+   - with no schedule that covers now, pause notifications by hand: record what happened. Slack doesn't show an app such a pause, so `waiting` is expected.
    - quit Slack on the computer and keep only the phone app open: record whether you stayed active.
 8. **Clean up:** stop the tunnel, remove the worktree, and in the app's settings remove the Request URL or delete the app.
 
