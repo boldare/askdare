@@ -5,7 +5,7 @@
  *   ANTHROPIC_API_KEY=… pnpm smoke packages/askdare-anthropic
  *
  * `SMOKE_ANTHROPIC_MODEL` picks the model. The default is Sonnet 5.6, since Haiku's defaults hide a
- * broken prefix (S15). It drives the adapter itself, not `createChatHandler`: the smoke job has no
+ * broken prefix (S15). It drives the adapter itself, not core's chat route: the smoke job has no
  * build step, and its config aliases only `@boldare/askdare` and its `./testing` entry.
  *
  * A run makes about 12 short paid calls and 4 free ones. Estimated from list prices, not measured:
