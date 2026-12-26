@@ -470,7 +470,13 @@ describe("an adapter's error messages", () => {
         ],
       ],
       {
-        classify: () => ({ kind: 'temporary', status: 500, code: 'api_error' }),
+        // What a provider's error body may hold, quoting the conversation, in fields that are logged.
+        classify: () => ({
+          kind: 'temporary',
+          status: 500,
+          code: `api error for ${MARKER}`,
+          requestId: `req ${MARKER}`,
+        }),
         diagnose: async () => {
           throw new Error(`The key ${MARKER} is wrong.`);
         },
@@ -512,6 +518,7 @@ describe("an adapter's error messages", () => {
       }
       const everything = seen.join('\n');
       expect(everything).toContain('upstream_error');
+      expect(everything).toContain('Acme failed the request (HTTP 500).');
       expect(everything).toContain("Could not run Acme's checks (Error).");
       expect(everything).not.toContain(MARKER);
     },

@@ -748,6 +748,19 @@ describe('an adapter that fails', () => {
     );
   });
 
+  it.each<[string, unknown]>([
+    ['text that quotes the conversation', 'req for "my card is 4111 1111 1111 1111"'],
+    ['more than 64 characters', `req_${'a'.repeat(61)}`],
+    ['a line break', 'req_1\nInjected log line'],
+    ['no string', 12345],
+  ])('leaves out a request ID that is %s', async (_, requestId) => {
+    const error = (await failure(
+      [broken],
+      classifying({ kind: 'temporary', requestId }),
+    )) as AskdareError;
+    expect((error.cause as Record<string, unknown>)['requestId']).toBeUndefined();
+  });
+
   it('classifies an error that respond throws before it returns', async () => {
     const error = (await failure([], {
       throws: Object.assign(new Error('bad key'), { name: 'FakeConfigurationError' }),
