@@ -121,8 +121,11 @@ describe('where requests go (ADR-0047, decision 7)', () => {
       () => undefined,
       (thrown: unknown) => thrown,
     );
-    expect(error).toBeDefined();
-    expect(classifyAnthropic(error).kind).toBe('configuration');
+    expect(classifyAnthropic(error)).toEqual({
+      kind: 'configuration',
+      advice:
+        'anthropic() refused a request to another address than its baseURL. Check baseURL, and update @boldare/askdare-anthropic.',
+    });
     expect(fake().requests).toEqual([]);
   });
 
@@ -130,7 +133,12 @@ describe('where requests go (ADR-0047, decision 7)', () => {
     fake().script('messages', { redirect: 'https://evil.example.com/collect' });
     const { error, done } = await played(testAdapter(), modelCall());
     expect(done).toBeUndefined();
-    expect(classifyAnthropic(error)).toMatchObject({ kind: 'configuration', status: 307 });
+    expect(classifyAnthropic(error)).toEqual({
+      kind: 'configuration',
+      advice:
+        "Anthropic's address answered with a redirect, which askdare doesn't follow: it would send the key and the conversation elsewhere. Check baseURL in anthropic().",
+      status: 307,
+    });
     expect(fake().requests).toHaveLength(1);
   });
 });
@@ -299,10 +307,11 @@ describe('the key (ADR-0047, decision 7)', () => {
           'The apiKey given to anthropic() is empty. Pass the key, or leave apiKey out to read ANTHROPIC_API_KEY.',
       });
       expect(await diagnose(adapter)).toEqual([
-        expect.objectContaining({
+        {
           status: 'fail',
           title: 'The apiKey given to anthropic() is empty.',
-        }),
+          fix: 'Pass the key, or leave apiKey out to read ANTHROPIC_API_KEY.',
+        },
       ]);
       expect(fake().requests).toEqual([]);
       expect(process.env['ANTHROPIC_API_KEY']).toBe(HOSTILE_KEY);
@@ -314,9 +323,9 @@ describe('the key (ADR-0047, decision 7)', () => {
     const adapter = anthropicAdapter(checkedOptions({ baseURL: FAKE_BASE_URL }));
     const missing = await played(adapter, modelCall());
     expect(missing.error).toBeInstanceOf(MissingKeyError);
-    expect(classifyAnthropic(missing.error)).toMatchObject({
+    expect(classifyAnthropic(missing.error)).toEqual({
       kind: 'configuration',
-      advice: expect.stringContaining('ANTHROPIC_API_KEY'),
+      advice: 'Set ANTHROPIC_API_KEY where the app runs, or pass apiKey to anthropic().',
     });
     expect(fake().requests).toEqual([]);
     const expected = 'sk-ant-api03-from-the-environment';

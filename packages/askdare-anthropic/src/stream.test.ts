@@ -7,13 +7,16 @@ import {
   refusedAfterText,
   stoppedWith,
   textBlock,
+  toolUse,
   withPingAndUnknown,
 } from './built-events';
+import { sha256 } from './canonical-json';
 import { classifyAnthropic } from './classify';
 import { type Answer, FAKE_MODEL, fixture, type StreamEvent } from './fake-anthropic';
 import { useHostileEnvironment } from './hostile-environment';
 import { nativeData } from './native-data';
-import { modelCall, played, testAdapter, useFakeAnthropic } from './test-kit';
+import { buildRequest } from './request';
+import { INSTRUCTIONS, modelCall, played, testAdapter, useFakeAnthropic } from './test-kit';
 
 /* ADR-0047, decisions 4 and 8: what a streamed answer yields and what of it is stored. */
 
@@ -191,16 +194,32 @@ describe('each stop reason (ADR-0047, decision 4)', () => {
   it('ends an answer with end, its final answer and the native item that covers it', async () => {
     const { done, text } = await play({ fixture: 'sonnet-end_turn-thinking+text' });
     expect(done?.stop).toBe('end');
-    const [message] = ofType(done?.items, 'message');
-    expect(message).toMatchObject({ role: 'assistant', phase: 'final_answer' });
-    const [native] = ofType(done?.items, 'native');
-    expect(native).toMatchObject({
+    const [message, native, ...rest] = done?.items ?? [];
+    expect(rest).toEqual([]);
+    expect(text.length).toBeGreaterThan(0);
+    expect(message).toEqual({
+      id: expect.stringMatching(/^itm_\w+_message$/),
+      type: 'message',
+      role: 'assistant',
+      phase: 'final_answer',
+      parts: [{ type: 'text', text }],
+    });
+    expect(native).toEqual({
+      id: expect.stringMatching(/^itm_\w+_native$/),
+      type: 'native',
       provider: 'anthropic',
       family: FAKE_MODEL,
       covers: [message?.id],
+      data: expect.anything(),
     });
-    expect(nativeOf(done?.items)).toMatchObject({ v: 1, previous: null });
-    expect(text.length).toBeGreaterThan(0);
+    const data = nativeOf(done?.items);
+    expect(data?.content.map((block) => block.type)).toEqual(['thinking', 'text']);
+    expect({ ...data, content: undefined }).toEqual({
+      v: 1,
+      prefix: buildRequest(modelCall()).prefix,
+      previous: null,
+      system: sha256(INSTRUCTIONS),
+    });
   });
 
   it('stops for tool calls with the text as commentary, each call, and a native item for all', async () => {
@@ -239,6 +258,30 @@ describe('each stop reason (ADR-0047, decision 4)', () => {
     expect(ofType(done?.items, 'call')).toEqual([]);
     expect(nativeOf(done?.items)?.content.map((block) => block.type)).toEqual(['thinking', 'text']);
   });
+
+  it.each([
+    ['a list', '["Oslo"]'],
+    ['a string', '"Oslo"'],
+    ['null', 'null'],
+  ])(
+    'stores the arguments of a call whose input is %s as streamed, and its input as exactly {}',
+    async (_, json) => {
+      const { done } = await play({
+        events: [messageStart(), ...toolUse(0, 'get_weather', {}, json), ...messageEnd('tool_use')],
+      });
+      const [call] = ofType(done?.items, 'call');
+      expect(call?.arguments).toBe(json);
+      expect(nativeOf(done?.items)?.content).toEqual([
+        {
+          type: 'tool_use',
+          id: call?.callId,
+          name: 'get_weather',
+          input: {},
+          caller: { type: 'direct' },
+        },
+      ]);
+    },
+  );
 
   it('declines with only the text it streamed: no call and no native item', async () => {
     const { done, text } = await play({ events: refusedAfterText() });
@@ -307,7 +350,7 @@ describe('each stop reason (ADR-0047, decision 4)', () => {
   it('throws for a context window that ran out, as too_long', async () => {
     const { done, error } = await play({ events: stoppedWith('model_context_window_exceeded') });
     expect(done).toBeUndefined();
-    expect(classifyAnthropic(error)).toMatchObject({
+    expect(classifyAnthropic(error)).toEqual({
       kind: 'too_long',
       code: 'model_context_window_exceeded',
     });

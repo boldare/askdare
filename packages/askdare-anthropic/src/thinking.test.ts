@@ -313,7 +313,12 @@ describe('a refusal of the prefix check (ADR-0047, decision 3, rule 6)', () => {
     const result = await played(chat.adapter, modelCall({ items: chat.items }));
     expect(fake().messages().length - before).toBe(1);
     expect(result.events.length).toBeGreaterThan(0);
-    expect(result.error).toBeDefined();
+    // An `error` event has no status, so it is temporary whatever it says.
+    expect(classifyAnthropic(result.error)).toEqual({
+      kind: 'temporary',
+      code: 'invalid_request_error',
+      requestId: expect.stringMatching(/^req_fake_\d+$/),
+    });
     expect(warned).not.toHaveBeenCalled();
   });
 });

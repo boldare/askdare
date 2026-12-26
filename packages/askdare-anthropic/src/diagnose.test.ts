@@ -56,8 +56,14 @@ describe('diagnose (ADR-0047, decision 4)', () => {
   it('checks the model, then counts a request with a system message', async () => {
     expect(await checks()).toEqual([MODEL_OK, COUNT_OK]);
     const [model, count] = fake().requests;
-    expect(model).toMatchObject({ method: 'GET', url: `${FAKE_BASE_URL}/v1/models/${FAKE_MODEL}` });
-    expect(count?.url).toBe(`${FAKE_BASE_URL}/v1/messages/count_tokens`);
+    expect([model?.method, model?.url]).toEqual([
+      'GET',
+      `${FAKE_BASE_URL}/v1/models/${FAKE_MODEL}`,
+    ]);
+    expect([count?.method, count?.url]).toEqual([
+      'POST',
+      `${FAKE_BASE_URL}/v1/messages/count_tokens`,
+    ]);
     expect(count?.body).toEqual({
       model: FAKE_MODEL,
       system: 'You answer questions about this website. Be brief.',

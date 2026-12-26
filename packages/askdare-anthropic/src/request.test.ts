@@ -49,7 +49,8 @@ const answer = (id: string, text: string): StoredItem => ({
 describe('the request (ADR-0047, decisions 3 and 4)', () => {
   it('sends the model, the instructions as system, the pseudonym and a 5-minute cache', () => {
     const { body } = buildRequest(modelCall({ endUser: 'ab'.repeat(32) }));
-    expect(body).toMatchObject({
+    const { model, system, cache_control, metadata } = body;
+    expect({ model, system, cache_control, metadata }).toEqual({
       model: FAKE_MODEL,
       system: [{ type: 'text', text: INSTRUCTIONS }],
       cache_control: { type: 'ephemeral' },
