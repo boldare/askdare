@@ -137,8 +137,6 @@ async function resolve(
   try {
     // A synchronous throw rejects it too.
     const call = new Promise<unknown>((done) => done(resolver(context)));
-    // It may still reject after the deadline, with nobody waiting for it.
-    call.catch(() => undefined);
     returned = await Promise.race([call, deadline]);
   } catch {
     return fail(
