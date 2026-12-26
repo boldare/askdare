@@ -1,6 +1,6 @@
 # Keeping chat data in the EU
 
-This recipe is for operators who must keep chat data in the EU. It names the setup that keeps each part of askdare in an EU region, what each model route covers and what still leaves the region. It describes settings and isn't legal advice: see [Compliance](compliance.md) for what the law asks of you. The vendor facts below were read on 2026-12-25, and Anthropic's on 2026-12-24. Check them again before you rely on them. Only one route gets setup steps: OpenAI's EU endpoint with your own store.
+This recipe is for operators who must keep chat data in the EU. It names the setup that keeps each part of askdare in an EU region, what each model route covers and what still leaves the region. It describes settings and isn't legal advice: see [Compliance](compliance.md) for what the law asks of you. The vendor facts below were read on 2026-12-26. Check them again before you rely on them. Only one route gets setup steps: OpenAI's EU endpoint with your own store.
 
 ## The parts
 
@@ -23,41 +23,41 @@ Choose a region in the EU for each of these. Which regions each vendor offers is
 | --- | --- | --- |
 | OpenAI, EU project | Stored and processed in Europe for responses, embeddings, moderation and transcription. Files and vector stores are stored there but not processed there | In part, on 2026-11-26 |
 | Azure OpenAI | Data Zone deployments in the EU are processed in EU member nations | Not tested with askdare |
-| A local model (Ollama) | No region in its docs. Responses runs stateless only | Not tested with askdare |
+| A local model (Ollama) | Wherever you run it. Its docs name no region. Responses runs stateless only | Not tested with askdare |
 | OpenRouter's EU address | Providers in Europe, the UK and Switzerland included | Not tested with askdare |
 | Anthropic directly | No EU option | Nothing to test |
 
 ### OpenAI, EU project
 
-- **The vendor's docs** ([data residency](https://developers.openai.com/api/docs/guides/data-residency), read on 2026-12-25): the base URL `https://eu.api.openai.com/v1` serves the EEA and Switzerland. Only eligible organizations get it. OpenAI's sales team makes an organization eligible and gives no criteria. You choose the region when you create a project, it needs a key of that project, and it can't be changed later. `/v1/responses` (file search and web search included), `/v1/chat/completions`, `/v1/embeddings`, `/v1/moderations` and `/v1/audio/transcriptions` are stored and processed in Europe. The GPT-6 family is listed for Responses with no exceptions for Europe. `/v1/files`, `/v1/vector_stores` and file uploads are stored in Europe but not processed there. `/v1/conversations` is in neither table.
+- **The vendor's docs** ([data residency](https://developers.openai.com/api/docs/guides/data-residency), read on 2026-12-26): the base URL `https://eu.api.openai.com/v1` serves the EEA and Switzerland. Only eligible organizations get it. OpenAI's sales team makes an organization eligible and gives no criteria. You choose the region when you create a project, it needs a key of that project, and it can't be changed later. `/v1/responses` (file search and web search included), `/v1/chat/completions`, `/v1/embeddings`, `/v1/moderations` and `/v1/audio/transcriptions` are stored and processed in Europe. The GPT-6 family is listed for Responses in Europe. Fast mode isn't available there for GPT-6 Astra and GPT-6 Sol. `/v1/files`, `/v1/vector_stores` and file uploads are stored in Europe but not processed there. `/v1/conversations` is in neither table.
 - **Tested with askdare:** in part, on 2026-11-26. `OPENAI_BASE_URL` sends askdare's requests to `eu.api.openai.com`, and a key from a Global project gets 401. A full run with a key from an EU project: not run yet (2026-12-26).
 - **A test needs** a key from a project created in the EU region.
-- **Don't count on** every organization getting it, or on image input without OpenAI's additional approval. System data stays outside residency: account, billing, usage statistics, metadata and the schema of structured output. Prices aren't the global ones: regional processing costs 10 % more for models released on or after 2026-03-05 ([pricing](https://developers.openai.com/api/docs/pricing), read on 2026-12-25).
+- **Don't count on** every organization getting it, or on image input without OpenAI's additional approval. System data stays outside residency: account, billing, usage statistics, metadata and the schema of structured output. Prices aren't the global ones: regional processing costs 10 % more for models released on or after 2026-03-05 ([pricing](https://developers.openai.com/api/docs/pricing), read on 2026-12-26).
 
 ### Azure OpenAI
 
-- **The vendor's docs** (Microsoft Foundry, read on 2026-12-25): the [Data Zone Standard table](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) for Europe marks eight GPT-6 models: GPT-6 Astra, Luna and Sol, GPT-6.1 Sol and Terra, GPT-6.2 Astra and Sol, and GPT-6.3 Astra. A Data Zone deployment in the EU is processed in any EU member nation. Data at rest stays in the resource's geography. The [Responses how-to](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses) shows `store: false` with encrypted reasoning on the `/openai/v1/` address.
+- **The vendor's docs** (Microsoft Foundry, read on 2026-12-26): the [Data Zone Standard table](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) for Europe marks eight GPT-6 models: GPT-6 Astra, Luna and Sol, GPT-6.1 Sol and Terra, GPT-6.2 Astra and Sol, and GPT-6.3 Astra. A Data Zone deployment in the EU is processed in any EU member nation. Data at rest stays in the resource's geography. The [Responses how-to](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses) shows `store: false` with encrypted reasoning on the `/openai/v1/` address.
 - **Tested with askdare:** Not tested with askdare. askdare has no Azure profile, and this page gives no setup steps.
 - **A test needs** the probes of [S6b](https://github.com/boldare/askdare/blob/main/spikes/s6b-open-responses/FINDINGS.md), then a live run on a resource in the EU.
 - **Don't count on** Global deployments, which are processed in any region where the model is deployed. Or on attachments through Azure's files: the file purpose `user_data` isn't supported, so use a file store. Or on a given model in a given region: check the table. Dictation and moderation weren't checked. Flagged prompts may be stored for human review in the resource's geography ([data privacy](https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy)).
 
 ### A local model (Ollama)
 
-- **The vendor's docs** ([OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility), read on 2026-12-25): `/v1/responses` since 0.13.3, stateless only. Its supported fields don't list `store` or `tool_choice`, which askdare's turns send.
+- **The vendor's docs** ([OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility), read on 2026-12-26): `/v1/responses` since 0.13.3, stateless only. Its supported fields don't list `store` or `tool_choice`, which askdare's turns send.
 - **Tested with askdare:** Not tested with askdare. [ADR-0026](adr/0026-provider-path.md) lists local servers as not verified, and this page gives no setup steps.
 - **A test needs** a machine that runs a capable model with tools, and the probes of [S6b](https://github.com/boldare/askdare/blob/main/spikes/s6b-open-responses/FINDINGS.md).
-- **Don't count on** quality or speed. Or on nothing leaving the machine: askdare hasn't checked where an install sends requests.
+- **Don't count on** quality or speed. Or on nothing leaving the machine: askdare hasn't checked where an install sends requests, and Ollama also has a cloud endpoint, `https://ollama.com/v1`.
 
 ### OpenRouter's EU address
 
-- **The vendor's docs** ([in-region routing](https://openrouter.ai/docs/guides/features/in-region-routing), read on 2026-12-25): `https://eu.openrouter.ai/api/v1`, on the Business and Enterprise plans, with the same key. Prompts are decrypted in the EU and sent only to providers in Europe, which here includes the UK and Switzerland. A request fails when no eligible provider serves the model. Files and web fetch are refused on this address. Account, billing, security and abuse-monitoring records may be handled in the US.
+- **The vendor's docs** ([in-region routing](https://openrouter.ai/docs/guides/features/in-region-routing), read on 2026-12-26): `https://eu.openrouter.ai/api/v1`, on the Business and Enterprise plans, with the same key. Prompts are decrypted in the EU and sent only to providers in Europe, which here includes the UK and Switzerland. A request fails when no eligible provider serves the model. Files and web fetch are refused on this address. Account, billing, security and abuse-monitoring records may be handled in the US.
 - **Tested with askdare:** Not tested with askdare. The address goes in `openRouter()`'s [`baseURL` option](providers.md#options).
 - **A test needs** a key on a Business or Enterprise plan.
 - **Don't count on** the default address keeping data in Europe, or on providers only in the EU.
 
 ### Anthropic directly
 
-- **The vendor's docs**, as [ADR-0047](adr/0047-native-adapters-and-state.md) records them (read on 2026-12-24): inference runs `global` or `us`, and data at rest is `us` only. There is no EU option.
+- **The vendor's docs** ([data residency](https://platform.claude.com/docs/en/manage-claude/data-residency), read on 2026-12-26): inference runs `global` or `us`, and data at rest is `us` only. There is no EU option.
 - **Tested with askdare:** nothing to test.
 - **Don't count on** another way to Claude in askdare 0.10. It has no route through Amazon Bedrock or Google Cloud (ADR-0047, decision 4).
 
@@ -111,7 +111,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **A `services` entry or `openaiEmbedder()` with a key or address of its own.** It goes where those point.
 - **Everyone in [Subprocessors](privacy.md#subprocessors) you turn on:** handoff receivers, Slack, HubSpot, Zendesk, `onLead`, MCP servers, Cloudflare for the human check, error monitoring and tracing. Also your own hooks and tools, such as `onTranscript`. Their region is yours to check.
 
-An EU project doesn't bring Zero Data Retention or Modified Abuse Monitoring. Each is a separate approval at OpenAI ([your data](https://developers.openai.com/api/docs/guides/your-data), read on 2026-12-25). Without them, OpenAI keeps abuse logs for up to 30 days.
+An EU project doesn't bring Zero Data Retention or Modified Abuse Monitoring. Each is a separate approval at OpenAI ([your data](https://developers.openai.com/api/docs/guides/your-data), read on 2026-12-26). Without them, OpenAI keeps abuse logs for up to 30 days. With either, it still scans image and file inputs for child sexual abuse material and keeps what it flags for manual review.
 
 ## What was tested
 
@@ -121,13 +121,13 @@ An EU project doesn't bring Zero Data Retention or Modified Abuse Monitoring. Ea
 
 ## Sources
 
-- OpenAI, [data residency](https://developers.openai.com/api/docs/guides/data-residency), read on 2026-12-25
-- OpenAI, [your data](https://developers.openai.com/api/docs/guides/your-data), read on 2026-12-25
-- OpenAI, [pricing](https://developers.openai.com/api/docs/pricing), read on 2026-12-25
-- Microsoft, [region availability of models sold directly by Azure](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability), read on 2026-12-25
-- Microsoft, [Responses API in Azure OpenAI](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses), read on 2026-12-25
-- Microsoft, [data, privacy and security for Azure OpenAI](https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy), read on 2026-12-25
-- OpenRouter, [in-region routing](https://openrouter.ai/docs/guides/features/in-region-routing), read on 2026-12-25
-- OpenRouter, [OpenRouter for business in the EU](https://openrouter.ai/business/eu), read on 2026-12-25
-- Ollama, [OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility), read on 2026-12-25
-- Anthropic, [data residency](https://platform.claude.com/docs/en/manage-claude/data-residency), read on 2026-12-24, as recorded in [ADR-0047](adr/0047-native-adapters-and-state.md)
+- OpenAI, [data residency](https://developers.openai.com/api/docs/guides/data-residency), read on 2026-12-26
+- OpenAI, [your data](https://developers.openai.com/api/docs/guides/your-data), read on 2026-12-26
+- OpenAI, [pricing](https://developers.openai.com/api/docs/pricing), read on 2026-12-26
+- Microsoft, [region availability of models sold directly by Azure](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability), read on 2026-12-26
+- Microsoft, [Responses API in Azure OpenAI](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses), read on 2026-12-26
+- Microsoft, [data, privacy and security for Azure OpenAI](https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy), read on 2026-12-26
+- OpenRouter, [in-region routing](https://openrouter.ai/docs/guides/features/in-region-routing), read on 2026-12-26
+- OpenRouter, [OpenRouter for business in the EU](https://openrouter.ai/business/eu), read on 2026-12-26
+- Ollama, [OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility), read on 2026-12-26
+- Anthropic, [data residency](https://platform.claude.com/docs/en/manage-claude/data-residency), read on 2026-12-26
