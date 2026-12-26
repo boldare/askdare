@@ -14,7 +14,7 @@ Prices change often, so this page counts tokens, seconds and files. To turn them
 | Attachments | Images and PDF pages as input tokens, when they are sent | The token budgets, plus upload limits |
 | Voice input | Transcription, per minute of audio (some models bill by tokens instead) | Daily speech budgets in seconds |
 | Moderation | Nothing extra today: OpenAI's moderation endpoint is free. Each checked message adds one call and its latency | Only bots with `moderation` make the call |
-| `askdare doctor` | A 16-token response, plus one second of transcription for bots with voice, per bot and run | 3 runs a minute for the whole app |
+| `askdare doctor` | A 16-token response, plus one second of transcription for bots with voice, per bot and run. One free moderation request more for each bot that uses `services.moderation` | 3 runs a minute for the whole app |
 
 ## The worst case under the default limits
 

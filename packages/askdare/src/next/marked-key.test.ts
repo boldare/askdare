@@ -12,6 +12,7 @@ import { openRouter } from '../openai/profiles/open-router';
 import { dictation, doctor, message, pending, SECRET, settle } from './chat-test-kit';
 import {
   type ChatHandlerOptions,
+  type ChatHandlerServicesOptions,
   createChatHandler,
   type RouteHandler,
 } from './create-chat-handler';
@@ -57,6 +58,7 @@ const redirecting: Upstream = (authorization) =>
 interface Scenario {
   readonly bots: readonly ReturnType<typeof definition>[];
   readonly provider: NonNullable<ChatHandlerOptions['provider']>;
+  readonly services?: ChatHandlerServicesOptions;
   readonly upstream?: Upstream | 'unreachable';
   readonly action: 'message' | 'dictation' | 'doctor';
 }
@@ -71,6 +73,10 @@ const support = definition('support');
 const moderated = definition('support', { moderation: { model: 'omni-moderation' } });
 const voiced = definition('support', { voice: { model: 'gpt-transcribe', maxSeconds: 10 } });
 const models = { [MODEL]: {} };
+const servedBoth = {
+  voice: { model: 'gpt-transcribe', maxSeconds: 10 },
+  moderation: { model: 'omni-moderation' },
+};
 
 const statuses = [401, 402, 429, 500];
 const upstreams: [string, Upstream | 'unreachable'][] = [
@@ -162,6 +168,76 @@ const scenarios: [string, Scenario][] = [
       action: 'doctor',
     },
   ],
+  [
+    'a services.transcription function that throws',
+    {
+      bots: [voiced],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      services: { transcription: thrown },
+      action: 'dictation',
+    },
+  ],
+  [
+    'a services.moderation function that throws',
+    {
+      bots: [moderated],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      services: { moderation: async () => thrown() },
+      action: 'message',
+    },
+  ],
+  [
+    'a services function that returns the key',
+    {
+      bots: [moderated],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      services: { moderation: (() => OPENAI_KEY) as unknown as ModelProvider },
+      action: 'message',
+    },
+  ],
+  [
+    'openai({ apiKey }) as services.transcription answered 401',
+    {
+      bots: [voiced],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      services: { transcription: openai({ apiKey: OPENAI_KEY }) },
+      upstream: quoting(401),
+      action: 'dictation',
+    },
+  ],
+  [
+    'openai({ apiKey }) as services.moderation answered 401',
+    {
+      bots: [moderated],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      services: { moderation: openai({ apiKey: OPENAI_KEY }) },
+      upstream: quoting(401),
+      action: 'message',
+    },
+  ],
+  [
+    'the doctor over both services',
+    {
+      bots: [
+        definition('served', servedBoth),
+        definition('transcriber', servedBoth),
+        definition('moderator', servedBoth),
+        definition('key', servedBoth),
+      ],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      services: {
+        transcription: ({ botId }) =>
+          botId === 'transcriber' ? thrown() : openai({ apiKey: OPENAI_KEY }),
+        moderation: ({ botId }) => {
+          if (botId === 'moderator') return thrown();
+          if (botId === 'key') return OPENAI_KEY as unknown as ModelProvider;
+          return openai({ apiKey: OPENAI_KEY });
+        },
+      },
+      upstream: quoting(401),
+      action: 'doctor',
+    },
+  ],
 ];
 
 /** Everything a scenario left where someone could read it. */
@@ -205,6 +281,7 @@ async function run(scenario: Scenario, hooks: boolean): Promise<void> {
     bots: scenario.bots,
     conversations: memoryConversations(),
     provider: scenario.provider,
+    ...(scenario.services ? { services: scenario.services } : {}),
     ...(hooks
       ? {
           onError: (report) => void seen.push(show(report)),

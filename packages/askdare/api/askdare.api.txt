@@ -1764,9 +1764,9 @@ interface OpenAIProviderOptions {
  * A provider function can return a different one for each bot. Return the same handle while the
  * key is the same, since each handle has its own client.
  *
- * Vector stores, moderation, voice and web search run on that key. It needs a conversation store
- * that keeps items, and `files` for attachments. It never follows a redirect. See
- * docs/providers.md.
+ * Vector stores and web search run on that key, and so do moderation and voice unless
+ * `services` names another. It needs a conversation store that keeps items, and `files` for
+ * attachments. It never follows a redirect. See docs/providers.md.
  */
 export declare function openai(options?: OpenAIProviderOptions): ModelProvider;
 /** How one model behaves on OpenRouter. Copy a verified model's entry from the docs. */
@@ -1995,6 +1995,14 @@ interface ChatHandlerOptions {
   readonly provider?: ModelProvider | ((context: {
     readonly botId: string;
   }) => ModelProvider | Promise<ModelProvider>);
+  /**
+   * Who transcribes dictations and who moderates texts (ADR-0047, decision 6), such as
+   * `{ transcription: openai({ apiKey }), moderation: openai({ apiKey }) }`, so that bots on a
+   * provider without them, such as `openRouter()`, keep `voice` and `moderation`. An entry serves
+   * every bot that uses it, bots on OpenAI included. Never implied: without an entry, a bot's own
+   * provider serves, and one that has no such service is refused. See docs/providers.md.
+   */
+  readonly services?: ChatHandlerServicesOptions;
   /** Token secret, at least 32 characters. Default `process.env.CHAT_SECRET`. */
   readonly secret?: string;
   /** Former secrets still accepted during rotation. Default: comma-separated `process.env.CHAT_SECRET_PREVIOUS`. */
@@ -2103,6 +2111,22 @@ interface ChatHandlerFilesOptions {
    * while their conversation lives on, and the model then gets a placeholder. Default 30, at most 400.
    */
   readonly retentionDays?: number;
+}
+/**
+ * The providers of transcription and moderation (ADR-0047, decision 6). Only `openai()` serves
+ * them. A function gets `{ botId }` and returns one, with the rules of a `provider` function: it
+ * runs for each operation that needs the service, which answers `bot_unavailable` when it returns
+ * nothing or another provider, throws or takes longer than 10 s. See docs/providers.md.
+ */
+interface ChatHandlerServicesOptions {
+  /** Transcribes the dictations of every bot with `voice`, whatever its provider. */
+  readonly transcription?: ModelProvider | ((context: {
+    readonly botId: string;
+  }) => ModelProvider | Promise<ModelProvider>) | undefined;
+  /** Moderates the texts of every bot with `moderation`, whatever its provider. */
+  readonly moderation?: ModelProvider | ((context: {
+    readonly botId: string;
+  }) => ModelProvider | Promise<ModelProvider>) | undefined;
 }
 interface ChatHandlerAdminOptions {
   /** Where admin records live, such as `postgresAdminStore()` from `@boldare/askdare-postgres`. */
@@ -2269,7 +2293,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, LiveChannel, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, LiveChannel, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { ChatAttachments, ChatConfig, ChatForm, ChatFormField, ChatFormOption, ChatHumanCheck, ChatLook, ChatStyles, ChatWidget, FormFieldErrors, FormFieldType, FormPurpose, Link, LinkProps, PresetName, ThemeVariants, ToolRendererProps, ToolRenderers, ToolResults, ToolResultsProps } from "./tool-results.js";

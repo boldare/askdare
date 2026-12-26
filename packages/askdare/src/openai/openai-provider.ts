@@ -27,9 +27,9 @@ export interface OpenAIProviderOptions {
  * A provider function can return a different one for each bot. Return the same handle while the
  * key is the same, since each handle has its own client.
  *
- * Vector stores, moderation, voice and web search run on that key. It needs a conversation store
- * that keeps items, and `files` for attachments. It never follows a redirect. See
- * docs/providers.md.
+ * Vector stores and web search run on that key, and so do moderation and voice unless
+ * `services` names another. It needs a conversation store that keeps items, and `files` for
+ * attachments. It never follows a redirect. See docs/providers.md.
  */
 export function openai(options: OpenAIProviderOptions = {}): ModelProvider {
   knownKeys('openai', options, ['apiKey', 'baseURL'], '');

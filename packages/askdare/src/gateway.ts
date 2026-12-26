@@ -441,6 +441,12 @@ export interface DiagnoseRequest {
   readonly webSearch?: boolean | undefined;
 }
 
+/** What `askdare doctor` checks of a service that `services` names (ADR-0047, decision 6). */
+export interface ServiceDiagnoseRequest {
+  readonly transcriptionModel?: string | undefined;
+  readonly moderationModel?: string | undefined;
+}
+
 /** What an eval fingerprint hashes of one prompt version in one language (ADR-0035, as built in 0.9-e1). */
 export interface EvalInputsRequest {
   /** The bot as a turn sees it: tools with `load` already loaded. */
@@ -504,4 +510,9 @@ export interface ModelGateway {
   }): Promise<readonly VectorStoreFile[]>;
   /** Small live requests that show whether the key, model and stores work (`askdare doctor`). */
   diagnose(request: DiagnoseRequest): Promise<readonly DoctorCheck[]>;
+  /**
+   * The same for a gateway that serves `services`: the models it transcribes or moderates with.
+   * Absent: the provider serves neither.
+   */
+  diagnoseService?(request: ServiceDiagnoseRequest): Promise<readonly DoctorCheck[]>;
 }

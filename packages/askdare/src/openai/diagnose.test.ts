@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { ModelGateway } from '../gateway';
+import type { ModelGateway, ServiceDiagnoseRequest } from '../gateway';
 import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex, memoryKnowledgeStore } from '../knowledge/memory-index';
 import type { KnowledgeIndex } from '../knowledge/port';
@@ -414,5 +414,104 @@ describe('diagnose', () => {
         });
       },
     );
+  });
+});
+
+describe('diagnoseService (ADR-0047, decision 6)', () => {
+  const service = (target: ModelGateway, request: ServiceDiagnoseRequest) => {
+    if (!target.diagnoseService) throw new Error('An OpenAI gateway checks services.');
+    return target.diagnoseService(request);
+  };
+  const moderations = [
+    http.post(url('/moderations'), () =>
+      HttpResponse.json({
+        id: 'modr_1',
+        model: 'moderation-test',
+        results: [{ flagged: false, categories: {}, category_scores: {} }],
+      }),
+    ),
+  ];
+
+  it('checks transcription as for a bot, then moderates one short text', async () => {
+    let body: unknown;
+    server.use(
+      http.post(url('/moderations'), async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ id: 'modr_1', model: 'moderation-test', results: [] });
+      }),
+      ...healthy,
+    );
+    const checks = await service(gateway, {
+      transcriptionModel: 'transcribe-test',
+      moderationModel: 'moderation-test',
+    });
+    expect(calls).toEqual([
+      'GET /models/transcribe-test',
+      'POST /audio/transcriptions',
+      'POST /moderations',
+    ]);
+    expect(body).toEqual({ model: 'moderation-test', input: ['askdare doctor'] });
+    expect(checks).toEqual([
+      { status: 'ok', title: 'Model transcribe-test is available.' },
+      { status: 'ok', title: 'The key can transcribe speech.' },
+      { status: 'ok', title: 'The key can moderate text with moderation-test.' },
+    ]);
+  });
+
+  it('checks only what it is asked', async () => {
+    server.use(...moderations, ...healthy);
+    const checks = await service(gateway, { moderationModel: 'moderation-test' });
+    expect(calls).toEqual(['POST /moderations']);
+    expect(checks).toEqual([
+      { status: 'ok', title: 'The key can moderate text with moderation-test.' },
+    ]);
+  });
+
+  it('names OPENAI_API_KEY when OpenAI rejects a key from the environment', async () => {
+    server.use(http.post(url('/moderations'), () => error(401, 'invalid_api_key')));
+    const checks = await service(gateway, { moderationModel: 'moderation-test' });
+    expect(checks).toEqual([
+      expect.objectContaining({ status: 'fail', title: 'OpenAI rejected OPENAI_API_KEY.' }),
+    ]);
+    expect(JSON.stringify(checks)).not.toContain('sk-');
+  });
+
+  it('names the apiKey given to openai() when OpenAI rejects it', async () => {
+    server.use(
+      http.get(url('/models/:model'), () => error(401, 'invalid_api_key')),
+      http.post(url('/moderations'), () => error(401, 'invalid_api_key')),
+    );
+    const given = createOpenAIGateway({
+      apiKey: 'sk-test',
+      baseURL: OPENAI_TEST_BASE_URL,
+      givenKey: true,
+    });
+    const checks = await service(given, {
+      transcriptionModel: 'transcribe-test',
+      moderationModel: 'moderation-test',
+    });
+    const rejected = expect.objectContaining({
+      status: 'fail',
+      title: 'OpenAI rejected the apiKey given to openai().',
+    });
+    expect(checks).toEqual([rejected, rejected]);
+    expect(calls).not.toContain('POST /audio/transcriptions');
+    expect(JSON.stringify(checks)).not.toMatch(/OPENAI_API_KEY|sk-/);
+  });
+
+  it('points a key that may not moderate to the endpoint', async () => {
+    server.use(
+      http.post(url('/moderations'), () =>
+        error(403, 'insufficient_permissions', 'You have insufficient permissions.'),
+      ),
+    );
+    const checks = await service(gateway, { moderationModel: 'moderation-test' });
+    expect(checks).toEqual([
+      {
+        status: 'fail',
+        title: 'The key may not moderate text with moderation-test.',
+        fix: 'Let the key call the moderation endpoint, /v1/moderations.',
+      },
+    ]);
   });
 });

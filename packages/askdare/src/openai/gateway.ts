@@ -4,7 +4,7 @@ import { runTurn } from '../turn/run-turn';
 import { deleteFiles, FILE_TTL_SECONDS } from './attachments';
 import { createOpenAIClient, type OpenAIClientOptions } from './client';
 import { compactConversation } from './compaction';
-import { diagnoseBot } from './diagnose';
+import { diagnoseBot, diagnoseService } from './diagnose';
 import { fromOpenAIError } from './errors';
 import { evalInputs } from './eval-inputs';
 import { grade } from './grader';
@@ -70,6 +70,8 @@ export function createOpenAIGateway(options: OpenAIGatewayOptions): ModelGateway
     compact: (request) => compactConversation(client, request),
 
     diagnose: (request) => diagnoseBot(client, request, options.givenKey === true),
+
+    diagnoseService: (request) => diagnoseService(client, request, options.givenKey === true),
 
     grade: (request) => grade(client, request),
 
