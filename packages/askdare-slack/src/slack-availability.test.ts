@@ -84,6 +84,16 @@ function hangFor(method: 'users.getPresence' | 'dnd.info', user: string): void {
   );
 }
 
+/** Fails every `users.getPresence` call for `user`, whichever call arrives first. */
+function failFor(user: string): void {
+  server.use(
+    http.post('https://slack.com/api/users.getPresence', async ({ request }) => {
+      const params = new URLSearchParams(await request.clone().text());
+      return params.get('user') === user ? HttpResponse.error() : undefined;
+    }),
+  );
+}
+
 /** The thrown message, checked for markers. */
 function thrown(run: () => unknown): string {
   try {
@@ -145,11 +155,18 @@ describe('slackAvailability: the answer', () => {
       expect(Date.now() - started).toBeLessThan(2000);
     },
   );
+
+  it('settles in time even when a request ignores its abort', async () => {
+    vi.spyOn(globalThis, 'fetch').mockReturnValue(new Promise<Response>(() => {}));
+    const started = Date.now();
+    expect(await availability({ whenUnknown: 'available' })(context())).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
 });
 
 describe('slackAvailability: whenUnknown', () => {
   const failures: readonly [string, () => void][] = [
-    ['a failed call', () => slack.script('users.getPresence', 'network')],
+    ['a failed call', () => failFor(HANGING)],
     ['a timeout', () => hangFor('users.getPresence', HANGING)],
   ];
   for (const [whenUnknown, expected] of [
@@ -277,6 +294,15 @@ describe('slackAvailability: setup mistakes', () => {
 });
 
 describe('slackAvailability: the cache', () => {
+  it('keeps the answers of 20 people at once', async () => {
+    const people = Array.from({ length: 20 }, (_, index) => `U0PERSON${index}`);
+    for (const user of people) slack.presence.set(user, 'away');
+    const check = availability({ people });
+    expect(await check(context())).toBe(false);
+    expect(await check(context())).toBe(false);
+    expect(slack.callsOf('users.getPresence')).toHaveLength(20);
+  });
+
   it('makes no call within cacheSeconds, calls again after it, and keeps no failure', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const now = Date.UTC(2026, 11, 25, 10);

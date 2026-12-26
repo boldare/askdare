@@ -66,7 +66,7 @@ export interface FakeSlack {
   readonly users: Map<string, Readonly<Record<string, unknown>>>;
   /** Users `users.getPresence` and `dnd.info` know, and their presence. */
   readonly presence: Map<string, 'active' | 'away'>;
-  /** `dnd.info`'s answer per user; `{ dnd_enabled: false }` for a known user without one. */
+  /** `dnd.info`'s answer per user. A known user without one gets `{ dnd_enabled: false }`. */
   readonly dnd: Map<string, FakeDnd>;
   readonly callsOf: (method: FakeMethod) => RecordedCall[];
 }
