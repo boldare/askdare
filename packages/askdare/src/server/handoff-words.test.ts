@@ -186,3 +186,24 @@ describe('handoffWords and a URL that is not a string', () => {
     expect(errors).toEqual(['The handoff.unavailable.link function returned an invalid value.']);
   });
 });
+
+describe('handoffWords once available has used up the two seconds', () => {
+  it('hands no negative delay to a timer, and reports a function as late', async () => {
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const { result, errors } = await words(
+        { message: () => new Promise<string>(() => {}), link: { url: MARKED.url, label: 'Book' } },
+        -62,
+      );
+      expect(result).toEqual({ link: { url: MARKED.url, label: 'Book' } });
+      expect(errors).toEqual([
+        'The handoff.unavailable.message function failed: HandoffTimeoutError.',
+      ]);
+      const delays = timer.mock.calls.map(([, delay]) => delay ?? 0);
+      expect(delays).not.toEqual([]);
+      expect(Math.min(...delays)).toBe(0);
+    } finally {
+      timer.mockRestore();
+    }
+  });
+});

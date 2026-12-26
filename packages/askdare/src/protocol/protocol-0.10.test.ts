@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import type { ProtocolEvent } from './events';
 import { decodeEvent as decodeEvent09, SseParser as SseParser09 } from './fixtures/0.9/sse';
 import {
@@ -121,6 +122,11 @@ describe('a 0.9 client', () => {
     });
   });
 
+  it('sends POST /handoff without a locale, which the 0.10 server takes', () => {
+    const body = { botId: 'support', resumeToken: 'r.t' };
+    expect(handoffRequestSchema.parse(body)).toEqual(body);
+  });
+
   it('reads the answers of POST /handoff and POST /live that carry the words as before', () => {
     expect(parseHandoffResponse09({ state: 'unavailable', ...WORDS })).toEqual({
       state: 'unavailable',
@@ -157,8 +163,13 @@ describe('today’s client on a 0.9 server', () => {
       form: FORM,
     });
     expect(parseLive({ state: 'ended', messages: [] })).toEqual({ state: 'ended', messages: [] });
-    // A 0.9 server strips the locale it doesn't know: its schema isn't strict.
-    expect(handoffRequestSchema.parse({ botId: 'support', resumeToken: 'r.t' })).toEqual({
+    // A 0.9 server reads POST /handoff with this schema, as released in 0.9.1. It isn't strict, so
+    // it drops the locale that today's client sends.
+    const handoffRequest09 = z.object({
+      botId: z.string().max(64),
+      resumeToken: z.string().min(1).max(4096),
+    });
+    expect(handoffRequest09.parse({ botId: 'support', resumeToken: 'r.t', locale: 'pl' })).toEqual({
       botId: 'support',
       resumeToken: 'r.t',
     });

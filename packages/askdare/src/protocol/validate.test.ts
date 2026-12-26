@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { handoffWordsOf, isHandoffLink } from './handoff';
 import {
   approvalAnswerSchema,
   chatFormsSchema,
@@ -860,6 +861,81 @@ describe("a link's label and URL on the wire (ADR-0056)", () => {
       expect(handoffResponseSchema.safeParse({ state: 'unavailable', link }).success, label).toBe(
         false,
       );
+    }
+  });
+});
+
+describe("each rule of the site's words at its bounds (ADR-0056)", () => {
+  // From code points: these characters are invisible, and a stray escape could hide them.
+  const chars = (...codes: number[]) => codes.map((code) => String.fromCharCode(code));
+  const event = { type: 'handoff', messageId: 'm1', state: 'unavailable' };
+  const link = { url: 'https://example.com/book', label: 'Book a call' };
+  /** Whether the browser and zod each take the event with these words. */
+  const sides = (words: Record<string, unknown>) => ({
+    browser: parseEvent({ ...event, ...words }) !== undefined,
+    zod: protocolEventSchema.safeParse({ ...event, ...words }).success,
+  });
+  const refused = { browser: false, zod: false };
+  const taken = { browser: true, zod: true };
+  const code = (text: string) => `U+${text.charCodeAt(0).toString(16)}`;
+
+  it('refuses every control character in a message but a line feed', () => {
+    for (const control of chars(0x00, 0x09, 0x0b, 0x0d, 0x1f, 0x7f, 0x9f)) {
+      expect(sides({ message: `Back${control}at 9.` }), code(control)).toEqual(refused);
+    }
+    expect(sides({ message: 'Back\nat 9.' })).toEqual(taken);
+  });
+
+  it('refuses every control character and line break in a label', () => {
+    for (const control of chars(0x00, 0x0a, 0x1f, 0x7f, 0x9f, 0x2028, 0x2029)) {
+      expect(sides({ link: { ...link, label: `Book${control}a call` } }), code(control)).toEqual(
+        refused,
+      );
+    }
+  });
+
+  it('refuses whitespace and every control character in a URL', () => {
+    for (const control of chars(0x20, 0xa0, 0x00, 0x1f, 0x7f, 0x9f)) {
+      expect(
+        sides({ link: { ...link, url: `https://example.com/bo${control}ok` } }),
+        code(control),
+      ).toEqual(refused);
+    }
+  });
+
+  it('holds 500 for a message, 120 for a label and 2,048 for a URL, and refuses an empty message', () => {
+    expect(sides({ message: 'x'.repeat(500) })).toEqual(taken);
+    expect(sides({ message: 'x'.repeat(501) })).toEqual(refused);
+    expect(sides({ message: '' })).toEqual(refused);
+    expect(sides({ link: { ...link, label: 'x'.repeat(120) } })).toEqual(taken);
+    expect(sides({ link: { ...link, label: 'x'.repeat(121) } })).toEqual(refused);
+    const start = 'https://example.com/';
+    const url = (length: number) => `${start}${'a'.repeat(length - start.length)}`;
+    expect(sides({ link: { ...link, url: url(2_048) } })).toEqual(taken);
+    expect(sides({ link: { ...link, url: url(2_049) } })).toEqual(refused);
+  });
+
+  it('takes the three schemes and refuses the others', () => {
+    for (const url of ['https://example.com/', 'mailto:team@example.com', 'tel:+48123456789']) {
+      expect(sides({ link: { ...link, url } }), url).toEqual(taken);
+    }
+    for (const url of ['http://example.com/', 'https:example.com', 'ftp://example.com/']) {
+      expect(sides({ link: { ...link, url } }), url).toEqual(refused);
+    }
+  });
+
+  it('takes a link or words only from an object', () => {
+    const listed = Object.assign(['x'], link);
+    for (const value of [listed, undefined, null, 'https://example.com/']) {
+      expect(isHandoffLink(value), String(value)).toBe(false);
+    }
+    expect(parseHandoffResponse({ state: 'unavailable', link: listed })).toBeUndefined();
+    expect(handoffResponseSchema.safeParse({ state: 'unavailable', link: listed }).success).toBe(
+      false,
+    );
+    const words = Object.assign(['x'], { message: 'Back at 9.' });
+    for (const value of [words, undefined, null, 'Back at 9.', 42]) {
+      expect(handoffWordsOf(value), String(value)).toEqual({});
     }
   });
 });

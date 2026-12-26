@@ -7,6 +7,7 @@ import {
   formSentNote,
   formShownNote,
   handoffNote,
+  liveStateNote,
   personItems,
   visitorItems,
 } from './handoff-notes';
@@ -241,5 +242,32 @@ describe("the site's words in the history (ADR-0056)", () => {
     expect(historyFromItems([user, ...call(forged), answer('itm_a')], {})[1]?.handoff).toEqual({
       state: 'unavailable',
     });
+  });
+});
+
+describe("the site's words and a live chat on the same answer (ADR-0056)", () => {
+  it('drops the words once a live chat starts on the answer they were on', () => {
+    const words = {
+      message: 'Back at 9.',
+      link: { url: 'https://example.com/book', label: 'Book a call' },
+    };
+    const answer: StoredItem = {
+      id: 'itm_a',
+      type: 'message',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Answer.' }],
+    };
+    // Nobody was there for the first press. Someone was for the second, and a chat opened.
+    const items = [
+      user,
+      answer,
+      handoffNote('unavailable', undefined, words),
+      liveStateNote('waiting', Date.UTC(2026, 11, 26, 10), 'C0123:1700000000.000100'),
+    ];
+    expect(historyFromItems(items.slice(0, 3), {})[1]?.handoff).toEqual({
+      state: 'unavailable',
+      ...words,
+    });
+    expect(historyFromItems(items, {})[1]?.handoff).toEqual({ state: 'waiting' });
   });
 });
