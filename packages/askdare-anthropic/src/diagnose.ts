@@ -1,0 +1,130 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { APIConnectionError, APIError } from '@anthropic-ai/sdk';
+import type { AdapterDiagnoseRequest, ModelAdapter } from '@boldare/askdare';
+import { classifyAnthropic } from './classify';
+import { MissingKeyError } from './errors';
+import { CLAUDE_EFFORTS } from './request';
+
+type DoctorCheck = Awaited<ReturnType<ModelAdapter['diagnose']>>[number];
+
+/** The operator waits at a terminal, so the checks don't retry. */
+const NO_RETRY = { maxRetries: 0 } as const;
+
+/** A short request with a `system` message after the visitor's, as askdare places its notes. */
+const countedRequest = (model: string): Anthropic.MessageCountTokensParams => ({
+  model,
+  system: 'You answer questions about this website. Be brief.',
+  messages: [
+    { role: 'user', content: 'Hello.' },
+    { role: 'system', content: 'This app received the following while the visitor was writing.' },
+  ],
+});
+
+const statusOf = (error: unknown): number | undefined =>
+  error instanceof APIError && !(error instanceof APIConnectionError) ? error.status : undefined;
+
+/** The kind and status of a failure, never its message. */
+function failed(what: string, error: unknown): DoctorCheck {
+  if (error instanceof APIConnectionError) {
+    return { status: 'fail', title: `Could not reach Anthropic to ${what}.` };
+  }
+  const failure = classifyAnthropic(error);
+  const status = statusOf(error);
+  return {
+    status: 'fail',
+    title: `Could not ${what} (${[status && `HTTP ${status}`, failure.kind].filter(Boolean).join(', ')}).`,
+    ...(failure.kind === 'configuration' ? { fix: failure.advice } : {}),
+  };
+}
+
+function missingKey(error: MissingKeyError): DoctorCheck {
+  return error.given
+    ? {
+        status: 'fail',
+        title: 'The apiKey given to anthropic() is empty.',
+        fix: 'Pass the key, or leave apiKey out to read ANTHROPIC_API_KEY.',
+      }
+    : {
+        status: 'fail',
+        title: 'ANTHROPIC_API_KEY is not set.',
+        fix: 'Set ANTHROPIC_API_KEY where the app runs, or pass apiKey to anthropic().',
+      };
+}
+
+const stopped: DoctorCheck = {
+  status: 'fail',
+  title: 'The checks of Anthropic stopped before they ended.',
+};
+
+/**
+ * Free checks for `askdare doctor` (ADR-0047, decision 4): the key and the model through the
+ * models endpoint, then one token count with a `system` message, which finds an account without
+ * credits and a model that refuses such messages. At most 3 checks, none with the key or the
+ * API's message.
+ */
+export async function diagnoseAnthropic(
+  connect: () => Anthropic,
+  request: AdapterDiagnoseRequest,
+): Promise<readonly DoctorCheck[]> {
+  let client: Anthropic;
+  try {
+    client = connect();
+  } catch (error) {
+    if (error instanceof MissingKeyError) return [missingKey(error)];
+    return [{ status: 'fail', title: 'Could not set up the Anthropic client.' }];
+  }
+  const { model, settings, signal } = request;
+  if (signal.aborted) return [stopped];
+  const checks: DoctorCheck[] = [];
+  try {
+    await client.models.retrieve(model, {}, { ...NO_RETRY, signal });
+    checks.push({ status: 'ok', title: `Anthropic has the model ${model} for this key.` });
+  } catch (error) {
+    if (signal.aborted) return [stopped];
+    const status = statusOf(error);
+    if (status === 401) {
+      return [
+        {
+          status: 'fail',
+          title: 'Anthropic refused the API key (HTTP 401).',
+          fix: 'Check ANTHROPIC_API_KEY or the apiKey given to anthropic(), and that the key is active.',
+        },
+      ];
+    }
+    if (status === 404) {
+      return [
+        {
+          status: 'fail',
+          title: `Anthropic doesn't have the model ${model} (HTTP 404).`,
+          fix: 'Check the model in defineBot: it takes the ID of a Claude model.',
+        },
+      ];
+    }
+    checks.push(failed('read the model', error));
+  }
+  if (signal.aborted) return [...checks, stopped];
+  const effort = CLAUDE_EFFORTS.find((each) => each === settings.reasoningEffort);
+  try {
+    await client.messages.countTokens(
+      { ...countedRequest(model), ...(effort === undefined ? {} : { output_config: { effort } }) },
+      { ...NO_RETRY, signal },
+    );
+    checks.push({
+      status: 'ok',
+      title: `Anthropic counts a request with a system message on ${model}.`,
+    });
+  } catch (error) {
+    if (signal.aborted) return [...checks, stopped];
+    const failure = classifyAnthropic(error);
+    if (failure.kind === 'configuration' && statusOf(error) === 400) {
+      checks.push({
+        status: 'fail',
+        title: `Anthropic refused a request with a system message on ${model} (HTTP 400).`,
+        fix: failure.advice,
+      });
+    } else {
+      checks.push(failed('count the tokens of a request', error));
+    }
+  }
+  return checks;
+}

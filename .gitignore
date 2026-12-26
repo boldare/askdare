@@ -49,5 +49,6 @@ packages/askdare-zendesk/LICENSE
 packages/askdare-slack/LICENSE
 packages/askdare-ai-sdk/LICENSE
 packages/askdare-ag-ui/LICENSE
+packages/askdare-anthropic/LICENSE
 packages/askdare-admin/.assets/
 packages/askdare-admin/src/generated/

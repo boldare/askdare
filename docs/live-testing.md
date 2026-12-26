@@ -54,6 +54,21 @@ pnpm smoke openrouter
 
 This doesn't verify a model for the docs: the probes in `spikes/s6b-open-responses` do ([what a provider must pass](providers.md#what-a-provider-must-pass)).
 
+### Claude, straight from Anthropic
+
+`pnpm smoke packages/askdare-anthropic` checks [`@boldare/askdare-anthropic`](../packages/askdare-anthropic) on Anthropic's own API: the doctor's checks, two plain turns, a turn that calls two tools and a follow-up, a forced last step that answers in text, instructions that change between turns, a token count with an edited earlier message that the prefix check must refuse, and an unknown model. **It hasn't run yet.** The adapter's tests run against a fake API built from the streams spike S15 recorded.
+
+In the Claude Console, create a workspace only for this, with a **spend limit** of a few US dollars, and a key in it. Copy the key and add it to the same file:
+
+```bash
+printf 'ANTHROPIC_API_KEY=%s\n' "$(pbpaste)" >> .env.smoke.local && chmod 600 .env.smoke.local && pbcopy < /dev/null
+pnpm smoke packages/askdare-anthropic
+```
+
+- It uses Claude Sonnet 5.6, since Haiku's defaults hide a broken prefix (S15). `SMOKE_ANTHROPIC_MODEL=<model ID>` picks another one.
+- It makes about 12 short paid calls and 4 free ones. Estimated from list prices, not measured: under 0.05 USD on Sonnet 5.6. The test prints each call's usage, never the key or the answers (add `--disableConsoleIntercept=true` to see it).
+- Without `ANTHROPIC_API_KEY`, the test is skipped.
+
 ### A bot that says it is an AI
 
 After a change to the rule about being an AI, or for a new model, run:
@@ -225,7 +240,7 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
 
 ## 4. Afterwards
 
-- Revoke or rotate the key when you no longer need it, and the OpenRouter, S3, R2 and HubSpot keys too.
+- Revoke or rotate the key when you no longer need it, and the OpenRouter, Anthropic, S3, R2 and HubSpot keys too.
 - Delete the Zendesk test client (Admin Center, Apps and integrations, APIs, OAuth clients).
 - Delete the Slack test app (api.slack.com/apps, Basic Information, Delete App), which revokes its token.
 - Check the project's usage page. A full S1 run uses a few tens of thousands of tokens.
