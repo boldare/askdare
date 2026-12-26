@@ -679,7 +679,7 @@ describe('handoff.unavailable (ADR-0056)', () => {
     refuses({ link: { url, label: ' ' } }, path, 'must not be empty');
     refuses({ link: { url, label: 'x'.repeat(121) } }, path, 'must be at most 120 characters');
     refuses({ link: { url, label: 'Book\na call' } }, path, 'one line');
-    refuses({ link: { url, label: { en: 'Book', pl: 'Umów rozmowę' } } }, path, 'one line');
+    refuses({ link: { url, label: { en: 'Book', pl: 'Umów\u2028rozmowę' } } }, path, 'one line');
   });
 
   it('refuses a link with an unknown key or of the wrong type', () => {

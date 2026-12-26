@@ -31,7 +31,7 @@ describe('createAvailability (ADR-0056)', () => {
     const { available, errors } = setup();
     expect(await available(bot(true), { locale: 'pl' })).toBe(true);
     const check = vi.fn(() => true);
-    const identity = { id: 'u1', email: 'anna@example.com' };
+    const identity = { id: 'u1', email: 'anna@example.com', claims: {} };
     expect(await available(bot({ available: check }), { locale: 'pl', identity })).toBe(true);
     expect(check).toHaveBeenCalledWith({ bot: 'support', locale: 'pl', identity });
     expect(errors).toEqual([]);
