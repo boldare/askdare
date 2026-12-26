@@ -353,10 +353,16 @@ Imported: 120, already there: 4, not found: 2, not askdare's: 0, refused: 0, fai
 124 copies may still have an original at OpenAI. The move isn’t finished until --delete-source deletes them.
 ```
 
-**`--delete-source`** exports each original again and deletes it only when every item of that export is in the copy. Otherwise the original stays and is reported as `incomplete`, as when a turn was written at OpenAI after the copy. It also leaves an original whose copy changed in the last 5 minutes, reported as `recent`, unless this run made that copy: `importOnReturn` asks for the original once it has stored a copy, and deletes the copy when the original is gone. Run the command again later for those. It deletes the conversation, never files or single items. Unless `--yes` is given, it asks once before the first delete:
+**`--delete-source`** exports each original again and deletes it only when every item of that export is in the copy. Otherwise the original stays and is reported as `incomplete`, as when a turn was written at OpenAI after the copy. It also leaves an original whose copy changed in the last 5 minutes, reported as `recent`, unless this run made that copy: `importOnReturn` asks for the original once it has stored a copy, and deletes the copy when the original is gone. The 5 minutes are the wrapper's 1-minute import deadline plus 4 minutes for clocks, so they assume the app's servers and the machine that runs the command are at most about 4 minutes apart. Run the command again later for the recent ones. It deletes the conversation, never files or single items. Unless `--yes` is given, it asks once before the first delete:
 
 ```text
-1 conversation deleted at OpenAI. Their messages stay readable there by their ID.
+Delete 2 conversations at OpenAI whose copy is complete? OpenAI keeps their messages: they stay readable by their ID to anyone with a key of that project, and askdare can't erase them. [y/N]
+```
+
+Then it reports what it deleted:
+
+```text
+2 conversations deleted at OpenAI. Their messages stay readable there by their ID.
 ```
 
 **A deleted conversation's messages stay at OpenAI.** The conversation can no longer be opened or listed, but anyone with a key of that project and a message's ID can still read the message, and askdare can't erase it ([What deleting does at OpenAI](privacy.md#what-deleting-does-at-openai)).

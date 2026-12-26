@@ -251,7 +251,9 @@ main(process.argv.slice(2)).then(
         eval: EVAL_USAGE,
         migrate: MIGRATE_USAGE,
       };
-      const usage = usages[process.argv[2] ?? ''] ?? USAGE;
+      const command = process.argv[2] ?? '';
+      // Own keys only: `constructor` and the like would name Object's members.
+      const usage = (Object.hasOwn(usages, command) ? usages[command] : undefined) ?? USAGE;
       console.error(`${(error as Error).message}\n\n${usage}`);
     } else console.error(`askdare: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;

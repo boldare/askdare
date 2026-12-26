@@ -96,6 +96,15 @@ describe('askdare', () => {
     expect(err.join('\n')).toContain('Usage: npx @boldare/askdare <command>');
   });
 
+  it('prints the usage for a command named like a member of Object', async () => {
+    for (const name of ['constructor', 'toString', '__proto__']) {
+      err = [];
+      expect(await cli(name)).toBe(1);
+      expect(err.join('\n')).toContain('Usage: npx @boldare/askdare <command>');
+      expect(err.join('\n')).not.toContain('native code');
+    }
+  });
+
   it('fails on an unknown option, with the usage', async () => {
     expect(await cli('init', '--bott', 'x')).toBe(1);
     expect(err.join('\n')).toContain('--bott');
