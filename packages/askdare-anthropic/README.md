@@ -84,7 +84,7 @@ A bot that uses what askdare doesn't offer on Claude is refused when the app sta
 ## What it sends
 
 - **The output limit.** 4,096 tokens per call, thinking included, unless the bot sets `limits.maxOutputTokens`, and 1,024 on a turn's last step. A bot's own limit applies to every call.
-- **Budgets** still reserve 1,024 tokens for a Claude bot without a limit of its own, while one of its calls may write 4,096. They settle on the real usage after each call. Set `limits.maxOutputTokens` to make the reservation and the limit the same.
+- **Budgets** still reserve 1,024 output tokens for each call of a Claude bot without a limit of its own, while the call may write 4,096. When the message ends, the real usage replaces the reservations. Set `limits.maxOutputTokens` to make the reservation and the limit the same.
 - **Prompt caching** is on, with Anthropic's 5-minute lifetime.
 - **`model.reasoning.effort`** goes as Claude's effort. Anthropic's docs advise setting it, since the default is `medium` on some models and `high` on others. More effort spends more output tokens.
 - **Claude's reasoning** goes back to Claude only where everything before it is what it was then. Instructions or tools that change between turns cost the reasoning written before the change, and part of the cache.
