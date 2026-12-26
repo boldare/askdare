@@ -26,7 +26,13 @@ import { CitationRegistry, storedCitation } from './citation-registry';
 import { guardedInstructions } from './instructions';
 import { ItemTurn, storedOutputs } from './item-turn';
 import type { CallOutput, FunctionCall, PortStep, StepOffer, TurnPort } from './port';
-import { callsFunctions, LAST_STEP_REFUSED, lastStepRule } from './step-offer';
+import {
+  callsFunctions,
+  functionNames,
+  LAST_STEP_REFUSED,
+  lastStepRule,
+  NOT_OFFERED,
+} from './step-offer';
 import { WebSearchSteps } from './web-search-steps';
 
 /** A provider store's calls send no file store's files. */
@@ -289,11 +295,17 @@ async function turn<Step extends PortStep>(
           approvals.push(call);
         } else calls.push(call);
       }
-      const latest = suggestions.at(-1);
+      // A port that sends every function may get a call the step doesn't offer, such as a second
+      // one in the turn, or one on a bot whose replies are off: it changes no options.
+      const suggesting =
+        !port.sendsEveryTool || functionNames(bot, offer, mode).includes(SUGGEST_REPLIES);
+      const latest = suggesting ? suggestions.at(-1) : undefined;
       if (latest) replies = suggestedReplies(latest.arguments) ?? [];
       // Forms go out once the step's calls are done, in call order, like cards (ADR-0031).
       const forms: Extract<ProtocolEvent, { type: 'form' }>[] = [];
-      const answered = [...answerSuggestions(suggestions)];
+      const answered = suggesting
+        ? [...answerSuggestions(suggestions)]
+        : suggestions.map((call): CallOutput => ({ callId: call.callId, output: NOT_OFFERED }));
       // The model hears how a handoff went, and answers around it: one more step. Handoffs go
       // first: a handoff that asks for its contact form is the answer's one form, so a `show_form`
       // in the same answer is refused instead of drawing a second form under it.

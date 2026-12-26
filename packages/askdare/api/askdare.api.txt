@@ -1,5 +1,381 @@
-// ==== define-bot.d.ts ====
-import { AdminStore, KnowledgeIndex, VisitorIdentity } from "./turn-log.js";
+// ==== embed.d.ts ====
+import { EmbedChatConfig, ToolRenderers } from "./tool-results.js";
+import { ReactElement, ReactNode } from "react";
+interface EmbedRootProps {
+  /** From `getEmbedConfig()` in the page's Server Component. */
+  readonly config: EmbedChatConfig;
+  /** Your components for tools' results, by tool name, as on `Root` (ADR-0017). */
+  readonly toolRenderers?: ToolRenderers | undefined;
+  readonly children?: ReactNode;
+}
+/**
+ * `Root` for your own page in the widget's iframe (ADR-0018): the page at a bot's `embedPath`.
+ * It connects to the loader on the embedding site exactly as askdare's own iframe does: the
+ * visitor's identity, `askdare('configure')`, the events for `askdare('on')`, hiding and closing
+ * the panel, and switches of language and look. Put `DefaultChat`, an ejected copy of it or your
+ * own markup inside; `DefaultChat` then owns the document and shows a close button. Render one
+ * per page.
+ */
+export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRootProps): ReactElement;
+export type { EmbedChatConfig, EmbedRootProps };
+
+// ==== index.d.ts ====
+import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LoadedTool, ModelProvider, ModerationConfig, PresetName, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider } from "./model-provider.js";
+import { AdapterDiagnoseRequest, AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminLiveChat, AdminLiveChats, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, BotModel, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, ModelAdapter, ModelCall, ModelCapabilities, ModelEvent, ModelFailure, Passage, PositionedItem, RateLimitStore, ReasoningEffort, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, Verbosity, VersionConflictError, VisitorIdentity } from "./turn-log.js";
+import { z } from "zod";
+/**
+ * Admin records in this process's memory, for tests and local development. Every instance has its
+ * own, and a restart forgets them, so production warns.
+ */
+export declare function memoryAdminStore(): AdminStore;
+/**
+ * Conversations in this process's memory, for tests and local development. Every instance has its
+ * own, and a restart forgets them, so production warns. It is an item store: turns replay its
+ * items statelessly.
+ */
+export declare function memoryConversations(): ConversationStore;
+/**
+ * Files in this process's memory, for tests and local development. Every instance has its own,
+ * and a restart forgets them, so production warns.
+ */
+export declare function memoryFiles(): FileStore;
+/**
+ * What the embedder sees for a chunk, and what makes a passage readable on its own: the document
+ * title and section above the text. Every index embeds the same input for the same chunk.
+ */
+export declare function embeddingInput(document: Pick<KnowledgeDocument, "title">, chunk: Pick<KnowledgeChunk, "section" | "text">): string;
+/**
+ * What every `KnowledgeIndex.sync` checks before it changes anything: unique paths, http(s) URLs,
+ * well-formed hashes, source IDs derived from them, and no source ID shared by two different chunks
+ * (a 48-bit prefix collision would make a citation resolve to the wrong passage). The same chunk in
+ * two places is fine: it is the same text under the same title and section.
+ */
+export declare function checkKnowledgeDocuments(documents: readonly KnowledgeDocument[]): void;
+interface OpenAIEmbedderOptions {
+  /** The embedding model. Required: the library names no model IDs. */
+  readonly model: string;
+  /** Vector size, sent as `dimensions`; part of the embedder's ID and of the index's schema. */
+  readonly dimensions: number;
+  /** Defaults to `OPENAI_API_KEY`, read on the first call. */
+  readonly apiKey?: string;
+  /** Override for tests or proxies. */
+  readonly baseURL?: string;
+  /** Per-request timeout for the SDK. Default 60 s. */
+  readonly timeoutMs?: number;
+  /** SDK retries for a failed request. Default 2. */
+  readonly maxRetries?: number;
+  /** Custom fetch, for example to route through a proxy. */
+  readonly fetch?: typeof fetch;
+  /** Inputs per request, 1 to 2048. Default 256. */
+  readonly batchSize?: number;
+}
+/**
+ * Embeddings from OpenAI for a knowledge index (ADR-0025, decision 3), with the OpenAI key the site
+ * already has, on any model path. Batched, abortable, and checked: one vector of `dimensions` per input.
+ */
+export declare function openaiEmbedder(options: OpenAIEmbedderOptions): Embedder;
+/**
+ * Version of the SSE wire protocol between the askdare server and its clients.
+ * Bumped on any breaking change to event names or payloads (ADR-0006).
+ */
+export declare const PROTOCOL_VERSION: 1;
+interface MemoryTurnLogOptions {
+  /** Clock in ms, for tests. */
+  readonly now?: () => number;
+  /** Upper bound on turns held, running or recently finished. Default 1 000. */
+  readonly maxTurns?: number;
+  /** Upper bound on events held across all turns. Default 100 000. */
+  readonly maxEvents?: number;
+  /** Upper bound on one turn's events; a longer turn can no longer be resumed. Default 5 000. */
+  readonly maxEventsPerTurn?: number;
+}
+/** The in-process log, with what it holds (for tests and diagnostics). */
+interface MemoryTurnLog extends TurnEventLog {
+  /** Turns held, including those that grew past `maxEventsPerTurn`. */
+  readonly turns: number;
+  /** Events held across all turns. */
+  readonly events: number;
+}
+/**
+ * Per-process turn events (ADR-0027), the default log. A reconnect resumes only when it reaches
+ * the same instance. Bounded in time (each turn's time to live, with expired turns dropped every
+ * minute), in turns and in events: when full, it drops the turns written least recently, whose
+ * visitors then reload history instead of resuming.
+ */
+export declare function memoryTurnLog(options?: MemoryTurnLogOptions): MemoryTurnLog;
+interface TurnstileOptions {
+  /** The widget's site key from the Cloudflare dashboard. Public: browsers receive it. */
+  readonly siteKey: string;
+  /**
+   * The widget's secret key. Default `process.env.TURNSTILE_SECRET_KEY`, read at the first check,
+   * so building the app never needs it.
+   */
+  readonly secretKey?: string;
+  /**
+   * Host names the challenge may have been solved on, compared with siteverify's `hostname`, such
+   * as `['www.example.com']`: the host of your chat route's app. Off by default, because the
+   * dashboard's hostname list already limits where the widget runs, and a proxy that serves the
+   * app under another name would be refused. Skipped with Cloudflare's test secret keys.
+   */
+  readonly hostnames?: readonly string[];
+}
+/**
+ * A `HumanVerifier` backed by Cloudflare Turnstile: the chat shows the Turnstile widget before a
+ * new session starts, and the server checks its token with Cloudflare's siteverify endpoint.
+ *
+ * ```ts
+ * // The site key is public; the secret key comes from TURNSTILE_SECRET_KEY.
+ * security: { humanVerifier: turnstile({ siteKey: '0x4AAAAAAA…' }) }
+ * ```
+ */
+export declare function turnstile(options: TurnstileOptions): HumanVerifier;
+/** The methods `httpTool` sends. Any but `GET` changes something, so it needs approval. */
+type HttpToolMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+/** A query parameter's value; `null` and `undefined` leave the parameter out. */
+type HttpToolQueryValue = string | number | boolean | null | undefined;
+interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, Name extends string = string> {
+  /** Name the model calls, 1–64 letters, digits, `_` or `-`. */
+  readonly name: Name;
+  /** Tells the model when and how to use the tool. */
+  readonly description: string;
+  /**
+   * Arguments schema, as for `defineTool`. Every field of the URL is a top-level string, number,
+   * boolean, enum or literal field here, required and not nullable.
+   */
+  readonly input: Input;
+  /**
+   * The endpoint, as an absolute `https:` URL (`http://localhost`, `127.0.0.1` or `[::1]` outside
+   * production) with `{field}` placeholders in its path, such as
+   * `https://shop.example.com/api/orders/{orderId}`. Scheme, host, port and the path before the
+   * first placeholder are fixed. Each value is encoded with `encodeURIComponent`, so it stays in
+   * its place; an empty value, `.`, `..`, or one with `/`, `\` or `%` fails the call. No query or
+   * fragment: use `query`.
+   */
+  readonly url: string;
+  /** Default `GET`. Any other method needs `approval`: a summary to approve, or `false`. */
+  readonly method?: HttpToolMethod;
+  /** Query parameters, set through `URLSearchParams`. */
+  readonly query?: (input: z.infer<Input>, context: ToolContext) => Readonly<Record<string, HttpToolQueryValue>> | PromiseLike<Readonly<Record<string, HttpToolQueryValue>>>;
+  /**
+   * Headers for the request, such as the app's API key or a token for the signed-in visitor
+   * (`context.identity`). Never filled from the model's arguments; nothing of the visitor's own
+   * request is forwarded. Never logged.
+   */
+  readonly headers?: (context: ToolContext) => Readonly<Record<string, string>> | PromiseLike<Readonly<Record<string, string>>>;
+  /** The JSON body, for methods other than `GET`; none when absent or `undefined`. May be async. */
+  readonly body?: (input: z.infer<Input>, context: ToolContext) => unknown;
+  /**
+   * The visitor approves each call in the chat before it runs (ADR-0038, decision 4), as for
+   * `defineTool`. Methods other than `GET` act on something, so such a tool needs either a
+   * `summary` for the visitor to approve, or `approval: false` to run without one, and is refused
+   * at startup with neither. A `GET` may ask for approval too.
+   */
+  readonly approval?: ToolApproval<z.infer<Input>> | false;
+  /**
+   * Shapes the parsed JSON body into what the model sees, so it gets only the fields it needs.
+   * Without it, the whole body goes on. The body is the remote server's data, unchecked: type it
+   * as you expect it, and check what matters. A `204 No Content` or `205 Reset Content` gives
+   * `null`. May be async.
+   */
+  readonly response?: (body: Body, meta: {
+    readonly status: number;
+  }) => Output | PromiseLike<Output>;
+  /** The most of the response body read, in bytes; a longer body fails the call. Default 64 KB, at most 1 MB. */
+  readonly maxResponseBytes?: number;
+  /** Default 10 s, at most 120 s: the request, reading the body and `response` together. */
+  readonly timeoutMs?: number;
+  /** Options under the answer, from a successful result, as for `defineTool`. */
+  readonly replies?: (output: Jsonified<Output>) => readonly string[] | undefined;
+  /** What the visitor may see of a successful result, as for `defineTool`. */
+  readonly ui?: (output: Jsonified<Output>) => Ui | null | undefined;
+}
+/**
+ * Calls one endpoint of the app's own API as a tool (ADR-0038, decision 2): a fixed URL template
+ * whose placeholders the model fills with validated values, so it can't send the request anywhere
+ * else.
+ *
+ * ```ts
+ * const orderStatus = httpTool({
+ *   name: 'order_status',
+ *   description: 'Looks up the status of one of the signed-in customer’s orders.',
+ *   input: z.object({ orderId: z.string().regex(/^[A-Z0-9]{8}$/) }),
+ *   url: 'https://shop.example.com/api/orders/{orderId}',
+ *   headers: (context) => ({ authorization: `Bearer ${process.env.SHOP_API_TOKEN}` }),
+ *   response: (body: { status: string }) => ({ status: body.status }),
+ * });
+ * ```
+ *
+ * Only a `2xx` answer with a JSON body counts. Anything else fails the call, and the model sees
+ * `{ "error": "http_error", "status": 404 }`, never the body. Redirects aren't followed. Each call
+ * counts against `limits.remoteCalls`.
+ */
+export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
+export { type AdapterDiagnoseRequest, type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModelAdapter, type ModelCall, type ModelCapabilities, type ModelEvent, type ModelFailure, type ModelProvider, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider };
+
+// ==== live.d.ts ====
+import { VisitorIdentity } from "./turn-log.js";
+/** One visible message of the conversation, in a report with `content: 'transcript'`. */
+export interface ChatHandoffMessage {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+}
+/**
+ * One request for a person, as `onHandoff` receives it (ADR-0030). Contact details are always
+ * included; conversation content only as the bot's `content` option allows. Treat it as
+ * personal data.
+ */
+export interface ChatHandoffReport {
+  /** A random ID for this handoff, the same on every retry: drop duplicates by it. */
+  readonly id: string;
+  readonly bot: string;
+  /** The conversation's prompt version (ADR-0039), as `onUsage` reports it. */
+  readonly version: string;
+  readonly locale: string;
+  /** When the handoff was accepted, in epoch milliseconds. */
+  readonly createdAt: number;
+  /** `model` when the bot called the `handoff` tool, `visitor` for the "Talk to a person" button. */
+  readonly trigger: "model" | "visitor";
+  /** Why: the `handoff` tool's enum. A visitor's button is always `visitor_asked`. */
+  readonly reason: "visitor_asked" | "cannot_help" | "complaint" | "sensitive" | "sales";
+  /**
+   * A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's: the same value
+   * `onUsage`, `onFeedback` and `onTranscript` report.
+   */
+  readonly visitor: string;
+  /** The signed-in user, verified (ADR-0009); absent for anonymous visitors. */
+  readonly identity?: VisitorIdentity | undefined;
+  /** The conversation in your conversation store, as `onFeedback` gets it. Never sent to the browser. */
+  readonly conversationId: string;
+  /**
+   * `false` for a message left while nobody was available, which reaches `onHandoff` only when
+   * the app set no `onLead`.
+   */
+  readonly available: boolean;
+  /**
+   * The validated values of the bot's handoff form, or `{ email }` from a signed-in visitor's
+   * identity. Absent when there was neither.
+   */
+  readonly contact?: Readonly<Record<string, string | boolean>> | undefined;
+  /** The model's short note for the person, with `content: 'summary'` or `'transcript'`. */
+  readonly summary?: string | undefined;
+  /**
+   * The visible messages of the conversation's latest history page, oldest first, with
+   * `content: 'transcript'` only.
+   */
+  readonly transcript?: readonly ChatHandoffMessage[] | undefined;
+}
+/** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
+export interface HandoffCheck {
+  readonly status: "ok" | "warn" | "fail";
+  readonly title: string;
+  /** What to do about a warning or failure. */
+  readonly fix?: string | undefined;
+}
+/**
+ * What `onHandoff` takes: a function that delivers one request for a person, such as
+ * `webhookHandoff()` or an add-on's. Any function of a report will do.
+ */
+export interface HandoffTransport {
+  (report: ChatHandoffReport): void | Promise<void>;
+  /**
+   * Optional: small live checks for `askdare doctor`, such as whether the vendor takes the key.
+   * They deliver nothing. At most three findings are shown.
+   */
+  diagnose?(options?: {
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<readonly HandoffCheck[]>;
+}
+/** Why a live chat ended, as the channel is told: so the person learns it in their own tool. */
+export type LiveEndReason =
+/** The person ended it in the channel. */
+"person" | /** Nobody wrote for `idleMinutes`. */ "idle" | /** Nobody joined within `waitMinutes`. */ "missed" | /** The conversation was deleted, or its live chat is over, so the visitor can't read it. */ "gone";
+/**
+ * One inbound event, as `receive` parsed it from the vendor's verified request. Nothing in it is
+ * trusted beyond what `receive` verified: the conversation is found only through `ref`.
+ */
+export type LiveEvent = {
+  readonly kind: "message";
+  /** The sealed reference `open()` got, handed back. Opaque. */
+  readonly ref: string;
+  /** The vendor's own event ID, claimed once for 10 minutes so a retry is applied once. */
+  readonly id: string;
+  /** The channel's target the event came from, as `open()` returned it (Slack: the thread). */
+  readonly target: string;
+  /**
+   * Plain Markdown: the adapter turns its vendor's markup into it. Cut at 4,000 UTF-16 code
+   * units (`length`).
+   */
+  readonly text: string;
+  /** The person's display name; shown only when the bot sets `handoff.live.names`. */
+  readonly name?: string | undefined;
+  /**
+   * The person's picture: an `https:` URL on one of the channel's `avatarOrigins`, at most
+   * 512 characters. Dropped otherwise. Shown, as the name is, only for a bot with
+   * `handoff.live.names`; loading it tells the image's host the visitor's IP address.
+   */
+  readonly avatar?: string | undefined;
+} | {
+  readonly kind: "end";
+  readonly ref: string;
+  readonly id: string;
+  readonly target: string;
+};
+/**
+ * Where live chats happen (ADR-0044, decision 5), passed as `createChatHandler({ liveChannel })`.
+ * One per handler; the adapter routes bots to its own places, such as a Slack channel per bot.
+ * Every method may be given at most 10 seconds through its `signal`.
+ */
+export interface LiveChannel {
+  /** The route segment: `POST <basePath>/handoff/<name>`. `[a-z0-9-]{1,32}`. */
+  readonly name: string;
+  /**
+   * Where people's pictures (`LiveEvent.avatar`) come from: `https://host`, or `https://*.domain`
+   * for its subdomains. A picture from anywhere else is dropped. The chat's iframe allows them in
+   * its `img-src`, for a bot with `handoff.live.names` only. Omit it for a channel without
+   * pictures.
+   */
+  readonly avatarOrigins?: readonly string[] | undefined;
+  /**
+   * Posts the request. With `live`, it opens a live chat and must carry `live.ref` so that every
+   * inbound event about it hands it back. Without it, a one-way post, for a bot without live chat
+   * and without `onHandoff`. Resolves to the channel's own target for later `send` and `close`
+   * calls (Slack: channel and thread), `[A-Za-z0-9._:-]{1,128}`. Throws on failure.
+   */
+  open(report: ChatHandoffReport, live?: {
+    readonly ref: string;
+    readonly signal: AbortSignal;
+  }): Promise<string>;
+  /**
+   * Posts the visitor's message to the target. Throws on failure, and the visitor can resend.
+   *
+   * `text` is the visitor's raw text, trimmed, after the bot's input checks (`onInput`, moderation)
+   * if it has any, and nothing more: askdare doesn't know the vendor's markup. The adapter must
+   * escape it before posting, so the visitor can't mention, link or format as the vendor reads it
+   * (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which defuses `<!channel>`, `<@U123>`
+   * and `<https://example.com|label>`). The same goes for the report's texts in `open`. Show it so
+   * that the team can tell it from the channel's own sentences (`close`) whatever the visitor
+   * types, such as in a quote.
+   */
+  send(target: string, message: {
+    readonly text: string;
+    readonly at: number;
+  }, signal: AbortSignal): Promise<void>;
+  /** Tells the person the live chat ended, and why. */
+  close(target: string, reason: LiveEndReason, signal: AbortSignal): Promise<void>;
+  /**
+   * Verifies an inbound request (the vendor's signature and timestamp) and parses it. Throws when
+   * the request isn't the vendor's: the route then answers `401` and applies nothing.
+   */
+  receive(request: Request): Promise<{
+    /** Sent back as it is, within the vendor's deadline (Slack: an acknowledgement or a challenge). */
+    readonly response: Response;
+    /** Applied after the response, in this order; at most 20. */
+    readonly events: readonly LiveEvent[];
+  }>;
+}
+
+// ==== model-provider.d.ts ====
+import { AdminStore, BotModel, KnowledgeIndex, ModelAdapter, VisitorIdentity } from "./turn-log.js";
 import { z } from "zod";
 /**
  * A console user's role (ADR-0034), each including the one before: `viewer` sees the dashboard's
@@ -606,31 +982,6 @@ export interface GuardrailOptions {
    */
   readonly toolResults?: "trusted" | "untrusted" | undefined;
 }
-/**
- * How long the model thinks before it answers (ADR-0036). Which values a model accepts depends on
- * the model: `npx @boldare/askdare doctor` sends the bot's settings and names one it rejects.
- */
-export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-/** How long and detailed the answers are (ADR-0036). Depends on the model, like the effort. */
-export type Verbosity = "low" | "medium" | "high";
-/**
- * A bot's model with its settings (ADR-0036). Unset settings aren't sent, so the model's own
- * defaults apply. Every model call of the bot sends the same settings: each step of a turn, its
- * last step and compaction, so the prompt cache holds.
- */
-export interface BotModel {
-  /** OpenAI model ID. */
-  readonly id: string;
-  readonly reasoning?: {
-    /**
-     * More effort takes longer and spends more output tokens, which count against
-     * `limits.maxOutputTokens`: raise it with the effort. OpenAI recommends `low` for chat.
-     */
-    readonly effort: ReasoningEffort;
-  };
-  /** OpenAI's lever for answer length, better than asking for brevity in the instructions. */
-  readonly verbosity?: Verbosity;
-}
 /** How many web searches are allowed (ADR-0038, decision 3). */
 export interface WebSearchLimits {
   /** Searches in one turn. Default 2. */
@@ -1082,387 +1433,31 @@ export interface BotHandle {
  * visitor's message.
  */
 export declare function defineBot(definition: BotDefinition): BotHandle;
+declare const MODEL_PROVIDER: unique symbol;
+/**
+ * A model provider for `createChatHandler({ provider })` (ADR-0042, ADR-0047), made by a factory
+ * such as `openai()` or `openRouter()`, or by `modelProvider(adapter)` for an adapter of your own.
+ * An app passes it on and can't read or build one.
+ */
+export interface ModelProvider {
+  readonly [MODEL_PROVIDER]: true;
+}
+/**
+ * A handle for `createChatHandler({ provider })` from an adapter of your own (ADR-0047, decision
+ * 1). Throws a `TypeError` when the adapter isn't one, without printing any of it.
+ *
+ * ```ts
+ * createChatHandler({ bots, conversations, provider: modelProvider(myAdapter) });
+ * ```
+ *
+ * @experimental A minor release may change it until 1.0.
+ */
+export declare function modelProvider(adapter: ModelAdapter): ModelProvider;
 export {};
 
-// ==== embed.d.ts ====
-import { EmbedChatConfig, ToolRenderers } from "./tool-results.js";
-import { ReactElement, ReactNode } from "react";
-interface EmbedRootProps {
-  /** From `getEmbedConfig()` in the page's Server Component. */
-  readonly config: EmbedChatConfig;
-  /** Your components for tools' results, by tool name, as on `Root` (ADR-0017). */
-  readonly toolRenderers?: ToolRenderers | undefined;
-  readonly children?: ReactNode;
-}
-/**
- * `Root` for your own page in the widget's iframe (ADR-0018): the page at a bot's `embedPath`.
- * It connects to the loader on the embedding site exactly as askdare's own iframe does: the
- * visitor's identity, `askdare('configure')`, the events for `askdare('on')`, hiding and closing
- * the panel, and switches of language and look. Put `DefaultChat`, an ejected copy of it or your
- * own markup inside; `DefaultChat` then owns the document and shows a close button. Render one
- * per page.
- */
-export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRootProps): ReactElement;
-export type { EmbedChatConfig, EmbedRootProps };
-
-// ==== index.d.ts ====
-import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotModel, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LoadedTool, ModerationConfig, PresetName, ReasoningEffort, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, Verbosity, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool } from "./define-bot.js";
-import { AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminLiveChat, AdminLiveChats, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, Passage, PositionedItem, RateLimitStore, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, VersionConflictError, VisitorIdentity } from "./turn-log.js";
-import { z } from "zod";
-/**
- * Admin records in this process's memory, for tests and local development. Every instance has its
- * own, and a restart forgets them, so production warns.
- */
-export declare function memoryAdminStore(): AdminStore;
-/**
- * Conversations in this process's memory, for tests and local development. Every instance has its
- * own, and a restart forgets them, so production warns. It is an item store: turns replay its
- * items statelessly.
- */
-export declare function memoryConversations(): ConversationStore;
-/**
- * Files in this process's memory, for tests and local development. Every instance has its own,
- * and a restart forgets them, so production warns.
- */
-export declare function memoryFiles(): FileStore;
-/**
- * What the embedder sees for a chunk, and what makes a passage readable on its own: the document
- * title and section above the text. Every index embeds the same input for the same chunk.
- */
-export declare function embeddingInput(document: Pick<KnowledgeDocument, "title">, chunk: Pick<KnowledgeChunk, "section" | "text">): string;
-/**
- * What every `KnowledgeIndex.sync` checks before it changes anything: unique paths, http(s) URLs,
- * well-formed hashes, source IDs derived from them, and no source ID shared by two different chunks
- * (a 48-bit prefix collision would make a citation resolve to the wrong passage). The same chunk in
- * two places is fine: it is the same text under the same title and section.
- */
-export declare function checkKnowledgeDocuments(documents: readonly KnowledgeDocument[]): void;
-interface OpenAIEmbedderOptions {
-  /** The embedding model. Required: the library names no model IDs. */
-  readonly model: string;
-  /** Vector size, sent as `dimensions`; part of the embedder's ID and of the index's schema. */
-  readonly dimensions: number;
-  /** Defaults to `OPENAI_API_KEY`, read on the first call. */
-  readonly apiKey?: string;
-  /** Override for tests or proxies. */
-  readonly baseURL?: string;
-  /** Per-request timeout for the SDK. Default 60 s. */
-  readonly timeoutMs?: number;
-  /** SDK retries for a failed request. Default 2. */
-  readonly maxRetries?: number;
-  /** Custom fetch, for example to route through a proxy. */
-  readonly fetch?: typeof fetch;
-  /** Inputs per request, 1 to 2048. Default 256. */
-  readonly batchSize?: number;
-}
-/**
- * Embeddings from OpenAI for a knowledge index (ADR-0025, decision 3), with the OpenAI key the site
- * already has, on any model path. Batched, abortable, and checked: one vector of `dimensions` per input.
- */
-export declare function openaiEmbedder(options: OpenAIEmbedderOptions): Embedder;
-/**
- * Version of the SSE wire protocol between the askdare server and its clients.
- * Bumped on any breaking change to event names or payloads (ADR-0006).
- */
-export declare const PROTOCOL_VERSION: 1;
-interface MemoryTurnLogOptions {
-  /** Clock in ms, for tests. */
-  readonly now?: () => number;
-  /** Upper bound on turns held, running or recently finished. Default 1 000. */
-  readonly maxTurns?: number;
-  /** Upper bound on events held across all turns. Default 100 000. */
-  readonly maxEvents?: number;
-  /** Upper bound on one turn's events; a longer turn can no longer be resumed. Default 5 000. */
-  readonly maxEventsPerTurn?: number;
-}
-/** The in-process log, with what it holds (for tests and diagnostics). */
-interface MemoryTurnLog extends TurnEventLog {
-  /** Turns held, including those that grew past `maxEventsPerTurn`. */
-  readonly turns: number;
-  /** Events held across all turns. */
-  readonly events: number;
-}
-/**
- * Per-process turn events (ADR-0027), the default log. A reconnect resumes only when it reaches
- * the same instance. Bounded in time (each turn's time to live, with expired turns dropped every
- * minute), in turns and in events: when full, it drops the turns written least recently, whose
- * visitors then reload history instead of resuming.
- */
-export declare function memoryTurnLog(options?: MemoryTurnLogOptions): MemoryTurnLog;
-interface TurnstileOptions {
-  /** The widget's site key from the Cloudflare dashboard. Public: browsers receive it. */
-  readonly siteKey: string;
-  /**
-   * The widget's secret key. Default `process.env.TURNSTILE_SECRET_KEY`, read at the first check,
-   * so building the app never needs it.
-   */
-  readonly secretKey?: string;
-  /**
-   * Host names the challenge may have been solved on, compared with siteverify's `hostname`, such
-   * as `['www.example.com']`: the host of your chat route's app. Off by default, because the
-   * dashboard's hostname list already limits where the widget runs, and a proxy that serves the
-   * app under another name would be refused. Skipped with Cloudflare's test secret keys.
-   */
-  readonly hostnames?: readonly string[];
-}
-/**
- * A `HumanVerifier` backed by Cloudflare Turnstile: the chat shows the Turnstile widget before a
- * new session starts, and the server checks its token with Cloudflare's siteverify endpoint.
- *
- * ```ts
- * // The site key is public; the secret key comes from TURNSTILE_SECRET_KEY.
- * security: { humanVerifier: turnstile({ siteKey: '0x4AAAAAAA…' }) }
- * ```
- */
-export declare function turnstile(options: TurnstileOptions): HumanVerifier;
-/** The methods `httpTool` sends. Any but `GET` changes something, so it needs approval. */
-type HttpToolMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-/** A query parameter's value; `null` and `undefined` leave the parameter out. */
-type HttpToolQueryValue = string | number | boolean | null | undefined;
-interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, Name extends string = string> {
-  /** Name the model calls, 1–64 letters, digits, `_` or `-`. */
-  readonly name: Name;
-  /** Tells the model when and how to use the tool. */
-  readonly description: string;
-  /**
-   * Arguments schema, as for `defineTool`. Every field of the URL is a top-level string, number,
-   * boolean, enum or literal field here, required and not nullable.
-   */
-  readonly input: Input;
-  /**
-   * The endpoint, as an absolute `https:` URL (`http://localhost`, `127.0.0.1` or `[::1]` outside
-   * production) with `{field}` placeholders in its path, such as
-   * `https://shop.example.com/api/orders/{orderId}`. Scheme, host, port and the path before the
-   * first placeholder are fixed. Each value is encoded with `encodeURIComponent`, so it stays in
-   * its place; an empty value, `.`, `..`, or one with `/`, `\` or `%` fails the call. No query or
-   * fragment: use `query`.
-   */
-  readonly url: string;
-  /** Default `GET`. Any other method needs `approval`: a summary to approve, or `false`. */
-  readonly method?: HttpToolMethod;
-  /** Query parameters, set through `URLSearchParams`. */
-  readonly query?: (input: z.infer<Input>, context: ToolContext) => Readonly<Record<string, HttpToolQueryValue>> | PromiseLike<Readonly<Record<string, HttpToolQueryValue>>>;
-  /**
-   * Headers for the request, such as the app's API key or a token for the signed-in visitor
-   * (`context.identity`). Never filled from the model's arguments; nothing of the visitor's own
-   * request is forwarded. Never logged.
-   */
-  readonly headers?: (context: ToolContext) => Readonly<Record<string, string>> | PromiseLike<Readonly<Record<string, string>>>;
-  /** The JSON body, for methods other than `GET`; none when absent or `undefined`. May be async. */
-  readonly body?: (input: z.infer<Input>, context: ToolContext) => unknown;
-  /**
-   * The visitor approves each call in the chat before it runs (ADR-0038, decision 4), as for
-   * `defineTool`. Methods other than `GET` act on something, so such a tool needs either a
-   * `summary` for the visitor to approve, or `approval: false` to run without one, and is refused
-   * at startup with neither. A `GET` may ask for approval too.
-   */
-  readonly approval?: ToolApproval<z.infer<Input>> | false;
-  /**
-   * Shapes the parsed JSON body into what the model sees, so it gets only the fields it needs.
-   * Without it, the whole body goes on. The body is the remote server's data, unchecked: type it
-   * as you expect it, and check what matters. A `204 No Content` or `205 Reset Content` gives
-   * `null`. May be async.
-   */
-  readonly response?: (body: Body, meta: {
-    readonly status: number;
-  }) => Output | PromiseLike<Output>;
-  /** The most of the response body read, in bytes; a longer body fails the call. Default 64 KB, at most 1 MB. */
-  readonly maxResponseBytes?: number;
-  /** Default 10 s, at most 120 s: the request, reading the body and `response` together. */
-  readonly timeoutMs?: number;
-  /** Options under the answer, from a successful result, as for `defineTool`. */
-  readonly replies?: (output: Jsonified<Output>) => readonly string[] | undefined;
-  /** What the visitor may see of a successful result, as for `defineTool`. */
-  readonly ui?: (output: Jsonified<Output>) => Ui | null | undefined;
-}
-/**
- * Calls one endpoint of the app's own API as a tool (ADR-0038, decision 2): a fixed URL template
- * whose placeholders the model fills with validated values, so it can't send the request anywhere
- * else.
- *
- * ```ts
- * const orderStatus = httpTool({
- *   name: 'order_status',
- *   description: 'Looks up the status of one of the signed-in customer’s orders.',
- *   input: z.object({ orderId: z.string().regex(/^[A-Z0-9]{8}$/) }),
- *   url: 'https://shop.example.com/api/orders/{orderId}',
- *   headers: (context) => ({ authorization: `Bearer ${process.env.SHOP_API_TOKEN}` }),
- *   response: (body: { status: string }) => ({ status: body.status }),
- * });
- * ```
- *
- * Only a `2xx` answer with a JSON body counts. Anything else fails the call, and the model sees
- * `{ "error": "http_error", "status": 404 }`, never the body. Redirects aren't followed. Each call
- * counts against `limits.remoteCalls`.
- */
-export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
-export { type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool };
-
-// ==== live.d.ts ====
-import { VisitorIdentity } from "./turn-log.js";
-/** One visible message of the conversation, in a report with `content: 'transcript'`. */
-export interface ChatHandoffMessage {
-  readonly role: "user" | "assistant";
-  readonly text: string;
-}
-/**
- * One request for a person, as `onHandoff` receives it (ADR-0030). Contact details are always
- * included; conversation content only as the bot's `content` option allows. Treat it as
- * personal data.
- */
-export interface ChatHandoffReport {
-  /** A random ID for this handoff, the same on every retry: drop duplicates by it. */
-  readonly id: string;
-  readonly bot: string;
-  /** The conversation's prompt version (ADR-0039), as `onUsage` reports it. */
-  readonly version: string;
-  readonly locale: string;
-  /** When the handoff was accepted, in epoch milliseconds. */
-  readonly createdAt: number;
-  /** `model` when the bot called the `handoff` tool, `visitor` for the "Talk to a person" button. */
-  readonly trigger: "model" | "visitor";
-  /** Why: the `handoff` tool's enum. A visitor's button is always `visitor_asked`. */
-  readonly reason: "visitor_asked" | "cannot_help" | "complaint" | "sensitive" | "sales";
-  /**
-   * A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's: the same value
-   * `onUsage`, `onFeedback` and `onTranscript` report.
-   */
-  readonly visitor: string;
-  /** The signed-in user, verified (ADR-0009); absent for anonymous visitors. */
-  readonly identity?: VisitorIdentity | undefined;
-  /** The conversation in your conversation store, as `onFeedback` gets it. Never sent to the browser. */
-  readonly conversationId: string;
-  /**
-   * `false` for a message left while nobody was available, which reaches `onHandoff` only when
-   * the app set no `onLead`.
-   */
-  readonly available: boolean;
-  /**
-   * The validated values of the bot's handoff form, or `{ email }` from a signed-in visitor's
-   * identity. Absent when there was neither.
-   */
-  readonly contact?: Readonly<Record<string, string | boolean>> | undefined;
-  /** The model's short note for the person, with `content: 'summary'` or `'transcript'`. */
-  readonly summary?: string | undefined;
-  /**
-   * The visible messages of the conversation's latest history page, oldest first, with
-   * `content: 'transcript'` only.
-   */
-  readonly transcript?: readonly ChatHandoffMessage[] | undefined;
-}
-/** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
-export interface HandoffCheck {
-  readonly status: "ok" | "warn" | "fail";
-  readonly title: string;
-  /** What to do about a warning or failure. */
-  readonly fix?: string | undefined;
-}
-/**
- * What `onHandoff` takes: a function that delivers one request for a person, such as
- * `webhookHandoff()` or an add-on's. Any function of a report will do.
- */
-export interface HandoffTransport {
-  (report: ChatHandoffReport): void | Promise<void>;
-  /**
-   * Optional: small live checks for `askdare doctor`, such as whether the vendor takes the key.
-   * They deliver nothing. At most three findings are shown.
-   */
-  diagnose?(options?: {
-    readonly signal?: AbortSignal | undefined;
-  }): Promise<readonly HandoffCheck[]>;
-}
-/** Why a live chat ended, as the channel is told: so the person learns it in their own tool. */
-export type LiveEndReason =
-/** The person ended it in the channel. */
-"person" | /** Nobody wrote for `idleMinutes`. */ "idle" | /** Nobody joined within `waitMinutes`. */ "missed" | /** The conversation was deleted, or its live chat is over, so the visitor can't read it. */ "gone";
-/**
- * One inbound event, as `receive` parsed it from the vendor's verified request. Nothing in it is
- * trusted beyond what `receive` verified: the conversation is found only through `ref`.
- */
-export type LiveEvent = {
-  readonly kind: "message";
-  /** The sealed reference `open()` got, handed back. Opaque. */
-  readonly ref: string;
-  /** The vendor's own event ID, claimed once for 10 minutes so a retry is applied once. */
-  readonly id: string;
-  /** The channel's target the event came from, as `open()` returned it (Slack: the thread). */
-  readonly target: string;
-  /**
-   * Plain Markdown: the adapter turns its vendor's markup into it. Cut at 4,000 UTF-16 code
-   * units (`length`).
-   */
-  readonly text: string;
-  /** The person's display name; shown only when the bot sets `handoff.live.names`. */
-  readonly name?: string | undefined;
-  /**
-   * The person's picture: an `https:` URL on one of the channel's `avatarOrigins`, at most
-   * 512 characters. Dropped otherwise. Shown, as the name is, only for a bot with
-   * `handoff.live.names`; loading it tells the image's host the visitor's IP address.
-   */
-  readonly avatar?: string | undefined;
-} | {
-  readonly kind: "end";
-  readonly ref: string;
-  readonly id: string;
-  readonly target: string;
-};
-/**
- * Where live chats happen (ADR-0044, decision 5), passed as `createChatHandler({ liveChannel })`.
- * One per handler; the adapter routes bots to its own places, such as a Slack channel per bot.
- * Every method may be given at most 10 seconds through its `signal`.
- */
-export interface LiveChannel {
-  /** The route segment: `POST <basePath>/handoff/<name>`. `[a-z0-9-]{1,32}`. */
-  readonly name: string;
-  /**
-   * Where people's pictures (`LiveEvent.avatar`) come from: `https://host`, or `https://*.domain`
-   * for its subdomains. A picture from anywhere else is dropped. The chat's iframe allows them in
-   * its `img-src`, for a bot with `handoff.live.names` only. Omit it for a channel without
-   * pictures.
-   */
-  readonly avatarOrigins?: readonly string[] | undefined;
-  /**
-   * Posts the request. With `live`, it opens a live chat and must carry `live.ref` so that every
-   * inbound event about it hands it back. Without it, a one-way post, for a bot without live chat
-   * and without `onHandoff`. Resolves to the channel's own target for later `send` and `close`
-   * calls (Slack: channel and thread), `[A-Za-z0-9._:-]{1,128}`. Throws on failure.
-   */
-  open(report: ChatHandoffReport, live?: {
-    readonly ref: string;
-    readonly signal: AbortSignal;
-  }): Promise<string>;
-  /**
-   * Posts the visitor's message to the target. Throws on failure, and the visitor can resend.
-   *
-   * `text` is the visitor's raw text, trimmed, after the bot's input checks (`onInput`, moderation)
-   * if it has any, and nothing more: askdare doesn't know the vendor's markup. The adapter must
-   * escape it before posting, so the visitor can't mention, link or format as the vendor reads it
-   * (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which defuses `<!channel>`, `<@U123>`
-   * and `<https://example.com|label>`). The same goes for the report's texts in `open`. Show it so
-   * that the team can tell it from the channel's own sentences (`close`) whatever the visitor
-   * types, such as in a quote.
-   */
-  send(target: string, message: {
-    readonly text: string;
-    readonly at: number;
-  }, signal: AbortSignal): Promise<void>;
-  /** Tells the person the live chat ended, and why. */
-  close(target: string, reason: LiveEndReason, signal: AbortSignal): Promise<void>;
-  /**
-   * Verifies an inbound request (the vendor's signature and timestamp) and parses it. Throws when
-   * the request isn't the vendor's: the route then answers `401` and applies nothing.
-   */
-  receive(request: Request): Promise<{
-    /** Sent back as it is, within the vendor's deadline (Slack: an acknowledgement or a challenge). */
-    readonly response: Response;
-    /** Applied after the response, in this order; at most 20. */
-    readonly events: readonly LiveEvent[];
-  }>;
-}
-
 // ==== next.d.ts ====
-import { AdminStore, ChatCompactionReport, ChatForm, ChatTokenUsage, ChatToolCallReport, ChatUsageReport, ConversationStore, ErrorCode, FileStore, MessageEndReason, RateLimitStore, TurnEventLog, VisitorIdentity } from "./turn-log.js";
-import { AdminDashboard, AdminRole, BotHandle, BotModel, PresetName, ThemeVariants } from "./define-bot.js";
+import { AdminStore, BotModel, ChatCompactionReport, ChatForm, ChatTokenUsage, ChatToolCallReport, ChatUsageReport, ConversationStore, ErrorCode, FileStore, MessageEndReason, RateLimitStore, TurnEventLog, VisitorIdentity } from "./turn-log.js";
+import { AdminDashboard, AdminRole, BotHandle, ModelProvider, PresetName, ThemeVariants } from "./model-provider.js";
 import "zod";
 import { ChatHandoffMessage, ChatHandoffReport, HandoffCheck, HandoffTransport, LiveChannel, LiveEndReason, LiveEvent } from "./live.js";
 /** What a visitor may attach, as the bot allows it. */
@@ -1732,14 +1727,6 @@ interface OpenAIConversationsOptions {
  * ```
  */
 export declare function openaiConversations(options?: OpenAIConversationsOptions): ConversationStore;
-declare const MODEL_PROVIDER: unique symbol;
-/**
- * A model provider for `createChatHandler({ provider })` (ADR-0042, ADR-0047), made by a factory
- * such as `openai()` or `openRouter()`. An app passes it on and can't read or build one.
- */
-interface ModelProvider {
-  readonly [MODEL_PROVIDER]: true;
-}
 interface OpenAIProviderOptions {
   /**
    * Default `process.env.OPENAI_API_KEY`, read on the first request. A key given here is the only
@@ -1985,8 +1972,9 @@ interface ChatHandlerOptions {
   /** Default `process.env.OPENAI_API_KEY`. */
   readonly openaiApiKey?: string;
   /**
-   * The model provider the bots run on (ADR-0042, ADR-0047): one for all, such as `openRouter()`
-   * or `openai({ apiKey })`, or a function that picks one for each bot from its ID. OpenAI with
+   * The model provider the bots run on (ADR-0042, ADR-0047): one for all, such as `openRouter()`,
+   * `openai({ apiKey })` or `modelProvider(adapter)` from `@boldare/askdare` for an adapter of your
+   * own (experimental), or a function that picks one for each bot from its ID. OpenAI with
    * `OPENAI_API_KEY` when unset. A function runs for every operation that needs a model, and the
    * bot answers `bot_unavailable` when it returns no provider, throws or takes longer than 10 s.
    * A provider needs a `conversations` store that keeps items, and bots that use what it lacks are
@@ -3102,7 +3090,7 @@ export declare function Root({ config, identity, context, greeting, starters, on
 export { type ApprovalState, type AttachButtonProps, type Chat, type ChatActions, type ChatAttachments, type ChatBot, type ChatConfig, type ChatEvent, type ChatEventListener, type ChatEventType, type ChatForm, type ChatFormField, type ChatFormOption, type ChatHumanCheck, type ChatLook, type ChatMessage, type ChatNotice, type ChatPhase, type ChatState, type ChatStyles, type ChatWidget, type Citation, type CitationsProps, type ComposerProps, type DefaultChatComponents, type DefaultChatProps, type DictateButtonProps, type Dictation, type DisclosureProps, type Earlier, type ErrorMessageProps, type FeedbackButtonProps, type FilesProps, type FormFieldType, type FormProps, type FormPurpose, type Frame, type HandoffButtonProps, type HandoffState, type HandoffStatusProps, type HumanCheckProps, type InputProps, Link, type LinkProps, type LoadEarlierProps, type MarkdownProps, type MessageApproval, type MessageAuthorProps, type MessageFilesProps, type MessageForm, type MessageListProps, type MessageNoticesProps, type MessageProps, type MessageTextProps, type MessagesProps, type PanelProps, type PendingFile, type QuickRepliesProps, type Rating, type RecorderProps, type RootProps, type SendProps, type SentFile, type StatusProps, type ThemeProps, type ToolApprovalProps, type ToolRendererProps, type ToolRenderers, ToolResults, type ToolResultsProps, type ToolUi, type Translate };
 
 // ==== testing.d.ts ====
-import { AdminStore, ConversationStore, Embedder, FileStore, KnowledgeDocument, KnowledgeIndex, RateLimitStore, TurnEventLog } from "./turn-log.js";
+import { AdminStore, ConversationStore, Embedder, FileStore, KnowledgeDocument, KnowledgeIndex, ModelAdapter, RateLimitStore, TurnEventLog } from "./turn-log.js";
 import { ChatHandoffReport, LiveChannel, LiveEndReason, LiveEvent } from "./live.js";
 /**
  * The parts of a test runner the contract suites use. Vitest's and Jest's `describe`, `it` and
@@ -3348,6 +3336,52 @@ interface MemoryLiveChannel extends LiveChannel {
  */
 export declare function memoryLiveChannel(options?: MemoryLiveChannelOptions): MemoryLiveChannel;
 /**
+ * What the adapter's upstream plays in a test of `modelAdapterContract`:
+ * - `text`: an answer in at least two text events.
+ * - `parallel_calls`: both of the call's tools called in one response.
+ * - `replay`: an answer in text, to the `parallel_calls` answer sent back with an output for each
+ *   call.
+ * - `max_output_tokens`: an answer cut off at the output limit.
+ * - `refusal`: the model declines.
+ * - `broken_stream`: the connection breaks after some text.
+ *
+ * @experimental A minor release may change it until 1.0.
+ */
+type ModelAdapterScenario = "text" | "parallel_calls" | "replay" | "max_output_tokens" | "refusal" | "broken_stream";
+/** @experimental A minor release may change it until 1.0. */
+interface ModelAdapterContractOptions extends ContractRunner {
+  /** The model ID every call sends: askdare names no model. */
+  readonly model: string;
+  /**
+   * How long an aborted call may take to end, in milliseconds. Each test may take twice as long.
+   * Default 5,000.
+   */
+  readonly timeoutMs?: number | undefined;
+}
+/**
+ * The behaviour every `ModelAdapter` must have (ADR-0047, decision 1). Run it from your adapter's
+ * tests, with your runner's `describe`, `it` and `expect`, and a fake of your provider's API that
+ * plays the scenario `create` gets:
+ *
+ * ```ts
+ * import { modelAdapterContract } from '@boldare/askdare/testing';
+ * import { describe, expect, it } from 'vitest';
+ *
+ * modelAdapterContract('my adapter', (scenario) => myAdapter({ fetch: fakeApi(scenario) }), {
+ *   describe,
+ *   it,
+ *   expect,
+ *   model: 'my-model',
+ * });
+ * ```
+ *
+ * Every call has a visitor's question, two tools with JSON Schemas and `toolChoice: 'auto'`. Its
+ * plain objects and arrays are frozen, so an adapter that changes its input fails.
+ *
+ * @experimental A minor release may change it until 1.0.
+ */
+export declare function modelAdapterContract(name: string, create: (scenario: ModelAdapterScenario) => ModelAdapter | Promise<ModelAdapter>, options: ModelAdapterContractOptions): void;
+/**
  * The behaviour every `RateLimitStore` must have, so the in-memory store and add-ons such as
  * `@boldare/askdare-upstash` stay interchangeable. Run it with your runner's `describe`, `it` and
  * `expect`:
@@ -3360,7 +3394,7 @@ export declare function memoryLiveChannel(options?: MemoryLiveChannelOptions): M
  * ```
  */
 export declare function rateLimitStoreContract(name: string, create: () => RateLimitStore, runner: ContractRunner): void;
-export type { AdminStoreContractOptions, ContractExpect, ContractRunner, ConversationStoreContractOptions, FakeEmbedderOptions, FileStoreContractOptions, KnowledgeDocumentInput, KnowledgeIndexContractOptions, MemoryLiveCall, MemoryLiveChannel, MemoryLiveChannelOptions, MemoryLiveEvent, OpenKnowledgeIndex, TurnEventLogContractOptions };
+export type { AdminStoreContractOptions, ContractExpect, ContractRunner, ConversationStoreContractOptions, FakeEmbedderOptions, FileStoreContractOptions, KnowledgeDocumentInput, KnowledgeIndexContractOptions, MemoryLiveCall, MemoryLiveChannel, MemoryLiveChannelOptions, MemoryLiveEvent, ModelAdapterContractOptions, ModelAdapterScenario, OpenKnowledgeIndex, TurnEventLogContractOptions };
 
 // ==== tool-results.d.ts ====
 import { ComponentProps, ComponentType, ReactElement } from "react";
@@ -3571,6 +3605,7 @@ export declare function Link({ href, children, ...props }: LinkProps): ReactElem
 export {};
 
 // ==== turn-log.d.ts ====
+import "zod";
 /**
  * The `ConversationStore` port (ADR-0024): where conversations live. `openaiConversations()` keeps
  * them at OpenAI (the default), `memoryConversations()` in memory for tests, and add-ons such as
@@ -4592,6 +4627,31 @@ export interface VisitorIdentity {
   /** Other string, number or boolean claims of the token, such as a plan or a role. */
   readonly claims: Readonly<Record<string, string | number | boolean>>;
 }
+/**
+ * How long the model thinks before it answers (ADR-0036). Which values a model accepts depends on
+ * the model: `npx @boldare/askdare doctor` sends the bot's settings and names one it rejects.
+ */
+export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+/** How long and detailed the answers are (ADR-0036). Depends on the model, like the effort. */
+export type Verbosity = "low" | "medium" | "high";
+/**
+ * A bot's model with its settings (ADR-0036). Unset settings aren't sent, so the model's own
+ * defaults apply. Every model call of the bot sends the same settings: each step of a turn, its
+ * last step and compaction, so the prompt cache holds.
+ */
+export interface BotModel {
+  /** OpenAI model ID. */
+  readonly id: string;
+  readonly reasoning?: {
+    /**
+     * More effort takes longer and spends more output tokens, which count against
+     * `limits.maxOutputTokens`: raise it with the effort. OpenAI recommends `low` for chat.
+     */
+    readonly effort: ReasoningEffort;
+  };
+  /** OpenAI's lever for answer length, better than asking for brevity in the instructions. */
+  readonly verbosity?: Verbosity;
+}
 /** One file to store: a visitor's image or PDF, already checked by askdare. */
 export interface StoredFileInput {
   /** The file's bytes, exactly as they must come back. */
@@ -4665,6 +4725,224 @@ export interface RateLimitStore {
   hit(key: string, windowMs: number, amount: number): Promise<CounterHit>;
   /** True for stores that are shared across server instances. */
   readonly shared: boolean;
+}
+/** One finding of `askdare doctor`. Never contains secrets or OpenAI error messages. */
+interface DoctorCheck {
+  readonly status: "ok" | "warn" | "fail";
+  readonly title: string;
+  /** What to do about a warning or failure. */
+  readonly fix?: string | undefined;
+}
+/**
+ * A model provider of your own, for `modelProvider(adapter)`. askdare calls `respond` once for
+ * every model call of a turn, and checks everything it returns.
+ *
+ * @experimental A minor release may change it until 1.0.
+ */
+export interface ModelAdapter {
+  /**
+   * Marks the adapter's native items and reports, such as `'anthropic'`: 1 to 32 lowercase letters,
+   * digits or hyphens, starting with a letter. `openai` and `openrouter` are askdare's own.
+   */
+  readonly id: string;
+  /**
+   * Changes when what the adapter sends changes. Part of the eval fingerprint, so a new version
+   * runs every case again. One line, at most 64 characters.
+   */
+  readonly version: string;
+  /** Its name in messages to the developer, such as `'Anthropic'`. One line, at most 64 characters. */
+  readonly label: string;
+  readonly capabilities: ModelCapabilities;
+  /**
+   * One model call. Yields `text`, `reasoning` and `call` events as they stream, then exactly one
+   * `done`, or throws. Stop when `call.signal` aborts: askdare stops reading then anyway.
+   */
+  respond(call: ModelCall): AsyncIterable<ModelEvent>;
+  /**
+   * What an error thrown by `respond` means. Never throws. askdare logs only what it returns, never
+   * the error's message, which may quote the conversation.
+   */
+  classify(error: unknown): ModelFailure;
+  /**
+   * Free or nearly free checks for `askdare doctor`, such as the key and the model. askdare keeps
+   * at most 8 of them, and stops waiting after 20 seconds.
+   */
+  diagnose(request: AdapterDiagnoseRequest): Promise<readonly DoctorCheck[]>;
+}
+/**
+ * What an adapter can do. askdare reads it once, at `modelProvider()`, and refuses at startup a bot
+ * that needs more.
+ *
+ * @experimental A minor release may change it until 1.0.
+ */
+export interface ModelCapabilities {
+  /**
+   * Whether the provider checks that a conversation is append-only, as Claude does. Then askdare
+   * reads the instructions once per turn, places its notes after the visitor's messages in words
+   * for that place, and leaves out a declined turn (ADR-0047, decisions 3 and 4).
+   */
+  readonly appendOnly: boolean;
+  /** Whether the adapter reads images and PDFs inline, from the app's file store (`files`). */
+  readonly inlineFiles: boolean;
+  /** The model settings of `defineBot` the adapter sends. A bot that sets another one is refused. */
+  readonly modelSettings: readonly ("model.reasoning.effort" | "model.verbosity")[];
+  /**
+   * How one model behaves. `replies`: whether it calls `suggest_replies` after the answer, before
+   * it, or never (ADR-0026, decision 6). askdare calls it at startup for each bot's model, and
+   * refuses a bot when it throws.
+   */
+  model(id: string): {
+    readonly replies: "after" | "before" | "off";
+  };
+}
+/**
+ * One model call, as askdare asks for it. Every field is the server's: the visitor chooses none of
+ * them.
+ *
+ * @experimental A minor release may change it until 1.0.
+ */
+export interface ModelCall {
+  /** The bot's model ID, as `defineBot` names it. */
+  readonly model: string;
+  /** The bot's model settings. Unset means the model's own default. Only those the adapter lists. */
+  readonly settings: {
+    readonly reasoningEffort?: ReasoningEffort;
+    readonly verbosity?: Verbosity;
+  };
+  /** The bot's instructions with askdare's rules. On an append-only adapter, the same all turn. */
+  readonly instructions: string;
+  /**
+   * The rule of a last step that leaves out functions the model could call before, and undefined
+   * otherwise. When set, send it after the tool results, as an instruction for this call only
+   * (ADR-0047, decision 3, rule 5).
+   */
+  readonly note: string | undefined;
+  /**
+   * The conversation to send, oldest first, without blocked messages and declined turns. Neutral
+   * items, and this adapter's own native items of any family. Never another provider's.
+   * - `developer` messages are askdare's notes. On an append-only adapter they come worded and
+   *   placed for that.
+   * - A native item's `covers` names the items it stands for. Send its `data` in their place.
+   * - Message parts are `text`, `refusal` and `file` only. A `file` part comes only when `files`
+   *   has its bytes.
+   */
+  readonly items: readonly StoredItem[];
+  /** The bytes of the file parts in `items`, by `fileId`. */
+  readonly files: ReadonlyMap<string, {
+    readonly bytes: Uint8Array;
+    readonly mime: string;
+    readonly filename: string;
+  }>;
+  /**
+   * Every function of the bot, on every call, so the prompt cache holds. A step may not offer some
+   * of them: askdare answers a call to one of those itself.
+   */
+  readonly tools: readonly {
+    readonly name: string;
+    readonly description: string;
+    /** A JSON Schema of the arguments. */
+    readonly parameters: Readonly<Record<string, unknown>>;
+  }[];
+  /** `none` on the last step of a turn, where no function can run. */
+  readonly toolChoice: "auto" | "none";
+  /**
+   * A JSON Schema the answer must follow, as one JSON text. askdare sets it nowhere yet: a later
+   * release grades eval runs through it.
+   */
+  readonly outputSchema?: {
+    readonly name: string;
+    readonly schema: Readonly<Record<string, unknown>>;
+  } | undefined;
+  /** The bot's `limits.maxOutputTokens`. */
+  readonly maxOutputTokens: number;
+  /**
+   * A stable pseudonym of the end user for the provider's abuse checks: an HMAC, never an ID or an
+   * e-mail. OpenAI gets the same value.
+   */
+  readonly endUser: string;
+  /** Aborts when the visitor leaves or the turn's deadline passes. */
+  readonly signal: AbortSignal;
+}
+/**
+ * What `respond` yields. askdare ignores event types it doesn't know.
+ * - `text`: a piece of the answer the visitor reads, refusals included.
+ * - `reasoning`: a piece of a reasoning summary. The visitor sees only that the model thinks.
+ * - `call`: a function call started. It runs only if `done` stops with `tool_calls`.
+ * - `done`: the end of the call, once. `items` are what the call produced: assistant messages,
+ *   calls, and native items of the adapter's `id`. Their text must equal the `text` deltas joined
+ *   in order: askdare stores only text that was streamed. Calls belong only in a `done` with
+ *   `stop: 'tool_calls'`. A `refusal` declines the turn. `usage` and `model` are as the provider
+ *   reports them, and `costUsd` what it charged, if it says.
+ *
+ * @experimental A minor release may change it until 1.0.
+ */
+export type ModelEvent = {
+  readonly type: "text";
+  readonly delta: string;
+} | {
+  readonly type: "reasoning";
+  readonly delta: string;
+} | {
+  readonly type: "call";
+  readonly callId: string;
+  readonly name: string;
+} | {
+  readonly type: "done";
+  readonly stop: "end" | "tool_calls" | "max_output_tokens" | "refusal";
+  readonly items: readonly StoredItem[];
+  readonly usage: {
+    /** Every input token, those read from and written to the cache included. */
+    readonly inputTokens: number;
+    readonly cachedInputTokens: number;
+    readonly cacheWriteTokens: number;
+    /** Every output token, reasoning included. */
+    readonly outputTokens: number;
+    readonly reasoningTokens: number;
+  } | undefined;
+  /** The model that answered, as the provider names it. */
+  readonly model: string | undefined;
+  /** What the provider charged for the call, in US dollars. */
+  readonly costUsd?: number | undefined;
+};
+/**
+ * What an error means for the bot (ADR-0042, decision 5):
+ * - `configuration`: every turn fails the same way until the developer acts (`bot_unavailable`).
+ * - `too_long`: the conversation outgrew the model's context (`error.conversationTooLong`).
+ * - `blocked`: the provider refused this message's content (`content_blocked`).
+ * - `temporary`: another try may work (`upstream_error`, with `retryAfterMs` when known).
+ *
+ * `advice` is for the developer: what to do, in one line. It never quotes the request or a key.
+ * `status`, `code` and `requestId` are the provider's, for the log.
+ *
+ * @experimental A minor release may change it until 1.0.
+ */
+export type ModelFailure = ({
+  readonly kind: "configuration";
+  readonly advice: string;
+} | {
+  readonly kind: "too_long";
+} | {
+  readonly kind: "blocked";
+  readonly advice?: string | undefined;
+} | {
+  readonly kind: "temporary";
+  readonly retryAfterMs?: number | undefined;
+}) & {
+  readonly status?: number | undefined;
+  readonly code?: string | undefined;
+  readonly requestId?: string | undefined;
+};
+/**
+ * What `diagnose` checks for one bot.
+ *
+ * @experimental A minor release may change it until 1.0.
+ */
+export interface AdapterDiagnoseRequest {
+  readonly model: string;
+  readonly settings: ModelCall["settings"];
+  readonly maxOutputTokens: number;
+  /** Aborts after 20 seconds. */
+  readonly signal: AbortSignal;
 }
 /** A protocol event of a running turn, with its place in the turn. */
 export interface TurnEvent {

@@ -4,6 +4,8 @@
  * to OpenAI, exactly as before.
  */
 
+import type { ModelSettingName } from '../../model/model-provider';
+import type { RefusedModel } from '../../model/provider-checks';
 import type { RepliesMode } from '../../turn/port';
 
 /** How one model behaves on a provider: an entry of the app's model map, with its defaults. */
@@ -20,9 +22,6 @@ const DEFAULT_MODEL: ProfileModel = {
   promptCache: false,
   structuredOutputs: false,
 };
-
-/** A `defineBot` name of a model setting that a provider may honour (ADR-0036). */
-export type ModelSettingName = 'model.reasoning.effort' | 'model.verbosity';
 
 /** What the provider does besides answering with text and function calls. */
 export interface ProfileCapabilities {
@@ -64,12 +63,6 @@ export type Classification =
   | { readonly kind: 'too_long' }
   | { readonly kind: 'blocked'; readonly advice: string }
   | { readonly kind: 'temporary'; readonly advice?: string | undefined };
-
-/** Why a model ID is refused at startup, after "its model …", and what to do instead. */
-export interface RefusedModel {
-  readonly problem: string;
-  readonly fix: string;
-}
 
 /** A server that speaks the Responses API, as the gateway sees it. */
 export interface ProviderProfile {

@@ -115,7 +115,7 @@ export interface ChatUsageReport {
 }
 
 /**
- * The provider's ID on the reports of a handler that runs on a provider profile, for
+ * The provider's ID on the reports of a bot that runs on a provider profile or an adapter, for
  * `@boldare/askdare-otel`'s `gen_ai.provider.name`. Absent on OpenAI. Not in the public type:
  * ADR-0042, decision 10 lists no name for it.
  */

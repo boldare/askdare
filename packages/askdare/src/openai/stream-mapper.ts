@@ -5,15 +5,13 @@ import type {
   ResponseUsage,
 } from 'openai/resources/responses/responses';
 import { WEB_SEARCH } from '../bot/web-search';
-import { MarkerMerger } from '../citation-markers';
 import { AskdareError } from '../errors';
 import type { TokenUsage } from '../gateway';
-import { MarkerRewriter } from '../knowledge/markers';
-import { citationKey, type PassageLookup, passageCitation } from '../knowledge/passages';
 import type { ProtocolEvent } from '../protocol/events';
 import type { CitationRegistry } from '../turn/citation-registry';
 import type { FunctionCall, WebSearchHooks } from '../turn/port';
-import { ZERO_USAGE } from '../usage';
+import { TextPipeline } from '../turn/text-pipeline';
+import { checkedUsage, isIndex, modelName, ZERO_USAGE } from '../usage';
 import { annotationTarget, citationSource, citesFiles, searchedFiles } from './citations';
 import { fromFailure, streamFailure } from './errors';
 import { MarkerStripper, stripMarkers } from './profiles/markers';
@@ -50,36 +48,20 @@ export interface StepOutcome {
   readonly citedFiles: boolean;
 }
 
-/** A position the server gave, or anything else it counts. */
-const isIndex = (value: unknown): value is number =>
-  Number.isSafeInteger(value) && Number(value) >= 0;
-
-/**
- * More than any one model call can use: the largest context windows hold about 2 million tokens. A
- * higher count is a broken answer, and settling it would use up the day's budgets.
- */
-const MAX_CALL_TOKENS = 2_500_000;
-
-/** A token count a budget can add up: anything else would break the day's counter. */
-const isCount = (value: unknown): value is number => isIndex(value) && value <= MAX_CALL_TOKENS;
-
 /**
  * A response's usage as askdare counts it; undefined when it reports none, or no counts that can be
  * true. The details are optional: servers other than OpenAI may leave them out (spike S6b), and one
  * larger than the whole reads as zero.
  */
 export function tokenUsage(usage: ResponseUsage | null | undefined): TokenUsage | undefined {
-  const { input_tokens: inputTokens, output_tokens: outputTokens } = usage ?? {};
-  if (!isCount(inputTokens) || !isCount(outputTokens)) return undefined;
-  const part = (value: unknown, whole: number): number =>
-    isCount(value) && value <= whole ? value : 0;
-  return {
-    inputTokens,
-    cachedInputTokens: part(usage?.input_tokens_details?.cached_tokens, inputTokens),
-    cacheWriteTokens: part(usage?.input_tokens_details?.cache_write_tokens, inputTokens),
-    outputTokens,
-    reasoningTokens: part(usage?.output_tokens_details?.reasoning_tokens, outputTokens),
-  };
+  if (!usage) return undefined;
+  return checkedUsage({
+    inputTokens: usage.input_tokens,
+    outputTokens: usage.output_tokens,
+    cachedInputTokens: usage.input_tokens_details?.cached_tokens,
+    cacheWriteTokens: usage.input_tokens_details?.cache_write_tokens,
+    reasoningTokens: usage.output_tokens_details?.reasoning_tokens,
+  });
 }
 
 /** Output items without the markers {@link MarkerStripper} took out of the streamed text. */
@@ -121,11 +103,6 @@ function asStreamed(
   });
 }
 
-/** The longest model name taken from a provider: it goes into reports and admin records. */
-const MAX_MODEL_NAME = 200;
-const modelName = (value: unknown): string | undefined =>
-  typeof value === 'string' && value !== '' && value.length <= MAX_MODEL_NAME ? value : undefined;
-
 /** The billable searches a response reports; undefined from a server that leaves them out. */
 function billedSearches(response: { readonly tool_usage?: unknown }): number | undefined {
   const usage = response.tool_usage as { web_search?: { num_requests?: unknown } } | undefined;
@@ -148,9 +125,7 @@ export class ResponseStreamMapper {
    * position is the server's word, and a list would grow to it.
    */
   readonly #done = new Map<number, ResponseOutputItem>();
-  readonly #markers: MarkerMerger;
-  /** Rewrites `[id]` markers of the bot's own index into `[n]`; undefined without one. */
-  readonly #rewriter: MarkerRewriter | undefined;
+  readonly #text: TextPipeline;
   readonly #profile: ProviderProfile | undefined;
   /** Takes 【…】 markers out of the text; only on a provider profile. */
   readonly #stripper: MarkerStripper | undefined;
@@ -158,7 +133,6 @@ export class ResponseStreamMapper {
   #strippedPart: string | undefined;
   /** The text streamed for each part, without markers; only on a provider profile. */
   readonly #streamed = new Map<string, string>();
-  readonly #signal: AbortSignal | undefined;
   readonly #webSearch: WebSearchHooks | undefined;
   /** When each web search of the step started, by item ID, for its report. */
   readonly #searchStarts = new Map<string, number>();
@@ -182,15 +156,10 @@ export class ResponseStreamMapper {
     this.#messageId = messageId;
     this.#emit = emit;
     this.#citations = citations;
-    this.#signal = signal;
     this.#webSearch = webSearch;
     this.#profile = profile;
     this.#stripper = profile ? new MarkerStripper() : undefined;
-    this.#markers = new MarkerMerger((index) => citations.has(index));
-    const passages = citations.passages;
-    this.#rewriter = passages
-      ? new MarkerRewriter((ids) => this.#resolvePassages(passages, ids))
-      : undefined;
+    this.#text = new TextPipeline(messageId, emit, citations, signal);
   }
 
   /**
@@ -201,7 +170,7 @@ export class ResponseStreamMapper {
     switch (event.type) {
       case 'response.output_text.delta':
       case 'response.refusal.delta':
-        return this.#rewrite(this.#strip(event));
+        return this.#text.push(this.#strip(event));
       case 'response.output_text.annotation.added':
         this.#handleAnnotation(event.annotation);
         return;
@@ -267,16 +236,11 @@ export class ResponseStreamMapper {
         return;
       case 'response.completed':
       case 'response.incomplete': {
-        const held = this.#rewrite(this.#flushStripper());
-        const rewriter = this.#rewriter;
-        if (rewriter) {
+        const held = this.#text.push(this.#flushStripper());
+        const flushed = held ? held.then(() => this.#text.flush()) : this.#text.flush();
+        if (flushed) {
           const terminal = event;
-          return Promise.resolve(held)
-            .then(() => rewriter.flush())
-            .then((text) => {
-              this.#pushText(text);
-              this.#finish(terminal);
-            });
+          return flushed.then(() => this.#finish(terminal));
         }
         this.#finish(event);
         return;
@@ -321,18 +285,9 @@ export class ResponseStreamMapper {
     if (part !== undefined) this.#streamed.set(part, (this.#streamed.get(part) ?? '') + text);
   }
 
-  /** Rewritten markers are registered before the merger sees them, so their repeats merge. */
-  #rewrite(delta: string): void | Promise<void> {
-    if (this.#rewriter) {
-      return this.#rewriter.push(delta).then((text) => this.#pushText(text));
-    }
-    this.#pushText(delta);
-  }
-
   #finish(
     event: Extract<ResponseStreamEvent, { type: 'response.completed' | 'response.incomplete' }>,
   ): void {
-    this.#emitText(this.#markers.flush());
     const usage = tokenUsage(event.response.usage);
     const items =
       event.response.output?.length > 0
@@ -388,45 +343,6 @@ export class ResponseStreamMapper {
       name: WEB_SEARCH,
       state,
     });
-  }
-
-  #pushText(text: string): void {
-    this.#emitText(this.#markers.push(text));
-  }
-
-  /**
-   * Looks up the cited IDs (this turn's results first, the index after) and returns each one's
-   * `[n]`, announcing a source the first time it is cited. Unknown IDs are dropped and counted.
-   */
-  async #resolvePassages(
-    passages: PassageLookup,
-    ids: readonly string[],
-  ): Promise<(id: string) => number | undefined> {
-    await passages.resolve(ids, this.#signal);
-    return (id) => {
-      const passage = passages.get(id);
-      if (!passage) {
-        passages.unknown += 1;
-        return undefined;
-      }
-      const citation = passageCitation(passage);
-      const { index, isNew } = this.#citations.register(citationKey(citation));
-      this.#citations.citedPassage(index, passage);
-      if (isNew) {
-        this.#emit({
-          type: 'citation',
-          messageId: this.#messageId,
-          index,
-          title: citation.title,
-          url: citation.url,
-        });
-      }
-      return index;
-    };
-  }
-
-  #emitText(delta: string): void {
-    if (delta !== '') this.#emit({ type: 'text.delta', messageId: this.#messageId, delta });
   }
 
   #handleAnnotation(annotation: unknown): void {

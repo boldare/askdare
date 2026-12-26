@@ -15,7 +15,7 @@ import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
 import type { FunctionCall, PortCall, PortRecord, PortStep, TurnPort } from './port';
 import { runTurn } from './run-turn';
-import { LAST_STEP_REFUSED, LAST_STEP_RULE } from './step-offer';
+import { LAST_STEP_REFUSED, LAST_STEP_RULE, NOT_OFFERED } from './step-offer';
 
 /**
  * Core's turn loop against a provider written here (ADR-0047, decision 1): what the loop decides
@@ -913,5 +913,58 @@ describe('runTurn on an append-only port (ADR-0047, decisions 2 to 4)', () => {
       'assistant: Sure.',
       'user: And now?',
     ]);
+  });
+});
+
+describe('runTurn on a port that sends every function (ADR-0047, decision 1)', () => {
+  const suggest = (callId: string, items: readonly string[]): FunctionCall => ({
+    callId,
+    name: 'suggest_replies',
+    arguments: JSON.stringify({ items }),
+  });
+
+  it('answers a second suggest_replies with NOT_OFFERED, and keeps the first options', async () => {
+    const { request } = await setup({ widget: { replies: 'suggest' } });
+    const { port, calls } = fakePort(
+      request,
+      [
+        () => calling(suggest('call_1', ['Pricing', 'Support'])),
+        () => calling(suggest('call_2', ['Other'])),
+        () => answer('Pick one.'),
+      ],
+      { sendsEveryTool: true },
+    );
+
+    const result = await runTurn(port, request);
+
+    expect(result.replies).toEqual(['Pricing', 'Support']);
+    expect(outputOf(calls[2], 'call_2')).toBe(NOT_OFFERED);
+  });
+
+  it('answers suggest_replies with NOT_OFFERED when the bot’s replies are off', async () => {
+    const { request } = await setup({ widget: { replies: 'suggest' } });
+    const { port, calls } = fakePort(
+      request,
+      [() => calling(suggest('call_1', ['Pricing'])), () => answer('Hello.')],
+      { sendsEveryTool: true, replies: 'off' },
+    );
+
+    const result = await runTurn(port, request);
+
+    expect(result.replies).toBeUndefined();
+    expect(outputOf(calls[1], 'call_1')).toBe(NOT_OFFERED);
+  });
+
+  it('takes a second suggest_replies on a port that holds its model to the step', async () => {
+    const { request } = await setup({ widget: { replies: 'suggest' } });
+    const { port } = fakePort(request, [
+      () => calling(suggest('call_1', ['Pricing'])),
+      () => calling(suggest('call_2', ['Other'])),
+      () => answer('Pick one.'),
+    ]);
+
+    const result = await runTurn(port, request);
+
+    expect(result.replies).toEqual(['Other']);
   });
 });

@@ -473,7 +473,10 @@ export interface VectorStoreFile {
  * implementation runs it through an internal port (ADR-0047, decision 1).
  */
 export interface ModelGateway {
-  /** The provider profile's ID, such as `openrouter`; absent on OpenAI (ADR-0042). */
+  /**
+   * The ID of a provider profile, such as `openrouter`, or of an adapter, for reports (ADR-0042,
+   * ADR-0047). Absent on OpenAI.
+   */
   readonly provider?: string | undefined;
   /** Stores a visitor's file as model input and returns its ID. Files expire after 30 days. */
   uploadFile(upload: UploadRequest): Promise<string>;

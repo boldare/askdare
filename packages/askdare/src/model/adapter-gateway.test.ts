@@ -1,0 +1,137 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createBot } from '../bot/define-bot';
+import { AskdareError } from '../errors';
+import type { DiagnoseRequest } from '../gateway';
+import { doctorReportSchema } from '../protocol/doctor';
+import { ADAPTER_DIAGNOSE_TIMEOUT_MS, adapterGateway } from './adapter-gateway';
+import { type FakeAdapterOptions, scriptedAdapter } from './fake-adapter';
+import { adapterOf, type CheckedAdapter, modelProvider } from './model-provider';
+import type { AdapterDiagnoseRequest } from './port';
+
+const MARKER = 'Jx4Pq9Zw';
+
+const checkedOf = (options: FakeAdapterOptions = {}): CheckedAdapter => {
+  const checked = adapterOf(modelProvider(scriptedAdapter([], { label: 'Acme', ...options })));
+  if (!checked) throw new Error('modelProvider() refused the adapter.');
+  return checked;
+};
+
+const REQUEST: DiagnoseRequest = {
+  model: 'acme-model',
+  modelSettings: { reasoningEffort: 'high', verbosity: 'low' },
+  maxOutputTokens: 1_000,
+  attachments: false,
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("an adapter's doctor checks", () => {
+  it("passes the bot's model, settings and limit with a signal, and keeps 8 checks in the doctor's bounds", async () => {
+    const diagnose = vi.fn(async (_request: AdapterDiagnoseRequest) => [
+      { status: 'nope', title: 'An unknown status.' },
+      { status: 'ok', title: 42 },
+      ...Array.from({ length: 10 }, (_, index) => ({
+        status: 'warn' as const,
+        title: `${index}${'t'.repeat(600)}`,
+        fix: 'f'.repeat(600),
+      })),
+    ]);
+    const gateway = adapterGateway(
+      checkedOf({ diagnose: diagnose as never, modelSettings: ['model.reasoning.effort'] }),
+    );
+    const checks = await gateway.diagnose(REQUEST);
+    const [request] = diagnose.mock.calls[0] ?? [];
+    expect(request).toMatchObject({
+      model: 'acme-model',
+      settings: { reasoningEffort: 'high' },
+      maxOutputTokens: 1_000,
+    });
+    expect(request?.settings).not.toHaveProperty('verbosity');
+    expect(request?.signal).toBeInstanceOf(AbortSignal);
+    const own = checks.filter((check) => /^\d/.test(check.title));
+    expect(own).toHaveLength(8);
+    for (const check of own) {
+      expect(check.title).toHaveLength(500);
+      expect(check.fix).toHaveLength(500);
+    }
+    // The same warning about the effort as on a profile, after the adapter's checks.
+    expect(checks.at(-1)?.title).toMatch(
+      /^Reasoning effort high with limits\.maxOutputTokens 1000/,
+    );
+    expect(() =>
+      doctorReportSchema.parse({
+        development: false,
+        sharedLimits: false,
+        gallery: false,
+        bots: [{ id: 'support', checks }],
+      }),
+    ).not.toThrow();
+  });
+
+  it('gives one failed check that names only the error class when diagnose throws', async () => {
+    const gateway = adapterGateway(
+      checkedOf({
+        diagnose: async () => {
+          throw new TypeError(`The key ${MARKER} is wrong.`);
+        },
+      }),
+    );
+    const checks = await gateway.diagnose({ ...REQUEST, modelSettings: {} });
+    expect(checks).toEqual([{ status: 'fail', title: "Could not run Acme's checks (TypeError)." }]);
+    expect(JSON.stringify(checks)).not.toContain(MARKER);
+  });
+
+  it('stops waiting after 20 seconds, even for an adapter that ignores the signal', async () => {
+    vi.useFakeTimers();
+    const gateway = adapterGateway(checkedOf({ diagnose: () => new Promise(() => undefined) }));
+    const checking = gateway.diagnose({ ...REQUEST, modelSettings: {} });
+    await vi.advanceTimersByTimeAsync(ADAPTER_DIAGNOSE_TIMEOUT_MS);
+    expect(await checking).toEqual([
+      { status: 'fail', title: "Could not run Acme's checks (TimeoutError)." },
+    ]);
+  });
+});
+
+describe("an adapter's gateway", () => {
+  it('carries the adapter ID for reports, and takes no uploads or recordings', async () => {
+    const gateway = adapterGateway(checkedOf({ id: 'acme' }));
+    expect(gateway.provider).toBe('acme');
+    await expect(
+      gateway.uploadFile({ bytes: new Uint8Array(), filename: 'a.pdf', mime: 'application/pdf' }),
+    ).rejects.toBeInstanceOf(AskdareError);
+    await expect(
+      gateway.transcribe({
+        bytes: new Uint8Array(),
+        filename: 'a.webm',
+        mime: 'audio/webm',
+        model: 'x',
+        languages: [],
+      }),
+    ).rejects.toBeInstanceOf(AskdareError);
+    await expect(gateway.deleteFiles(['file-1'])).resolves.toBeUndefined();
+    expect(gateway.grade).toBeUndefined();
+    expect(gateway.compact).toBeUndefined();
+    expect(gateway.moderate).toBeUndefined();
+    expect(gateway.vectorStoreFiles).toBeUndefined();
+  });
+
+  it('describes what a turn sends for the eval fingerprint, with the adapter ID and version', () => {
+    const bot = createBot({ id: 'support', model: 'acme-model', instructions: 'Be brief.' });
+    const inputs = adapterGateway(checkedOf({ id: 'acme', version: '2.1.0' })).evalInputs?.({
+      bot,
+      version: bot.version,
+      context: { locale: 'en' },
+    });
+    expect(inputs).toMatchObject({
+      model: 'acme-model',
+      settings: {},
+      maxOutputTokens: bot.limits.maxOutputTokens,
+      provider: 'acme',
+      adapterVersion: '2.1.0',
+      tools: [],
+    });
+    expect(String(inputs?.['instructions'])).toContain('Be brief.');
+  });
+});

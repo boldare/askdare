@@ -18,6 +18,7 @@ import {
   LIVE_HANDOFF_DESCRIPTION,
 } from '../tools/handoff';
 import { loadedParameters } from '../tools/load';
+import { APPROVAL_SENTENCE } from '../tools/outputs';
 import { modelForms, SHOW_FORM, showFormDescription, showFormParameters } from '../tools/show-form';
 import {
   SUGGEST_REPLIES,
@@ -29,10 +30,6 @@ import type { RepliesMode, StepOffer } from '../turn/port';
 import { EVERYTHING, functionNames, suggestsReplies } from '../turn/step-offer';
 
 const definitions = new WeakMap<Bot, Map<RepliesMode, ResponseTool[]>>();
-
-/** Ends the description of a tool that needs approval (ADR-0038, decision 4). */
-export const APPROVAL_SENTENCE =
-  'The visitor approves each call in the chat before it runs; the output says whether they did.';
 
 /**
  * The bot's tools as the Responses API expects them, converted once per bot. `replies` says how the

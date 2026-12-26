@@ -7,7 +7,13 @@ import {
 } from 'openai';
 import { MODEL_SETTING_REJECTED } from '../bot/model-settings';
 import { conversationGone } from '../conversations/owner';
-import { AskdareError, loggableMessage, TurnAbortedError } from '../errors';
+import {
+  AskdareError,
+  conversationTooLong,
+  loggableMessage,
+  plainName,
+  TurnAbortedError,
+} from '../errors';
 import { FLEX_UNAVAILABLE } from '../protocol/eval';
 import { flexUnavailable, rejectedSetting, serviceTierRejected } from './model-settings';
 import type { ProviderProfile, UpstreamFailure } from './profiles/profile';
@@ -51,10 +57,6 @@ export function missingFileError(error: unknown): readonly string[] | undefined 
   const named = FILES_NOT_FOUND.exec(message)?.[1];
   return named === undefined ? [] : named.split(',').flatMap((id) => id.trim() || []);
 }
-
-/** An error's type, code or field, unless it isn't the plain name it should be. */
-export const plainName = (value: string | undefined): string | undefined =>
-  value !== undefined && /^[\w.:-]{1,64}$/.test(value) ? value : undefined;
 
 /** An SDK error as a profile's classifier reads it; `flattenError` put the extra fields there. */
 export function failureOf(error: APIError): UpstreamFailure {
@@ -132,15 +134,6 @@ export function fromFailure(
         ...(details.retryAfterMs === undefined ? {} : { retryAfterMs: details.retryAfterMs }),
       });
   }
-}
-
-/** The conversation outgrew the model's context window: only a new conversation helps. */
-function conversationTooLong(cause: Error): AskdareError {
-  return new AskdareError('invalid_input', {
-    message: 'This conversation is too long. Please start a new one.',
-    key: 'error.conversationTooLong',
-    cause,
-  });
 }
 
 /**

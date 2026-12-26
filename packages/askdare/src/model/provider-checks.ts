@@ -1,0 +1,138 @@
+import type { Bot } from '../bot/define-bot';
+import type { ModelSettings } from '../bot/model-settings';
+import { checkHostedTools } from '../bot/web-search';
+import type { ConversationStore } from '../conversations/port';
+import { historyReader } from '../conversations/provider-history';
+import type { ModelSettingName } from './model-provider';
+
+/** What of the handler's setup a provider depends on. */
+export interface ProviderSetup {
+  readonly conversations: ConversationStore | undefined;
+  /** Whether the app keeps attachments in its own file store. */
+  readonly files: boolean;
+  readonly eval:
+    | {
+        readonly grader: { readonly model: string; readonly settings: ModelSettings } | undefined;
+        readonly serviceTier: 'flex' | undefined;
+      }
+    | undefined;
+  /** Which entries of `services` the app set: those serve every bot, whatever its provider. */
+  readonly services?: { readonly transcription: boolean; readonly moderation: boolean } | undefined;
+}
+
+/** Why a model ID is refused at startup, after "its model …", and what to do instead. */
+export interface RefusedModel {
+  readonly problem: string;
+  readonly fix: string;
+}
+
+/** What a provider other than OpenAI's default says about itself, for the startup checks. */
+export interface CheckedProvider {
+  /** Its name in messages to the developer. */
+  readonly label: string;
+  /** The model settings it honours. */
+  readonly modelSettings: readonly ModelSettingName[];
+  /** Whether it reads images and PDFs sent inline, from the app's file store (ADR-0037). */
+  readonly inlineFiles: boolean;
+  /** Why bots and the grader may not use a model ID. Absent: no model is refused. */
+  readonly refusedModel?: ((id: string) => RefusedModel | undefined) | undefined;
+  /** Whether a model follows a JSON schema, so it may grade. Absent: `eval.grader` isn't checked. */
+  readonly structuredOutputs?: ((id: string) => boolean) | undefined;
+}
+
+/** The settings of a model that the provider doesn't honour, by their `defineBot` names. */
+function unsupportedSetting(
+  settings: ModelSettings,
+  provider: CheckedProvider,
+): ModelSettingName | undefined {
+  const set: ModelSettingName[] = [
+    ...(settings.reasoningEffort === undefined ? [] : ['model.reasoning.effort' as const]),
+    ...(settings.verbosity === undefined ? [] : ['model.verbosity' as const]),
+  ];
+  return set.find((name) => !provider.modelSettings.includes(name));
+}
+
+/**
+ * Refuses, at startup, a bot that uses what its provider doesn't have (ADR-0042, decision 4):
+ * nothing is silently dropped. A function of one bot and one provider, so that a resolver can run
+ * it when it first returns a provider. A profile and an adapter get the same words.
+ */
+export function checkProviderSupport(
+  bot: Bot,
+  provider: CheckedProvider,
+  setup: ProviderSetup,
+): void {
+  const { label } = provider;
+  const refuse = (problem: string, fix: string): never => {
+    throw new TypeError(`[askdare] Bot "${bot.id}" runs on ${label}, ${problem}. ${fix}`);
+  };
+  if (setup.conversations === undefined || historyReader(setup.conversations) !== undefined) {
+    refuse(
+      'which stores no conversations, so it needs a conversation store of your own',
+      'Set conversations in createChatHandler, for example to postgresConversations() from @boldare/askdare-postgres.',
+    );
+  }
+  if (bot.knowledge?.vectorStoreId !== undefined) {
+    refuse(
+      "but knowledge.vectorStoreId is searched by OpenAI's file_search",
+      'Use knowledge.index, an index in your own database.',
+    );
+  }
+  checkHostedTools([bot], { webSearch: false });
+  if (bot.guardrails.moderation && setup.services?.moderation !== true) {
+    refuse(
+      "but moderation uses OpenAI's moderation model",
+      'Set services.moderation in createChatHandler, such as openai({ apiKey }), or remove it and check messages in your own onInput and onOutput.',
+    );
+  }
+  if (bot.voice && setup.services?.transcription !== true) {
+    refuse(
+      "but voice input uses OpenAI's transcription",
+      'Set services.transcription in createChatHandler, such as openai({ apiKey }). Turn voice off otherwise.',
+    );
+  }
+  if (bot.attachments && !setup.files) {
+    refuse(
+      'but attachments without a file store go to OpenAI Files',
+      provider.inlineFiles
+        ? 'Set files in createChatHandler, for example to s3Files() from @boldare/askdare-s3.'
+        : `Turn attachments off: askdare hasn't verified images and PDFs on ${label} yet, with a file store either.`,
+    );
+  }
+  if (bot.attachments && !provider.inlineFiles) {
+    refuse("where askdare hasn't verified images and PDFs yet", 'Turn attachments off.');
+  }
+  if (bot.limits.compactAt !== undefined) {
+    refuse(
+      "but limits.compactAt uses OpenAI's compaction",
+      'Remove it, and bound conversations with limits.maxTurns.',
+    );
+  }
+  const checkModel = (model: string, whose: string): void => {
+    const refused = provider.refusedModel?.(model);
+    if (refused) refuse(`but ${whose} model "${model}" ${refused.problem}`, refused.fix);
+  };
+  checkModel(bot.model, 'its');
+  const setting = unsupportedSetting(bot.modelSettings, provider);
+  if (setting !== undefined) {
+    refuse(`where askdare hasn't verified ${setting}`, 'Remove it from defineBot.');
+  }
+  if (setup.eval?.serviceTier !== undefined) {
+    refuse("but eval.serviceTier 'flex' is OpenAI's", 'Remove eval.serviceTier.');
+  }
+  const grader = setup.eval?.grader;
+  const { structuredOutputs } = provider;
+  if (grader && structuredOutputs) {
+    checkModel(grader.model, "eval.grader's");
+    if (!structuredOutputs(grader.model)) {
+      refuse(
+        `but eval.grader's model "${grader.model}" isn't marked structuredOutputs: true in the provider's models`,
+        'Pick a model with structured outputs, copy its entry from the docs, or remove eval.grader.',
+      );
+    }
+    const graderSetting = unsupportedSetting(grader.settings, provider);
+    if (graderSetting !== undefined) {
+      refuse(`where askdare hasn't verified ${graderSetting}`, 'Remove it from eval.grader.');
+    }
+  }
+}

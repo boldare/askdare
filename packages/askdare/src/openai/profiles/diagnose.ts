@@ -5,10 +5,11 @@ import {
   effortOutrunsLimit,
   HIGH_EFFORT_MIN_OUTPUT_TOKENS,
 } from '../../bot/model-settings';
+import { plainName } from '../../errors';
 import type { DiagnoseRequest } from '../../gateway';
 import { knowledgeChecks } from '../../knowledge/diagnose';
 import type { DoctorCheck } from '../../protocol/doctor';
-import { failureOf, plainName } from '../errors';
+import { failureOf } from '../errors';
 import { modelSettingsParams } from '../model-settings';
 import type { ProviderProfile } from './profile';
 
