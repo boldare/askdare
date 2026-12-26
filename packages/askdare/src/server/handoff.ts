@@ -15,7 +15,7 @@ import {
 } from '../conversations/handoff-notes';
 import type { FormOrigin } from '../conversations/history';
 import type { ConversationStore, StoredItem } from '../conversations/port';
-import type { HistoryPosition } from '../conversations/provider-history';
+import type { HistoryPage, HistoryPosition } from '../conversations/provider-history';
 import { AskdareError } from '../errors';
 import type { FormFieldSpec } from '../forms/define-form';
 import { resolveFormText } from '../forms/form-text';
@@ -26,17 +26,28 @@ import type { LiveEarlierMessage } from '../handoff/live';
 import { type ChatHandoffReport, HANDOFF_DEADLINE_MS } from '../handoff/report';
 import type { Limits } from '../limits/limits';
 import type { FormPurpose } from '../protocol/forms';
-import type { HandoffForm, HandoffState } from '../protocol/handoff';
+import {
+  type HandoffForm,
+  type HandoffState,
+  type HandoffWords,
+  handoffWordsOf,
+} from '../protocol/handoff';
 import type { VisitorIdentity } from '../security/identity';
 import type { FormGrant, TokenService } from '../security/tokens';
 import { handoffArguments } from '../tools/handoff';
 import type { AdminWriter } from './admin-records';
+import {
+  AVAILABILITY_TIMEOUT_MS,
+  type Availability,
+  type AvailabilityCheck,
+  createAvailability,
+  settleWithin,
+} from './availability';
 import { earlierConversation, type OpenRead, type TranscriptPage } from './earlier-conversation';
+import { handoffWords } from './handoff-words';
 import { isActive, type LiveChats } from './live';
 import { hookError } from './stream-turn';
 
-/** How long `handoff.available` has (ADR-0030, decision 3). */
-const AVAILABILITY_TIMEOUT_MS = 2_000;
 /** What a transcript in a handoff report holds at most (ADR-0030, decision 4). */
 const TRANSCRIPT_MESSAGES = 50;
 const TRANSCRIPT_BYTES = 64 * 1024;
@@ -91,6 +102,17 @@ export interface HandoffsConfig {
       readonly signal?: AbortSignal | undefined;
     },
   ) => Promise<TranscriptPage>;
+  /**
+   * Whether a person is available (ADR-0056): the one function that asks `handoff.available`.
+   * Default: one of `createAvailability` that reports to `onError`.
+   */
+  readonly availability?: Availability | undefined;
+  /**
+   * The conversation's latest history page, as `POST /history` reads it, where the visitor's
+   * button looks for a handoff form still open (ADR-0056, decision 2). Without it, the button
+   * always takes the steps of a handoff.
+   */
+  readonly latestPage?: ((bot: Bot, conversationId: string) => Promise<HistoryPage>) | undefined;
 }
 
 /** The answer of a form's submission, before it becomes a response. */
@@ -113,23 +135,9 @@ async function within(
   work: () => unknown,
   onFailure: (error: unknown) => void,
 ): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new HandoffTimeoutError()), deadlineMs);
-  });
-  try {
-    await Promise.race([Promise.resolve().then(work), timeout]);
-    return true;
-  } catch (error) {
-    onFailure(error);
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-class HandoffTimeoutError extends Error {
-  override readonly name = 'HandoffTimeoutError';
+  const result = await settleWithin(deadlineMs, work);
+  if (!result.ok) onFailure(result.error);
+  return result.ok;
 }
 
 /**
@@ -181,11 +189,12 @@ interface OpenedChat {
 const waitingNote = (chat: OpenedChat): StoredItem =>
   liveStateNote('waiting', chat.at, chat.target);
 
+/** With the site's words when nobody was available (ADR-0056). */
 type HandoffResult = {
   readonly state: HandoffState;
   readonly form?: HandoffForm | undefined;
   readonly live?: OpenedChat | undefined;
-};
+} & HandoffWords;
 
 /** A handoff's report, and what its single read of the latest history page kept. */
 interface MadeReport {
@@ -203,12 +212,17 @@ export type TurnHandoffWithNotes = TurnHandoff & {
 };
 
 export interface Handoffs {
-  /** What a turn needs to run the model's `handoff` calls; undefined when the model can't. */
+  /**
+   * What a turn needs to run the model's `handoff` calls; undefined when the model can't. With
+   * `check`, the one beside the turn, a bot with `handoff.unavailable.hide: true` hides the tool
+   * once it says nobody is available (ADR-0056).
+   */
   forTurn(
     tokens: TokenService,
     bot: Bot,
     visitor: HandoffVisitor,
     conversationId: string,
+    check?: AvailabilityCheck,
   ): Promise<TurnHandoffWithNotes | undefined>;
   /** Issues the handle of a form the model showed. */
   showForm(
@@ -221,7 +235,9 @@ export interface Handoffs {
   ): Promise<{ readonly handle: string }>;
   /**
    * The visitor's "Talk to a person" (`POST /handoff`): the same steps with `visitor_asked`,
-   * recorded in the conversation as notes, since no model call holds them.
+   * recorded in the conversation as notes, since no model call holds them. A handoff form still
+   * open and unsent on the latest history page is answered instead, with a fresh handle: nothing
+   * is asked, counted or noted (ADR-0056, decision 2).
    */
   fromVisitor(
     tokens: TokenService,
@@ -401,21 +417,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     config.waitUntil?.(work);
   };
 
-  const available = async (bot: Bot, visitor: HandoffVisitor): Promise<boolean> => {
-    const check = bot.handoff?.available;
-    if (!check) return true;
-    let result = false;
-    const answered = await within(
-      AVAILABILITY_TIMEOUT_MS,
-      async () => {
-        result =
-          (await check({ bot: bot.id, locale: visitor.locale, identity: visitor.identity })) ===
-          true;
-      },
-      (error) => reportHook('handoff.available', error),
-    );
-    return answered && result;
-  };
+  const available = config.availability ?? createAvailability({ onError: config.onError });
 
   /**
    * Hands the report to `onHandoff` within its deadline, or without one to the live channel's
@@ -519,7 +521,8 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
   /**
    * The steps of a handoff for both triggers (ADR-0030, decision 3): limits, availability, the
    * contact form, delivery. Resolves to the final state, or `requested` with the form to fill in.
-   * Never throws for the hook's sake: a failure is a state.
+   * While nobody is available, a bot with `handoff.unavailable` gets its own form, words and link
+   * (ADR-0056). Never throws for the hook's sake: a failure is a state.
    */
   const start = async (
     tokens: TokenService,
@@ -529,9 +532,9 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     request: Start,
   ): Promise<HandoffResult> => {
     const handoff = bot.handoff;
-    const finish = (state: FinalState) => {
+    const finish = (state: FinalState, words: HandoffWords = {}) => {
       count(bot, visitor, state);
-      return { state };
+      return { state, ...words };
     };
     if (!handoff) return { state: 'unavailable' };
     const taken = await config.limits.takeHandoff(bot, {
@@ -540,14 +543,28 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       clientIp: visitor.clientIp,
     });
     if (!taken) return finish('limited');
+    const asked = Date.now();
     const open = await available(bot, visitor);
+    // The words share what is left of `available`'s two seconds.
+    const words =
+      !open && handoff.unavailable
+        ? await handoffWords(
+            handoff.unavailable,
+            { bot: bot.id, locale: visitor.locale, identity: visitor.identity },
+            asked + AVAILABILITY_TIMEOUT_MS - Date.now(),
+            config.onError,
+          )
+        : {};
     const id = await handoffId(tokens, conversationId, request.callId);
     const email = visitor.identity?.email;
-    if (handoff.form && (!open || !email)) {
+    // While nobody is available, the form for a message, also for a visitor with an email.
+    const messageForm = handoff.unavailable ? handoff.unavailable.form || undefined : handoff.form;
+    const form = open ? (email ? undefined : handoff.form) : messageForm;
+    if (form) {
       const purpose: Extract<FormPurpose, 'handoff' | 'message'> = open ? 'handoff' : 'message';
       const handle = await formHandle(tokens, bot, visitor, conversationId, {
         callId: request.callId,
-        form: handoff.form.name,
+        form: form.name,
         purpose,
         handoff: {
           id,
@@ -556,13 +573,13 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           ...(request.summary ? { summary: request.summary } : {}),
         },
       });
-      return { state: 'requested', form: { name: handoff.form.name, handle, purpose } };
+      return { state: 'requested', form: { name: form.name, handle, purpose }, ...words };
     }
     if (!open) {
       // Nobody was asked, so the visitor may ask again once someone is there. A store that fails
       // here leaves the count as it is.
       await taken.giveBack().catch((error: unknown) => reportHook('handoff', error));
-      return finish('unavailable');
+      return finish('unavailable', words);
     }
     const { report, read } = await handoffReport(
       tokens,
@@ -584,13 +601,93 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     return finish((await deliver(report)) ? 'sent' : 'failed');
   };
 
+  /** A form's fresh handle after a reload, or for the button while it is still open. */
+  const reissue: Handoffs['reissue'] = async (
+    tokens,
+    bot,
+    visitor,
+    conversationId,
+    form,
+    origin,
+  ) => {
+    if (!bot.forms.some((each) => each.name === form.name)) return undefined;
+    if (form.purpose === 'lead') {
+      return formHandle(tokens, bot, visitor, conversationId, {
+        callId: form.callId,
+        form: form.name,
+        purpose: 'lead',
+      });
+    }
+    if (!origin || !bot.handoff) return undefined;
+    return formHandle(tokens, bot, visitor, conversationId, {
+      callId: form.callId,
+      form: form.name,
+      purpose: form.purpose,
+      handoff: { id: await handoffId(tokens, conversationId, form.callId), ...origin },
+    });
+  };
+
+  /**
+   * The newest handoff form on the latest history page that is open and unsent (ADR-0056,
+   * decision 2), with a fresh handle in the language it was shown in, and the words stored with
+   * its handoff. Undefined when there is none, when no handle can be issued for it, or when the
+   * page can't be read, which is reported by the error's class name.
+   */
+  const openForm = async (
+    tokens: TokenService,
+    bot: Bot,
+    visitor: HandoffVisitor,
+    conversationId: string,
+  ): Promise<HandoffResult | undefined> => {
+    if (!config.latestPage) return undefined;
+    // A form a handoff showed keeps its count, so without one there is nothing to read for.
+    const taken = await config.limits.handoffTaken(conversationId).catch(() => true);
+    if (!taken) return undefined;
+    let page: HistoryPage;
+    try {
+      page = await config.latestPage(bot, conversationId);
+    } catch (error) {
+      config.onError(
+        new AskdareError('internal_error', {
+          message: `The history could not be read for a request for a person: ${hookError(error)}.`,
+        }),
+      );
+      return undefined;
+    }
+    for (const message of page.messages.toReversed()) {
+      const form = message.forms?.findLast(
+        (each) =>
+          each.state === 'open' && (each.purpose === 'handoff' || each.purpose === 'message'),
+      );
+      if (!form || form.purpose === 'lead') continue;
+      const origin = page.origins?.get(form.callId);
+      const handle = await reissue(
+        tokens,
+        bot,
+        origin?.locale ? { ...visitor, locale: origin.locale } : visitor,
+        conversationId,
+        form,
+        origin?.handoff,
+      );
+      if (!handle) return undefined;
+      return {
+        state: 'requested',
+        form: { name: form.name, handle, purpose: form.purpose },
+        ...handoffWordsOf(message.handoff),
+      };
+    }
+    return undefined;
+  };
+
   return {
-    async forTurn(tokens, bot, visitor, conversationId) {
+    async forTurn(tokens, bot, visitor, conversationId, check) {
       if (!bot.handoff?.model) return undefined;
       const offered = await config.limits.handoffsLeft(bot, conversationId);
       let opened: HandoffResult['live'];
+      const hides = check !== undefined && bot.handoff.unavailable?.hide === true;
       return {
         offered,
+        ...(hides ? { hidden: () => check.settled() === false } : {}),
         run: async (call) => {
           const args = handoffArguments(call.arguments);
           try {
@@ -601,9 +698,11 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
               callId: call.callId,
             });
             opened = result.live ?? opened;
-            return result.form
-              ? { state: result.state, form: result.form }
-              : { state: result.state };
+            return {
+              state: result.state,
+              ...(result.form ? { form: result.form } : {}),
+              ...handoffWordsOf(result),
+            };
           } catch (error) {
             // A limit store or token failure: the turn goes on, and the model hears it failed.
             reportHook('handoff', error);
@@ -636,12 +735,15 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
         // A person is already asked or writing: the button asks nobody else (ADR-0044).
         const current = await liveState(bot, conversationId);
         if (current) return { state: current };
+        const shown = await openForm(tokens, bot, visitor, conversationId);
+        if (shown) return shown;
         const callId = `hv_${crypto.randomUUID().replaceAll('-', '')}`;
         const result = await start(tokens, bot, visitor, conversationId, {
           trigger: 'visitor',
           reason: 'visitor_asked',
           callId,
         });
+        const words = handoffWordsOf(result);
         if (result.live) {
           if (await noteLive(conversationId, [waitingNote(result.live)])) {
             postEarlier(bot, conversationId, result.live);
@@ -652,31 +754,19 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
             result.form
               ? [
                   formShownNote(result.form.name, callId, result.form.purpose, visitor.locale),
-                  handoffNote('requested', callId),
+                  handoffNote('requested', callId, words),
                 ]
-              : [handoffNote(result.state)],
+              : [handoffNote(result.state, undefined, words)],
           );
         }
-        return result.form ? { state: result.state, form: result.form } : { state: result.state };
+        return {
+          state: result.state,
+          ...(result.form ? { form: result.form } : {}),
+          ...words,
+        };
       }),
 
-    async reissue(tokens, bot, visitor, conversationId, form, origin) {
-      if (!bot.forms.some((each) => each.name === form.name)) return undefined;
-      if (form.purpose === 'lead') {
-        return formHandle(tokens, bot, visitor, conversationId, {
-          callId: form.callId,
-          form: form.name,
-          purpose: 'lead',
-        });
-      }
-      if (!origin || !bot.handoff) return undefined;
-      return formHandle(tokens, bot, visitor, conversationId, {
-        callId: form.callId,
-        form: form.name,
-        purpose: form.purpose,
-        handoff: { id: await handoffId(tokens, conversationId, form.callId), ...origin },
-      });
-    },
+    reissue,
 
     async submit(tokens, bot, visitor, grant, values) {
       const form = bot.forms.find((each) => each.name === grant.form);

@@ -50,6 +50,20 @@ export const LAST_STEP_REFUSED =
  */
 export const NOT_OFFERED = "Not run: this function isn't available at this point of the turn.";
 
+/**
+ * Ends the turn's instructions, on every step, when the bot hides the offer of a person while
+ * nobody is available and the check said nobody is (ADR-0056). Without a reason, a model asked
+ * for a person on steps without the tool searched until the turn ran out (`lastStepRule`). Not a
+ * step's `rule`, which an adapter sends after the tool results of a last step only: the same
+ * text on every step keeps the turn's own thinking valid on an append-only provider.
+ */
+export const HIDDEN_HANDOFF_RULE =
+  "Nobody from the team can take a request right now, so you can't hand the visitor over to a person in this answer. If they ask for one, say in one sentence that nobody is available at the moment and that they can ask again later, then keep helping. Don't search for another way to reach a person.";
+
+/** The instructions with `HIDDEN_HANDOFF_RULE` after everything else when `hidden`. */
+export const withHiddenHandoff = (instructions: string, hidden: boolean): string =>
+  hidden ? `${instructions}\n\n${HIDDEN_HANDOFF_RULE}` : instructions;
+
 /** Added to `LAST_STEP_RULE` when the last step may still run a hosted search. */
 export const LAST_STEP_SEARCH_RULE =
   'Search only for facts to answer with, never for a way to do what only a function does.';

@@ -1,6 +1,12 @@
 import { LIVE_TARGET, personName } from '../handoff/live';
 import type { FormPurpose } from '../protocol/forms';
-import { HANDOFF_STATES, type HandoffState, type LiveHandoffState } from '../protocol/handoff';
+import {
+  HANDOFF_STATES,
+  type HandoffState,
+  type HandoffWords,
+  handoffWordsOf,
+  type LiveHandoffState,
+} from '../protocol/handoff';
 import { isAvatarUrl } from '../protocol/live';
 import { newItemId } from './items';
 import type { StoredItem } from './port';
@@ -9,7 +15,9 @@ import type { StoredItem } from './port';
  * The fixed developer notes that record a handoff (ADR-0030) and a form (ADR-0031) in the
  * conversation, as ADR-0022's notes do for checked answers. Their first line is machine-readable
  * and carries only what the server decided (a state, a form's name, a call's ID); the sentence
- * after it is fixed. The next model call reads them as stored, except on a provider that checks that
+ * after it is fixed. A handoff's note may end with a line of the site's own words while nobody was
+ * available (ADR-0056), which come from its code and never from the model or the visitor.
+ * The next model call reads them as stored, except on a provider that checks that
  * a conversation is append-only: there the model reads the wording of `placedNoteText`, possibly
  * only after the visitor's next message. The history rebuilds the states from the stored notes.
  * Only developer messages count, which only the server writes.
@@ -56,6 +64,9 @@ const FORM_SHOWN = 'The visitor sees a form under your previous answer.';
 /** The marker of the user message with a form's `toModel` values (ADR-0031, decision 5). */
 export const FORM_VALUES_MARKER = '[askdare:form-values]';
 
+/** The marker of a handoff note's line with the site's words (ADR-0056), as JSON. */
+const WORDS_MARKER = '[askdare:handoff-words]';
+
 const CALL = /^[A-Za-z0-9_-]{1,128}$/;
 const NAME = /^[a-z0-9_]{1,32}$/;
 const HANDOFF_LINE = /^\[askdare:handoff\] ([a-z]+)(?: ([A-Za-z0-9_-]{1,128}))?$/;
@@ -74,11 +85,36 @@ const developer = (text: string): StoredItem => ({
 
 /**
  * A handoff's state; with `callId`, the form it continues, so the history puts the state on the
- * answer that form is under.
+ * answer that form is under. With `words`, the site's own words while nobody was available
+ * (ADR-0056), on a last line of their own: they come from the site's code, so the model may read
+ * them, and the history shows them again as the visitor read them.
  */
-export function handoffNote(state: HandoffState, callId?: string): StoredItem {
+export function handoffNote(
+  state: HandoffState,
+  callId?: string,
+  words?: HandoffWords,
+): StoredItem {
   const id = callId !== undefined && CALL.test(callId) ? ` ${callId}` : '';
-  return developer(`[askdare:handoff] ${state}${id}\n${HANDOFF_SENTENCES[state]}`);
+  const kept = handoffWordsOf(words);
+  const line =
+    kept.message === undefined && kept.link === undefined
+      ? ''
+      : `\n${WORDS_MARKER} ${JSON.stringify(kept)}`;
+  return developer(`[askdare:handoff] ${state}${id}\n${HANDOFF_SENTENCES[state]}${line}`);
+}
+
+/** Where the site's words are in a stored note's text, checked again; undefined without any. */
+function noteWords(text: string): HandoffWords | undefined {
+  const line = text.split('\n').find((each) => each.startsWith(`${WORDS_MARKER} `));
+  if (line === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line.slice(WORDS_MARKER.length + 1));
+  } catch {
+    return undefined;
+  }
+  const words = handoffWordsOf(parsed);
+  return words.message === undefined && words.link === undefined ? undefined : words;
 }
 
 /**
@@ -209,7 +245,13 @@ export function formValuesItem(lines: readonly (readonly [string, string])[]): S
 }
 
 export type HandoffNote =
-  | { readonly kind: 'handoff'; readonly state: HandoffState; readonly callId?: string | undefined }
+  | {
+      readonly kind: 'handoff';
+      readonly state: HandoffState;
+      readonly callId?: string | undefined;
+      /** The site's words while nobody was available (ADR-0056), checked again when read. */
+      readonly words?: HandoffWords | undefined;
+    }
   | {
       readonly kind: 'form';
       readonly name: string;
@@ -229,15 +271,20 @@ const textOf = (item: StoredItem): string | undefined => {
 /** What a stored developer note records, if it is one of these notes. */
 export function storedHandoffNote(item: StoredItem): HandoffNote | undefined {
   if (item.type !== 'message' || item.role !== 'developer') return undefined;
-  const [line] = (textOf(item) ?? '').split('\n', 1);
+  const text = textOf(item) ?? '';
+  const [line] = text.split('\n', 1);
   if (line === undefined) return undefined;
   const handoff = HANDOFF_LINE.exec(line);
   if (handoff) {
     const state = handoff[1] as HandoffState;
     if (!HANDOFF_STATES.includes(state)) return undefined;
-    return handoff[2] === undefined
-      ? { kind: 'handoff', state }
-      : { kind: 'handoff', state, callId: handoff[2] };
+    const words = noteWords(text);
+    return {
+      kind: 'handoff',
+      state,
+      ...(handoff[2] === undefined ? {} : { callId: handoff[2] }),
+      ...(words ? { words } : {}),
+    };
   }
   const form = FORM_LINE.exec(line);
   if (form?.[1] && NAME.test(form[1]) && form[3]) {

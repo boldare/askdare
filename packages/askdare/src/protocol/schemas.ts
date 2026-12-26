@@ -30,7 +30,17 @@ import {
   MAX_MESSAGE_FORMS,
   MIN_FORM_OPTIONS,
 } from './forms';
-import { HANDOFF_STATES, type HandoffRequest, type HandoffResponse } from './handoff';
+import {
+  HANDOFF_STATES,
+  type HandoffRequest,
+  type HandoffResponse,
+  isHandoffLinkLabel,
+  isHandoffLinkUrl,
+  isHandoffMessage,
+  MAX_HANDOFF_LINK_LABEL,
+  MAX_HANDOFF_LINK_URL,
+  MAX_HANDOFF_MESSAGE,
+} from './handoff';
 import {
   HISTORY_CURSOR_MAX,
   type HistoryMessage,
@@ -97,6 +107,35 @@ const formName = z.string().regex(FORM_NAME);
 const formText = (max: number) => z.string().min(1).max(max);
 const formHandle = z.string().min(1).max(MAX_FORM_HANDLE);
 const formPurpose = z.enum(FORM_PURPOSES);
+/** The site's words while nobody is available (ADR-0056); the rules live in ./handoff.ts. */
+const handoffWords = {
+  message: z
+    .string()
+    .refine(isHandoffMessage, `plain text, 1 to ${MAX_HANDOFF_MESSAGE} characters`)
+    .optional(),
+  link: z
+    .object({
+      url: z
+        .string()
+        .refine(
+          isHandoffLinkUrl,
+          `an https:, mailto: or tel: URL of at most ${MAX_HANDOFF_LINK_URL} characters`,
+        ),
+      label: z
+        .string()
+        .refine(
+          isHandoffLinkLabel,
+          `plain text on one line, 1 to ${MAX_HANDOFF_LINK_LABEL} characters`,
+        ),
+    })
+    .optional(),
+};
+/** The language the chat sends, for the bot's texts and checks. */
+const locale = z
+  .string()
+  .max(35)
+  .refine((value) => canonicalLocale(value) !== undefined)
+  .optional();
 /** Whether no two items have the same value at `key`. */
 const distinct =
   (key: string) =>
@@ -195,7 +234,8 @@ export const protocolEventSchema: z.ZodType<ProtocolEvent> = z.discriminatedUnio
     .object({ type: z.literal('tool.ui'), messageId, ...toolUiFields })
     .refine(isToolUi, TOOL_UI_RULE),
   z.object({ type: z.literal('replies'), messageId, items: replies }),
-  z.object({ type: z.literal('handoff'), messageId, state: handoffState }),
+  z.object({ type: z.literal('handoff'), messageId, state: handoffState, ...handoffWords }),
+  z.object({ type: z.literal('handoff.offer'), messageId, offered: z.boolean() }),
   z.object({
     type: z.literal('form'),
     messageId,
@@ -250,7 +290,7 @@ const historyMessageSchema: z.ZodType<HistoryMessage> = z
     ai,
     replies: replies.optional(),
     ui: z.array(toolUi).refine(isToolUiList, 'one to four payloads, no call twice').optional(),
-    handoff: z.object({ state: handoffState }).optional(),
+    handoff: z.object({ state: handoffState, ...handoffWords }).optional(),
     forms: z
       .array(
         z.object({
@@ -316,6 +356,7 @@ const historyMessageSchema: z.ZodType<HistoryMessage> = z
 export const historyResponseSchema: z.ZodType<HistoryResponse> = z.object({
   messages: z.array(historyMessageSchema),
   before: z.string().min(1).max(HISTORY_CURSOR_MAX).optional(),
+  handoff: z.object({ offered: z.boolean() }).optional(),
 });
 
 /** The body of `POST /live` (ADR-0044). */
@@ -325,11 +366,7 @@ export const liveRequestSchema: z.ZodType<LiveRequest> = z.object({
   after: z.string().min(1).max(LIVE_CURSOR_MAX).optional(),
   // Checked against the bot's `maxInputChars` once trimmed; this only bounds the body.
   text: z.string().max(100_000).optional(),
-  locale: z
-    .string()
-    .max(35)
-    .refine((value) => canonicalLocale(value) !== undefined)
-    .optional(),
+  locale,
 });
 
 /** The answer of `POST /live`: only a person's messages, with text up to 4,000 characters. */
@@ -342,12 +379,14 @@ export const liveResponseSchema: z.ZodType<LiveResponse> = z.object({
     ),
   ),
   after: z.string().min(1).max(LIVE_CURSOR_MAX).optional(),
+  ...handoffWords,
 });
 
 /** The body of `POST /handoff` (ADR-0030). */
 export const handoffRequestSchema: z.ZodType<HandoffRequest> = z.object({
   botId: z.string().max(64),
   resumeToken: z.string().min(1).max(4096),
+  locale,
 });
 
 /** The answer of `POST /handoff`: a form only while the handoff waits for it. */
@@ -357,6 +396,7 @@ export const handoffResponseSchema: z.ZodType<HandoffResponse> = z
     form: z
       .object({ name: formName, handle: formHandle, purpose: z.enum(['handoff', 'message']) })
       .optional(),
+    ...handoffWords,
   })
   .refine((answer) => answer.form === undefined || answer.state === 'requested', {
     message: 'a form only with the state requested',

@@ -33,6 +33,7 @@ import type { Limits } from '../limits/limits';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
 import type { FeedbackHandle } from '../protocol/events';
 import type { HistoryForm } from '../protocol/forms';
+import { handoffWordsOf } from '../protocol/handoff';
 import type { HistoryMessage } from '../protocol/history';
 import { HISTORY_CURSOR_MAX } from '../protocol/history';
 import {
@@ -71,6 +72,7 @@ import {
   storedCall,
   withApprovalHandles,
 } from './approvals';
+import { createAvailability, hidesOffer, watchAvailability } from './availability';
 import {
   documentLanguage,
   type EmbedAssets,
@@ -401,6 +403,26 @@ async function handoffChecks(transport: HandoffTransport | undefined): Promise<D
 }
 
 /**
+ * `askdare doctor`'s warning for a form that takes a message while nobody is available (ADR-0056,
+ * decision 2) but has no required way to answer it. Only with `handoff.unavailable`.
+ */
+function messageFormChecks(bot: Bot): DoctorCheck[] {
+  const form = bot.handoff?.unavailable?.form;
+  if (!form) return [];
+  const answerable = form.fields.some(
+    (field) => (field.type === 'email' || field.type === 'phone') && field.required === true,
+  );
+  if (answerable) return [];
+  return [
+    {
+      status: 'warn',
+      title: `The form "${form.name}" that takes a message while nobody is available has no required email or phone field, so nobody could answer the message.`,
+      fix: `Add a field of type email or phone with required: true to the form "${form.name}", or set handoff.unavailable.form to another form or to false.`,
+    },
+  ];
+}
+
+/**
  * Reads the latest answer's options back from its turn's calls: those a tool defined win over
  * those the model suggested, as in a live turn (ADR-0015). None for a bot that has neither.
  */
@@ -430,6 +452,8 @@ interface OwnedConversation<Body> {
   readonly grant: ResumeGrant;
   readonly tokens: TokenService;
   readonly owner: { readonly visitorId: string; readonly key: string | undefined };
+  /** The signed-in user, verified, while identity is on. */
+  readonly identity: VerifiedIdentity | undefined;
 }
 
 /**
@@ -796,6 +820,19 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     }
   };
 
+  /** What `POST /history` reads a page with, but the cursor and the live state. */
+  const historyOptions = (bot: Bot) => ({
+    replies: repliesReader(bot),
+    ui: uiReader(bot),
+    checked: checksOutput(bot.guardrails),
+    knowledge: bot.knowledge?.index,
+    approval: approvalReader(bot),
+    names: bot.handoff?.live?.names === true,
+  });
+
+  // The one function that asks `handoff.available` (ADR-0056), for every path that needs it.
+  const availability = createAvailability({ onError: report });
+
   const handoffSetup: HandoffsConfig = {
     limits: config.limits,
     conversations: config.conversations,
@@ -805,6 +842,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     onError: report,
     waitUntil: config.waitUntil,
     admin: adminWriter,
+    availability,
+    latestPage: (bot, conversationId) => {
+      const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
+      return read(conversationId, {
+        signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
+        ...historyOptions(bot),
+      });
+    },
     checkInput: (bot, { locale, identity }, text) =>
       checkInput(
         bot,
@@ -1097,6 +1142,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       throw error;
     }
     const resumed = grant;
+    // Beside the turn, once it passed every check (ADR-0056): whether a person is offered under
+    // its answer, and for `hide: true` whether the model keeps the tool. Never rejects.
+    const check = hidesOffer(bot) ? watchAvailability(availability(bot, context)) : undefined;
     const stream = streamTurn({
       gateway,
       conversations: config.conversations,
@@ -1153,7 +1201,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 clientIp: config.clientIp(request),
                 version,
               };
-              const handoff = await handoffs.forTurn(tokens, bot, visitor, id);
+              const handoff = await handoffs.forTurn(tokens, bot, visitor, id, check);
               return {
                 handoff,
                 afterTurn: handoff?.afterTurn,
@@ -1165,6 +1213,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
               };
             }
           : undefined,
+      offered: check?.answer,
       reserveCall: () => reservation.extend(),
       // Counted like handoffs: per bot, per visitor or user and per IP (ADR-0038).
       webSearch: bot.webSearch
@@ -1383,11 +1432,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       grant,
       tokens,
       owner: { visitorId, key },
+      identity,
     };
   };
 
   const readHistory = async (request: Request): Promise<Response> => {
-    const { body, bot, conversationId, grant, tokens, owner } = await ownedConversation(
+    const { body, bot, conversationId, grant, tokens, owner, identity } = await ownedConversation(
       request,
       historyBody,
     );
@@ -1415,17 +1465,18 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     // A provider store reads its own items; an item store's are read as stored.
     const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
     // Side by side: the store's record decides whether the history read is returned at all.
+    // Whether a person is offered now (ADR-0056), beside the read: on the latest page only, which
+    // is where the chat shows the button. Never rejects.
+    const offered =
+      before === undefined && hidesOffer(bot)
+        ? availability(bot, { locale: botLocale(bot), identity: identity?.identity })
+        : undefined;
     const [info, history] = await Promise.all([
       owned ?? config.conversations.info(conversationId, request.signal),
       read(conversationId, {
         signal: request.signal,
         before,
-        replies: repliesReader(bot),
-        ui: uiReader(bot),
-        checked: checksOutput(bot.guardrails),
-        knowledge: bot.knowledge?.index,
-        approval: approvalReader(bot),
-        names: bot.handoff?.live?.names === true,
+        ...historyOptions(bot),
         // The chat's state as read: an older page's chat that shows as going on takes it, or
         // `ended` when no chat is going on. Only out of reach (`unknown`) do the page's notes decide.
         live: current?.record?.state ?? (current && !current.unknown ? 'ended' : undefined),
@@ -1481,7 +1532,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const next =
       history.next &&
       (await tokens.issueHistoryCursor(bot.id, { conversationId, ...history.next })).token;
-    return jsonResponse(next ? { messages, before: next } : { messages });
+    return jsonResponse({
+      messages,
+      ...(next ? { before: next } : {}),
+      ...(offered ? { handoff: { offered: await offered } } : {}),
+    });
   };
 
   /**
@@ -1757,7 +1812,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
    * handoff limit is a state the chat shows; only this endpoint's own burst limit answers 429.
    */
   const requestHandoff = async (request: Request): Promise<Response> => {
-    const { bot, conversationId, grant, tokens, owner } = await ownedConversation(
+    const { body, bot, conversationId, grant, tokens, owner, identity } = await ownedConversation(
       request,
       handoffRequestSchema,
       async (bot, visitorId) => {
@@ -1765,18 +1820,22 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         await config.limits.checkHandoffRequest(bot, visitorId);
       },
     );
-    const identity = keyed(await tokens.verifyAccess(bearerToken(request), bot.id)).identity;
     const info = await config.conversations.info(conversationId, request.signal);
     if (!ownsConversation(info, bot.id, grant)) throw new AskdareError('not_found');
+    // The visitor's language when the chat sends it (ADR-0056): for the check, the words, the
+    // form and the report.
+    const locale = body.locale ?? botLocale(bot);
     const result = await handoffs.fromVisitor(
       tokens,
       bot,
-      visitorOf(owner, request, botLocale(bot), grant.version ?? bot.version, identity),
+      visitorOf(owner, request, locale, grant.version ?? bot.version, identity),
       conversationId,
     );
-    return jsonResponse(
-      result.form ? { state: result.state, form: result.form } : { state: result.state },
-    );
+    return jsonResponse({
+      state: result.state,
+      ...(result.form ? { form: result.form } : {}),
+      ...handoffWordsOf(result),
+    });
   };
 
   /**
@@ -1979,6 +2038,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 },
               ]
             : []),
+          ...messageFormChecks(bot),
           ...(usesTransport(bot) ? transportChecks : []),
           ...(offersForms(bot)
             ? [

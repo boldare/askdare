@@ -25,9 +25,16 @@ export interface HistoryMessage {
   readonly ui?: readonly ToolUi[] | undefined;
   /**
    * On answers: the state of a handoff recorded after this answer (ADR-0030); for the visitor's
-   * button, on the latest answer at that time.
+   * button, on the latest answer at that time. With the site's `message` and `link` when nobody
+   * was available (ADR-0056), as the visitor read them then, in the language they were sent in.
    */
-  readonly handoff?: { readonly state: HandoffState } | undefined;
+  readonly handoff?:
+    | {
+        readonly state: HandoffState;
+        readonly message?: string | undefined;
+        readonly link?: { readonly url: string; readonly label: string } | undefined;
+      }
+    | undefined;
   /** On answers: the forms shown under it, in order (ADR-0031). */
   readonly forms?: readonly HistoryForm[] | undefined;
   /**
@@ -97,4 +104,9 @@ export interface HistoryResponse {
    * Absent on the oldest page.
    */
   readonly before?: string | undefined;
+  /**
+   * On the latest page of a bot that hides the offer while nobody is available (ADR-0056):
+   * whether a person is offered now, from a check made for this read, as `handoff.offer` says.
+   */
+  readonly handoff?: { readonly offered: boolean } | undefined;
 }

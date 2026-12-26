@@ -46,6 +46,7 @@ export const PROTOCOL_EVENT_TYPES = [
   'tool.ui',
   'replies',
   'handoff',
+  'handoff.offer',
   'form',
   'tool.approval',
   'message.end',
@@ -128,11 +129,31 @@ export interface RepliesEvent {
  * call is seen, then the final state once the step's calls are done, before the model writes on.
  * When a form is needed, a `form` event follows `requested`, and the final state comes from the
  * form's submission (`POST /forms`) instead. Shown as plain text, never as Markdown.
+ *
+ * While nobody is available (ADR-0056), the final state, or a second `requested` before the
+ * `form` event, may carry the site's `message` and `link`, by the rules of `POST /handoff`'s
+ * answer.
  */
 export interface HandoffEvent {
   readonly type: 'handoff';
   readonly messageId: string;
   readonly state: HandoffState;
+  /** The site's own words, in place of the default text or the form's title (ADR-0056). */
+  readonly message?: string | undefined;
+  /** Where else the visitor can go (ADR-0056). */
+  readonly link?: { readonly url: string; readonly label: string } | undefined;
+}
+
+/**
+ * Whether a person is offered under this answer (ADR-0056), for a bot that hides the offer while
+ * nobody is available (`handoff.unavailable.hide`). Sent once, right before `message.end`, from a
+ * check that ran beside the answer. It holds until the next answer or a reload, and a request sent
+ * meanwhile is checked again.
+ */
+export interface HandoffOfferEvent {
+  readonly type: 'handoff.offer';
+  readonly messageId: string;
+  readonly offered: boolean;
 }
 
 /**
@@ -220,6 +241,7 @@ export type ProtocolEvent =
   | ToolUiEvent
   | RepliesEvent
   | HandoffEvent
+  | HandoffOfferEvent
   | FormEvent
   | ToolApprovalEvent
   | MessageEndEvent

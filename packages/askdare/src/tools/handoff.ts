@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { HANDOFF_REASONS } from '../handoff/report';
-import type { HandoffState } from '../protocol/handoff';
+import { type HandoffState, type HandoffWords, handoffWordsOf } from '../protocol/handoff';
 import type { StoredToolCall } from './define-tool';
 
 /*
@@ -105,18 +105,40 @@ const SENTENCES: Readonly<Record<HandoffState, string>> = {
   missed: 'Nobody from the team joined the chat in time.',
 };
 
-/** The fixed output of a `handoff` call. */
+/** What the model is told when the visitor also reads the site's own words (ADR-0056). */
+const WORDS_SENTENCES = {
+  message: 'The visitor also sees the team’s own message with this outcome. You may repeat it.',
+  link: 'The visitor also sees the team’s own link with this outcome. You may repeat it, and never give the visitor another link for this.',
+  both: 'The visitor also sees the team’s own message and link with this outcome. You may repeat them, and never give the visitor another link for this.',
+} as const;
+
+/**
+ * The output of a `handoff` call: fixed text, but for the site's own `words` while nobody was
+ * available (ADR-0056), which come from its code and never from the model.
+ */
 export function handoffOutput(
   state: HandoffState,
   form?: { readonly name: string; readonly purpose: string },
   /** The visitor's language, kept with a form for a handle issued again after a reload. */
   locale?: string,
+  words?: HandoffWords,
 ): string {
+  const { message, link } = handoffWordsOf(words);
+  const told =
+    message !== undefined && link
+      ? WORDS_SENTENCES.both
+      : message !== undefined
+        ? WORDS_SENTENCES.message
+        : link
+          ? WORDS_SENTENCES.link
+          : undefined;
   return JSON.stringify({
     state,
     ...(form ? { form: form.name, purpose: form.purpose } : {}),
     ...(form && locale !== undefined && LOCALE.test(locale) ? { locale } : {}),
-    note: SENTENCES[state],
+    ...(message === undefined ? {} : { message }),
+    ...(link ? { link } : {}),
+    note: told ? `${SENTENCES[state]} ${told}` : SENTENCES[state],
   });
 }
 
@@ -128,17 +150,24 @@ const output = z.object({
     .string()
     .regex(/^[A-Za-z0-9-]{1,35}$/)
     .optional(),
+  // Checked by the protocol's rules below: words that fail are dropped, the state stays.
+  message: z.unknown().optional(),
+  link: z.unknown().optional(),
 });
 
 const LOCALE = /^[A-Za-z0-9-]{1,35}$/;
 
-/** A stored `handoff` call's state and form, read back from its fixed output for the history. */
+/**
+ * A stored `handoff` call's state and form, read back from its output for the history, with the
+ * site's words when they pass the protocol's rules again.
+ */
 export function readHandoffOutput(call: Pick<StoredToolCall, 'output'>):
   | {
       readonly state: HandoffState;
       readonly form?: string;
       readonly purpose?: 'handoff' | 'message';
       readonly locale?: string;
+      readonly words?: HandoffWords;
     }
   | undefined {
   if (call.output === undefined) return undefined;
@@ -146,8 +175,10 @@ export function readHandoffOutput(call: Pick<StoredToolCall, 'output'>):
     const parsed = output.safeParse(JSON.parse(call.output));
     if (!parsed.success) return undefined;
     const { state, form, purpose, locale } = parsed.data;
-    if (!form || !purpose) return { state };
-    return locale ? { state, form, purpose, locale } : { state, form, purpose };
+    const words = handoffWordsOf(parsed.data);
+    const kept = words.message === undefined && words.link === undefined ? {} : { words };
+    if (!form || !purpose) return { state, ...kept };
+    return locale ? { state, form, purpose, locale, ...kept } : { state, form, purpose, ...kept };
   } catch {
     return undefined;
   }

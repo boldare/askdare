@@ -1,9 +1,18 @@
 import { z } from 'zod';
 import { isEmbedPath } from '../base-path';
 import { type Form, MAX_BOT_FORMS } from '../forms/define-form';
+import { type FormText, formTextProblem, normalizeFormText } from '../forms/form-text';
 import { canonicalLocale, TEXT_KEYS, type TextKey, textLocale, textsFor } from '../i18n/texts';
 import type { KnowledgeIndex } from '../knowledge/port';
 import { SEARCH_KNOWLEDGE } from '../knowledge/tool';
+import {
+  isHandoffLinkLabel,
+  isHandoffLinkUrl,
+  isHandoffMessage,
+  MAX_HANDOFF_LINK_LABEL,
+  MAX_HANDOFF_LINK_URL,
+  MAX_HANDOFF_MESSAGE,
+} from '../protocol/handoff';
 import type { HumanVerifier } from '../security/human-verifier';
 import type { VisitorIdentity } from '../security/identity';
 import { PRESET_NAMES, type PresetName } from '../theme/presets';
@@ -306,6 +315,61 @@ export interface HandoffConfig {
    * `createChatHandler`. Off when absent: the request goes one way, as in ADR-0030.
    */
   readonly live?: boolean | LiveChatConfig;
+  /**
+   * What happens while `available` says nobody is there (ADR-0056): whether a person is still
+   * offered, which form takes a message, and the site's own words and link. Needs `available`.
+   * Without it, nothing changes.
+   */
+  readonly unavailable?: HandoffUnavailable;
+}
+
+/** A link the visitor can follow while nobody is available (ADR-0056). */
+export interface HandoffLink {
+  /**
+   * An `https:`, `mailto:` or `tel:` URL of at most 2,048 characters. An `https:` URL has a host
+   * and no user name or password.
+   */
+  readonly url: string;
+  /** Plain text on one line, up to 120 characters: one string, or one per language. */
+  readonly label: FormText;
+}
+
+/**
+ * The choices for a time when nobody is available (ADR-0056). Words and links come from your
+ * code, never from the model. A function gets what `available` gets and shares its two seconds.
+ * When it returns nothing, the visitor gets the default text or no link. When it throws, runs out
+ * of time or returns something invalid, `onError` hears its name only, with the same result.
+ */
+export interface HandoffUnavailable {
+  /**
+   * Whether a person is still offered while nobody is available. `false` (the default) keeps the
+   * button and the model's tool. `true` takes both away, and the model is told why. `'button'`
+   * takes the button away, and the model keeps the tool. Each answer then tells the chat whether
+   * a person is offered. `true` loses the messages of visitors who would have written, so prefer
+   * a form.
+   */
+  readonly hide?: boolean | 'button';
+  /**
+   * The name of a form in `forms` that takes a message while nobody is available, or `false` for
+   * none: the request then ends `unavailable`. Default: `form`.
+   */
+  readonly form?: string | false;
+  /**
+   * Your words in place of the default text (the `handoff.unavailable` text, or the form's title):
+   * plain text up to 500 characters, with line feeds but no other control character. One string,
+   * one per language, or a function. Default: the texts.
+   */
+  readonly message?:
+    | FormText
+    | ((
+        context: HandoffAvailabilityContext,
+      ) => FormText | undefined | Promise<FormText | undefined>);
+  /** Where else the visitor can go, such as a booking page, or a function that returns it. */
+  readonly link?:
+    | HandoffLink
+    | ((
+        context: HandoffAvailabilityContext,
+      ) => HandoffLink | undefined | Promise<HandoffLink | undefined>);
 }
 
 /** A bot's handoff settings, resolved. Internal. */
@@ -318,6 +382,18 @@ export interface ResolvedHandoff {
   readonly limits: Required<HandoffLimits>;
   /** Off when undefined. */
   readonly live: ResolvedLiveChat | undefined;
+  /** Undefined without the option: the steps of 0.9 while nobody is available. */
+  readonly unavailable: ResolvedUnavailable | undefined;
+}
+
+/** `handoff.unavailable`, resolved. Internal. */
+export interface ResolvedUnavailable {
+  readonly hide: boolean | 'button';
+  /** The form that takes a message, `false` for none. */
+  readonly form: Form | false;
+  /** Static words are checked, trimmed and have canonical tags. */
+  readonly message: HandoffUnavailable['message'];
+  readonly link: HandoffUnavailable['link'];
 }
 
 export interface VoiceConfig {
@@ -896,6 +972,26 @@ const definitionShape = z.object({
                 .strict(),
             ])
             .optional(),
+          // The words are checked in `definitionSchema`, which names the field at fault.
+          unavailable: z
+            .object({
+              hide: z
+                .custom<boolean | 'button'>(
+                  (value) => typeof value === 'boolean' || value === 'button',
+                  "must be true, false or 'button'",
+                )
+                .optional(),
+              form: z
+                .custom<string | false>(
+                  (value) => typeof value === 'string' || value === false,
+                  'must name a form in forms, or be false',
+                )
+                .optional(),
+              message: z.unknown().optional(),
+              link: z.unknown().optional(),
+            })
+            .strict()
+            .optional(),
         })
         .strict()
         .refine(
@@ -1120,6 +1216,11 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
       message: `needs handoff.content 'transcript', got '${content}'`,
     });
   }
+  if (typeof handoff === 'object' && handoff.unavailable) {
+    for (const issue of unavailableIssues(handoff, definition.forms ?? [])) {
+      context.addIssue({ code: 'custom', ...issue });
+    }
+  }
   if (definition.webSearch && definition.webSearch.when !== 'always' && !definition.knowledge) {
     context.addIssue({
       code: 'custom',
@@ -1129,18 +1230,126 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
   }
 });
 
+/**
+ * What is wrong with a `handoff.unavailable.message` (ADR-0056), or undefined: as a form's text,
+ * up to 500 characters, and plain text with no control character but a line feed.
+ */
+export function handoffMessageProblem(text: unknown): string | undefined {
+  const problem = formTextProblem(text, MAX_HANDOFF_MESSAGE);
+  if (problem !== undefined) return problem;
+  const values = typeof text === 'string' ? [text] : Object.values(text as Record<string, string>);
+  return values.every((value) => isHandoffMessage(value.trim()))
+    ? undefined
+    : 'must be plain text with no control character but a line feed';
+}
+
+/**
+ * What is wrong with a `handoff.unavailable.link` (ADR-0056), or undefined: the field at fault, if
+ * any, and why.
+ */
+export function handoffLinkProblem(
+  link: unknown,
+): { readonly field?: 'url' | 'label'; readonly message: string } | undefined {
+  if (typeof link !== 'object' || link === null || Array.isArray(link)) {
+    return { message: 'must be { url, label } or a function' };
+  }
+  const extra = Object.keys(link).find((key) => key !== 'url' && key !== 'label');
+  if (extra !== undefined) return { message: `has an unknown key "${extra}"` };
+  const { url, label } = link as Record<string, unknown>;
+  if (!isHandoffLinkUrl(url)) {
+    return {
+      field: 'url',
+      message: `must be an https:, mailto: or tel: URL of at most ${MAX_HANDOFF_LINK_URL} characters, with no whitespace, and an https: URL needs a host and no user name or password`,
+    };
+  }
+  const problem = formTextProblem(label, MAX_HANDOFF_LINK_LABEL);
+  if (problem !== undefined) return { field: 'label', message: problem };
+  const values =
+    typeof label === 'string' ? [label] : Object.values(label as Record<string, string>);
+  return values.every((value) => isHandoffLinkLabel(value.trim()))
+    ? undefined
+    : { field: 'label', message: 'must be plain text on one line' };
+}
+
+/** What `defineBot` refuses in `handoff.unavailable`, each with the option's path. */
+function unavailableIssues(
+  handoff: {
+    readonly available?: unknown;
+    readonly unavailable?: Readonly<Record<string, unknown>> | undefined;
+  },
+  forms: readonly Form[],
+): { path: (string | number)[]; message: string }[] {
+  const options = handoff.unavailable ?? {};
+  const path = ['handoff', 'unavailable'];
+  const issues: { path: (string | number)[]; message: string }[] = [];
+  if (handoff.available === undefined) {
+    issues.push({ path, message: 'needs handoff.available, which says whether anyone is there' });
+  }
+  const { form, message, link } = options;
+  if (typeof form === 'string' && !forms.some((each) => each.name === form)) {
+    issues.push({
+      path: [...path, 'form'],
+      message: `must name a form in forms, or be false, got "${form}"`,
+    });
+  }
+  const messageProblem =
+    message === undefined || typeof message === 'function'
+      ? undefined
+      : handoffMessageProblem(message);
+  if (messageProblem !== undefined) {
+    issues.push({ path: [...path, 'message'], message: messageProblem });
+  }
+  const linkProblem =
+    link === undefined || typeof link === 'function' ? undefined : handoffLinkProblem(link);
+  if (linkProblem !== undefined) {
+    issues.push({
+      path: [...path, 'link', ...(linkProblem.field ? [linkProblem.field] : [])],
+      message: linkProblem.message,
+    });
+  }
+  return issues;
+}
+
 function resolveHandoff(definition: BotDefinition): ResolvedHandoff | undefined {
   const { handoff } = definition;
   if (handoff === undefined || handoff === false) return undefined;
   const options: HandoffConfig = handoff === true ? {} : handoff;
+  const forms = definition.forms ?? [];
+  const form = forms.find((each) => each.name === options.form);
   return Object.freeze({
     model: options.model ?? true,
     button: options.button ?? true,
-    form: (definition.forms ?? []).find((form) => form.name === options.form),
+    form,
     available: options.available,
     content: options.content ?? 'none',
     limits: Object.freeze({ ...DEFAULT_HANDOFF_LIMITS, ...options.limits }),
     live: resolveLive(options.live),
+    unavailable: resolveUnavailable(options.unavailable, forms, form),
+  });
+}
+
+function resolveUnavailable(
+  unavailable: HandoffUnavailable | undefined,
+  forms: readonly Form[],
+  handoffForm: Form | undefined,
+): ResolvedUnavailable | undefined {
+  if (!unavailable) return undefined;
+  const { message, link } = unavailable;
+  const form =
+    unavailable.form === undefined
+      ? (handoffForm ?? false)
+      : unavailable.form === false
+        ? false
+        : (forms.find((each) => each.name === unavailable.form) ?? false);
+  return Object.freeze({
+    hide: unavailable.hide ?? false,
+    form,
+    message:
+      message === undefined || typeof message === 'function' ? message : normalizeFormText(message),
+    link:
+      link === undefined || typeof link === 'function'
+        ? link
+        : Object.freeze({ url: link.url, label: normalizeFormText(link.label) }),
   });
 }
 
