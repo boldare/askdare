@@ -1,6 +1,6 @@
 # ADR-0056: What the chat does while nobody is available
 
-- **Status:** Proposed on 2026-12-26. Waits for the maintainer's answers to "Questions for the maintainer".
+- **Status:** Accepted on 2026-12-26 by the maintainer, with every recommendation (see "Settled with the maintainer"). Not built yet: tasks u1 to u3 of the 0.10 rollout.
 - **Date:** 2026-12-26
 - **Amends:** [ADR-0030](0030-handoff.md) (decision 2: when the button and the tool are offered; decision 3, step 3: which form a message is left in; decision 5: the note may carry the site's words; decision 9: the protocol) and [ADR-0044](0044-live-chat.md) (what follows a request that nobody joined).
 - **Related:** [ADR-0014](0014-runtime-language.md) (texts), [ADR-0031](0031-forms-and-leads.md) (forms), [ADR-0049](0049-size-budgets.md), [ADR-0054](0054-slack-thread-per-conversation.md) and [ADR-0055](0055-live-chat-from-the-console.md) (options with one default each; who is available in the console).
@@ -106,11 +106,11 @@ Without `unavailable`, everything stays as it is today. It needs `available`, or
 
 ### Tasks
 
-1. **Server:** the option, the check beside the turn, the model's sentence, the stored words, the protocol, `doctor`.
-2. **Chat:** hiding the button, the message and link, going back to an open form. The state gallery gets each case.
-3. **After a missed chat.**
+1. **u1, server:** the option, the check beside the turn, the model's sentence, the stored words, the protocol, `doctor`. After `l2` and `g4`, and before the console's `j2`, which builds on it.
+2. **u2, chat:** hiding the button, the message and link, going back to an open form. The state gallery gets each case. After `u1`.
+3. **u3, after a missed chat.** After `u2` and `j2`, and before `j6`.
 
-All three change files that `l2` and the console tasks also change, so they run one after another behind `l2`.
+They wait for each other because they change files that the console tasks also change.
 
 ## Consequences
 
@@ -120,11 +120,13 @@ All three change files that `l2` and the console tasks also change, so they run 
 - **The note is no longer only fixed words.** It can hold the site's own text and link, which come from its code and not from the visitor.
 - **The React entry, headless and embed cases grow** by an estimated 300 to 500 bytes each. Task 2 measures it. Over 1 KiB needs the maintainer's yes (ADR-0049).
 
-## Questions for the maintainer
+## Settled with the maintainer
 
-1. **What should the default be?** Recommended: `hide: false`, so nothing changes for the sites that use 0.9.
-2. **Should `afterMissed` be on by default?** Recommended: no, for the reason in decision 4.
-3. **Is this part of 0.10?** Recommended: yes, behind `l2`. The console's live chat has the same question and would otherwise answer it on its own.
+On 2026-12-26, as recommended:
+
+1. **The default is `hide: false`,** so nothing changes for the sites that use 0.9.
+2. **`afterMissed` is off by default,** for the reason in decision 4.
+3. **It is part of 0.10,** behind `l2`. The console's live chat has the same question and would otherwise answer it on its own.
 
 ## Alternatives considered
 
