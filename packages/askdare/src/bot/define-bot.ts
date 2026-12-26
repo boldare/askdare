@@ -972,21 +972,11 @@ const definitionShape = z.object({
                 .strict(),
             ])
             .optional(),
-          // The words are checked in `definitionSchema`, which names the field at fault.
+          // Checked in `definitionSchema`: a failed type inside this union would lose its path.
           unavailable: z
             .object({
-              hide: z
-                .custom<boolean | 'button'>(
-                  (value) => typeof value === 'boolean' || value === 'button',
-                  "must be true, false or 'button'",
-                )
-                .optional(),
-              form: z
-                .custom<string | false>(
-                  (value) => typeof value === 'string' || value === false,
-                  'must name a form in forms, or be false',
-                )
-                .optional(),
+              hide: z.unknown().optional(),
+              form: z.unknown().optional(),
               message: z.unknown().optional(),
               link: z.unknown().optional(),
             })
@@ -1285,11 +1275,18 @@ function unavailableIssues(
   if (handoff.available === undefined) {
     issues.push({ path, message: 'needs handoff.available, which says whether anyone is there' });
   }
-  const { form, message, link } = options;
-  if (typeof form === 'string' && !forms.some((each) => each.name === form)) {
+  const { hide, form, message, link } = options;
+  if (hide !== undefined && typeof hide !== 'boolean' && hide !== 'button') {
+    issues.push({ path: [...path, 'hide'], message: "must be true, false or 'button'" });
+  }
+  if (
+    form !== undefined &&
+    form !== false &&
+    (typeof form !== 'string' || !forms.some((each) => each.name === form))
+  ) {
     issues.push({
       path: [...path, 'form'],
-      message: `must name a form in forms, or be false, got "${form}"`,
+      message: `must name a form in forms, or be false, got ${JSON.stringify(form)}`,
     });
   }
   const messageProblem =

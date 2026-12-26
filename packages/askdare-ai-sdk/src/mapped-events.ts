@@ -15,6 +15,8 @@ export const MAPPED_EVENT_TYPES: readonly ProtocolEventType[] = [
   'tool.ui',
   'replies',
   'handoff',
+  // Whether a person is offered (ADR-0056): no chunk, on purpose.
+  'handoff.offer',
   'form',
   'tool.approval',
   'message.end',

@@ -1,0 +1,108 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type BotDefinition, createBot } from '../bot/define-bot';
+import type { AskdareError } from '../errors';
+import {
+  AVAILABILITY_TIMEOUT_MS,
+  createAvailability,
+  hidesOffer,
+  settleWithin,
+  watchAvailability,
+} from './availability';
+
+const SECRET = 'secret-office-hours-detail';
+
+const bot = (handoff: BotDefinition['handoff']) =>
+  createBot({ id: 'support', model: 'test-model', instructions: 'Help.', handoff });
+
+function setup() {
+  const errors: string[] = [];
+  const available = createAvailability({
+    onError: (error: AskdareError) => errors.push(error.message),
+  });
+  return { errors, available };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('createAvailability (ADR-0056)', () => {
+  it('is true without handoff.available, and passes the bot, language and identity', async () => {
+    const { available, errors } = setup();
+    expect(await available(bot(true), { locale: 'pl' })).toBe(true);
+    const check = vi.fn(() => true);
+    const identity = { id: 'u1', email: 'anna@example.com' };
+    expect(await available(bot({ available: check }), { locale: 'pl', identity })).toBe(true);
+    expect(check).toHaveBeenCalledWith({ bot: 'support', locale: 'pl', identity });
+    expect(errors).toEqual([]);
+  });
+
+  it('counts anything but true as nobody, without a report', async () => {
+    const { available, errors } = setup();
+    for (const value of [false, 'yes', 1, undefined, null]) {
+      expect(await available(bot({ available: () => value as boolean }), { locale: 'en' })).toBe(
+        false,
+      );
+    }
+    expect(await available(bot({ available: async () => true }), { locale: 'en' })).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  it('never rejects: a throw counts as nobody, reported by its class name only', async () => {
+    const { available, errors } = setup();
+    const throwing = bot({
+      available: () => {
+        throw new RangeError(SECRET);
+      },
+    });
+    expect(await available(throwing, { locale: 'en' })).toBe(false);
+    const rejecting = bot({ available: () => Promise.reject(new TypeError(SECRET)) });
+    expect(await available(rejecting, { locale: 'en' })).toBe(false);
+    expect(errors).toEqual([
+      'The handoff.available hook failed: RangeError.',
+      'The handoff.available hook failed: TypeError.',
+    ]);
+    expect(errors.join()).not.toContain(SECRET);
+  });
+
+  it('counts more than two seconds as nobody', async () => {
+    vi.useFakeTimers();
+    const { available, errors } = setup();
+    const answer = available(bot({ available: () => new Promise<boolean>(() => {}) }), {
+      locale: 'en',
+    });
+    await vi.advanceTimersByTimeAsync(AVAILABILITY_TIMEOUT_MS);
+    expect(await answer).toBe(false);
+    expect(errors).toEqual(['The handoff.available hook failed: HandoffTimeoutError.']);
+  });
+});
+
+describe('watchAvailability', () => {
+  it('says nothing while the check runs, then its answer', async () => {
+    let answer!: (value: boolean) => void;
+    const check = watchAvailability(new Promise<boolean>((resolve) => (answer = resolve)));
+    expect(check.settled()).toBeUndefined();
+    answer(false);
+    expect(await check.answer).toBe(false);
+    expect(check.settled()).toBe(false);
+  });
+});
+
+describe('settleWithin', () => {
+  it('lets a function that answers at once win even with no time left', async () => {
+    expect(await settleWithin(0, () => 'now')).toEqual({ ok: true, value: 'now' });
+    expect(await settleWithin(-5, async () => 'soon')).toEqual({ ok: true, value: 'soon' });
+  });
+});
+
+describe('hidesOffer', () => {
+  it('is true only with handoff.unavailable.hide true or button', () => {
+    const available = () => true;
+    expect(hidesOffer(bot(true))).toBe(false);
+    expect(hidesOffer(bot({ available }))).toBe(false);
+    expect(hidesOffer(bot({ available, unavailable: {} }))).toBe(false);
+    expect(hidesOffer(bot({ available, unavailable: { hide: false } }))).toBe(false);
+    expect(hidesOffer(bot({ available, unavailable: { hide: true } }))).toBe(true);
+    expect(hidesOffer(bot({ available, unavailable: { hide: 'button' } }))).toBe(true);
+  });
+});

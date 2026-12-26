@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { HANDOFF, handoffOutput } from '../tools/handoff';
 import { readSuggestedReplies, SUGGEST_REPLIES } from '../tools/suggest-replies';
 import { declinedNote } from './declined-notes';
 import { settledAnswerItems } from './guard-notes';
-import { personItems, visitorItems } from './handoff-notes';
+import {
+  formSentNote,
+  formShownNote,
+  handoffNote,
+  personItems,
+  visitorItems,
+} from './handoff-notes';
 import { historyFromItems, historyPageFromItems } from './history';
 import type { StoredItem } from './port';
 
@@ -154,5 +161,85 @@ describe('historyMessage citations', () => {
       { index: 1, title: 'Pricing', url: undefined },
       { index: 2, title: 'Pricing', url: undefined },
     ]);
+  });
+});
+
+describe("the site's words in the history (ADR-0056)", () => {
+  const words = {
+    message: 'Wracamy o 9:00.',
+    link: { url: 'https://example.com/book', label: 'Umów rozmowę' },
+  };
+  const answer = (id: string): StoredItem => ({
+    id,
+    type: 'message',
+    role: 'assistant',
+    parts: [{ type: 'text', text: 'Answer.' }],
+  });
+
+  it("puts them beside the button's state, as written in the language they were sent in", () => {
+    const page = historyFromItems(
+      [user, answer('itm_a'), handoffNote('unavailable', undefined, words)],
+      {},
+    );
+    expect(page[1]?.handoff).toEqual({ state: 'unavailable', ...words });
+  });
+
+  it("keeps them for a later note of the same handoff, such as its form's saved", () => {
+    const items = [
+      user,
+      answer('itm_a'),
+      formShownNote('message', 'hv_1', 'message', 'pl'),
+      handoffNote('requested', 'hv_1', words),
+      formSentNote('message', 'hv_1'),
+      handoffNote('saved', 'hv_1'),
+    ];
+    expect(historyFromItems(items, {})[1]).toMatchObject({
+      handoff: { state: 'saved', ...words },
+      forms: [{ callId: 'hv_1', name: 'message', purpose: 'message', state: 'sent' }],
+    });
+  });
+
+  it('replaces them with a newer handoff on that answer', () => {
+    const items = [
+      user,
+      answer('itm_a'),
+      handoffNote('unavailable', undefined, words),
+      handoffNote('sent'),
+    ];
+    expect(historyFromItems(items, {})[1]?.handoff).toEqual({ state: 'sent' });
+    const newer = [
+      ...items.slice(0, 3),
+      handoffNote('unavailable', undefined, { message: 'Later.' }),
+    ];
+    expect(historyFromItems(newer, {})[1]?.handoff).toEqual({
+      state: 'unavailable',
+      message: 'Later.',
+    });
+  });
+
+  it("reads them from the model's call, and drops those that fail the rules", () => {
+    const call = (output: string): StoredItem[] => [
+      {
+        id: 'itm_c',
+        type: 'call',
+        callId: 'call_h',
+        name: HANDOFF,
+        arguments: '{"reason":"visitor_asked"}',
+      },
+      { id: 'itm_o', type: 'call_output', callId: 'call_h', output },
+    ];
+    const told = historyFromItems(
+      [user, ...call(handoffOutput('unavailable', undefined, 'pl', words)), answer('itm_a')],
+      {},
+    );
+    expect(told[1]?.handoff).toEqual({ state: 'unavailable', ...words });
+    const forged = JSON.stringify({
+      state: 'unavailable',
+      message: 'x'.repeat(501),
+      link: { url: 'data:text/html,hi', label: 'Go' },
+    });
+    expect(historyFromItems([user, ...call(forged), answer('itm_a')], {})[1]?.handoff).toEqual({
+      state: 'unavailable',
+    });
   });
 });
