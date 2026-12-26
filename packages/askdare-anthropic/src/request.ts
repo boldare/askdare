@@ -1,0 +1,311 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import type { ModelCall, StoredItem, StoredPart } from '@boldare/askdare';
+import { canonicalJson, sha256 } from './canonical-json';
+import { type Block, isThinking, type NativeData, nativeData, thinkingHash } from './native-data';
+
+/** The `id` of this adapter, which marks its native items. */
+export const PROVIDER = 'anthropic';
+
+/** The output limit of a call whose bot sets none, thinking included (ADR-0047, decision 4). */
+export const DEFAULT_MAX_TOKENS = 4_096;
+
+/** What a file part becomes: this adapter sends no files yet. */
+export const FILE_PLACEHOLDER = '[The visitor attached a file here, which this chat cannot read.]';
+
+/** The efforts Claude takes (`OutputConfig.effort`). */
+export const CLAUDE_EFFORTS: readonly ('low' | 'medium' | 'high' | 'xhigh' | 'max')[] = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+];
+
+type Role = 'user' | 'assistant' | 'system';
+
+/** Content from one source: an item, or a native item's content in place of what it covers. */
+interface Part {
+  readonly blocks: readonly Block[];
+  /** For a native item's content, whose thinking may go back. */
+  readonly native?: { readonly data: NativeData; readonly stripped: boolean } | undefined;
+}
+
+interface Segment {
+  readonly role: Role;
+  readonly parts: Part[];
+}
+
+/** A native item that can stand for the items it covers. */
+interface Replay {
+  readonly data: NativeData;
+  /** Its own place in the items, for rule 6's boundary. */
+  readonly index: number;
+}
+
+/** A request as sent, with what its answer's native item keeps. */
+export interface BuiltRequest {
+  readonly body: Anthropic.MessageStreamParams;
+  /** The hash of the whole request, its note included. */
+  readonly prefix: string;
+  /** The hash of the last thinking block it sends, or null. */
+  readonly previous: string | null;
+}
+
+export interface BuildOptions {
+  /**
+   * Leaves out the thinking of every native item before the last visitor message: the one retry
+   * after Claude's prefix check refused a request (ADR-0047, decision 3, rule 6).
+   */
+  readonly stripEarlierTurns?: boolean;
+}
+
+const byName = (a: { readonly name: string }, b: { readonly name: string }): number =>
+  a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+
+const isUserMessage = (item: StoredItem): boolean =>
+  item.type === 'message' && item.role === 'user';
+
+/** A call's arguments as `tool_use` input: an object, or `{}` when they don't parse to one. */
+function input(text: string): Readonly<Record<string, unknown>> {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Readonly<Record<string, unknown>>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Claude refuses empty text blocks. */
+const textBlock = (text: string): Block[] => (text.trim() === '' ? [] : [{ type: 'text', text }]);
+
+function partBlocks(part: StoredPart): Block[] {
+  switch (part.type) {
+    case 'text':
+    case 'refusal':
+      return textBlock(part.text);
+    case 'file':
+      return textBlock(FILE_PLACEHOLDER);
+    default:
+      return [];
+  }
+}
+
+/**
+ * The native items that can stand for what they cover, by the place of the first item they cover:
+ * their data is this adapter's, every covered item is there and is part of an answer, and the calls
+ * it covers are those its `tool_use` blocks name.
+ */
+function replays(items: readonly StoredItem[]): {
+  readonly byPlace: ReadonlyMap<number, Replay>;
+  readonly covered: ReadonlySet<string>;
+} {
+  const places = new Map<string, number>();
+  items.forEach((item, index) => {
+    if (!places.has(item.id)) places.set(item.id, index);
+  });
+  const byPlace = new Map<number, Replay>();
+  const covered = new Set<string>();
+  items.forEach((item, index) => {
+    if (item.type !== 'native' || item.provider !== PROVIDER) return;
+    const data = nativeData(item.data);
+    const covers = item.covers ?? [];
+    if (data === undefined || covers.length === 0) return;
+    const found = covers.map((id) => {
+      const place = places.get(id);
+      return place === undefined ? undefined : { place, item: items[place] };
+    });
+    const answer = found.every(
+      (each) =>
+        each?.item !== undefined &&
+        !covered.has(each.item.id) &&
+        (each.item.type === 'call' ||
+          (each.item.type === 'message' && each.item.role === 'assistant')),
+    );
+    if (!answer || new Set(covers).size !== covers.length) return;
+    const callIds = found
+      .flatMap((each) => (each?.item?.type === 'call' ? [each.item.callId] : []))
+      .sort();
+    const toolUses = data.content
+      .flatMap((block) => (block.type === 'tool_use' ? [String(block['id'])] : []))
+      .sort();
+    if (callIds.join('\n') !== toolUses.join('\n')) return;
+    const at = Math.min(...found.map((each) => each?.place ?? index));
+    for (const id of covers) covered.add(id);
+    byPlace.set(at, { data, index });
+  });
+  return { byPlace, covered };
+}
+
+/**
+ * Where thinking stops going back: native items at or before this place send none. A native item
+ * with `strip` keeps out the turns before its own, as the retry that wrote it did, and the retry
+ * itself keeps out every turn before the visitor's latest message.
+ */
+function stripBoundary(items: readonly StoredItem[], retry: boolean): number {
+  let boundary = -1;
+  let lastUser = -1;
+  items.forEach((item, index) => {
+    if (isUserMessage(item)) lastUser = index;
+    if (item.type === 'native' && item.provider === PROVIDER && nativeData(item.data)?.strip) {
+      boundary = Math.max(boundary, lastUser);
+    }
+  });
+  return retry ? Math.max(boundary, lastUser) : boundary;
+}
+
+/** The items as messages, oldest first, each native item's content in place of what it covers. */
+function segmentsOf(items: readonly StoredItem[], boundary: number): Segment[] {
+  const { byPlace, covered } = replays(items);
+  const segments: Segment[] = [];
+  items.forEach((item, index) => {
+    const replay = byPlace.get(index);
+    if (replay !== undefined) {
+      segments.push({
+        role: 'assistant',
+        parts: [
+          {
+            blocks: replay.data.content,
+            native: { data: replay.data, stripped: replay.index <= boundary },
+          },
+        ],
+      });
+      return;
+    }
+    if (covered.has(item.id)) return;
+    switch (item.type) {
+      case 'message': {
+        const blocks = item.parts.flatMap(partBlocks);
+        if (blocks.length === 0) return;
+        const role: Role = item.role === 'developer' ? 'system' : item.role;
+        segments.push({ role, parts: [{ blocks }] });
+        return;
+      }
+      case 'call':
+        segments.push({
+          role: 'assistant',
+          parts: [
+            {
+              blocks: [
+                {
+                  type: 'tool_use',
+                  id: item.callId,
+                  name: item.name,
+                  input: input(item.arguments),
+                },
+              ],
+            },
+          ],
+        });
+        return;
+      case 'call_output':
+        segments.push({
+          role: 'user',
+          parts: [
+            { blocks: [{ type: 'tool_result', tool_use_id: item.callId, content: item.output }] },
+          ],
+        });
+        return;
+      default:
+        return;
+    }
+  });
+  return segments;
+}
+
+/**
+ * Whether Claude takes a `system` message here: right after a `user` message, and before an
+ * `assistant` message or at the end, other `system` messages aside (S15's placement table).
+ */
+function placedWell(segments: readonly Segment[], index: number): boolean {
+  let before = index - 1;
+  while (segments[before]?.role === 'system') before -= 1;
+  let after = index + 1;
+  while (segments[after]?.role === 'system') after += 1;
+  const next = segments[after];
+  return segments[before]?.role === 'user' && (next === undefined || next.role === 'assistant');
+}
+
+/** Consecutive messages of one role as one. */
+function merged(segments: readonly Segment[]): Segment[] {
+  const out: Segment[] = [];
+  for (const segment of segments) {
+    const last = out.at(-1);
+    if (last?.role === segment.role) last.parts.push(...segment.parts);
+    else out.push({ role: segment.role, parts: [...segment.parts] });
+  }
+  return out;
+}
+
+function claudeEffort(effort: string | undefined): (typeof CLAUDE_EFFORTS)[number] | undefined {
+  return CLAUDE_EFFORTS.find((each) => each === effort);
+}
+
+/**
+ * The Messages API request for one model call (ADR-0047, decisions 3 and 4), a pure function of
+ * the call. Thinking goes back only where the running hash of what came before it, as sent, still
+ * matches the hash its answer stored, and where it follows the last thinking block sent so far.
+ */
+export function buildRequest(call: ModelCall, options: BuildOptions = {}): BuiltRequest {
+  const system: Anthropic.TextBlockParam[] = [{ type: 'text', text: call.instructions }];
+  const tools = call.tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    input_schema: tool.parameters,
+  }));
+  const boundary = stripBoundary(call.items, options.stripEarlierTurns === true);
+  const segments = segmentsOf(call.items, boundary);
+  const sent = merged(
+    segments.filter((segment, index) => segment.role !== 'system' || placedWell(segments, index)),
+  );
+  if (call.note !== undefined && call.note.trim() !== '') {
+    const note: Part = { blocks: [{ type: 'text', text: call.note }] };
+    const last = sent.at(-1);
+    if (last?.role === 'system') last.parts.push(note);
+    else sent.push({ role: 'system', parts: [note] });
+  }
+  let hash = sha256(canonicalJson([system, [...tools].sort(byName)]));
+  let previous: string | null = null;
+  const messages = sent.map((segment) => {
+    const content = segment.parts.flatMap((part, index) => {
+      const { native } = part;
+      if (native === undefined) return part.blocks;
+      const last = part.blocks.filter(isThinking).at(-1);
+      const keep =
+        index === 0 &&
+        last !== undefined &&
+        !native.stripped &&
+        native.data.prefix === hash &&
+        (previous === null || native.data.previous === previous);
+      if (!keep) return part.blocks.filter((block) => !isThinking(block));
+      previous = thinkingHash(last);
+      return part.blocks;
+    });
+    hash = sha256(
+      `${hash}${canonicalJson([segment.role, content.filter((block) => !isThinking(block))])}`,
+    );
+    return { role: segment.role, content };
+  });
+  const effort = claudeEffort(call.settings.reasoningEffort);
+  return {
+    body: {
+      model: call.model,
+      max_tokens: call.maxOutputTokens ?? DEFAULT_MAX_TOKENS,
+      system,
+      // Claude's own blocks go back as returned, which the SDK's param types can't describe.
+      messages: messages as unknown as Anthropic.MessageParam[],
+      ...(tools.length > 0
+        ? {
+            tools: tools as unknown as Anthropic.Tool[],
+            tool_choice: { type: call.toolChoice },
+          }
+        : {}),
+      cache_control: { type: 'ephemeral' },
+      metadata: { user_id: call.endUser },
+      ...(effort === undefined ? {} : { output_config: { effort } }),
+    },
+    prefix: hash,
+    previous,
+  };
+}

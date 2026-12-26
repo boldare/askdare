@@ -15,4 +15,5 @@ export const PUBLISHED_PACKAGES = [
   { dir: 'packages/askdare-slack', name: '@boldare/askdare-slack', provides: 'slackLiveChannel' },
   { dir: 'packages/askdare-ai-sdk', name: '@boldare/askdare-ai-sdk', provides: 'askdareTransport' },
   { dir: 'packages/askdare-ag-ui', name: '@boldare/askdare-ag-ui', provides: 'AskdareAgent' },
+  { dir: 'packages/askdare-anthropic', name: '@boldare/askdare-anthropic', provides: 'anthropic' },
 ];

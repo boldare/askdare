@@ -1,0 +1,277 @@
+import type { ModelAdapter, ModelCall, StoredItem } from '@boldare/askdare';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { classifyAnthropic } from './classify';
+import { type Answer, FAKE_MODEL, PREFIX_ERROR, PREFIX_REFUSAL } from './fake-anthropic';
+import { useHostileEnvironment } from './hostile-environment';
+import { nativeData } from './native-data';
+import {
+  answeredItems,
+  INSTRUCTIONS,
+  jsonbOrder,
+  modelCall,
+  type Played,
+  played,
+  TOOLS,
+  testAdapter,
+  useFakeAnthropic,
+  visitor,
+} from './test-kit';
+
+/*
+ * ADR-0047, decision 3: thinking goes back only where everything before it is what it was. The
+ * fake checks each block's prefix with its own hash, so a block the adapter sends wrongly is a 400.
+ */
+
+useHostileEnvironment();
+const fake = useFakeAnthropic();
+
+let warned: MockInstance<typeof console.warn>;
+
+beforeEach(() => {
+  warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+type Body = {
+  readonly messages: readonly {
+    readonly role: string;
+    readonly content: readonly { type: string }[];
+  }[];
+};
+
+/** Whether each assistant message of a request carries thinking. */
+const thinkingOf = (body: unknown): boolean[] =>
+  (body as Body).messages
+    .filter((message) => message.role === 'assistant')
+    .map((message) => message.content.some((block) => block.type === 'thinking'));
+
+const lastBody = (): unknown => fake().messages().at(-1);
+
+/** A conversation as core keeps it: each answer's items, an output per call, a visitor's turn. */
+class Conversation {
+  items: StoredItem[] = [];
+  readonly adapter: ModelAdapter;
+
+  constructor(adapter: ModelAdapter = testAdapter()) {
+    this.adapter = adapter;
+  }
+
+  async turn(text: string, fields: Partial<ModelCall> = {}, answer?: Answer): Promise<Played> {
+    this.items.push(visitor(text));
+    return this.step(fields, answer);
+  }
+
+  async step(fields: Partial<ModelCall> = {}, answer?: Answer): Promise<Played> {
+    if (answer) fake().script('messages', answer);
+    const result = await played(this.adapter, modelCall({ items: [...this.items], ...fields }));
+    expect(result.error).toBeUndefined();
+    this.items.push(...answeredItems(result.done));
+    return result;
+  }
+}
+
+describe('thinking that goes back (ADR-0047, decision 3)', () => {
+  it('keeps all thinking of an unchanged conversation', async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    await chat.turn('And the price?');
+    await chat.turn('Thanks. One more?');
+    expect(thinkingOf(lastBody())).toEqual([true, true]);
+  });
+
+  it('drops the thinking before a change of instructions, and keeps the thinking after it', async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?', { instructions: 'Rules A.' });
+    await chat.turn('And the price?', { instructions: 'Rules B.' });
+    expect(thinkingOf(lastBody())).toEqual([false]);
+    await chat.turn('Thanks. One more?', { instructions: 'Rules B.' });
+    expect(thinkingOf(lastBody())).toEqual([false, true]);
+  });
+
+  it.each<[string, ModelCall['tools']]>([
+    [
+      'a changed tool',
+      TOOLS.map((tool) =>
+        tool.name === 'get_weather' ? { ...tool, description: 'The forecast for a city.' } : tool,
+      ),
+    ],
+    [
+      'an added tool',
+      [
+        ...TOOLS,
+        { name: 'get_news', description: 'News of a city.', parameters: { type: 'object' } },
+      ],
+    ],
+  ])('drops the thinking before %s', async (_, tools) => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    await chat.turn('And the price?', { tools });
+    expect(thinkingOf(lastBody())).toEqual([false]);
+    await chat.turn('Thanks.', { tools });
+    expect(thinkingOf(lastBody())).toEqual([false, true]);
+  });
+
+  it('keeps the thinking when the tools come in another order', async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    await chat.turn('And the price?', { tools: [...TOOLS].reverse() });
+    expect(thinkingOf(lastBody())).toEqual([true]);
+  });
+
+  it('keeps the thinking of items read back with their keys in another order', async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    chat.items = JSON.parse(JSON.stringify(jsonbOrder(chat.items))) as StoredItem[];
+    await chat.turn('And the price?');
+    expect(thinkingOf(lastBody())).toEqual([true]);
+  });
+
+  it("drops the last step's thinking the turn after, and keeps the steps before it", async () => {
+    const chat = new Conversation();
+    await chat.turn('What time is it?', {}, { fixture: 'sonnet-tool_use-thinking+tool_use' });
+    await chat.step({
+      note: 'This is the last step of the turn. Answer with what you have.',
+      toolChoice: 'none',
+      maxOutputTokens: 1_024,
+    });
+    expect(thinkingOf(lastBody())).toEqual([true]);
+    await chat.turn('Thanks.');
+    expect(thinkingOf(lastBody())).toEqual([true, false]);
+  });
+
+  it('drops a block written while the block before it was left out', async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    await chat.turn('And the price?', {}, PREFIX_REFUSAL);
+    // Without its marker, only the chain from one block to the next keeps the second one out.
+    chat.items = chat.items.map((item) =>
+      item.type === 'native'
+        ? { ...item, data: { ...(item.data as object), strip: undefined } }
+        : item,
+    );
+    await chat.turn('Thanks.');
+    expect(thinkingOf(lastBody())).toEqual([true, false]);
+  });
+
+  it("sends another model's thinking, and keeps all of it after a switch back", async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?', { model: 'claude-sonnet-5-6' });
+    // Haiku can't read Sonnet's thinking: the API drops it without an error.
+    await chat.turn('And the price?', { model: 'claude-haiku-5-5' });
+    expect(thinkingOf(lastBody())).toEqual([true]);
+    await chat.turn('Thanks.', { model: 'claude-sonnet-5-6' });
+    expect(thinkingOf(lastBody())).toEqual([true, true]);
+  });
+});
+
+describe('a refusal of the prefix check (ADR-0047, decision 3, rule 6)', () => {
+  it('sends the call once more without earlier thinking, and keeps that thinking out', async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    const retried = await chat.turn('And the price?', {}, PREFIX_REFUSAL);
+    const [refused, again] = fake().messages().slice(-2);
+    expect(thinkingOf(refused)).toEqual([true]);
+    expect(thinkingOf(again)).toEqual([false]);
+    const native = retried.done?.items.find((item) => item.type === 'native');
+    expect(nativeData(native?.type === 'native' ? native.data : undefined)?.strip).toBe(true);
+    await chat.turn('Thanks.');
+    expect(thinkingOf(lastBody())).toEqual([false, true]);
+    await chat.turn('One more?');
+    expect(thinkingOf(lastBody())).toEqual([false, true, true]);
+  });
+
+  it('logs one line without content', async () => {
+    const chat = new Conversation();
+    await chat.turn('My order number is 4711. What is the square?');
+    await chat.turn('And the price?', {}, PREFIX_REFUSAL);
+    expect(warned).toHaveBeenCalledTimes(1);
+    const [line] = warned.mock.calls[0] ?? [];
+    expect(line).toMatch(/^\[askdare\] Anthropic refused Claude's reasoning/);
+    for (const content of ['4711', 'square', 'price', INSTRUCTIONS, 'bound to']) {
+      expect(String(line)).not.toContain(content);
+    }
+  });
+
+  it('keeps the thinking of the steps of the turn it retried', async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    await chat.turn('What time is it?', {}, { fixture: 'sonnet-tool_use-thinking+tool_use' });
+    await chat.step({}, PREFIX_REFUSAL);
+    expect(thinkingOf(lastBody())).toEqual([false, true]);
+    await chat.turn('Thanks.');
+    expect(thinkingOf(lastBody())).toEqual([false, true, true]);
+  });
+
+  it("doesn't send it a third time", async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    chat.items.push(visitor('And the price?'));
+    fake().script('messages', PREFIX_REFUSAL, PREFIX_REFUSAL);
+    const before = fake().messages().length;
+    const result = await played(chat.adapter, modelCall({ items: chat.items }));
+    expect(fake().messages().length - before).toBe(2);
+    expect(result.done).toBeUndefined();
+    expect(classifyAnthropic(result.error).kind).toBe('configuration');
+  });
+
+  it('never sends it again after an event of the stream', async () => {
+    const chat = new Conversation();
+    await chat.turn('What is the square?');
+    chat.items.push(visitor('And the price?'));
+    fake().script('messages', {
+      fixture: 'sonnet-end_turn-thinking+text',
+      errorAfter: 6,
+      streamError: PREFIX_ERROR,
+    });
+    const before = fake().messages().length;
+    const result = await played(chat.adapter, modelCall({ items: chat.items }));
+    expect(fake().messages().length - before).toBe(1);
+    expect(result.events.length).toBeGreaterThan(0);
+    expect(result.error).toBeDefined();
+    expect(warned).not.toHaveBeenCalled();
+  });
+});
+
+describe('the warning about changed instructions (ADR-0047, decision 3)', () => {
+  const RULES = 'Never mention the discount code SPRING-25.';
+
+  const changing = async (chat: Conversation, model = FAKE_MODEL) => {
+    await chat.turn('Hello?', { model, instructions: `${RULES} Monday.` });
+    await chat.turn('Price?', { model, instructions: `${RULES} Tuesday.` });
+    await chat.turn('Thanks.', { model, instructions: `${RULES} Wednesday.` });
+  };
+
+  it('warns once per handle and model, without the instructions or the conversation', async () => {
+    const adapter = testAdapter();
+    await changing(new Conversation(adapter));
+    expect(warned).toHaveBeenCalledTimes(1);
+    const line = String(warned.mock.calls[0]?.[0]);
+    expect(line).toMatch(/instructions .* changed between two turns/);
+    expect(line).toMatch(/in a tool/);
+    for (const content of ['SPRING-25', 'Monday', 'Tuesday', 'Price', 'Hello']) {
+      expect(line).not.toContain(content);
+    }
+    await changing(new Conversation(adapter));
+    expect(warned).toHaveBeenCalledTimes(1);
+    await changing(new Conversation(adapter), 'claude-opus-5-6');
+    expect(warned).toHaveBeenCalledTimes(2);
+    await changing(new Conversation(testAdapter()));
+    expect(warned).toHaveBeenCalledTimes(3);
+  });
+
+  it("doesn't warn while the instructions stay the same", async () => {
+    const chat = new Conversation();
+    await chat.turn('Hello?');
+    await chat.turn('Price?');
+    expect(warned).not.toHaveBeenCalled();
+  });
+
+  it('never warns in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    await changing(new Conversation());
+    expect(warned).not.toHaveBeenCalled();
+  });
+});
