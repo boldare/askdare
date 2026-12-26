@@ -831,7 +831,7 @@ describe('cache writes', () => {
     ]);
   });
 
-  it("keep a cost the provider reported, though the model's price has cacheWrite", async () => {
+  it("keeps a cost the provider reported, though the model's price has cacheWrite", async () => {
     const store = memoryAdminStore();
     // 2.5 at the app's price.
     await store.recordTurn(turn({ usage: usage(1_000_000, 0, 0, 1_000_000), costUsd: 0.3 }));

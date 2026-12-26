@@ -448,15 +448,22 @@ describe.each<ServiceName>(['transcription', 'moderation'])(
       );
     });
 
-    it.each<[string, () => ModelProvider, string]>([
-      ["openai({ apiKey: '' })", () => openai({ apiKey: '' }), `openai() in services.${service}`],
+    it.each<[string, () => ModelProvider, string, string]>([
+      // The variable is set: a given key never falls back to it.
+      [
+        "openai({ apiKey: '' })",
+        () => openai({ apiKey: '' }),
+        'sk-proj-fromTheEnvironment',
+        `openai() in services.${service}`,
+      ],
       [
         'openai() without OPENAI_API_KEY',
         () => openai(),
+        '',
         `services.${service} is openai() without an apiKey`,
       ],
-    ])('answers bot_unavailable for %s, naming the option', async (_, entry, said) => {
-      vi.stubEnv('OPENAI_API_KEY', '');
+    ])('answers bot_unavailable for %s, naming the option', async (_, entry, variable, said) => {
+      vi.stubEnv('OPENAI_API_KEY', variable);
       const { POST } = handler({ bots: [bot], services: services(entry()) });
       const response = await send(POST, 'support');
       await settle();
@@ -502,7 +509,11 @@ describe("a provider function's own words, with services", () => {
   it('stay as docs/providers.md quotes them when it takes longer than 10 s', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const resolver = vi.fn(() => new Promise<ModelProvider>(() => {}));
-    const { POST } = handler({ provider: resolver });
+    const speech = openai({ apiKey: KEY_S });
+    const { POST } = handler({
+      provider: resolver,
+      services: { transcription: speech, moderation: speech },
+    });
     const answer = message(POST, 'support');
     await vi.waitFor(() => expect(resolver).toHaveBeenCalled());
     await vi.advanceTimersByTimeAsync(RESOLVER_TIMEOUT_MS);

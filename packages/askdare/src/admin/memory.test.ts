@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminStoreContract } from '../testing/admin-store-contract';
 import { memoryAdminStore } from './memory';
 import type { AdminLiveChat, AdminStore, AdminTurnRecord } from './port';
@@ -145,6 +145,67 @@ describe('memoryAdminStore live chats (ADR-0055)', () => {
     const [listed] = (await live?.list({ limit: 10 })) ?? [];
     if (listed) (listed as { state: string }).state = 'missed';
     expect(await live?.list({ limit: 10 })).toEqual([chat]);
+  });
+
+  describe('as time passes', () => {
+    const start = Date.UTC(2026, 11, 25, 12);
+    const sweep = { recordsBefore: 0, daysBefore: '2000-01-01', limit: 10 };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: start });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('counts an attend only until it ends, without another write', async () => {
+      const live = memoryAdminStore().liveChats;
+      await live?.attend('anna', ['support'], start + MINUTE);
+      vi.setSystemTime(start + MINUTE - 1);
+      expect(await live?.desk('support')).toEqual({ attended: true, open: 0 });
+      vi.setSystemTime(start + MINUTE);
+      expect(await live?.desk('support')).toEqual({ attended: false, open: 0 });
+    });
+
+    it("deletes other people's expired attends with the next attend", async () => {
+      const store = memoryAdminStore();
+      await store.liveChats?.attend('anna', ['support'], start + MINUTE);
+      vi.setSystemTime(start + 2 * MINUTE);
+      await store.liveChats?.attend('tom', ['support'], start + 10 * MINUTE);
+      // Nothing expired is left for the sweep.
+      expect(await store.sweep(sweep)).toBe(0);
+      expect((await store.liveChats?.desk('support'))?.attended).toBe(true);
+    });
+
+    it('sweeps expired marks and attends, and only those', async () => {
+      const store = memoryAdminStore();
+      await store.liveChats?.remove('c1', 'thread-1');
+      await store.liveChats?.attend('anna', ['support'], start + MINUTE);
+      await store.liveChats?.attend('tom', ['support'], start + 120 * MINUTE);
+      expect(await store.sweep(sweep)).toBe(0);
+      vi.setSystemTime(start + 2 * MINUTE);
+      expect(await store.sweep(sweep)).toBe(1);
+      vi.setSystemTime(start + 60 * MINUTE);
+      expect(await store.sweep(sweep)).toBe(1);
+      expect(await store.sweep(sweep)).toBe(0);
+      expect((await store.liveChats?.desk('support'))?.attended).toBe(true);
+    });
+  });
+
+  it("copies an attend's bots: changing the list later changes nothing stored", async () => {
+    const live = memoryAdminStore().liveChats;
+    const bots = ['support'];
+    await live?.attend('anna', bots, Date.now() + MINUTE);
+    bots[0] = 'sales';
+    expect((await live?.desk('support'))?.attended).toBe(true);
+    expect((await live?.desk('sales'))?.attended).toBe(false);
+  });
+
+  it('reads nothing once the signal is aborted', async () => {
+    const live = memoryAdminStore().liveChats;
+    const signal = AbortSignal.abort();
+    await expect(live?.list({ limit: 10 }, signal)).rejects.toThrow(signal.reason);
+    await expect(live?.desk('support', signal)).rejects.toThrow(signal.reason);
   });
 
   it('refuses bad input with invalid_input', async () => {
