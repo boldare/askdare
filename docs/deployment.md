@@ -154,7 +154,7 @@ OPENAI_BASE_URL=https://eu.api.openai.com/v1
 - **Image input in Europe** needs OpenAI's additional approval.
 - **Prices:** OpenAI charges 10 % more on regional endpoints for models released on or after 5 March 2026.
 
-What Europe covers, from OpenAI's page, read on 2026-12-25:
+What Europe covers, from OpenAI's page, read on 2026-12-26:
 
 | askdare uses | Endpoint | Stored in Europe | Processed in Europe |
 | --- | --- | --- | --- |
