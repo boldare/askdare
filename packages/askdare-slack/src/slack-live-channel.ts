@@ -5,6 +5,9 @@ import type {
   LiveEvent,
 } from '@boldare/askdare/next';
 import { type CallContext, slackCall } from './api';
+import { Bounded } from './bounded';
+import { parseCredential, parseToken } from './credential';
+import { USER } from './member-id';
 import { INSTRUCTIONS, reportText } from './report-text';
 import { verifySlackSignature } from './signature';
 import { SlackChannelError } from './slack-error';
@@ -71,7 +74,6 @@ const AVATAR_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.slack-edge\.com\/[\w\-
 /** A public or private channel's ID. */
 const CHANNEL = /^[CG][A-Z0-9]{6,20}$/;
 const TS = /^\d{1,12}\.\d{1,9}$/;
-const USER = /^[UW][A-Z0-9]{2,20}$/;
 const APP = /^A[A-Z0-9]{2,20}$/;
 const EVENT_ID = /^[A-Za-z0-9]{1,128}$/;
 const REFERENCE = /^[A-Za-z0-9_.-]{1,4096}$/;
@@ -125,47 +127,12 @@ function requestRef(message: Json, appId: string): string | null {
   return text(payload?.['ref'], REFERENCE) ?? null;
 }
 
-function parseCredential(name: string, value: unknown): string {
-  if (typeof value !== 'string' || value === '' || /[\s\p{Zl}\p{Zp}]/u.test(value)) {
-    throw new TypeError(`${PREFIX} \`${name}\` must be a non-empty string with no spaces.`);
-  }
-  return value;
-}
-
-function parseToken(value: unknown): string {
-  const token = parseCredential('token', value);
-  // A user token would post as a person: its posts would come back as a person's replies.
-  if (!token.startsWith('xoxb-')) {
-    throw new TypeError(`${PREFIX} \`token\` takes the app's bot token, which starts with xoxb-.`);
-  }
-  return token;
-}
-
 function parseChannel(value: unknown): string | ((bot: string) => string) {
   if (typeof value === 'function') return value as (bot: string) => string;
   if (typeof value === 'string' && CHANNEL.test(value)) return value;
   throw new TypeError(
     `${PREFIX} \`channel\` takes a channel ID such as C0123456789 (not its name), or a function of the bot's ID.`,
   );
-}
-
-/** A small map that forgets its oldest entries past `MAX_CACHED`. */
-class Bounded<V> {
-  readonly #map = new Map<string, V>();
-  get(key: string): V | undefined {
-    return this.#map.get(key);
-  }
-  has(key: string): boolean {
-    return this.#map.has(key);
-  }
-  set(key: string, value: V): void {
-    this.#map.delete(key);
-    this.#map.set(key, value);
-    if (this.#map.size > MAX_CACHED) {
-      const oldest = this.#map.keys().next();
-      if (!oldest.done) this.#map.delete(oldest.value);
-    }
-  }
 }
 
 /** Reads at most `MAX_BODY_BYTES` of the body, as bytes. */
@@ -221,22 +188,22 @@ export function createSlackLiveChannel(
   options: SlackLiveChannelOptions,
   timings: SlackTimings,
 ): LiveChannel {
-  const token = parseToken(options.token);
-  const signingSecret = parseCredential('signingSecret', options.signingSecret);
+  const token = parseToken(PREFIX, options.token);
+  const signingSecret = parseCredential(PREFIX, 'signingSecret', options.signingSecret);
   const channelOption = parseChannel(options.channel);
   const names = options.names === true;
   const avatars = options.avatars === true;
   /** `<channel>:<ts>` of a top-level message → its reference, or null when it isn't a request. */
-  const parents = new Bounded<string | null>();
+  const parents = new Bounded<string | null>(MAX_CACHED);
   /** `<channel>:<ts>` of a message in a thread this instance posted or saw → the thread's `ts`. */
-  const threads = new Bounded<string>();
+  const threads = new Bounded<string>(MAX_CACHED);
   const people = new Bounded<{
     readonly name: string | undefined;
     readonly avatar: string | undefined;
     readonly at: number;
-  }>();
+  }>(MAX_CACHED);
   /** Events whose files notice this instance posted, so Slack's retries don't post it again. */
-  const notified = new Bounded<true>();
+  const notified = new Bounded<true>(MAX_CACHED);
   /** Slack's error codes already warned about, once per instance. */
   const warned = new Set<string>();
 

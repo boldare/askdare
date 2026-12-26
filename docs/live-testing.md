@@ -161,7 +161,7 @@ A run sends one report with a transcript twice, with a new requester under `exam
 Before a release that changes `@boldare/askdare-slack`, test it against a real Slack workspace. The unit and integration tests use a fake Slack written from Slack's docs; this run checks the real answers, in two parts: a smoke test that needs no public URL, and a round trip through a tunnel, with Slack calling a local app. Neither needs a paid plan.
 
 1. **A free workspace, only for this.** Create one at [slack.com/get-started](https://slack.com/get-started) (the free plan is enough), and in it a channel such as `#askdare-smoke`.
-2. **The app.** At [api.slack.com/apps](https://api.slack.com/apps), **Create New App**, **From a manifest**, in that workspace, with the manifest from the [add-on's README](../packages/askdare-slack/README.md#set-up-slack). Add `users:read` to its scopes (the test reads a name), and for now leave out the whole `event_subscriptions` block: Slack can verify a Request URL only once the app runs (step 6). **Install App**, then invite it in the channel: `/invite @Website chat`.
+2. **The app.** At [api.slack.com/apps](https://api.slack.com/apps), **Create New App**, **From a manifest**, in that workspace, with the manifest from the [add-on's README](../packages/askdare-slack/README.md#set-up-slack). Add `users:read` (the test reads a name and a presence) and `dnd:read` (`slackAvailability`'s Do Not Disturb) to its scopes, and for now leave out the whole `event_subscriptions` block: Slack can verify a Request URL only once the app runs (step 6). **Install App**, then invite it in the channel: `/invite @Website chat`.
 3. **The variables** in `.env.smoke.local`, the same way as the OpenAI key (from the clipboard, not typed into the shell):
 
    ```bash
@@ -172,14 +172,14 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
    SMOKE_SLACK_USER_ID=…          # optional: your profile, ⋯, Copy member ID, U…
    ```
 
-   Without the first four, the test is skipped.
+   Without the first four, the live channel's test is skipped. The `slackAvailability` case needs only `SMOKE_SLACK_TOKEN` and `SMOKE_SLACK_USER_ID`, and is skipped without them.
 4. **The smoke test:**
 
    ```bash
    pnpm smoke packages/askdare-slack
    ```
 
-   It posts a one-way request and a live one, and signs two events with the real signing secret: a reply, which makes the add-on read the request's metadata back through `conversations.history` and check it was posted by this app, and a ✅. It then sends three messages of a visitor (one with `<!channel>`, one of 4,000 characters, and one full of `<!`, `<@` and `<#`), closes the chat, and reads the thread with `conversations.replies` (the test only; the add-on never calls it) to check each arrived whole and in one post, in a quote with no mention or link in it. Slack's docs don't say how long a quote may be: if the long one fails, Slack refused its quote and the add-on posted the labelled line instead. Nobody in the channel should get an `@channel` notification. The run leaves two requests and their threads in the channel.
+   It posts a one-way request and a live one, and signs two events with the real signing secret: a reply, which makes the add-on read the request's metadata back through `conversations.history` and check it was posted by this app, and a ✅. It then sends three messages of a visitor (one with `<!channel>`, one of 4,000 characters, and one full of `<!`, `<@` and `<#`), closes the chat, and reads the thread with `conversations.replies` (the test only; the add-on never calls it) to check each arrived whole and in one post, in a quote with no mention or link in it. Slack's docs don't say how long a quote may be: if the long one fails, Slack refused its quote and the add-on posted the labelled line instead. Nobody in the channel should get an `@channel` notification. The run leaves two requests and their threads in the channel. The `slackAvailability` case asks Slack whether you are active, with and without `doNotDisturb: 'unavailable'`, and checks that each answer comes within two seconds with no warning. It also asks for a made-up member ID and checks the `user_not_found` warning, which must hold no ID.
 5. **An app with the live channel,** in a throwaway worktree of the branch, so nothing of it is committed: `git worktree add ../askdare-slack-live`, then `pnpm install` and `pnpm build` there. In its `examples/starter`:
    - `pnpm add @boldare/askdare-slack@workspace:*`;
    - in `askdare.config.ts`, give the bot `handoff: { live: { names: true }, content: 'summary' }`;
@@ -207,6 +207,13 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
    - restart `pnpm dev` and reply again: the first reply after a cold start still arrives (one `conversations.history` read within Slack's three seconds; Slack's **Event Subscriptions** page lists no failed deliveries);
    - ✅ on the request: `live '' live` answers `"state":"ended"`, and the thread says the chat has ended; one more reply in the thread gets the sentence that the visitor's conversation is gone;
    - a new chat left alone for the bot's `waitMinutes` (set it to 1 to wait less): the next `live '' live` answers `"missed"`, and the thread says nobody joined in time.
+
+   Then check `slackAvailability` on the same bot, which has no form. In `askdare.config.ts`, add `available: slackAvailability({ token: process.env.SLACK_BOT_TOKEN ?? '', people: ['<your member ID>'], cacheSeconds: 10, doNotDisturb: 'unavailable' })` to its `handoff`, with `slackAvailability` imported from `@boldare/askdare-slack`. Start a new conversation for each line (the `T` and `R` lines above), then `live '' handoff`, and record each in the pull request:
+   - while you are active in Slack: `{"state":"waiting"}`;
+   - **Set yourself as away** in Slack's menu under your picture, wait 10 seconds: `{"state":"unavailable"}`, and nothing new in the channel;
+   - back to active, with a notification schedule (**Preferences**, **Notifications**) that covers now: `{"state":"unavailable"}`;
+   - with no schedule that covers now, pause notifications by hand: record what happened. Slack doesn't show an app such a pause, so `waiting` is expected;
+   - quit Slack on the computer and keep only the phone app open: record whether you stayed active.
 8. **Clean up:** stop the tunnel, remove the worktree, and in the app's settings remove the Request URL or delete the app.
 
 ## 4. Afterwards

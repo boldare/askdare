@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { ChatHandoffReport } from '@boldare/askdare/next';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { slackAvailability } from './slack-availability';
 import { slackLiveChannel } from './slack-live-channel';
 
 // slackLiveChannel against the maintainer's free Slack workspace, before a release. Runs only when its
@@ -187,3 +188,68 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)(
     );
   },
 );
+
+// slackAvailability with real Slack answers: needs only the token (with users:read, and dnd:read
+// for the last case) and your member ID. Whether you count as active depends on you, so it checks
+// that an answer comes in time, not which one.
+describe.skipIf(!token || !userId)('slackAvailability on Slack', () => {
+  if (!token || !userId) return;
+  const context = { bot: 'smoke', locale: 'en' };
+
+  /** Runs `work` with console.warn recorded, and how long it took. */
+  async function watched<T>(
+    work: () => Promise<T>,
+  ): Promise<{ value: T; ms: number; warnings: string[] }> {
+    const warnings: string[] = [];
+    const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(' '));
+    });
+    const started = Date.now();
+    try {
+      const value = await work();
+      return { value, ms: Date.now() - started, warnings };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it(
+    'answers for a real person within two seconds, with no warning',
+    async () => {
+      const check = slackAvailability({ token, people: [userId] });
+      const { value, ms, warnings } = await watched(() => check(context));
+      expect(typeof value).toBe('boolean');
+      expect(ms).toBeLessThan(2000);
+      expect(warnings).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'warns with user_not_found for a made-up ID, and names no ID',
+    async () => {
+      const madeUp = 'U0NOSUCHPERSON9';
+      const check = slackAvailability({ token, people: [madeUp] });
+      const { value, warnings } = await watched(() => check(context));
+      expect(value).toBe(false);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('user_not_found');
+      expect(warnings[0]).not.toContain(madeUp);
+      expect(warnings[0]).not.toContain(token);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "answers within two seconds with doNotDisturb: 'unavailable'",
+    async () => {
+      const check = slackAvailability({ token, people: [userId], doNotDisturb: 'unavailable' });
+      const { value, ms, warnings } = await watched(() => check(context));
+      expect(typeof value).toBe('boolean');
+      expect(ms).toBeLessThan(2000);
+      // A warning here most likely means the app lacks dnd:read.
+      expect(warnings).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+});
