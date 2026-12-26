@@ -27,7 +27,10 @@ describe('the admin cookie', () => {
     const value = await sealCookie({ kind: 'session', email: 'ana@boldare.com' }, SECRET);
     expect(await openCookie(value, `${SECRET}-other`)).toBeUndefined();
     const parts = value.split('.');
-    parts[3] = `${parts[3]?.slice(0, -2)}AA`;
+    // The first character: the last one's spare bits don't reach the bytes, so changing the end
+    // could leave the value as it was.
+    const sealed = parts[3] ?? '';
+    parts[3] = `${sealed.startsWith('A') ? 'B' : 'A'}${sealed.slice(1)}`;
     expect(await openCookie(parts.join('.'), SECRET)).toBeUndefined();
     expect(await openCookie('not-a-cookie', SECRET)).toBeUndefined();
     expect(await openCookie(undefined, SECRET)).toBeUndefined();

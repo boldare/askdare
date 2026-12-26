@@ -1888,7 +1888,8 @@ describe("the bot's input checks on the visitor's live messages", () => {
       await settled();
       expect(sent()).toEqual(['My card is [card]']);
       expect(await stored(visitor)).toContain('My card is [card]');
-      expect(await stored(visitor)).not.toContain('4111');
+      // With its words: the digits alone can turn up in an ID or a time.
+      expect(await stored(visitor)).not.toContain('card is 4111');
       expect(errors).toEqual([]);
       expect((await read(makeHandler([define()]), visitor)).state).toBe('waiting');
     },
