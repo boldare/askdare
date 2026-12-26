@@ -62,6 +62,7 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
       'recipe-analytics',
       'recipe-mcp',
       'recipe-travel-desk',
+      'recipe-eu',
     ],
   },
   { title: 'Look and feel', pages: ['styling', 'themes', 'texts', 'react', 'ai-sdk', 'ag-ui'] },

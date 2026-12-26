@@ -82,7 +82,7 @@ printf 'OPENAI_BASE_URL=https://eu.api.openai.com/v1\n' >> .env.smoke.local
 ASKDARE_CONTRACT_OPENAI=1 pnpm smoke
 ```
 
-A run makes a handful of short model calls and a few file and conversation requests, well under 1 USD. Record the date and the result in [Deployment](deployment.md#regional-openai-endpoints). Remove the line again before the next run against the global project.
+A run makes a handful of short model calls and a few file and conversation requests, well under 1 USD. Record the date and the result in [Deployment](deployment.md#regional-openai-endpoints) and in [Keeping chat data in the EU](recipe-eu.md#what-was-tested). Remove the line again before the next run against the global project.
 
 ### The S3 file store against AWS S3 and R2
 
