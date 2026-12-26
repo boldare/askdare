@@ -53,7 +53,9 @@ function waitFor(work: Promise<void>, signal: AbortSignal | undefined): Promise<
  *
  * A visitor's delete deletes the conversation at OpenAI, then here, and fails while OpenAI can't be
  * reached. A sweep deletes it here, then at OpenAI, and logs the ID of an original it couldn't
- * delete. Deleting at OpenAI doesn't erase the messages there: see docs/privacy.md.
+ * delete. A copy stored while a delete ran is deleted once the import finds the original gone,
+ * unless OpenAI doesn't answer then. Deleting at OpenAI doesn't erase the messages there: see
+ * docs/privacy.md.
  */
 export function importOnReturn(options: ImportOnReturnOptions): ConversationStore {
   const { from, to, index } = options;
@@ -99,6 +101,9 @@ export function importOnReturn(options: ImportOnReturnOptions): ConversationStor
         );
         throw conversationGone();
       case 'not_found':
+        // A bulk copy may have stored the conversation and deleted its original during the export.
+        if ((await to.info(id, signal)) !== undefined) return;
+        throw conversationGone();
       case 'not_askdare':
         throw conversationGone();
     }

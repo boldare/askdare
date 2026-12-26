@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { toResponseInputItem } from 'openai/lib/responses/ResponseInputItems';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { declinedNote } from '../conversations/declined-notes';
 import { type ConversationExport, conversationExporter } from '../conversations/export';
 import { blockedNote, settledAnswerItems } from '../conversations/guard-notes';
@@ -20,6 +21,12 @@ import { knowledgeOutput } from '../knowledge/tool';
 import { INTERRUPTED_OUTPUT } from './export-conversation';
 import { testConversations } from './testing/conversations';
 import { OPENAI_TEST_BASE_URL } from './testing/msw';
+
+// The SDK's own conversion, which a test makes refuse some items as it may for new variants.
+vi.mock('openai/lib/responses/ResponseInputItems', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('openai/lib/responses/ResponseInputItems')>();
+  return { ...actual, toResponseInputItem: vi.fn(actual.toResponseInputItem) };
+});
 
 const server = setupServer();
 const { store } = testConversations();
@@ -440,6 +447,43 @@ describe('exporting an OpenAI conversation (ADR-0051)', () => {
       'fc_1_interrupted',
       'msg_a',
     ]);
+  });
+
+  it("leaves out and counts a search call the SDK can't replay", async () => {
+    const replay = vi.mocked(toResponseInputItem);
+    const real = replay.getMockImplementation();
+    replay.mockImplementation((item) => {
+      const { id } = item as { readonly id?: string };
+      if (id === 'fs_null') return null;
+      if (id === 'ws_throws') throw new TypeError('Unsupported item.');
+      if (id === 'ws_undefined') return undefined as unknown as null;
+      return real ? real(item) : null;
+    });
+    try {
+      serve('conv_unreplayable', [
+        message('msg_q', 'user', 'Search for me'),
+        fileSearch('fs_null'),
+        {
+          id: 'ws_throws',
+          type: 'web_search_call',
+          status: 'completed',
+          action: { type: 'search', query: 'x' },
+        },
+        {
+          id: 'ws_undefined',
+          type: 'web_search_call',
+          status: 'completed',
+          action: { type: 'search', query: 'y' },
+        },
+        fileSearch('fs_kept'),
+        message('msg_a', 'assistant', 'Found it.'),
+      ]);
+      const { conversation, leftOut } = await found('conv_unreplayable');
+      expect(leftOut).toBe(3);
+      expect(conversation.items.map((item) => item.id)).toEqual(['msg_q', 'fs_kept', 'msg_a']);
+    } finally {
+      if (real) replay.mockImplementation(real);
+    }
   });
 
   it('keeps search calls as native OpenAI items, as live turns store them', async () => {

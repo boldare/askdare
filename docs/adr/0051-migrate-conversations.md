@@ -161,7 +161,8 @@ interface ImportedConversation extends ConversationOwner {
 | In a live chat with a person, or waiting for one | Goes on: the state is in its notes, and the chat's place in it is an item ID, which is kept |
 | Ended by an expired attachment | Can go on again, with a placeholder for the file |
 | Handle older than 30 days | Can't be opened, as today. A bulk copy keeps it for review |
-| Source deleted, or in a project the key can't read | Not found: the visitor starts a new one |
+| Source deleted after a complete copy, such as by `--delete-source` | Goes on from the copy |
+| No copy, and the source deleted or in a project the key can't read | Not found: the visitor starts a new one |
 
 **The order for operators:** create the schema, deploy the new store with the wrapper, wait until no old instance is running, copy in bulk if wanted, delete the sources, and only then, at least 30 days after the switch, remove the wrapper. An old instance that is still running writes to OpenAI, and a turn written there after the import isn't copied. Do all of it **before** turning on ZDR or closing the old project.
 

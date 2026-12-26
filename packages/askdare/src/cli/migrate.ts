@@ -459,13 +459,14 @@ export async function migrateConversations(
 
   /** Deletes the original once every item it has is in the copy (decision 11). */
   const removeSource = async (id: string, ownCopy: boolean): Promise<Result> => {
-    const copy = await target.info(id, signal);
-    if (copy && !ownCopy && copy.updatedAt > now() - RECENT_MS) return { id, outcome: 'recent' };
+    const stored = await target.info(id, signal);
+    if (stored && !ownCopy && stored.updatedAt > now() - RECENT_MS)
+      return { id, outcome: 'recent' };
     const exported = await exporter(id, { signal });
     if (exported.outcome !== 'found') {
       return { id, outcome: exported.outcome === 'not_askdare' ? 'incomplete' : exported.outcome };
     }
-    if (!copy) return { id, outcome: 'incomplete' };
+    if (!stored) return { id, outcome: 'incomplete' };
     const copied = new Set<string>();
     let before: string | undefined;
     do {
@@ -584,13 +585,13 @@ export async function migrateConversations(
         ? `Would delete ${deleted} ${noun} at OpenAI.`
         : `${deleted} ${noun} deleted at OpenAI. Their messages stay readable there by their ID.`,
     );
-    const kept = (['incomplete', 'recent', 'failed'] as const).reduce(
+    const kept = (['incomplete', 'recent', 'refused', 'failed'] as const).reduce(
       (sum, outcome) => sum + count(deletions, outcome),
       0,
     );
     if (kept > 0) {
       print(
-        `${plural(kept, 'original')} ${kept === 1 ? 'stays' : 'stay'} at OpenAI: run it again to retry.`,
+        `${plural(kept, 'original')} ${kept === 1 ? 'stays' : 'stay'} at OpenAI, each listed above.`,
       );
     }
   } else {

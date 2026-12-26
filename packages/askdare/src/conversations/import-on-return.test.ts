@@ -223,6 +223,23 @@ describe('importOnReturn (ADR-0051)', () => {
     expect(from.deletes).toEqual(['conv_old']);
   });
 
+  it('serves the copy a bulk copy stored while the export found the original deleted', async () => {
+    const from = source();
+    let release: (value: ConversationExport) => void = () => {};
+    from.answer = new Promise((resolve) => {
+      release = resolve;
+    });
+    const to = memoryConversations();
+    const store = importOnReturn({ from, to });
+    const reading = store.page('conv_old');
+    await vi.waitFor(() => expect(from.exports).toEqual(['conv_old']));
+    // `migrate conversations --delete-source` copies it, then deletes the original.
+    await to.import?.(old());
+    release({ outcome: 'not_found' });
+    expect((await reading).items.map((item) => item.id)).toEqual(['msg_q', 'msg_a']);
+    expect(await to.info('conv_old')).toMatchObject({ id: 'conv_old', ...OWNER });
+  });
+
   it("keeps a copy when the source can't say whether the conversation is still there", async () => {
     const from = source();
     from.failInfo = true;

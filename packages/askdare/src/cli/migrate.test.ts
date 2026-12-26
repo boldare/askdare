@@ -746,7 +746,7 @@ describe('askdare migrate conversations (ADR-0051)', () => {
         { id: 'conv_a', outcome: 'recent' },
         { id: 'conv_b', outcome: 'deleted' },
       ]);
-      expect(out.join('\n')).toContain('1 original stays at OpenAI: run it again to retry.');
+      expect(out.join('\n')).toContain('1 original stays at OpenAI, each listed above.');
     });
 
     it('leaves an original whose copy is gone', async () => {
@@ -757,6 +757,47 @@ describe('askdare migrate conversations (ADR-0051)', () => {
       expect(await readFile(report, 'utf8')).toBe('{"id":"conv_a","outcome":"incomplete"}\n');
       expect(calls.filter((call) => call.startsWith('DELETE'))).toEqual([]);
       expect(sources.has('conv_a')).toBe(true);
+    });
+
+    it('counts an original that is refused now among those that stay', async () => {
+      await run(['--ids', await idsFile('conv_a')]);
+      sources
+        .get('conv_a')
+        ?.items.push({ id: 'cmp_1', type: 'compaction', encrypted_content: 'gAAAA' });
+      out = [];
+      calls = [];
+      const report = join(folder, 'report.jsonl');
+      expect(await run(['--delete-source', '--yes', '--report', report], later)).toBe(0);
+      expect(await readFile(report, 'utf8')).toBe('{"id":"conv_a","outcome":"refused"}\n');
+      expect(calls.filter((call) => call.startsWith('DELETE'))).toEqual([]);
+      expect(out.join('\n')).toContain('Refused: conv_a');
+      expect(out.join('\n')).toContain('1 original stays at OpenAI, each listed above.');
+    });
+
+    it('takes, with a list, only the originals of the conversations on it', async () => {
+      // A settled copy from before, which neither list names.
+      await target.import({
+        id: 'conv_b',
+        botId: 'support',
+        owner: OWNER,
+        createdAt: CREATED * 1000,
+        updatedAt: NOW - 10 * 60 * 1000,
+        items: ['msg_q_b', 'msg_a_b'].map((id) => ({
+          id,
+          type: 'message',
+          role: 'user',
+          parts: [{ type: 'text', text: 'copied' }],
+        })),
+      });
+      expect(await run(['--ids', await idsFile('conv_a'), '--delete-source', '--yes'])).toBe(0);
+      sources.set('conv_c', conversationAt('c'));
+      admin = [summary('conv_c', NOW - 60 * 60 * 1000)];
+      expect(await run(['--from-admin-store', '--delete-source', '--yes'])).toBe(0);
+      expect(calls.filter((call) => call.startsWith('DELETE'))).toEqual([
+        'DELETE /v1/conversations/conv_a',
+        'DELETE /v1/conversations/conv_c',
+      ]);
+      expect(sources.has('conv_b')).toBe(true);
     });
 
     it('deletes nothing in a dry run', async () => {
