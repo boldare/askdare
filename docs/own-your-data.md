@@ -33,7 +33,7 @@ The default is still fine when:
 - your knowledge base is mostly PDFs, Word or PowerPoint files: your own index reads Markdown, MDX, plain text and HTML only, for now ([Knowledge base](knowledge-base.md#sync))
 - you only need resume on one server or one Heroku dyno: the in-memory default does that already
 
-Move before launch: existing conversations are not copied, so returning visitors start a new one ([step 2](#2-keep-conversations-in-postgres)).
+Move before launch if you must be able to erase what visitors wrote: a move can bring existing conversations along ([step 2](#bring-existing-conversations-along)), but the originals' messages stay at OpenAI ([What deleting does at OpenAI](privacy.md#what-deleting-does-at-openai)).
 
 ## What you need
 
@@ -103,7 +103,64 @@ That is the whole change. From now on:
 - the chat's history, paging, "Start a new conversation" and answer ratings work as before;
 - the store connects on first use, so `next build` doesn't need the database.
 
-**Existing conversations stay at OpenAI.** askdare doesn't copy them: a visitor who returns with a handle to an OpenAI conversation finds no conversation in Postgres, and the chat starts a new one. The old ones stay in your OpenAI project, as before ([Privacy](privacy.md#conversations)). Switching back to `openaiConversations()` later works the same way round.
+### Bring existing conversations along
+
+With the store alone, conversations started at OpenAI stay there: a visitor who returns with a handle to one finds no conversation in Postgres, and the chat starts a new one. Two ways copy them, under their `conv_…` IDs, so resume and rating handles issued before the move keep working ([ADR-0051](adr/0051-migrate-conversations.md)). Both are opt-in.
+
+**On return.** Wrap the store, and a returning visitor's conversation is copied the first time it is opened:
+
+```ts
+// app/api/chat/[...path]/route.ts
+import { createChatHandler, importOnReturn, openaiConversations } from '@boldare/askdare/next';
+import { postgresConversations } from '@boldare/askdare-postgres';
+import { bots } from '../../../../askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  conversations: importOnReturn({
+    from: openaiConversations(),
+    to: postgresConversations(),
+  }),
+});
+```
+
+The [sweep in step 8](#8-sweep-old-conversations) calls these handlers' `sweep()`, so with the wrapper it deletes the originals of swept copies too.
+
+- A returning visitor waits about a second, once.
+- While the wrapper is on, an OpenAI outage stops the conversations not yet copied: they answer with an error, never as empty, and work again once OpenAI does. Copied and new conversations don't need OpenAI's store, except that deleting a copied one deletes its original at OpenAI first. During an outage that delete fails, keeps the copy, and can be repeated.
+- A visitor's delete, and a sweep through the handler's `sweep()`, delete the conversation in Postgres and its original at OpenAI. A sweep that can't reach OpenAI logs the conversation's ID and leaves the original there.
+- A conversation deleted while it is being copied, on any instance, loses that copy too: once the copy is stored, the wrapper asks OpenAI whether the original is still there, and deletes the copy when it isn't. When OpenAI doesn't answer that question, the copy stays until a sweep.
+- A handle lives 30 days from the latest answer. So 30 days after the switch, nobody can open a conversation that wasn't copied, and the wrapper can go.
+- Pass your own knowledge index as `index`, so the sources of copied answers keep their links. One index per wrapper.
+
+**In bulk.** `npx @boldare/askdare migrate conversations` copies the conversations whose IDs you have, from the admin store (`--from-admin-store`) or from a list (`--ids`). Run it again to resume. See [Command line](cli.md#migrate-conversations).
+
+**Delete the originals.** Until then the move isn't finished: two copies exist, and a visitor who deletes a chat that was copied in bulk, with no wrapper, deletes only the new one. `migrate conversations --delete-source` deletes each original whose copy is complete. An original whose copy changed in the last 5 minutes waits for a later run, unless that run made the copy, since the wrapper may still be checking it. It deletes the conversation, not its messages: they stay readable by their ID to anyone with a key of that project ([What deleting does at OpenAI](privacy.md#what-deleting-does-at-openai)).
+
+**Conversations nobody has the ID of stay at OpenAI.** OpenAI's API can't list conversations, and the OpenAI dashboard isn't a complete list either.
+
+**What doesn't move:**
+
+- the model's encrypted reasoning: the first answer after the move costs a cache miss
+- attached files after their 30 days at OpenAI: the conversation goes on with a placeholder for them
+- the links of your own index's sources without `index` (or `--index` in the CLI): they keep their titles
+- a "load earlier messages" cursor issued before the move: the chat needs a reload
+- a conversation with a compaction item, which askdare never writes on OpenAI's store: it is refused and reported, and its visitor starts a new one
+
+**Another project.** `openaiConversations({ apiKey, baseURL })` reads the conversations from another project or region. When `OPENAI_BASE_URL` points at the new project, pass the old address as `baseURL`, such as `https://api.openai.com/v1`. The CLI reads the pair `ASKDARE_SOURCE_OPENAI_API_KEY` and `ASKDARE_SOURCE_OPENAI_BASE_URL`.
+
+**The order,** all of it before you turn on ZDR or close the old project:
+
+1. Create the schema: `npx askdare-postgres migrate`.
+2. Deploy the new store with the wrapper.
+3. Wait until no old instance is running. One that still runs writes to OpenAI, and a turn written there after the copy isn't copied.
+4. Copy in bulk, if you want: `npx @boldare/askdare migrate conversations --from-admin-store`.
+5. Delete the originals: `npx @boldare/askdare migrate conversations --delete-source`.
+6. At least 30 days after the switch, remove the wrapper.
+
+Switching back to `openaiConversations()` later starts every visitor afresh: nothing copies conversations back to OpenAI.
 
 How the store works, what it keeps and how to write your own: [Custom stores](custom-store.md#conversation-store) and the [add-on's README](../packages/askdare-postgres/README.md#conversations).
 
@@ -341,7 +398,7 @@ What the sweep covers, and what it doesn't:
 - **Compaction summaries** are part of the conversation and go with it.
 - **Admin records** (with `admin.store`) go with their conversation, and by age after `admin.retentionDays`; `askdare doctor` warns when older ones remain.
 - **Anything else you keep,** such as ratings from your own `onFeedback`, needs its own retention, by conversation ID or by age.
-- **Conversations from before the move** stay at OpenAI: the sweep only sees your database.
+- **Copies of conversations from before the move** are swept like the others. The handler's `sweep()` with [`importOnReturn`](#bring-existing-conversations-along) deletes their originals at OpenAI too. A direct `postgresConversations().sweep()` leaves the originals there. Conversations that weren't copied stay at OpenAI: the sweep only sees your database.
 
 ## 9. Deploy
 
@@ -376,6 +433,7 @@ With both moves, OpenAI still processes every model request, and keeps less:
 | Attachments (`/v1/files`), for bots with `attachments` and no [file store](attachments.md#in-your-own-storage) | The files, until they expire after 30 days or the conversation is deleted | Not eligible |
 | `doctor` runs, for bots with `attachments` and no file store | One test file per bot, deleted at once | Not eligible |
 | Attachments with a file store (`createChatHandler({ files })`) | Nothing: the files stay in your bucket and go inline in the turns above | Eligible |
+| Conversations from before the move (`/v1/conversations`) | Each [copied](#bring-existing-conversations-along) conversation's original, until `--delete-source` or the wrapper deletes it. Its messages stay after that, readable by their ID ([Privacy](privacy.md#what-deleting-does-at-openai)). Conversations that weren't copied stay whole | Not eligible |
 
 From OpenAI's [data controls](https://developers.openai.com/api/docs/guides/your-data), checked on 2026-11-25; check them again before you rely on them. The same page names two more retentions, also under ZDR: the prompt cache keeps encrypted state on OpenAI's machines for up to 24 hours, and image and file inputs that its classifier flags as child sexual abuse material are kept for review.
 

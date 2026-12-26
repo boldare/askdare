@@ -1,6 +1,6 @@
 import { delay, HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { openaiConversations } from './conversations';
 import { testConversations } from './testing/conversations';
 import {
@@ -366,6 +366,69 @@ describe('openaiConversations()', () => {
       } finally {
         if (key !== undefined) process.env['OPENAI_API_KEY'] = key;
       }
+    });
+  });
+
+  describe('baseURL (ADR-0051, decision 13)', () => {
+    /** Answers a retrieve at `base`, recording the key it came with. */
+    const retrieveAt = (base: string, keys: (string | null)[]) =>
+      http.get(`${base}/conversations/conv_x`, ({ request }) => {
+        keys.push(request.headers.get('authorization'));
+        return conversation({ askdare_bot: 'support', askdare_owner: 'visitor:v1' });
+      });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('sends every request, with its key, to the address given', async () => {
+      const keys: (string | null)[] = [];
+      server.use(retrieveAt('https://old-project.openai.test/v1', keys));
+      const old = openaiConversations({
+        apiKey: 'sk-old-project',
+        baseURL: 'https://old-project.openai.test/v1/',
+      });
+      expect(await old.info('conv_x')).toMatchObject({ botId: 'support', owner: 'visitor:v1' });
+      expect(keys).toEqual(['Bearer sk-old-project']);
+    });
+
+    it('takes plain http only on this machine', async () => {
+      for (const base of ['http://localhost:4010/v1', 'http://127.0.0.1:4010/v1']) {
+        const keys: (string | null)[] = [];
+        server.use(retrieveAt(base, keys));
+        const local = openaiConversations({ apiKey: 'sk-local', baseURL: base });
+        expect((await local.info('conv_x'))?.botId).toBe('support');
+        expect(keys).toEqual(['Bearer sk-local']);
+      }
+      expect(() => openaiConversations({ baseURL: 'http://[::1]:4010/v1' })).not.toThrow();
+    });
+
+    it('refuses an address that would expose the key or the conversations, when it is called', () => {
+      // Built at run time: secret scanners report a literal URL with a password in it.
+      const withPassword = Object.assign(new URL('https://api.example.com/v1'), {
+        username: 'user',
+        password: 'not-a-secret',
+      }).href;
+      for (const baseURL of [
+        'http://api.example.com/v1',
+        'ftp://api.example.com/v1',
+        withPassword,
+        'https://api.example.com/v1?key=sk-x',
+        'api.example.com/v1',
+        '',
+      ]) {
+        expect(() => openaiConversations({ apiKey: 'sk-test', baseURL })).toThrow(TypeError);
+        expect(() => openaiConversations({ apiKey: 'sk-test', baseURL })).toThrow(/baseURL/);
+      }
+    });
+
+    it('leaves the address to OPENAI_BASE_URL without one, as before', async () => {
+      vi.stubEnv('OPENAI_BASE_URL', 'https://from-the-environment.openai.test/v1');
+      const keys: (string | null)[] = [];
+      server.use(retrieveAt('https://from-the-environment.openai.test/v1', keys));
+      const store = openaiConversations({ apiKey: 'sk-env' });
+      expect((await store.info('conv_x'))?.owner).toBe('visitor:v1');
+      expect(keys).toEqual(['Bearer sk-env']);
     });
   });
 });

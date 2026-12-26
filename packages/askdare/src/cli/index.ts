@@ -7,6 +7,7 @@ import { doctor, isLocal } from './doctor';
 import { EVAL_USAGE, evalCommand } from './eval';
 import { InitError, init } from './init';
 import { KB_USAGE, kbSync } from './kb-sync';
+import { MIGRATE_SUBJECT, MIGRATE_USAGE, migrateConversations } from './migrate';
 import { UsageError } from './usage';
 
 const USAGE = `Usage: npx @boldare/askdare <command> [options]
@@ -40,6 +41,11 @@ Commands:
   kb sync <folder>   Make an OpenAI vector store, or your own knowledge index
                      (--index), mirror a folder of documents.
                      See: npx @boldare/askdare kb sync --help
+
+  migrate conversations
+                     Copy conversations from OpenAI into your own Postgres store,
+                     and delete the originals at OpenAI on request.
+                     See: npx @boldare/askdare migrate conversations --help
 
   -v, --version      Show the installed version
   -h, --help         Show this help
@@ -177,6 +183,42 @@ async function runEval(args: readonly string[]): Promise<number> {
   }
 }
 
+/** `askdare migrate conversations`, which Ctrl-C stops after reporting what finished. */
+async function runMigrate(args: readonly string[]): Promise<number> {
+  const controller = new AbortController();
+  const interrupt = () => {
+    controller.abort();
+    process.once('SIGINT', () => process.exit(130));
+  };
+  process.once('SIGINT', interrupt);
+  const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
+  try {
+    return await migrateConversations(args, {
+      signal: controller.signal,
+      stdin: async () => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+        return Buffer.concat(chunks).toString('utf8');
+      },
+      ...(terminal
+        ? {
+            confirm: async (question: string) => {
+              const { createInterface } = await import('node:readline/promises');
+              const prompt = createInterface({ input: process.stdin, output: process.stdout });
+              try {
+                return /^y(es)?$/i.test((await prompt.question(`${question} `)).trim());
+              } finally {
+                prompt.close();
+              }
+            },
+          }
+        : {}),
+    });
+  } finally {
+    process.off('SIGINT', interrupt);
+  }
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (command === 'init') return runInit(rest);
@@ -184,6 +226,8 @@ async function main(argv: readonly string[]): Promise<number> {
   if (command === 'eval') return runEval(rest);
   if (command === 'add' && rest[0] === 'ui') return runAddUi(rest.slice(1));
   if (command === 'kb' && rest[0] === 'sync') return kbSync(rest.slice(1));
+  if (command === 'migrate' && rest[0] === 'conversations') return runMigrate(rest.slice(1));
+  if (command === 'migrate') throw new UsageError(MIGRATE_SUBJECT);
   if (command === '-v' || command === '--version') {
     console.log(version());
     return 0;
@@ -202,8 +246,12 @@ main(process.argv.slice(2)).then(
   (error: unknown) => {
     const parseError = (error as { code?: unknown }).code?.toString().startsWith('ERR_PARSE_ARGS');
     if (error instanceof UsageError || parseError) {
-      const usage =
-        process.argv[2] === 'kb' ? KB_USAGE : process.argv[2] === 'eval' ? EVAL_USAGE : USAGE;
+      const usages: Readonly<Record<string, string>> = {
+        kb: KB_USAGE,
+        eval: EVAL_USAGE,
+        migrate: MIGRATE_USAGE,
+      };
+      const usage = usages[process.argv[2] ?? ''] ?? USAGE;
       console.error(`${(error as Error).message}\n\n${usage}`);
     } else console.error(`askdare: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;

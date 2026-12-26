@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   doctor: vi.fn(async (_options: unknown) => 0),
   kbSync: vi.fn(async (_args: readonly string[]) => 0),
   evalCommand: vi.fn(async (_args: readonly string[], _dependencies?: unknown) => 0),
+  migrateConversations: vi.fn(async (_args: readonly string[], _dependencies?: unknown) => 0),
 }));
 
 // The commands have their own tests; here only the argument parsing and exit codes matter.
@@ -29,6 +30,10 @@ vi.mock('./kb-sync', async (importOriginal) => ({
 vi.mock('./eval', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./eval')>()),
   evalCommand: mocks.evalCommand,
+}));
+vi.mock('./migrate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./migrate')>()),
+  migrateConversations: mocks.migrateConversations,
 }));
 
 // The CLI reads its version from the package.json next to dist/; from the sources, a fixed one.
@@ -270,5 +275,38 @@ describe('askdare eval', () => {
   it('lists eval in the usage', async () => {
     expect(await cli('--help')).toBe(0);
     expect(out.join('\n')).toContain('eval --help');
+  });
+});
+
+describe('askdare migrate', () => {
+  it('needs its subject, and names the command that creates the schema', async () => {
+    expect(await cli('migrate')).toBe(1);
+    expect(err.join('\n')).toContain('npx askdare-postgres migrate');
+    expect(err.join('\n')).toContain('Usage: npx @boldare/askdare migrate conversations');
+    expect(mocks.migrateConversations).not.toHaveBeenCalled();
+  });
+
+  it('hands the remaining arguments to migrate conversations and returns its exit code', async () => {
+    mocks.migrateConversations.mockImplementationOnce(async () => 1);
+    expect(await cli('migrate', 'conversations', '--ids', 'ids.txt')).toBe(1);
+    expect(mocks.migrateConversations).toHaveBeenCalledWith(
+      ['--ids', 'ids.txt'],
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it('prints the migrate usage for a migrate usage error', async () => {
+    mocks.migrateConversations.mockImplementationOnce(async () => {
+      const { UsageError } = await import('./usage');
+      throw new UsageError('Set DATABASE_URL.');
+    });
+    expect(await cli('migrate', 'conversations', '--from-admin-store')).toBe(1);
+    expect(err.join('\n')).toContain('Set DATABASE_URL.');
+    expect(err.join('\n')).toContain('Usage: npx @boldare/askdare migrate conversations');
+  });
+
+  it('lists migrate conversations in the usage', async () => {
+    expect(await cli('--help')).toBe(0);
+    expect(out.join('\n')).toContain('migrate conversations --help');
   });
 });
