@@ -50,6 +50,13 @@ describe('modelProvider (ADR-0047, decision 1)', () => {
     ['inlineFiles that is no boolean', () => capabilities({ inlineFiles: 1 })],
     ['modelSettings that is no list', () => capabilities({ modelSettings: MARKER })],
     ['an unknown model setting', () => capabilities({ modelSettings: [`model.${MARKER}`] })],
+    ['an empty list of reasoning efforts', () => capabilities({ reasoningEfforts: [] })],
+    [
+      'an unknown reasoning effort',
+      () => capabilities({ reasoningEfforts: ['low', `${MARKER}`.toLowerCase()] }),
+    ],
+    ['reasoningEfforts that is no list', () => capabilities({ reasoningEfforts: MARKER })],
+    ['reasoningEfforts that is null', () => capabilities({ reasoningEfforts: null })],
     ['model that is no function', () => capabilities({ model: { replies: 'after' } })],
   ])('refuses %s with a TypeError that prints none of it', (_, adapter) => {
     let thrown: unknown;
@@ -122,6 +129,15 @@ describe('modelProvider (ADR-0047, decision 1)', () => {
       appendOnly: true,
       modelSettings: [],
     });
+  });
+
+  it('keeps the reasoning efforts once each and frozen, and none when the adapter lists none', () => {
+    const efforts = ['low', 'max', 'low'];
+    const checked = adapterOf(modelProvider(capabilities({ reasoningEfforts: efforts })));
+    efforts.push('none');
+    expect(checked?.reasoningEfforts).toEqual(['low', 'max']);
+    expect(Object.isFrozen(checked?.reasoningEfforts)).toBe(true);
+    expect(adapterOf(modelProvider(valid()))?.reasoningEfforts).toBeUndefined();
   });
 
   it('prints nothing of the adapter', () => {

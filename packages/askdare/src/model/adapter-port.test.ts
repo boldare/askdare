@@ -391,15 +391,43 @@ describe('a ModelCall', () => {
     expect(sent).toMatchObject({
       model: 'fake-model',
       settings: { reasoningEffort: 'low' },
-      maxOutputTokens: request.bot.limits.maxOutputTokens,
       endUser: request.safetyIdentifier,
       signal: request.signal,
     });
+    // The bot sets no limit, and the call isn't the turn's last step: the adapter's own default.
+    expect(sent).toHaveProperty('maxOutputTokens', undefined);
     expect(sent?.endUser).not.toBe(request.visitorId);
     expect(Object.isFrozen(sent)).toBe(true);
     expect(Object.isFrozen(sent?.items)).toBe(true);
     expect(Object.isFrozen(sent?.tools)).toBe(true);
     expect(sent?.outputSchema).toBeUndefined();
+  });
+
+  describe('the output limit (ADR-0047, decision 4)', () => {
+    const twoSteps = (limits: Partial<NonNullable<BotDefinition['limits']>>) =>
+      turn([calling(call('call_1', 'get_weather')), answer('It is 12 °C.')], {
+        bot: { tools: [weather(() => ({ tempC: 12 }))], limits: { maxSteps: 2, ...limits } },
+      });
+
+    it('leaves it to the adapter on a middle step of a bot without its own', async () => {
+      const { adapter } = await twoSteps({});
+      expect(adapter.calls[0]?.toolChoice).toBe('auto');
+      expect(adapter.calls[0]).toHaveProperty('maxOutputTokens', undefined);
+    });
+
+    it("sends askdare's default on the last step of a bot without its own", async () => {
+      const { adapter } = await twoSteps({});
+      expect(adapter.calls[1]?.toolChoice).toBe('none');
+      expect(adapter.calls[1]?.maxOutputTokens).toBe(1_024);
+    });
+
+    it("sends the bot's own limit on every step", async () => {
+      const { adapter } = await twoSteps({ maxOutputTokens: 512 });
+      expect(adapter.calls.map((sent) => [sent.toolChoice, sent.maxOutputTokens])).toEqual([
+        ['auto', 512],
+        ['none', 512],
+      ]);
+    });
   });
 
   it('gives an adapter input it cannot change, so the next call gets the same', async () => {

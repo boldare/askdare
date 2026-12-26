@@ -76,6 +76,11 @@ describe('the contract suite', () => {
       'classifies a broken stream as configuration',
       'broken stream: throws without done, and classifies the error as temporary',
     ],
+    [
+      'needs-output-limit',
+      'throws without an output limit',
+      'text: answers with its own output limit when maxOutputTokens is undefined',
+    ],
   ])('fails a fake that breaks %s (%s) in its test', async (breaks, _, name) => {
     const broken = recordedSuite((scenario) => fakeAdapter(scenario, { breaks }));
     const test = broken.get(name);

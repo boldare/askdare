@@ -14,6 +14,7 @@ export function checkBotOnAdapter(bot: Bot, checked: CheckedAdapter, setup: Prov
     {
       label: checked.label,
       modelSettings: checked.modelSettings,
+      reasoningEfforts: checked.reasoningEfforts,
       inlineFiles: checked.inlineFiles,
       // askdare's own words: what the adapter threw may quote anything.
       refusedModel: (id) =>

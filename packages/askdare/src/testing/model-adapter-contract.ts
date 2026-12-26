@@ -256,7 +256,8 @@ function usageProblems(usage: unknown): string[] {
  * ```
  *
  * Every call has a visitor's question, two tools with JSON Schemas and `toolChoice: 'auto'`. Its
- * plain objects and arrays are frozen, so an adapter that changes its input fails.
+ * plain objects and arrays are frozen, so an adapter that changes its input fails. One test sends
+ * no `maxOutputTokens`, as askdare does for a bot without a limit of its own.
  *
  * @experimental A minor release may change it until 1.0.
  */
@@ -269,10 +270,11 @@ export function modelAdapterContract(
   const timeoutMs = options.timeoutMs ?? 5_000;
   const test = (title: string, body: () => Promise<void>): void => it(title, body, timeoutMs * 2);
 
+  /** `limit` is an object, so that an undefined `maxOutputTokens` stays undefined. */
   const call = (
     signal: AbortSignal,
     items: readonly StoredItem[] = [QUESTION],
-    maxOutputTokens = 1_024,
+    limit: { readonly maxOutputTokens: number | undefined } = { maxOutputTokens: 1_024 },
   ): ModelCall =>
     deepFrozen({
       model,
@@ -283,7 +285,7 @@ export function modelAdapterContract(
       files: new Map(),
       tools: structuredClone(TOOLS),
       toolChoice: 'auto' as const,
-      maxOutputTokens,
+      maxOutputTokens: limit.maxOutputTokens,
       endUser: 'f3a1c09b'.repeat(8),
       signal,
     });
@@ -331,7 +333,9 @@ export function modelAdapterContract(
   const playScenario = async (scenario: ModelAdapterScenario): Promise<Run> =>
     play(
       await create(scenario),
-      call(new AbortController().signal, [QUESTION], scenario === 'max_output_tokens' ? 16 : 1_024),
+      call(new AbortController().signal, [QUESTION], {
+        maxOutputTokens: scenario === 'max_output_tokens' ? 16 : 1_024,
+      }),
     );
 
   const finished = (run: Run): Done => {
@@ -389,6 +393,18 @@ export function modelAdapterContract(
         costUsd === undefined ||
           (typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd >= 0),
       ).toBe(true);
+    });
+
+    test('text: answers with its own output limit when maxOutputTokens is undefined', async () => {
+      const run = await play(
+        await create('text'),
+        call(new AbortController().signal, [QUESTION], { maxOutputTokens: undefined }),
+      );
+      const done = finished(run);
+      expect(run.events.filter((event) => typeOf(event) === 'done')).toHaveLength(1);
+      expect(done.stop).toBe('end');
+      expect(streamedText(run).length).toBeGreaterThan(0);
+      expect(storedText(done.items)).toBe(streamedText(run));
     });
 
     test('parallel calls: stop with tool_calls, with at least two calls of different IDs', async () => {
