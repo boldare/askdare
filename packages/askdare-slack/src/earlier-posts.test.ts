@@ -35,7 +35,7 @@ const exact = (messages = 0) => ({ messages, exact: true });
 const fromEntities = (text: string): string =>
   text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
 
-/** A label and quoted lines back into messages; a continued label goes on with the message. */
+/** A label and quoted lines back into messages. A continued label goes on with the message. */
 function readBlocks(lines: readonly string[]): { label: string; text: string }[] {
   const out: { label: string; lines: string[] }[] = [];
   for (let index = 0; index < lines.length; ) {

@@ -22,10 +22,11 @@ import { decodeEvent, SseParser } from '../protocol/sse';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { type MemoryLiveChannel, memoryLiveChannel } from '../testing/memory-live-channel';
 import { handoffOutput } from '../tools/handoff';
-import type { EarlierMessages } from './earlier-conversation';
+import type { EarlierMessages, TranscriptPage } from './earlier-conversation';
 import type { EmbedAssets } from './embed-page';
 import { createRequestHandler, type HandlerConfig, type RequestHandler } from './handler';
-import { createLiveChats } from './live';
+import { createHandoffs, type HandoffVisitor } from './handoff';
+import { createLiveChats, type LiveChats } from './live';
 
 // The whole conversation when a live chat starts (ADR-0044, as built in 0.10-l2), through the
 // handler with the in-memory live channel and store. The gateway is a fake, as in live.test.ts.
@@ -96,10 +97,14 @@ interface Probe {
   pages: number;
   /** Older pages wait for it while set. */
   gate: Promise<void> | undefined;
+  /** The signals older pages got while the gate was set. */
+  gated: (AbortSignal | undefined)[];
   /** Older pages fail with it while set. */
   failOlder: Error | undefined;
   /** `info()` fails with it while set. */
   failInfo: Error | undefined;
+  /** Every append that holds a `waiting` note fails while set. */
+  failWaiting: boolean;
 }
 
 let tokens: TokenService;
@@ -123,10 +128,21 @@ function probed(inner: ConversationStore): ConversationStore {
     page: async (id, options) => {
       probe.pages += 1;
       if (options?.before !== undefined) {
-        if (probe.gate) await probe.gate;
+        if (probe.gate) {
+          probe.gated.push(options.signal);
+          await probe.gate;
+        }
         if (probe.failOlder) throw probe.failOlder;
       }
       return inner.page(id, options);
+    },
+    append: async (id, items, options) => {
+      const waiting = items.some((item) => {
+        const note = storedLiveNote(item);
+        return note?.kind === 'state' && note.state === 'waiting';
+      });
+      if (probe.failWaiting && waiting) throw new TypeError('the store is busy');
+      return inner.append(id, items, options);
     },
   };
 }
@@ -186,7 +202,14 @@ beforeEach(async () => {
   clock = Date.UTC(2026, 11, 26, 10);
   vi.spyOn(Date, 'now').mockImplementation(() => clock);
   tokens = await createTokenService({ secret: 'd2hvbGUtY29udmVyc2F0aW9uLXRlc3RzLTEyMzQ1Njc4' });
-  probe = { pages: 0, gate: undefined, failOlder: undefined, failInfo: undefined };
+  probe = {
+    pages: 0,
+    gate: undefined,
+    gated: [],
+    failOlder: undefined,
+    failInfo: undefined,
+    failWaiting: false,
+  };
   store = probed(memoryConversations());
   channel = liveChannel();
   onOpen = undefined;
@@ -557,10 +580,9 @@ describe('the whole conversation', () => {
     expect(earlier?.messages.length).toBeGreaterThan(0);
     expect(earlier?.messages.length).toBeLessThan(visible.length);
     expect(earlier?.messages).toEqual(visible.slice(-(earlier?.messages.length ?? 0)));
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(
-      /^internal_error: The live channel "memory" failed to post the earlier conversation: \w+\.$/,
-    );
+    expect(errors).toEqual([
+      'internal_error: The live channel "memory" failed to post the earlier conversation: TypeError.',
+    ]);
     expectNoValues(FAILURE_TEXT, OLD_TEXT, TEAM_TEXT);
     expect(await latestState(visitor.conversationId)).toMatchObject({ state: 'waiting' });
   });
@@ -667,6 +689,115 @@ describe('the posting in the background', () => {
     expect(read.state).toBe('waiting');
     expect(channel.calls.filter((call) => call.kind === 'close')).toEqual([]);
     expectNoValues(OLD_TEXT, TEAM_TEXT);
+  });
+
+  it('posts nothing for a chat whose waiting note could not be stored', async () => {
+    const flows: [string, (handler: RequestHandler, visitor: Visitor) => Promise<unknown>][] = [
+      ['button', askForPerson],
+      ['form', submitForm],
+      [
+        'model',
+        async (handler, visitor) => {
+          modelHandoff();
+          return streamed(await message(handler, visitor, 'A person, please.'));
+        },
+      ],
+    ];
+    for (const [flow, run] of flows) {
+      store = probed(memoryConversations());
+      channel = liveChannel();
+      const handler = makeHandler([
+        define({
+          handoff: {
+            content: 'transcript',
+            live: { wholeConversation: true },
+            ...(flow === 'form' ? { form: 'contact' } : {}),
+          },
+        }),
+      ]);
+      const visitor = await converse(handler);
+      script = async () => {};
+      probe.failWaiting = true;
+      // The note is retried for about two seconds before the open gives up on it.
+      await run(handler, visitor);
+      probe.failWaiting = false;
+      await settled();
+      expect(
+        channel.calls.filter((call) => call.kind === 'open'),
+        flow,
+      ).toHaveLength(1);
+      expect(earlierCalls(), flow).toEqual([]);
+    }
+  }, 20_000);
+
+  it('posts nothing when the report carries no transcript', async () => {
+    const conversations = memoryConversations();
+    const earlier = vi.fn(async () => {});
+    const live = {
+      status: async () => ({ record: undefined, expired: false, unknown: false, depth: 0 }),
+      open: async () => ({ target: 'memory:1', at: clock }),
+      earlier,
+    } as unknown as LiveChats;
+    const visitor: HandoffVisitor = {
+      visitorId: `v_${'a'.repeat(32)}`,
+      key: undefined,
+      identity: undefined,
+      locale: 'en',
+      clientIp: 'x',
+      version: 'default',
+    };
+    const work: Promise<unknown>[] = [];
+    const transcripts: TranscriptPage[] = [
+      { messages: [] },
+      { messages: [{ role: 'user', text: 'Hi' }] },
+    ];
+    for (const page of transcripts) {
+      const handoffs = createHandoffs({
+        limits: createLimits({ store: memoryStore() }),
+        conversations,
+        onError: (error) => errors.push(`${error.code}: ${error.message}`),
+        checkInput: async (_bot, _visitor, text) => text,
+        transcript: async () => page,
+        live,
+        waitUntil: (each) => work.push(each),
+      });
+      const id = await conversations.create({ botId: 'support', owner: 'visitor:v_1' });
+      expect(await handoffs.fromVisitor(tokens, define(), visitor, id)).toEqual({
+        state: 'waiting',
+      });
+    }
+    await Promise.all(work);
+    // Only the conversation with a transcript gets its earlier messages.
+    expect(earlier).toHaveBeenCalledTimes(1);
+    expect(errors).toEqual([]);
+  });
+
+  it("passes its deadline's signal to the store's reads", async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await converse(handler);
+    await longConversation(visitor.conversationId);
+    let release!: () => void;
+    onOpen = () => {
+      probe.gate = new Promise((resolve) => {
+        release = resolve;
+      });
+    };
+    // Only the timers the deadline uses: the store's own timeout keeps running in real time.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'waiting' });
+    for (let turn = 0; turn < 50 && probe.gated.length === 0; turn += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const [signal] = probe.gated;
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(150_000);
+    expect(signal?.aborted).toBe(true);
+    release();
+    await settled();
+    expect(earlierCalls()).toEqual([]);
+    expect(errors).toEqual([
+      'internal_error: The live channel "memory" failed to post the earlier conversation: TimeoutError.',
+    ]);
   });
 });
 

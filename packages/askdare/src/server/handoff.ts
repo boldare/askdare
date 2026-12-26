@@ -133,7 +133,7 @@ class HandoffTimeoutError extends Error {
 }
 
 /**
- * The last messages that fit the report's caps, oldest first; the oldest are cut first. Authors
+ * The last messages that fit the report's caps, oldest first. The oldest are cut first. Authors
  * stay for a live chat's earlier messages and never reach the report.
  */
 export function capTranscript(messages: readonly LiveEarlierMessage[]): LiveEarlierMessage[] {
