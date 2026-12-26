@@ -85,6 +85,7 @@ Each askdare event becomes UI message chunks, so `useChat` builds the parts you 
 | `tool.status` `error` | `tool-output-error` | A generic `errorText`, never the server's details. |
 | `replies` | `data-askdare-replies` | Reply options, `{ items }`. |
 | `handoff` | `data-askdare-handoff` | `{ state }`. A later state replaces `requested` in the same part. |
+| `handoff.offer` | none | Whether a person is offered under the answer ([While nobody is available](handoff.md#while-nobody-is-available)). Not carried. |
 | `form` | `data-askdare-form` | `{ callId, name, handle, purpose, state: 'open' }`. |
 | `tool.approval` | `tool-input-available`, `tool-approval-request` | A `tool-<name>` part in `approval-requested`, with the card's handle as `approval.id` and its summary as `approval.requestReason`. When the visitor's answer is refused or lost before anything starts, the part goes back to `approval-requested`, so they can answer again, or to `output-error` once the card has expired. |
 | `message.end` | `finish-step`, `finish` | `finishReason`: `stop` for `completed`, `length` for `max_output_tokens`, `content-filter` for `content_filter`, `other` for the rest. `metadata.askdare` gets `reason`, `ai` when the model wrote the answer, and `feedback` when it may be rated. |
@@ -97,7 +98,7 @@ Each askdare event becomes UI message chunks, so `useChat` builds the parts you 
 `AskdareUIMessage` is a `UIMessage` typed with askdare's parts. Pass your own tool types to type your `tool-<name>` parts: `AskdareUIMessage<MyTools>`.
 
 - `data-askdare-replies`: `{ items: string[] }`, one to four options. Show them under the latest answer only. A click is `sendMessage({ text: item })`.
-- `data-askdare-handoff`: `{ state }`, one of `requested`, `sent`, `saved`, `unavailable`, `failed` and `limited`. Show a text for each, such as `config.widget.texts['handoff.sent']`.
+- `data-askdare-handoff`: `{ state }`, one of `requested`, `sent`, `saved`, `unavailable`, `failed` and `limited`. Show a text for each, such as `config.widget.texts['handoff.sent']`. The site's words while nobody is available (`handoff.unavailable`'s `message` and `link`), and whether a person is offered, don't reach the app.
 - `data-askdare-form`: `{ callId, name, handle?, purpose, state }`. The fields are in `config.forms`, by `name`. `handle` is there while the form is `open`.
 - `metadata.askdare.reason`: why an answer streamed in this page ended. The history doesn't keep it.
 - `metadata.askdare.feedback`: `{ handle, key }` on answers the visitor may rate. Pass `handle` to `rate`. `key` stays the same after a reload. The transport keeps no record of ratings: to show one again after a reload, keep it in your app by `key`.
