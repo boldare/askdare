@@ -113,10 +113,16 @@ export type BrokenRule =
   | 'no-done'
   | 'foreign-native'
   | 'covers-outside'
+  | 'data-not-json'
+  | 'long-call-id'
+  | 'zero-usage'
   | 'ignores-abort'
   | 'broken-as-configuration';
 
-const done = (fields: Omit<Done, 'type' | 'usage' | 'model'>, call: ModelCall): Done => ({
+const done = (
+  fields: Omit<Done, 'type' | 'usage' | 'model'> & Pick<Partial<Done>, 'usage'>,
+  call: ModelCall,
+): Done => ({
   type: 'done',
   usage: FAKE_USAGE,
   model: `${call.model}-2026`,
@@ -136,6 +142,9 @@ function scenarioEvents(
       const end = done(
         {
           stop: 'end',
+          ...(breaks === 'zero-usage'
+            ? { usage: { ...FAKE_USAGE, inputTokens: 0, cachedInputTokens: 0 } }
+            : {}),
           items: [
             {
               id: 'msg_1',
@@ -149,7 +158,10 @@ function scenarioEvents(
               provider: breaks === 'foreign-native' ? 'openai' : id,
               family: call.model,
               covers: [breaks === 'covers-outside' ? 'msg_elsewhere' : 'msg_1'],
-              data: { content: [{ type: 'text', text: stored }] },
+              data:
+                breaks === 'data-not-json'
+                  ? { tokens: 1n }
+                  : { content: [{ type: 'text', text: stored }] },
             },
           ],
         },
@@ -173,7 +185,7 @@ function scenarioEvents(
               {
                 id: `itm_call_${index + 1}`,
                 type: 'call' as const,
-                callId: `call_${index + 1}`,
+                callId: `call_${index + 1}${breaks === 'long-call-id' ? 'x'.repeat(128) : ''}`,
                 name: tool.name,
                 arguments: '{"city":"Oslo"}',
               },

@@ -11,9 +11,11 @@ import {
   type ToolContext,
   ToolUiLimitError,
 } from '../tools/define-tool';
+import { HANDOFF } from '../tools/handoff';
 import { HTTP_CALL, type HttpCallResult, isHttpTool } from '../tools/http-tool';
 import { FAILURES, httpFailure, wrapToolOutput } from '../tools/outputs';
-import { SUGGEST_REPLIES_OUTPUT } from '../tools/suggest-replies';
+import { SHOW_FORM } from '../tools/show-form';
+import { SUGGEST_REPLIES, SUGGEST_REPLIES_OUTPUT } from '../tools/suggest-replies';
 import type { CallOutput, FunctionCall } from './port';
 
 /** Larger tool results are replaced by an error so one call can't flood the context. */
@@ -195,6 +197,16 @@ function uiError(tool: Tool, error: unknown): void {
   }
 }
 
+/** The functions askdare adds itself, by the names it gave them. */
+const ASKDARE_FUNCTIONS: ReadonlySet<string> = new Set([
+  HANDOFF,
+  SEARCH_KNOWLEDGE,
+  SHOW_FORM,
+  SUGGEST_REPLIES,
+]);
+/** What the chat and the reports show for a function the bot doesn't have. */
+const UNKNOWN_FUNCTION = 'unknown';
+
 /**
  * Runs every function call of a step in parallel and returns the outputs to send back. Every call
  * gets an output, even on failure: a call left without one breaks the conversation (spike S1, E5).
@@ -212,12 +224,15 @@ export async function executeCalls(
   } = {},
 ): Promise<CallOutput[]> {
   const tools = new Map(request.bot.tools.map((tool) => [tool.name, tool]));
+  // A name the model made up is its text, which no output check has read (T51).
+  const shownName = ({ name }: FunctionCall): string =>
+    tools.has(name) || ASKDARE_FUNCTIONS.has(name) ? name.slice(0, 64) : UNKNOWN_FUNCTION;
   for (const call of calls) {
     request.emit({
       type: 'tool.status',
       messageId: request.messageId,
       callId: call.callId,
-      name: call.name.slice(0, 64),
+      name: shownName(call),
       state: 'running',
     });
   }
@@ -245,7 +260,7 @@ export async function executeCalls(
       }
       const tool = tools.get(call.name);
       request.onToolCall?.({
-        name: call.name.slice(0, 64),
+        name: shownName(call),
         startedAt,
         durationMs: Date.now() - startedAt,
         outcome,
@@ -256,7 +271,7 @@ export async function executeCalls(
         type: 'tool.status',
         messageId: request.messageId,
         callId: call.callId,
-        name: call.name.slice(0, 64),
+        name: shownName(call),
         state: outcome === 'ok' ? 'done' : 'error',
       });
       if (outcome === 'ok' && !searched) {

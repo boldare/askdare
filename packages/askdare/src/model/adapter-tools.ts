@@ -22,20 +22,12 @@ import {
 } from '../tools/suggest-replies';
 import type { RepliesMode } from '../turn/port';
 import { suggestsReplies } from '../turn/step-offer';
+import { frozen } from './adapter-call';
 import type { ModelCall } from './port';
 
 type AdapterTool = ModelCall['tools'][number];
 
 const definitions = new WeakMap<Bot, Map<RepliesMode, ModelCall['tools']>>();
-
-/** A JSON value an adapter can't change for the next call. */
-function frozen<T>(value: T): T {
-  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
-    for (const each of Object.values(value)) frozen(each);
-    Object.freeze(value);
-  }
-  return value;
-}
 
 /**
  * Every function of the bot as an adapter gets it (ADR-0047, decision 1): in the order and with

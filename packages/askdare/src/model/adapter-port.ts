@@ -2,19 +2,17 @@ import { newItemId } from '../conversations/items';
 import type {
   CompactionModel,
   ConversationContext,
-  StoredCitation,
   StoredItem,
   StoredPart,
 } from '../conversations/port';
 import { AskdareError, TurnAbortedError } from '../errors';
 import type { TurnRequest } from '../gateway';
 import type { CitationRegistry } from '../turn/citation-registry';
-import { withConsulted } from '../turn/consulted';
 import type { PortCall, PortRecord, PortStep, RepliesMode, TurnPort } from '../turn/port';
 import { TextPipeline } from '../turn/text-pipeline';
 import { callFiles, callItems, callSettings, modelReplies } from './adapter-call';
 import { keptDone } from './adapter-done';
-import { adapterFailure } from './adapter-failure';
+import { adapterFailure, ignorePromise } from './adapter-failure';
 import { adapterTools } from './adapter-tools';
 import type { CheckedAdapter } from './model-provider';
 import type { ModelCall } from './port';
@@ -28,6 +26,11 @@ export interface AdapterStep extends PortStep {
 }
 
 type Fields = Readonly<Record<string, unknown>>;
+
+/** How many events of an adapter's are read before the turn lets timers run. */
+const EVENTS_PER_PAUSE = 256;
+/** The most text of one model call, far over any model's output: a stream without an end stops. */
+const MAX_ANSWER_CHARS = 2_000_000;
 
 /**
  * Waits for the promise, or rejects as soon as the signal aborts: an adapter that ignores the
@@ -98,6 +101,8 @@ class AdapterPort implements TurnPort<AdapterStep> {
     const { signal } = request;
     const text = new TextPipeline(request.messageId, request.emit, call.citations, signal);
     const streamed: string[] = [];
+    let length = 0;
+    let events = 0;
     let reasoning = false;
     let done: Fields | undefined;
     const failed = (error: unknown): unknown => {
@@ -108,7 +113,9 @@ class AdapterPort implements TurnPort<AdapterStep> {
     request.onModelCall?.();
     let iterator: AsyncIterator<unknown>;
     try {
-      iterator = checked.adapter.respond(modelCall)[Symbol.asyncIterator]();
+      const stream: AsyncIterable<unknown> = checked.adapter.respond(modelCall);
+      ignorePromise(stream);
+      iterator = stream[Symbol.asyncIterator]();
     } catch (error) {
       throw failed(error);
     }
@@ -125,6 +132,12 @@ class AdapterPort implements TurnPort<AdapterStep> {
           throw failed(error);
         }
         if (next.done) break;
+        // Events that are always ready would keep timers, the deadline's too, from ever running.
+        events += 1;
+        if (events % EVENTS_PER_PAUSE === 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          if (signal.aborted) throw signal.reason;
+        }
         const event = next.value as Fields | undefined;
         const type = typeof event === 'object' && event !== null ? event['type'] : undefined;
         if (type !== 'text' && type !== 'reasoning' && type !== 'call' && type !== 'done') continue;
@@ -135,6 +148,12 @@ class AdapterPort implements TurnPort<AdapterStep> {
         if (type === 'text') {
           const delta = event?.['delta'];
           if (typeof delta !== 'string') continue;
+          length += delta.length;
+          if (length > MAX_ANSWER_CHARS) {
+            throw new AskdareError('upstream_error', {
+              cause: `${checked.label} streamed more than ${MAX_ANSWER_CHARS} characters in one call.`,
+            });
+          }
           streamed.push(delta);
           await text.push(delta);
         } else if (type === 'reasoning' && !reasoning) {
@@ -155,7 +174,7 @@ class AdapterPort implements TurnPort<AdapterStep> {
       });
     }
     await text.flush();
-    const kept = keptDone(checked, done, streamed.join(''));
+    const kept = keptDone(checked, done, streamed.join(''), call.items);
     return {
       reason: kept.reason,
       model: kept.model,
@@ -174,10 +193,8 @@ class AdapterPort implements TurnPort<AdapterStep> {
     };
   }
 
-  stored(
-    step: AdapterStep,
-    consulted: ReadonlyMap<string, readonly StoredCitation[]> | undefined,
-  ): PortRecord {
+  /** Never with consulted sources: only OpenAI's own file search has them (task 0.8.x-p5). */
+  stored(step: AdapterStep): PortRecord {
     const ids = new Map<string, string>();
     for (const item of step.items) ids.set(item.id, newItemId());
     const passages = step.citations.passages;
@@ -201,7 +218,7 @@ class AdapterPort implements TurnPort<AdapterStep> {
           ? { type: 'text', text: part.text, citations }
           : { type: 'text', text: part.text };
       });
-      return { ...item, id, parts: withConsulted(parts, consulted?.get(item.id)) };
+      return { ...item, id, parts };
     });
     return { items, ids };
   }

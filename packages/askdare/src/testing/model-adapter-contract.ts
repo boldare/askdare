@@ -118,6 +118,18 @@ const isJsonObject = (text: string): boolean => {
   }
 };
 
+/** Whether a value has a JSON form, which is what a store keeps of a native item's `data`. */
+const isJson = (value: unknown): boolean => {
+  try {
+    return typeof (JSON.stringify(value) as string | undefined) === 'string';
+  } catch {
+    return false;
+  }
+};
+
+/** The longest call ID the chat's protocol carries. */
+const MAX_CALL_ID = 128;
+
 /** What is wrong with the items of a `done`: empty when nothing is. */
 function itemProblems(items: unknown, provider: string): string[] {
   if (!Array.isArray(items)) return ['items is not a list'];
@@ -169,11 +181,14 @@ function itemProblems(items: unknown, provider: string): string[] {
           typeof item['arguments'] !== 'string'
         ) {
           problems.push(`${at} is a call without a callId, name or arguments`);
+        } else if (item['callId'].length > MAX_CALL_ID) {
+          problems.push(`${at} has a callId over ${MAX_CALL_ID} characters`);
         }
         break;
       case 'native': {
         if (item['provider'] !== provider) problems.push(`${at} is another provider's native item`);
         if (item['kind'] !== undefined) problems.push(`${at} is a native item with a kind`);
+        if (!isJson(item['data'])) problems.push(`${at} has data that is not a JSON value`);
         const covers = item['covers'];
         if (
           covers !== undefined &&
@@ -215,6 +230,8 @@ function usageProblems(usage: unknown): string[] {
   const part = (name: string, whole: string): void => {
     if ((count(name) ?? 0) > (count(whole) ?? 0)) problems.push(`usage.${name} exceeds ${whole}`);
   };
+  if (count('inputTokens') === 0) problems.push('usage.inputTokens is 0 for a call that happened');
+  if (count('outputTokens') === 0) problems.push('usage.outputTokens is 0 for an answer');
   part('cachedInputTokens', 'inputTokens');
   part('cacheWriteTokens', 'inputTokens');
   part('reasoningTokens', 'outputTokens');
@@ -380,6 +397,12 @@ export function modelAdapterContract(
       const calls = callsOf(done);
       expect(calls.length).toBeGreaterThan(1);
       expect(new Set(calls.map((each) => each.callId)).size).toBe(calls.length);
+    });
+
+    test('parallel calls: returns only valid items', async () => {
+      const adapter = await create('parallel_calls');
+      const done = finished(await play(adapter, call(new AbortController().signal)));
+      expect(itemProblems(done.items, adapter.id)).toEqual([]);
     });
 
     test("parallel calls: name the call's tools, with arguments that are JSON objects", async () => {
