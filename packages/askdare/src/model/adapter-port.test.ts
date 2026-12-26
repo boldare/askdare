@@ -17,7 +17,12 @@ import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
 import { APPROVAL_SENTENCE } from '../tools/outputs';
 import { runTurn } from '../turn/run-turn';
-import { LAST_STEP_REFUSED, LAST_STEP_RULE, NOT_OFFERED } from '../turn/step-offer';
+import {
+  HIDDEN_HANDOFF_RULE,
+  LAST_STEP_REFUSED,
+  LAST_STEP_RULE,
+  NOT_OFFERED,
+} from '../turn/step-offer';
 import { adapterTurnPort } from './adapter-port';
 import {
   BrokenStreamError,
@@ -1544,5 +1549,64 @@ describe('an adapter that breaks a rule', () => {
       process.removeListener('unhandledRejection', listener);
       for (const each of others) process.on('unhandledRejection', each);
     }
+  });
+});
+
+describe('a ModelCall while nobody is available (ADR-0056, as built in 0.10-u1)', () => {
+  const handoffCall = (): StoredItem => ({
+    id: 'itm_h',
+    type: 'call',
+    callId: 'call_h',
+    name: 'handoff',
+    arguments: '{"reason":"visitor_asked"}',
+  });
+  const bot: Partial<BotDefinition> = {
+    tools: [weather(() => ({ tempC: 12 }))],
+    limits: { maxSteps: 3 },
+    handoff: { available: () => false, unavailable: { hide: true } },
+  };
+
+  it('keeps one set of instructions with the sentence on every call, and the note for the last', async () => {
+    const run = vi.fn(async () => ({ state: 'sent' as const }));
+    const script = [
+      calling(call('call_1', 'get_weather'), handoffCall()),
+      calling(call('call_2', 'get_weather')),
+      answer('Nobody is around right now.'),
+    ];
+    const hidden = await turn(script, {
+      adapter: { appendOnly: true },
+      bot,
+      request: { handoff: { offered: true, hidden: () => true, run } },
+    });
+    const shown = await turn(script, {
+      adapter: { appendOnly: true },
+      bot,
+      request: { handoff: { offered: true, hidden: () => false, run } },
+    });
+    expect(hidden.adapter.calls).toHaveLength(3);
+    const [first] = hidden.adapter.calls;
+    for (const sent of hidden.adapter.calls) {
+      expect(sent.instructions).toBe(first?.instructions);
+      expect(sent.instructions).toBe(
+        `${shown.adapter.calls[0]?.instructions}\n\n${HIDDEN_HANDOFF_RULE}`,
+      );
+      // An adapter still sends every tool; the call is answered without running.
+      expect(sent.tools.map((tool) => tool.name)).toContain('handoff');
+    }
+    expect(hidden.adapter.calls.map((sent) => sent.note)).toEqual([
+      undefined,
+      undefined,
+      LAST_STEP_RULE,
+    ]);
+    expect(shown.adapter.calls.map((sent) => sent.note)).toEqual([
+      undefined,
+      undefined,
+      LAST_STEP_RULE,
+    ]);
+    expect(hidden.items).toContainEqual(
+      expect.objectContaining({ type: 'call_output', callId: 'call_h', output: NOT_OFFERED }),
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(hidden.result.reason).toBe('completed');
   });
 });

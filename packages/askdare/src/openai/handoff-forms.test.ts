@@ -3,6 +3,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
+import { handoffNote } from '../conversations/handoff-notes';
 import { defineForm } from '../forms/define-form';
 import type { ModelGateway, TurnHandoff, TurnRequest, TurnResult } from '../gateway';
 import type { ProtocolEvent } from '../protocol/events';
@@ -10,7 +11,12 @@ import { defineTool } from '../tools/define-tool';
 import { HANDOFF, handoffArguments } from '../tools/handoff';
 import { SHOW_FORM } from '../tools/show-form';
 import { SELF_DISCLOSURE_RULE } from '../turn/instructions';
-import { LAST_STEP_RULE, LAST_STEP_SEARCH_RULE, lastStepRule } from '../turn/step-offer';
+import {
+  HIDDEN_HANDOFF_RULE,
+  LAST_STEP_RULE,
+  LAST_STEP_SEARCH_RULE,
+  lastStepRule,
+} from '../turn/step-offer';
 import { createOpenAIGateway } from './gateway';
 import { testConversations } from './testing/conversations';
 import {
@@ -456,5 +462,104 @@ describe('handoffArguments', () => {
     expect(handoffArguments('not json')).toEqual({ reason: 'cannot_help' });
     const long = handoffArguments(JSON.stringify({ reason: 'sales', summary: 'x'.repeat(900) }));
     expect(long.summary).toHaveLength(500);
+  });
+});
+
+describe('a turn while nobody is available (ADR-0056)', () => {
+  const hiding = bot({
+    tools: [echo],
+    handoff: { available: () => false, unavailable: { hide: true } },
+    limits: { maxSteps: 2 },
+  });
+  const echoCall = functionCall('call_e', 'echo', '{"word":"hi"}');
+
+  it('leaves handoff out of every allowed tools, and ends every instructions with the sentence', async () => {
+    const served = serve([callStep(echoCall), textTurnEvents(['Nobody is around right now.'])]);
+    const hook = handoff({ state: 'sent' });
+    const { result } = await run(hiding, { handoff: { ...hook, hidden: () => true } });
+    expect(result.reason).toBe('completed');
+    expect(served.bodies).toHaveLength(2);
+    for (const body of served.bodies) {
+      expect(JSON.stringify(body['tool_choice'])).not.toContain(HANDOFF);
+    }
+    expect(served.bodies[0]?.['tool_choice']).toEqual({
+      type: 'allowed_tools',
+      mode: 'auto',
+      tools: [{ type: 'function', name: 'echo' }],
+    });
+    expect(served.bodies[0]?.['instructions']).toBe(`${HELP}\n\n${HIDDEN_HANDOFF_RULE}`);
+    // On the last step, the sentence comes right before the step's rule.
+    expect(served.bodies[1]?.['instructions']).toBe(
+      `${HELP}\n\n${HIDDEN_HANDOFF_RULE}\n\n${lastStepRule(hiding, true, { suggest: true, handoff: false, form: true, webSearch: false })}`,
+    );
+    expect(hook.calls).toEqual([]);
+  });
+
+  it('sends the same request as before while someone is available', async () => {
+    const before = serve([callStep(echoCall), textTurnEvents(['Hi'])]);
+    await run(hiding, { handoff: handoff({ state: 'sent' }) });
+    const now = serve([callStep(echoCall), textTurnEvents(['Hi'])]);
+    await run(hiding, { handoff: { ...handoff({ state: 'sent' }), hidden: () => false } });
+    const shape = (body: Record<string, unknown> | undefined) => [
+      body?.['instructions'],
+      body?.['tool_choice'],
+      body?.['tools'],
+    ];
+    expect(now.bodies.map(shape)).toEqual(before.bodies.map(shape));
+    expect(now.bodies[0]?.['tool_choice']).toBe('auto');
+  });
+
+  it("keeps a note's words appended during a turn on OpenAI's store, which has no versions", async () => {
+    const words = {
+      message: 'We answer on weekdays from 9:00.',
+      link: { url: 'https://example.com/book', label: 'Book a call' },
+    };
+    const served = serve([textTurnEvents(['Nobody is around right now.'])]);
+    server.use(
+      http.post(`${OPENAI_TEST_BASE_URL}/responses`, async ({ request }) => {
+        served.bodies.push((await request.json()) as Record<string, unknown>);
+        // The visitor's button, while the turn runs.
+        await conversations.store.append('conv_1', [handoffNote('unavailable', undefined, words)]);
+        return new HttpResponse(sseStream(textTurnEvents(['Nobody is around right now.'])), {
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }),
+    );
+    await run(bot({ handoff: { available: () => false, unavailable: {} } }));
+    const [appended] = served.stored as { items: { role: string; content: string }[] }[];
+    const note = appended?.items[0];
+    expect(note?.role).toBe('developer');
+    const text = note?.content ?? '';
+    expect(text.split('\n')[2]).toContain('[askdare:handoff-words]');
+    const newestFirst = [
+      {
+        id: 'n1',
+        type: 'message',
+        role: 'developer',
+        status: 'completed',
+        content: [{ type: 'input_text', text }],
+      },
+      {
+        id: 'a1',
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        content: [{ type: 'output_text', text: 'Answer.', annotations: [], logprobs: [] }],
+      },
+      {
+        id: 'u1',
+        type: 'message',
+        role: 'user',
+        status: 'completed',
+        content: [{ type: 'input_text', text: 'A person, please.' }],
+      },
+    ];
+    server.use(
+      http.get(`${OPENAI_TEST_BASE_URL}/conversations/conv_1/items`, () =>
+        HttpResponse.json({ object: 'list', data: newestFirst, has_more: false }),
+      ),
+    );
+    const messages = await conversations.listMessages('conv_1');
+    expect(messages[1]?.handoff).toEqual({ state: 'unavailable', ...words });
   });
 });
