@@ -567,7 +567,7 @@ describe('earlier', () => {
         slack.script('chat.postMessage', { status: 429, headers: { 'retry-after': '0' } });
       return true;
     });
-    // The second post was tried twice; every post went out, and nothing is missing.
+    // The second post was tried twice. Every post went out, and nothing is missing.
     expect(thread()).toHaveLength(asked + 1);
     expect(missing()).toEqual([]);
   });

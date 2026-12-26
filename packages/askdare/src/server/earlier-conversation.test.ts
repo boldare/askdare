@@ -66,7 +66,7 @@ describe('earlierConversation', () => {
     const found = await earlierConversation(read, opened, DEFAULTS, signal());
     expect(found).toEqual({ messages, omitted: { messages: 0, exact: true } });
     expect(found.messages.slice(-reported.length)).toEqual(reported);
-    // The open read the latest page; the three older ones are read once each.
+    // The open read the latest page. The three older ones are read once each.
     expect(reads).toEqual(['page-1', 'page-2', 'page-3']);
   });
 

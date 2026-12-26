@@ -209,10 +209,10 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
    - a new chat left alone for the bot's `waitMinutes` (set it to 1 to wait less): the next `live '' live` answers `"missed"`, and the thread says nobody joined in time.
 
    Then check the whole conversation. Give the bot `handoff: { live: { names: true, wholeConversation: true }, content: 'transcript' }`, and keep the route's `maxDuration` at 300. Start a new conversation longer than one history page (about 100 stored items): about 60 turns through the `T` and `R` lines and `live ',"text":"…"' messages`, one of them with `<!channel>` early on. Then `live '' handoff`, and record in the pull request:
-   - the request in the channel, with the newest messages;
-   - in its thread, after the instructions, posts about a second apart, each starting with "Earlier in this conversation (n of m):";
-   - every earlier message once, oldest first, from "Hi" up to the message just before the request's first one, with nothing posted twice;
-   - the old `<!channel>` as text, with no notification;
+   - the request in the channel, with the newest messages
+   - in its thread, after the instructions, posts about a second apart, each starting with "Earlier in this conversation (n of m):"
+   - every earlier message once, oldest first, from "Hi" up to the message just before the request's first one, with nothing posted twice
+   - the old `<!channel>` as text, with no notification
    - a ✅ on one of those posts ends the chat.
 
    Then check `slackAvailability` on the same bot, which has no form. In `askdare.config.ts`, add `available: slackAvailability({ token: process.env.SLACK_BOT_TOKEN ?? '', people: ['<your member ID>'], cacheSeconds: 10, doNotDisturb: 'unavailable' })` to its `handoff`, with `slackAvailability` imported from `@boldare/askdare-slack`. Start a new conversation for each line (the `T` and `R` lines above), then `live '' handoff`, and record each in the pull request:
