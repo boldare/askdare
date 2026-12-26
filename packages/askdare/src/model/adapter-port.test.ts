@@ -836,6 +836,8 @@ describe('what askdare keeps of done (T51)', () => {
       { inputTokens: -1, outputTokens: 3 },
       { inputTokens: 1.5, outputTokens: 3 },
       { inputTokens: 3_000_000, outputTokens: 3 },
+      { inputTokens: 2_500_001, outputTokens: 3 },
+      { inputTokens: 12, outputTokens: 2_500_001 },
       { inputTokens: '12', outputTokens: 3 },
     ]) {
       const { steps } = await turn([[text('Hi'), finish([message('m', 'Hi')], { usage })]]);
@@ -890,6 +892,20 @@ describe('what askdare keeps of done (T51)', () => {
     ]);
     expect(steps[0]?.model).toBeUndefined();
     expect(steps[0]).not.toHaveProperty('costUsd');
+  });
+
+  it('keeps counts up to 2,500,000 tokens, a model name of 200 characters and a cost of 0', async () => {
+    const usage = {
+      inputTokens: 2_500_000,
+      cachedInputTokens: 2_500_000,
+      cacheWriteTokens: 0,
+      outputTokens: 2_500_000,
+      reasoningTokens: 2_500_000,
+    };
+    const { steps } = await turn([
+      [text('Hi'), finish([message('m', 'Hi')], { usage, model: 'm'.repeat(200), costUsd: 0 })],
+    ]);
+    expect(steps[0]).toEqual({ model: 'm'.repeat(200), usage, costUsd: 0 });
   });
 
   it('drops a cost that is not finite', async () => {
@@ -1011,6 +1027,7 @@ describe('an adapter that fails', () => {
 
   it.each<[string, unknown]>([
     ['negative', -5],
+    ['zero', 0],
     ['not a number', '1500'],
     ['infinite', Number.POSITIVE_INFINITY],
   ])('leaves out a retryAfterMs that is %s', async (_, retryAfterMs) => {
@@ -1035,6 +1052,85 @@ describe('an adapter that fails', () => {
     const error = (await failure([broken], classifying({ kind: 'configuration' }))) as AskdareError;
     expect(error.code).toBe('bot_unavailable');
     expect((error.cause as { advice?: string }).advice).toBe('Check the setup of Fake.');
+  });
+
+  /** The cause of a blocked call and the advice of a configuration failure, for one advice. */
+  const adviceOf = async (advice: string): Promise<{ blocked: string; configuration: unknown }> => {
+    const blocked = (await failure(
+      [broken],
+      classifying({ kind: 'blocked', advice }),
+    )) as AskdareError;
+    const configuration = (await failure(
+      [broken],
+      classifying({ kind: 'configuration', advice }),
+    )) as AskdareError;
+    return {
+      blocked: (blocked.cause as Error).message,
+      configuration: (configuration.cause as { advice?: unknown }).advice,
+    };
+  };
+
+  it.each<[string, number]>([
+    ['a line feed', 0x0a],
+    ['a carriage return', 0x0d],
+    ['a line separator', 0x2028],
+    ['a paragraph separator', 0x2029],
+  ])('keeps advice up to %s, never the line after it', async (_, separator) => {
+    const advice = `Rephrase the message.${String.fromCharCode(separator)}It said: my secret plan.`;
+    expect(await adviceOf(advice)).toEqual({
+      blocked: 'Fake failed the request. Rephrase the message.',
+      configuration: 'Rephrase the message.',
+    });
+  });
+
+  it('turns control characters in advice into spaces, and trims it', async () => {
+    const esc = String.fromCharCode(0x1b);
+    const bell = String.fromCharCode(0x07);
+    const advice = `  Check the key.${esc}[2J${bell}Then\tretry.${String.fromCharCode(0x7f)} `;
+    const { blocked, configuration } = await adviceOf(advice);
+    expect(configuration).toBe('Check the key. [2J Then retry.');
+    expect(blocked).toBe('Fake failed the request. Check the key. [2J Then retry.');
+    expect(/\p{Cc}/u.test(blocked)).toBe(false);
+  });
+
+  it.each<[string, string]>([
+    ['an empty first line', '\nCheck the key.'],
+    ['a first line of control characters and spaces', `${String.fromCharCode(0x1b)}  \nCheck.`],
+  ])('treats advice with %s as none', async (_, advice) => {
+    expect(await adviceOf(advice)).toEqual({
+      blocked: 'Fake failed the request.',
+      configuration: 'Check the setup of Fake.',
+    });
+  });
+
+  it.each<[unknown, number | undefined]>([
+    [99, undefined],
+    [100, 100],
+    [599, 599],
+    [600, undefined],
+    [500.5, undefined],
+    ['500', undefined],
+  ])(
+    'writes the status %s into the cause only as a whole number from 100 to 599',
+    async (status, kept) => {
+      const error = (await failure(
+        [broken],
+        classifying({ kind: 'temporary', status }),
+      )) as AskdareError;
+      const cause = error.cause as Error & Record<string, unknown>;
+      expect(cause['status']).toBe(kept);
+      expect(cause.message).toBe(
+        kept === undefined ? 'Fake failed the request.' : `Fake failed the request (HTTP ${kept}).`,
+      );
+    },
+  );
+
+  it('rounds retryAfterMs to whole milliseconds', async () => {
+    const error = (await failure(
+      [broken],
+      classifying({ kind: 'temporary', retryAfterMs: 1499.6 }),
+    )) as AskdareError;
+    expect(error.retryAfterMs).toBe(1500);
   });
 
   it.each<[string, FakeAdapterOptions]>([

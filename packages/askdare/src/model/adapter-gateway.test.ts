@@ -124,12 +124,44 @@ describe("an adapter's doctor checks", () => {
 
   it('stops waiting after 20 seconds, even for an adapter that ignores the signal', async () => {
     vi.useFakeTimers();
-    const gateway = adapterGateway(checkedOf({ diagnose: () => new Promise(() => undefined) }));
-    const checking = gateway.diagnose({ ...REQUEST, modelSettings: {} });
-    await vi.advanceTimersByTimeAsync(ADAPTER_DIAGNOSE_TIMEOUT_MS);
+    let aborted = false;
+    const gateway = adapterGateway(
+      checkedOf({
+        diagnose: ({ signal }) => {
+          signal.addEventListener('abort', () => {
+            aborted = true;
+          });
+          return new Promise(() => undefined);
+        },
+      }),
+    );
+    let settled = false;
+    const checking = gateway.diagnose({ ...REQUEST, modelSettings: {} }).finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect({ settled, aborted }).toEqual({ settled: false, aborted: false });
+    await vi.advanceTimersByTimeAsync(1);
     expect(await checking).toEqual([
       { status: 'fail', title: "Could not run Acme's checks (TimeoutError)." },
     ]);
+    expect(aborted).toBe(true);
+    expect(ADAPTER_DIAGNOSE_TIMEOUT_MS).toBe(20_000);
+  });
+
+  it('keeps the checks of an adapter that answers just before 20 seconds', async () => {
+    vi.useFakeTimers();
+    const gateway = adapterGateway(
+      checkedOf({
+        diagnose: () =>
+          new Promise((done) =>
+            setTimeout(() => done([{ status: 'ok', title: 'Acme answers.' }]), 19_990),
+          ),
+      }),
+    );
+    const checking = gateway.diagnose({ ...REQUEST, modelSettings: {} });
+    await vi.advanceTimersByTimeAsync(19_990);
+    expect(await checking).toEqual([{ status: 'ok', title: 'Acme answers.' }]);
   });
 });
 

@@ -86,6 +86,21 @@ describe('modelProvider (ADR-0047, decision 1)', () => {
     expect(adapterOf('acme')).toBeUndefined();
   });
 
+  it('accepts an id of 32 characters, and a version and a label of 64', () => {
+    const longest = changed({
+      id: `a-${'0'.repeat(29)}z`,
+      version: `1.${'0'.repeat(62)}`,
+      label: `A${'c'.repeat(63)}`,
+    });
+    expect(adapterOf(modelProvider(longest))).toMatchObject({
+      id: `a-${'0'.repeat(29)}z`,
+      version: `1.${'0'.repeat(62)}`,
+      label: `A${'c'.repeat(63)}`,
+    });
+    expect(() => modelProvider(changed({ version: `1.${'0'.repeat(63)}` }))).toThrow(TypeError);
+    expect(() => modelProvider(changed({ label: `A${'c'.repeat(64)}` }))).toThrow(TypeError);
+  });
+
   it('keeps what it checked, whatever the adapter becomes later', () => {
     const adapter = {
       ...valid(),
