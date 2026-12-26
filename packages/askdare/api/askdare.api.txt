@@ -21,7 +21,7 @@ export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
 import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LiveWholeConversation, LoadedTool, ModelProvider, ModerationConfig, PresetName, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider } from "./model-provider.js";
-import { AdapterDiagnoseRequest, AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminLiveChat, AdminLiveChats, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, BotModel, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, ModelAdapter, ModelCall, ModelCapabilities, ModelEvent, ModelFailure, Passage, PositionedItem, RateLimitStore, ReasoningEffort, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, Verbosity, VersionConflictError, VisitorIdentity } from "./turn-log.js";
+import { AdapterDiagnoseRequest, AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminLiveChat, AdminLiveChats, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, BotModel, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, ImportedConversation, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, ModelAdapter, ModelCall, ModelCapabilities, ModelEvent, ModelFailure, Passage, PositionedItem, RateLimitStore, ReasoningEffort, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, Verbosity, VersionConflictError, VisitorIdentity } from "./turn-log.js";
 import { z } from "zod";
 /**
  * Admin records in this process's memory, for tests and local development. Every instance has its
@@ -210,7 +210,7 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
  * counts against `limits.remoteCalls`.
  */
 export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
-export { type AdapterDiagnoseRequest, type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LiveWholeConversation, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModelAdapter, type ModelCall, type ModelCapabilities, type ModelEvent, type ModelFailure, type ModelProvider, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider };
+export { type AdapterDiagnoseRequest, type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type ImportedConversation, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LiveWholeConversation, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModelAdapter, type ModelCall, type ModelCapabilities, type ModelEvent, type ModelFailure, type ModelProvider, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider };
 
 // ==== live.d.ts ====
 import { VisitorIdentity } from "./turn-log.js";
@@ -1515,7 +1515,7 @@ export declare function modelProvider(adapter: ModelAdapter): ModelProvider;
 export {};
 
 // ==== next.d.ts ====
-import { AdminStore, BotModel, ChatCompactionReport, ChatForm, ChatTokenUsage, ChatToolCallReport, ChatUsageReport, ConversationStore, ErrorCode, FileStore, MessageEndReason, RateLimitStore, TurnEventLog, VisitorIdentity } from "./turn-log.js";
+import { AdminStore, BotModel, ChatCompactionReport, ChatForm, ChatTokenUsage, ChatToolCallReport, ChatUsageReport, ConversationStore, ErrorCode, FileStore, KnowledgeIndex, MessageEndReason, RateLimitStore, TurnEventLog, VisitorIdentity } from "./turn-log.js";
 import { AdminDashboard, AdminRole, BotHandle, ModelProvider, PresetName, ThemeVariants } from "./model-provider.js";
 import "zod";
 import { ChatHandoffMessage, ChatHandoffReport, HandoffCheck, HandoffTransport, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent } from "./live.js";
@@ -1616,6 +1616,36 @@ interface EmbedChatConfig extends ChatConfig {
   /** `inline` inside an element of the host page, `floating` in the widget's panel. */
   readonly mode: "floating" | "inline";
 }
+interface ImportOnReturnOptions {
+  /**
+   * Where the conversations are now: `openaiConversations()`, with its own `apiKey` or `baseURL`
+   * when they live in another project than the bots' new one.
+   */
+  readonly from: ConversationStore;
+  /** Where they move to: a store with `import`, such as `postgresConversations()`. */
+  readonly to: ConversationStore;
+  /**
+   * The bots' own knowledge index, so the sources of imported answers keep their links. One index
+   * per wrapper. Without it, they keep their titles only.
+   */
+  readonly index?: KnowledgeIndex | undefined;
+}
+/**
+ * Moves conversations from OpenAI's Conversations API into your own store as visitors return
+ * (ADR-0051). A conversation is copied, under its `conv_…` ID, the first time it is read or
+ * written, so handles issued before the move keep working. Everything new goes to `to`.
+ *
+ * ```ts
+ * conversations: importOnReturn({ from: openaiConversations(), to: postgresConversations() }),
+ * ```
+ *
+ * A visitor's delete deletes the conversation at OpenAI, then here, and fails while OpenAI can't be
+ * reached. A sweep deletes it here, then at OpenAI, and logs the ID of an original it couldn't
+ * delete. A copy stored while a delete ran is deleted once the import finds the original gone,
+ * unless OpenAI doesn't answer then. Deleting at OpenAI doesn't erase the messages there: see
+ * docs/privacy.md.
+ */
+export declare function importOnReturn(options: ImportOnReturnOptions): ConversationStore;
 /**
  * What a pass means for one case (ADR-0035, decision 1). Every key is optional; the checks look at
  * the last turn.
@@ -1774,6 +1804,12 @@ interface OpenAIConversationsOptions {
    * read on first use.
    */
   readonly apiKey?: string;
+  /**
+   * The address of that project, such as another region's while the bot moves (ADR-0051). Must be
+   * https, or http on this machine. Default: what the SDK reads from `OPENAI_BASE_URL`, else
+   * OpenAI's own address.
+   */
+  readonly baseURL?: string;
 }
 /**
  * Conversations stored by OpenAI's Conversations API, askdare's default (ADR-0003). A provider
@@ -2341,7 +2377,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, ImportOnReturnOptions, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { ChatAttachments, ChatConfig, ChatForm, ChatFormField, ChatFormOption, ChatHumanCheck, ChatLook, ChatStyles, ChatWidget, FormFieldErrors, FormFieldType, FormPurpose, Link, LinkProps, PresetName, ThemeVariants, ToolRendererProps, ToolRenderers, ToolResults, ToolResultsProps } from "./tool-results.js";
@@ -3770,6 +3806,18 @@ export type StoredItem = {
   readonly covers?: readonly string[] | undefined;
   readonly data: unknown;
 };
+/**
+ * A whole conversation copied from another store (ADR-0051), as `import` takes it: its ID, bot,
+ * owner and times as they were, and its items oldest first.
+ */
+export interface ImportedConversation extends ConversationOwner {
+  readonly id: string;
+  /** Epoch milliseconds. */
+  readonly createdAt: number;
+  /** Epoch milliseconds of the last activity, which retention counts from. */
+  readonly updatedAt: number;
+  readonly items: readonly StoredItem[];
+}
 /** A stored item with its position in the conversation. */
 export type PositionedItem = StoredItem & {
   /**
@@ -3878,6 +3926,14 @@ export interface ConversationStore {
   }[]>;
   /** Small live checks for `askdare doctor`, such as a reachable database with the right schema. */
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
+  /**
+   * Stores a whole conversation under a given ID, all or nothing. Resolves to `false`, and
+   * changes nothing, when the ID is already there. Absent on stores that can't take one.
+   *
+   * Afterwards the version is the number of items, their `seq` runs from 1, and every `at` is 0.
+   * An item ID used twice throws and stores nothing.
+   */
+  import?(conversation: ImportedConversation, signal?: AbortSignal): Promise<boolean>;
 }
 /**
  * Where a handoff stands. `requested` while it runs or while its form waits; the next six are

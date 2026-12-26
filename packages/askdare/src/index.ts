@@ -71,6 +71,7 @@ export type {
   ConversationPage,
   ConversationStore,
   ConversationStoreCheck,
+  ImportedConversation,
   PositionedItem,
   StoredCitation,
   StoredItem,

@@ -38,6 +38,8 @@ cd spikes/s1-openai && pnpm install --ignore-workspace && pnpm start   # spike S
 
 Both clean up what they create (conversations, files, vector stores).
 
+`pnpm smoke migrate` moves a short conversation from OpenAI into memory with `importOnReturn`, goes on with a stateless turn that refers back to it, then deletes the original ([ADR-0051](adr/0051-migrate-conversations.md)). With `SMOKE_VECTOR_STORE_ID` it adds a file search turn before the move.
+
 ### OpenRouter
 
 `pnpm smoke openrouter` checks the [OpenRouter](providers.md) path with a second message in a plain conversation, then a turn that calls two tools and a follow-up, a last step without tools, an image and a PDF, a graded answer, two provoked errors and the doctor. It needs no OpenAI key: create a key on OpenRouter with a **credit limit** of 1 USD, copy it, and add it to the same file:
