@@ -5,11 +5,12 @@
  * deletes its records too. `memoryAdminStore()` keeps them in memory for tests, and add-ons such as
  * `@boldare/askdare-postgres` and `@boldare/askdare-upstash` in a database.
  *
- * Every query is fixed and bounded by a day range and a limit, so a key-value store can answer it
- * from aggregates kept at write time. Handoffs and leads are counted, never stored (ADR-0032,
- * decision 6): no lead values or handoff details reach this port. The one exception is the list of
- * live chats (`liveChats`, ADR-0055): which conversation waits for a person, the colleague who
- * answers and who is taking chats. It never holds message text.
+ * Every query is fixed, and one over many conversations' records is bounded by a day range, a limit
+ * or both, so a key-value store can answer it from aggregates kept at write time. Handoffs and leads
+ * are counted, never stored (ADR-0032, decision 6): no lead values or handoff details reach this
+ * port. The one exception is the list of live chats (`liveChats`, ADR-0055): which conversation waits
+ * for a person, the colleague who answers and who is taking chats. It never holds message text. Its
+ * `list` has a limit but no day range, and its `desk` counts one bot's open chats without a limit.
  */
 import type { ConversationStoreCheck } from '../conversations/port';
 import type { ErrorCode, MessageEndReason } from '../protocol/events';
@@ -345,8 +346,9 @@ export interface AdminLiveChats {
   /**
    * Someone with a console open takes chats for these bots, or all, until `until`. Each `who`, a
    * pseudonym kept as given, has one attend, which a later call replaces. `[]` counts for no bot,
-   * and an `until` that has passed ends it. Expired attends go at the next `attend` or `sweep`. An
-   * `until` that isn't finite is refused.
+   * and an `until` that has passed ends it. Each `attend` and `sweep` deletes expired attends, and
+   * a store may delete a batch per call and leave the rest to later ones. An `until` that isn't
+   * finite is refused.
    */
   attend(
     who: string,

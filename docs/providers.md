@@ -64,7 +64,7 @@ export const { GET, POST, DELETE } = createChatHandler({
   | returns something that isn't a provider | `The provider resolver returned something other than a provider for bot "<id>".` |
   | takes longer than 10 seconds | `The provider resolver took longer than 10 s for bot "<id>".` |
 
-- **Called for each operation that needs a model:** a message, an upload to OpenAI Files, a recording, the input checks of a live message or a form's values, an eval case and `doctor`. askdare doesn't keep the answer, so a rotated key works at once. Cache your own lookups, and return the same handle while the key is the same: each new handle gets a client of its own.
+- **Called for each operation that needs a model:** a message, an answer to an approval card, a recording, the input checks of a live message or a form's values, a message in the console's playground, an eval case, the fingerprints an eval run asks for first, and `doctor`. askdare doesn't keep the answer, so a rotated key works at once. Cache your own lookups, and return the same handle while the key is the same: each new handle gets a client of its own.
 - **What it needs:** a `conversations` store that keeps items (`openaiConversations()` is refused, since it is tied to one key), and `files` for bots with attachments, since `sweep()` deletes files without knowing their bot and couldn't pick a key for OpenAI Files. `openaiApiKey` can't be set. `createChatHandler` throws at startup otherwise.
 - **Checked per bot.** The refusals of [What works, and what doesn't](#what-works-and-what-doesnt) come when a bot first gets a provider, once per bot and handle, and answer `bot_unavailable` instead of stopping the app. `npx @boldare/askdare doctor` resolves every bot and checks each with its own provider and key, so a deploy can find them first.
 - **The model stays the bot's.** Model IDs differ between providers, so a bot that moves changes `model` and `provider` together.
@@ -90,7 +90,7 @@ With `openai()`, vector stores, web search and compaction run on its key, and so
 | `baseURL` | `https://openrouter.ai/api/v1` | `https://eu.openrouter.ai/api/v1` keeps processing in the EU. It needs OpenRouter's Business or Enterprise plan |
 | `attribution` | none | `{ url, title? }` names your app to OpenRouter. **It gives the app a public page on openrouter.ai**, so leave it out for anything you haven't announced |
 
-`models` describes a model on OpenRouter, by its ID. A model without an entry runs with the defaults, and the server logs a warning at startup.
+`models` describes a model on OpenRouter, by its ID. A model without an entry runs with the defaults, and the server logs a warning: at startup, or with a provider function when a bot first gets a handle.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -169,7 +169,7 @@ What the strict setting does **not** cover:
 
 OpenRouter also gets the `safety_identifier` that OpenAI would ([Privacy](privacy.md#safety_identifier)), and nothing of your OpenAI setup: no key, organization, project or custom headers.
 
-**OpenAI may still be involved.** [`services`](#voice-and-moderation-from-openai) sends the recordings of bots with `voice` and the texts of bots with `moderation` to OpenAI, with the key you give it. `openaiEmbedder()` sends each search of your documents, and the documents themselves at `kb sync`, to OpenAI with `OPENAI_API_KEY`. To use no OpenAI at all, leave out `services`, and write your own `Embedder` (the interface is exported from `@boldare/askdare`) and pass it to your index.
+**OpenAI may still be involved.** [`services`](#voice-and-moderation-from-openai) sends the recordings of bots with `voice` and the texts of bots with `moderation` to OpenAI, with the key you give it, or with `OPENAI_API_KEY` for `openai()` without `apiKey`. `openaiEmbedder()` sends each search of your documents, and the documents themselves at `kb sync`, to OpenAI with `OPENAI_API_KEY`. To use no OpenAI at all, leave out `services`, and write your own `Embedder` (the interface is exported from `@boldare/askdare`) and pass it to your index.
 
 For your privacy notice: name OpenRouter, Inc. (USA) as a processor, with the providers it passes messages to. Its [sub-processors](https://trust.openrouter.ai) are public. More in [Compliance](compliance.md#roles-and-the-dpa).
 

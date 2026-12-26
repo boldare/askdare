@@ -195,7 +195,7 @@ Only for a bot with [`moderation`](guardrails.md#moderation): askdare sends the 
 - askdare keeps no scores. When moderation blocks a message, the report to `onError` names the categories, never the text.
 - For bots that check answers, askdare also adds a short fixed note without content to the conversation after each check (`[askdare:allowed]`, `[askdare:withheld]` or `[askdare:replaced]`), and a replacement text from `onOutput` as an answer. A withheld answer stays in the conversation until it is deleted. See [Guardrails](guardrails.md#what-is-stored-and-logged).
 - On [OpenRouter](providers.md#when-something-fails), a message that a guardrail of your account blocked stays in the conversation until it is deleted, with a short fixed note without content after it (`[askdare:blocked]`). askdare doesn't send that message to the provider again.
-- On a model provider that keeps refusing a conversation while a declined turn stays in it, askdare adds a short fixed note without content after that turn (`[askdare:declined]`), and doesn't send the turn to a model again. The turn stays in the conversation until it is deleted, and history still shows the visitor's message.
+- On a model provider that keeps refusing a conversation while a declined turn stays in it, askdare adds a short fixed note without content after that turn (`[askdare:declined]`), and leaves the turn out of later requests to a model. Two things still go with them: what the visitor sent in a form's `toModel` fields during that turn, and a replacement text from `onOutput`. The turn stays in the conversation until it is deleted, and history still shows the visitor's message.
 
 ### Conversations
 
@@ -296,7 +296,7 @@ For a bot whose [provider](providers.md) is `openRouter()`, given to `createChat
 
 - **What they get:** the same as under [What each message sends](#what-each-message-sends), with the whole conversation in every request, since it lives in your own store. That includes tool results and passages from your documents, in clear text, and the `safety_identifier`.
 - **What they keep:** by default askdare asks for upstream providers with zero data retention that don't train on prompts. This has limits, such as content that safety checks flag: read [Where messages go](providers.md#where-messages-go) before you write your notice.
-- **What goes to OpenAI with `services`:** with `services.transcription`, each dictation of a bot with `voice`. With `services.moderation`, the texts that [Moderation](#moderation) lists, for a bot with `moderation`. Both go with the key you give the entry. Without `services`, a bot on OpenRouter with `voice` or `moderation` is refused.
+- **What goes to OpenAI with `services`:** with `services.transcription`, each dictation of a bot with `voice`. With `services.moderation`, the texts that [Moderation](#moderation) lists, for a bot with `moderation`. Both go with the key you give the entry, or with `OPENAI_API_KEY` for `openai()` without `apiKey`. Without `services`, a bot on OpenRouter with `voice` or `moderation` is refused.
 - **What stays at OpenAI:** search queries and documents, if you use `openaiEmbedder()`. If the site ran on OpenAI before, earlier attachments stay in OpenAI Files until they expire, at most 30 days after the upload, also when the visitor deletes the conversation.
 
 ## Subprocessors
