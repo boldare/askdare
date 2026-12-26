@@ -7,7 +7,7 @@ A visitor can ask for a person, and the bot can decide on its own that a person 
 | Who can ask | The visitor, with "Talk to a person" in the chat's header, and the model, through a built-in `handoff` tool. Each can be turned off. |
 | Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot`, `zendeskHandoff()` from `@boldare/askdare-zendesk` or a function of your own; with live chat, a live channel such as `slackLiveChannel()` from `@boldare/askdare-slack` |
 | What a request carries | The reason, the bot, the language, the visitor's contact details from a form, and, only if you turn it on, a summary or the conversation's messages |
-| What askdare keeps | Nothing of the request. The conversation gets a short note with the outcome and no content |
+| What askdare keeps | Nothing of the request. The conversation gets a short note with the outcome and no content of the visitor's. While nobody is available, it also holds your own `message` and `link` |
 
 ## Turn it on
 
@@ -88,7 +88,7 @@ HANDOFF_WEBHOOK_SECRET=whsec_…
 | `sensitive` | A sensitive topic that a person should handle |
 | `sales` | A sales question for the team |
 
-The model never decides where the request goes, who gets it or what else it holds. It isn't offered the tool once the conversation has used up its handoffs, or on the last step of a turn. With `unavailable.hide: true`, it isn't offered the tool for a turn whose check found nobody available, and it is told why ([While nobody is available](#while-nobody-is-available)). `model: false` turns the tool off and leaves the button. A bot tool can't be named `handoff`.
+The model never decides where the request goes, who gets it or what else it holds. It isn't offered the tool once the conversation has used up its handoffs, or on the last step of a turn. With `unavailable.hide: true`, it isn't offered the tool for a turn whose check found nobody available before the turn's first model call, and it is told why ([While nobody is available](#while-nobody-is-available)). `model: false` turns the tool off and leaves the button. A bot tool can't be named `handoff`.
 
 Say in your instructions when a person should take over, as in the example above. Once a request is made, the conversation gets a note with its outcome, so the model knows a person was asked and doesn't offer it again.
 
@@ -158,7 +158,7 @@ defineBot({
 });
 ```
 
-While nobody is available, a bot with a form takes a message (see above), and one without says so (`unavailable`). The model's tool stays offered: it hears `unavailable` and tells the visitor. With `unavailable.hide: true`, a turn whose check found nobody doesn't offer the tool ([While nobody is available](#while-nobody-is-available)).
+While nobody is available, a bot with a form takes a message (see above), and one without says so (`unavailable`). The model's tool stays offered: it hears `unavailable` and tells the visitor. With `unavailable.hide: true`, a turn whose check found nobody before its first model call doesn't offer the tool ([While nobody is available](#while-nobody-is-available)).
 
 ### Only while your team is in Slack
 
@@ -202,7 +202,7 @@ handoff: {
 
 | Option | Default | Values and bounds | What it decides |
 | --- | --- | --- | --- |
-| `hide` | `false` | `true`, `false` or `'button'` | Whether a person is still offered. `false` keeps today's offer. With `true`, a turn whose check finds nobody doesn't offer the model the `handoff` tool, and the model is told why with a fixed sentence. With `'button'`, the model keeps the tool. With both, each answer says whether a person is offered (below). |
+| `hide` | `false` | `true`, `false` or `'button'` | Whether a person is still offered. `false` keeps today's offer. With `true`, a turn whose check found nobody before its first model call doesn't offer the model the `handoff` tool, and the model is told why with a fixed sentence (below). With `'button'`, the model keeps the tool. With both, each answer says whether a person is offered (below). |
 | `form` | the bot's `form` | the name of a form in `forms`, or `false` | Where the visitor leaves a message. Its values go where they go today: to `onLead`, else to `onHandoff` with `available: false`. With `false`, the request ends `unavailable` and doesn't count toward the [limits](#limits). |
 | `message` | the texts `handoff.unavailable` and `handoff.unavailableTitle` | plain text, 1 to 500 characters, with line feeds but no other control character. One string, one per language, or a function | Your words in place of the default text, or of the form's title. |
 | `link` | none | `{ url, label }`, or a function that returns one. `url`: `https:` (with a host, without a user name or password), `mailto:` or `tel:`, up to 2,048 characters, no whitespace. `label`: plain text on one line, up to 120 characters, one string or one per language | Where else the visitor can go, such as a booking page or a help center. |
@@ -211,9 +211,16 @@ handoff: {
 
 **Words and links come from your code, never from the model.** `defineBot` checks static ones. A function gets what `available` gets (`{ bot, locale, identity }`), may be async, and shares `available`'s two seconds. When it returns `undefined`, the visitor gets the default text or no link. When it throws, runs out of time or returns something invalid, `onError` hears its name and the error's class name only, such as "The handoff.unavailable.message function failed: TypeError.", and the visitor gets the default text or no link. `message` and `link` fail on their own. They are checked again whenever they are read back.
 
-The server checks again at every press of the button and every call of the tool, whatever the page or the model said. A visitor who asks while nobody is available gets the form, the message and the link, also with `hide`. Only a press while the handoff's form is still open and unsent skips the check: it answers with that form and its words ([Limits](#limits)).
+The server checks again at every press of the button and every call of the tool that runs, whatever the page or the model said. A press or a call that finds nobody available gets the form, the message and the link, also with `hide`. Two requests skip the check. A press while the handoff's form is still open and unsent answers with that form and its words ([Limits](#limits)). A call of a hidden tool runs nothing (below).
 
-**Whether a person is offered.** For a bot with `hide` (`true` or `'button'`), the server asks `available` beside each answer, with the visitor's language and identity, and sends the answer as the [`handoff.offer`](protocol.md#while-nobody-is-available) event right before `message.end`. It never delays the answer's text. The latest page of the history carries the same answer from a check made for that read. It can be stale until the next answer or reload. Bots without `hide` pay for no extra check.
+**Whether a person is offered.** For a bot with `hide` (`true` or `'button'`), the server asks `available` beside each answer, with the visitor's language and verified identity, and sends the answer as the [`handoff.offer`](protocol.md#while-nobody-is-available) event right before `message.end`. It never delays the answer's text. The latest page of the history carries the same answer from a check made for that read, with the bot's own language and the visitor's verified identity, since a history read doesn't send the visitor's language. It can be stale until the next answer or reload. Bots without `hide` pay for no extra check.
+
+**The model's tool with `hide: true`.** A turn reads its check's answer once, before its first model call, and keeps it for the whole turn:
+
+- **The check has answered that nobody is available.** No step offers the tool, and the fixed sentence follows askdare's other rules in every step's instructions. A `handoff` call that comes anyway, as on a provider that sends every tool on every call, runs nothing: no check, no request, no count, no event. The model hears "Not run: this function isn't available at this point of the turn."
+- **The check is still running, or has found someone.** The tool stays offered for the whole turn, without the sentence. A call runs the steps of a handoff, which check `available` again, so a visitor asking while nobody is there gets the form, the message and the link.
+
+The `handoff.offer` event of that answer carries the check's answer, also when it came after the first model call.
 
 **Words are stored with the outcome,** in the conversation's note or the tool's output, so a reload shows what the visitor read, "We're back at 9:00" included, and the model can repeat them. After a language switch, they stay in the language they were sent in.
 
@@ -430,7 +437,7 @@ A handoff reaches a person, so it costs someone's time and has its own budget, c
 
 | Limit | Default | Range |
 | --- | --- | --- |
-| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. While the handoff's form is still open and unsent, a press answers with that form instead: no new request, and no limit taken. |
+| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. While the handoff's form is still open and unsent, a press answers with that form instead: no new request, and no limit taken. It finds the form while the conversation's handoff count lasts, at most 30 days after the form was shown, and only for a bot with forms. After that, a press takes the steps of a handoff again. |
 | `perVisitorPerDay` | 3 | 1 to 100, per visitor or signed-in user per UTC day, and the same per IP address. |
 | `perBotPerDay` | 100 | Up to 1,000,000 for the bot per UTC day. When it runs out, `onError` hears once that day, and every request ends as `limited`. |
 

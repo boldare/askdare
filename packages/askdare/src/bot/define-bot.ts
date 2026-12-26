@@ -347,8 +347,9 @@ export interface HandoffUnavailable {
   /**
    * Whether a person is still offered while nobody is available. `false` (the default) changes
    * nothing. With `true` or `'button'`, each answer tells the chat whether a person is offered,
-   * for its button. `true` also takes the model's tool away for that answer, and tells the model
-   * why. `true` loses the messages of visitors who would have written, so prefer a form.
+   * for its button. `true` also takes the model's tool away for an answer whose check found
+   * nobody before its first model call, and tells the model why. `true` loses the messages of
+   * visitors who would have written, so prefer a form.
    */
   readonly hide?: boolean | 'button';
   /**
