@@ -640,6 +640,20 @@ describe('earlier', () => {
     }
   });
 
+  it('throws the original error when the line about missing messages fails too', async () => {
+    const { target } = await opened();
+    let asked = 0;
+    const error = await run(target, async () => {
+      asked += 1;
+      if (asked < 2) return true;
+      slack.script('chat.postMessage', { status: 500 });
+      throw new TypeError('the store is down');
+    }).catch((caught: unknown) => caught);
+    expect(String(error)).toMatch(/the store is down/);
+    // Tried once, and not again.
+    expect(missing()).toHaveLength(1);
+  });
+
   it('stops quietly once active() says the chat is over', async () => {
     const { target } = await opened();
     let asked = 0;
