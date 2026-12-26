@@ -12,8 +12,8 @@
   "dependencies": {
     "@ag-ui/client": "1.0.5",
     "@ai-sdk/react": "4.0.195",
-    "@assistant-ui/react": "0.15.44",
-    "@assistant-ui/react-ag-ui": "0.1.17",
+    "@assistant-ui/react": "0.15.45",
+    "@assistant-ui/react-ag-ui": "0.1.18",
     "@boldare/askdare": "workspace:*",
     "@boldare/askdare-admin": "workspace:*",
     "@boldare/askdare-ag-ui": "workspace:*",
