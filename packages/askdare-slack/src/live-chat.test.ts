@@ -135,7 +135,7 @@ interface LiveAnswer {
   readonly messages: readonly { readonly text: string; readonly author?: string }[];
 }
 
-function setup(names = false, avatars = false) {
+function setup(names = false, avatars = false, whole?: boolean) {
   const errors: string[] = [];
   const { POST } = createChatHandler({
     bots: [
@@ -143,7 +143,10 @@ function setup(names = false, avatars = false) {
         id: 'support',
         model: 'test-model',
         instructions: 'Help.',
-        handoff: { live: { names } },
+        handoff:
+          whole === undefined
+            ? { live: { names } }
+            : { content: 'transcript', live: { names, wholeConversation: whole } },
       }),
     ],
     conversations: memoryConversations(),
@@ -175,7 +178,9 @@ function setup(names = false, avatars = false) {
     const read = async (): Promise<LiveAnswer> => (await (await live()).json()) as LiveAnswer;
     const askForPerson = async (): Promise<unknown> =>
       (await handle(post('/handoff', { botId: 'support', resumeToken }, auth))).json();
-    return { live, read, askForPerson };
+    const say = async (text: string): Promise<string> =>
+      (await handle(post('/messages', { botId: 'support', text, resumeToken }, auth))).text();
+    return { live, read, askForPerson, say };
   }
 
   return { handle, visitor, errors };
@@ -315,6 +320,59 @@ describe('slackLiveChannel on the live chat path', () => {
       expect((await chat.read()).messages).toEqual([
         expect.objectContaining({ name: 'Anna K', avatar: PICTURE }),
       ]);
+    });
+  });
+
+  describe('with handoff.live.wholeConversation', () => {
+    const OLD_TEXT = 'old-private-words-91';
+    /** Four long messages: the request keeps the newest, and the rest takes one earlier post. */
+    async function longChat(whole: boolean) {
+      const { visitor, errors } = setup(false, false, whole);
+      const chat = await visitor();
+      for (const n of [1, 2, 3, 4]) {
+        const words = 'words '.repeat(230);
+        await chat.say(`${n === 1 ? `${OLD_TEXT} <!channel> ` : ''}Long message ${n}: ${words}`);
+      }
+      expect(await chat.askForPerson()).toEqual({ state: 'waiting' });
+      return { chat, errors };
+    }
+
+    it('posts the earlier messages in the request thread after the instructions', async () => {
+      const { errors } = await longChat(true);
+      const ts = slack.messages[0]?.ts ?? '';
+      await vi.waitFor(() => expect(slack.callsOf('chat.postMessage')).toHaveLength(3), {
+        timeout: 5_000,
+      });
+      const [request, instructions, earlier] = slack.callsOf('chat.postMessage');
+      expect(String(request?.params['text'])).toContain('Long message 4');
+      expect(String(request?.params['text'])).not.toContain(OLD_TEXT);
+      expect(instructions?.params).toMatchObject({ thread_ts: ts, text: INSTRUCTIONS });
+      expect(earlier?.params).toMatchObject({ thread_ts: ts, parse: 'none', mrkdwn: false });
+      const text = String(earlier?.params['text']);
+      expect(text.startsWith('Earlier in this conversation (1 of 1):\n\nVisitor:\n&gt; Hi\n')).toBe(
+        true,
+      );
+      expect(text).toContain(`&gt; ${OLD_TEXT} &lt;!channel&gt; Long message 1`);
+      // Nothing posted twice: the thread stops where the request starts.
+      const requestText = String(request?.params['text']);
+      for (const n of [1, 2, 3, 4]) {
+        const where = [text, requestText].filter((each) => each.includes(`Long message ${n}:`));
+        expect(where, `message ${n}`).toHaveLength(1);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(slack.callsOf('chat.postMessage')).toHaveLength(3);
+      for (const line of [...logged, ...errors]) expect(line).not.toContain(OLD_TEXT);
+      expect(errors).toEqual([]);
+    });
+
+    it('posts exactly the request and the instructions without it, as before', async () => {
+      await longChat(false);
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      expect(slack.callsOf('chat.postMessage').map((call) => call.params['thread_ts'])).toEqual([
+        undefined,
+        slack.messages[0]?.ts,
+      ]);
+      expect(slack.callsOf('chat.postMessage')[1]?.params['text']).toBe(INSTRUCTIONS);
     });
   });
 

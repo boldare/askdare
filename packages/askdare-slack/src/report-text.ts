@@ -23,7 +23,7 @@ const oneLine = (value: string): string =>
  * Text that askdare didn't write, with a mark on every line, so none of it can pass for a heading,
  * a field or another message of the report.
  */
-const quoted = (value: string, indent = ''): string[] =>
+export const quoted = (value: string, indent = ''): string[] =>
   value.split(LINE_BREAK).map((line) => `${indent}>${line === '' ? '' : ` ${line}`}`);
 
 /** Adds a field on one line, or its lines quoted under its name, set off from the next field. */
@@ -105,10 +105,27 @@ function lines(report: ChatHandoffReport, live: boolean, dropped: number): strin
  * ID, which stays sealed in the message's metadata (ADR-0044, decision 5).
  */
 export function reportText(report: ChatHandoffReport, live: boolean): string {
+  const dropped = fitting(report, live);
+  if (dropped !== undefined) return escapeForSlack(lines(report, live, dropped).join('\n'));
+  const messages = report.transcript?.length ?? 0;
+  return slackText(lines(report, live, messages).join('\n'), MAX_SLACK_TEXT);
+}
+
+/**
+ * How many of the transcript's newest messages a live request shows: none when even the request
+ * without them is cut.
+ */
+export function requestShows(report: ChatHandoffReport): number {
+  const dropped = fitting(report, true);
+  return dropped === undefined ? 0 : (report.transcript?.length ?? 0) - dropped;
+}
+
+/** The fewest oldest messages the request leaves out to fit, or undefined when none is enough. */
+function fitting(report: ChatHandoffReport, live: boolean): number | undefined {
   const messages = report.transcript?.length ?? 0;
   for (let dropped = 0; dropped <= messages; dropped++) {
     const text = escapeForSlack(lines(report, live, dropped).join('\n'));
-    if (text.length <= MAX_SLACK_TEXT) return text;
+    if (text.length <= MAX_SLACK_TEXT) return dropped;
   }
-  return slackText(lines(report, live, messages).join('\n'), MAX_SLACK_TEXT);
+  return undefined;
 }

@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import type { ChatHandoffReport } from '@boldare/askdare/next';
+import type { ChatHandoffReport, LiveEarlierMessage } from '@boldare/askdare/next';
 import { describe, expect, it, vi } from 'vitest';
 import { slackAvailability } from './slack-availability';
 import { slackLiveChannel } from './slack-live-channel';
@@ -10,7 +10,8 @@ import { slackLiveChannel } from './slack-live-channel';
 // It checks what the docs leave open, with real Slack answers: that a request's metadata reads
 // back through conversations.history with this app's app_id, that the visitor's `<!channel>` stays
 // text, that Slack takes a quote of 4,000 characters and one full of mentions' first characters,
-// and that every post lands in the thread. Slack's own events need a public Request URL,
+// that every post lands in the thread, and that a long earlier conversation follows a request
+// there, each message once. Slack's own events need a public Request URL,
 // which the manual run in docs/live-testing.md covers; here they are signed with the real secret.
 const env = process.env;
 const token = env['SMOKE_SLACK_TOKEN'];
@@ -186,6 +187,54 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)(
       },
       TIMEOUT_MS,
     );
+
+    it('posts a long earlier conversation in the thread, each message once beside the request', async () => {
+      // About 30,000 characters: several posts, a second apart.
+      const earlier: LiveEarlierMessage[] = Array.from({ length: 40 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        ...(index === 9 ? { author: 'person' as const } : {}),
+        text: `${run} message ${index + 1}: <!channel> & <@U0000000>\n${'words '.repeat(120)}`,
+      }));
+      const withTranscript: ChatHandoffReport = {
+        ...report,
+        transcript: earlier.slice(-10).map(({ role, text }) => ({ role, text })),
+      };
+      const target = await channel.open(withTranscript, { ref, signal: signal() });
+      const [, ts = ''] = target.split(':');
+      if (!channel.earlier) throw new Error('slackLiveChannel has no earlier()');
+      let asked = 0;
+      await channel.earlier(
+        target,
+        {
+          report: withTranscript,
+          messages: earlier,
+          omitted: { messages: 3, exact: true },
+          active: async () => {
+            asked += 1;
+            return true;
+          },
+        },
+        AbortSignal.timeout(150_000),
+      );
+
+      const messages = await thread(token, channelId, ts);
+      const posts = messages.filter((message) =>
+        message.text.startsWith('Earlier in this conversation ('),
+      );
+      expect(posts.length).toBeGreaterThan(1);
+      expect(posts).toHaveLength(asked);
+      expect(posts[0]?.text).toContain('3 earlier messages were left out.');
+      const both = [messages[0]?.text ?? '', ...posts.map((post) => post.text)].join('\n');
+      for (let n = 1; n <= earlier.length; n += 1) {
+        expect(both.split(`${run} message ${n}:`), `message ${n}`).toHaveLength(2);
+      }
+      // Slack kept every post within its limit and read no mention in any of them.
+      for (const post of posts) {
+        expect(post.text.length).toBeLessThanOrEqual(4_000);
+        expect(post.text).toContain('&lt;!channel&gt;');
+        expect(post.text).not.toMatch(/<!channel>|<@U0000000>/);
+      }
+    }, 90_000);
   },
 );
 
