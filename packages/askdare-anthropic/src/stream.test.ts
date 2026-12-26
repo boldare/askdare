@@ -96,6 +96,14 @@ describe('the events of a stream', () => {
     expect(text).toBe('It is sunny.');
   });
 
+  it('throws when the stream breaks after the stop reason, before the message ends', async () => {
+    const events = [messageStart(), ...textBlock(0, 'It is ', 'sunny.'), ...messageEnd('end_turn')];
+    const { done, error, text } = await play({ events, cutAfter: events.length - 1 });
+    expect(text).toBe('It is sunny.');
+    expect(done).toBeUndefined();
+    expect(classifyAnthropic(error).kind).toBe('temporary');
+  });
+
   it.each([
     ['an error event', { fixture: 'sonnet-end_turn-thinking+text', errorAfter: 8 } as Answer],
     ['a broken stream', { fixture: 'sonnet-end_turn-thinking+text', cutAfter: 8 } as Answer],
@@ -207,6 +215,23 @@ describe('each stop reason (ADR-0047, decision 4)', () => {
 
   it('returns nothing for an empty answer, which core turns into upstream_error', async () => {
     const { done } = await play({ fixture: 'opus-end_turn-empty' });
+    expect(done?.stop).toBe('end');
+    expect(done?.items).toEqual([]);
+  });
+
+  it('keeps no native item when it has no message or call to cover', async () => {
+    const { done } = await play({
+      events: [
+        messageStart(),
+        {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'container_upload', file_id: 'file_1' },
+        },
+        { type: 'content_block_stop', index: 0 },
+        ...messageEnd('end_turn'),
+      ],
+    });
     expect(done?.stop).toBe('end');
     expect(done?.items).toEqual([]);
   });

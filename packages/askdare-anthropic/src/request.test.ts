@@ -1,4 +1,4 @@
-import type { StoredItem } from '@boldare/askdare';
+import type { ModelCall, StoredItem } from '@boldare/askdare';
 import { describe, expect, it } from 'vitest';
 import { FAKE_MODEL } from './fake-anthropic';
 import { useHostileEnvironment } from './hostile-environment';
@@ -6,6 +6,7 @@ import { buildRequest, FILE_PLACEHOLDER } from './request';
 import {
   answeredItems,
   INSTRUCTIONS,
+  jsonbOrder,
   modelCall,
   note,
   played,
@@ -295,6 +296,18 @@ describe('a native item in place of what it covers', () => {
     expect(messages[1]?.content.map((block) => block['type'])).toEqual(['text', 'tool_use']);
   });
 
+  it('gives way to the items it covers when its tool_use blocks name other calls', async () => {
+    const items = changed(await conversation(), (data) => ({
+      ...(data as object),
+      content: (data as { content: Record<string, unknown>[] }).content.map((block) =>
+        block['type'] === 'tool_use' ? { ...block, id: 'toolu_of_another_answer' } : block,
+      ),
+    }));
+    const messages = messagesOf(items);
+    expect(messages[1]?.content.map((block) => block['type'])).toEqual(['text', 'tool_use']);
+    expect(JSON.stringify(messages)).not.toContain('toolu_of_another_answer');
+  });
+
   it('gives way to the covered items that are there when one is missing', async () => {
     const items = await conversation();
     const withoutText = items.filter(
@@ -303,5 +316,49 @@ describe('a native item in place of what it covers', () => {
     const messages = messagesOf(withoutText);
     expect(messages[1]?.content.map((block) => block['type'])).toEqual(['tool_use']);
     expect(JSON.stringify(messages)).not.toContain('"thinking"');
+  });
+});
+
+describe('the hash of a request, which its answer stores (ADR-0047, decision 3)', () => {
+  const prefixOf = (fields: Partial<ModelCall>, options = {}) =>
+    buildRequest(modelCall(fields), options).prefix;
+
+  /** A conversation whose first answer has thinking, and the visitor's next message. */
+  async function answeredOnce(): Promise<StoredItem[]> {
+    fake().answerWith({ fixture: 'sonnet-end_turn-thinking+text' });
+    const question = visitor('What is the square?');
+    const first = await played(testAdapter(), modelCall({ items: [question] }));
+    return [question, ...answeredItems(first.done), visitor('And the price?')];
+  }
+
+  it('starts from the instructions and the tools, whatever their order', () => {
+    const items = [visitor('Hello?')];
+    const base = prefixOf({ items });
+    expect(prefixOf({ items, tools: [...TOOLS].reverse() })).toBe(base);
+    expect(prefixOf({ items, instructions: `${INSTRUCTIONS} Today is Monday.` })).not.toBe(base);
+    expect(prefixOf({ items, tools: TOOLS.slice(1) })).not.toBe(base);
+  });
+
+  it("covers each message's role and content, and the note", () => {
+    const base = prefixOf({ items: [visitor('Hello?')] });
+    expect(prefixOf({ items: [answer('itm_same_text', 'Hello?')] })).not.toBe(base);
+    expect(prefixOf({ items: [visitor('Hello!')] })).not.toBe(base);
+    expect(prefixOf({ items: [visitor('Hello?')], note: 'This is the last step.' })).not.toBe(base);
+  });
+
+  it('leaves thinking out, so dropping it changes nothing', async () => {
+    const items = await answeredOnce();
+    const kept = buildRequest(modelCall({ items }));
+    const dropped = buildRequest(modelCall({ items }), { stripEarlierTurns: true });
+    expect(JSON.stringify(kept.body.messages)).toContain('"thinking"');
+    expect(JSON.stringify(dropped.body.messages)).not.toContain('"thinking"');
+    expect(dropped.prefix).toBe(kept.prefix);
+  });
+
+  it('is the same for items read back from Postgres jsonb, whose keys come in another order', async () => {
+    const items = await answeredOnce();
+    const readBack = JSON.parse(JSON.stringify(jsonbOrder(items))) as StoredItem[];
+    expect(JSON.stringify(readBack)).not.toBe(JSON.stringify(items));
+    expect(prefixOf({ items: readBack })).toBe(prefixOf({ items }));
   });
 });

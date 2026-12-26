@@ -81,6 +81,16 @@ describe('the contract suite', () => {
       'throws without an output limit',
       'text: answers with its own output limit when maxOutputTokens is undefined',
     ],
+    [
+      'cut-without-limit',
+      'stops at the output limit when it gets none',
+      'text: answers with its own output limit when maxOutputTokens is undefined',
+    ],
+    [
+      'silent-without-limit',
+      'answers nothing when it gets no output limit',
+      'text: answers with its own output limit when maxOutputTokens is undefined',
+    ],
   ])('fails a fake that breaks %s (%s) in its test', async (breaks, _, name) => {
     const broken = recordedSuite((scenario) => fakeAdapter(scenario, { breaks }));
     const test = broken.get(name);

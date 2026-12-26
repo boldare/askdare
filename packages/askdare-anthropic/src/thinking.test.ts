@@ -1,9 +1,12 @@
-import type { ModelAdapter, ModelCall, StoredItem } from '@boldare/askdare';
+import type Anthropic from '@anthropic-ai/sdk';
+import { APIError } from '@anthropic-ai/sdk';
+import type { ModelAdapter, ModelCall, ModelEvent, StoredItem } from '@boldare/askdare';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { classifyAnthropic } from './classify';
-import { type Answer, FAKE_MODEL, PREFIX_ERROR, PREFIX_REFUSAL } from './fake-anthropic';
+import { type Answer, FAKE_MODEL, fixture, PREFIX_ERROR, PREFIX_REFUSAL } from './fake-anthropic';
 import { useHostileEnvironment } from './hostile-environment';
 import { nativeData } from './native-data';
+import { respond } from './respond';
 import {
   answeredItems,
   INSTRUCTIONS,
@@ -124,9 +127,11 @@ describe('thinking that goes back (ADR-0047, decision 3)', () => {
   it('keeps the thinking of items read back with their keys in another order', async () => {
     const chat = new Conversation();
     await chat.turn('What is the square?');
-    chat.items = JSON.parse(JSON.stringify(jsonbOrder(chat.items))) as StoredItem[];
     await chat.turn('And the price?');
-    expect(thinkingOf(lastBody())).toEqual([true]);
+    // The second answer's prefix holds the first answer's blocks, whose keys `jsonb` reorders.
+    chat.items = JSON.parse(JSON.stringify(jsonbOrder(chat.items))) as StoredItem[];
+    await chat.turn('Thanks. One more?');
+    expect(thinkingOf(lastBody())).toEqual([true, true]);
   });
 
   it("drops the last step's thinking the turn after, and keeps the steps before it", async () => {
@@ -217,7 +222,62 @@ describe('a refusal of the prefix check (ADR-0047, decision 3, rule 6)', () => {
     expect(classifyAnthropic(result.error).kind).toBe('configuration');
   });
 
-  it('never sends it again after an event of the stream', async () => {
+  describe('on a client whose stream can fail with a 400 at any point', () => {
+    const refusal = APIError.generate(
+      400,
+      { type: 'error', error: PREFIX_ERROR },
+      undefined,
+      new Headers({ 'request-id': 'req_stub' }),
+    );
+
+    /** A client whose first stream fails with the 400 after `events` events. Later ones answer. */
+    function failingOnce(events: number): {
+      readonly client: Anthropic;
+      readonly bodies: unknown[];
+    } {
+      const bodies: unknown[] = [];
+      const stream = (body: unknown) => {
+        bodies.push(body);
+        const first = bodies.length === 1;
+        return (async function* () {
+          const recorded = fixture('sonnet-end_turn-thinking+text');
+          yield* first ? recorded.slice(0, events) : recorded;
+          if (first) throw refusal;
+        })();
+      };
+      return { client: { messages: { stream } } as unknown as Anthropic, bodies };
+    }
+
+    async function respondWith(client: Anthropic) {
+      const events: ModelEvent[] = [];
+      let error: unknown;
+      try {
+        for await (const event of respond(client, modelCall())) events.push(event);
+      } catch (thrown) {
+        error = thrown;
+      }
+      return { events, error };
+    }
+
+    it('sends the call again when the 400 comes before any event', async () => {
+      const { client, bodies } = failingOnce(0);
+      const { events, error } = await respondWith(client);
+      expect(error).toBeUndefined();
+      expect(bodies).toHaveLength(2);
+      expect(events.at(-1)?.type).toBe('done');
+    });
+
+    it('never sends it again when the 400 comes after an event', async () => {
+      const { client, bodies } = failingOnce(3);
+      const { events, error } = await respondWith(client);
+      expect(events.some((event) => event.type === 'reasoning')).toBe(true);
+      expect(error).toBe(refusal);
+      expect(bodies).toHaveLength(1);
+      expect(warned).not.toHaveBeenCalled();
+    });
+  });
+
+  it('never sends it again after an error event of the stream', async () => {
     const chat = new Conversation();
     await chat.turn('What is the square?');
     chat.items.push(visitor('And the price?'));

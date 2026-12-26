@@ -121,7 +121,9 @@ export type BrokenRule =
   | 'zero-usage'
   | 'ignores-abort'
   | 'broken-as-configuration'
-  | 'needs-output-limit';
+  | 'needs-output-limit'
+  | 'cut-without-limit'
+  | 'silent-without-limit';
 
 const done = (
   fields: Omit<Done, 'type' | 'usage' | 'model'> & Pick<Partial<Done>, 'usage'>,
@@ -142,13 +144,17 @@ function scenarioEvents(
 ): FakeEvent[] {
   switch (scenario) {
     case 'text': {
-      if (breaks === 'needs-output-limit' && call.maxOutputTokens === undefined) {
+      const unlimited = call.maxOutputTokens === undefined;
+      if (breaks === 'needs-output-limit' && unlimited) {
         return [{ type: 'throw', error: new TypeError('max_tokens must be a number.') }];
+      }
+      if (breaks === 'silent-without-limit' && unlimited) {
+        return [done({ stop: 'end', items: [] }, call)];
       }
       const stored = breaks === 'stored-text' ? 'Hello there! Visit example.com.' : 'Hello there!';
       const end = done(
         {
-          stop: 'end',
+          stop: breaks === 'cut-without-limit' && unlimited ? 'max_output_tokens' : 'end',
           ...(breaks === 'zero-usage'
             ? { usage: { ...FAKE_USAGE, inputTokens: 0, cachedInputTokens: 0 } }
             : {}),
