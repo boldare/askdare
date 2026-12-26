@@ -28,8 +28,10 @@ import type { HandoffTransport } from '../handoff/report';
 import { getClientIp, type TrustProxy } from '../limits/client-ip';
 import { createLimits } from '../limits/limits';
 import { memoryStore, type RateLimitStore } from '../limits/store';
+import { checkBotOnAdapter } from '../model/adapter-checks';
+import type { ModelProvider } from '../model/model-provider';
 import { openaiConversations } from '../openai/conversations';
-import { type ModelProvider, resolveHandle } from '../openai/profiles/model-provider';
+import { resolveHandle } from '../openai/profiles/model-provider';
 import {
   checkBotOnProvider,
   type ProviderSetup,
@@ -62,8 +64,9 @@ export interface ChatHandlerOptions {
   /** Default `process.env.OPENAI_API_KEY`. */
   readonly openaiApiKey?: string;
   /**
-   * The model provider the bots run on (ADR-0042, ADR-0047): one for all, such as `openRouter()`
-   * or `openai({ apiKey })`, or a function that picks one for each bot from its ID. OpenAI with
+   * The model provider the bots run on (ADR-0042, ADR-0047): one for all, such as `openRouter()`,
+   * `openai({ apiKey })` or `modelProvider(adapter)` from `@boldare/askdare` for an adapter of your
+   * own (experimental), or a function that picks one for each bot from its ID. OpenAI with
    * `OPENAI_API_KEY` when unset. A function runs for every operation that needs a model, and the
    * bot answers `bot_unavailable` when it returns no provider, throws or takes longer than 10 s.
    * A provider needs a `conversations` store that keeps items, and bots that use what it lacks are
@@ -426,6 +429,9 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     for (const bot of bots) checkBotOnProvider(bot, provider.profile, known);
     const unconfigured = unconfiguredModels(bots, provider.profile);
     if (unconfigured !== undefined) console.warn(`[askdare] ${unconfigured}`);
+  } else if (provider?.kind === 'adapter') {
+    const known = setup();
+    for (const bot of bots) checkBotOnAdapter(bot, provider.adapter, known);
   } else if (!resolver) {
     // OpenAI hosts web search in its Responses API (ADR-0038, decision 3).
     checkHostedTools(bots, { webSearch: true });

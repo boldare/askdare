@@ -12,11 +12,10 @@ import type { ProtocolEvent } from '../protocol/events';
 import { approvalReader } from '../server/approvals';
 import { defineTool, readToolUi } from '../tools/define-tool';
 import { loadTurnTools } from '../tools/load';
-import { APPROVAL_OUTPUTS } from '../tools/outputs';
+import { APPROVAL_OUTPUTS, APPROVAL_SENTENCE } from '../tools/outputs';
 import { createOpenAIGateway } from './gateway';
 import { testConversations } from './testing/conversations';
 import { type FixtureEvent, OPENAI_TEST_BASE_URL, sseStream, textTurnEvents } from './testing/msw';
-import { APPROVAL_SENTENCE } from './tools';
 
 // Approving a call in the chat (ADR-0038, decision 4): the turn that asks, and the turn that
 // answers, against recorded-shape streams.

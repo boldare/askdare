@@ -1,5 +1,5 @@
 import { checkedBaseURL, invalidOption, knownKeys, parseUrl } from './factory-options';
-import { type ModelProvider, modelProvider } from './model-provider';
+import { type ModelProvider, profileProvider } from './model-provider';
 import {
   isOpenRouterRouter,
   listedOpenRouterModel,
@@ -300,7 +300,7 @@ export function openRouterWith(
     throw invalid('routing.dataCollection', "must be 'deny' or 'allow'");
   }
   const routing = { zdr, data_collection: dataCollection };
-  return modelProvider({
+  return profileProvider({
     apiKey: options.apiKey,
     keyGiven: Object.hasOwn(options, 'apiKey'),
     profile: openResponses({

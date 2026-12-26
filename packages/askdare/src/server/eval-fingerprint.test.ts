@@ -8,6 +8,9 @@ import { knowledgeDocument } from '../knowledge/document';
 import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex } from '../knowledge/memory-index';
 import type { KnowledgeIndex } from '../knowledge/port';
+import { adapterGateway } from '../model/adapter-gateway';
+import { scriptedAdapter } from '../model/fake-adapter';
+import { adapterOf, modelProvider } from '../model/model-provider';
 import { evalInputs } from '../openai/eval-inputs';
 import { type EvalFingerprint, FINGERPRINT } from '../protocol/eval';
 import { defineTool, type LoadedTool, type Tool } from '../tools/define-tool';
@@ -177,6 +180,25 @@ describe('evalFingerprints', () => {
     );
     expect(values).toHaveLength(2);
     expect(values[0]?.fingerprint).not.toBe(values[1]?.fingerprint);
+  });
+
+  it("changes with a model adapter's ID and version (ADR-0047, decision 1)", async () => {
+    const onAdapter = async (id: string, version: string): Promise<string | undefined> => {
+      const checked = adapterOf(modelProvider(scriptedAdapter([], { id, version })));
+      if (!checked) throw new Error('modelProvider() refused the adapter.');
+      const { evalInputs: inputs } = adapterGateway(checked);
+      if (!inputs) throw new Error('The adapter gateway has no evalInputs.');
+      const values = await fingerprintsOf(createBot(BASE), {
+        gateway: gateway({ evalInputs: inputs }),
+      });
+      return values[0]?.fingerprint;
+    };
+    const first = await onAdapter('acme', '1.0.0');
+    expect(first).toBeDefined();
+    expect(await onAdapter('acme', '1.0.0')).toBe(first);
+    expect(await onAdapter('acme', '1.1.0')).not.toBe(first);
+    expect(await onAdapter('other', '1.0.0')).not.toBe(first);
+    expect(await fingerprint()).not.toBe(first);
   });
 
   it('changes with the model, a model setting and the limits', async () => {

@@ -133,6 +133,12 @@ export interface TurnPort<Step extends PortStep = PortStep> {
    * OpenAI's path leaves it unset.
    */
   readonly appendOnly?: boolean | undefined;
+  /**
+   * Whether every call sends every function, whatever the step offers, so the prompt cache holds.
+   * Then the loop answers a call to a function the step doesn't offer (ADR-0047, decision 1).
+   * OpenAI's path leaves it unset: `allowed_tools` holds its model to the step's functions.
+   */
+  readonly sendsEveryTool?: boolean | undefined;
   /** Throws `bot_unavailable` for a stored conversation this provider can't continue. */
   accept(context: ConversationContext): void;
   /** One model call. Emits protocol events while it streams, then resolves to the step. */

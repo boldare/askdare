@@ -100,6 +100,16 @@ export type {
   SyncReport,
 } from './knowledge/port';
 export type { CounterHit, RateLimitStore } from './limits/store';
+export type { ModelProvider } from './model/model-provider';
+export { modelProvider } from './model/model-provider';
+export type {
+  AdapterDiagnoseRequest,
+  ModelAdapter,
+  ModelCall,
+  ModelCapabilities,
+  ModelEvent,
+  ModelFailure,
+} from './model/port';
 export type { OpenAIEmbedderOptions } from './openai/embedder';
 export { openaiEmbedder } from './openai/embedder';
 export type { ErrorCode } from './protocol/events';

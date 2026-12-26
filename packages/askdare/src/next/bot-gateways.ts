@@ -1,5 +1,7 @@
 import type { Bot } from '../bot/define-bot';
 import type { DiagnoseRequest, ModelGateway, TranscriptionRequest } from '../gateway';
+import { checkBotOnAdapter } from '../model/adapter-checks';
+import { adapterGateway } from '../model/adapter-gateway';
 import { createOpenAIGateway } from '../openai/gateway';
 import { createProfileGateway } from '../openai/profiles/gateway';
 import {
@@ -50,7 +52,10 @@ const prefix = /^\[askdare\] /;
 const optionOf = (service: ServiceName | undefined): string =>
   service === undefined ? 'provider' : `services.${service}`;
 
-function missingVariable(resolved: ResolvedHandle): GatewayUnavailableError {
+/** A handle whose gateway reads a key: any but an adapter's, which keeps its own. */
+type KeyedHandle = Exclude<ResolvedHandle, { readonly kind: 'adapter' }>;
+
+function missingVariable(resolved: KeyedHandle): GatewayUnavailableError {
   const { keyVariable, kind, label } = resolved;
   return new GatewayUnavailableError(`${keyVariable} is not configured.`, {
     status: 'fail',
@@ -76,7 +81,7 @@ function missingServiceVariable(service: ServiceName, bot: Bot): GatewayUnavaila
 }
 
 /** The key a gateway uses: the one given, and only that, or the variable's when none was given. */
-function keyOf(resolved: ResolvedHandle, bot: Bot, service: ServiceName | undefined): string {
+function keyOf(resolved: KeyedHandle, bot: Bot, service: ServiceName | undefined): string {
   if (!resolved.keyGiven) {
     const key = process.env[resolved.keyVariable];
     if (key) return key;
@@ -98,6 +103,7 @@ function unavailable(cause: string, title: string, fix: string): never {
 }
 
 function createGateway(resolved: ResolvedHandle, bot: Bot, service?: ServiceName): ModelGateway {
+  if (resolved.kind === 'adapter') return adapterGateway(resolved.adapter);
   const apiKey = keyOf(resolved, bot, service);
   if (resolved.kind === 'profile') {
     return createProfileGateway({ profile: resolved.profile, apiKey, givenKey: resolved.keyGiven });
@@ -156,7 +162,7 @@ async function resolve(
     return fail(
       'returned no provider',
       service === undefined
-        ? 'Return a provider for every bot, such as openai() or openRouter(). A bot without one is never moved to another account.'
+        ? 'Return a provider for every bot, such as openai(), openRouter() or modelProvider(). A bot without one is never moved to another account.'
         : `Return openai() for every bot with ${service === 'transcription' ? 'voice' : 'moderation'}. A bot without one never falls back to another key.`,
     );
   }
@@ -165,7 +171,7 @@ async function resolve(
     return fail(
       'returned something other than a provider',
       service === undefined
-        ? 'Return a provider made by openai() or openRouter(), imported from @boldare/askdare/next.'
+        ? 'Return a provider made by openai() or openRouter(), imported from @boldare/askdare/next, or by modelProvider() from @boldare/askdare.'
         : 'Return a provider made by openai(), imported from @boldare/askdare/next.',
     );
   }
@@ -221,11 +227,15 @@ function providerGateways(options: BotGatewaysOptions): BotGateways {
       return;
     }
     let failure: GatewayUnavailableError | undefined;
-    if (resolved.kind === 'profile') {
+    if (resolved.kind !== 'openai') {
       try {
-        checkBotOnProvider(bot, resolved.profile, options.setup());
-        const unconfigured = unconfiguredModels([bot], resolved.profile);
-        if (unconfigured !== undefined) console.warn(`[askdare] ${unconfigured}`);
+        if (resolved.kind === 'adapter') {
+          checkBotOnAdapter(bot, resolved.adapter, options.setup());
+        } else {
+          checkBotOnProvider(bot, resolved.profile, options.setup());
+          const unconfigured = unconfiguredModels([bot], resolved.profile);
+          if (unconfigured !== undefined) console.warn(`[askdare] ${unconfigured}`);
+        }
       } catch (error) {
         // askdare's own words about the bot's setup: they name no key.
         const message =
@@ -378,7 +388,7 @@ export function botGateways(options: BotGatewaysOptions): BotGateways {
 }
 
 /** The handler's OpenAI without `provider`, for the words of a missing key. */
-const OPENAI_DEFAULT: ResolvedHandle = {
+const OPENAI_DEFAULT: KeyedHandle = {
   kind: 'openai',
   label: 'OpenAI',
   keyVariable: 'OPENAI_API_KEY',

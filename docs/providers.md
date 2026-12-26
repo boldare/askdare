@@ -224,6 +224,67 @@ What we measured, over a conversation of 20 turns with tools and documents, on t
 - **GLM 5.3 takes text only,** and we don't list it for grading evals.
 - The full numbers are in [ADR-0042](adr/0042-provider-profiles.md#9-the-verified-list-and-the-criteria-for-it).
 
+## An adapter of your own (experimental)
+
+A package can run bots on a model provider that askdare doesn't ship ([ADR-0047](adr/0047-native-adapters-and-state.md)). It implements `ModelAdapter`, one model call, and passes it to `modelProvider()` from `@boldare/askdare`. The handle goes to `provider`, for all bots or from a provider function. The port is experimental until 1.0: a minor release may change it, with a changeset.
+
+```ts
+import { type ModelAdapter, modelProvider } from '@boldare/askdare';
+import { createChatHandler } from '@boldare/askdare/next';
+
+const acme: ModelAdapter = {
+  id: 'acme', // marks its native items and reports
+  version: '1.0.0', // change it when what the adapter sends changes
+  label: 'Acme',
+  capabilities: {
+    appendOnly: false,
+    inlineFiles: false,
+    modelSettings: ['model.reasoning.effort'],
+    model: () => ({ replies: 'after' }),
+  },
+  async *respond(call) {
+    // Send call.instructions, call.items and call.tools to Acme with call.signal, then:
+    yield { type: 'text', delta: 'Hello!' };
+    yield {
+      type: 'done',
+      stop: 'end',
+      items: [{ id: 'msg_1', type: 'message', role: 'assistant', parts: [{ type: 'text', text: 'Hello!' }] }],
+      usage: { inputTokens: 12, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 2, reasoningTokens: 0 },
+      model: call.model,
+    };
+  },
+  classify: () => ({ kind: 'temporary' }),
+  diagnose: async ({ model }) => [{ status: 'ok', title: `Acme has ${model}.` }],
+};
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  conversations: postgresConversations(),
+  provider: modelProvider(acme),
+});
+```
+
+- **What `modelProvider()` takes.** An object with `respond`, `classify` and `diagnose`, an `id` of lowercase letters, digits and hyphens (`openai` and `openrouter` are askdare's own), a one-line `version` and `label`, and `capabilities`. It throws a `TypeError` otherwise, without printing the adapter. It copies `id`, `version`, `label` and the capabilities' values once, so a later change to the adapter changes nothing. The adapter keeps its own key.
+- **What askdare keeps.** Budgets, tool argument checks, approvals, handoff, forms, reply options, guardrails, citations, the order of stored items and the protocol stay in core, as on OpenAI. The adapter turns one `ModelCall` into its provider's request, and the answer into `text`, `reasoning` and `call` events and one `done` with the items to store.
+- **What a call holds.** The bot's model, settings, instructions and output limit, the conversation as stored items with this adapter's own native items, every tool of the bot as JSON Schema on every call, `toolChoice: 'none'` on the last step with a `note` to send after the tool results, and `endUser`, the same pseudonym OpenAI gets. A native item's `covers` names the items its `data` stands for.
+- **The capabilities.** `appendOnly: true` for a provider that checks that a conversation is append-only, as Claude does: askdare then reads the instructions once per turn, places its notes after the visitor's messages, and leaves out a declined turn. `inlineFiles` says whether the adapter reads images and PDFs from your file store. `modelSettings` lists the settings it sends. `model(id)` says when a model may suggest replies.
+- **What is checked.** Only the text that was streamed is stored. Function calls run only when `done` stops with `tool_calls`. Native items are kept only for the adapter's own `id`, and only when their `covers` name items of the same `done`. An `end` without text is an `upstream_error`. Failures go through `classify`, and only its kind, status, code, request ID and advice are logged, never the error's message. `doctor` keeps at most 8 of the adapter's checks, and waits 20 seconds for them.
+- **Refused at startup**, with the same words as on OpenRouter: no conversation store of your own, `knowledge.vectorStoreId`, `webSearch`, `moderation` and `voice` unless [`services`](#voice-and-moderation-from-openai) names OpenAI for them, `limits.compactAt`, `eval.serviceTier`, attachments without `files` or on an adapter that reads no files, a model setting the adapter doesn't list, and a model its `capabilities.model()` throws for or gives no valid `replies`. With a provider function, the bot answers `bot_unavailable` instead when it first gets the adapter. The store and `files` are the exception: a provider function needs them at startup anyway. A case with graded checks answers that the provider path can't grade answers.
+
+**Test it with the contract suite.** `modelAdapterContract` from `@boldare/askdare/testing` runs an adapter through text, parallel calls, replay, every stop reason, a stream that breaks off, an abort and usage. Give it a fake of your provider's API that plays the scenario it asks for: `text`, `parallel_calls`, `replay`, `max_output_tokens`, `refusal` or `broken_stream`.
+
+```ts
+import { modelAdapterContract } from '@boldare/askdare/testing';
+import { describe, expect, it } from 'vitest';
+
+modelAdapterContract('acme', (scenario) => acmeAdapter({ fetch: fakeAcmeApi(scenario) }), {
+  describe,
+  it,
+  expect,
+  model: 'acme-model',
+});
+```
+
 ## What a provider must pass
 
 The rules are public and the same for every provider, whoever asks.

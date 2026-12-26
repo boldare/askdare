@@ -2,10 +2,12 @@ import type { ConversationItem } from 'openai/resources/conversations/items';
 import type { ResponseInputContent, ResponseInputItem } from 'openai/resources/responses/responses';
 import { missingAttachmentText } from '../attachments/missing';
 import { newItemId } from '../conversations/items';
+import { PAGE_CONTEXT_MARKER } from '../conversations/page-context';
 import type { StoredItem, StoredPart } from '../conversations/port';
 import type { InlineFile } from '../gateway';
-import { type CitationContext, textCitations, withConsulted } from './citations';
-import { PAGE_CONTEXT_MARKER, pageContextPart } from './page-context';
+import { withConsulted } from '../turn/consulted';
+import { type CitationContext, textCitations } from './citations';
+import { pageContextPart } from './page-context';
 
 /** What `pageContextPart` puts before the page's description. */
 const PAGE_CONTEXT_PREFIX = (pageContextPart('') as { text: string }).text;

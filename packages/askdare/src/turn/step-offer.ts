@@ -44,6 +44,12 @@ export const LAST_STEP_RULE =
 export const LAST_STEP_REFUSED =
   'Not run: no function could be called on the last step of the turn.';
 
+/**
+ * The output of a call to a function the step doesn't offer, on a port that sends every function
+ * on every call (`TurnPort.sendsEveryTool`). It never ran.
+ */
+export const NOT_OFFERED = "Not run: this function isn't available at this point of the turn.";
+
 /** Added to `LAST_STEP_RULE` when the last step may still run a hosted search. */
 export const LAST_STEP_SEARCH_RULE =
   'Search only for facts to answer with, never for a way to do what only a function does.';

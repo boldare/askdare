@@ -1,0 +1,632 @@
+import { inspect } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { z } from 'zod';
+import { type BotDefinition, defineBot } from '../bot/define-bot';
+import { memoryConversations } from '../conversations/memory';
+import type { ConversationStore, StoredItem } from '../conversations/port';
+import { memoryFiles } from '../files/memory';
+import {
+  FAKE_USAGE,
+  type FakeAdapterOptions,
+  type FakeStep,
+  scriptedAdapter,
+} from '../model/fake-adapter';
+import { modelProvider } from '../model/model-provider';
+import type { ModelAdapter } from '../model/port';
+import { openaiConversations } from '../openai/conversations';
+import { pageContextPart } from '../openai/page-context';
+import { EVAL_PROTOCOL } from '../protocol/eval';
+import type { ProtocolEvent } from '../protocol/events';
+import type { ChatUsageReport } from '../server/usage-report';
+import { defineTool } from '../tools/define-tool';
+import { LAST_STEP_RULE } from '../turn/step-offer';
+import {
+  accessToken,
+  doctor,
+  events,
+  message,
+  pending,
+  post,
+  SECRET,
+  settle,
+  tokens,
+} from './chat-test-kit';
+import {
+  type ChatErrorReport,
+  type ChatHandlerOptions,
+  createChatHandler,
+} from './create-chat-handler';
+
+vi.mock('next/server.js', () => ({
+  after: (work: Promise<unknown>) => {
+    pending.push(work);
+  },
+}));
+
+/*
+ * A bot on an adapter of its own (ADR-0047, decision 1), through createChatHandler: what is
+ * refused at startup, and a turn as a visitor sees it.
+ */
+
+const MODEL = 'acme-model';
+const MARKER = 'Vt6Hn2Rk8Lw4Qz';
+
+const definition = (id: string, extra: Partial<BotDefinition> = {}) =>
+  defineBot({ id, model: MODEL, instructions: 'Be brief.', ...extra } as BotDefinition);
+
+const support = definition('support');
+
+let reports: ChatErrorReport[];
+let fetched: MockInstance<typeof fetch>;
+
+beforeEach(() => {
+  pending.length = 0;
+  reports = [];
+  fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    throw new Error('No request leaves the test.');
+  });
+  vi.stubEnv('NODE_ENV', 'test');
+  vi.stubEnv('CHAT_SECRET', SECRET);
+  vi.stubEnv('CHAT_SECRET_PREVIOUS', '');
+  vi.stubEnv('IDENTITY_SECRET', '');
+  vi.stubEnv('ASKDARE_DISABLED', '');
+  vi.stubEnv('OPENAI_API_KEY', '');
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+const acme = (script: readonly FakeStep[] = [], options: FakeAdapterOptions = {}) =>
+  scriptedAdapter(script, { id: 'acme', label: 'Acme', ...options });
+
+type Loose = { readonly [K in keyof ChatHandlerOptions]?: ChatHandlerOptions[K] | undefined };
+
+interface Refusal {
+  readonly bot?: Partial<BotDefinition>;
+  readonly options?: Loose;
+  readonly adapter?: FakeAdapterOptions;
+  readonly error: RegExp;
+}
+
+const refusals: [string, Refusal][] = [
+  [
+    'knowledge.vectorStoreId',
+    { bot: { knowledge: { vectorStoreId: 'vs_1' } }, error: /knowledge\.vectorStoreId/ },
+  ],
+  ['webSearch', { bot: { webSearch: { when: 'always' } }, error: /webSearch/ }],
+  ['moderation', { bot: { moderation: { model: 'omni-moderation' } }, error: /moderation/ }],
+  ['voice', { bot: { voice: { model: 'gpt-transcribe' } }, error: /voice/ }],
+  [
+    'attachments on an adapter that reads no files',
+    {
+      bot: { attachments: {} },
+      options: { files: { store: memoryFiles() } },
+      adapter: { inlineFiles: false },
+      error: /attachments/,
+    },
+  ],
+  ['limits.compactAt', { bot: { limits: { compactAt: 50_000 } }, error: /limits\.compactAt/ }],
+  [
+    'a model setting the adapter does not list',
+    {
+      bot: { model: { id: MODEL, verbosity: 'low' } },
+      adapter: { modelSettings: ['model.reasoning.effort'] },
+      error: /model\.verbosity/,
+    },
+  ],
+  ['eval.serviceTier', { options: { eval: { serviceTier: 'flex' } }, error: /eval\.serviceTier/ }],
+  [
+    'a model whose capabilities.model() throws',
+    {
+      adapter: {
+        model: () => {
+          throw new Error(`No such model ${MARKER}.`);
+        },
+      },
+      error: /capabilities\.model\(\)/,
+    },
+  ],
+  [
+    'a model with no valid replies',
+    {
+      adapter: { model: () => ({ replies: 'sometimes' }) as never },
+      error: /capabilities\.model\(\)/,
+    },
+  ],
+];
+
+/** Refusals that a provider function meets at startup already, as with openai(). */
+const startupOnly: [string, Refusal][] = [
+  ['no conversations', { options: { conversations: undefined }, error: /conversation store/ }],
+  [
+    'openaiConversations()',
+    { options: { conversations: openaiConversations() }, error: /conversations/ },
+  ],
+  ['attachments without files', { bot: { attachments: {} }, error: /Bot "support".*attachments/s }],
+];
+
+describe('a bot on a single adapter (ADR-0042, decision 4)', () => {
+  it.each([...startupOnly, ...refusals])('is refused at startup with %s', (_, refusal) => {
+    const create = () =>
+      createChatHandler({
+        bots: [definition('support', refusal.bot)],
+        conversations: memoryConversations(),
+        provider: modelProvider(acme([], refusal.adapter)),
+        ...refusal.options,
+      } as ChatHandlerOptions);
+    expect(create).toThrow(TypeError);
+    expect(create).toThrow(/Bot "support"/);
+    expect(create).toThrow(refusal.error);
+    try {
+      create();
+    } catch (error) {
+      expect(String(error)).not.toContain(MARKER);
+    }
+  });
+
+  it('refuses openaiApiKey beside it', () => {
+    expect(() =>
+      createChatHandler({
+        bots: [support],
+        conversations: memoryConversations(),
+        provider: modelProvider(acme()),
+        openaiApiKey: 'sk-proj-x',
+      }),
+    ).toThrow(/openaiApiKey and provider/);
+  });
+
+  it('takes eval.grader, and refuses graded cases as a path that cannot grade', async () => {
+    const { POST } = createChatHandler({
+      bots: [support],
+      conversations: memoryConversations(),
+      provider: modelProvider(acme([[{ type: 'text', delta: 'Hi' }]])),
+      eval: { grader: { model: 'acme-grader' } },
+    });
+    const token = (await (await tokens()).issueEval()).token;
+    const response = await POST(
+      post(
+        '/eval',
+        {
+          protocol: EVAL_PROTOCOL,
+          bot: 'support',
+          language: 'en',
+          case: { id: 'greeting/hello', turns: ['Hello'], expect: { answerLanguage: true } },
+        },
+        { authorization: `Bearer ${token}` },
+      ),
+    );
+    expect(JSON.stringify(await response.json())).toContain(
+      'This app’s model provider path cannot grade answers.',
+    );
+  });
+});
+
+describe('a bot that gets an adapter from a provider function', () => {
+  it.each(startupOnly)('is refused at startup with %s, as with openai()', (_, refusal) => {
+    expect(() =>
+      createChatHandler({
+        bots: [definition('support', refusal.bot)],
+        conversations: memoryConversations(),
+        provider: () => modelProvider(acme([], refusal.adapter)),
+        ...refusal.options,
+      } as ChatHandlerOptions),
+    ).toThrow(TypeError);
+  });
+
+  it.each(refusals)(
+    'answers bot_unavailable with %s, from its first message',
+    async (_, refusal) => {
+      const adapter = acme([[{ type: 'text', delta: 'Hi' }]], refusal.adapter);
+      const handle = modelProvider(adapter);
+      const { POST } = createChatHandler({
+        bots: [definition('support', refusal.bot)],
+        conversations: memoryConversations(),
+        provider: () => handle,
+        onError: (report) => void reports.push(report),
+        ...refusal.options,
+      } as ChatHandlerOptions);
+      for (const _turn of [1, 2]) {
+        const response = await message(POST, 'support');
+        expect(response.status).toBe(503);
+      }
+      await settle();
+      expect(adapter.calls).toHaveLength(0);
+      expect(reports).toHaveLength(2);
+      for (const report of reports) {
+        expect(report.code).toBe('bot_unavailable');
+        expect(report.message).toContain('Bot "support"');
+        expect(report.message).toMatch(refusal.error);
+        expect(report.message).not.toContain(MARKER);
+      }
+    },
+  );
+});
+
+it('answers bot_unavailable for a conversation store that keeps conversations at the provider', async () => {
+  const items = memoryConversations();
+  const store: ConversationStore = {
+    ...items,
+    name: 'provider-kept',
+    create: (owner, signal) => items.create(owner, signal),
+    context: async () => ({ kind: 'provider', provider: 'acme-store', ref: 'conv_1', version: 0 }),
+  };
+  const adapter = acme([[{ type: 'text', delta: 'Hi' }]]);
+  const { POST } = createChatHandler({
+    bots: [support],
+    conversations: store,
+    provider: modelProvider(adapter),
+    onError: (report) => void reports.push(report),
+  });
+  const streamed = await events(await message(POST, 'support'));
+  await settle();
+  expect(streamed).toContainEqual(
+    expect.objectContaining({ type: 'error', code: 'bot_unavailable' }),
+  );
+  expect(reports[0]?.code).toBe('bot_unavailable');
+  expect(adapter.calls).toHaveLength(0);
+});
+
+describe('a turn on an adapter', () => {
+  const execute = vi.fn(({ city }: { city: string }) => ({ city, tempC: 12 }));
+  const weather = defineTool({
+    name: 'get_weather',
+    description: 'Current weather for a city.',
+    input: z.object({ city: z.string() }),
+    execute,
+  });
+  const bot = definition('support', {
+    tools: [weather],
+    widget: { replies: 'suggest' },
+    limits: { maxSteps: 2 },
+    pageContext: true,
+  });
+  const script: FakeStep[] = [
+    [
+      { type: 'reasoning', delta: `Thinking about ${MARKER}.` },
+      { type: 'call', callId: 'call_1', name: 'get_weather' },
+      {
+        type: 'done',
+        stop: 'tool_calls',
+        items: [
+          {
+            id: 'c_1',
+            type: 'call',
+            callId: 'call_1',
+            name: 'get_weather',
+            arguments: '{"city":"Oslo"}',
+          },
+          {
+            id: 'c_2',
+            type: 'call',
+            callId: 'call_2',
+            name: 'get_weather',
+            arguments: '{"city":5}',
+          },
+          {
+            id: 'n_1',
+            type: 'native',
+            provider: 'acme',
+            family: MODEL,
+            covers: ['c_1', 'c_2'],
+            data: { turn: 1 },
+          },
+        ],
+        usage: FAKE_USAGE,
+        model: `${MODEL}-2026`,
+      },
+    ],
+    [
+      { type: 'text', delta: 'It is 12 °C ' },
+      { type: 'text', delta: 'in Oslo.' },
+      {
+        type: 'done',
+        stop: 'end',
+        items: [
+          {
+            id: 'm_1',
+            type: 'message',
+            role: 'assistant',
+            parts: [{ type: 'text', text: 'It is 12 °C in Oslo.' }],
+          },
+          {
+            id: 'n_2',
+            type: 'native',
+            provider: 'acme',
+            family: MODEL,
+            covers: ['m_1'],
+            data: { turn: 2 },
+          },
+        ],
+        usage: FAKE_USAGE,
+        model: `${MODEL}-2026`,
+      },
+    ],
+  ];
+
+  async function run() {
+    execute.mockClear();
+    const store = memoryConversations();
+    const created = vi.spyOn(store, 'create');
+    const usage: ChatUsageReport[] = [];
+    const adapter = acme(script);
+    const { POST } = createChatHandler({
+      bots: [bot],
+      conversations: store,
+      provider: modelProvider(adapter),
+      onUsage: (report) => void usage.push(report),
+    });
+    const token = await accessToken(POST, 'support');
+    const response = await POST(
+      post(
+        '/messages',
+        { botId: 'support', text: 'Weather in Oslo?', context: 'Weather page' },
+        { authorization: `Bearer ${token}` },
+      ),
+    );
+    const streamed: ProtocolEvent[] = await events(response);
+    await settle();
+    const conversationId = await created.mock.results[0]?.value;
+    const items: readonly StoredItem[] = (await store.page(String(conversationId))).items;
+    return { adapter, streamed, items, usage };
+  }
+
+  it('streams the text and only the state of reasoning', async () => {
+    const { streamed } = await run();
+    expect(streamed.map((event) => (event.type === 'text.delta' ? event.delta : '')).join('')).toBe(
+      'It is 12 °C in Oslo.',
+    );
+    expect(
+      streamed.filter((event) => event.type === 'reasoning').map((event) => event.state),
+    ).toEqual(['started', 'done']);
+    expect(JSON.stringify(streamed)).not.toContain(MARKER);
+  });
+
+  it('runs the call whose arguments Zod accepts, and sends its output on the next call', async () => {
+    const { adapter } = await run();
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0]?.[0]).toEqual({ city: 'Oslo' });
+    const outputs = adapter.calls[1]?.items.filter((item) => item.type === 'call_output');
+    expect(outputs?.map((item) => item.type === 'call_output' && item.callId)).toEqual([
+      'call_1',
+      'call_2',
+    ]);
+    expect(outputs?.[0]).toMatchObject({ output: expect.stringContaining('12') });
+  });
+
+  it('sends every tool on every call, and toolChoice none with the rule only on the last', async () => {
+    const { adapter } = await run();
+    expect(adapter.calls.map((sent) => sent.tools.map((tool) => tool.name))).toEqual([
+      ['get_weather', 'suggest_replies'],
+      ['get_weather', 'suggest_replies'],
+    ]);
+    expect(adapter.calls.map((sent) => [sent.toolChoice, sent.note])).toEqual([
+      ['auto', undefined],
+      ['none', LAST_STEP_RULE],
+    ]);
+  });
+
+  it("sends the turn's pseudonym, never the visitor's ID, and the page as OpenAI gets it", async () => {
+    const { adapter, usage } = await run();
+    const endUsers = adapter.calls.map((sent) => sent.endUser);
+    expect(endUsers).toEqual([usage[0]?.visitor, usage[0]?.visitor]);
+    expect(endUsers[0]).not.toMatch(/^v_/);
+    const page = (pageContextPart('Weather page') as { text: string }).text;
+    expect(JSON.stringify(adapter.calls[0]?.items)).toContain(JSON.stringify(page).slice(1, -1));
+  });
+
+  it('stores the messages, calls and outputs, with each native item covering its stored items', async () => {
+    const { items } = await run();
+    expect(items.map((item) => item.type)).toEqual([
+      'message',
+      'call',
+      'call',
+      'native',
+      'call_output',
+      'call_output',
+      'message',
+      'native',
+    ]);
+    const [, first, second, callsNative, , , answer, answerNative] = items;
+    expect(callsNative).toMatchObject({
+      provider: 'acme',
+      covers: [first?.id, second?.id],
+      data: { turn: 1 },
+    });
+    expect(answerNative).toMatchObject({
+      provider: 'acme',
+      covers: [answer?.id],
+      data: { turn: 2 },
+    });
+    expect(answer).toMatchObject({
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'It is 12 °C in Oslo.' }],
+    });
+  });
+
+  it("reports the adapter's ID as the provider, with each step", async () => {
+    const { usage } = await run();
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({
+      provider: 'acme',
+      steps: 2,
+      model: `${MODEL}-2026`,
+      outcome: 'completed',
+    });
+  });
+});
+
+describe('an adapter that renames itself after modelProvider()', () => {
+  /** What the conversation held before the turn: native items of OpenAI and of the adapter. */
+  const history: StoredItem[] = [
+    { id: 'h_u', type: 'message', role: 'user', parts: [{ type: 'text', text: 'Earlier.' }] },
+    { id: 'h_a', type: 'message', role: 'assistant', parts: [{ type: 'text', text: 'Noted.' }] },
+    { id: 'h_openai', type: 'native', provider: 'openai', family: MODEL, data: { by: 'openai' } },
+    { id: 'h_first', type: 'native', provider: 'acme', family: MODEL, data: { by: 'acme' } },
+  ];
+  const script: FakeStep[] = [
+    [
+      { type: 'text', delta: 'Hello ' },
+      { type: 'text', delta: 'again!' },
+      {
+        type: 'done',
+        stop: 'end',
+        items: [
+          {
+            id: 'm_1',
+            type: 'message',
+            role: 'assistant',
+            parts: [{ type: 'text', text: 'Hello again!' }],
+          },
+          {
+            id: 'n_first',
+            type: 'native',
+            provider: 'acme',
+            covers: ['m_1'],
+            data: { by: 'acme' },
+          },
+          {
+            id: 'n_taken',
+            type: 'native',
+            provider: 'openai',
+            covers: ['m_1'],
+            data: { by: 'openai' },
+          },
+        ],
+        usage: FAKE_USAGE,
+        model: `${MODEL}-2026`,
+      },
+    ],
+  ];
+
+  it.each(['a single handle', 'a provider function'])(
+    'keeps its first ID in what it gets, stores and reports, through %s',
+    async (how) => {
+      const items = memoryConversations();
+      const created: string[] = [];
+      const store: ConversationStore = {
+        ...items,
+        create: async (owner, signal) => {
+          const id = await items.create(owner, signal);
+          await items.append(id, history);
+          created.push(id);
+          return id;
+        },
+      };
+      const adapter = acme(script);
+      const handle = modelProvider(adapter);
+      Object.assign(adapter, { id: 'openai', label: 'OpenAI' });
+      const usage: ChatUsageReport[] = [];
+      const { POST } = createChatHandler({
+        bots: [support],
+        conversations: store,
+        provider: how === 'a single handle' ? handle : () => handle,
+        onUsage: (report) => void usage.push(report),
+      });
+
+      await events(await message(POST, 'support'));
+      await settle();
+
+      const sent = adapter.calls[0]?.items.map((item) => item.id) ?? [];
+      expect(sent).toContain('h_first');
+      expect(sent).not.toContain('h_openai');
+      const stored = (await items.page(String(created[0]))).items;
+      const appended = stored.filter((item) => !history.some((each) => each.id === item.id));
+      expect(appended.flatMap((item) => (item.type === 'native' ? [item.provider] : []))).toEqual([
+        'acme',
+      ]);
+      expect(usage).toHaveLength(1);
+      expect(usage[0]).toMatchObject({ provider: 'acme' });
+    },
+  );
+});
+
+describe("an adapter's error messages", () => {
+  const show = (value: unknown): string => inspect(value, { depth: Number.POSITIVE_INFINITY });
+  const failing = (): ModelAdapter =>
+    acme(
+      [
+        [
+          { type: 'text', delta: 'Hel' },
+          { type: 'throw', error: new Error(`Upstream said ${MARKER}.`) },
+        ],
+      ],
+      {
+        // What a provider's error body may hold, quoting the conversation, in fields that are logged.
+        classify: () => ({
+          kind: 'temporary',
+          status: 500,
+          code: `api error for ${MARKER}`,
+          requestId: `req ${MARKER}`,
+        }),
+        diagnose: async () => {
+          throw new Error(`The key ${MARKER} is wrong.`);
+        },
+      },
+    );
+
+  it.each(['production', 'development'])(
+    'show up nowhere with NODE_ENV=%s',
+    async (environment) => {
+      vi.stubEnv('NODE_ENV', environment);
+      const seen: string[] = [];
+      for (const level of ['error', 'warn', 'log', 'info', 'debug'] as const) {
+        vi.spyOn(console, level).mockImplementation(
+          (...args: unknown[]) => void seen.push(show(args)),
+        );
+      }
+      for (const hooks of [true, false]) {
+        for (const provider of [modelProvider(failing()), () => modelProvider(failing())]) {
+          const { POST } = createChatHandler({
+            bots: [support],
+            conversations: memoryConversations(),
+            provider,
+            ...(hooks
+              ? {
+                  onError: (report) => void seen.push(show(report)),
+                  onUsage: (report) => void seen.push(show(report)),
+                }
+              : {}),
+          });
+          for (const response of [await message(POST, 'support'), await doctor(POST)]) {
+            seen.push(
+              String(response.status),
+              show([...response.headers.entries()]),
+              await response.text(),
+            );
+          }
+          await settle();
+        }
+      }
+      const everything = seen.join('\n');
+      expect(everything).toContain('upstream_error');
+      expect(everything).toContain('Acme failed the request (HTTP 500).');
+      expect(everything).toContain("Could not run Acme's checks (Error).");
+      expect(everything).not.toContain(MARKER);
+    },
+  );
+});
+
+describe('the doctor on an adapter', () => {
+  it("shows the adapter's checks after the provider function's pick", async () => {
+    const { POST } = createChatHandler({
+      bots: [support],
+      conversations: memoryConversations(),
+      provider: () =>
+        modelProvider(
+          acme([], { diagnose: async () => [{ status: 'ok', title: 'Acme has acme-model.' }] }),
+        ),
+    });
+    const report = (await (await doctor(POST)).json()) as {
+      bots: { checks: { title: string }[] }[];
+    };
+    const titles = report.bots[0]?.checks.map((check) => check.title) ?? [];
+    const picked = titles.indexOf('The provider resolver picks Acme for this bot.');
+    expect(picked).toBeGreaterThanOrEqual(0);
+    expect(titles[picked + 1]).toBe('Acme has acme-model.');
+    expect(fetched).not.toHaveBeenCalled();
+  });
+});
