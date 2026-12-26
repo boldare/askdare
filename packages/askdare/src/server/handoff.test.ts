@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminCountEvent } from '../admin/port';
-import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
+import {
+  type Bot,
+  type BotDefinition,
+  createBot,
+  type HandoffConfig,
+  type HandoffUnavailable,
+} from '../bot/define-bot';
 import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import type { ConversationStore } from '../conversations/port';
@@ -1092,5 +1098,529 @@ describe('POST /forms', () => {
       expect(text).toContain('[askdare:form-values]\\nThema: demo');
     };
     await again(handler, visitor);
+  });
+});
+
+describe('while nobody is available (ADR-0056)', () => {
+  const note = defineForm({
+    name: 'note',
+    model: false,
+    title: 'Leave us a message',
+    fields: [
+      { name: 'email', type: 'email', label: 'Email', required: true },
+      { name: 'message', type: 'textarea', label: 'Message' },
+    ],
+  });
+  const WORDS = {
+    message: 'We answer on weekdays from 9:00.',
+    link: { url: 'https://example.com/book', label: 'Book a call' },
+  };
+  type Answer = {
+    state: string;
+    form?: { name: string; handle: string; purpose: string };
+    message?: string;
+    link?: { url: string; label: string };
+  };
+  const ask = async (handler: RequestHandler, visitor: Visitor, locale?: string) =>
+    (await (
+      await handler(
+        post(
+          '/handoff',
+          { botId: 'support', resumeToken: visitor.resumeToken, ...(locale ? { locale } : {}) },
+          visitor.auth,
+        ),
+      )
+    ).json()) as Answer;
+  const unavailableBot = (unavailable: HandoffUnavailable, handoff: HandoffConfig = {}) =>
+    define({
+      handoff: { form: 'contact', available: () => false, unavailable, ...handoff },
+      forms: [contact, note],
+    });
+  const conversationOf = async (visitor: Visitor): Promise<string> =>
+    (await tokens.verifyResume(visitor.resumeToken, 'support')).conversationId;
+  /** The model's call, stored with its output as the turn stores it. */
+  async function modelCall(request: TurnRequest) {
+    const callId = `call_${turns.length}`;
+    const json = '{"reason":"visitor_asked"}';
+    const result = await request.handoff?.run({ callId, arguments: json });
+    if (!result) throw new Error('no handoff in this turn');
+    const { state, form, ...words } = result;
+    await request.conversations.append(request.conversationId, [
+      { id: newItemId(), type: 'call', callId, name: 'handoff', arguments: json },
+      {
+        id: newItemId(),
+        type: 'call_output',
+        callId,
+        output: handoffOutput(state, form, request.context.locale, words),
+      },
+    ]);
+    return result;
+  }
+  const offers = (events: readonly ProtocolEvent[]) =>
+    events.flatMap((event) => (event.type === 'handoff.offer' ? [event.offered] : []));
+
+  describe('the outcome of a press and of a call', () => {
+    it("shows the bot's handoff form for a message by default, with the words", async () => {
+      const handler = makeHandler([unavailableBot({ message: WORDS.message, link: WORDS.link })]);
+      const visitor = await converse(handler);
+      const answer = await ask(handler, visitor);
+      expect(answer).toEqual({
+        state: 'requested',
+        form: { name: 'contact', handle: expect.any(String), purpose: 'message' },
+        ...WORDS,
+      });
+      expect((await history(handler, visitor)).messages[1]).toMatchObject({
+        handoff: { state: 'requested', ...WORDS },
+        forms: [{ name: 'contact', purpose: 'message', state: 'open' }],
+      });
+    });
+
+    it('shows another form for a message, whose values reach onLead, and keeps the words after it', async () => {
+      const handler = makeHandler([unavailableBot({ form: 'note', message: WORDS.message })]);
+      const visitor = await converse(handler);
+      const answer = await ask(handler, visitor);
+      expect(answer).toMatchObject({
+        form: { name: 'note', purpose: 'message' },
+        message: WORDS.message,
+      });
+      const response = await submit(handler, visitor, answer.form?.handle ?? '', {
+        email: SECRET_EMAIL,
+        message: SECRET_TEXT,
+      });
+      expect(await response.json()).toEqual({ state: 'sent', handoff: 'saved' });
+      expect(leads).toEqual([
+        expect.objectContaining({
+          form: 'note',
+          source: expect.objectContaining({ why: 'unavailable' }),
+        }),
+      ]);
+      expect((await history(handler, visitor)).messages[1]).toMatchObject({
+        handoff: { state: 'saved', message: WORDS.message },
+        forms: [{ name: 'note', state: 'sent' }],
+      });
+    });
+
+    it('ends unavailable with form: false, gives the count back and notes the words', async () => {
+      const handler = makeHandler([unavailableBot({ form: false, ...WORDS })]);
+      const visitor = await converse(handler);
+      expect(await ask(handler, visitor)).toEqual({ state: 'unavailable', ...WORDS });
+      // Not limited: the first one's count was given back.
+      expect(await ask(handler, visitor)).toEqual({ state: 'unavailable', ...WORDS });
+      expect(counts).toEqual([
+        expect.objectContaining({ kind: 'handoff', state: 'unavailable' }),
+        expect.objectContaining({ kind: 'handoff', state: 'unavailable' }),
+      ]);
+      expect((await history(handler, visitor)).messages[1]?.handoff).toEqual({
+        state: 'unavailable',
+        ...WORDS,
+      });
+    });
+
+    it('resolves a message per language with the locale of POST /handoff, and keeps it after a switch', async () => {
+      const handler = makeHandler([
+        unavailableBot({
+          form: false,
+          message: { en: 'Back at 9.', pl: 'Wracamy o 9.' },
+          link: { url: WORDS.link.url, label: { en: 'Book', pl: 'Umów' } },
+        }),
+      ]);
+      const visitor = await converse(handler);
+      expect(await ask(handler, visitor, 'pl-PL')).toEqual({
+        state: 'unavailable',
+        message: 'Wracamy o 9.',
+        link: { url: WORDS.link.url, label: 'Umów' },
+      });
+      // The page reloads in English: the words stay as they were read.
+      expect((await history(handler, visitor)).messages[1]?.handoff).toEqual({
+        state: 'unavailable',
+        message: 'Wracamy o 9.',
+        link: { url: WORDS.link.url, label: 'Umów' },
+      });
+      expect(await ask(handler, visitor)).toMatchObject({ message: 'Back at 9.' });
+    });
+
+    it('calls the functions with what available gets, and takes undefined as no link', async () => {
+      const contexts: unknown[] = [];
+      const handler = makeHandler([
+        unavailableBot({
+          form: false,
+          message: (context) => {
+            contexts.push(context);
+            return `Back at 9, ${context.locale}.`;
+          },
+          link: () => undefined,
+        }),
+      ]);
+      const visitor = await converse(handler);
+      expect(await ask(handler, visitor, 'de')).toEqual({
+        state: 'unavailable',
+        message: 'Back at 9, de.',
+      });
+      expect(contexts).toEqual([{ bot: 'support', locale: 'de' }]);
+      expect(errors).toEqual([]);
+    });
+
+    it('gives a link function’s result alone, and the default text', async () => {
+      const handler = makeHandler([unavailableBot({ form: false, link: async () => WORDS.link })]);
+      const visitor = await converse(handler);
+      expect(await ask(handler, visitor)).toEqual({ state: 'unavailable', link: WORDS.link });
+    });
+
+    it("gives the model's call the same form, words and link", async () => {
+      const handler = makeHandler([unavailableBot({ form: 'note', ...WORDS })]);
+      let result: unknown;
+      script = async (request) => {
+        result = await modelCall(request);
+      };
+      const visitor = await converse(handler);
+      expect(result).toEqual({
+        state: 'requested',
+        form: { name: 'note', handle: expect.any(String), purpose: 'message' },
+        ...WORDS,
+      });
+      expect((await history(handler, visitor)).messages[1]).toMatchObject({
+        handoff: { state: 'requested', ...WORDS },
+        forms: [{ name: 'note', purpose: 'message', state: 'open' }],
+      });
+    });
+
+    it("ends the model's call unavailable with form: false, and gives its count back", async () => {
+      const handler = makeHandler([unavailableBot({ form: false, message: WORDS.message })]);
+      const states: unknown[] = [];
+      script = async (request) => {
+        expect(request.handoff?.offered).toBe(true);
+        states.push(await modelCall(request));
+      };
+      const visitor = await converse(handler);
+      await again(handler, visitor);
+      expect(states).toEqual([
+        { state: 'unavailable', message: WORDS.message },
+        { state: 'unavailable', message: WORDS.message },
+      ]);
+    });
+
+    it('shows the form for a message to a signed-in visitor with an email', async () => {
+      const handler = makeHandler([unavailableBot({ form: 'note' })]);
+      const identityToken = await identity({ sub: 'u1', email: 'user@example.com' });
+      const visitor = await converse(handler, { identityToken });
+      expect(await ask(handler, visitor)).toMatchObject({
+        state: 'requested',
+        form: { name: 'note', purpose: 'message' },
+      });
+    });
+
+    it('changes nothing while someone is available', async () => {
+      const handler = makeHandler([
+        unavailableBot({ form: 'note', ...WORDS }, { available: () => true }),
+      ]);
+      const visitor = await converse(handler);
+      expect(await ask(handler, visitor)).toEqual({
+        state: 'requested',
+        form: { name: 'contact', handle: expect.any(String), purpose: 'handoff' },
+      });
+    });
+  });
+
+  describe('a second press on an open, unsent form (decision 2)', () => {
+    it('answers with that form, a fresh handle and its words: no hook, no count, no note', async () => {
+      const available = vi.fn(() => false);
+      const handler = makeHandler([
+        define({
+          handoff: { form: 'contact', available, unavailable: { form: 'note', ...WORDS } },
+          forms: [contact, note],
+        }),
+      ]);
+      const visitor = await converse(handler);
+      const first = await ask(handler, visitor);
+      const stored = (await conversations.page(await conversationOf(visitor))).items.length;
+      const before = { available: available.mock.calls.length, counts: counts.length };
+      const second = await ask(handler, visitor);
+      expect(second).toEqual({
+        state: 'requested',
+        form: { name: 'note', handle: expect.any(String), purpose: 'message' },
+        ...WORDS,
+      });
+      expect(second.form?.handle).not.toBe(first.form?.handle);
+      expect(available.mock.calls.length).toBe(before.available);
+      expect(counts.length).toBe(before.counts);
+      expect((await conversations.page(await conversationOf(visitor))).items).toHaveLength(stored);
+      expect(handoffs).toEqual([]);
+      const response = await submit(handler, visitor, second.form?.handle ?? '', {
+        email: SECRET_EMAIL,
+      });
+      expect(await response.json()).toEqual({ state: 'sent', handoff: 'saved' });
+      expect(await ask(handler, visitor)).toEqual({ state: 'limited' });
+    });
+
+    it('answers with an open contact form too, for a bot without the option', async () => {
+      const handler = makeHandler([define({ handoff: { form: 'contact' }, forms: [contact] })]);
+      const visitor = await converse(handler);
+      await ask(handler, visitor);
+      expect(await ask(handler, visitor)).toEqual({
+        state: 'requested',
+        form: { name: 'contact', handle: expect.any(String), purpose: 'handoff' },
+      });
+      expect(handoffs).toEqual([]);
+    });
+
+    it("answers with the model's open form", async () => {
+      const handler = makeHandler([unavailableBot({ form: 'note', message: WORDS.message })]);
+      script = async (request) => {
+        await modelCall(request);
+      };
+      const visitor = await converse(handler);
+      expect(await ask(handler, visitor)).toEqual({
+        state: 'requested',
+        form: { name: 'note', handle: expect.any(String), purpose: 'message' },
+        message: WORDS.message,
+      });
+    });
+
+    it('takes the steps as before when the history read fails, and reports it by class name', async () => {
+      let failing = false;
+      const page = conversations.page.bind(conversations);
+      conversations.page = async (...args) => {
+        if (failing) throw new TypeError(SECRET_TEXT);
+        return page(...args);
+      };
+      const handler = makeHandler([
+        define({ handoff: { form: 'contact', available: () => false }, forms: [contact] }),
+      ]);
+      const visitor = await converse(handler);
+      await ask(handler, visitor);
+      failing = true;
+      expect(await ask(handler, visitor)).toEqual({ state: 'limited' });
+      expect(errors).toEqual([
+        'internal_error: The history could not be read for a request for a person: TypeError.',
+      ]);
+      expectNoValues(SECRET_TEXT);
+    });
+  });
+
+  describe('hide, and the check beside the turn', () => {
+    it('sends no event and asks nobody during a turn or a history read without hide', async () => {
+      const available = vi.fn(() => false);
+      const bots = [
+        define({ handoff: { available } }),
+        define({ handoff: { available, unavailable: {} } }),
+        define({ handoff: { available, unavailable: { hide: false } } }),
+      ];
+      for (const bot of bots) {
+        const handler = makeHandler([bot]);
+        const visitor = await converse(handler);
+        expect(offers(visitor.events)).toEqual([]);
+        expect(await history(handler, visitor)).not.toHaveProperty('handoff');
+        expect(JSON.stringify(visitor.events)).not.toContain('"link"');
+      }
+      expect(available).not.toHaveBeenCalled();
+    });
+
+    it('with true, hides the tool once the check says nobody, asks once, and says so in the event', async () => {
+      const available = vi.fn(() => false);
+      const handler = makeHandler([
+        define({ handoff: { available, unavailable: { hide: true } } }),
+      ]);
+      let hidden: boolean | undefined;
+      script = async (request) => {
+        hidden = request.handoff?.hidden?.();
+      };
+      const visitor = await converse(handler);
+      expect(hidden).toBe(true);
+      expect(available).toHaveBeenCalledTimes(1);
+      expect(available).toHaveBeenCalledWith({ bot: 'support', locale: 'en' });
+      expect(offers(visitor.events)).toEqual([false]);
+      expect(visitor.events.map((event) => event.type).slice(-2)).toEqual([
+        'handoff.offer',
+        'message.end',
+      ]);
+    });
+
+    it("with 'button', keeps the tool and says no person is offered", async () => {
+      const handler = makeHandler([
+        define({ handoff: { available: () => false, unavailable: { hide: 'button' } } }),
+      ]);
+      let hidden: boolean | undefined = true;
+      script = async (request) => {
+        hidden = request.handoff?.hidden?.();
+      };
+      const visitor = await converse(handler);
+      expect(hidden).toBeUndefined();
+      expect(offers(visitor.events)).toEqual([false]);
+    });
+
+    it('says a person is offered while someone is available, and keeps the tool', async () => {
+      const handler = makeHandler([
+        define({ handoff: { available: () => true, unavailable: { hide: true } } }),
+      ]);
+      let hidden: boolean | undefined;
+      script = async (request) => {
+        hidden = request.handoff?.hidden?.();
+      };
+      const visitor = await converse(handler);
+      expect(hidden).toBe(false);
+      expect(offers(visitor.events)).toEqual([true]);
+    });
+
+    it('counts a check that throws as nobody, reported by class name', async () => {
+      const handler = makeHandler([
+        define({
+          handoff: {
+            available: () => {
+              throw new RangeError(SECRET_TEXT);
+            },
+            unavailable: { hide: true },
+          },
+        }),
+      ]);
+      const visitor = await converse(handler);
+      expect(offers(visitor.events)).toEqual([false]);
+      expect(errors).toEqual(['internal_error: The handoff.available hook failed: RangeError.']);
+      expectNoValues(SECRET_TEXT);
+    });
+
+    it('sends the event to a bot whose model may not hand off', async () => {
+      const handler = makeHandler([
+        define({ handoff: { model: false, available: () => false, unavailable: { hide: true } } }),
+      ]);
+      expect(offers((await converse(handler)).events)).toEqual([false]);
+    });
+
+    it('lets the press decide when someone came or left after the answer', async () => {
+      let open = false;
+      const handler = makeHandler([
+        define({
+          handoff: { available: () => open, unavailable: { hide: true, form: false, ...WORDS } },
+        }),
+      ]);
+      const visitor = await converse(handler);
+      expect(offers(visitor.events)).toEqual([false]);
+      open = true;
+      expect(await ask(handler, visitor)).toEqual({ state: 'sent' });
+      const other = await converse(handler);
+      expect(offers(other.events)).toEqual([true]);
+      open = false;
+      // Sent though the last event said a person is offered, or not: the steps run again.
+      expect(await ask(handler, other)).toEqual({ state: 'unavailable', ...WORDS });
+    });
+
+    it('answers the latest history page with a fresh check, and no older page', async () => {
+      let open = false;
+      const handler = makeHandler([
+        define({ handoff: { available: () => open, unavailable: { hide: true } } }),
+      ]);
+      const visitor = await converse(handler);
+      expect((await history(handler, visitor)).handoff).toEqual({ offered: false });
+      open = true;
+      expect((await history(handler, visitor)).handoff).toEqual({ offered: true });
+      const id = await conversationOf(visitor);
+      for (let index = 0; index < 60; index += 1) {
+        await conversations.append(id, [
+          visitorItem({ text: `Question ${index}` }),
+          {
+            id: newItemId(),
+            type: 'message',
+            role: 'assistant',
+            parts: [{ type: 'text', text: `Answer ${index}` }],
+          },
+        ]);
+      }
+      const latest = await history(handler, visitor);
+      expect(latest.before).toEqual(expect.any(String));
+      const older = await handler(
+        post(
+          '/history',
+          { botId: 'support', resumeToken: visitor.resumeToken, before: latest.before },
+          visitor.auth,
+        ),
+      );
+      expect(await older.json()).not.toHaveProperty('handoff');
+    });
+  });
+
+  it('refuses an invalid locale in POST /handoff, as POST /live does', async () => {
+    const handler = makeHandler([unavailableBot({ form: false })]);
+    const visitor = await converse(handler);
+    const response = await handler(
+      post(
+        '/handoff',
+        { botId: 'support', resumeToken: visitor.resumeToken, locale: 'not a tag!' },
+        visitor.auth,
+      ),
+    );
+    expect(response.status).toBe(400);
+  });
+
+  it('uses the locale of POST /handoff for the report and the form', async () => {
+    const handler = makeHandler([
+      define({ handoff: { form: 'contact', available: () => true }, forms: [contact] }),
+    ]);
+    const visitor = await converse(handler);
+    const answer = await ask(handler, visitor, 'pl');
+    await submit(handler, visitor, answer.form?.handle ?? '', { email: SECRET_EMAIL });
+    expect(handoffs[0]?.locale).toBe('pl');
+  });
+
+  it('never lets marked words, URLs, labels, errors or values reach a log, onError or a report', async () => {
+    const MARK = 'MARKED';
+    const usage: unknown[] = [];
+    const failing = (option: string) => () => {
+      throw new TypeError(`${MARK} ${option} failed`);
+    };
+    const bots = [
+      unavailableBot({
+        form: 'note',
+        message: `${MARK} message`,
+        link: { url: `https://example.com/${MARK}`, label: `${MARK} label` },
+        hide: true,
+      }),
+    ];
+    const onUsage = (report: unknown): void => {
+      usage.push(report);
+    };
+    const handler = makeHandler(bots, { onUsage });
+    const visitor = await converse(handler);
+    const answer = await ask(handler, visitor);
+    expect(answer.message).toContain(MARK);
+    await submit(handler, visitor, answer.form?.handle ?? '', {
+      email: SECRET_EMAIL,
+      message: `${MARK} value`,
+    });
+    for (const unavailable of [
+      { form: false as const, message: failing('message'), link: failing('link') },
+      {
+        form: false as const,
+        message: () => `${MARK}\u0000`,
+        link: () => ({ url: `javascript:${MARK}`, label: MARK }),
+      },
+      {
+        form: false as const,
+        message: () => new Promise<string>(() => {}),
+        link: () => new Promise<undefined>(() => {}),
+      },
+    ]) {
+      const other = makeHandler([unavailableBot(unavailable)], { onUsage });
+      const asker = await converse(other);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        let answered = false;
+        const asked = ask(other, asker).finally(() => {
+          answered = true;
+        });
+        for (let step = 0; step < 100 && !answered; step += 1) {
+          await vi.advanceTimersByTimeAsync(100);
+        }
+        expect(await asked).toEqual({ state: 'unavailable' });
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+    await Promise.all(pending);
+    expect(errors.length).toBeGreaterThan(0);
+    for (const line of [...logged, ...errors]) expect(line).not.toContain(MARK);
+    expect(JSON.stringify(usage)).not.toContain(MARK);
+    expect(JSON.stringify(handoffs)).not.toContain(MARK);
+    // The form's values reach onLead, the field meant to carry them, and nothing else.
+    expect(JSON.stringify(leads)).toContain(`${MARK} value`);
+    expect(JSON.stringify(leads).replace(`${MARK} value`, '')).not.toContain(MARK);
   });
 });
