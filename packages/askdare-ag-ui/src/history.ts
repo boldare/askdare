@@ -24,7 +24,8 @@ function answerMetadata(message: HistoryMessage): Record<string, unknown> | unde
     ...(message.author && message.name ? { name: message.name } : {}),
     ...(message.citations.length > 0 ? { citations: message.citations } : {}),
     ...(message.replies ? { replies: message.replies } : {}),
-    ...(message.handoff ? { handoff: message.handoff } : {}),
+    // The state only: the site's words while nobody was available (ADR-0056) don't reach the app.
+    ...(message.handoff ? { handoff: { state: message.handoff.state } } : {}),
     ...(message.forms?.length
       ? {
           // Only an open form's handle is any use to the app.

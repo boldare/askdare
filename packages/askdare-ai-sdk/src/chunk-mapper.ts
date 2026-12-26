@@ -162,7 +162,8 @@ export class ChunkMapper {
         });
         break;
       default:
-        // conversation.created, user.ack, tool.ui (settled above) and types a later server adds.
+        // conversation.created, user.ack, tool.ui (settled above), handoff.offer (the transport
+        // doesn't carry it, ADR-0056) and types a later server adds.
         break;
     }
     return chunks;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { defineForm } from '../forms/define-form';
 import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex } from '../knowledge/memory-index';
 import { defineTool } from '../tools/define-tool';
@@ -546,5 +547,147 @@ describe('createBot', () => {
         expect(() => whole({ maxMessages: 5 }, content), content).toThrow(/handoff\.content/);
       }
     });
+  });
+});
+
+describe('handoff.unavailable (ADR-0056)', () => {
+  const contact = defineForm({
+    name: 'contact',
+    model: false,
+    title: 'Contact',
+    fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+  });
+  const note = defineForm({
+    name: 'note',
+    model: false,
+    title: 'Leave a message',
+    fields: [{ name: 'text', type: 'textarea', label: 'Message' }],
+  });
+  const base = { id: 'a', model: 'm', instructions: 'x', forms: [contact, note] };
+  const available = () => false;
+  const bot = (unavailable: unknown, handoff: Record<string, unknown> = { available }) =>
+    createBot({
+      ...base,
+      handoff: { form: 'contact', ...handoff, unavailable } as BotDefinition['handoff'],
+    });
+  /** Asserts a TypeError that names `path` with `why`. */
+  const refuses = (unavailable: unknown, path: string, why: RegExp | string) => {
+    const label = JSON.stringify(unavailable);
+    expect(() => bot(unavailable), label).toThrow(TypeError);
+    expect(() => bot(unavailable), label).toThrow(path);
+    expect(() => bot(unavailable), label).toThrow(why);
+  };
+
+  it('is undefined without the option, and resolves the defaults with it', () => {
+    expect(createBot({ ...base, handoff: { available } }).handoff?.unavailable).toBeUndefined();
+    expect(bot({})?.handoff?.unavailable).toEqual({
+      hide: false,
+      form: contact,
+      message: undefined,
+      link: undefined,
+    });
+    expect(bot({}, { available, form: undefined }).handoff?.unavailable?.form).toBe(false);
+    expect(bot({ form: 'note', hide: 'button' }).handoff?.unavailable).toMatchObject({
+      hide: 'button',
+      form: note,
+    });
+    expect(bot({ form: false, hide: true }).handoff?.unavailable).toMatchObject({
+      hide: true,
+      form: false,
+    });
+  });
+
+  it('normalizes static words and keeps functions as they are', () => {
+    const message = () => 'Later.';
+    expect(
+      bot({
+        message: { EN: ' We answer at 9. ', pl: 'Odpowiadamy o 9.' },
+        link: { url: 'https://example.com/book', label: ' Book a call ' },
+      }).handoff?.unavailable,
+    ).toMatchObject({
+      message: { en: 'We answer at 9.', pl: 'Odpowiadamy o 9.' },
+      link: { url: 'https://example.com/book', label: 'Book a call' },
+    });
+    expect(bot({ message }).handoff?.unavailable?.message).toBe(message);
+    expect(bot({ message: `line one\nline two` }).handoff?.unavailable?.message).toBe(
+      'line one\nline two',
+    );
+    expect(bot({ message: 'x'.repeat(500) }).handoff?.unavailable?.message).toHaveLength(500);
+    expect(() =>
+      bot({ link: { url: 'mailto:team@example.com', label: 'x'.repeat(120) } }),
+    ).not.toThrow();
+    expect(() => bot({ link: { url: 'tel:+48123456789', label: 'Call us' } })).not.toThrow();
+  });
+
+  it('needs handoff.available', () => {
+    expect(() => bot({}, {})).toThrow(TypeError);
+    expect(() => bot({}, {})).toThrow('handoff.unavailable needs handoff.available');
+  });
+
+  it('refuses a form that names no form in forms, and form: true', () => {
+    refuses({ form: 'missing' }, 'handoff.unavailable.form', 'must name a form in forms');
+    refuses({ form: true }, 'handoff.unavailable.form', 'must name a form in forms');
+  });
+
+  it('refuses a hide other than true, false or button', () => {
+    refuses({ hide: 'yes' }, 'handoff.unavailable.hide', "must be true, false or 'button'");
+    refuses({ hide: 1 }, 'handoff.unavailable.hide', "must be true, false or 'button'");
+  });
+
+  it('refuses afterMissed, which is not accepted yet', () => {
+    refuses({ afterMissed: true }, 'handoff.unavailable', /Unrecognized key: "afterMissed"/);
+  });
+
+  it('refuses a message that is empty, too long, badly tagged or holds a control character', () => {
+    const path = 'handoff.unavailable.message';
+    refuses({ message: '  ' }, path, 'must not be empty');
+    refuses({ message: 'x'.repeat(501) }, path, 'must be at most 500 characters');
+    refuses({ message: { 'not a tag!': 'Hi' } }, path, 'BCP 47');
+    refuses({ message: 'Tab\there' }, path, 'no control character but a line feed');
+    refuses({ message: { en: 'Fine', pl: 'Bell\u0007' } }, path, 'no control character');
+    refuses({ message: 42 }, path, 'must be a string or a map');
+  });
+
+  it('refuses javascript:, http: and data: links', () => {
+    for (const url of [
+      'javascript:alert(1)',
+      'http://example.com/book',
+      'data:text/html,<b>hi</b>',
+      'ftp://example.com/',
+    ]) {
+      refuses({ link: { url, label: 'Book' } }, 'handoff.unavailable.link.url', 'https:, mailto:');
+    }
+  });
+
+  it('refuses a URL that is too long, holds whitespace, has a user name or no host', () => {
+    const path = 'handoff.unavailable.link.url';
+    const long = `https://example.com/${'a'.repeat(2_049 - 'https://example.com/'.length)}`;
+    expect(long).toHaveLength(2_049);
+    refuses({ link: { url: long, label: 'Book' } }, path, 'https:');
+    expect(() => bot({ link: { url: long.slice(0, 2_048), label: 'Book' } })).not.toThrow();
+    refuses({ link: { url: 'https://example.com/a b', label: 'Book' } }, path, 'whitespace');
+    refuses({ link: { url: 'https://example.com/\u0000', label: 'Book' } }, path, 'https:');
+    refuses({ link: { url: 'https://anna@example.com/', label: 'Book' } }, path, 'user name');
+    refuses({ link: { url: 'https://a:b@example.com/', label: 'Book' } }, path, 'password');
+    refuses({ link: { url: 'https://', label: 'Book' } }, path, 'host');
+    refuses({ link: { url: 'https:example.com', label: 'Book' } }, path, 'https:');
+  });
+
+  it('refuses a label that is empty, too long or not on one line', () => {
+    const path = 'handoff.unavailable.link.label';
+    const url = 'https://example.com/book';
+    refuses({ link: { url, label: ' ' } }, path, 'must not be empty');
+    refuses({ link: { url, label: 'x'.repeat(121) } }, path, 'must be at most 120 characters');
+    refuses({ link: { url, label: 'Book\na call' } }, path, 'one line');
+    refuses({ link: { url, label: { en: 'Book', pl: 'Umów rozmowę' } } }, path, 'one line');
+  });
+
+  it('refuses a link with an unknown key or of the wrong type', () => {
+    refuses(
+      { link: { url: 'https://example.com/', label: 'Book', target: '_top' } },
+      'handoff.unavailable.link',
+      'unknown key "target"',
+    );
+    refuses({ link: 'https://example.com/' }, 'handoff.unavailable.link', '{ url, label }');
   });
 });

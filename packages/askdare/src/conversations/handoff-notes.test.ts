@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { liveStateNote, personItems, storedLiveNote, visitorItems } from './handoff-notes';
+import {
+  handoffNote,
+  liveStateNote,
+  personItems,
+  storedHandoffNote,
+  storedLiveNote,
+  visitorItems,
+} from './handoff-notes';
 import { historyFromItems } from './history';
 import { visitorItem } from './items';
 import type { StoredItem } from './port';
@@ -148,5 +155,66 @@ describe("a live chat's lines in the history (ADR-0044)", () => {
       undefined,
       undefined,
     ]);
+  });
+});
+
+describe("a handoff note with the site's words (ADR-0056)", () => {
+  const words = {
+    message: 'We answer on weekdays from 9:00.\nThank you!',
+    link: { url: 'https://example.com/book', label: 'Book a call' },
+  };
+
+  it('keeps its first line and sentence, and adds one line to the same item', () => {
+    const plain = handoffNote('unavailable');
+    const note = handoffNote('unavailable', undefined, words);
+    const lines = textOf(note).split('\n');
+    expect(lines.slice(0, 2)).toEqual(textOf(plain).split('\n'));
+    expect(lines.slice(2)).toEqual([
+      '[askdare:handoff-words] {"message":"We answer on weekdays from 9:00.\\nThank you!","link":{"url":"https://example.com/book","label":"Book a call"}}',
+    ]);
+    expect(storedHandoffNote(note)).toEqual({ kind: 'handoff', state: 'unavailable', words });
+    expect(storedHandoffNote(handoffNote('requested', 'hv_1', { link: words.link }))).toEqual({
+      kind: 'handoff',
+      state: 'requested',
+      callId: 'hv_1',
+      words: { link: words.link },
+    });
+  });
+
+  it('writes no line without words, and reads a note without one as before', () => {
+    expect(textOf(handoffNote('sent', 'call_1', {}))).toBe(textOf(handoffNote('sent', 'call_1')));
+    expect(storedHandoffNote(handoffNote('sent', 'call_1'))).toEqual({
+      kind: 'handoff',
+      state: 'sent',
+      callId: 'call_1',
+    });
+  });
+
+  it('drops words that fail the rules when writing and when reading, and keeps the state', () => {
+    const bad = { message: 'x'.repeat(501), link: { url: 'javascript:alert(1)', label: 'Go' } };
+    expect(textOf(handoffNote('unavailable', undefined, bad))).not.toContain('handoff-words');
+    const stored = (line: string): StoredItem => ({
+      id: 'itm_n',
+      type: 'message',
+      role: 'developer',
+      parts: [{ type: 'text', text: `[askdare:handoff] unavailable\nSentence.\n${line}` }],
+    });
+    expect(
+      storedHandoffNote(
+        stored(
+          '[askdare:handoff-words] {"message":"Fine.","link":{"url":"http://example.com","label":"Go"}}',
+        ),
+      ),
+    ).toEqual({ kind: 'handoff', state: 'unavailable', words: { message: 'Fine.' } });
+    for (const line of [
+      '[askdare:handoff-words] {"message":""}',
+      '[askdare:handoff-words] not json',
+      '[askdare:handoff-words] ["We answer."]',
+    ]) {
+      expect(storedHandoffNote(stored(line)), line).toEqual({
+        kind: 'handoff',
+        state: 'unavailable',
+      });
+    }
   });
 });
