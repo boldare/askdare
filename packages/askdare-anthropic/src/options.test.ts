@@ -81,6 +81,9 @@ describe('anthropic() options (ADR-0047, decisions 4 and 7)', () => {
     expect(checkedOptions({ baseURL: 'http://127.0.0.1:8787/' }).baseURL).toBe(
       'http://127.0.0.1:8787',
     );
+    expect(
+      checkedOptions({ baseURL: `https://proxy.example.com/a${'/'.repeat(100_000)}` }).baseURL,
+    ).toBe('https://proxy.example.com/a');
   });
 
   it('defaults to Anthropic, never to ANTHROPIC_BASE_URL', () => {

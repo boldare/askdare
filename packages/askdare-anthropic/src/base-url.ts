@@ -22,5 +22,9 @@ export function checkedBaseURL(
   if (!url || !safe || url.username !== '' || url.password !== '' || url.search !== '') {
     throw invalid('baseURL', `must be an https URL such as ${ANTHROPIC_BASE_URL}`);
   }
-  return (value as string).replace(/\/+$/, '');
+  // A loop, not /\/+$/: a regular expression would take quadratic time on many slashes.
+  const text = value as string;
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '/') end -= 1;
+  return text.slice(0, end);
 }
