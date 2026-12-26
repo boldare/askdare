@@ -329,8 +329,8 @@ export interface HandoffConfig {
 /** A link the visitor can follow while nobody is available (ADR-0056). */
 export interface HandoffLink {
   /**
-   * An `https:`, `mailto:` or `tel:` URL of at most 2,048 characters. An `https:` URL has a host
-   * and no user name or password.
+   * An `https:`, `mailto:` or `tel:` URL of at most 2,048 characters, with no user name or
+   * password. An `https:` URL has a host.
    */
   readonly url: string;
   /** Plain text on one line, up to 120 characters: one string, or one per language. */
@@ -1254,7 +1254,7 @@ export function handoffLinkProblem(
   if (!isHandoffLinkUrl(url)) {
     return {
       field: 'url',
-      message: `must be an https:, mailto: or tel: URL of at most ${MAX_HANDOFF_LINK_URL} characters, with no whitespace, and an https: URL needs a host and no user name or password`,
+      message: `must be an https:, mailto: or tel: URL of at most ${MAX_HANDOFF_LINK_URL} characters, with no whitespace and no user name or password, and an https: URL needs a host`,
     };
   }
   const problem = formTextProblem(label, MAX_HANDOFF_LINK_LABEL);

@@ -211,7 +211,7 @@ async function turn<Step extends PortStep>(
         : [visitorItem(request)];
     // Read once, before the first model call, and kept for the whole turn (ADR-0056): with the
     // tool hidden, no step offers it, and every step's instructions say why. A check still running
-    // leaves the tool offered, and a call checks again.
+    // leaves the tool offered, and a call takes the steps of a handoff as without `hide`.
     const hidden = request.handoff?.offered === true && request.handoff.hidden?.() === true;
     if (hidden) handedOff = true;
     const instructionsNow = (): string =>

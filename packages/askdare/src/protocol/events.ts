@@ -148,7 +148,7 @@ export interface HandoffEvent {
  * Whether a person is offered under this answer (ADR-0056), for a bot that hides the offer while
  * nobody is available (`handoff.unavailable.hide`). Sent once, right before `message.end`, from a
  * check that ran beside the answer. It holds until the next answer or a reload. A press sent
- * meanwhile is checked again, unless the handoff's form is still open.
+ * meanwhile takes the steps of a handoff on the server again, whatever this event said.
  */
 export interface HandoffOfferEvent {
   readonly type: 'handoff.offer';

@@ -6,7 +6,7 @@
 
 The site decides what happens while nobody is available. `handoff.unavailable` in `defineBot` has four options. Without it, nothing changes.
 
-- `hide`: `false` (default), `true` or `'button'`. While nobody is available, the server tells the chat in each answer that no person is offered, in a new `handoff.offer` event and in the history. With `true`, an answer whose check found nobody before its first model call also takes the `handoff` tool from the model, and tells it why. While that check is still running, the tool stays, and a call checks again. With `'button'`, it keeps the tool. `true` loses messages from visitors who would have written, so prefer a form.
+- `hide`: `false` (default), `true` or `'button'`. While nobody is available, the server tells the chat in each answer that no person is offered, in a new `handoff.offer` event and in the history. With `true`, an answer whose check found nobody before its first model call also takes the `handoff` tool from the model, and tells it why. While that check is still running, the tool stays, and a call takes the usual steps of a handoff. With `'button'`, it keeps the tool. `true` loses messages from visitors who would have written, so prefer a form.
 - `form`: another of the bot's forms for a message left while nobody is available, or `false` for none. Default: `handoff.form`.
 - `message`: your words in place of the default text or the form's title. Plain text up to 500 characters, as one string, one per language, or a function that gets what `available` gets.
 - `link`: `{ url, label }`, or a function that returns one. `https:`, `mailto:` and `tel:` only.

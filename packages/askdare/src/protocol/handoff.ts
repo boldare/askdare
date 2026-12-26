@@ -126,7 +126,7 @@ export function isHandoffLinkLabel(value: unknown): value is string {
 }
 
 /**
- * A link's URL: `https:` with a host and no user name or password, `mailto:` or `tel:`. At most
+ * A link's URL: `https:` with a host, `mailto:` or `tel:`, with no user name or password. At most
  * 2,048 characters, with no whitespace or control character, and `URL` must parse it.
  */
 export function isHandoffLinkUrl(value: unknown): value is string {
@@ -144,8 +144,8 @@ export function isHandoffLinkUrl(value: unknown): value is string {
   } catch {
     return false;
   }
-  if (url.protocol !== 'https:') return url.protocol === 'mailto:' || url.protocol === 'tel:';
-  return url.hostname !== '' && url.username === '' && url.password === '';
+  // The start already fixed the scheme, and `URL` refuses an `https:` URL without a host.
+  return url.username === '' && url.password === '';
 }
 
 /** A link as it is sent: `{ url, label }` by the rules above. */
