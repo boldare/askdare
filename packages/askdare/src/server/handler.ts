@@ -752,11 +752,20 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   const feedbackOn = (bot: Bot): boolean =>
     (config.onFeedback !== undefined || adminWriter !== undefined) && bot.widget.feedback;
 
-  /** A conversation's latest history page, for history and a handoff's transcript. */
-  const latestHistory = (bot: Bot, conversationId: string, signal?: AbortSignal) => {
+  /**
+   * A conversation's latest history page, or the one older than `before`, for history and a
+   * handoff's transcript.
+   */
+  const latestHistory = (
+    bot: Bot,
+    conversationId: string,
+    signal?: AbortSignal,
+    before?: HistoryPosition,
+  ) => {
     const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
     return read(conversationId, {
       signal,
+      before,
       replies: repliesReader(bot),
       ui: uiReader(bot),
       checked: checksOutput(bot.guardrails),
@@ -806,10 +815,19 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         report(toAskdareError(error));
         throw error;
       }),
-    transcript: async (bot, conversationId) =>
-      (
-        await latestHistory(bot, conversationId, AbortSignal.timeout(DELETE_TIMEOUT_MS))
-      ).messages.map(({ role, text }) => ({ role, text })),
+    transcript: async (bot, conversationId, options = {}) => {
+      const timeout = AbortSignal.timeout(DELETE_TIMEOUT_MS);
+      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+      const page = await latestHistory(bot, conversationId, signal, options.before);
+      return {
+        messages: page.messages.map(({ role, text, author }) => ({
+          role,
+          text,
+          ...(author === 'person' ? { author } : {}),
+        })),
+        ...(page.next ? { next: page.next } : {}),
+      };
+    },
   };
   const handoffs = createHandoffs(handoffSetup);
 

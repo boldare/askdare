@@ -242,6 +242,25 @@ export interface LiveChatConfig {
   /** Show the person's display name instead of the label `handoff.person`. Default `false`. */
   readonly names?: boolean;
   readonly limits?: LiveChatLimits;
+  /**
+   * The whole conversation for the person who joins: the request keeps the newest messages, and
+   * the earlier ones follow in its thread, oldest first. Needs `handoff.content: 'transcript'` and
+   * a live channel with `earlier()`. `true` is `{ maxMessages: 200, maxCharacters: 100_000 }`.
+   * Default `false`.
+   */
+  readonly wholeConversation?: boolean | LiveWholeConversation;
+}
+
+/**
+ * How much of the conversation the person gets with `handoff.live.wholeConversation`. Both limits
+ * count back from the newest message the request carries, the request's own included, and leave
+ * the oldest messages out.
+ */
+export interface LiveWholeConversation {
+  /** Messages at most, 1 to 1,000. Default 200. */
+  readonly maxMessages?: number;
+  /** Characters at most over the messages' text, in UTF-16 code units, 4,000 to 400,000. Default 100,000. */
+  readonly maxCharacters?: number;
 }
 
 /** A bot's live chat settings, resolved. Internal. */
@@ -250,6 +269,10 @@ export interface ResolvedLiveChat {
   readonly idleMinutes: number;
   readonly names: boolean;
   readonly limits: Required<LiveChatLimits>;
+  /** Off when undefined. */
+  readonly wholeConversation:
+    | { readonly maxMessages: number; readonly maxCharacters: number }
+    | undefined;
 }
 
 /**
@@ -847,6 +870,28 @@ const definitionShape = z.object({
                     })
                     .strict()
                     .optional(),
+                  wholeConversation: z
+                    .union([
+                      z.boolean(),
+                      z
+                        .object({
+                          // Not `.int()`: inside these unions its error loses the option's name.
+                          maxMessages: z
+                            .number()
+                            .min(1)
+                            .max(1_000)
+                            .refine(Number.isInteger, 'must be an integer')
+                            .optional(),
+                          maxCharacters: z
+                            .number()
+                            .min(4_000)
+                            .max(400_000)
+                            .refine(Number.isInteger, 'must be an integer')
+                            .optional(),
+                        })
+                        .strict(),
+                    ])
+                    .optional(),
                 })
                 .strict(),
             ])
@@ -1065,6 +1110,16 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
       message: `must name a form in forms, got "${name}"`,
     });
   }
+  // The earlier messages go to the live channel, so the bot's content level must allow them all.
+  const live = typeof handoff === 'object' ? handoff.live : undefined;
+  const content = typeof handoff === 'object' ? (handoff.content ?? 'none') : 'none';
+  if (typeof live === 'object' && live.wholeConversation && content !== 'transcript') {
+    context.addIssue({
+      code: 'custom',
+      path: ['handoff', 'live', 'wholeConversation'],
+      message: `needs handoff.content 'transcript', got '${content}'`,
+    });
+  }
   if (definition.webSearch && definition.webSearch.when !== 'always' && !definition.knowledge) {
     context.addIssue({
       code: 'custom',
@@ -1097,6 +1152,18 @@ function resolveLive(live: HandoffConfig['live']): ResolvedLiveChat | undefined 
     idleMinutes: options.idleMinutes ?? 30,
     names: options.names ?? false,
     limits: Object.freeze({ ...DEFAULT_LIVE_LIMITS, ...options.limits }),
+    wholeConversation: resolveWholeConversation(options.wholeConversation),
+  });
+}
+
+function resolveWholeConversation(
+  whole: LiveChatConfig['wholeConversation'],
+): ResolvedLiveChat['wholeConversation'] {
+  if (whole === undefined || whole === false) return undefined;
+  const options: LiveWholeConversation = whole === true ? {} : whole;
+  return Object.freeze({
+    maxMessages: options.maxMessages ?? 200,
+    maxCharacters: options.maxCharacters ?? 100_000,
   });
 }
 
