@@ -684,6 +684,70 @@ describe('POST /handoff', () => {
     expectNoValues(SECRET_TEXT);
   });
 
+  it('lets a visitor ask again once someone is available', async () => {
+    let open = false;
+    const handler = makeHandler([
+      define({
+        handoff: { available: () => open, limits: { perVisitorPerDay: 1, perBotPerDay: 1 } },
+      }),
+    ]);
+    const visitor = await converse(handler);
+    const ask = async () => (await askForPerson(handler, visitor)).json();
+    expect(await ask()).toEqual({ state: 'unavailable' });
+    expect(await ask()).toEqual({ state: 'unavailable' });
+    open = true;
+    expect(await ask()).toEqual({ state: 'sent' });
+    expect(handoffs).toHaveLength(1);
+    // The one that reached a person counts, whether someone is available or not.
+    expect(await ask()).toEqual({ state: 'limited' });
+    open = false;
+    expect(await ask()).toEqual({ state: 'limited' });
+  });
+
+  it('offers the model the tool again after nobody was available', async () => {
+    let open = false;
+    const handler = makeHandler([define({ handoff: { available: () => open } })]);
+    const states: unknown[] = [];
+    script = async (request) => {
+      expect(request.handoff?.offered).toBe(true);
+      states.push((await modelHandoff(request, { reason: 'cannot_help' })).state);
+    };
+    const visitor = await converse(handler);
+    open = true;
+    await again(handler, visitor);
+    expect(states).toEqual(['unavailable', 'sent']);
+  });
+
+  it('still says unavailable when the store cannot take the count back', async () => {
+    const store = memoryStore();
+    const handler = makeHandler([define({ handoff: { available: () => false } })], {
+      limits: createLimits({
+        store: {
+          shared: false,
+          hit: (key, windowMs, amount) =>
+            key.startsWith('ask:h') && amount < 0
+              ? Promise.reject(new TypeError(SECRET_TEXT))
+              : store.hit(key, windowMs, amount),
+        },
+      }),
+    });
+    const visitor = await converse(handler);
+    const response = await askForPerson(handler, visitor);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ state: 'unavailable' });
+  });
+
+  it('counts a form shown as a message to leave, sent or not', async () => {
+    const handler = makeHandler([
+      define({ handoff: { form: 'contact', available: () => false }, forms: [contact] }),
+    ]);
+    const visitor = await converse(handler);
+    expect(await (await askForPerson(handler, visitor)).json()).toMatchObject({
+      state: 'requested',
+    });
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({ state: 'limited' });
+  });
+
   it('saves the message through onLead when the delivery fails after the form', async () => {
     onHandoff = () => Promise.reject(new TypeError(SECRET_EMAIL));
     const handler = makeHandler([define({ handoff: { form: 'contact' }, forms: [contact] })]);

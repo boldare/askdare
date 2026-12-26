@@ -491,7 +491,12 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       });
       return { state: 'requested', form: { name: handoff.form.name, handle, purpose } };
     }
-    if (!open) return finish('unavailable');
+    if (!open) {
+      // Nobody was asked, so the visitor may ask again once someone is there. A store that fails
+      // here leaves the count as it is.
+      await taken.giveBack().catch((error: unknown) => reportHook('handoff', error));
+      return finish('unavailable');
+    }
     const report = await handoffReport(
       tokens,
       bot,
