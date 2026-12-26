@@ -42,6 +42,8 @@ export interface RecordedCall {
   readonly body: string;
   /** The JSON body or the form's fields. */
   readonly params: Readonly<Record<string, unknown>>;
+  /** When the request arrived, in epoch milliseconds. */
+  readonly at: number;
 }
 
 export interface FakeMessage {
@@ -116,7 +118,7 @@ export function fakeSlack(): FakeSlack {
       const params: Record<string, unknown> = json
         ? (JSON.parse(body) as Record<string, unknown>)
         : Object.fromEntries(new URLSearchParams(body));
-      calls.push({ method, headers: request.headers, body, params });
+      calls.push({ method, headers: request.headers, body, params, at: Date.now() });
       const scripted = scripts.get(method)?.shift();
       if (scripted === 'network') return HttpResponse.error();
       if (scripted === 'hang') return hang(request);

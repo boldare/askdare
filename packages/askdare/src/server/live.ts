@@ -32,6 +32,7 @@ import { type ChatHandoffReport, HANDOFF_DEADLINE_MS } from '../handoff/report';
 import type { Limits } from '../limits/limits';
 import type { HistoryMessage } from '../protocol/history';
 import type { TokenService } from '../security/tokens';
+import type { EarlierMessages } from './earlier-conversation';
 import { readBytes } from './http';
 import { hookError } from './stream-turn';
 
@@ -69,6 +70,15 @@ const CURSOR_REACH = 250;
 const SETTLE_ATTEMPTS = 3;
 /** A person's messages one answer returns at most. */
 const MAX_MESSAGES = 100;
+/**
+ * How long the earlier messages may take from the start of their background work, reading
+ * included. At 4,000 characters a post and one post a second, 400,000 characters post in about
+ * 105 s. A chat the model opened starts by 120 s (the default `turnTimeoutMs`), so with the grace
+ * below it ends by 280 s, within the route's documented `maxDuration` of 300 s.
+ */
+const EARLIER_DEADLINE_MS = 150_000;
+/** How long past that deadline askdare waits for a channel that ignores its signal. */
+const EARLIER_GRACE_MS = HANDOFF_DEADLINE_MS;
 /** Conversations whose live state an instance remembers, newest first. */
 const MAX_KNOWN = 5_000;
 
@@ -207,6 +217,19 @@ export interface LiveChats {
   /** The channel's one-way post, for a bot without live chat and an app without `onHandoff`. */
   post(report: ChatHandoffReport): Promise<void>;
   /**
+   * The conversation before the request, to the chat's `target` through the channel's
+   * `earlier()`, for a bot with `handoff.live.wholeConversation`. `collect` reads the messages
+   * with the signal, which aborts at `EARLIER_DEADLINE_MS`. Never throws and never writes:
+   * `onError` hears each failure by its error's name.
+   */
+  earlier(
+    bot: Bot,
+    conversationId: string,
+    target: string,
+    report: ChatHandoffReport,
+    collect: (signal: AbortSignal) => Promise<EarlierMessages>,
+  ): Promise<void>;
+  /**
    * The visitor's message to the person: limits, then the bot's checks, then `send()`, then the
    * conversation. `check` resolves to the text to send and store, or throws what the visitor sees;
    * it runs once a message. Absent for a bot without input checks.
@@ -296,6 +319,13 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     config.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const liveBots = [...config.bots.values()].filter((bot) => bot.handoff?.live).map((b) => b.id);
   const avatarOrigins = channel.avatarOrigins ?? [];
+  for (const bot of config.bots.values()) {
+    if (bot.handoff?.live?.wholeConversation && typeof channel.earlier !== 'function') {
+      throw new TypeError(
+        `[askdare] Bot "${bot.id}" turns handoff.live.wholeConversation on, but the live channel "${channel.name}" has no earlier() method.`,
+      );
+    }
+  }
 
   const report = (what: string, error: unknown): void => {
     config.onError(
@@ -746,6 +776,62 @@ export function createLiveChats(config: LiveConfig): LiveChats {
 
     async post(report_) {
       await withDeadline(HANDOFF_DEADLINE_MS, () => channel.open(report_));
+    },
+
+    async earlier(bot, conversationId, target, report_, collect) {
+      const what = 'post the earlier conversation';
+      const controller = new AbortController();
+      const { signal } = controller;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      let grace: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        deadline = setTimeout(
+          () =>
+            controller.abort(
+              new DOMException('The earlier messages took too long.', 'TimeoutError'),
+            ),
+          EARLIER_DEADLINE_MS,
+        );
+        grace = setTimeout(
+          () => reject(new DOMException('The live channel took too long.', 'TimeoutError')),
+          EARLIER_DEADLINE_MS + EARLIER_GRACE_MS,
+        );
+      });
+      // Only raced: once the work has settled, nobody waits for it.
+      late.catch(() => undefined);
+      // Reads only: no timeout's note, no word to the channel, and a failed read throws.
+      const active = async (): Promise<boolean> => {
+        const info = await conversations.info(conversationId, signal);
+        if (!info || info.botId !== bot.id) return false;
+        // A capped scan has no record, so a chat whose state is out of reach counts as over.
+        const { record } = await scan(conversationId, { messages: false, signal });
+        return record?.target === target && isActive(record.state);
+      };
+      try {
+        const found = await Promise.race([collect(signal), late]);
+        if (found.failure !== undefined) report(what, found.failure);
+        // Out of time while reading: the channel isn't called.
+        if (signal.aborted) {
+          if (found.failure === undefined) report(what, signal.reason);
+          return;
+        }
+        const earlier = channel.earlier;
+        if (typeof earlier !== 'function') return;
+        await Promise.race([
+          earlier.call(
+            channel,
+            target,
+            { report: report_, messages: found.messages, omitted: found.omitted, active },
+            signal,
+          ),
+          late,
+        ]);
+      } catch (error) {
+        report(what, error);
+      } finally {
+        clearTimeout(deadline);
+        clearTimeout(grace);
+      }
     },
 
     async write(bot, conversationId, before, message) {

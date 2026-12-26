@@ -489,6 +489,38 @@ If the channel can't open the chat, the request ends as `saved` (with `onLead` a
 - **One at a time:** for a bot with live chat, each answer holds its conversation, and so do the button and the handoff form while they open a chat, so a chat never opens under an answer that is still on its way. Pressed meanwhile, they answer `429` with `rate_limited`; the visitor asks again once the answer has ended.
 - **Long chats:** every 200 items or so, a message carries a copy of the chat's state note, so the server finds the state in one read however long the chat runs. If it ever can't (1,000 items back with no state note), it takes the chat as going on: the bot stays silent until the person writes again or the chat is quiet for `idleMinutes`.
 
+### The whole conversation
+
+The request carries what fits. With `content: 'transcript'`, that is the conversation's latest messages, up to 50 and 64 KB, and Slack's request keeps within 4,000 characters by leaving the oldest out. With `handoff.live.wholeConversation`, the person who joins can read the conversation from its first message. The request stays as it is, and the earlier messages follow in its thread, oldest first, up to the first message the request shows. Nothing is posted twice.
+
+```ts
+// askdare.config.ts
+defineBot({
+  id: 'support',
+  // …
+  handoff: {
+    content: 'transcript', // required: the setting never widens what the content level allows
+    live: {
+      wholeConversation: true, // or { maxMessages: 200, maxCharacters: 100_000 }
+    },
+  },
+});
+```
+
+| Option | Default | Range | What it does |
+| --- | --- | --- | --- |
+| `wholeConversation` | `false` | `true`, `false` or an object | Posts the earlier messages in the request's thread. `true` and `{}` take the defaults below. |
+| `wholeConversation.maxMessages` | 200 | 1 to 1,000 | Messages at most. |
+| `wholeConversation.maxCharacters` | 100,000 | 4,000 to 400,000 | Characters at most over the messages' text, in UTF-16 code units (JavaScript's `length`). |
+
+- **It needs `handoff.content: 'transcript'`.** With `'summary'` or the default `'none'`, the bot is refused at startup. It also needs a live channel with `earlier()`, such as `slackLiveChannel()`: a channel without it stops the route from loading.
+- **What the thread shows:** every visible message, as the conversation's history shows it after the output checks. That is the visitor's messages, the bot's, and a person's from an earlier live chat, marked as the team's. Notes, tool calls and form values never appear. A message the visitor sends once the chat is open isn't among them: it reaches the thread as a live message.
+- **How limits count:** back from the newest message the request carries, the request's own messages included. At the first message that would pass a limit, that message and every older one are left out, and the thread's first post says how many. The reading stops after 50 history pages, about 5,000 stored items. The thread then says that more than that many were left out.
+- **In the background:** the posting starts once the chat is open and never delays the visitor's answer or the request. It only reads the conversation. It stops when the chat ends, when the conversation is deleted, or after **150 seconds**, counted from its start, reading included. If a post fails, the conversation can't be read, or the 150 seconds run out while the posts go out, the thread says that earlier messages are missing. If they run out while askdare still reads the conversation, nothing is posted. A failed read of an older page doesn't stop it: what was read is posted, and the thread says that more messages were left out. Each failure reaches `onError` by the error's class name only.
+- **Keep the route's `maxDuration` at least the bot's `turnTimeoutMs` plus 160 seconds.** With the default 120 seconds, that is 280, within the usual 300 ([Deployment](deployment.md)). A chat the model opens starts posting after its turn ends. A host that stops the function sooner cuts the thread off without its last line.
+- **Slack's pace:** Slack takes about one message a second per channel, so the add-on posts about one post of up to 4,000 characters a second. 100,000 characters take about 26 posts. The visitor's messages and other chats in the channel share that pace. The visitor's new messages and the team's replies can land between the earlier posts, and each earlier post opens with a line of its own, such as "Earlier in this conversation (2 of 5):", so they read apart.
+- **Privacy:** the earlier messages go to your team's tool and stay there under its retention. Deleting the conversation in askdare doesn't delete them there ([Privacy](privacy.md#live-chat)).
+
 ### Slack
 
 `slackLiveChannel({ token, signingSecret, channel, names?, avatars? })` from the add-on [`@boldare/askdare-slack`](../packages/askdare-slack/README.md) is the live channel for a team on Slack. Each request opens a thread in a channel, your team replies to the visitor in the thread, and a ✅ reaction on any message of the thread ends the chat ([ADR-0044](adr/0044-live-chat.md), decision 8). It has no dependencies and no Slack SDK.
@@ -529,6 +561,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **A post that starts with "Visitor" is the visitor's, to its end.** Their words are a quote under that label, and the notification is one line that starts with "Visitor:". If Slack refuses the quote, that line is the post. The add-on's own sentences (the instructions, the closing line) never start that way, so your team can tell them apart whatever the visitor types; the instructions say so in the thread.
 - **Both ways, inert:** a typed `<!channel>` or link in the visitor's text stays text and notifies nobody. A person's reply becomes Markdown (`<url|label>` a link, mentions plain text) for the chat's sanitizer. Files get an answer in the thread and aren't forwarded; edits and deletions are ignored.
 - **Verified:** Slack's signature (HMAC-SHA256 over the raw body, constant-time) and a five-minute window on every request; a reply counts only in a thread whose request this app posted. The add-on logs only a setup mistake, once per Slack error code and with no message text: one that makes replies do nothing, such as a missing scope, and one that keeps `slackAvailability` from reading Slack, with no token or member ID.
+- **The whole conversation:** for a bot with `handoff.live.wholeConversation`, the earlier messages follow in the request's thread after the instructions, at about one post a second. Each post opens with a line of its own, and every message in it is escaped and quoted under Visitor, Bot or Team, as in the request ([The whole conversation](#the-whole-conversation)). No new Slack scope is needed.
 - **Within Slack's limits:** one `conversations.history` read per thread and instance to find a reply's chat, and one retry of a `429` within the ten seconds. See the README for [timing and limits](../packages/askdare-slack/README.md#limits-and-timing).
 
 ### Your own live channel
@@ -551,6 +584,10 @@ const channel: LiveChannel = {
   async close(target, reason, signal) {
     // Tell the person it ended: 'person', 'idle', 'missed' or 'gone'.
   },
+  // Optional: needed only for a bot with handoff.live.wholeConversation.
+  async earlier(target, { report, messages, omitted, active }, signal) {
+    // Post the messages your request didn't show, asking active() before each post.
+  },
   async receive(request) {
     // Verify the vendor's signature and timestamp; throw when they don't match.
     return { response: new Response(null, { status: 200 }), events: [] };
@@ -560,7 +597,12 @@ const channel: LiveChannel = {
 
 - **Escape the visitor's text.** `send` gets it raw (trimmed, and after the bot's `onInput`), and so do the report's texts in `open`: askdare doesn't know your vendor's markup. Escape it before posting, or the visitor can mention, link or format as your vendor reads it (Slack: `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;`, which defuses `<!channel>`, `<@U123>` and `<https://example.com|label>`).
 - **Mark the visitor's words as theirs.** `send` and `close` usually post as the same bot, so a visitor can type your closing sentence. Show their text in something they can't type, such as a quote or another author, in the notification too. In a plain-text report, start every line of their text with a mark.
-- **`open`, `send` and `close`** have 10 seconds each; a throw or the deadline is a failure, reported to `onError` by the error's class name. A failed `open` fails the handoff; a failed `send` answers the visitor's message with an error and stores nothing, so they can send it again.
+- **`open`, `send` and `close`** have 10 seconds each, and `earlier` 150 seconds; a throw or the deadline is a failure, reported to `onError` by the error's class name. A failed `open` fails the handoff; a failed `send` answers the visitor's message with an error and stores nothing, so they can send it again. A failed `earlier` changes nothing in the chat.
+- **`earlier`** posts the conversation before the request, for a bot with `handoff.live.wholeConversation`, which needs it. askdare calls it once, in the background, after the chat is open. It gets the report `open()` got, the messages oldest first, ending with the report's transcript so you can tell which ones your request showed, and how many older ones the limits left out (`omitted`, with `exact: false` when the reading stopped early). The rules:
+  - Post only the messages your request didn't show.
+  - Escape and mark every text as `send` must, and never start a post with text the visitor could have typed.
+  - Call `active()` before each post, and stop quietly when it is false: the chat is over, or the conversation is gone. It throws when the store can't be read.
+  - When a post fails, `active()` throws or `signal` aborts, say once in the thread that earlier messages are missing, if the vendor still takes a post, then throw.
 - **`receive`** gets every request to `POST <basePath>/handoff/<name>`, which has none of the chat's checks: it is the only thing that authenticates the vendor. The body is at most 64 KB, and requests are limited per IP. Return the vendor's response at once; askdare applies the events after it (`after()` on Next.js), at most 20 a request.
 - **An event** is `{ kind: 'message', ref, id, target, text, name?, avatar? }` or `{ kind: 'end', ref, id, target }`. `ref` is the sealed reference `open()` got, `target` the one `open()` returned, and `id` the vendor's event ID: each is applied once in 10 minutes, so retries are safe. `text` is plain Markdown, cut at 4,000 UTF-16 code units (JavaScript's `length`).
 - **An event for a chat that is over,** or whose conversation was deleted, gets `close(target, 'gone')` once, so the person learns the visitor has gone.

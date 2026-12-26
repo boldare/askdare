@@ -1,4 +1,10 @@
-import type { LiveChannel, LiveEndReason, LiveEvent } from '../handoff/live';
+import type {
+  LiveChannel,
+  LiveEarlierConversation,
+  LiveEarlierMessage,
+  LiveEndReason,
+  LiveEvent,
+} from '../handoff/live';
 import type { ChatHandoffReport } from '../handoff/report';
 
 /** One call askdare made to a {@link memoryLiveChannel}, in order. */
@@ -11,7 +17,16 @@ export type MemoryLiveCall =
       readonly target: string;
     }
   | { readonly kind: 'send'; readonly target: string; readonly text: string; readonly at: number }
-  | { readonly kind: 'close'; readonly target: string; readonly reason: LiveEndReason };
+  | { readonly kind: 'close'; readonly target: string; readonly reason: LiveEndReason }
+  | {
+      /** The conversation before the request, for a bot with `handoff.live.wholeConversation`. */
+      readonly kind: 'earlier';
+      readonly target: string;
+      readonly messages: readonly LiveEarlierMessage[];
+      readonly omitted: LiveEarlierConversation['omitted'];
+    };
+
+type MemoryLiveMethod = 'open' | 'send' | 'close' | 'earlier';
 
 export interface MemoryLiveChannelOptions {
   /** The route segment. Default `memory`. */
@@ -38,7 +53,7 @@ export interface MemoryLiveChannel extends LiveChannel {
   /** The newest target opened, if any. */
   latestTarget(): string | undefined;
   /** Makes the next call of `method` throw, as a vendor's outage would. */
-  failNext(method: 'open' | 'send' | 'close'): void;
+  failNext(method: 'open' | 'send' | 'close' | 'earlier'): void;
   /**
    * A signed inbound request for `POST <basePath>/handoff/<name>` at `url`, as the vendor would
    * send it. `at` signs it at another time (epoch ms), to test the timestamp window; `secret`
@@ -91,11 +106,11 @@ export function memoryLiveChannel(options: MemoryLiveChannelOptions = {}): Memor
   const now = options.now ?? Date.now;
   const calls: MemoryLiveCall[] = [];
   const refs = new Map<string, string>();
-  const failing = new Set<'open' | 'send' | 'close'>();
+  const failing = new Set<MemoryLiveMethod>();
   let opened = 0;
   let latest: string | undefined;
 
-  const check = (method: 'open' | 'send' | 'close'): void => {
+  const check = (method: MemoryLiveMethod): void => {
     if (!failing.delete(method)) return;
     throw new Error(`memoryLiveChannel: ${method} failed`);
   };
@@ -130,6 +145,13 @@ export function memoryLiveChannel(options: MemoryLiveChannelOptions = {}): Memor
     async close(target, reason) {
       check('close');
       calls.push({ kind: 'close', target, reason });
+    },
+
+    // Posts nothing, so it never asks `active()`: the whole call is recorded at once.
+    async earlier(target, conversation) {
+      check('earlier');
+      const { messages, omitted } = conversation;
+      calls.push({ kind: 'earlier', target, messages, omitted });
     },
 
     async receive(request) {

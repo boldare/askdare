@@ -7,6 +7,7 @@ import type {
 import { type CallContext, slackCall } from './api';
 import { Bounded } from './bounded';
 import { parseCredential, parseToken } from './credential';
+import { earlierPosts } from './earlier-posts';
 import { USER } from './member-id';
 import { INSTRUCTIONS, reportText } from './report-text';
 import { verifySlackSignature } from './signature';
@@ -39,7 +40,7 @@ export interface SlackLiveChannelOptions {
 
 /** How long the adapter's calls may take. Tests pass smaller values. */
 export interface SlackTimings {
-  /** `open`, `send` or `close`, a retry included, within core's ten seconds. */
+  /** `open`, `send` or `close`, a retry included, within core's ten seconds, and each earlier post. */
   readonly budgetMs: number;
   /** One request. */
   readonly timeoutMs: number;
@@ -47,6 +48,11 @@ export interface SlackTimings {
   readonly minRetryMs: number;
   /** Everything `receive` asks Slack, so it answers within Slack's three seconds. */
   readonly receiveBudgetMs: number;
+  /**
+   * The least time between the starts of two earlier posts, and before the first: Slack takes
+   * about one message a second per channel.
+   */
+  readonly postIntervalMs: number;
 }
 
 const TIMINGS: SlackTimings = {
@@ -54,6 +60,7 @@ const TIMINGS: SlackTimings = {
   timeoutMs: 4000,
   minRetryMs: 500,
   receiveBudgetMs: 2200,
+  postIntervalMs: 1000,
 };
 
 const PREFIX = '[askdare] slackLiveChannel:';
@@ -95,6 +102,8 @@ export const CLOSING: Readonly<Record<LiveEndReason, string>> = {
 /** The answer to a file in a live chat's thread. */
 export const FILES_NOTICE =
   'Files don’t reach the visitor. Write your answer as text in this thread.';
+/** The thread's last word when the earlier messages stop on a failure or the deadline. */
+export const EARLIER_MISSING = 'Earlier messages are missing here: the rest couldn’t be posted.';
 
 /** The fields every post sends: plain text, nothing parsed, linked or unfurled. */
 const PLAIN = {
@@ -160,6 +169,24 @@ async function rawBody(request: Request): Promise<Uint8Array> {
     offset += chunk.byteLength;
   }
   return body;
+}
+
+/** Waits `ms`, or rejects with the signal's reason once it aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(done, ms);
+    function done(): void {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    }
+    function stop(): void {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', stop, { once: true });
+  });
 }
 
 function parseTarget(target: string): { readonly channel: string; readonly ts: string } {
@@ -433,6 +460,30 @@ export function createSlackLiveChannel(
       );
     },
 
+    async earlier(target, conversation, signal) {
+      const thread = parseTarget(target);
+      const fields = { channel: thread.channel, thread_ts: thread.ts };
+      const posts = earlierPosts(conversation.report, conversation.messages, conversation.omitted);
+      let last = Date.now();
+      try {
+        for (const text of posts) {
+          signal.throwIfAborted();
+          if (!(await conversation.active())) return;
+          await pause(last + timings.postIntervalMs - Date.now(), signal);
+          last = Date.now();
+          const posted = await post({ ...fields, text }, context(signal, timings.budgetMs, true));
+          remember(posted.channel, posted.ts, thread.ts);
+        }
+      } catch (error) {
+        // Without the signal, which may have aborted, and without a retry: one try, best effort.
+        await post(
+          { ...fields, text: EARLIER_MISSING },
+          context(undefined, timings.budgetMs, false),
+        ).catch(() => undefined);
+        throw error;
+      }
+    },
+
     async receive(request) {
       const body = await rawBody(request);
       const verified = verifySlackSignature(
@@ -564,7 +615,8 @@ export function createSlackLiveChannel(
 /**
  * A live channel in Slack (ADR-0044, decision 8): each request for a person is posted to a
  * channel, and with live chat it opens a thread there. The team answers the visitor in the thread
- * and ends the chat with a ✅ reaction on the request or any message in its thread. Slack calls
+ * and ends the chat with a ✅ reaction on the request or any message in its thread. For a bot with
+ * `handoff.live.wholeConversation`, the earlier messages follow in that thread. Slack calls
  * `POST <basePath>/handoff/slack`, verified by the app's signing secret. Uses `fetch` and
  * `node:crypto`, with no Slack SDK. It logs only a setup mistake that makes replies do nothing,
  * once per Slack error code, with no token, channel, text or person in it.

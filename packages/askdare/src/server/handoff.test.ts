@@ -431,7 +431,7 @@ describe('a handoff the model asks for', () => {
         },
         onError: (error) => reported.push(error.message),
         checkInput: async (_bot, _visitor, text) => text,
-        transcript: async () => [],
+        transcript: async () => ({ messages: [] }),
       });
       const bot = define({ handoff: true });
       const visitor = {

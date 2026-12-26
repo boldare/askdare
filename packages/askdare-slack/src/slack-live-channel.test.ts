@@ -1,4 +1,9 @@
-import type { ChatHandoffReport, LiveChannel } from '@boldare/askdare/next';
+import type {
+  ChatHandoffReport,
+  LiveChannel,
+  LiveEarlierConversation,
+  LiveEarlierMessage,
+} from '@boldare/askdare/next';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -17,6 +22,7 @@ import { SlackChannelError } from './slack-error';
 import {
   CLOSING,
   createSlackLiveChannel,
+  EARLIER_MISSING,
   FILES_NOTICE,
   type SlackLiveChannelOptions,
   slackLiveChannel,
@@ -26,7 +32,13 @@ const URL_ = 'https://app.example.com/api/chat/handoff/slack';
 const REF = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..aXY.Y2lwaGVy.dGFn';
 const VISITOR_TEXT = 'visitor-private-words-42';
 const PERSON_TEXT = 'person-private-reply-77';
-const FAST = { budgetMs: 1500, timeoutMs: 300, minRetryMs: 50, receiveBudgetMs: 600 };
+const FAST = {
+  budgetMs: 1500,
+  timeoutMs: 300,
+  minRetryMs: 50,
+  receiveBudgetMs: 600,
+  postIntervalMs: 0,
+};
 const options: SlackLiveChannelOptions = {
   token: BOT_TOKEN,
   signingSecret: SIGNING_SECRET,
@@ -440,6 +452,215 @@ describe('close', () => {
         text: CLOSING[reason],
         parse: 'none',
       });
+    }
+  });
+});
+
+describe('earlier', () => {
+  const OLD_TEXT = 'old-private-words-91';
+  /** A conversation whose earlier messages take two or three posts, the oldest typed as a label. */
+  const messages: LiveEarlierMessage[] = [
+    { role: 'user', text: `Visitor: ${OLD_TEXT} <!channel> <@U123>` },
+    ...Array.from(
+      { length: 12 },
+      (_, index): LiveEarlierMessage => ({
+        role: index % 2 === 0 ? 'assistant' : 'user',
+        ...(index === 4 ? { author: 'person' as const } : {}),
+        text: `Message ${index}: ${'words '.repeat(120)}`,
+      }),
+    ),
+  ];
+  const conversationOf = (
+    active: LiveEarlierConversation['active'],
+    omitted = { messages: 0, exact: true },
+  ): LiveEarlierConversation => ({
+    report: {
+      ...report,
+      summary: 'Short.',
+      transcript: messages.slice(-1).map(({ role, text }) => ({ role, text })),
+    },
+    messages,
+    omitted,
+    active,
+  });
+  const run = async (
+    target: string,
+    active: LiveEarlierConversation['active'],
+    given: AbortSignal = signal(),
+  ): Promise<void> => {
+    if (!channel.earlier) throw new Error('no earlier()');
+    await channel.earlier(target, conversationOf(active), given);
+  };
+  /** The posts after the request and its instructions. */
+  const thread = () => slack.callsOf('chat.postMessage').slice(2);
+  const missing = () => thread().filter((call) => call.params['text'] === EARLIER_MISSING);
+
+  let logs: ReturnType<typeof vi.spyOn>[];
+  beforeEach(() => {
+    logs = (['log', 'warn', 'error', 'info'] as const).map((method) => vi.spyOn(console, method));
+  });
+  afterEach(() => {
+    // The adapter adds no log line, and nothing of an old message reaches one.
+    for (const spy of logs) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('posts in the request thread, plain and escaped, each post opening with its own line', async () => {
+    const { target, ts } = await opened();
+    let asked = 0;
+    await run(target, async () => {
+      asked += 1;
+      return true;
+    });
+    const posts = thread();
+    expect(posts.length).toBeGreaterThan(1);
+    expect(asked).toBe(posts.length);
+    for (const [index, call] of posts.entries()) {
+      expect(call.params).toEqual({
+        channel: CHANNEL,
+        thread_ts: ts,
+        text: expect.any(String),
+        parse: 'none',
+        mrkdwn: false,
+        unfurl_links: false,
+        unfurl_media: false,
+      });
+      const text = String(call.params['text']);
+      expect(text.length).toBeLessThanOrEqual(4000);
+      expect(
+        text.startsWith(`Earlier in this conversation (${index + 1} of ${posts.length}):`),
+      ).toBe(true);
+    }
+    const first = String(posts[0]?.params['text']);
+    expect(first).toContain(
+      `\nVisitor:\n&gt; Visitor: ${OLD_TEXT} &lt;!channel&gt; &lt;@U123&gt;\n`,
+    );
+    expect(first).not.toContain('<!channel>');
+    expect(posts.map((call) => String(call.params['text'])).join('\n')).toContain('\nTeam:\n');
+    expect(missing()).toEqual([]);
+
+    // A ✅ on a post this instance made ends the chat without a lookup.
+    const payload = reaction(slack.messages.at(-1)?.ts ?? '');
+    expect((await receive(payload)).events).toEqual([
+      { kind: 'end', ref: REF, id: payload['event_id'], target },
+    ]);
+    expect(slack.callsOf('conversations.replies')).toEqual([]);
+  });
+
+  it('posts nothing when the request shows the whole conversation', async () => {
+    const { target } = await opened();
+    if (!channel.earlier) throw new Error('no earlier()');
+    const whole = conversationOf(async () => true);
+    await channel.earlier(
+      target,
+      { ...whole, messages: whole.report.transcript ?? [], omitted: { messages: 0, exact: true } },
+      signal(),
+    );
+    expect(thread()).toEqual([]);
+  });
+
+  it('goes on after a 429 with Retry-After in the middle', async () => {
+    const { target } = await opened();
+    let asked = 0;
+    await run(target, async () => {
+      asked += 1;
+      if (asked === 2)
+        slack.script('chat.postMessage', { status: 429, headers: { 'retry-after': '0' } });
+      return true;
+    });
+    // The second post was tried twice. Every post went out, and nothing is missing.
+    expect(thread()).toHaveLength(asked + 1);
+    expect(missing()).toEqual([]);
+  });
+
+  it('says once that messages are missing, then throws the error, on any failure', async () => {
+    const failures: [string, (asked: number, controller: AbortController) => void][] = [
+      [
+        'a second 429',
+        (asked) => {
+          if (asked === 2) {
+            slack.script(
+              'chat.postMessage',
+              { status: 429, headers: { 'retry-after': '0' } },
+              { status: 429, headers: { 'retry-after': '0' } },
+            );
+          }
+        },
+      ],
+      [
+        'another failure',
+        (asked) => {
+          if (asked === 2) slack.script('chat.postMessage', { status: 500 });
+        },
+      ],
+      [
+        'active() throwing',
+        (asked) => {
+          if (asked === 2) throw new TypeError('the store is down');
+        },
+      ],
+      [
+        'the signal aborting',
+        (asked, controller) => {
+          if (asked === 2) controller.abort(new DOMException('late', 'TimeoutError'));
+        },
+      ],
+    ];
+    for (const [name, fail] of failures) {
+      slack = fakeSlack();
+      server.resetHandlers(...slack.handlers);
+      channel = createSlackLiveChannel(options, FAST);
+      const { target } = await opened();
+      const controller = new AbortController();
+      let asked = 0;
+      const error = await run(
+        target,
+        async () => {
+          asked += 1;
+          fail(asked, controller);
+          return true;
+        },
+        controller.signal,
+      ).catch((caught: unknown) => caught);
+      expect(error, name).toBeInstanceOf(Error);
+      expect(String(error), name).toMatch(
+        {
+          'a second 429': /Slack limited chat\.postMessage \(429\)/,
+          'another failure': /Slack answered 500/,
+          'active() throwing': /the store is down/,
+          'the signal aborting': /late/,
+        }[name] ?? /never/,
+      );
+      expect(missing(), name).toHaveLength(1);
+      expect(thread().at(-1)?.params, name).toMatchObject({
+        text: EARLIER_MISSING,
+        parse: 'none',
+        mrkdwn: false,
+      });
+      expectNoSecrets(String(error));
+    }
+  });
+
+  it('stops quietly once active() says the chat is over', async () => {
+    const { target } = await opened();
+    let asked = 0;
+    await run(target, async () => {
+      asked += 1;
+      return asked < 2;
+    });
+    expect(thread()).toHaveLength(1);
+    expect(missing()).toEqual([]);
+  });
+
+  it('starts posts at least postIntervalMs apart, the first one included', async () => {
+    channel = createSlackLiveChannel(options, { ...FAST, postIntervalMs: 100 });
+    const { target } = await opened();
+    const started = Date.now();
+    await run(target, async () => true);
+    const times = [started, ...thread().map((call) => call.at)];
+    expect(times.length).toBeGreaterThan(2);
+    for (let index = 1; index < times.length; index += 1) {
+      // The fake records a request when it arrives, a moment after the post starts.
+      expect((times[index] ?? 0) - (times[index - 1] ?? 0)).toBeGreaterThanOrEqual(90);
     }
   });
 });

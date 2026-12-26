@@ -47,6 +47,7 @@ export type {
   KnowledgeConfig,
   LiveChatConfig,
   LiveChatLimits,
+  LiveWholeConversation,
   RemoteCallLimits,
   VoiceConfig,
   WidgetConfig,

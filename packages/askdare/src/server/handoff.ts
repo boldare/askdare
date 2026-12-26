@@ -15,17 +15,15 @@ import {
 } from '../conversations/handoff-notes';
 import type { FormOrigin } from '../conversations/history';
 import type { ConversationStore, StoredItem } from '../conversations/port';
+import type { HistoryPosition } from '../conversations/provider-history';
 import { AskdareError } from '../errors';
 import type { FormFieldSpec } from '../forms/define-form';
 import { resolveFormText } from '../forms/form-text';
 import type { ChatLeadReport } from '../forms/lead-report';
 import { validateForm } from '../forms/validate';
 import type { TurnHandoff } from '../gateway';
-import {
-  type ChatHandoffMessage,
-  type ChatHandoffReport,
-  HANDOFF_DEADLINE_MS,
-} from '../handoff/report';
+import type { LiveEarlierMessage } from '../handoff/live';
+import { type ChatHandoffReport, HANDOFF_DEADLINE_MS } from '../handoff/report';
 import type { Limits } from '../limits/limits';
 import type { FormPurpose } from '../protocol/forms';
 import type { HandoffForm, HandoffState } from '../protocol/handoff';
@@ -33,6 +31,7 @@ import type { VisitorIdentity } from '../security/identity';
 import type { FormGrant, TokenService } from '../security/tokens';
 import { handoffArguments } from '../tools/handoff';
 import type { AdminWriter } from './admin-records';
+import { earlierConversation, type OpenRead, type TranscriptPage } from './earlier-conversation';
 import { isActive, type LiveChats } from './live';
 import { hookError } from './stream-turn';
 
@@ -80,8 +79,18 @@ export interface HandoffsConfig {
    * model may read instead, or a throw when they blocked it. Reports its own failures.
    */
   readonly checkInput: (bot: Bot, visitor: HandoffVisitor, text: string) => Promise<string>;
-  /** The visible messages of the conversation's latest history page, for `content: 'transcript'`. */
-  readonly transcript: (bot: Bot, conversationId: string) => Promise<readonly ChatHandoffMessage[]>;
+  /**
+   * The visible messages of the conversation's latest history page, or of the page older than
+   * `before`, for `content: 'transcript'` and `handoff.live.wholeConversation`.
+   */
+  readonly transcript: (
+    bot: Bot,
+    conversationId: string,
+    options?: {
+      readonly before?: HistoryPosition | undefined;
+      readonly signal?: AbortSignal | undefined;
+    },
+  ) => Promise<TranscriptPage>;
 }
 
 /** The answer of a form's submission, before it becomes a response. */
@@ -123,16 +132,23 @@ class HandoffTimeoutError extends Error {
   override readonly name = 'HandoffTimeoutError';
 }
 
-/** The last messages that fit the report's caps, oldest first; the oldest are cut first. */
-export function capTranscript(messages: readonly ChatHandoffMessage[]): ChatHandoffMessage[] {
-  const kept: ChatHandoffMessage[] = [];
+/**
+ * The last messages that fit the report's caps, oldest first. The oldest are cut first. Authors
+ * stay for a live chat's earlier messages and never reach the report.
+ */
+export function capTranscript(messages: readonly LiveEarlierMessage[]): LiveEarlierMessage[] {
+  const kept: LiveEarlierMessage[] = [];
   let bytes = 0;
   const encoder = new TextEncoder();
   for (const message of messages.toReversed()) {
     if (kept.length >= TRANSCRIPT_MESSAGES) break;
     bytes += encoder.encode(message.text).byteLength;
     if (bytes > TRANSCRIPT_BYTES) break;
-    kept.push({ role: message.role, text: message.text });
+    kept.push({
+      role: message.role,
+      text: message.text,
+      ...(message.author === 'person' ? { author: message.author } : {}),
+    });
   }
   return kept.reverse();
 }
@@ -151,12 +167,31 @@ function toModelLines(
   });
 }
 
+/**
+ * A live chat opened (ADR-0044): its target and when, for the `waiting` note, and its report with
+ * what the report's read kept, for the earlier messages.
+ */
+interface OpenedChat {
+  readonly target: string;
+  readonly at: number;
+  readonly report: ChatHandoffReport;
+  readonly read: OpenRead | undefined;
+}
+
+const waitingNote = (chat: OpenedChat): StoredItem =>
+  liveStateNote('waiting', chat.at, chat.target);
+
 type HandoffResult = {
   readonly state: HandoffState;
   readonly form?: HandoffForm | undefined;
-  /** A live chat opened (ADR-0044): its target and when, for the `waiting` note. */
-  readonly live?: { readonly target: string; readonly at: number } | undefined;
+  readonly live?: OpenedChat | undefined;
 };
+
+/** A handoff's report, and what its single read of the latest history page kept. */
+interface MadeReport {
+  readonly report: ChatHandoffReport;
+  readonly read: OpenRead | undefined;
+}
 
 /** A turn's handoff, and what to note once the turn's own items are stored. */
 export type TurnHandoffWithNotes = TurnHandoff & {
@@ -327,20 +362,43 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     }
   };
 
-  /** A live chat's first note: without it, nobody's replies reach the visitor. */
-  const noteLive = async (conversationId: string, items: readonly StoredItem[]): Promise<void> => {
+  /** A live chat's first note: without it, nobody's replies reach the visitor. Whether it landed. */
+  const noteLive = async (
+    conversationId: string,
+    items: readonly StoredItem[],
+  ): Promise<boolean> => {
     for (let attempt = 0; ; attempt += 1) {
       try {
         await config.conversations.append(conversationId, items);
-        return;
+        return true;
       } catch (error) {
         if (attempt >= 3) {
           console.error(`[askdare] could not note the live chat: ${hookError(error)}`);
-          return;
+          return false;
         }
         await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
       }
     }
+  };
+
+  /**
+   * The conversation before the request, to a noted chat's thread (ADR-0044, as built in 0.10-l2):
+   * in the background, after the `waiting` note, so it never delays the chat. It only reads.
+   */
+  const postEarlier = (bot: Bot, conversationId: string, chat: OpenedChat): void => {
+    const limits = bot.handoff?.live?.wholeConversation;
+    const live = config.live;
+    const read = chat.read;
+    if (!limits || !live || !read || read.reported.length === 0) return;
+    const work = live.earlier(bot, conversationId, chat.target, chat.report, (signal) =>
+      earlierConversation(
+        (options) => config.transcript(bot, conversationId, options),
+        read,
+        limits,
+        signal,
+      ),
+    );
+    config.waitUntil?.(work);
   };
 
   const available = async (bot: Bot, visitor: HandoffVisitor): Promise<boolean> => {
@@ -401,18 +459,26 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       readonly available: boolean;
       readonly contact?: Readonly<Record<string, string | boolean>> | undefined;
     },
-  ): Promise<ChatHandoffReport> => {
+  ): Promise<MadeReport> => {
     const content = bot.handoff?.content ?? 'none';
     const summary = content !== 'none' ? handoff.summary : undefined;
-    let transcript: readonly ChatHandoffMessage[] | undefined;
+    let read: OpenRead | undefined;
     if (content === 'transcript') {
       try {
-        transcript = capTranscript(await config.transcript(bot, conversationId));
+        const page = await config.transcript(bot, conversationId);
+        const reported = capTranscript(page.messages);
+        read = {
+          reported,
+          older: page.messages.slice(0, page.messages.length - reported.length),
+          ...(page.next ? { next: page.next } : {}),
+        };
       } catch (error) {
         console.error(`[askdare] could not read the transcript for a handoff: ${hookError(error)}`);
       }
     }
-    return {
+    // Exactly role and text: an author never reaches the report.
+    const transcript = read?.reported.map(({ role, text }) => ({ role, text }));
+    const report: ChatHandoffReport = {
       id: handoff.id,
       bot: bot.id,
       version: visitor.version,
@@ -428,6 +494,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       ...(summary ? { summary } : {}),
       ...(transcript ? { transcript } : {}),
     };
+    return { report, read };
   };
 
   /** A form's handle for this visitor and conversation. */
@@ -497,7 +564,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       await taken.giveBack().catch((error: unknown) => reportHook('handoff', error));
       return finish('unavailable');
     }
-    const report = await handoffReport(
+    const { report, read } = await handoffReport(
       tokens,
       bot,
       visitor,
@@ -512,7 +579,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       const opened = await config.live.open(bot, report);
       if (!opened) return finish('failed');
       count(bot, visitor, 'waiting');
-      return { state: 'waiting', live: opened };
+      return { state: 'waiting', live: { ...opened, report, read } };
     }
     return finish((await deliver(report)) ? 'sent' : 'failed');
   };
@@ -547,8 +614,8 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           const chat = opened;
           opened = undefined;
           // Retried for a while: the note is the live chat, and an append may meet a busy store.
-          if (chat) {
-            await noteLive(conversationId, [liveStateNote('waiting', chat.at, chat.target)]);
+          if (chat && (await noteLive(conversationId, [waitingNote(chat)]))) {
+            postEarlier(bot, conversationId, chat);
           }
         },
       };
@@ -576,9 +643,9 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           callId,
         });
         if (result.live) {
-          await noteLive(conversationId, [
-            liveStateNote('waiting', result.live.at, result.live.target),
-          ]);
+          if (await noteLive(conversationId, [waitingNote(result.live)])) {
+            postEarlier(bot, conversationId, result.live);
+          }
         } else {
           await note(
             conversationId,
@@ -680,14 +747,17 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
                 why,
               }),
             );
-          const report = (availableNow: boolean) =>
+          const made = (availableNow: boolean) =>
             handoffReport(tokens, bot, reporter, conversationId, handoff, {
               available: availableNow,
               contact: checked.values,
             });
+          const report = async (availableNow: boolean) => (await made(availableNow)).report;
           const live = bot.handoff?.live ? config.live : undefined;
           if (!unavailable && live) {
-            opened = await live.open(bot, await report(true));
+            const { report: liveReport, read } = await made(true);
+            const chat = await live.open(bot, liveReport);
+            opened = chat && { ...chat, report: liveReport, read };
             state = opened
               ? 'waiting'
               : config.onLead && (await saved('failed'))
@@ -709,10 +779,9 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           const items = [...sent, ...(await checkedValues), handoffNote(state, callId)];
           // An opened chat's note is retried: without it, nobody's replies reach the visitor.
           if (opened) {
-            await noteLive(conversationId, [
-              ...items,
-              liveStateNote('waiting', opened.at, opened.target),
-            ]);
+            if (await noteLive(conversationId, [...items, waitingNote(opened)])) {
+              postEarlier(bot, conversationId, opened);
+            }
           } else {
             await note(conversationId, items);
           }

@@ -3,7 +3,13 @@ import { z } from 'zod';
 import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex } from '../knowledge/memory-index';
 import { defineTool } from '../tools/define-tool';
-import { type BotDefinition, compactionWarnings, createBot, widgetTexts } from './define-bot';
+import {
+  type BotDefinition,
+  compactionWarnings,
+  createBot,
+  type LiveWholeConversation,
+  widgetTexts,
+} from './define-bot';
 
 describe('createBot', () => {
   it('applies default limits and normalizes instructions to a function', () => {
@@ -473,6 +479,72 @@ describe('createBot', () => {
     it('rejects a typo at startup', () => {
       const transparency = { mark: false } as unknown as NonNullable<BotDefinition['transparency']>;
       expect(() => createBot({ ...base, transparency })).toThrow(/Unrecognized key: "mark"/);
+    });
+  });
+
+  describe('handoff.live.wholeConversation (ADR-0044, as built in 0.10-l2)', () => {
+    const base = { id: 'a', model: 'm', instructions: 'x' };
+    type Whole = boolean | LiveWholeConversation;
+    const whole = (
+      wholeConversation: Whole | undefined,
+      content: 'none' | 'summary' | 'transcript' | 'absent' = 'transcript',
+    ) =>
+      createBot({
+        ...base,
+        handoff: {
+          ...(content === 'absent' ? {} : { content }),
+          live: wholeConversation === undefined ? {} : { wholeConversation },
+        },
+      }).handoff?.live?.wholeConversation;
+
+    it('is off when absent or false', () => {
+      expect(whole(undefined)).toBeUndefined();
+      expect(whole(false)).toBeUndefined();
+      expect(createBot({ ...base, handoff: { live: true } }).handoff?.live).toHaveProperty(
+        'wholeConversation',
+        undefined,
+      );
+    });
+
+    it('resolves true and {} to 200 messages and 100,000 characters, and keeps set values', () => {
+      expect(whole(true)).toEqual({ maxMessages: 200, maxCharacters: 100_000 });
+      expect(whole({})).toEqual({ maxMessages: 200, maxCharacters: 100_000 });
+      expect(whole({ maxMessages: 1 })).toEqual({ maxMessages: 1, maxCharacters: 100_000 });
+      expect(whole({ maxMessages: 1_000, maxCharacters: 400_000 })).toEqual({
+        maxMessages: 1_000,
+        maxCharacters: 400_000,
+      });
+      expect(whole({ maxCharacters: 4_000 })).toEqual({ maxMessages: 200, maxCharacters: 4_000 });
+    });
+
+    it('refuses limits out of range with a TypeError that names the option', () => {
+      const cases: [Whole, string][] = [
+        [{ maxMessages: 0 }, 'maxMessages'],
+        [{ maxMessages: 1_001 }, 'maxMessages'],
+        [{ maxMessages: 1.5 }, 'maxMessages'],
+        [{ maxCharacters: 3_999 }, 'maxCharacters'],
+        [{ maxCharacters: 400_001 }, 'maxCharacters'],
+      ];
+      for (const [value, option] of cases) {
+        expect(() => whole(value), JSON.stringify(value)).toThrow(TypeError);
+        expect(() => whole(value), JSON.stringify(value)).toThrow(
+          `handoff.live.wholeConversation.${option}`,
+        );
+      }
+      expect(() => whole({ maxMessage: 5 } as Whole)).toThrow(/Unrecognized key: "maxMessage"/);
+    });
+
+    it("needs handoff.content 'transcript', and says which content it got", () => {
+      for (const content of ['absent', 'none', 'summary'] as const) {
+        const refused = () => whole(true, content);
+        const got = content === 'absent' ? 'none' : content;
+        expect(refused, content).toThrow(TypeError);
+        expect(refused, content).toThrow(
+          `handoff.live.wholeConversation needs handoff.content 'transcript', got '${got}'`,
+        );
+        expect(() => whole(false, content), content).not.toThrow();
+        expect(() => whole({ maxMessages: 5 }, content), content).toThrow(/handoff\.content/);
+      }
     });
   });
 });
