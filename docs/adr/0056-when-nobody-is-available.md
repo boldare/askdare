@@ -1,6 +1,6 @@
 # ADR-0056: What the chat does while nobody is available
 
-- **Status:** Accepted on 2026-12-26 by the maintainer, with every recommendation (see "Settled with the maintainer"). Not built yet: tasks u1 to u3 of the 0.10 rollout.
+- **Status:** Accepted on 2026-12-26 by the maintainer, with every recommendation (see "Settled with the maintainer"). Task u1 built decisions 1 to 3 on the server, with the differences in "As built in 0.10-u1". The chat (u2) and decision 4 (u3) aren't built yet.
 - **Date:** 2026-12-26
 - **Amends:** [ADR-0030](0030-handoff.md) (decision 2: when the button and the tool are offered; decision 3, step 3: which form a message is left in; decision 5: the note may carry the site's words; decision 9: the protocol) and [ADR-0044](0044-live-chat.md) (what follows a request that nobody joined).
 - **Related:** [ADR-0014](0014-runtime-language.md) (texts), [ADR-0031](0031-forms-and-leads.md) (forms), [ADR-0049](0049-size-budgets.md), [ADR-0054](0054-slack-thread-per-conversation.md) and [ADR-0055](0055-live-chat-from-the-console.md) (options with one default each; who is available in the console).
@@ -137,3 +137,19 @@ On 2026-12-26, as recommended:
 - **Showing the button as disabled.** Visitors with a screen reader or a keyboard meet a control that does nothing, and the reason needs a place too.
 - **Opening hours as askdare's own setting.** Time zones, holidays and shifts are the site's knowledge. A function of a few lines covers them, and the docs have one.
 - **Giving the limit back when a form is shown.** A visitor could then open any number of forms, and the limit would hit them after they have written the message.
+
+## As built in 0.10-u1
+
+Task u1 built decisions 1 to 3 on the server. These differ from the decisions above, or settle what they left open:
+
+- **The names.** The event is `handoff.offer`, `{ messageId, offered }`, sent once per answer right before `message.end`. The history's latest page carries `handoff: { offered }` at its top, from a check made for that read, so each reload of the latest page asks again. Older pages carry none.
+- **`POST /handoff` takes an optional `locale`,** checked as `POST /live`'s. It sets the language of the check, the words, the form and the report. Without it, the bot's own language, as in 0.9.
+- **The sentence goes at the end of the turn's instructions,** on every step, not in the last step's note. A note on every step would change what comes before the turn's own thinking during a tool loop, which an append-only provider refuses (ADR-0047, decision 3). On such a provider, the sentence's coming and going between turns drops earlier thinking, as any change of instructions does (ADR-0047, decision 3, rule 2).
+- **The words never go in an append-only provider's placed notes,** which stay fixed texts (ADR-0047, decision 3). There the model reads them only in the `handoff` tool's output.
+- **A function may return nothing** for the default text or no link, without a report. `message` and `link` fail on their own: one that throws, runs late or returns something invalid leaves the other as it is.
+- **The tool is decided once per turn,** before its first model call. A check that hasn't answered by then leaves the tool offered all turn, and a call checks again.
+- **The console's playground and eval runs** get no check beside the turn, no event and keep the tool.
+- **`doctor` warns** about a form with no required `email` or `phone` field only with `handoff.unavailable`.
+- **The AI SDK transport and the AG-UI agent ignore the new fields.** `handoff.offer` maps to nothing, and `data-askdare-handoff` and `askdare.handoff` keep their payloads.
+- **`POST /live`'s `message` and `link`** are in its type, schema and browser check, but the server sends them only from u3.
+- **A press finds an open form through the latest history page,** read with `POST /history`'s reader. It reads only when the conversation has a handoff counted, since a form a handoff shows keeps its count. A conversation whose count has expired takes the steps of a handoff as before.

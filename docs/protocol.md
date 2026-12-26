@@ -30,7 +30,7 @@ Every path sits under the route's base path: `/api/chat` by default, or `basePat
 | `POST /doctor` | Doctor token | Checks the setup for `askdare doctor` ([Diagnostics](#diagnostics)) |
 
 - **`POST /messages`** takes `{ "botId", "text", "resumeToken"?, "attachments"?, "context"?, "locale"?, "approval"? }`. Without `resumeToken`, the server starts a new conversation and sends `conversation.created`. `locale` is the visitor's language tag, passed to the bot's instructions. `approval` answers a card in place of a message (see [Approving a call](#approving-a-call)).
-- **`POST /history`** takes `{ "botId", "resumeToken", "before"? }` and answers `{ "messages": [{ "id", "role", "text", "citations", "attachments", "feedback"?, "ai"?, "replies"?, "ui"?, "handoff"?, "forms"?, "approval"? }], "before"? }`, where `attachments` is a count, `feedback` is the answer's rating handle (see [Feedback](#feedback)), `replies` are the options of the latest answer (see [Reply options](#reply-options)), `ui` are the tool payloads of an answer (see [Tool UI](#tool-ui)), `handoff` is the state of a handoff recorded after an answer (see [Handoff](#handoff)), `forms` are the forms shown under an answer (see [Forms](#forms)) and `approval` is the call an answer asked the visitor to approve (see [Approving a call](#approving-a-call)). A person's message in a live chat has `author: "person"` and, when the bot shows names, `name` (see [Live chat](#live-chat)). It answers one page of the conversation, oldest message first (see [History pages](#history-pages)).
+- **`POST /history`** takes `{ "botId", "resumeToken", "before"? }` and answers `{ "messages": [{ "id", "role", "text", "citations", "attachments", "feedback"?, "ai"?, "replies"?, "ui"?, "handoff"?, "forms"?, "approval"? }], "before"?, "handoff"? }`, where `attachments` is a count, `feedback` is the answer's rating handle (see [Feedback](#feedback)), `replies` are the options of the latest answer (see [Reply options](#reply-options)), `ui` are the tool payloads of an answer (see [Tool UI](#tool-ui)), `handoff` is the state of a handoff recorded after an answer (see [Handoff](#handoff)), `forms` are the forms shown under an answer (see [Forms](#forms)) and `approval` is the call an answer asked the visitor to approve (see [Approving a call](#approving-a-call)). A person's message in a live chat has `author: "person"` and, when the bot shows names, `name` (see [Live chat](#live-chat)). The top-level `handoff: { "offered" }` comes on the latest page of a bot that hides the offer of a person while nobody is available (see [While nobody is available](#while-nobody-is-available)). It answers one page of the conversation, oldest message first (see [History pages](#history-pages)).
 - **`POST /resume`** takes `{ "botId", "resumeToken", "messageId", "after" }` and answers an event stream: the answer's events after `after`, then the live ones (see [Resuming an answer](#resuming-an-answer)).
 - **`DELETE /conversation`** takes `{ "botId", "resumeToken" }` and answers `204` with no body.
 - **`GET /config/<bot>`** answers the same public configuration the chat document carries: texts, greeting, starters, theme variants, the bot's forms (see [Forms](#forms)), `handoff: true` when the chat shows the "Talk to a person" button (see [Handoff](#handoff)) and the other widget settings, never the model, instructions, tools or vector stores. For a bot with `locale: 'auto'`, `?lang=` picks the language; without it, the browser's `Accept-Language` does, then English. A bot with a fixed locale ignores `lang`. An invalid tag answers `400` with `invalid_input`, an unknown bot `404`. Responses are cached for five minutes (`no-cache` in development) and vary by `Accept-Language`. `Content-Language` names the language the texts are written in, for the chat document's `lang`: the visitor's when the bot has texts for it, else English for a language without a built-in dictionary.
@@ -98,7 +98,8 @@ Older clients ignore the `id:` field, and the endpoint is new, so resuming is ad
 | `tool.status` | `messageId`, `callId`, `name`, `state: running \| done \| error` | A tool ran; arguments and results stay on the server. `name: file_search` is the knowledge base search |
 | `tool.ui` | `messageId`, `callId`, `name`, `data` | What a tool picked from its result for the visitor ([Tool UI](#tool-ui)); after the step's `tool.status` events, at most four per answer |
 | `replies` | `messageId`, `items` | Options the visitor can click instead of typing ([Reply options](#reply-options)); at most once, before `message.end` |
-| `handoff` | `messageId`, `state` | Where a handoff the model asked for stands ([Handoff](#handoff)); `requested`, then the final state |
+| `handoff` | `messageId`, `state`, `message?`, `link?` | Where a handoff the model asked for stands ([Handoff](#handoff)); `requested`, then the final state. While nobody is available, the site's words and link ([While nobody is available](#while-nobody-is-available)) |
+| `handoff.offer` | `messageId`, `offered` | Whether a person is offered under this answer, for a bot that hides the offer while nobody is available ([While nobody is available](#while-nobody-is-available)); once, right before `message.end` |
 | `form` | `messageId`, `callId`, `name`, `handle`, `purpose` | A form to show under the answer ([Forms](#forms)); after the step's `tool.status` events |
 | `tool.approval` | `messageId`, `callId`, `name`, `summary`, `handle` | A tool call that waits for the visitor's approval ([Approving a call](#approving-a-call)); at most one per answer, after the step's other events, and the answer ends after it |
 | `message.end` | `messageId`, `reason`, `resumeToken?`, `feedback?`, `ai?` | The reply finished. A resumed conversation gets a fresh `resumeToken`, so it stays reachable 30 days after its last message. `feedback` is the answer's rating handle, when answers can be rated. `ai: true` marks an [answer generated by AI](#answers-generated-by-ai). Reasons: `completed`, `max_steps`, `max_output_tokens`, `timeout`, `content_filter`, `aborted` |
@@ -178,11 +179,12 @@ The chat shows where a handoff stands, in one of six states:
 Show the state in plain text, never as Markdown.
 
 - **From the model.** When the model calls the tool, the answer's stream carries `handoff` events: `{ "messageId", "state": "requested" }` as soon as the call is seen, then the final state once the step's calls are done, before the model writes on. When the bot collects contact details, a [`form`](#forms) event follows `requested` instead of a final state, and the final state comes from the form's submission.
-- **From the button.** `POST /handoff` takes `{ "botId", "resumeToken" }` with the `Bearer` token and runs no model call. Nothing in the body chooses the reason, the recipient or the content. Show the button only once a conversation exists. It answers `200` with `{ "state", "form"? }`:
+- **From the button.** `POST /handoff` takes `{ "botId", "resumeToken", "locale"? }` with the `Bearer` token and runs no model call. Nothing in the body chooses the reason, the recipient or the content. `locale` is the visitor's language, as `POST /messages` sends it: the server uses it for the site's availability check, its words, the form and the report, and the bot's own language without it. An invalid tag answers `400` with `invalid_input`, as on `POST /live`. Show the button only once a conversation exists. It answers `200` with `{ "state", "form"?, "message"?, "link"? }`:
   - the final state, such as `{ "state": "sent" }`;
-  - or `{ "state": "requested", "form": { "name", "handle", "purpose" } }` when the visitor has to fill in a form first: `name` picks its description from the configuration, `handle` goes to `POST /forms`, and `purpose` is `handoff` (contact details) or `message` (nobody is available: show `handoff.unavailableTitle` above the form). Only `requested` comes with a form.
+  - or `{ "state": "requested", "form": { "name", "handle", "purpose" } }` when the visitor has to fill in a form first: `name` picks its description from the configuration, `handle` goes to `POST /forms`, and `purpose` is `handoff` (contact details) or `message` (nobody is available: show `handoff.unavailableTitle` above the form, or `message` when it comes). Only `requested` comes with a form.
+  - While the handoff's form is still open and unsent, a press answers with that form, a fresh handle and the words stored with it. It sends no request and takes no limit.
 - **A limit is a state.** A handoff over the bot's limits answers `200` with `limited`, which the chat shows. The endpoint's own burst limit still answers `429`. A bot without handoff answers `404`.
-- **History.** After a reload, `POST /history` returns `handoff: { "state" }` on the answer the handoff was recorded after; for the button, on the latest answer at that time.
+- **History.** After a reload, `POST /history` returns `handoff: { "state", "message"?, "link"? }` on the answer the handoff was recorded after; for the button, on the latest answer at that time.
 
 ```text
 event: handoff
@@ -197,6 +199,24 @@ data: {"type":"handoff","messageId":"msg_1","state":"sent"}
 ```
 
 Older clients ignore the event, the history field and the endpoint (an old widget has no button), so handoff is additive in protocol version 1.
+
+### While nobody is available
+
+A bot with `handoff.unavailable` decides what happens while its `available` check says nobody is there ([ADR-0056](adr/0056-when-nobody-is-available.md), [While nobody is available](handoff.md#while-nobody-is-available)).
+
+- **The site's words.** When a request finds nobody available, the `handoff` event, `POST /handoff`'s answer and the history's `handoff` may carry `message` and `link`: in a `handoff` event with the final state, or a second `requested` right before the `form` event of a message form. `message` is plain text of 1 to 500 UTF-16 code units, trimmed, with line feeds but no other control character. Show it in place of `handoff.unavailable`, or of `handoff.unavailableTitle` above a form for a message. `link` is `{ "url", "label" }`: `url` is `https:` (with a host, without a user name or password), `mailto:` or `tel:`, at most 2,048 characters, with no whitespace or control character, and `label` is plain text on one line, 1 to 120 characters. Both come from the site's code, never from the model. A client checks the link again with the same rules, shows it as plain text, and opens it in a new tab without a referrer. The schemas don't tie the words to a state: the server sends them only for a request that found nobody available. After a reload and a language switch, the history keeps them in the language they were sent in.
+- **Whether a person is offered.** For a bot with `hide` (`true` or `'button'`), each answer ends with a `handoff.offer` event, `{ "messageId", "offered" }`, right before `message.end`: the answer of a check the server made beside that answer. The latest history page (without `before`) carries `handoff: { "offered" }` at the top, from a check made for that read. It holds until the next answer or reload, and a request sent meanwhile is checked again. A turn that ends with `error` sends none.
+- **`POST /live`** may carry `message` and `link` by the same rules. This server doesn't send them yet.
+
+```text
+event: handoff
+data: {"type":"handoff","messageId":"msg_1","state":"unavailable","message":"We answer on weekdays from 9:00.","link":{"url":"https://example.com/book","label":"Book a call"}}
+
+event: handoff.offer
+data: {"type":"handoff.offer","messageId":"msg_1","offered":false}
+```
+
+Older clients skip the event and drop the fields, so they are additive in protocol version 1.
 
 ## Live chat
 
@@ -219,7 +239,7 @@ A live handoff ends `waiting` where a one-way one ends `sent`: the model's call,
 
 ### `POST /live`
 
-Takes `{ "botId", "resumeToken", "after"?, "text"?, "locale"? }` with the `Bearer` token, and the same-origin check of every endpoint. It answers `200` with `{ "state", "messages", "after"? }`:
+Takes `{ "botId", "resumeToken", "after"?, "text"?, "locale"? }` with the `Bearer` token, and the same-origin check of every endpoint. It answers `200` with `{ "state", "messages", "after"?, "message"?, "link"? }`, where `message` and `link` are the site's words by the rules of [While nobody is available](#while-nobody-is-available), not sent by this server yet:
 
 - **`state`** is the conversation's live state, the timeouts applied: `waiting`, `live`, `ended` or `missed`. A conversation without a live chat answers `ended`.
 - **`messages`** are the person's messages after `after`, oldest first, as history messages with `author: "person"`: `{ "id", "role": "assistant", "text", "citations": [], "attachments": 0, "author": "person", "name"?, "avatar"? }`. Without `after`, those of the current live chat. The visitor's own messages aren't echoed back. `text` is untrusted Markdown of at most 4,000 UTF-16 code units (JavaScript's `length`), rendered through the answers' sanitizer; `name` is plain text on one line, 1 to 64 characters, sent only when the bot shows names. `avatar` is the person's picture, sent only when the bot shows names and the live channel sent one from its `avatarOrigins`: an `https:` URL of at most 512 characters, of letters, digits and `-._~/%?=&+:` after the host. Show it with no referrer, and only on a person's message; any other message with `name` or `avatar` is refused.
@@ -250,8 +270,9 @@ These are additive in protocol version 1, with one exception that older clients 
 
 - **A 0.8 client** drops a `handoff` event with a new state, and an `error` event or answer with the code `live_chat`, as unknown values. It refuses a whole history page that has a new state on any answer, and then shows the chat without its history, and refuses `POST /handoff`'s and `POST /forms`'s answers with one, as a failed request. It reads a person's message as an answer, without `author`, `name` and `avatar`, and drops `notices`.
 - **Today's client on a 0.8 server** reads its turns and history as before: the server never sends the new states.
+- **A 0.9 client** skips `handoff.offer` as an unknown event, drops `message` and `link` from the `handoff` event, the history and the answers of `POST /handoff` and `POST /live`, and drops the history's top-level `handoff`. It keeps the rest of each value. It sends no `locale` in `POST /handoff`, and the server then uses the bot's own language.
 
-Clients from 0.9 accept the new states and fields.
+Clients from 0.9 accept the live chat's states and fields.
 
 ## Forms
 

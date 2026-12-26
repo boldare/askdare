@@ -88,7 +88,7 @@ HANDOFF_WEBHOOK_SECRET=whsec_…
 | `sensitive` | A sensitive topic that a person should handle |
 | `sales` | A sales question for the team |
 
-The model never decides where the request goes, who gets it or what else it holds. It isn't offered the tool once the conversation has used up its handoffs, or on the last step of a turn. `model: false` turns the tool off and leaves the button. A bot tool can't be named `handoff`.
+The model never decides where the request goes, who gets it or what else it holds. It isn't offered the tool once the conversation has used up its handoffs, or on the last step of a turn. With `unavailable.hide: true`, it isn't offered the tool for a turn whose check found nobody available, and it is told why ([While nobody is available](#while-nobody-is-available)). `model: false` turns the tool off and leaves the button. A bot tool can't be named `handoff`.
 
 Say in your instructions when a person should take over, as in the example above. Once a request is made, the conversation gets a note with its outcome, so the model knows a person was asked and doesn't offer it again.
 
@@ -101,7 +101,7 @@ Each request ends in one of these states. The chat shows it as plain text under 
 | `requested` | While askdare checks availability and delivers, or while the form waits | "Connecting you with a person…" (`handoff.connecting`) |
 | `sent` | `onHandoff` succeeded | "Done. A person from our team will get back to you by email." (`handoff.sent`), or with the visitor's address, "…at {email}." (`handoff.sentTo`) |
 | `saved` | The form went to `onLead` instead, because nobody was available or delivery failed | "We’ve saved your message. A person will reply by email." (`handoff.saved`) |
-| `unavailable` | Nobody was available and the bot has no form to leave a message in | "Nobody is available right now. Please try again later." (`handoff.unavailable`) |
+| `unavailable` | Nobody was available and the bot has no form to leave a message in, or `unavailable.form` is `false` | "Nobody is available right now. Please try again later." (`handoff.unavailable`) |
 | `failed` | Delivery failed and nothing saved the request | "We couldn’t reach the team right now. Please try again later." (`handoff.failed`) |
 | `limited` | A [limit](#limits) refused it | "You’ve already asked for a person. They’ll get back to you." (`handoff.limited`) |
 
@@ -121,13 +121,14 @@ The bot keeps answering after a handoff: in a one-way handoff the person answers
 | `available` | `(context) => boolean \| Promise<boolean>` | always available | Whether someone can take a request now. See [Office hours](#office-hours). |
 | `content` | `'none' \| 'summary' \| 'transcript'` | `'none'` | What of the conversation a request carries. See [What `onHandoff` receives](#what-onhandoff-receives). |
 | `limits` | `HandoffLimits` | see [Limits](#limits) | How many requests are accepted. |
+| `unavailable` | `HandoffUnavailable` | none | What happens while `available` says nobody is there: whether a person is still offered, the form for a message, your words and a link. Needs `available`. See [While nobody is available](#while-nobody-is-available). |
 
 ## Contact details
 
 With a `form`, the chat shows that form under the answer, and the request goes out once the visitor sends it. It is an ordinary [form](forms.md), usually with `model: false` so the model can't show it for anything else. The person replies to its `email` field: `emailHandoff()` uses it as the reply address, `hubspotHandoff()` uses it for the contact, and the chat's "sent" text names it.
 
 - **A signed-in visitor whose identity has an email** ([Signed-in visitors](identity.md)) skips the form while someone is available: that email is the reply address.
-- **While nobody is available,** the same form is shown as a message to leave, titled "Nobody is available right now. Leave a message and we'll reply by email." (`handoff.unavailableTitle`). Its values go to your [`onLead`](forms.md#what-onlead-receives) with `source.kind: 'handoff'`, and the visitor sees `saved`. Without `onLead`, they go to `onHandoff` with `available: false`, so they still reach a person, later.
+- **While nobody is available,** the same form, or the one `unavailable.form` names, is shown as a message to leave, also to a signed-in visitor with an email. It is titled "Nobody is available right now. Leave a message and we'll reply by email." (`handoff.unavailableTitle`). Its values go to your [`onLead`](forms.md#what-onlead-receives) with `source.kind: 'handoff'`, and the visitor sees `saved`. Without `onLead`, they go to `onHandoff` with `available: false`, so they still reach a person, later.
 - **When delivery fails after the form was sent,** the values go to `onLead` the same way (`why: 'failed'`), and the visitor sees `saved`. Only when that fails too, or there is no `onLead`, does the visitor see `failed`.
 
 Without a form, the request carries no way to reach an anonymous visitor. That suits a team that reads the conversation and answers a signed-in user in your own product; most sites want the form.
@@ -157,7 +158,7 @@ defineBot({
 });
 ```
 
-While nobody is available, a bot with a form takes a message (see above), and one without says so (`unavailable`). The model's tool stays offered: it hears `unavailable` and tells the visitor.
+While nobody is available, a bot with a form takes a message (see above), and one without says so (`unavailable`). The model's tool stays offered: it hears `unavailable` and tells the visitor. With `unavailable.hide: true`, a turn whose check found nobody doesn't offer the tool ([While nobody is available](#while-nobody-is-available)).
 
 ### Only while your team is in Slack
 
@@ -182,6 +183,41 @@ defineBot({
 ```
 
 It works for one-way requests too. Its options (`doNotDisturb`, `whenUnknown`, `cacheSeconds`), scopes and limits are in the [README](../packages/askdare-slack/README.md#only-while-your-team-is-available).
+
+## While nobody is available
+
+`unavailable` decides what happens while `available` says nobody is there ([ADR-0056](adr/0056-when-nobody-is-available.md)). Without it, nothing changes. It needs `available`, and `defineBot` refuses it otherwise. Its type is `HandoffUnavailable`, from `@boldare/askdare`.
+
+```ts
+handoff: {
+  form: 'contact',
+  available: isOfficeHours,
+  unavailable: {
+    form: 'message',
+    message: { en: 'We answer on weekdays from 9:00.', pl: 'Odpowiadamy w dni robocze od 9:00.' },
+    link: { url: 'https://example.com/book', label: { en: 'Book a call', pl: 'Umów rozmowę' } },
+  },
+},
+```
+
+| Option | Default | Values and bounds | What it decides |
+| --- | --- | --- | --- |
+| `hide` | `false` | `true`, `false` or `'button'` | Whether a person is still offered. `false` keeps today's offer. With `true`, a turn whose check finds nobody doesn't offer the model the `handoff` tool, and the model is told why with a fixed sentence. With `'button'`, the model keeps the tool. With both, each answer says whether a person is offered (below). |
+| `form` | the bot's `form` | the name of a form in `forms`, or `false` | Where the visitor leaves a message. Its values go where they go today: to `onLead`, else to `onHandoff` with `available: false`. With `false`, the request ends `unavailable` and doesn't count toward the [limits](#limits). |
+| `message` | the texts `handoff.unavailable` and `handoff.unavailableTitle` | plain text, 1 to 500 characters, with line feeds but no other control character. One string, one per language, or a function | Your words in place of the default text, or of the form's title. |
+| `link` | none | `{ url, label }`, or a function that returns one. `url`: `https:` (with a host, without a user name or password), `mailto:` or `tel:`, up to 2,048 characters, no whitespace. `label`: plain text on one line, up to 120 characters, one string or one per language | Where else the visitor can go, such as a booking page or a help center. |
+
+**`hide: true` loses messages.** A visitor who would have written gets no sign that a person exists. Prefer a form, which every visitor can leave a message in.
+
+**Words and links come from your code, never from the model.** `defineBot` checks static ones. A function gets what `available` gets (`{ bot, locale, identity }`), may be async, and shares `available`'s two seconds. When it returns `undefined`, the visitor gets the default text or no link. When it throws, runs out of time or returns something invalid, `onError` hears its name and the error's class name only, such as "The handoff.unavailable.message function failed: TypeError.", and the visitor gets the default text or no link. `message` and `link` fail on their own. They are checked again whenever they are read back.
+
+The server checks again at every press of the button and every call of the tool, whatever the page or the model said. A visitor who asks while nobody is available gets the form, the message and the link, also with `hide`. Only a press while the handoff's form is still open and unsent skips the check: it answers with that form and its words ([Limits](#limits)).
+
+**Whether a person is offered.** For a bot with `hide` (`true` or `'button'`), the server asks `available` beside each answer, with the visitor's language and identity, and sends the answer as the [`handoff.offer`](protocol.md#while-nobody-is-available) event right before `message.end`. It never delays the answer's text. The latest page of the history carries the same answer from a check made for that read. It can be stale until the next answer or reload. Bots without `hide` pay for no extra check.
+
+**Words are stored with the outcome,** in the conversation's note or the tool's output, so a reload shows what the visitor read, "We're back at 9:00" included, and the model can repeat them. After a language switch, they stay in the language they were sent in.
+
+`askdare doctor` warns when the form for a message has no required `email` or `phone` field, since nobody could answer the message.
 
 ## Where requests go
 
@@ -394,7 +430,7 @@ A handoff reaches a person, so it costs someone's time and has its own budget, c
 
 | Limit | Default | Range |
 | --- | --- | --- |
-| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. |
+| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. While the handoff's form is still open and unsent, a press answers with that form instead: no new request, and no limit taken. |
 | `perVisitorPerDay` | 3 | 1 to 100, per visitor or signed-in user per UTC day, and the same per IP address. |
 | `perBotPerDay` | 100 | Up to 1,000,000 for the bot per UTC day. When it runs out, `onError` hears once that day, and every request ends as `limited`. |
 
@@ -409,12 +445,12 @@ A request counts when it is accepted, before delivery, and a failed delivery sta
 What leaves your app, and where:
 
 - **To your `onHandoff`:** the report above. Contact details always, and message content only with `content: 'summary'` or `'transcript'`. From there it goes where your transport sends it: your webhook's receiver, your mail provider and the inboxes in `to`, your HubSpot account, or your Zendesk account. Name them in your privacy notice.
-- **To the model:** with the model's tool on, the `handoff` call and its result, which are stored in the conversation like every tool call, including the summary when there is one. The form's values never go to the model unless you mark a field `toModel` ([Forms](forms.md#what-the-model-sees)).
+- **To the model:** with the model's tool on, the `handoff` call and its result, which are stored in the conversation like every tool call, including the summary when there is one. With `unavailable`, the result and the note hold your `message` and `link`. The form's values never go to the model unless you mark a field `toModel` ([Forms](forms.md#what-the-model-sees)).
 
 What askdare keeps:
 
 - **No request.** The report passes from the request to `onHandoff` and is gone. askdare never logs it.
-- **A note in the conversation,** `[askdare:handoff]` with the state and a fixed sentence, no content. It lives wherever the conversation does, and is deleted with it.
+- **A note in the conversation,** `[askdare:handoff]` with the state and a fixed sentence, no content of the visitor's. While nobody is available, it also holds your `message` and `link`, so don't put personal data in them. It lives wherever the conversation does, and is deleted with it.
 - **Counters** for the limits, with visitor IDs and IP addresses in their names, as for every [rate limit](privacy.md#ip-addresses).
 - **With an [admin store](admin.md),** a daily count per bot of handoffs by state. No conversation, visitor, reason or contact details.
 
