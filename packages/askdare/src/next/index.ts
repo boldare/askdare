@@ -7,6 +7,8 @@ export type {
   ChatWidget,
   EmbedChatConfig,
 } from '../chat/config';
+export type { ImportOnReturnOptions } from '../conversations/import-on-return';
+export { importOnReturn } from '../conversations/import-on-return';
 export type { EvalCase, EvalExpect, EvalFile } from '../eval/format';
 export type { ChatLeadReport } from '../forms/lead-report';
 export type { EmailHandoffOptions, HandoffEmail } from '../handoff/email';

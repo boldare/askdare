@@ -1,15 +1,22 @@
-import type { StoredItem } from '@boldare/askdare';
+import type { ImportedConversation, StoredItem } from '@boldare/askdare';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { migrate, migrateParts } from '../schema/migrate';
 import type { SchemaPart } from '../schema/migration';
 import { createTestSchema, TEST_DATABASE_URL, type TestSchema } from '../testing/database';
-import { COMPACTION_INDEX, CONVERSATIONS_PART, ITEMS_TABLE } from './schema';
+import { rowId } from './conversation-id';
+import { COMPACTION_INDEX, CONVERSATIONS_PART, CONVERSATIONS_TABLE, ITEMS_TABLE } from './schema';
 import { FROM_COMPACTION, postgresConversations, selectItems } from './store';
 
 /** The conversations schema as 0.6.0 released it. */
 const CONVERSATIONS_V1: SchemaPart = {
   name: CONVERSATIONS_PART.name,
   migrations: CONVERSATIONS_PART.migrations.slice(0, 1),
+};
+
+/** The conversations schema before imports (ADR-0051), as 0.9 left it. */
+const CONVERSATIONS_V2: SchemaPart = {
+  name: CONVERSATIONS_PART.name,
+  migrations: CONVERSATIONS_PART.migrations.slice(0, 2),
 };
 
 const OWNER = { botId: 'support', owner: 'visitor:abc' } as const;
@@ -74,7 +81,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the compaction index (conversations migrati
 
   it('is created on a fresh database, as a valid partial index', async () => {
     const report = await migrate({ pool: schema.pool, parts: ['conversations'] });
-    expect(report.versions).toEqual({ conversations: 2 });
+    expect(report.versions).toEqual({ conversations: 3 });
     const index = await compactionIndex();
     expect(index?.valid).toBe(true);
     expect(index?.definition).toContain(
@@ -96,6 +103,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the compaction index (conversations migrati
     const report = await migrate({ pool: schema.pool, parts: ['conversations'] });
     expect(report.applied).toEqual([
       { part: 'conversations', version: 2, name: 'index compaction items' },
+      { part: 'conversations', version: 3, name: 'keep the original ID of imported conversations' },
     ]);
     expect((await compactionIndex())?.valid).toBe(true);
     // The items stored before the upgrade are found through the new index.
@@ -172,5 +180,94 @@ describe.skipIf(!TEST_DATABASE_URL)('the compaction index (conversations migrati
     const index = await compactionIndex();
     expect(index?.valid).toBe(true);
     expect(index?.definition).toContain("WHERE ((type = 'native'::text)");
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)('imported conversations (conversations migration 3)', () => {
+  let schema: TestSchema;
+
+  beforeEach(async () => {
+    schema = await createTestSchema();
+  });
+
+  afterEach(async () => {
+    await schema.drop();
+  });
+
+  const imported = (id: string): ImportedConversation => ({
+    id,
+    ...OWNER,
+    createdAt: Date.UTC(2026, 10, 1),
+    updatedAt: Date.UTC(2026, 10, 2),
+    items: [user('before the move')],
+  });
+  const filenode = async (): Promise<unknown> =>
+    (await schema.pool.query('select pg_relation_filenode($1) as node', [CONVERSATIONS_TABLE]))
+      .rows[0]?.node;
+
+  it('keeps serving UUID conversations on a version-2 schema, and asks for migrate to import', async () => {
+    await migrateParts(schema.pool, [CONVERSATIONS_V2]);
+    const store = postgresConversations({ pool: schema.pool });
+    const id = await store.create(OWNER);
+    expect(await store.append(id, [user('one')])).toBe(1);
+    expect(await store.info(id)).toMatchObject({ id, ...OWNER, version: 1 });
+    expect(await store.context(id)).toMatchObject({ kind: 'items', version: 1 });
+    expect((await store.page(id)).items).toHaveLength(1);
+
+    const idle = await store.create(OWNER);
+    await schema.pool.query(
+      `update ${CONVERSATIONS_TABLE} set updated_at = now() - interval '2 days' where id = $1`,
+      [idle],
+    );
+    expect(await store.sweep(Date.now() - 24 * 60 * 60 * 1000, 10)).toEqual([
+      { id: idle, fileIds: [] },
+    ]);
+    expect(await store.delete(id)).toEqual({ fileIds: [] });
+    expect(await store.info(id)).toBeUndefined();
+
+    await expect(store.import(imported('conv_before_migrate'))).rejects.toThrow(
+      'npx askdare-postgres migrate',
+    );
+    await expect(store.imported()).rejects.toThrow('npx askdare-postgres migrate');
+    expect(await store.info('conv_before_migrate')).toBeUndefined();
+    const [check] = await store.diagnose();
+    expect(check?.status).toBe('fail');
+    expect(check?.fix).toContain('npx askdare-postgres migrate');
+  });
+
+  it('upgrades a version-2 database with conversations in it, without rewriting it, then imports', async () => {
+    await migrateParts(schema.pool, [CONVERSATIONS_V2]);
+    const store = postgresConversations({ pool: schema.pool });
+    const id = await store.create(OWNER);
+    const written = [user('one'), user('two')];
+    await store.append(id, written);
+    const before = await filenode();
+
+    const report = await migrate({ pool: schema.pool, parts: ['conversations'] });
+    expect(report.applied).toEqual([
+      { part: 'conversations', version: 3, name: 'keep the original ID of imported conversations' },
+    ]);
+    expect(await filenode()).toBe(before);
+    expect(await store.info(id)).toMatchObject({ id, ...OWNER, version: 2 });
+    expect((await store.page(id)).items.map((item) => item.id)).toEqual(
+      written.map((item) => item.id),
+    );
+    expect(await store.append(id, [user('three')])).toBe(3);
+
+    expect(await store.import(imported('conv_after_migrate'))).toBe(true);
+    expect(await store.info('conv_after_migrate')).toMatchObject({
+      id: 'conv_after_migrate',
+      ...OWNER,
+      version: 1,
+    });
+    expect(await store.imported()).toEqual({ ids: ['conv_after_migrate'] });
+    const { rows } = await schema.pool.query(
+      `select id::text as id, source_id from ${CONVERSATIONS_TABLE}`,
+    );
+    expect(rows).toContainEqual({ id, source_id: null });
+    expect(rows).toContainEqual({
+      id: rowId('conv_after_migrate'),
+      source_id: 'conv_after_migrate',
+    });
   });
 });

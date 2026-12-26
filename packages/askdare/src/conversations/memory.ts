@@ -114,6 +114,25 @@ export function memoryConversations(): ConversationStore {
       return { fileIds: found ? attachedFiles(found.items) : [] };
     },
 
+    async import(conversation, signal) {
+      signal?.throwIfAborted();
+      const { id, botId, owner, createdAt, updatedAt, items } = conversation;
+      // Checked and written with no await in between, so of two concurrent imports one wins.
+      if (conversations.has(id)) return false;
+      const ids = new Set<string>();
+      for (const item of items) {
+        if (ids.has(item.id)) {
+          throw new AskdareError('invalid_input', { message: 'An item ID is used twice.' });
+        }
+        ids.add(item.id);
+      }
+      conversations.set(id, {
+        info: { id, botId, owner, createdAt, updatedAt, version: items.length },
+        items: items.map((item, index) => ({ ...copy(item), seq: index + 1, at: 0 })),
+      });
+      return true;
+    },
+
     async sweep(idleSince, limit, signal) {
       signal?.throwIfAborted();
       const deleted: { id: string; fileIds: readonly string[] }[] = [];

@@ -279,6 +279,7 @@ interface ConversationStore {
   delete(id: string, signal?: AbortSignal): Promise<{ readonly fileIds: readonly string[] }>;
   sweep?(idleSince: number, limit: number): Promise<readonly { id: string; fileIds: readonly string[] }[]>;
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
+  import?(conversation: ImportedConversation, signal?: AbortSignal): Promise<boolean>;
 }
 ```
 
@@ -292,6 +293,9 @@ interface ConversationStore {
 | `delete(id)` | Deletes the conversation and returns the file IDs from its visitor messages, so the server deletes the files too. Deleting an unknown conversation is not an error. |
 | `sweep(idleSince, limit, signal?)` | Optional: deletes up to `limit` conversations with no append since `idleSince` (epoch milliseconds) and returns them with their file IDs, for retention. An aborted `signal` stops it before it deletes more. |
 | `diagnose()` | Optional: checks for `askdare doctor`, such as a reachable database with the right schema. |
+| `import(conversation)` | Optional: stores a whole conversation copied from OpenAI ([ADR-0051](adr/0051-migrate-conversations.md)), all or nothing, under its own ID and with its `botId`, `owner`, `createdAt` and `updatedAt`. Afterwards the version is the number of items, their `seq` runs from 1 and every `at` is 0. It resolves to `false`, and changes nothing, when the ID is already there. An item ID used twice throws and stores nothing. `importOnReturn` and `askdare migrate conversations` need it. |
+
+**IDs a store receives through `import`** are OpenAI's, such as `conv_…`: letters, digits, `_` and `-`, at most 128 characters, starting with a letter or digit. Every other method must then accept that ID, and `info` and `sweep` return it as it was given. `postgresConversations()` keys the row by a UUID made from the ID's SHA-256 and keeps the ID beside it, so the lookups stay on the primary key.
 
 Items are provider-neutral: `message` (with `text`, `page_context`, `file` and `refusal` parts), `call`, `call_output`, and `native` for provider state that only the same provider reads back, such as encrypted reasoning. A `native` item may also be a provider's own copy of an answer. It then lists the IDs of the items it repeats in `covers`, and is appended together with them. Store each item as given and return it unchanged: never rewrite a stored item, and never log its content. Keep item IDs as written, since `covers` refers to them.
 
@@ -345,6 +349,8 @@ conversationStoreContract('myConversations', () => myConversations(), { describe
 | `files` | fake IDs | Two real file IDs, for a store that checks them. |
 | `unknownId` | a random UUID | An ID the store never issued. |
 | `timeoutMs` | the runner's | A per-test timeout for a store behind a network. |
+
+When the store has `import`, the cases whose titles start with `import:` run too. They import conversations under IDs such as `conv_contract_<hex>` and check that the copy keeps its ID, owner, times and items, that a later `append` goes on after them, that a second import of the ID returns `false` and changes nothing, that two at once store one copy, that one with an item ID used twice stores nothing, that `delete` takes the original ID, and, with `sweep`, that an idle copy is swept and reported under its original ID. A store without `import` passes them without running them.
 
 Run it against a real database: concurrent appends and sweeps can't be shown with a mock.
 

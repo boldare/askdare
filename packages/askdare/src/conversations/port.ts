@@ -108,6 +108,19 @@ export type StoredItem =
       readonly data: unknown;
     };
 
+/**
+ * A whole conversation copied from another store (ADR-0051), as `import` takes it: its ID, bot,
+ * owner and times as they were, and its items oldest first.
+ */
+export interface ImportedConversation extends ConversationOwner {
+  readonly id: string;
+  /** Epoch milliseconds. */
+  readonly createdAt: number;
+  /** Epoch milliseconds of the last activity, which retention counts from. */
+  readonly updatedAt: number;
+  readonly items: readonly StoredItem[];
+}
+
 /** A stored item with its position in the conversation. */
 export type PositionedItem = StoredItem & {
   /**
@@ -232,4 +245,12 @@ export interface ConversationStore {
   ): Promise<readonly { readonly id: string; readonly fileIds: readonly string[] }[]>;
   /** Small live checks for `askdare doctor`, such as a reachable database with the right schema. */
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
+  /**
+   * Stores a whole conversation under a given ID, all or nothing. Resolves to `false`, and
+   * changes nothing, when the ID is already there. Absent on stores that can't take one.
+   *
+   * Afterwards the version is the number of items, their `seq` runs from 1, and every `at` is 0.
+   * An item ID used twice throws and stores nothing.
+   */
+  import?(conversation: ImportedConversation, signal?: AbortSignal): Promise<boolean>;
 }

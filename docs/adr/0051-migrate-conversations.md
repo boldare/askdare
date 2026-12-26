@@ -1,6 +1,6 @@
 # ADR-0051: Moving conversations from OpenAI into your own store
 
-- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-25)). Decision 11 was corrected after a live check on the same day, and the maintainer accepted the correction. For 0.10. To be built by task [0.10-m1](../../tasks/0.10-m1-migrate.md).
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-25)). Decision 11 was corrected after a live check on the same day, and the maintainer accepted the correction. For 0.10. Built by task 0.10-m1.
 - **Date:** 2026-12-25
 - **Extends:** [ADR-0024](0024-conversation-store.md) (the `ConversationStore` port gains an optional method).
 - **Related:** [ADR-0003](0003-conversation-state.md) (OpenAI Conversations as the default), [ADR-0004](0004-threat-model.md) (tokens, no content in logs), [ADR-0009](0009-visitor-identity.md) (owners), [ADR-0022](0022-guardrails-implementation.md) (fixed notes), [ADR-0029](0029-compaction-for-item-stores.md) (compaction), [ADR-0032](0032-admin-store.md) (the admin store's list of conversations), [ADR-0037](0037-file-store.md) (files), [ADR-0039](0039-prompt-versions.md) (prompt versions), [ADR-0042](0042-provider-profiles.md) and [ADR-0047](0047-native-adapters-and-state.md) (other providers need an item store).
@@ -161,7 +161,8 @@ interface ImportedConversation extends ConversationOwner {
 | In a live chat with a person, or waiting for one | Goes on: the state is in its notes, and the chat's place in it is an item ID, which is kept |
 | Ended by an expired attachment | Can go on again, with a placeholder for the file |
 | Handle older than 30 days | Can't be opened, as today. A bulk copy keeps it for review |
-| Source deleted, or in a project the key can't read | Not found: the visitor starts a new one |
+| Source deleted after a complete copy, such as by `--delete-source` | Goes on from the copy |
+| No copy, and the source deleted or in a project the key can't read | Not found: the visitor starts a new one |
 
 **The order for operators:** create the schema, deploy the new store with the wrapper, wait until no old instance is running, copy in bulk if wanted, delete the sources, and only then, at least 30 days after the switch, remove the wrapper. An old instance that is still running writes to OpenAI, and a turn written there after the import isn't copied. Do all of it **before** turning on ZDR or closing the old project.
 
