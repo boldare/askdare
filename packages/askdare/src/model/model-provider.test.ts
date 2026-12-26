@@ -35,6 +35,15 @@ describe('modelProvider (ADR-0047, decision 1)', () => {
     ['a version over 64 characters', () => changed({ version: `${MARKER}${'1'.repeat(60)}` })],
     ['an empty label', () => changed({ label: '' })],
     ['a label on two lines', () => changed({ label: `Acme\r${MARKER}` })],
+    [
+      'a version split by a line separator',
+      () => changed({ version: `1.0${String.fromCharCode(0x2028)}${MARKER}` }),
+    ],
+    [
+      'a label split by a paragraph separator',
+      () => changed({ label: `Acme${String.fromCharCode(0x2029)}${MARKER}` }),
+    ],
+    ['a label with a tab', () => changed({ label: `Acme\t${MARKER}` })],
     ['a label over 64 characters', () => changed({ label: `${MARKER}${'A'.repeat(60)}` })],
     ['no capabilities', () => changed({ capabilities: undefined })],
     ['appendOnly that is no boolean', () => capabilities({ appendOnly: MARKER })],

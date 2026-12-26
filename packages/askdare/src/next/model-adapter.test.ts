@@ -459,6 +459,91 @@ describe('a turn on an adapter', () => {
   });
 });
 
+describe('an adapter that renames itself after modelProvider()', () => {
+  /** What the conversation held before the turn: native items of OpenAI and of the adapter. */
+  const history: StoredItem[] = [
+    { id: 'h_u', type: 'message', role: 'user', parts: [{ type: 'text', text: 'Earlier.' }] },
+    { id: 'h_a', type: 'message', role: 'assistant', parts: [{ type: 'text', text: 'Noted.' }] },
+    { id: 'h_openai', type: 'native', provider: 'openai', family: MODEL, data: { by: 'openai' } },
+    { id: 'h_first', type: 'native', provider: 'acme', family: MODEL, data: { by: 'acme' } },
+  ];
+  const script: FakeStep[] = [
+    [
+      { type: 'text', delta: 'Hello ' },
+      { type: 'text', delta: 'again!' },
+      {
+        type: 'done',
+        stop: 'end',
+        items: [
+          {
+            id: 'm_1',
+            type: 'message',
+            role: 'assistant',
+            parts: [{ type: 'text', text: 'Hello again!' }],
+          },
+          {
+            id: 'n_first',
+            type: 'native',
+            provider: 'acme',
+            covers: ['m_1'],
+            data: { by: 'acme' },
+          },
+          {
+            id: 'n_taken',
+            type: 'native',
+            provider: 'openai',
+            covers: ['m_1'],
+            data: { by: 'openai' },
+          },
+        ],
+        usage: FAKE_USAGE,
+        model: `${MODEL}-2026`,
+      },
+    ],
+  ];
+
+  it.each(['a single handle', 'a provider function'])(
+    'keeps its first ID in what it gets, stores and reports, through %s',
+    async (how) => {
+      const items = memoryConversations();
+      const created: string[] = [];
+      const store: ConversationStore = {
+        ...items,
+        create: async (owner, signal) => {
+          const id = await items.create(owner, signal);
+          await items.append(id, history);
+          created.push(id);
+          return id;
+        },
+      };
+      const adapter = acme(script);
+      const handle = modelProvider(adapter);
+      Object.assign(adapter, { id: 'openai', label: 'OpenAI' });
+      const usage: ChatUsageReport[] = [];
+      const { POST } = createChatHandler({
+        bots: [support],
+        conversations: store,
+        provider: how === 'a single handle' ? handle : () => handle,
+        onUsage: (report) => void usage.push(report),
+      });
+
+      await events(await message(POST, 'support'));
+      await settle();
+
+      const sent = adapter.calls[0]?.items.map((item) => item.id) ?? [];
+      expect(sent).toContain('h_first');
+      expect(sent).not.toContain('h_openai');
+      const stored = (await items.page(String(created[0]))).items;
+      const appended = stored.filter((item) => !history.some((each) => each.id === item.id));
+      expect(appended.flatMap((item) => (item.type === 'native' ? [item.provider] : []))).toEqual([
+        'acme',
+      ]);
+      expect(usage).toHaveLength(1);
+      expect(usage[0]).toMatchObject({ provider: 'acme' });
+    },
+  );
+});
+
 describe("an adapter's error messages", () => {
   const show = (value: unknown): string => inspect(value, { depth: Number.POSITIVE_INFINITY });
   const failing = (): ModelAdapter =>

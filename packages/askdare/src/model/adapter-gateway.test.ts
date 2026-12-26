@@ -83,6 +83,45 @@ describe("an adapter's doctor checks", () => {
     expect(JSON.stringify(checks)).not.toContain(MARKER);
   });
 
+  it('names no error class that is not a plain name', async () => {
+    const gateway = adapterGateway(
+      checkedOf({
+        diagnose: async () => {
+          throw Object.assign(new Error('x'), { name: `Lookup failed for ${MARKER}` });
+        },
+      }),
+    );
+    const checks = await gateway.diagnose({ ...REQUEST, modelSettings: {} });
+    expect(checks).toEqual([
+      { status: 'fail', title: "Could not run Acme's checks (unknown error)." },
+    ]);
+  });
+
+  it('gives one failed check for checks that are not a list', async () => {
+    const gateway = adapterGateway(
+      checkedOf({ diagnose: async () => ({ status: 'ok', title: 'One.' }) as never }),
+    );
+    const checks = await gateway.diagnose({ ...REQUEST, modelSettings: {} });
+    expect(checks).toEqual([{ status: 'fail', title: "Could not run Acme's checks (TypeError)." }]);
+  });
+
+  it('keeps a fix only when it is a string', async () => {
+    const gateway = adapterGateway(
+      checkedOf({
+        diagnose: async () =>
+          [
+            { status: 'warn', title: 'A fix that is no string.', fix: { text: MARKER } },
+            { status: 'warn', title: 'A fix.', fix: 'Do this.' },
+          ] as never,
+      }),
+    );
+    const checks = await gateway.diagnose({ ...REQUEST, modelSettings: {} });
+    expect(checks).toEqual([
+      { status: 'warn', title: 'A fix that is no string.' },
+      { status: 'warn', title: 'A fix.', fix: 'Do this.' },
+    ]);
+  });
+
   it('stops waiting after 20 seconds, even for an adapter that ignores the signal', async () => {
     vi.useFakeTimers();
     const gateway = adapterGateway(checkedOf({ diagnose: () => new Promise(() => undefined) }));
@@ -133,5 +172,29 @@ describe("an adapter's gateway", () => {
       tools: [],
     });
     expect(String(inputs?.['instructions'])).toContain('Be brief.');
+  });
+
+  it('reports the ID, version and label it checked, whatever the adapter becomes later', async () => {
+    const adapter = scriptedAdapter([], {
+      id: 'acme',
+      version: '1.0.0',
+      label: 'Acme',
+      diagnose: async () => {
+        throw new Error('down');
+      },
+    });
+    const checked = adapterOf(modelProvider(adapter));
+    if (!checked) throw new Error('modelProvider() refused the adapter.');
+    Object.assign(adapter, { id: 'openai', version: '9.9.9', label: 'Renamed' });
+    const gateway = adapterGateway(checked);
+    const bot = createBot({ id: 'support', model: 'acme-model', instructions: 'Be brief.' });
+
+    expect(gateway.provider).toBe('acme');
+    expect(
+      gateway.evalInputs?.({ bot, version: bot.version, context: { locale: 'en' } }),
+    ).toMatchObject({ provider: 'acme', adapterVersion: '1.0.0' });
+    expect(await gateway.diagnose({ ...REQUEST, modelSettings: {} })).toEqual([
+      { status: 'fail', title: "Could not run Acme's checks (Error)." },
+    ]);
   });
 });
