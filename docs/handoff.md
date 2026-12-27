@@ -442,7 +442,7 @@ A handoff reaches a person, so it costs someone's time and has its own budget, c
 
 | Limit | Default | Range |
 | --- | --- | --- |
-| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. While the handoff's form is still open and unsent, a press answers with that form instead: no new request, and no limit taken. It finds the form while the conversation's handoff count lasts, at most 30 days after the form was shown, and only for a bot with forms. After that, a press takes the steps of a handoff again. |
+| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. While the handoff's form is still open and unsent, a press answers with that form instead: no new request, and no limit taken. It finds the form only for a bot with forms, and while the conversation's handoff count lasts: 30 days from the first time the server read or took that count, which can be the conversation's first answer. So it may stop finding an open form before 30 days have passed since the form was shown. A press then takes the steps of a handoff again. |
 | `perVisitorPerDay` | 3 | 1 to 100, per visitor or signed-in user per UTC day, and the same per IP address. |
 | `perBotPerDay` | 100 | Up to 1,000,000 for the bot per UTC day. When it runs out, `onError` hears once that day, and every request ends as `limited`. |
 

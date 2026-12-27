@@ -25,7 +25,7 @@ handoff: {
 
 It needs `handoff.available`. The words are stored in the conversation with the outcome, so a reload shows what the visitor read. Don't put personal data in them. A function that throws, runs past `available`'s two seconds or returns something invalid is reported to `onError` by its name only, and the visitor gets the default text or no link. `askdare doctor` warns when the form for a message has no required email or phone field.
 
-For every bot with forms, pressing "Talk to a person" while the handoff's form is still open and unsent answers with that form, for at most 30 days after it was shown. It sends no request and takes no limit. Before, it said "You've already asked for a person".
+For every bot with forms, pressing "Talk to a person" while the handoff's form is still open and unsent answers with that form, while the conversation's handoff count lasts. That is 30 days from the first time the server read or took the count, so it can end before 30 days have passed since the form was shown. It sends no request and takes no limit. Before, it said "You've already asked for a person".
 
 The protocol adds, in version 1, the `handoff.offer` event, `handoff.offered` in the history, `message` and `link` beside a handoff's state, and an optional `locale` in `POST /handoff`. Older clients ignore them. The AI SDK transport and the AG-UI agent don't carry them, and their parts and events are unchanged.
 

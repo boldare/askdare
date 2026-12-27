@@ -104,7 +104,8 @@ export class EventMapper {
         break;
       case 'handoff':
         this.#endText(events);
-        // `{ messageId, state }` as before: the site's words (ADR-0056) don't reach the app.
+        // Picked, not passed whole: `askdare.handoff` is documented as `{ messageId, state }`, and
+        // the agent doesn't carry the site's words while nobody is available (ADR-0056).
         events.push({
           type: EventType.CUSTOM,
           name: 'askdare.handoff',
