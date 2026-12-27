@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { handoffWordsOf, isHandoffLink } from './handoff';
+import { handoffWordsOf, isHandoffLink, isHandoffLinkUrl } from './handoff';
 import {
   approvalAnswerSchema,
   chatFormsSchema,
@@ -936,6 +936,39 @@ describe("each rule of the site's words at its bounds (ADR-0056)", () => {
     const words = Object.assign(['x'], { message: 'Back at 9.' });
     for (const value of [words, undefined, null, 'Back at 9.', 42]) {
       expect(handoffWordsOf(value), String(value)).toEqual({});
+    }
+  });
+});
+
+describe("a link's scheme is the start of its URL (ADR-0056)", () => {
+  /** Each holds an allowed scheme, but later in the text. */
+  const EMBEDDED = [
+    "javascript:alert('https://x')",
+    'data:text/html,https://x',
+    'javascript:alert(1)//mailto:a',
+    'http://evil.example/?https://x',
+    "javascript:alert('tel:1')",
+    'data:text/html,tel:1',
+    'javascript:alert(1)//tel:1',
+    'http://evil.example/?tel:1',
+    'http://evil.example/?mailto:a',
+  ];
+
+  it('refuses a URL that holds an allowed scheme only later, on both sides', () => {
+    const event = { type: 'handoff', messageId: 'm1', state: 'unavailable' };
+    for (const url of EMBEDDED) {
+      const link = { url, label: 'Book' };
+      expect(isHandoffLinkUrl(url), url).toBe(false);
+      expect(isHandoffLink(link), url).toBe(false);
+      expect(parseEvent({ ...event, link }), url).toBeUndefined();
+      expect(protocolEventSchema.safeParse({ ...event, link }).success, url).toBe(false);
+      expect(parseHandoffResponse({ state: 'unavailable', link }), url).toBeUndefined();
+      expect(handoffResponseSchema.safeParse({ state: 'unavailable', link }).success, url).toBe(
+        false,
+      );
+      const page = { messages: [{ ...MESSAGE, handoff: { state: 'unavailable', link } }] };
+      expect(parseHistory(page), url).toBeUndefined();
+      expect(historyResponseSchema.safeParse(page).success, url).toBe(false);
     }
   });
 });

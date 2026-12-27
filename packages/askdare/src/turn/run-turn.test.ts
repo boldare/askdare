@@ -18,7 +18,7 @@ import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex } from '../knowledge/memory-index';
 import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
-import { handoffOutput } from '../tools/handoff';
+import { handoffOutput, readHandoffOutput } from '../tools/handoff';
 import type { FunctionCall, PortCall, PortRecord, PortStep, TurnPort } from './port';
 import { runTurn } from './run-turn';
 import { HIDDEN_HANDOFF_RULE, LAST_STEP_REFUSED, LAST_STEP_RULE, NOT_OFFERED } from './step-offer';
@@ -1176,5 +1176,63 @@ describe('a turn while nobody is available (ADR-0056)', () => {
       words: WORDS,
     });
     expect(JSON.stringify(calls[1]?.items)).not.toContain('example.com/book');
+  });
+});
+
+describe("the site's words in a turn, one at a time (ADR-0056)", () => {
+  const link = { url: 'https://example.com/book', label: 'Book a call' };
+
+  it('sends a second requested with a link alone before the form of a message', async () => {
+    const order: ProtocolEvent[] = [];
+    const { request } = await setup(
+      {
+        tools: [weatherTool(() => ({ tempC: 12 }))],
+        handoff: { available: () => false, unavailable: {} },
+      },
+      {
+        handoff: {
+          offered: true,
+          run: async () => ({
+            state: 'requested' as const,
+            form: { name: 'note', handle: 'form_h', purpose: 'message' as const },
+            link,
+          }),
+        },
+        emit: (event) => order.push(event),
+      },
+    );
+    const { port } = fakePort(request, [
+      () => calling({ callId: 'call_h', name: 'handoff', arguments: '{"reason":"sales"}' }),
+      () => answer('Leave us a note.'),
+    ]);
+    await runTurn(port, request);
+    expect(order.filter((event) => event.type === 'handoff')).toEqual([
+      { type: 'handoff', messageId: 'msg_r', state: 'requested' },
+      { type: 'handoff', messageId: 'msg_r', state: 'requested', link },
+    ]);
+  });
+
+  it("tells the model which of the site's words the visitor sees", () => {
+    const note = (words?: { message?: string; link?: typeof link }) =>
+      (JSON.parse(handoffOutput('unavailable', undefined, undefined, words)) as { note: string })
+        .note;
+    const plain = note();
+    expect(note({})).toBe(plain);
+    expect(note({ message: 'Back at 9.' })).toBe(
+      `${plain} The visitor also sees the team’s own message with this outcome. You may repeat it.`,
+    );
+    expect(note({ link })).toBe(
+      `${plain} The visitor also sees the team’s own link with this outcome. You may repeat it, and never give the visitor another link for this.`,
+    );
+    expect(note({ message: 'Back at 9.', link })).toBe(
+      `${plain} The visitor also sees the team’s own message and link with this outcome. You may repeat them, and never give the visitor another link for this.`,
+    );
+  });
+
+  it('reads an output back with its words, and with none when it has none', () => {
+    expect(readHandoffOutput({ output: handoffOutput('sent') })).toEqual({ state: 'sent' });
+    expect(
+      readHandoffOutput({ output: handoffOutput('unavailable', undefined, undefined, { link }) }),
+    ).toEqual({ state: 'unavailable', words: { link } });
   });
 });

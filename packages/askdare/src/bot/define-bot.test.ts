@@ -732,3 +732,32 @@ describe('handoff.unavailable refuses a password in a link (ADR-0056)', () => {
     ).toThrow('handoff.unavailable.link.url must be an https:, mailto: or tel: URL');
   });
 });
+
+describe("handoff.unavailable.link's scheme is the start of its URL (ADR-0056)", () => {
+  it('refuses at startup a URL that holds an allowed scheme only later', () => {
+    for (const url of [
+      "javascript:alert('https://x')",
+      'data:text/html,https://x',
+      'javascript:alert(1)//mailto:a',
+      'http://evil.example/?https://x',
+      "javascript:alert('tel:1')",
+      'data:text/html,tel:1',
+      'javascript:alert(1)//tel:1',
+      'http://evil.example/?tel:1',
+    ]) {
+      expect(
+        () =>
+          createBot({
+            id: 'a',
+            model: 'm',
+            instructions: 'x',
+            handoff: {
+              available: () => false,
+              unavailable: { link: { url, label: 'Book' } },
+            },
+          }),
+        url,
+      ).toThrow('handoff.unavailable.link.url must be an https:, mailto: or tel: URL');
+    }
+  });
+});

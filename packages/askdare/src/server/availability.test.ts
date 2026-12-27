@@ -106,3 +106,36 @@ describe('hidesOffer', () => {
     expect(hidesOffer(bot({ available, unavailable: { hide: 'button' } }))).toBe(true);
   });
 });
+
+describe("available's two seconds, to the millisecond", () => {
+  it('answers nobody at 2,000 ms, not a millisecond before', async () => {
+    vi.useFakeTimers();
+    const { available } = setup();
+    let settled = false;
+    const answer = available(bot({ available: () => new Promise<boolean>(() => {}) }), {
+      locale: 'en',
+    }).then((value) => {
+      settled = true;
+      return value;
+    });
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    expect(await answer).toBe(false);
+  });
+
+  it('takes an answer that comes at 1,999 ms', async () => {
+    vi.useFakeTimers();
+    const { available, errors } = setup();
+    const answer = available(
+      bot({
+        available: () => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 1_999)),
+      }),
+      { locale: 'en' },
+    );
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await answer).toBe(true);
+    expect(errors).toEqual([]);
+  });
+});

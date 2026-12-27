@@ -317,3 +317,52 @@ describe("a handoff note's link read back (ADR-0056)", () => {
     }
   });
 });
+
+describe("a handoff note's link whose scheme isn't at its start (ADR-0056)", () => {
+  it('drops it on read, and keeps the message', () => {
+    for (const url of [
+      "javascript:alert('https://x')",
+      'data:text/html,https://x',
+      'javascript:alert(1)//mailto:a',
+      'http://evil.example/?https://x',
+      "javascript:alert('tel:1')",
+      'data:text/html,tel:1',
+      'javascript:alert(1)//tel:1',
+      'http://evil.example/?tel:1',
+    ]) {
+      const stored: StoredItem = {
+        id: 'itm_s',
+        type: 'message',
+        role: 'developer',
+        parts: [
+          {
+            type: 'text',
+            text: `[askdare:handoff] unavailable\nSentence.\n[askdare:handoff-words] ${JSON.stringify({ message: 'Back at 9.', link: { url, label: 'Book' } })}`,
+          },
+        ],
+      };
+      expect(storedHandoffNote(stored), url).toEqual({
+        kind: 'handoff',
+        state: 'unavailable',
+        words: { message: 'Back at 9.' },
+      });
+    }
+  });
+});
+
+describe("a handoff note's words line starts with its marker (ADR-0056)", () => {
+  it('ignores a line that holds the marker after other text', () => {
+    const stored: StoredItem = {
+      id: 'itm_m',
+      type: 'message',
+      role: 'developer',
+      parts: [
+        {
+          type: 'text',
+          text: '[askdare:handoff] unavailable\nSentence.\nx[askdare:handoff-words] {"message":"Back at 9."}',
+        },
+      ],
+    };
+    expect(storedHandoffNote(stored)).toEqual({ kind: 'handoff', state: 'unavailable' });
+  });
+});

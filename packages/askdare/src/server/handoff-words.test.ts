@@ -207,3 +207,24 @@ describe('handoffWords once available has used up the two seconds', () => {
     }
   });
 });
+
+describe("handoffWords and a link whose scheme isn't at its start", () => {
+  it('reports a function’s URL that holds an allowed scheme only later as invalid', async () => {
+    for (const url of [
+      "javascript:alert('https://x')",
+      'data:text/html,https://x',
+      'javascript:alert(1)//mailto:a',
+      'http://evil.example/?https://x',
+      "javascript:alert('tel:1')",
+      'data:text/html,tel:1',
+      'javascript:alert(1)//tel:1',
+      'http://evil.example/?tel:1',
+    ]) {
+      const { result, errors } = await words({ link: () => ({ url, label: 'Book' }) });
+      expect(result, url).toEqual({});
+      expect(errors, url).toEqual([
+        'The handoff.unavailable.link function returned an invalid value.',
+      ]);
+    }
+  });
+});

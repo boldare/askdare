@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminCountEvent } from '../admin/port';
 import {
@@ -17,14 +18,24 @@ import type { ModelGateway, TurnRequest } from '../gateway';
 import type { ChatHandoffReport } from '../handoff/report';
 import { createLimits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
+import { createOpenAIGateway } from '../openai/gateway';
+import {
+  type FixtureEvent,
+  OPENAI_TEST_BASE_URL,
+  responseObject,
+  sseStream,
+  textTurnEvents,
+} from '../openai/testing/msw';
 import type { ProtocolEvent } from '../protocol/events';
 import type { HistoryResponse } from '../protocol/history';
 import { chatFormsSchema, historyResponseSchema } from '../protocol/schemas';
 import { decodeEvent, SseParser } from '../protocol/sse';
 import { createIdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
+import { defineTool } from '../tools/define-tool';
 import { handoffOutput } from '../tools/handoff';
 import { showFormOutput } from '../tools/show-form';
+import { HIDDEN_HANDOFF_RULE, NOT_OFFERED } from '../turn/step-offer';
 import { adminWriter } from './admin-records';
 import type { EmbedAssets } from './embed-page';
 import { createRequestHandler, type HandlerConfig, type RequestHandler } from './handler';
@@ -1789,5 +1800,219 @@ describe('a press on an open form, and the checks beside a turn and a read (ADR-
     await history(handler, visitor);
     expect(available).toHaveBeenCalledTimes(2);
     expect(available).toHaveBeenLastCalledWith({ bot: 'support', locale: 'en', identity: user });
+  });
+});
+
+describe('a turn whose check is still running at its first model call (ADR-0056)', () => {
+  it('offers the tool and runs a call all turn, without the sentence, though the check then finds nobody', async () => {
+    let answer!: (open: boolean) => void;
+    const check = new Promise<boolean>((resolve) => {
+      answer = resolve;
+    });
+    const available = vi.fn(() => check);
+    const weather = defineTool({
+      name: 'get_weather',
+      description: 'Current weather for a city.',
+      input: z.object({ city: z.string() }),
+      execute: () => ({ tempC: 12 }),
+    });
+    const calling = (id: string, name: string, args: string): FixtureEvent[] => [
+      { type: 'response.created', response: { id: `resp_${id}`, status: 'in_progress' } },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: {
+          type: 'function_call',
+          id: `fc_${id}`,
+          call_id: id,
+          name,
+          arguments: args,
+          status: 'completed',
+        },
+      },
+      {
+        type: 'response.completed',
+        response: responseObject('completed', { input: 50, cached: 0, output: 10 }),
+      },
+    ];
+    const steps = [
+      calling('call_w', 'get_weather', '{"city":"Oslo"}'),
+      calling('call_h', 'handoff', '{"reason":"visitor_asked"}'),
+      textTurnEvents(['Nobody is around right now.']),
+    ];
+    const bodies: Record<string, unknown>[] = [];
+    const openai = createOpenAIGateway({
+      apiKey: 'sk-test',
+      baseURL: OPENAI_TEST_BASE_URL,
+      maxRetries: 0,
+      fetch: async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        // The check answers "nobody" only once the first model call has gone out.
+        if (bodies.length === 1) answer(false);
+        return new Response(sseStream(steps[bodies.length - 1] ?? []), {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    });
+    const handler = makeHandler(
+      [
+        define({
+          tools: [weather],
+          limits: { maxSteps: 5 },
+          handoff: { available, unavailable: { hide: true } },
+        }),
+      ],
+      { gateway: () => openai },
+    );
+    const { events } = await converse(handler);
+    expect(bodies).toHaveLength(3);
+    // Every function, `handoff` included, up to the call. The third comes after the turn handed off.
+    expect(bodies.slice(0, 2).map((body) => body['tool_choice'])).toEqual(['auto', 'auto']);
+    for (const body of bodies) {
+      expect(String(body['instructions'])).not.toContain(HIDDEN_HANDOFF_RULE);
+    }
+    // The call ran the steps of a handoff, which asked `available` again.
+    expect(available).toHaveBeenCalledTimes(2);
+    const outputs = ((bodies[2]?.['input'] ?? []) as Record<string, unknown>[]).filter(
+      (item) => item['type'] === 'function_call_output' && item['call_id'] === 'call_h',
+    );
+    expect(outputs.map((item) => item['output'])).not.toContain(NOT_OFFERED);
+    expect(outputs.map((item) => JSON.parse(String(item['output'])))).toEqual([
+      expect.objectContaining({ state: 'unavailable' }),
+    ]);
+    expect(events.filter((event) => event.type === 'handoff')).toEqual([
+      { type: 'handoff', messageId: expect.any(String), state: 'requested' },
+      { type: 'handoff', messageId: expect.any(String), state: 'unavailable' },
+    ]);
+    expect(events.filter((event) => event.type === 'handoff.offer')).toEqual([
+      { type: 'handoff.offer', messageId: expect.any(String), offered: false },
+    ]);
+  });
+});
+
+describe("the words' share of the two seconds, to the millisecond (ADR-0056)", () => {
+  const later = <T>(ms: number, value: T) =>
+    new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+  /** A press while `available` takes 1.5 s to say nobody, with words that take `ms` more. */
+  const pressWith = async (ms: number) => {
+    const handler = makeHandler([
+      define({
+        handoff: {
+          available: () => later(1_500, false),
+          unavailable: { form: false, message: () => later(ms, 'Back at 9.') },
+        },
+      }),
+    ]);
+    const visitor = await converse(handler);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      let answered = false;
+      const asked = askForPerson(handler, visitor)
+        .then((response) => response.json())
+        .finally(() => {
+          answered = true;
+        });
+      for (let step = 0; step < 100 && !answered; step += 1) {
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      return await asked;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it('takes words that come 1 ms before the two seconds end, and not those that come at their end', async () => {
+    expect(await pressWith(499)).toEqual({ state: 'unavailable', message: 'Back at 9.' });
+    expect(errors).toEqual([]);
+    expect(await pressWith(500)).toEqual({ state: 'unavailable' });
+    expect(errors).toEqual([
+      'internal_error: The handoff.unavailable.message function failed: HandoffTimeoutError.',
+    ]);
+  });
+});
+
+describe('a press when the handoff count or the history is out of reach (ADR-0056)', () => {
+  it("still looks for the open form when the conversation's handoff count can't be read", async () => {
+    const store = memoryStore();
+    let failing = false;
+    const handler = makeHandler(
+      [
+        define({
+          handoff: { model: false, form: 'contact', available: () => false },
+          forms: [contact],
+        }),
+      ],
+      {
+        limits: createLimits({
+          store: {
+            shared: false,
+            hit: (key, windowMs, amount) =>
+              failing && key.startsWith('ask:hc:') && amount === 0
+                ? Promise.reject(new TypeError('The store is down.'))
+                : store.hit(key, windowMs, amount),
+          },
+        }),
+      },
+    );
+    const visitor = await converse(handler);
+    expect(await (await askForPerson(handler, visitor)).json()).toMatchObject({
+      state: 'requested',
+    });
+    failing = true;
+    expect(await (await askForPerson(handler, visitor)).json()).toEqual({
+      state: 'requested',
+      form: { name: 'contact', handle: expect.any(String), purpose: 'message' },
+    });
+  });
+
+  it('asks the bot’s available by default, and takes the steps without a history reader', async () => {
+    const reported: string[] = [];
+    const handoffs = createHandoffs({
+      limits: createLimits({ store: memoryStore() }),
+      conversations,
+      onHandoff: () => {},
+      onError: (error) => reported.push(error.message),
+      checkInput: async (_bot, _visitor, text) => text,
+      transcript: async () => ({ messages: [] }),
+    });
+    const visitor = {
+      visitorId: `v_${'b'.repeat(32)}`,
+      key: undefined,
+      identity: undefined,
+      locale: 'en',
+      clientIp: 'x',
+      version: 'default',
+    };
+    const owner = { botId: 'support', owner: `visitor:${visitor.visitorId}` };
+    const plain = await conversations.create(owner);
+    const shown = await conversations.create(owner);
+    const nobody = define({ handoff: { available: () => false } });
+    expect(await handoffs.fromVisitor(tokens, nobody, visitor, plain)).toEqual({
+      state: 'unavailable',
+    });
+    const throwing = define({
+      handoff: {
+        available: () => {
+          throw new RangeError(SECRET_TEXT);
+        },
+      },
+    });
+    expect(await handoffs.fromVisitor(tokens, throwing, visitor, plain)).toEqual({
+      state: 'unavailable',
+    });
+    expect(reported).toEqual(['The handoff.available hook failed: RangeError.']);
+    const withForm = define({
+      handoff: { form: 'contact', available: () => false },
+      forms: [contact],
+    });
+    expect(await handoffs.fromVisitor(tokens, withForm, visitor, shown)).toMatchObject({
+      state: 'requested',
+      form: { name: 'contact', purpose: 'message' },
+    });
+    // Without a history reader, a press while that form is open takes the steps, as in 0.9.
+    expect(await handoffs.fromVisitor(tokens, withForm, visitor, shown)).toEqual({
+      state: 'limited',
+    });
+    expect(reported).toEqual(['The handoff.available hook failed: RangeError.']);
   });
 });
