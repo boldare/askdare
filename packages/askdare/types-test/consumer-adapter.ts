@@ -26,12 +26,14 @@ const adapter: ModelAdapter = {
     appendOnly: true,
     inlineFiles: false,
     modelSettings: ['model.reasoning.effort'],
+    reasoningEfforts: ['low', 'medium', 'high'],
     model: () => ({ replies: 'before' }),
   },
   async *respond(call: ModelCall): AsyncIterable<ModelEvent> {
     const tools: readonly string[] = call.tools.map((tool) => tool.name);
     const effort = call.settings.reasoningEffort;
-    yield { type: 'reasoning', delta: `${effort ?? 'default'} ${tools.length}` };
+    const limit: number = call.maxOutputTokens ?? 4_096;
+    yield { type: 'reasoning', delta: `${effort ?? 'default'} ${tools.length} ${limit}` };
     yield { type: 'text', delta: 'Hello!' };
     yield {
       type: 'done',

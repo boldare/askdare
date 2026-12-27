@@ -254,7 +254,7 @@ class AdapterPort implements TurnPort<AdapterStep> {
       files: callFiles(call.files),
       tools: adapterTools(bot, this.replies),
       toolChoice: call.last ? 'none' : 'auto',
-      maxOutputTokens: bot.limits.maxOutputTokens,
+      maxOutputTokens: bot.ownOutputLimit || call.last ? bot.limits.maxOutputTokens : undefined,
       endUser: safetyIdentifier,
       signal,
     });

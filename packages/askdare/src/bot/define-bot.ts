@@ -51,7 +51,10 @@ export interface BotContext {
 }
 
 export interface BotLimits {
-  /** Upper bound for each model response. Default 1024. */
+  /**
+   * Upper bound for each model response. Default 1024, or the default of the bot's model adapter,
+   * such as 4096 on `@boldare/askdare-anthropic`, except on a turn's last step.
+   */
   readonly maxOutputTokens?: number;
   /** Longest accepted user message, in characters. Default 4000. */
   readonly maxInputChars?: number;
@@ -597,6 +600,8 @@ export interface Bot extends BotHandle {
       }
     | undefined;
   readonly limits: ResolvedLimits;
+  /** Whether the definition sets `limits.maxOutputTokens`, so a model adapter sends no default of its own. */
+  readonly ownOutputLimit: boolean;
   readonly tools: readonly Tool[];
   readonly pageContext: boolean;
   readonly knowledge: ResolvedKnowledge | undefined;
@@ -1323,6 +1328,7 @@ export function createBot(definition: BotDefinition): Bot {
         ...definition.limits?.remoteCalls,
       }),
     }),
+    ownOutputLimit: definition.limits?.maxOutputTokens !== undefined,
     tools: Object.freeze([...(definition.tools ?? [])]),
     pageContext: definition.pageContext ?? false,
     knowledge: resolveKnowledge(definition.knowledge),

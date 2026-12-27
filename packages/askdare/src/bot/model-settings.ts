@@ -41,7 +41,7 @@ export interface ModelSettings {
 export const MODEL_SETTING_REJECTED = 'model_setting_rejected';
 
 /** Closed lists: a new OpenAI value is a patch release that adds it (ADR-0036, settled 3). */
-const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 const VERBOSITIES = ['low', 'medium', 'high'] as const;
 
 const idSchema = z.string().trim().min(1, 'is required');

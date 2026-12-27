@@ -315,7 +315,7 @@ A PDF that passes these checks can still be refused with `budget_exceeded`; see 
 
 ## Answers are cut off or time out
 
-**The answer stops mid-sentence, or is empty.** The model reached `limits.maxOutputTokens` (default 1,024 per model call). With a reasoning model, its reasoning counts toward the same limit, so it can use it up before writing anything visible. Raise `maxOutputTokens`, or ask for shorter answers in the instructions.
+**The answer stops mid-sentence, or is empty.** The model reached `limits.maxOutputTokens` (default 1,024 per model call, and 4,096 on Claude through `@boldare/askdare-anthropic` except on a turn's last step). With a reasoning model, its reasoning counts toward the same limit, so it can use it up before writing anything visible. Raise `maxOutputTokens`, or ask for shorter answers in the instructions.
 
 **"The assistant took too long to respond. Please try again."** (`timeout`). The whole answer, tool calls included, took longer than `limits.turnTimeoutMs` (default 120 seconds). Raise it, and check your tools' `timeoutMs`.
 

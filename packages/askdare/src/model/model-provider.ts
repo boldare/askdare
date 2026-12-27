@@ -1,3 +1,4 @@
+import { EFFORTS, type ReasoningEffort } from '../bot/model-settings';
 import type { ModelAdapter, ModelCapabilities } from './port';
 
 declare const MODEL_PROVIDER: unique symbol;
@@ -32,6 +33,8 @@ export interface CheckedAdapter {
   readonly appendOnly: boolean;
   readonly inlineFiles: boolean;
   readonly modelSettings: readonly ModelSettingName[];
+  /** The efforts the adapter sends, without repeats. Undefined: every effort. */
+  readonly reasoningEfforts: readonly ReasoningEffort[] | undefined;
   /** The capabilities object as checked: `model` is called on it. */
   readonly capabilities: ModelCapabilities;
   /** The adapter as the app passed it: its methods are called on it. */
@@ -40,6 +43,7 @@ export interface CheckedAdapter {
 
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 const SETTINGS: readonly ModelSettingName[] = ['model.reasoning.effort', 'model.verbosity'];
+const KNOWN_EFFORTS: readonly string[] = EFFORTS;
 
 /** Kept beside the handles, so printing one shows nothing of its adapter. */
 const adapters = new WeakMap<object, CheckedAdapter>();
@@ -93,7 +97,7 @@ export function modelProvider(adapter: ModelAdapter): ModelProvider {
   if (typeof capabilities !== 'object' || capabilities === null) {
     throw invalid("the adapter's capabilities must be an object.");
   }
-  const { appendOnly, inlineFiles, modelSettings } = capabilities;
+  const { appendOnly, inlineFiles, modelSettings, reasoningEfforts } = capabilities;
   if (typeof appendOnly !== 'boolean') {
     throw invalid('capabilities.appendOnly must be true or false.');
   }
@@ -106,6 +110,20 @@ export function modelProvider(adapter: ModelAdapter): ModelProvider {
   ) {
     throw invalid(
       "capabilities.modelSettings must be a list of 'model.reasoning.effort' and 'model.verbosity'.",
+    );
+  }
+  if (
+    reasoningEfforts !== undefined &&
+    !(
+      Array.isArray(reasoningEfforts) &&
+      reasoningEfforts.length > 0 &&
+      reasoningEfforts.every(
+        (effort: unknown) => typeof effort === 'string' && KNOWN_EFFORTS.includes(effort),
+      )
+    )
+  ) {
+    throw invalid(
+      `capabilities.reasoningEfforts must be a list of at least one of ${EFFORTS.map((effort) => `'${effort}'`).join(', ')}, or left out.`,
     );
   }
   if (typeof capabilities.model !== 'function') {
@@ -121,6 +139,10 @@ export function modelProvider(adapter: ModelAdapter): ModelProvider {
       appendOnly,
       inlineFiles,
       modelSettings: Object.freeze([...new Set<ModelSettingName>(modelSettings)]),
+      reasoningEfforts:
+        reasoningEfforts === undefined
+          ? undefined
+          : Object.freeze([...new Set<ReasoningEffort>(reasoningEfforts)]),
       capabilities,
       adapter,
     }),

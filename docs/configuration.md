@@ -308,7 +308,7 @@ Limits bound what visitors can cost ([ADR-0004](adr/0004-threat-model.md)). Ever
 
 | Limit | Default | What it counts | Allowed |
 | --- | --- | --- | --- |
-| `maxOutputTokens` | `1024` | Tokens in one model response | 16–128,000 |
+| `maxOutputTokens` | `1024`, or a model adapter's own: 4,096 on [`@boldare/askdare-anthropic`](../packages/askdare-anthropic), and 1,024 on a turn's last step | Tokens in one model response | 16–128,000 |
 | `maxInputChars` | `4000` | Characters in one visitor message | 1–100,000 |
 | `maxSteps` | `5` | Model calls per turn, tool round trips included | 1–20 |
 | `turnTimeoutMs` | `120_000` | Milliseconds a whole turn may take. Keep it below the route's `maxDuration`. | 1,000–900,000 |

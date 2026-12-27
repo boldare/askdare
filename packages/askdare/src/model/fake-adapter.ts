@@ -2,6 +2,7 @@
  * Adapters for askdare's own tests, never exported: one that plays a script of events per call,
  * and one that plays each scenario of the contract suite, with options to break each rule.
  */
+import type { ReasoningEffort } from '../bot/model-settings';
 import type { ModelAdapterScenario } from '../testing/model-adapter-contract';
 import type { RepliesMode } from '../turn/port';
 import type { ModelSettingName } from './model-provider';
@@ -31,6 +32,7 @@ export interface FakeAdapterOptions {
   readonly appendOnly?: boolean;
   readonly inlineFiles?: boolean;
   readonly modelSettings?: readonly ModelSettingName[];
+  readonly reasoningEfforts?: readonly ReasoningEffort[];
   readonly replies?: RepliesMode;
   readonly model?: ModelAdapter['capabilities']['model'];
   /** Plays every event even after the signal aborted. */
@@ -76,6 +78,7 @@ export function scriptedAdapter(
       appendOnly: options.appendOnly ?? false,
       inlineFiles: options.inlineFiles ?? true,
       modelSettings: options.modelSettings ?? ['model.reasoning.effort', 'model.verbosity'],
+      ...(options.reasoningEfforts ? { reasoningEfforts: options.reasoningEfforts } : {}),
       model: options.model ?? (() => ({ replies: options.replies ?? 'after' })),
     },
     respond(call) {
@@ -117,7 +120,10 @@ export type BrokenRule =
   | 'long-call-id'
   | 'zero-usage'
   | 'ignores-abort'
-  | 'broken-as-configuration';
+  | 'broken-as-configuration'
+  | 'needs-output-limit'
+  | 'cut-without-limit'
+  | 'silent-without-limit';
 
 const done = (
   fields: Omit<Done, 'type' | 'usage' | 'model'> & Pick<Partial<Done>, 'usage'>,
@@ -138,10 +144,17 @@ function scenarioEvents(
 ): FakeEvent[] {
   switch (scenario) {
     case 'text': {
+      const unlimited = call.maxOutputTokens === undefined;
+      if (breaks === 'needs-output-limit' && unlimited) {
+        return [{ type: 'throw', error: new TypeError('max_tokens must be a number.') }];
+      }
+      if (breaks === 'silent-without-limit' && unlimited) {
+        return [done({ stop: 'end', items: [] }, call)];
+      }
       const stored = breaks === 'stored-text' ? 'Hello there! Visit example.com.' : 'Hello there!';
       const end = done(
         {
-          stop: 'end',
+          stop: breaks === 'cut-without-limit' && unlimited ? 'max_output_tokens' : 'end',
           ...(breaks === 'zero-usage'
             ? { usage: { ...FAKE_USAGE, inputTokens: 0, cachedInputTokens: 0 } }
             : {}),

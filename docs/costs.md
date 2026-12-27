@@ -25,7 +25,7 @@ These defaults bound spending. All of them can be changed in `limits` ([Configur
 | `dailyTokens` | 2,000,000 input plus output tokens (cached input counts as a tenth) | bot, per UTC day |
 | `dailyTokensPerIp` | 200,000 input plus output tokens (cached input counts as a tenth) | client IP and bot, per UTC day |
 | `globalDailyTokens` (in `createChatHandler`) | none | all bots, per UTC day |
-| `maxOutputTokens` | 1,024 | model call |
+| `maxOutputTokens` | 1,024, and 4,096 on Claude through `@boldare/askdare-anthropic` except on a turn's last step | model call |
 | `maxSteps` | 5 model calls | message |
 | `maxInputChars` | 4,000 characters | message |
 | `maxTurns` | 50 messages | conversation |
@@ -156,6 +156,7 @@ The model decides most of the bill, which is why askdare never picks one for you
 
 - Raising it raises the most a single call can cost, and the reservation of every message.
 - Lowering it too far cuts answers off. With a reasoning model, the reasoning can use up the whole limit before any visible text: OpenAI still bills the input and reasoning tokens, and the visitor gets an empty or cut-off answer. Raise it with the reasoning effort: `doctor` warns at `high` or above with less than 4,096.
+- **On Claude** through [`@boldare/askdare-anthropic`](../packages/askdare-anthropic), a bot without a limit of its own gets 4,096 tokens per call, thinking included, and 1,024 on a turn's last step. askdare still reserves 1,024 output tokens for each of its calls, so a call may write more than was reserved. When the message ends, the real usage replaces the reservations. Set `limits.maxOutputTokens` to make the reservation and the limit the same.
 
 ## Long conversations
 
