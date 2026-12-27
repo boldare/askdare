@@ -158,7 +158,7 @@ defineBot({
 });
 ```
 
-While nobody is available, a bot with a form takes a message (see above), and one without says so (`unavailable`). The model's tool stays offered: it hears `unavailable` and tells the visitor. With `unavailable.hide: true`, a turn whose check found nobody before its first model call doesn't offer the tool ([While nobody is available](#while-nobody-is-available)).
+While nobody is available, a bot with a form takes a message (see above), and one without says so (`unavailable`). `unavailable.form` changes that: it names the form for the message, also for a bot without `form`, and with `false` the bot takes no message and says so. The model's tool stays offered: it hears `unavailable` and tells the visitor. With `unavailable.hide: true`, a turn whose check found nobody before its first model call doesn't offer the tool ([While nobody is available](#while-nobody-is-available)).
 
 ### Only while your team is in Slack
 
@@ -187,6 +187,8 @@ It works for one-way requests too. Its options (`doNotDisturb`, `whenUnknown`, `
 ## While nobody is available
 
 `unavailable` decides what happens while `available` says nobody is there ([ADR-0056](adr/0056-when-nobody-is-available.md)). Without it, nothing changes. It needs `available`, and `defineBot` refuses it otherwise. Its type is `HandoffUnavailable`, from `@boldare/askdare`.
+
+askdare's own chat takes the form for the message, but doesn't hide its button or show `message` and `link` yet: the visitor sees the default texts there. The model hears your words and can pass them on, and a client of your own reads all of it from the [protocol](protocol.md#while-nobody-is-available).
 
 ```ts
 handoff: {
@@ -225,9 +227,11 @@ The server checks again at every press of the button and every call of the tool 
 - **The check has answered that nobody is available.** No step offers the tool, and the fixed sentence follows askdare's other rules in every step's instructions. A `handoff` call that comes anyway, as on a provider that sends every tool on every call, runs nothing: no check, no request, no count, no event. The model hears "Not run: this function isn't available at this point of the turn." When no further step can follow, such as on the turn's last step, every call of that step hears "Not run: no function could be called on the last step of the turn." instead, and the answer ends there, as for any bot.
 - **The check is still running, or has found someone.** The tool stays offered for the whole turn, without the sentence. A call runs the steps of a handoff as without `hide`. Past the limits, they check `available` again, so a visitor asking while nobody is there gets the form, the message and the link.
 
+A conversation that has used up its [handoffs](#limits) isn't offered the tool either way. That has nothing to do with `hide`: the sentence doesn't follow, and a call that comes anyway hears `limited`.
+
 The `handoff.offer` event of that answer carries the check's answer, also when it came after the first model call.
 
-**Words are stored with the outcome,** in the conversation's note or the tool's output, so a reload shows what the visitor read, "We're back at 9:00" included, and the model can repeat them. After a language switch, they stay in the language they were sent in.
+**Words are stored with the outcome,** in the conversation's note or the tool's output, so the history carries what was sent, "We're back at 9:00" included, and the model can repeat them. After a language switch, they stay in the language they were sent in.
 
 `askdare doctor` warns when the form for a message has no required `email` or `phone` field, since nobody could answer the message.
 
