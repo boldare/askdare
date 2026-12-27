@@ -44,6 +44,8 @@ export type {
   HandoffAvailabilityContext,
   HandoffConfig,
   HandoffLimits,
+  HandoffLink,
+  HandoffUnavailable,
   KnowledgeConfig,
   LiveChatConfig,
   LiveChatLimits,

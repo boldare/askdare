@@ -138,3 +138,19 @@ describe('placedNoteText (ADR-0047, decisions 3 and 4)', () => {
     }
   });
 });
+
+describe("the site's words on an append-only provider (ADR-0056, as built in 0.10-u1)", () => {
+  it('never places them: a note with words reads as the same fixed sentence', () => {
+    const words = {
+      message: 'MARKED We answer on weekdays from 9:00.',
+      link: { url: 'https://example.com/MARKED', label: 'MARKED Book a call' },
+    };
+    for (const state of ['unavailable', 'requested', 'saved'] as const) {
+      const plain = placedNoteText(handoffNote(state));
+      const worded = placedNoteText(handoffNote(state, 'hv_1', words));
+      expect(worded, state).toBe(plain);
+      expect(worded, state).toBe(`${LEAD}\n${HANDOFF_SENTENCES[state]}`);
+      expect(worded, state).not.toContain('MARKED');
+    }
+  });
+});

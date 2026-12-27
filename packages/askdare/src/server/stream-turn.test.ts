@@ -1056,3 +1056,81 @@ describe('streamTurn: tools read at runtime', () => {
     );
   });
 });
+
+describe('handoff.offer (ADR-0056)', () => {
+  const answering = (reply = 'Hi!') =>
+    fakeGateway(async (request) => {
+      request.emit({ type: 'text.delta', messageId: request.messageId, delta: reply });
+      return { ...COMPLETED, replies: ['Thanks'] };
+    });
+
+  it('sends none without the option', async () => {
+    const { events } = await collect(streamTurn(options({ gateway: answering() })));
+    expect(events.some((event) => event.type === 'handoff.offer')).toBe(false);
+  });
+
+  it('comes once, after replies and right before message.end, with the check’s answer', async () => {
+    for (const offered of [true, false]) {
+      const { events } = await collect(
+        streamTurn(options({ gateway: answering(), offered: Promise.resolve(offered) })),
+      );
+      const types = events.map((event) => event.type);
+      expect(types.filter((type) => type === 'handoff.offer')).toHaveLength(1);
+      expect(types.slice(-3)).toEqual(['replies', 'handoff.offer', 'message.end']);
+      expect(events.at(-2)).toEqual({ type: 'handoff.offer', messageId: 'id_2', offered });
+    }
+  });
+
+  it('waits for a late answer once the answer is complete, never before a text delta', async () => {
+    let answer!: (value: boolean) => void;
+    const offered = new Promise<boolean>((resolve) => {
+      answer = resolve;
+    });
+    const seen: string[] = [];
+    const read = collect(
+      streamTurn(
+        options({ gateway: answering(), offered, onEvent: (event) => seen.push(event.type) }),
+      ),
+    );
+    await sleep(20);
+    expect(seen).toContain('text.delta');
+    expect(seen).not.toContain('message.end');
+    answer(false);
+    const { events } = await read;
+    expect(events.slice(-2).map((event) => event.type)).toEqual(['handoff.offer', 'message.end']);
+    expect(events.at(-2)).toMatchObject({ offered: false });
+  });
+
+  it('sends none for a turn that ends with an error', async () => {
+    const gateway = fakeGateway(async () => {
+      throw new AskdareError('upstream_error');
+    });
+    const { events } = await collect(
+      streamTurn(options({ gateway, offered: Promise.resolve(true) })),
+    );
+    expect(events.at(-1)?.type).toBe('error');
+    expect(events.some((event) => event.type === 'handoff.offer')).toBe(false);
+  });
+
+  it('goes into the turn log like every event', async () => {
+    const resume = memoryTurnLog();
+    let work: Promise<unknown> | undefined;
+    const { events } = await collect(
+      streamTurn(
+        options({
+          gateway: answering(),
+          offered: Promise.resolve(false),
+          resume,
+          waitUntil: (promise) => {
+            work = promise;
+          },
+        }),
+      ),
+    );
+    await work;
+    expect(events.some((event) => event.type === 'handoff.offer')).toBe(true);
+    const key = await turnKey(async (value) => `hmac(${value})`, bot.id, 'conv_new', 'id_2');
+    const entries = await resume.read(key, 0);
+    expect(entries?.map(({ event }) => event)).toEqual(events);
+  });
+});

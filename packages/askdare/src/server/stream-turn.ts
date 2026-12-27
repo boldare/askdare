@@ -155,6 +155,12 @@ export interface StreamTurnOptions {
       >)
     | undefined;
   /**
+   * Whether a person is offered, for a bot with `handoff.unavailable.hide` (ADR-0056): the answer
+   * of the check that started with the turn, sent as `handoff.offer` right before `message.end`.
+   * It resolves within two seconds and never rejects. Absent for other bots and turns.
+   */
+  readonly offered?: Promise<boolean> | undefined;
+  /**
    * The console's playground only (ADR-0032, "As built"): called once with a writer for frames
    * outside the protocol, which only the console reads, such as what a handoff would have sent.
    * They are neither numbered nor logged for a resume. Never set for the chat.
@@ -577,6 +583,10 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
                 .catch(() => undefined)
             : undefined;
         if (replies) emit({ type: 'replies', messageId, items: replies });
+        // Waited for only here, once the answer is complete: never before a text delta.
+        if (options.offered) {
+          emit({ type: 'handoff.offer', messageId, offered: await options.offered });
+        }
         emit({
           type: 'message.end',
           messageId,

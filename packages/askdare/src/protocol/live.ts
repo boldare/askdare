@@ -40,6 +40,10 @@ export interface LiveResponse {
   readonly messages: readonly HistoryMessage[];
   /** Send back as `after`. Opaque. Absent while the conversation is empty. */
   readonly after?: string | undefined;
+  /** The site's own words after a chat nobody joined (ADR-0056), by `POST /handoff`'s rules. */
+  readonly message?: string | undefined;
+  /** Where else the visitor can go after a chat nobody joined (ADR-0056). */
+  readonly link?: { readonly url: string; readonly label: string } | undefined;
 }
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses

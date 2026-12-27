@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { liveStateNote, personItems, storedLiveNote, visitorItems } from './handoff-notes';
+import {
+  handoffNote,
+  liveStateNote,
+  personItems,
+  storedHandoffNote,
+  storedLiveNote,
+  visitorItems,
+} from './handoff-notes';
 import { historyFromItems } from './history';
 import { visitorItem } from './items';
 import type { StoredItem } from './port';
@@ -148,5 +155,214 @@ describe("a live chat's lines in the history (ADR-0044)", () => {
       undefined,
       undefined,
     ]);
+  });
+});
+
+describe("a handoff note with the site's words (ADR-0056)", () => {
+  const words = {
+    message: 'We answer on weekdays from 9:00.\nThank you!',
+    link: { url: 'https://example.com/book', label: 'Book a call' },
+  };
+
+  it('keeps its first line and sentence, and adds one line to the same item', () => {
+    const plain = handoffNote('unavailable');
+    const note = handoffNote('unavailable', undefined, words);
+    const lines = textOf(note).split('\n');
+    expect(lines.slice(0, 2)).toEqual(textOf(plain).split('\n'));
+    expect(lines.slice(2)).toEqual([
+      '[askdare:handoff-words] {"message":"We answer on weekdays from 9:00.\\nThank you!","link":{"url":"https://example.com/book","label":"Book a call"}}',
+    ]);
+    expect(storedHandoffNote(note)).toEqual({ kind: 'handoff', state: 'unavailable', words });
+    expect(storedHandoffNote(handoffNote('requested', 'hv_1', { link: words.link }))).toEqual({
+      kind: 'handoff',
+      state: 'requested',
+      callId: 'hv_1',
+      words: { link: words.link },
+    });
+  });
+
+  it('writes no line without words, and reads a note without one as before', () => {
+    expect(textOf(handoffNote('sent', 'call_1', {}))).toBe(textOf(handoffNote('sent', 'call_1')));
+    expect(storedHandoffNote(handoffNote('sent', 'call_1'))).toEqual({
+      kind: 'handoff',
+      state: 'sent',
+      callId: 'call_1',
+    });
+  });
+
+  it('drops words that fail the rules when writing and when reading, and keeps the state', () => {
+    const bad = { message: 'x'.repeat(501), link: { url: 'javascript:alert(1)', label: 'Go' } };
+    expect(textOf(handoffNote('unavailable', undefined, bad))).not.toContain('handoff-words');
+    const stored = (line: string): StoredItem => ({
+      id: 'itm_n',
+      type: 'message',
+      role: 'developer',
+      parts: [{ type: 'text', text: `[askdare:handoff] unavailable\nSentence.\n${line}` }],
+    });
+    expect(
+      storedHandoffNote(
+        stored(
+          '[askdare:handoff-words] {"message":"Fine.","link":{"url":"http://example.com","label":"Go"}}',
+        ),
+      ),
+    ).toEqual({ kind: 'handoff', state: 'unavailable', words: { message: 'Fine.' } });
+    for (const line of [
+      '[askdare:handoff-words] {"message":""}',
+      '[askdare:handoff-words] not json',
+      '[askdare:handoff-words] ["We answer."]',
+    ]) {
+      expect(storedHandoffNote(stored(line)), line).toEqual({
+        kind: 'handoff',
+        state: 'unavailable',
+      });
+    }
+  });
+});
+
+describe("a handoff note's words read back (ADR-0056)", () => {
+  it('keeps only the url and label of a stored link, whatever else the line holds', () => {
+    const stored: StoredItem = {
+      id: 'itm_k',
+      type: 'message',
+      role: 'developer',
+      parts: [
+        {
+          type: 'text',
+          text: '[askdare:handoff] unavailable\nSentence.\n[askdare:handoff-words] {"message":"Fine.","link":{"url":"https://example.com/book","label":"Book","target":"_top","rel":"opener"},"extra":true}',
+        },
+      ],
+    };
+    const note = storedHandoffNote(stored);
+    expect(note).toEqual({
+      kind: 'handoff',
+      state: 'unavailable',
+      words: { message: 'Fine.', link: { url: 'https://example.com/book', label: 'Book' } },
+    });
+    expect(note?.kind === 'handoff' && Object.keys(note.words?.link ?? {})).toEqual([
+      'url',
+      'label',
+    ]);
+  });
+});
+
+describe("a handoff note's words that break the rules are dropped on read (ADR-0056)", () => {
+  const stored = (words: unknown): StoredItem => ({
+    id: 'itm_r',
+    type: 'message',
+    role: 'developer',
+    parts: [
+      {
+        type: 'text',
+        text: `[askdare:handoff] unavailable\nSentence.\n[askdare:handoff-words] ${JSON.stringify(words)}`,
+      },
+    ],
+  });
+  const message = 'Back at 9.';
+  const link = { url: 'https://example.com/book', label: 'Book' };
+  const kept = (words: Record<string, unknown>) => ({
+    kind: 'handoff',
+    state: 'unavailable',
+    words,
+  });
+
+  it('drops a label over 120 characters, and keeps one of 120', () => {
+    const long = { ...link, label: 'x'.repeat(121) };
+    expect(storedHandoffNote(stored({ message, link: long }))).toEqual(kept({ message }));
+    const longest = { ...link, label: 'x'.repeat(120) };
+    expect(storedHandoffNote(stored({ message, link: longest }))).toEqual(
+      kept({ message, link: longest }),
+    );
+  });
+
+  it('drops a message, label or URL with DEL or a C1 control', () => {
+    // From code points: these characters are invisible, and a stray escape could hide them.
+    for (const control of [0x7f, 0x80, 0x85, 0x9f].map((code) => String.fromCharCode(code))) {
+      expect(storedHandoffNote(stored({ message: `Back${control} at 9.`, link }))).toEqual(
+        kept({ link }),
+      );
+      expect(
+        storedHandoffNote(stored({ message, link: { ...link, label: `Bo${control}ok` } })),
+      ).toEqual(kept({ message }));
+      expect(
+        storedHandoffNote(
+          stored({ message, link: { ...link, url: `https://example.com/bo${control}ok` } }),
+        ),
+      ).toEqual(kept({ message }));
+    }
+  });
+});
+
+describe("a handoff note's link read back (ADR-0056)", () => {
+  it('drops an empty label and an https: URL with a password, and keeps the message', () => {
+    for (const link of [
+      { url: 'https://example.com/book', label: '' },
+      { url: 'https://:secret@example.com/book', label: 'Book' },
+    ]) {
+      const stored: StoredItem = {
+        id: 'itm_l',
+        type: 'message',
+        role: 'developer',
+        parts: [
+          {
+            type: 'text',
+            text: `[askdare:handoff] unavailable\nSentence.\n[askdare:handoff-words] ${JSON.stringify({ message: 'Back at 9.', link })}`,
+          },
+        ],
+      };
+      expect(storedHandoffNote(stored), JSON.stringify(link)).toEqual({
+        kind: 'handoff',
+        state: 'unavailable',
+        words: { message: 'Back at 9.' },
+      });
+    }
+  });
+});
+
+describe("a handoff note's link whose scheme isn't at its start (ADR-0056)", () => {
+  it('drops it on read, and keeps the message', () => {
+    for (const url of [
+      "javascript:alert('https://x')",
+      'data:text/html,https://x',
+      'javascript:alert(1)//mailto:a',
+      'http://evil.example/?https://x',
+      "javascript:alert('tel:1')",
+      'data:text/html,tel:1',
+      'javascript:alert(1)//tel:1',
+      'http://evil.example/?tel:1',
+    ]) {
+      const stored: StoredItem = {
+        id: 'itm_s',
+        type: 'message',
+        role: 'developer',
+        parts: [
+          {
+            type: 'text',
+            text: `[askdare:handoff] unavailable\nSentence.\n[askdare:handoff-words] ${JSON.stringify({ message: 'Back at 9.', link: { url, label: 'Book' } })}`,
+          },
+        ],
+      };
+      expect(storedHandoffNote(stored), url).toEqual({
+        kind: 'handoff',
+        state: 'unavailable',
+        words: { message: 'Back at 9.' },
+      });
+    }
+  });
+});
+
+describe("a handoff note's words line starts with its marker (ADR-0056)", () => {
+  it('ignores a line that holds the marker after other text', () => {
+    const stored: StoredItem = {
+      id: 'itm_m',
+      type: 'message',
+      role: 'developer',
+      parts: [
+        {
+          type: 'text',
+          text: '[askdare:handoff] unavailable\nSentence.\nx[askdare:handoff-words] {"message":"Back at 9."}',
+        },
+      ],
+    };
+    expect(storedHandoffNote(stored)).toEqual({ kind: 'handoff', state: 'unavailable' });
   });
 });

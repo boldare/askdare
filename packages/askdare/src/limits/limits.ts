@@ -206,6 +206,11 @@ export interface Limits {
   /** Whether the conversation has a handoff left, read without counting. */
   handoffsLeft(bot: Bot, conversationId: string): Promise<boolean>;
   /**
+   * Whether the conversation has a handoff counted, read without counting: without one, no
+   * handoff's form can be open in it (ADR-0056, decision 2).
+   */
+  handoffTaken(conversationId: string): Promise<boolean>;
+  /**
    * A turn's web search counters (ADR-0038, decision 3): per bot, and per visitor or user and per
    * IP, a UTC day each. A search is counted when it starts and stays counted.
    */
@@ -626,6 +631,10 @@ export function createLimits(options: LimitsOptions): Limits {
       const limit = bot.handoff?.limits.perConversation ?? 0;
       const { count } = await store.hit(`ask:hc:${conversationId}`, CONVERSATION_TTL, 0);
       return count < limit;
+    },
+    async handoffTaken(conversationId) {
+      const { count } = await store.hit(`ask:hc:${conversationId}`, CONVERSATION_TTL, 0);
+      return count > 0;
     },
     webSearches(bot, keys) {
       const limits = bot.webSearch?.limits;

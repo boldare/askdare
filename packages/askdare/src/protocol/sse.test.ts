@@ -43,6 +43,14 @@ const SAMPLE_EVENTS: readonly ProtocolEvent[] = [
     summary: 'Book a call on Tuesday at 10:00',
     handle: 'approval.handle',
   },
+  {
+    type: 'handoff',
+    messageId: 'msg_1',
+    state: 'unavailable',
+    message: 'We answer on weekdays from 9:00.\nThank you!',
+    link: { url: 'https://example.com/book', label: 'Book a call' },
+  },
+  { type: 'handoff.offer', messageId: 'msg_1', offered: false },
   { type: 'message.end', messageId: 'msg_1', reason: 'completed' },
   { type: 'error', code: 'rate_limited', message: 'Too many messages.', retryAfterMs: 1500 },
 ];

@@ -4,7 +4,7 @@ import { rewriteMarkers } from '../knowledge/markers';
 import { citationKey } from '../knowledge/passages';
 import type { ApprovalState } from '../protocol/approval';
 import type { FormPurpose, HistoryForm } from '../protocol/forms';
-import type { HandoffState } from '../protocol/handoff';
+import type { HandoffState, HandoffWords } from '../protocol/handoff';
 import {
   type HistoryCitation,
   type HistoryMessage,
@@ -401,17 +401,23 @@ function readTurns(
 /**
  * Each turn's handoff state and forms, from its `handoff` and `show_form` calls and from the notes
  * the server wrote (ADR-0030, ADR-0031). A note that names a form's call settles that form, and a
- * handoff state that names one goes to the answer the form is under.
+ * handoff state that names one goes to the answer the form is under. The site's words while nobody
+ * was available (ADR-0056) go with the state: a later note of the same handoff keeps them, such as
+ * its form's `saved`, and a newer handoff on that answer replaces them.
  */
 function readHandoffs(
   turns: readonly Turn[],
   current: LiveState | undefined,
 ): {
   readonly states: (HandoffState | undefined)[];
+  readonly words: (HandoffWords | undefined)[];
   readonly forms: ShownForm[][];
   readonly origins: Map<string, FormOrigin>;
 } {
   const states: (HandoffState | undefined)[] = turns.map(() => undefined);
+  const words: (HandoffWords | undefined)[] = turns.map(() => undefined);
+  // The call of the handoff each turn's words came with.
+  const wordsCall: (string | undefined)[] = turns.map(() => undefined);
   const forms: ShownForm[][] = turns.map(() => []);
   const origins = new Map<string, FormOrigin>();
   const owner = new Map<string, { turn: number; form: number }>();
@@ -439,6 +445,8 @@ function readHandoffs(
         if (!result) continue;
         handedOff = true;
         states[index] = result.state;
+        words[index] = result.words;
+        wordsCall[index] = call.callId;
         if (result.form && result.purpose) {
           show(index, call.callId, result.form, result.purpose);
           const args = handoffArguments(call.arguments);
@@ -458,7 +466,14 @@ function readHandoffs(
     for (const note of turn.notes) {
       if (note.kind === 'handoff') {
         const target = note.callId === undefined ? undefined : owner.get(note.callId);
-        states[target?.turn ?? index] = note.state;
+        const at = target?.turn ?? index;
+        states[at] = note.state;
+        if (note.words) {
+          words[at] = note.words;
+          wordsCall[at] = note.callId;
+        } else if (note.callId === undefined || note.callId !== wordsCall[at]) {
+          words[at] = undefined;
+        }
       } else if (note.state === 'shown' && note.purpose !== undefined) {
         show(index, note.callId, note.name, note.purpose);
         origins.set(note.callId, {
@@ -485,7 +500,11 @@ function readHandoffs(
         const asked = states.slice(0, index + 1).lastIndexOf('waiting');
         chat = asked === -1 ? index : asked;
       }
-      if (chat !== undefined) states[chat] = state;
+      if (chat !== undefined) {
+        states[chat] = state;
+        // A live chat needed someone available: words from before it no longer apply.
+        words[chat] = undefined;
+      }
     }
   });
   // Only one live chat can be going on, the newest: one this page shows as going on while a newer
@@ -498,7 +517,7 @@ function readHandoffs(
     if (index !== newest) states[index] = 'ended';
     else if (current !== undefined) states[index] = current;
   });
-  return { states, forms, origins };
+  return { states, words, forms, origins };
 }
 
 /**
@@ -621,7 +640,7 @@ export function historyPageFromItems(
     if (answer === undefined || !message || (state === undefined && forms.length === 0)) return;
     messages[answer] = {
       ...message,
-      ...(state === undefined ? {} : { handoff: { state } }),
+      ...(state === undefined ? {} : { handoff: { state, ...handoffs.words[index] } }),
       ...(forms.length > 0 ? { forms } : {}),
     };
   });

@@ -104,7 +104,13 @@ export class EventMapper {
         break;
       case 'handoff':
         this.#endText(events);
-        events.push(this.#custom('askdare.handoff', event));
+        // Picked, not passed whole: `askdare.handoff` is documented as `{ messageId, state }`, and
+        // the agent doesn't carry the site's words while nobody is available (ADR-0056).
+        events.push({
+          type: EventType.CUSTOM,
+          name: 'askdare.handoff',
+          value: { messageId: event.messageId, state: event.state },
+        });
         break;
       case 'form':
         this.#endText(events);
@@ -149,8 +155,8 @@ export class EventMapper {
         break;
       }
       default:
-        // conversation.created, user.ack, tool.ui (settled above), error (the agent's) and types a
-        // later server adds.
+        // conversation.created, user.ack, tool.ui (settled above), error (the agent's),
+        // handoff.offer (the agent doesn't carry it, ADR-0056) and types a later server adds.
         break;
     }
     return events;
