@@ -265,7 +265,8 @@ export interface TurnHandoff {
   /**
    * True when the check beside the turn has answered that nobody is available, for a bot with
    * `handoff.unavailable.hide: true` (ADR-0056). Read once, before the turn's first model call:
-   * then no step offers the tool, and the instructions say why.
+   * then no step offers the tool, and the instructions say why. Not read when `offered` is false:
+   * a conversation without handoffs left gets no sentence, and a call hears `limited`.
    */
   readonly hidden?: (() => boolean) | undefined;
   /**
