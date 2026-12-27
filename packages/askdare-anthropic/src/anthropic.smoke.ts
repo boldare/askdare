@@ -198,7 +198,8 @@ describe.skipIf(!apiKey)(`Claude (live, ${model})`, () => {
     if (text?.type === 'text') text.text = 'Three teams pay something. What do they pay together?';
     const counted = await anthropicClient(String(apiKey), ANTHROPIC_BASE_URL)
       .messages.countTokens(
-        { model, system: INSTRUCTIONS, messages },
+        // The same `system` blocks as the turns: only the edited message may differ.
+        { model, system: body.system ?? [], messages },
         { signal: AbortSignal.timeout(20_000) },
       )
       .then(

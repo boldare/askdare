@@ -152,7 +152,7 @@ The model decides most of the bill, which is why askdare never picks one for you
 
 ## `maxOutputTokens` and reasoning
 
-`limits.maxOutputTokens` (default 1,024) caps each model call's output, reasoning included.
+`limits.maxOutputTokens` (askdare's default is 1,024) caps each model call's output, reasoning included.
 
 - Raising it raises the most a single call can cost, and the reservation of every message.
 - Lowering it too far cuts answers off. With a reasoning model, the reasoning can use up the whole limit before any visible text: OpenAI still bills the input and reasoning tokens, and the visitor gets an empty or cut-off answer. Raise it with the reasoning effort: `doctor` warns at `high` or above with less than 4,096.
