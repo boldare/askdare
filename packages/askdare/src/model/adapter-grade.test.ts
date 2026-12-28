@@ -316,15 +316,26 @@ describe('a grader call that fails', () => {
     expect(String((error as AskdareError).cause)).not.toContain(MARKER);
   });
 
-  it.each<[string, FakeEvent[]]>([
-    ['an unknown stop', answered(JSON.stringify(VERDICTS), { stop: 'paused' })],
-    ['a stream without done', [{ type: 'text', delta: JSON.stringify(VERDICTS) }]],
+  it.each<[string, FakeEvent[], RegExp]>([
     [
+      'an unknown stop',
+      answered(JSON.stringify(VERDICTS), { stop: 'paused' }),
+      /unknown stop reason/,
+    ],
+    [
+      'a stream without done',
+      [{ type: 'text', delta: JSON.stringify(VERDICTS) }],
+      /ended without done/,
+    ],
+    [
+      // The done that follows holds valid grades, so only the cap can end this call.
       'streamed text over the cap',
       [
         { type: 'text', delta: 'x'.repeat(1_000_001) },
         { type: 'text', delta: 'x'.repeat(1_000_000) },
+        ...answered(JSON.stringify(VERDICTS)).slice(-1),
       ],
+      /streamed more than 2000000 characters/,
     ],
     [
       'answer text over the cap',
@@ -340,11 +351,25 @@ describe('a grader call that fails', () => {
           ],
         }),
       ],
+      /answered with more than 2000000 characters/,
     ],
-  ])('ends with upstream_error for %s', async (_, events) => {
+  ])('ends with upstream_error for %s', async (_, events, cause) => {
     const error = await failure(grade(grader([events])));
     expect(error).toBeInstanceOf(AskdareError);
     expect((error as AskdareError).code).toBe('upstream_error');
+    expect(String((error as AskdareError).cause)).toMatch(cause);
+  });
+
+  it('grades streamed text up to the cap', async () => {
+    const result = await grade(
+      grader([
+        [
+          { type: 'text', delta: 'x'.repeat(2_000_000) },
+          ...answered(JSON.stringify(VERDICTS)).slice(-1),
+        ],
+      ]),
+    );
+    expect(result.outcome).toBe('graded');
   });
 
   it('reads no event after the first done', async () => {
