@@ -38,7 +38,7 @@ async function run(
 const own = (checks: readonly DoctorCheck[]) => checks.slice(PROVIDER.length);
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
 });
 
 afterEach(() => {
@@ -129,6 +129,20 @@ describe('changingInstructionsChecks (askdare doctor, ADR-0047 decision 4)', () 
     await vi.advanceTimersByTimeAsync(1_499);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    expect(await result).toEqual(PROVIDER);
+  });
+
+  it('waits no longer when the system clock is set back meanwhile', async () => {
+    let settled = false;
+    const result = changingInstructionsChecks(bot(), 'Acme', async () => PROVIDER).then(
+      (checks) => {
+        settled = true;
+        return checks;
+      },
+    );
+    vi.setSystemTime(Date.now() - 3_600_000);
+    await vi.advanceTimersByTimeAsync(INSTRUCTIONS_REREAD_MS);
     expect(settled).toBe(true);
     expect(await result).toEqual(PROVIDER);
   });

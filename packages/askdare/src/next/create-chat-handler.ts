@@ -473,13 +473,14 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
           `[askdare] Bot "${bot.id}": attachments.maxPerConversation (${allowed.maxPerConversation}) must be at least maxPerMessage (${allowed.maxPerMessage}).`,
         );
       }
-      // Every turn replays every file, and OpenAI takes at most 50 MB of files per request.
+      // Every turn replays every file, and OpenAI takes at most 50 MB of files per request. It holds
+      // on every provider: a provider function's choice isn't known here.
       if (
         allowed &&
         allowed.maxPerConversation * Math.ceil(allowed.maxBytes / 3) * 4 > MAX_REQUEST_FILE_BYTES
       ) {
         throw new TypeError(
-          `[askdare] Bot "${bot.id}": attachments.maxPerConversation × maxBytes, Base64-encoded, must stay under OpenAI's 50 MB of files per request. Lower one of them.`,
+          `[askdare] Bot "${bot.id}": attachments.maxPerConversation × maxBytes, Base64-encoded, must stay under 50 MB, the most files OpenAI takes per request. It holds for every provider. Lower one of them.`,
         );
       }
     }
