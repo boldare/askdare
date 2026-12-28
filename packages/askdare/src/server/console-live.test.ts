@@ -9,6 +9,7 @@ import type { ConversationStore } from '../conversations/port';
 import { defineForm } from '../forms/define-form';
 import type { ChatLeadReport } from '../forms/lead-report';
 import type { ModelGateway, TurnRequest } from '../gateway';
+import { emailHandoff, type HandoffEmail } from '../handoff/email';
 import type { ChatHandoffReport, HandoffTransport } from '../handoff/report';
 import { createLimits } from '../limits/limits';
 import { memoryStore, type RateLimitStore } from '../limits/store';
@@ -682,6 +683,27 @@ describe('the three setups of decision 1', () => {
     ]);
   });
 
+  it("both: a handoff form's chat opens in the channel with live in its report", async () => {
+    const channel = memoryLiveChannel();
+    const formBot = define({ handoff: { live: true, form: 'contact' }, forms: [contact] });
+    const handler = makeHandler([formBot], { channel, live: { url: URL_OF_CONSOLE } });
+    const visitor = await converse(handler);
+    const asked = await askForPerson(handler, visitor);
+    expect(asked.form?.purpose).toBe('handoff');
+    expect(channel.calls).toEqual([]);
+    expect(await submit(handler, visitor, asked.form?.handle ?? '')).toEqual({
+      state: 'sent',
+      handoff: 'waiting',
+    });
+    const [open] = channel.calls;
+    expect(open).toMatchObject({ kind: 'open', target: 'memory:1', ref: expect.any(String) });
+    expect(open?.kind === 'open' && open.report).toMatchObject({
+      contact: { email: 'visitor@example.com' },
+      live: { url: URL_OF_CONSOLE },
+    });
+    expect((await entries()).map((each) => each.target)).toEqual(['memory:1']);
+  });
+
   it('both: a reply is stored, then posted once, with the name only with names', async () => {
     for (const names of [false, true]) {
       const channel = memoryLiveChannel();
@@ -841,6 +863,50 @@ describe('the notice and the fallback (decision 5)', () => {
     expect(seen[0]?.report).toMatchObject({ available: true, live: { url: URL_OF_CONSOLE } });
     // Told before the chat counts as open: no note yet.
     expect(seen[0]?.note).toBeUndefined();
+    expect((await noted(visitor.conversationId))?.target).toMatch(TARGET);
+  });
+
+  it('tells the notice of a chat that a handoff form opens, with the link, before it opens', async () => {
+    const reports: ChatHandoffReport[] = [];
+    const states: (string | undefined)[] = [];
+    const emails: HandoffEmail[] = [];
+    const mail = emailHandoff({
+      to: 'team@example.com',
+      from: 'bot@example.com',
+      send: (email) => void emails.push(email),
+    });
+    const formBot = define({ handoff: { live: true, form: 'contact' }, forms: [contact] });
+    const handler = makeHandler([formBot], {
+      live: {
+        url: URL_OF_CONSOLE,
+        notify: async (report) => {
+          reports.push(report);
+          states.push((await noted(report.conversationId))?.state);
+          await mail(report);
+        },
+      },
+    });
+    const visitor = await converse(handler);
+    const asked = await askForPerson(handler, visitor);
+    expect(asked.form?.purpose).toBe('handoff');
+    // The request goes out with the form's values, so showing the form tells nobody.
+    expect(reports).toEqual([]);
+    expect(await submit(handler, visitor, asked.form?.handle ?? '')).toEqual({
+      state: 'sent',
+      handoff: 'waiting',
+    });
+    expect(reports).toEqual([
+      expect.objectContaining({
+        available: true,
+        contact: { email: 'visitor@example.com' },
+        live: { url: URL_OF_CONSOLE },
+      }),
+    ]);
+    expect(states).toEqual([undefined]);
+    expect(emails[0]?.text.split('\n').slice(0, 2)).toEqual([
+      'A visitor is waiting in a live chat now.',
+      `Answer in the admin console: ${URL_OF_CONSOLE}`,
+    ]);
     expect((await noted(visitor.conversationId))?.target).toMatch(TARGET);
   });
 

@@ -1216,6 +1216,96 @@ describe('the list of live chats', () => {
     ]);
   });
 
+  it('corrects a stale entry when a reply or an end finds the chat over', async () => {
+    const channel = memoryLiveChannel({ secret: 'memory-signing-secret' });
+    let failing = 0;
+    const flaky = withList(store, {
+      put: async (chat, options) => {
+        if (failing > 0) {
+          failing -= 1;
+          throw new Error('The admin store is down.');
+        }
+        await store.liveChats?.put(chat, options);
+      },
+      remove: async (conversationId, target, signal) => {
+        if (failing > 0) {
+          failing -= 1;
+          throw new Error('The admin store is down.');
+        }
+        await store.liveChats?.remove(conversationId, target, signal);
+      },
+    });
+    const handler = makeHandler([define()], { channel, store: flaky });
+    const side = consoleSide([define()], { channel, store: flaky });
+    const stateOf = async (target: string) =>
+      (await entries()).find((each) => each.target === target)?.state;
+
+    // The timeout's own write of `missed` fails: the reply that finds the chat missed writes it.
+    const missed = await waiting(handler);
+    clock += 11 * 60_000;
+    failing = 1;
+    expect(await side.reply(define(), missed.conversationId, replyOf(missed.target))).toBe('ended');
+    await settled();
+    expect(await stateOf(missed.target)).toBe('missed');
+
+    // The channel's end can't remove the entry: the end that finds the chat over removes it.
+    const ended = await waiting(handler);
+    failing = 1;
+    const response = await handler(
+      await channel.inbound(INBOUND, [
+        { kind: 'end', ref: channel.refOf(ended.target) ?? '', id: 'Ev-stale' },
+      ]),
+    );
+    expect(response.status).toBe(200);
+    await settled();
+    expect(await stateOf(ended.target)).toBe('waiting');
+    expect(await side.endChat(define(), ended.conversationId, { target: ended.target })).toBe(
+      'ended',
+    );
+    expect(await stateOf(ended.target)).toBeUndefined();
+  });
+
+  it("writes a channel's person, and drops the entry at a channel's end, for chats out of reach", async () => {
+    const channel = memoryLiveChannel({ secret: 'memory-signing-secret' });
+    const handler = makeHandler([define()], { channel });
+    /** Pushes the chat's state note further back than a scan reads. */
+    const outOfReach = async (conversationId: string) => {
+      const at = Date.now();
+      const filler: StoredItem[] = [];
+      for (let index = 0; index < 300; index += 1) {
+        filler.push(...personItems(`Old ${index}`, at), ...visitorItems(`Mine ${index}`, at));
+      }
+      for (let index = 0; index < filler.length; index += 200) {
+        await conversations.append(conversationId, filler.slice(index, index + 200));
+      }
+    };
+    const talking = await waiting(handler);
+    const ending = await waiting(handler);
+    await outOfReach(talking.conversationId);
+    await outOfReach(ending.conversationId);
+    // A cold instance reads neither state: each event notes its chat again with its target.
+    const cold = makeHandler([define()], { channel });
+    const response = await cold(
+      await channel.inbound(INBOUND, [
+        {
+          kind: 'message',
+          ref: channel.refOf(talking.target) ?? '',
+          id: 'Ev-talk',
+          text: 'Back',
+          name: 'Tom Nowak',
+        },
+        { kind: 'end', ref: channel.refOf(ending.target) ?? '', id: 'Ev-end' },
+      ]),
+    );
+    expect(response.status).toBe(200);
+    await settled();
+    expect(await noted(talking.conversationId)).toEqual({ state: 'live', target: talking.target });
+    expect(await noted(ending.conversationId)).toEqual({ state: 'ended', target: ending.target });
+    expect(await entries()).toEqual([
+      expect.objectContaining({ target: talking.target, state: 'live', by: 'Tom Nowak' }),
+    ]);
+  });
+
   it('removes the entry when the chat ends from the channel, or for being idle', async () => {
     const channel = memoryLiveChannel({ secret: 'memory-signing-secret' });
     // Short, so the visitor's access token outlives the wait.
