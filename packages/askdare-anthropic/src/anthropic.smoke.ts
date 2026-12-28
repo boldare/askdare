@@ -8,9 +8,11 @@
  * broken prefix (S15). It drives the adapter itself, not core's chat route: the smoke job has no
  * build step, and its config aliases only `@boldare/askdare` and its `./testing` entry.
  *
- * A run makes about 12 short paid calls and 4 free ones. Estimated from list prices, not measured:
- * under 0.05 USD on Sonnet 5.6. It prints the usage of each call, never the key or the answers.
+ * A run makes about 14 short paid calls and 4 free ones. The image and the PDF add a few thousand
+ * input tokens. Estimated from list prices, not measured: under 0.07 USD on Sonnet 5.6. It prints
+ * the usage of each call, never the key or the answers.
  */
+import { crc32, deflateSync } from 'node:zlib';
 import { APIError } from '@anthropic-ai/sdk';
 import type { ModelAdapter, ModelCall, ModelEvent, StoredItem } from '@boldare/askdare';
 import { describe, expect, it } from 'vitest';
@@ -69,6 +71,51 @@ const call = (items: readonly StoredItem[], fields: Partial<ModelCall> = {}): Mo
   signal: AbortSignal.timeout(60_000),
   ...fields,
 });
+
+/** A real 1×1 grayscale PNG, built by hand so the test needs no image library. */
+function onePixelPng(): Uint8Array {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const checksum = Buffer.alloc(4);
+    checksum.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, checksum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(1, 0);
+  header.writeUInt32BE(1, 4);
+  header.set([8, 0, 0, 0, 0], 8); // 8-bit grayscale
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.from([0, 128]))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** A one-page PDF with a line of text and a valid cross-reference table. */
+function onePagePdf(line: string): Uint8Array {
+  const content = `BT /F1 14 Tf 72 720 Td (${line}) Tj ET`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, 'latin1');
+}
 
 /** One call's done, with its usage printed. Throws what the call threw. */
 async function respond(adapter: ModelAdapter, request: ModelCall, label: string): Promise<Done> {
@@ -209,6 +256,74 @@ describe.skipIf(!apiKey)(`Claude (live, ${model})`, () => {
     expect(counted).toBeInstanceOf(APIError);
     expect((counted as APIError).status).toBe(400);
     expect((counted as APIError).apiMessage).toMatch(/bound to a different conversation/);
+  }, 120_000);
+
+  it('reads an image and a PDF sent inline', async () => {
+    const items: StoredItem[] = [
+      {
+        id: 'itm_smoke_files',
+        type: 'message',
+        role: 'user',
+        parts: [
+          { type: 'text', text: 'What is in the attached image and PDF? One sentence each.' },
+          { type: 'file', fileId: 'f_png', kind: 'image', name: 'dot.png', location: 'file-store' },
+          { type: 'file', fileId: 'f_pdf', kind: 'pdf', name: 'note.pdf', location: 'file-store' },
+        ],
+      },
+    ];
+    const files: ModelCall['files'] = new Map([
+      ['f_png', { bytes: onePixelPng(), mime: 'image/png', filename: 'dot.png' }],
+      [
+        'f_pdf',
+        {
+          bytes: onePagePdf('The meeting moved to Thursday.'),
+          mime: 'application/pdf',
+          filename: 'note.pdf',
+        },
+      ],
+    ]);
+    const done = await respond(adapter(), call(items, { files, tools: [] }), 'image and PDF');
+    expect(done.stop).toBe('end');
+  }, 120_000);
+
+  it('answers in the JSON schema of an output schema', async () => {
+    const verdict = (id: string) => ({
+      type: 'object',
+      properties: {
+        id: { type: 'string', enum: [id] },
+        reasoning: { type: 'string' },
+        pass: { type: 'boolean' },
+      },
+      required: ['id', 'reasoning', 'pass'],
+      additionalProperties: false,
+    });
+    const criteria = ['correct', 'polite'];
+    const schema = {
+      type: 'object',
+      properties: Object.fromEntries(criteria.map((id) => [id, verdict(id)])),
+      required: criteria,
+      additionalProperties: false,
+    };
+    const done = await respond(
+      adapter(),
+      call([visitor('The answer to grade: "Oslo is the capital of Norway. Happy to help!"')], {
+        instructions:
+          'You grade one answer. correct: it states a true fact. polite: its tone is friendly.',
+        tools: [],
+        toolChoice: 'none',
+        outputSchema: { name: 'grades', schema },
+        maxOutputTokens: 4_000,
+      }),
+      'output schema',
+    );
+    expect(done.stop).toBe('end');
+    const text = done.items
+      .flatMap((item) =>
+        item.type === 'message' ? item.parts.map((part) => ('text' in part ? part.text : '')) : [],
+      )
+      .join('');
+    const parsed = JSON.parse(text) as Record<string, { readonly pass?: unknown }>;
+    for (const id of criteria) expect(typeof parsed[id]?.pass).toBe('boolean');
   }, 120_000);
 
   it('makes an unknown model configuration', async () => {

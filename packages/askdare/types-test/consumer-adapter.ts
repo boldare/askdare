@@ -27,13 +27,17 @@ const adapter: ModelAdapter = {
     inlineFiles: false,
     modelSettings: ['model.reasoning.effort'],
     reasoningEfforts: ['low', 'medium', 'high'],
-    model: () => ({ replies: 'before' }),
+    model: () => ({ replies: 'before', structuredOutputs: true }),
   },
   async *respond(call: ModelCall): AsyncIterable<ModelEvent> {
     const tools: readonly string[] = call.tools.map((tool) => tool.name);
     const effort = call.settings.reasoningEffort;
     const limit: number = call.maxOutputTokens ?? 4_096;
-    yield { type: 'reasoning', delta: `${effort ?? 'default'} ${tools.length} ${limit}` };
+    const schema: Readonly<Record<string, unknown>> | undefined = call.outputSchema?.schema;
+    yield {
+      type: 'reasoning',
+      delta: `${effort ?? 'default'} ${tools.length} ${limit} ${schema ? 'json' : 'text'}`,
+    };
     yield { type: 'text', delta: 'Hello!' };
     yield {
       type: 'done',

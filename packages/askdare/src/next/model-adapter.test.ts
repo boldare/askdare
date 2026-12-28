@@ -128,6 +128,21 @@ const refusals: [string, Refusal][] = [
   ],
   ['eval.serviceTier', { options: { eval: { serviceTier: 'flex' } }, error: /eval\.serviceTier/ }],
   [
+    'eval.grader on a model without structuredOutputs',
+    { options: { eval: { grader: { model: 'acme-grader' } } }, error: /structuredOutputs/ },
+  ],
+  [
+    'eval.grader with a setting the adapter does not list',
+    {
+      options: { eval: { grader: { model: { id: 'acme-grader', verbosity: 'low' } } } },
+      adapter: {
+        modelSettings: ['model.reasoning.effort'],
+        model: () => ({ replies: 'after', structuredOutputs: true }),
+      },
+      error: /model\.verbosity/,
+    },
+  ],
+  [
     'a model whose capabilities.model() throws',
     {
       adapter: {
@@ -187,12 +202,27 @@ describe('a bot on a single adapter (ADR-0042, decision 4)', () => {
     ).toThrow(/openaiApiKey and provider/);
   });
 
-  it('takes eval.grader, and refuses graded cases as a path that cannot grade', async () => {
+  it("grades a case on a model marked structuredOutputs, from the adapter's JSON", async () => {
+    const verdict = { id: 'answerLanguage', reasoning: 'It is in English.', pass: true };
+    const grades = JSON.stringify({ answerLanguage: verdict });
+    const said = (text: string): FakeStep => [
+      { type: 'text', delta: text },
+      {
+        type: 'done',
+        stop: 'end',
+        items: [{ id: 'm_1', type: 'message', role: 'assistant', parts: [{ type: 'text', text }] }],
+        usage: FAKE_USAGE,
+        model: `${MODEL}-2026`,
+      },
+    ];
+    const adapter = acme([said('Hello! How can I help?'), said(grades)], {
+      model: () => ({ replies: 'after', structuredOutputs: true }),
+    });
     const { POST } = createChatHandler({
       bots: [support],
       conversations: memoryConversations(),
-      provider: modelProvider(acme([[{ type: 'text', delta: 'Hi' }]])),
-      eval: { grader: { model: 'acme-grader' } },
+      provider: modelProvider(adapter),
+      eval: { grader: { model: { id: 'acme-grader', reasoning: { effort: 'low' } } } },
     });
     const token = (await (await tokens()).issueEval()).token;
     const response = await POST(
@@ -207,9 +237,24 @@ describe('a bot on a single adapter (ADR-0042, decision 4)', () => {
         { authorization: `Bearer ${token}` },
       ),
     );
-    expect(JSON.stringify(await response.json())).toContain(
-      'This app’s model provider path cannot grade answers.',
-    );
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as {
+      checks: unknown[];
+      grading: { model: string; usage: unknown };
+    };
+    expect(result.checks).toContainEqual({ check: 'answerLanguage', verdict: 'pass' });
+    expect(result.grading).toEqual({ model: `${MODEL}-2026`, usage: FAKE_USAGE });
+    const [turn, graded] = adapter.calls;
+    expect(turn?.outputSchema).toBeUndefined();
+    expect(graded).toMatchObject({
+      model: 'acme-grader',
+      settings: { reasoningEffort: 'low' },
+      tools: [],
+      toolChoice: 'none',
+      outputSchema: { name: 'grades' },
+    });
+    expect(graded?.items).toHaveLength(1);
+    expect(JSON.stringify(graded?.items)).toContain('Hello! How can I help?');
   });
 });
 

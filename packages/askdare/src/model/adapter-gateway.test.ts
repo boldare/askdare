@@ -198,7 +198,7 @@ describe("an adapter's gateway", () => {
       }),
     ).rejects.toBeInstanceOf(AskdareError);
     await expect(gateway.deleteFiles(['file-1'])).resolves.toBeUndefined();
-    expect(gateway.grade).toBeUndefined();
+    expect(gateway.grade).toBeDefined();
     expect(gateway.compact).toBeUndefined();
     expect(gateway.moderate).toBeUndefined();
     expect(gateway.vectorStoreFiles).toBeUndefined();

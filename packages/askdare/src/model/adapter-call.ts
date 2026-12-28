@@ -32,6 +32,21 @@ export function modelReplies(checked: CheckedAdapter, model: string): RepliesMod
   }
 }
 
+/** Whether the adapter marks a model `structuredOutputs: true`, so it may grade (ADR-0042). */
+export function modelStructuredOutputs(checked: CheckedAdapter, model: string): boolean {
+  try {
+    const described: unknown = checked.capabilities.model(model);
+    ignorePromise(described);
+    return (
+      typeof described === 'object' &&
+      described !== null &&
+      (described as { readonly structuredOutputs?: unknown }).structuredOutputs === true
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** The bot's model settings as a call sends them: only those the adapter lists. */
 export function callSettings(
   settings: ModelSettings,

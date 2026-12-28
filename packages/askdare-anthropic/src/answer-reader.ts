@@ -212,6 +212,16 @@ export class AnswerReader {
   done(call: ModelCall, request: BuiltRequest, strip: boolean): Done {
     if (!this.#stopped) throw new CutStreamError();
     const reason = this.#stop;
+    if (reason === 'schema_enforcement_failed' && call.outputSchema !== undefined) {
+      // The answer broke the schema, and Anthropic says to discard it: core reports no grades.
+      return {
+        type: 'done',
+        stop: 'end',
+        items: [],
+        usage: this.#usageCounts(),
+        model: this.#model,
+      };
+    }
     const stop =
       typeof reason === 'string' && Object.hasOwn(STOPS, reason) ? STOPS[reason] : undefined;
     if (stop === undefined) {

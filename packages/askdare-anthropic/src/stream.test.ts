@@ -1,6 +1,7 @@
 import type { StoredItem } from '@boldare/askdare';
 import { describe, expect, it } from 'vitest';
 import {
+  answered,
   cutInCall,
   messageEnd,
   messageStart,
@@ -12,6 +13,7 @@ import {
 } from './built-events';
 import { sha256 } from './canonical-json';
 import { classifyAnthropic } from './classify';
+import { UnexpectedStopError } from './errors';
 import { type Answer, FAKE_MODEL, fixture, type StreamEvent } from './fake-anthropic';
 import { useHostileEnvironment } from './hostile-environment';
 import { nativeData } from './native-data';
@@ -362,6 +364,53 @@ describe('each stop reason (ADR-0047, decision 4)', () => {
       const { done, error } = await play({ events: stoppedWith(stop) });
       expect(done).toBeUndefined();
       expect(classifyAnthropic(error).kind).toBe('temporary');
+      expect(error).toBeInstanceOf(UnexpectedStopError);
     },
   );
+});
+
+describe('a call with an output schema (the eval grader)', () => {
+  const graded = (answer: Answer) => {
+    fake().answerWith(answer);
+    return played(
+      testAdapter(),
+      modelCall({
+        outputSchema: { name: 'grades', schema: { type: 'object' } },
+        tools: [],
+        toolChoice: 'none',
+      }),
+    );
+  };
+
+  it('ends an answer that broke the schema with a done that holds no item', async () => {
+    const { done, error } = await graded({ events: stoppedWith('schema_enforcement_failed') });
+    expect(error).toBeUndefined();
+    expect(done).toEqual({
+      type: 'done',
+      stop: 'end',
+      items: [],
+      usage: {
+        inputTokens: 40,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 42,
+        reasoningTokens: 12,
+      },
+      model: FAKE_MODEL,
+    });
+  });
+
+  it('ends an answer with its JSON text as the final answer', async () => {
+    const { done, text } = await graded({ events: answered('{"correct":', '{"pass":true}}') });
+    expect(text).toBe('{"correct":{"pass":true}}');
+    expect(done?.stop).toBe('end');
+    expect(ofType(done?.items, 'message')[0]?.parts).toEqual([
+      { type: 'text', text: '{"correct":{"pass":true}}' },
+    ]);
+  });
+
+  it('still throws for the other stops that end with an error', async () => {
+    const { error } = await graded({ events: stoppedWith('pause_turn') });
+    expect(error).toBeInstanceOf(UnexpectedStopError);
+  });
 });

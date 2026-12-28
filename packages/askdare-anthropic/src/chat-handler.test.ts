@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   type BotDefinition,
   defineBot,
@@ -11,16 +12,23 @@ import {
   createChatHandler,
   type ModelProvider,
 } from '@boldare/askdare/next';
+import { fakeEmbedder, knowledgeDocument } from '@boldare/askdare/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { memoryKnowledgeIndex } from '../../askdare/src/knowledge/memory-index';
 import {
+  APP,
   accessToken,
+  BASE,
   events,
+  message,
   pending,
   post,
   SECRET,
   settle,
+  tokens,
 } from '../../askdare/src/next/chat-test-kit';
+import { EVAL_PROTOCOL } from '../../askdare/src/protocol/eval';
 import { anthropic } from './anthropic';
 import {
   answered,
@@ -98,20 +106,50 @@ const provider = (options = {}): ModelProvider =>
 async function conversation(
   bot = definition({ tools }),
   handle: NonNullable<ChatHandlerOptions['provider']> = provider(),
+  options: Partial<ChatHandlerOptions> = {},
 ) {
   weatherRun.mockClear();
   timeRun.mockClear();
   const store = memoryConversations();
   const created = vi.spyOn(store, 'create');
-  const { POST } = createChatHandler({ bots: [bot], conversations: store, provider: handle });
+  const { POST } = createChatHandler({
+    bots: [bot],
+    conversations: store,
+    provider: handle,
+    ...options,
+  });
   const token = await accessToken(POST, 'support');
   let resumeToken: string | undefined;
   return {
-    async send(text: string) {
+    /** Uploads a file as the widget does, and gives the attachment's ID. */
+    async upload(bytes: Uint8Array, filename: string): Promise<string> {
+      const response = await POST(
+        new Request(`${BASE}/attachments`, {
+          method: 'POST',
+          headers: {
+            origin: APP,
+            host: 'app.example.com',
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/octet-stream',
+            'x-askdare-bot': 'support',
+            'x-askdare-filename': filename,
+          },
+          body: bytes,
+        }),
+      );
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { attachment: { id: string } }).attachment.id;
+    },
+    async send(text: string, attachments: readonly string[] = []) {
       const response = await POST(
         post(
           '/messages',
-          { botId: 'support', text, ...(resumeToken ? { resumeToken } : {}) },
+          {
+            botId: 'support',
+            text,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            ...(resumeToken ? { resumeToken } : {}),
+          },
           { authorization: `Bearer ${token}` },
         ),
       );
@@ -291,7 +329,19 @@ describe('what a bot on Claude may not use, refused at startup', () => {
       {},
       /model\.reasoning\.effort 'minimal'.*'low', 'medium', 'high', 'xhigh' or 'max'/s,
     ],
-    ['with attachments', { attachments: {} }, { files: { store: memoryFiles() } }, /attachments/],
+    ['with attachments but no files', { attachments: {} }, {}, /files/],
+    [
+      'with knowledge.vectorStoreId',
+      { knowledge: { vectorStoreId: 'vs_1' } },
+      {},
+      /knowledge\.vectorStoreId/,
+    ],
+    [
+      'with eval.grader on a model without structuredOutputs',
+      {},
+      { eval: { grader: { model: FAKE_MODEL } } },
+      /eval\.grader's model "claude-sonnet-5-6" isn't marked structuredOutputs: true/,
+    ],
   ];
 
   it.each(refused)('refuses a bot %s', (_, bot, options, error) => {
@@ -305,5 +355,224 @@ describe('what a bot on Claude may not use, refused at startup', () => {
     expect(create).toThrow(TypeError);
     expect(create).toThrow(/^\[askdare\] Bot "support" /);
     expect(create).toThrow(error);
+  });
+
+  it('starts a bot with attachments and files', () => {
+    expect(() =>
+      createChatHandler({
+        bots: [definition({ attachments: {} })],
+        conversations: memoryConversations(),
+        provider: provider(),
+        files: { store: memoryFiles() },
+      }),
+    ).not.toThrow();
+  });
+});
+
+const PNG = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+]);
+const PDF = new TextEncoder().encode('%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n%%EOF');
+const base64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
+
+type Block = Record<string, unknown>;
+
+describe('attachments on Claude (ADR-0047, decision 4)', () => {
+  const withFiles = () => definition({ attachments: {} });
+  const files = () => ({ files: { store: memoryFiles() } });
+
+  it('sends an image and a PDF inline from the file store, in stored order, the same next turn', async () => {
+    fake().script(
+      'messages',
+      { events: answered('A chart ', 'and an offer.') },
+      { events: answered('Yes, ', '8 € a month.') },
+    );
+    const chat = await conversation(withFiles(), provider(), files());
+    const png = await chat.upload(PNG, 'chart.png');
+    const pdf = await chat.upload(PDF, 'offer.pdf');
+    expect(endOf(await chat.send('What are these?', [png, pdf]))).toEqual(['completed']);
+    expect(endOf(await chat.send('Is there a price in the offer?'))).toEqual(['completed']);
+
+    const stored = (await chat.items()).find(
+      (item) => item.type === 'message' && item.role === 'user',
+    );
+    const order =
+      stored?.type === 'message'
+        ? stored.parts.flatMap((part) =>
+            part.type === 'file' ? [part.kind === 'pdf' ? 'document' : 'image'] : [],
+          )
+        : [];
+    expect(order).toEqual(['image', 'document']);
+    const fileBlocks = (body: Body | undefined): readonly Block[] =>
+      body?.messages[0]?.content.filter((block) => block['type'] !== 'text') ?? [];
+    const expected = [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: base64(PNG) } },
+      {
+        type: 'document',
+        source: { type: 'base64', media_type: 'application/pdf', data: base64(PDF) },
+        title: 'offer.pdf',
+      },
+    ];
+    const [first, second] = bodies();
+    expect(fileBlocks(first)).toEqual(expected);
+    expect(fileBlocks(second)).toEqual(expected);
+    // The first answer's thinking went back, and the fake's prefix check took it.
+    const answer = second?.messages.find((each) => each.role === 'assistant');
+    expect(answer?.content.some((block) => block['type'] === 'thinking')).toBe(true);
+  });
+
+  it("answers content_blocked for a file Claude can't read, and leaves that message out after", async () => {
+    fake().script(
+      'messages',
+      {
+        status: 400,
+        error: {
+          type: 'invalid_request_error',
+          message: 'messages.0.content.1: Could not process image',
+          details: { error_code: 'media_processing_failed', paths: ['messages.0.content.1'] },
+        },
+      },
+      { events: answered('Happy to help ', 'with something else.') },
+    );
+    const chat = await conversation(withFiles(), provider(), files());
+    const png = await chat.upload(PNG, 'broken.png');
+    const blocked = await chat.send('What is on this photo?', [png]);
+    expect(blocked).toContainEqual(
+      expect.objectContaining({ type: 'error', code: 'content_blocked' }),
+    );
+    const next = await chat.send('Something else, then?');
+    expect(textOf(next)).toBe('Happy to help with something else.');
+    const sent = JSON.stringify(bodies()[1]?.messages);
+    expect(sent).toContain('Something else, then?');
+    expect(sent).not.toContain('What is on this photo?');
+    expect(sent).not.toContain('"image"');
+    expect(sent).not.toContain(base64(PNG));
+  });
+});
+
+describe('knowledge on Claude (ADR-0047, decision 4)', () => {
+  it("searches the bot's own index, and cites with askdare's markers, also after a reload", async () => {
+    const text = 'Support answers within one business day.';
+    const document = knowledgeDocument({
+      path: 'support.txt',
+      sha256: createHash('sha256').update(text).digest('hex'),
+      title: 'Support',
+      url: 'https://example.test/support',
+      text,
+    });
+    const index = memoryKnowledgeIndex({ embedder: fakeEmbedder() });
+    await index.sync([document]);
+    const search = vi.spyOn(index, 'search');
+    const sourceId = document.chunks[0]?.sourceId ?? '';
+    expect(sourceId).toMatch(/^k/);
+    fake().script(
+      'messages',
+      {
+        events: [
+          messageStart(),
+          ...toolUse(0, 'search_knowledge', { query: 'support answer time' }),
+          ...messageEnd('tool_use'),
+        ],
+      },
+      { events: answered('Within one business day ', `[${sourceId}].`) },
+      { events: answered('You are welcome.') },
+    );
+    const chat = await conversation(definition({ knowledge: { index } }));
+    const streamed = await chat.send('How fast does support answer?');
+
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(search.mock.calls[0]?.[0]).toBe('support answer time');
+    expect(JSON.stringify(bodies()[1]?.messages.at(-1))).toContain(sourceId);
+    expect(textOf(streamed)).toBe('Within one business day [1].');
+    expect(streamed).toContainEqual(
+      expect.objectContaining({
+        type: 'citation',
+        index: 1,
+        title: 'Support',
+        url: 'https://example.test/support',
+      }),
+    );
+    const answer = (await chat.items()).findLast(
+      (item) => item.type === 'message' && item.role === 'assistant',
+    );
+    expect(answer).toMatchObject({
+      parts: [
+        {
+          type: 'text',
+          text: `Within one business day [${sourceId}].`,
+          citations: [{ title: 'Support', url: 'https://example.test/support' }],
+        },
+      ],
+    });
+
+    expect(textOf(await chat.send('Thanks!'))).toBe('You are welcome.');
+    expect(JSON.stringify(bodies()[2]?.messages)).toContain(`[${sourceId}]`);
+  });
+});
+
+describe('the eval grader on Claude (ADR-0042, decision 8)', () => {
+  const GRADER = { grader: { model: { id: FAKE_MODEL, reasoning: { effort: 'low' as const } } } };
+
+  async function evalCase(POST: ReturnType<typeof createChatHandler>['POST']) {
+    const token = (await (await tokens()).issueEval()).token;
+    return POST(
+      post(
+        '/eval',
+        {
+          protocol: EVAL_PROTOCOL,
+          bot: 'support',
+          language: 'en',
+          case: { id: 'greeting/hello', turns: ['Hello'], expect: { answerLanguage: true } },
+        },
+        { authorization: `Bearer ${token}` },
+      ),
+    );
+  }
+
+  it('answers bot_unavailable on a model without structuredOutputs, through a provider function', async () => {
+    const handle = provider();
+    const { POST } = createChatHandler({
+      bots: [definition()],
+      conversations: memoryConversations(),
+      provider: () => handle,
+      eval: GRADER,
+    });
+    const response = await message(POST, 'support');
+    expect(response.status).toBe(503);
+    expect(await response.text()).toContain('bot_unavailable');
+    expect(fake().messages()).toHaveLength(0);
+  });
+
+  it('grades a case on a model marked structuredOutputs, with the JSON schema format', async () => {
+    const grades = JSON.stringify({
+      answerLanguage: { id: 'answerLanguage', reasoning: 'It is in English.', pass: true },
+    });
+    fake().script(
+      'messages',
+      { events: answered('Hello! ', 'How can I help?') },
+      { events: answered(grades.slice(0, 12), grades.slice(12)) },
+    );
+    const { POST } = createChatHandler({
+      bots: [definition()],
+      conversations: memoryConversations(),
+      provider: provider({ models: { [FAKE_MODEL]: { structuredOutputs: true } } }),
+      eval: GRADER,
+    });
+    const response = await evalCase(POST);
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as { checks: unknown[] };
+    expect(result.checks).toContainEqual({ check: 'answerLanguage', verdict: 'pass' });
+
+    const [turn, graded] = fake().messages();
+    expect(turn).not.toHaveProperty('output_config');
+    expect(graded?.['output_config']).toEqual({
+      effort: 'low',
+      format: {
+        type: 'json_schema',
+        schema: expect.objectContaining({ required: ['answerLanguage'] }),
+      },
+    });
+    expect(graded).not.toHaveProperty('tools');
+    expect(JSON.stringify(graded?.['messages'])).toContain('Hello! How can I help?');
   });
 });

@@ -4,7 +4,7 @@ Bots of [`@boldare/askdare`](https://www.npmjs.com/package/@boldare/askdare) on 
 
 **[askdare website and docs](https://askdare.vercel.app)** · [GitHub](https://github.com/boldare/askdare/tree/main/packages/askdare-anthropic)
 
-`anthropic()` runs a bot's model calls on Claude behind askdare's model adapter port ([ADR-0047](https://github.com/boldare/askdare/blob/main/docs/adr/0047-native-adapters-and-state.md)): text, tools, reply options, prompt caching, errors, keys and `askdare doctor`. Budgets, tool checks, approvals, handoff, forms, guardrails and the order of stored messages stay askdare's own, as on OpenAI. The port is experimental until 1.0, so a minor release may change it.
+`anthropic()` runs a bot's model calls on Claude behind askdare's model adapter port ([ADR-0047](https://github.com/boldare/askdare/blob/main/docs/adr/0047-native-adapters-and-state.md)): text, tools, reply options, attachments, knowledge, the eval grader, prompt caching, errors, keys and `askdare doctor`. Budgets, tool checks, approvals, handoff, forms, guardrails and the order of stored messages stay askdare's own, as on OpenAI. The port is experimental until 1.0, so a minor release may change it.
 
 The package's tests run against a fake of Anthropic's API built from streams recorded in spike S15. It hasn't been run live yet: see [Live testing](https://askdare.vercel.app/docs/live-testing#claude-straight-from-anthropic).
 
@@ -63,7 +63,7 @@ Return the same handle while the key is the same: each handle has its own client
 | --- | --- | --- |
 | `apiKey` | `process.env.ANTHROPIC_API_KEY`, read on the first request | A key given here is the only one used. Given as `undefined` or empty, the bot answers `bot_unavailable`, and no variable is read |
 | `baseURL` | `https://api.anthropic.com` | An https URL, or http on this machine, with no user, password or query. `ANTHROPIC_BASE_URL` is never read |
-| `models` | none | Settings by model ID. `{ [id]: { replies: 'off' } }` turns reply options off for that model. Otherwise a model asks for them before it answers, which costs one more call on the turns that offer them |
+| `models` | none | Settings by model ID. `{ [id]: { replies: 'off' } }` turns reply options off for that model. Otherwise a model asks for them before it answers, which costs one more call on the turns that offer them. `{ [id]: { structuredOutputs: true } }` lets that model grade eval runs (see [Grading eval runs](#grading-eval-runs)) |
 
 `replies: 'after'` is refused: asked for options after the answer, Sonnet and Opus lost 7 of 10 answers in spike S15. A bad option throws a `TypeError` when `anthropic()` is called, without printing the key.
 
@@ -76,9 +76,10 @@ A bot that uses what askdare doesn't offer on Claude is refused when the app sta
 - no conversation store of your own
 - `knowledge.vectorStoreId` and `webSearch`
 - `moderation` and `voice`, unless `services` in `createChatHandler` names a provider for them
-- `attachments`
+- `attachments` without `files`
 - `limits.compactAt`. Bound conversations with `limits.maxTurns`.
 - `eval.serviceTier`
+- `eval.grader` on a model without `structuredOutputs: true`
 - `model.verbosity`, and an effort Claude doesn't take. `model.reasoning.effort` takes `low`, `medium`, `high`, `xhigh` and `max`.
 
 ## What it sends
@@ -102,6 +103,38 @@ The warning holds neither the instructions nor the conversation. Put such facts 
 
 `askdare doctor` reads each bot's instructions twice, at least a second apart, and warns when they differ, in production too. Instructions with the time to the second, a random value or a counter show there. A date or a clock in minutes rarely changes between the two reads, so `doctor` can miss it. The adapter's warning outside production is the one that sees every change.
 
+## Attachments
+
+A bot with `attachments` needs `files` in `createChatHandler`, such as `s3Files()` from `@boldare/askdare-s3`. It takes images (PNG, JPEG, WebP and GIF) and PDFs.
+
+- **Every turn sends the bytes inline** from your file store, never to Anthropic's Files API, which isn't eligible for zero data retention and is visible to the whole workspace. While the 5-minute prompt cache holds them, later turns read them at the cache price.
+- **Budgets reserve** 3,100 tokens per image and 4,000 per PDF page. Those are OpenAI's measurements, and the budget settles on real usage when the message ends.
+- **Anthropic's limits per request,** as ADR-0047 read them on 2026-12-24: 128 MB, and 600 PDF pages, or 100 on a model whose context window is under a million tokens. Every turn sends every file of the conversation, so keep `maxPdfPages × maxPerConversation` within the page limit. The defaults, 40 × 8, stay under 600 but not under 100.
+- **A file Claude can't read** answers "This message cannot be processed.", and later turns leave that message and its file out. That holds for the three error codes Anthropic gives for it: an image too large, a PDF with too much text, and a file it can't process. Other 400s answer `bot_unavailable`. The SDK names no code for too many PDF pages, so keep within the limit above.
+
+See [Attachments](https://askdare.vercel.app/docs/attachments#in-your-own-storage).
+
+## Knowledge
+
+`knowledge.index` works as on OpenAI: Claude searches your own index with `search_knowledge`, and cites with askdare's markers. The markers live in the stored text, so sources survive a reload and a change of provider. `knowledge.vectorStoreId` is refused, since OpenAI's `file_search` searches it.
+
+Each search query goes to the embedder's provider, such as OpenAI with `openaiEmbedder()`. A site that wants no OpenAI at all writes its own `Embedder`. See [Your own index](https://askdare.vercel.app/docs/knowledge-base#your-own-index).
+
+## Grading eval runs
+
+`eval.grader` runs on Claude with its structured outputs, on a model you mark `structuredOutputs: true`:
+
+```ts
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  conversations: postgresConversations(),
+  provider: anthropic({ models: { 'claude-sonnet-5-6': { structuredOutputs: true } } }),
+  eval: { grader: { model: { id: 'claude-sonnet-5-6', reasoning: { effort: 'low' } } } },
+});
+```
+
+Mark only models whose structured outputs you checked. `eval.grader` on a model without the mark is refused at startup, or the bot answers `bot_unavailable` when a provider function returns the handle. An answer that breaks the schema is reported as not graded, never as a pass. The grader's tokens are reported like any others, with no charged cost. See [Eval](https://askdare.vercel.app/docs/eval).
+
 ## Keys
 
 - **The key lives in the handle's closure.** Printing the handle shows none, and neither does anything askdare logs or reports.
@@ -116,6 +149,7 @@ The warning holds neither the instructions nor the conversation. Put such facts 
 | A conversation too long for the model | "This conversation is too long. Please start a new one." |
 | Rate limits, overload (529), server errors, a broken connection | `upstream_error`, with `Retry-After` when Anthropic gives one |
 | Claude declines | The usual text for `content_filter`. No call of that answer runs, and later requests leave the declined turn out |
+| Claude can't read a file the visitor attached (an image too large, a PDF with too much text, a file it can't process) | "This message cannot be processed." Later requests leave that message and its file out |
 | An empty answer | `upstream_error` |
 
 Errors are logged with their kind, status, code and request ID, never with Anthropic's message, which can quote the request. The SDK retries rate limits, server errors and broken connections twice, as askdare's OpenAI client does. When Claude's prefix check refuses a request anyway, the adapter sends it once more without the earlier turns' reasoning and logs one line without content. The answer to that call keeps the reasoning out of later requests.

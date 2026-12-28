@@ -69,12 +69,22 @@ export interface ModelCapabilities {
    */
   readonly reasoningEfforts?: readonly ReasoningEffort[];
   /**
-   * How one model behaves. `replies`: whether it calls `suggest_replies` after the answer, before
-   * it, or never (ADR-0026, decision 6). askdare calls it at startup for each bot's model and
-   * refuses a bot when it throws, then again on every turn, so keep it quick and its answers the
-   * same.
+   * How one model behaves. askdare calls it at startup for each bot's model and for `eval.grader`'s
+   * model, and refuses a bot when it throws. It calls it again on every turn and grader call, so
+   * keep it quick and its answers the same.
    */
-  model(id: string): { readonly replies: 'after' | 'before' | 'off' };
+  model(id: string): {
+    /**
+     * Whether it calls `suggest_replies` after the answer, before it, or never (ADR-0026,
+     * decision 6).
+     */
+    readonly replies: 'after' | 'before' | 'off';
+    /**
+     * `true` when the model follows `ModelCall.outputSchema`, so it may be `eval.grader` (ADR-0042,
+     * decision 8). Absent means false.
+     */
+    readonly structuredOutputs?: boolean;
+  };
 }
 
 /**
@@ -84,14 +94,20 @@ export interface ModelCapabilities {
  * @experimental A minor release may change it until 1.0.
  */
 export interface ModelCall {
-  /** The bot's model ID, as `defineBot` names it. */
+  /** The bot's model ID, as `defineBot` names it. On the eval grader's call, the grader's model. */
   readonly model: string;
-  /** The bot's model settings. Unset means the model's own default. Only those the adapter lists. */
+  /**
+   * The bot's model settings, or the grader's on its call. Unset means the model's own default.
+   * Only those the adapter lists.
+   */
   readonly settings: {
     readonly reasoningEffort?: ReasoningEffort;
     readonly verbosity?: Verbosity;
   };
-  /** The bot's instructions with askdare's rules. On an append-only adapter, the same all turn. */
+  /**
+   * The bot's instructions with askdare's rules. On an append-only adapter, the same all turn. On
+   * the eval grader's call, the grader's prompt.
+   */
   readonly instructions: string;
   /**
    * The rule of a last step that leaves out functions the model could call before, and undefined
@@ -127,15 +143,17 @@ export interface ModelCall {
   /** `none` on the last step of a turn, where no function can run. */
   readonly toolChoice: 'auto' | 'none';
   /**
-   * A JSON Schema the answer must follow, as one JSON text. askdare sets it nowhere yet: a later
-   * release grades eval runs through it.
+   * A JSON Schema the answer must follow. askdare sets it only on the eval grader's call, for a
+   * model that `capabilities.model()` marks `structuredOutputs: true`. Send it as the provider's
+   * JSON schema output format, and the answer is one JSON text. When the provider says the answer
+   * broke the schema, end with a `done` that holds no assistant message.
    */
   readonly outputSchema?:
     | { readonly name: string; readonly schema: Readonly<Record<string, unknown>> }
     | undefined;
   /**
    * The bot's `limits.maxOutputTokens`, or undefined when the bot sets none and the call isn't a
-   * turn's last step. Then send the provider's default.
+   * turn's last step. Then send the provider's default. On the eval grader's call, 4,000 tokens.
    */
   readonly maxOutputTokens: number | undefined;
   /**
