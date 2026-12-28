@@ -23,6 +23,8 @@ export const fromHistory = (message: HistoryMessage): ChatMessage => ({
   ...message,
   status: 'done',
   handoff: message.handoff?.state,
+  handoffMessage: message.handoff?.message,
+  handoffLink: message.handoff?.link,
 });
 
 /**
@@ -155,9 +157,18 @@ export function applyEvent(
       });
     }
     case 'handoff': {
-      const next = update(event.messageId, (message) => ({ ...message, handoff: event.state }));
+      const { state, message: words, link } = event;
+      const next = update(event.messageId, (message) => ({
+        ...message,
+        handoff: state,
+        // The site's words come together (ADR-0056). A new handoff starts without them, and a
+        // final state without them keeps those a message form showed.
+        ...(words || link || state === 'requested'
+          ? { handoffMessage: words, handoffLink: link }
+          : {}),
+      }));
       // A live chat opened (ADR-0044): a line after the latest message says so.
-      return event.state === 'waiting' && !liveChat(messages)
+      return state === 'waiting' && !liveChat(messages)
         ? noticed(next, next.length - 1, 'waiting')
         : next;
     }

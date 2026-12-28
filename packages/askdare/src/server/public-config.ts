@@ -66,8 +66,18 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
       : {}),
     // Never a form's description, `model` or `toModel` (ADR-0031, decision 3).
     ...(bot.forms.length > 0 ? { forms: bot.forms.map((form) => publicForm(form, locale)) } : {}),
-    // Only whether the button shows; the rest of the handoff settings stay on the server.
-    ...(bot.handoff?.button ? { handoff: true as const } : {}),
+    // Only whether the button shows; the rest of the handoff settings stay on the server. With
+    // `unavailable`, whether the button waits for an answer that offers a person, so it never
+    // shows and then goes, and the chat sends its language with a press (ADR-0056). Never whether
+    // anyone is available, since this is cached and the same for every visitor.
+    ...(bot.handoff?.button
+      ? {
+          handoff: true as const,
+          ...(bot.handoff.unavailable
+            ? { handoffUnavailable: { hidesButton: bot.handoff.unavailable.hide !== false } }
+            : {}),
+        }
+      : {}),
     ...(bot.voice ? { voice: { maxSeconds: bot.voice.maxSeconds } } : {}),
     // The site key alone, whatever else a custom verifier carries.
     ...(bot.security.humanVerifier

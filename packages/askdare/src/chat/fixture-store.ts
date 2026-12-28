@@ -21,7 +21,9 @@ export interface Fixture {
   /** Theme variants this state shows instead of the bot's, such as where options go. */
   readonly variants?: Partial<ThemeVariants>;
   /** Forms and the handoff button this state shows, whatever the bot has. */
-  readonly config?: Pick<ChatConfig, 'forms' | 'handoff'>;
+  readonly config?: Pick<ChatConfig, 'forms' | 'handoff' | 'handoffUnavailable'>;
+  /** Whether the server last said a person is offered (ADR-0056). */
+  readonly handoffOffered?: boolean;
 }
 
 const nothing = async (): Promise<void> => {};
@@ -50,6 +52,7 @@ export function createFixtureStore(botConfig: ChatConfig, fixture: Fixture): Cha
     ratings: fixture.ratings ?? {},
     commenting: fixture.commenting,
     humanCheck: false,
+    handoffOffered: fixture.handoffOffered,
   };
   const initial = state;
   const listeners = new Set<() => void>();

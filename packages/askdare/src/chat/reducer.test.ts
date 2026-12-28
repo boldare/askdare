@@ -188,6 +188,84 @@ describe('handoff and forms', () => {
   });
 });
 
+describe('the site’s words while nobody is available (ADR-0056)', () => {
+  const link = { url: 'https://example.com/book', label: 'Book a call' };
+  const words = (message: ChatMessage | undefined) => ({
+    handoff: message?.handoff,
+    handoffMessage: message?.handoffMessage,
+    handoffLink: message?.handoffLink,
+  });
+
+  it('takes the message and the link from history, beside the state', () => {
+    const message = fromHistory({
+      id: 'h',
+      role: 'assistant',
+      text: '',
+      citations: [],
+      attachments: 0,
+      handoff: { state: 'unavailable', message: 'Back at 9:00.\nSee you then.', link },
+    });
+    expect(words(message)).toEqual({
+      handoff: 'unavailable',
+      handoffMessage: 'Back at 9:00.\nSee you then.',
+      handoffLink: link,
+    });
+    // The object of the wire isn't kept beside them.
+    expect(message.handoff).toBe('unavailable');
+  });
+
+  it('sets both from an event that carries one, and clears the missing one', () => {
+    let messages = applyEvent([], { type: 'message.start', messageId: 'm' });
+    messages = applyEvent(messages, {
+      type: 'handoff',
+      messageId: 'm',
+      state: 'unavailable',
+      message: 'Back at 9:00.',
+      link,
+    });
+    expect(words(messages[0])).toEqual({
+      handoff: 'unavailable',
+      handoffMessage: 'Back at 9:00.',
+      handoffLink: link,
+    });
+    messages = applyEvent(messages, {
+      type: 'handoff',
+      messageId: 'm',
+      state: 'unavailable',
+      link,
+    });
+    expect(words(messages[0])).toEqual({
+      handoff: 'unavailable',
+      handoffMessage: undefined,
+      handoffLink: link,
+    });
+  });
+
+  it('clears them when a new handoff starts, and keeps them through a final state without', () => {
+    let messages = applyEvent([], { type: 'message.start', messageId: 'm' });
+    messages = applyEvent(messages, {
+      type: 'handoff',
+      messageId: 'm',
+      state: 'requested',
+      message: 'Leave us a message.',
+      link,
+    });
+    // The message form is sent: the words it showed stay.
+    messages = applyEvent(messages, { type: 'handoff', messageId: 'm', state: 'saved' });
+    expect(words(messages[0])).toEqual({
+      handoff: 'saved',
+      handoffMessage: 'Leave us a message.',
+      handoffLink: link,
+    });
+    messages = applyEvent(messages, { type: 'handoff', messageId: 'm', state: 'requested' });
+    expect(words(messages[0])).toEqual({
+      handoff: 'requested',
+      handoffMessage: undefined,
+      handoffLink: undefined,
+    });
+  });
+});
+
 describe('a live chat (ADR-0044)', () => {
   const message = (id: string, change: Partial<ChatMessage> = {}): ChatMessage => ({
     id,

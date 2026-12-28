@@ -52,6 +52,11 @@ export const GALLERY_STATES = [
   'live-waiting',
   'live',
   'live-ended',
+  'handoff-message',
+  'handoff-message-link',
+  'handoff-form-message',
+  'handoff-link',
+  'handoff-hidden',
 ] as const;
 export type GalleryState = (typeof GALLERY_STATES)[number];
 

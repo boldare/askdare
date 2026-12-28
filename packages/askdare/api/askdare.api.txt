@@ -1647,6 +1647,14 @@ interface ChatConfig {
    */
   readonly handoff?: true;
   /**
+   * Present when the bot shows the button and has `handoff.unavailable` (ADR-0056). With
+   * `hidesButton`, the button shows only once an answer or the history says a person is offered.
+   * It never says whether anyone is available.
+   */
+  readonly handoffUnavailable?: {
+    readonly hidesButton: boolean;
+  };
+  /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
    * with one look.
    */
@@ -2575,6 +2583,19 @@ interface ChatMessage {
    * form waits, then its final state. Shown as plain text.
    */
   readonly handoff?: HandoffState | undefined;
+  /**
+   * The site's words for this answer's handoff while nobody was available (ADR-0056), in place of
+   * the default text or a message form's title. Plain text, in the language they were sent in.
+   */
+  readonly handoffMessage?: string | undefined;
+  /**
+   * Where else the visitor can go while nobody was available (ADR-0056), sent by the site. Plain
+   * text label. Show it only when its URL passes the protocol's check again.
+   */
+  readonly handoffLink?: {
+    readonly url: string;
+    readonly label: string;
+  } | undefined;
   /** Forms shown under this answer, in order (ADR-0031); each stays until it is sent or expires. */
   readonly forms?: readonly MessageForm[] | undefined;
   /** A tool call this answer asks the visitor to approve before it runs (ADR-0038). */
@@ -2691,6 +2712,11 @@ interface ChatState {
   readonly commenting: string | undefined;
   /** The chat waits for the visitor to pass the bot's human check before it connects. */
   readonly humanCheck: boolean;
+  /**
+   * Whether a person is offered, as the server last said with an answer or the latest history
+   * page (ADR-0056), for a bot with `handoff.unavailable.hide`. Undefined until the server says.
+   */
+  readonly handoffOffered: boolean | undefined;
 }
 /**
  * What happened in the chat, for the page's analytics and reactions (ADR-0013). Metadata only:
@@ -2916,7 +2942,10 @@ interface ChatActions {
   /**
    * Asks for a person (ADR-0030), for the latest answer: its `handoff` is `requested` while the
    * request runs, then the final state, or `requested` with a form to fill in under it first.
-   * Does nothing before the first answer or while a handoff runs.
+   * While nobody is available, the answer may get the site's `handoffMessage` and `handoffLink`
+   * (ADR-0056). While the newest handoff form is open, it moves focus to that form's first field
+   * and sends nothing. Does nothing before the first answer, while a request or that form is on
+   * its way, or during a live chat. The server decides every press, whatever `handoffOffered` says.
    */
   handoff(): Promise<void>;
   /**
@@ -3067,7 +3096,10 @@ interface FormProps extends Omit<ComponentProps<"form">, "children" | "onSubmit"
  * checked by hand first, then by the server: each error (`form-error`) is tied to its field with
  * `aria-describedby`, and the first field with an error gets focus. Once sent or expired, the
  * form becomes its `form-done` text (for a handoff's form, the handoff's outcome), which gets focus
- * if the visitor had just sent it. Use it inside `MessageList`, once per `useMessage().forms`.
+ * if the visitor had just sent it. A form for a message left while nobody is available is titled
+ * with the site's `handoffMessage`, else `handoff.unavailableTitle` (ADR-0056). While a handoff's
+ * form is open, "Talk to a person" moves focus to its first field. Use it inside `MessageList`,
+ * once per `useMessage().forms`.
  */
 export declare function Form({ form, ...props }: FormProps): ReactElement | null;
 type HandoffButtonProps = ComponentProps<"button">;
@@ -3075,8 +3107,11 @@ type HandoffButtonProps = ComponentProps<"button">;
  * "Talk to a person" (ADR-0030): asks for a person for the latest answer, through the chat's own
  * endpoint, with no model call. Its text is `handoff.button` unless you pass children. Renders
  * nothing for a bot without the button, before the first answer, so every handoff belongs to a
- * conversation, and while a person is asked or writing in a live chat (ADR-0044). `aria-disabled`
- * while a turn runs and while a handoff is under way, so it keeps focus; the outcome shows under
+ * conversation, while a person is asked or writing in a live chat (ADR-0044), and while the server
+ * says nobody is offered (ADR-0056). For a bot that hides it then, it first shows with an answer
+ * that offers a person. If it had focus when it went, the message field gets it. `aria-disabled`
+ * while a turn runs, a request is under way or the handoff's form is being sent, so it keeps
+ * focus. While that form is open, a press brings the visitor back to it. The outcome shows under
  * that answer (`HandoffStatus`, or the handoff's form).
  */
 export declare function HandoffButton({ children, onClick, disabled, ...props }: HandoffButtonProps): ReactElement | null;
@@ -3084,7 +3119,10 @@ type HandoffStatusProps = ComponentProps<"p">;
 /**
  * Where a handoff for this answer stands, as plain text in the visitor's language: "Connecting
  * you…" while it runs, then its outcome (`data-state` has the state). Announced to screen readers.
- * When the handoff has a form, the form says its outcome instead, so this renders nothing then.
+ * While nobody is available (ADR-0056), the site's `handoffMessage` replaces the default text, and
+ * its `handoffLink` follows as a link (part `handoff-link`) outside the announced status, opened in
+ * a new tab without a referrer. A link whose URL fails the protocol's check doesn't show.
+ * When the handoff has a form, the form says its outcome instead, so only the link renders then.
  * A live chat's states (ADR-0044) aren't here, under the answer that asked, but in the
  * conversation where they happened: see `MessageNotices`. Use it inside `MessageList`.
  */
@@ -3687,6 +3725,14 @@ export interface ChatConfig {
    * has no handoff or turns its button off.
    */
   readonly handoff?: true;
+  /**
+   * Present when the bot shows the button and has `handoff.unavailable` (ADR-0056). With
+   * `hidesButton`, the button shows only once an answer or the history says a person is offered.
+   * It never says whether anyone is available.
+   */
+  readonly handoffUnavailable?: {
+    readonly hidesButton: boolean;
+  };
   /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
    * with one look.

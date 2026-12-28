@@ -76,7 +76,7 @@ HANDOFF_WEBHOOK_SECRET=whsec_…
 
 ## Who asks for a person
 
-**The visitor,** with the headset button in the chat's header, named **Talk to a person**. It appears once the conversation has its first answer, so every request belongs to a conversation. It runs no model call: the request can't be talked out of, and costs no tokens. `button: false` hides it.
+**The visitor,** with the headset button in the chat's header, named **Talk to a person**. It appears once the conversation has its first answer, so every request belongs to a conversation. It also hides while the server says nobody is offered (`unavailable.hide`), and comes back with the next answer that offers a person ([While nobody is available](#while-nobody-is-available)). It runs no model call: the request can't be talked out of, and costs no tokens. `button: false` hides it.
 
 **The model,** with the reserved tool `handoff`. It calls it with one of five fixed reasons, and with `content: 'summary'` or `'transcript'` also a short note for the person (at most 500 characters; longer ones are cut):
 
@@ -105,7 +105,9 @@ Each request ends in one of these states. The chat shows it as plain text under 
 | `failed` | Delivery failed and nothing saved the request | "We couldn’t reach the team right now. Please try again later." (`handoff.failed`) |
 | `limited` | A [limit](#limits) refused it | "You’ve already asked for a person. They’ll get back to you." (`handoff.limited`) |
 
-When the model handed over, it hears the outcome and writes its answer around it. After a reload, the history shows the outcome again.
+While nobody is available, your `unavailable.message` replaces the default text of `unavailable`, or the title of the form for a message. Your `unavailable.link` shows under it, as a link that opens in a new tab ([While nobody is available](#while-nobody-is-available)).
+
+When the model handed over, it hears the outcome and writes its answer around it. After a reload, the history shows the outcome again, with your words and link.
 
 The bot keeps answering after a handoff: in a one-way handoff the person answers outside the chat, and the visitor shouldn't be left with nothing until then.
 
@@ -128,7 +130,7 @@ The bot keeps answering after a handoff: in a one-way handoff the person answers
 With a `form`, the chat shows that form under the answer, and the request goes out once the visitor sends it. It is an ordinary [form](forms.md), usually with `model: false` so the model can't show it for anything else. The person replies to its `email` field: `emailHandoff()` uses it as the reply address, `hubspotHandoff()` uses it for the contact, and the chat's "sent" text names it.
 
 - **A signed-in visitor whose identity has an email** ([Signed-in visitors](identity.md)) skips the form while someone is available: that email is the reply address.
-- **While nobody is available,** the same form, or the one `unavailable.form` names, is shown as a message to leave, also to a signed-in visitor with an email. It is titled "Nobody is available right now. Leave a message and we'll reply by email." (`handoff.unavailableTitle`). Its values go to your [`onLead`](forms.md#what-onlead-receives) with `source.kind: 'handoff'`, and the visitor sees `saved`. Without `onLead`, they go to `onHandoff` with `available: false`, so they still reach a person, later.
+- **While nobody is available,** the same form, or the one `unavailable.form` names, is shown as a message to leave, also to a signed-in visitor with an email. It is titled with your `unavailable.message`, else "Nobody is available right now. Leave a message and we'll reply by email." (`handoff.unavailableTitle`), and your `unavailable.link` follows it. Its values go to your [`onLead`](forms.md#what-onlead-receives) with `source.kind: 'handoff'`, and the visitor sees `saved`. Without `onLead`, they go to `onHandoff` with `available: false`, so they still reach a person, later.
 - **When delivery fails after the form was sent,** the values go to `onLead` the same way (`why: 'failed'`), and the visitor sees `saved`. Only when that fails too, or there is no `onLead`, does the visitor see `failed`.
 
 Without a form, the request carries no way to reach an anonymous visitor. That suits a team that reads the conversation and answers a signed-in user in your own product; most sites want the form.
@@ -188,7 +190,7 @@ It works for one-way requests too. Its options (`doNotDisturb`, `whenUnknown`, `
 
 `unavailable` decides what happens while `available` says nobody is there ([ADR-0056](adr/0056-when-nobody-is-available.md)). Without it, nothing changes. It needs `available`, and `defineBot` refuses it otherwise. Its type is `HandoffUnavailable`, from `@boldare/askdare`.
 
-askdare's own chat takes the form for the message, but doesn't hide its button or show `message` and `link` yet: the visitor sees the default texts there. The model hears your words and can pass them on, and a client of your own reads all of it from the [protocol](protocol.md#while-nobody-is-available).
+askdare's own chat, in the widget, inside a page and with the headless parts, acts on all of it. With `hide`, its button hides while nobody is offered. Your message replaces the default text or the form's title, and your link shows under it. The model hears your words and can pass them on, and a client of your own reads the same from the [protocol](protocol.md#while-nobody-is-available).
 
 ```ts
 handoff: {
@@ -217,10 +219,12 @@ The server checks again at every press of the button and every call of the tool 
 
 - **A press or a call that a [limit](#limits) stops.** It ends `limited`, or answers `429` over the button's own burst limit. So does a second call in the same answer.
 - **A press while a person is asked or writing** in a [live chat](#live-chat). It answers with the chat's state.
-- **A press while the handoff's form is still open and unsent.** It answers with that form and its words ([Limits](#limits)).
+- **A press while the handoff's form is still open and unsent.** It answers with that form and its words ([Limits](#limits)). askdare's chat sends no such press while the form is among the messages shown: it brings the visitor to the form.
 - **A call of a hidden tool, and a call when no further step can follow,** such as on the turn's last step. It runs nothing (below).
 
 **Whether a person is offered.** For a bot with `hide` (`true` or `'button'`), the server asks `available` beside each answer, with the visitor's language and verified identity, and sends the answer as the [`handoff.offer`](protocol.md#while-nobody-is-available) event right before `message.end`. It never delays the answer's text. The latest page of the history carries the same answer from a check made for that read, with the bot's own language and the visitor's verified identity, since a history read doesn't send the visitor's language. It can be stale until the next answer or reload. Bots without `hide` pay for no extra check.
+
+askdare's chat hides **Talk to a person** while the latest answer or the history says nobody is offered, and shows it again with the next answer that offers a person. Its public configuration says only that the bot has `unavailable` and hides its button (`handoffUnavailable: { hidesButton }`), never whether anyone is available. So for a bot with `hide`, the button first shows with an answer that offers a person, never during the first answer, and it is never shown and then taken away. A visitor whose focus was on the button when it went finds it in the message field.
 
 **The model's tool with `hide: true`.** A turn reads its check's answer once, before its first model call, and keeps it for the whole turn:
 
@@ -231,7 +235,9 @@ A conversation that has used up its [handoffs](#limits) isn't offered the tool e
 
 The `handoff.offer` event of that answer carries the check's answer, also when it came after the first model call.
 
-**Words are stored with the outcome,** in the conversation's note or the tool's output, so the history carries what was sent, "We're back at 9:00" included, and the model can repeat them. After a language switch, they stay in the language they were sent in.
+**Words are stored with the outcome,** in the conversation's note or the tool's output, so the history carries what was sent, "We're back at 9:00" included, and the model can repeat them. askdare's chat shows the same words, link and form title again after a reload. After a language switch, they stay in the language they were sent in.
+
+**askdare's chat shows them as plain text,** never as Markdown or HTML, with their line feeds. It checks the link again in the page and shows none whose URL isn't `https:`, `mailto:` or `tel:`. The link (part `handoff-link`) sits under the status, outside the part that screen readers hear, and opens in a new tab without a referrer.
 
 `askdare doctor` warns when the form for a message has no required `email` or `phone` field, since nobody could answer the message.
 
@@ -446,7 +452,7 @@ A handoff reaches a person, so it costs someone's time and has its own budget, c
 
 | Limit | Default | Range |
 | --- | --- | --- |
-| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. While the handoff's form is still open and unsent, a press answers with that form instead: no new request, and no limit taken. It finds the form only for a bot with forms, and while the conversation's handoff count lasts: 30 days from the first time the server read or took that count, which can be the conversation's first answer. So it may stop finding an open form before 30 days have passed since the form was shown. A press then takes the steps of a handoff again. |
+| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. While the handoff's form is still open and unsent, a press answers with that form instead: no new request, and no limit taken. askdare's chat doesn't even send it while that form is among the messages shown: it brings the visitor to the form. It finds the form only for a bot with forms, and while the conversation's handoff count lasts: 30 days from the first time the server read or took that count, which can be the conversation's first answer. So it may stop finding an open form before 30 days have passed since the form was shown. A press then takes the steps of a handoff again. |
 | `perVisitorPerDay` | 3 | 1 to 100, per visitor or signed-in user per UTC day, and the same per IP address. |
 | `perBotPerDay` | 100 | Up to 1,000,000 for the bot per UTC day. When it runs out, `onError` hears once that day, and every request ends as `limited`. |
 
@@ -666,8 +672,8 @@ const channel: LiveChannel = {
 ## Texts and styling
 
 - **Texts:** `handoff.button`, `handoff.connecting`, `handoff.sent`, `handoff.sentTo`, `handoff.saved`, `handoff.unavailable`, `handoff.unavailableTitle`, `handoff.failed` and `handoff.limited`, and for live chat `handoff.waiting`, `handoff.asked`, `handoff.joined`, `handoff.joinedName`, `handoff.live`, `handoff.ended`, `handoff.endedName`, `handoff.missed` and `handoff.person`, in every built-in language. Override them with `widget.texts` ([Texts](texts.md)).
-- **Parts:** `handoff` (the button) and `handoff-status` (with `data-state`), plus the [form's parts](forms.md#texts-and-styling). A person's message has `data-author="person"` on its `message` part, `author` for the label over it, and an `avatar` with `data-author="person"`. The lines are `notice` (with `data-state`), with their time in `notice-time`; the notice under the field has `data-state="live"` while a person writes ([Styling](styling.md)). They take the theme's muted text and border colours.
-- **In your own markup:** `HandoffButton`, `HandoffStatus`, `MessageNotices` and `MessageAuthor` from `@boldare/askdare/react`, and `actions.handoff()` ([React](react.md#handoff-and-forms)). `useMessage()` has `author`, `name`, `avatar` and `notices` on a message.
+- **Parts:** `handoff` (the button), `handoff-status` (with `data-state`) and `handoff-link` (your `unavailable.link`), plus the [form's parts](forms.md#texts-and-styling). A person's message has `data-author="person"` on its `message` part, `author` for the label over it, and an `avatar` with `data-author="person"`. The lines are `notice` (with `data-state`), with their time in `notice-time`; the notice under the field has `data-state="live"` while a person writes ([Styling](styling.md)). They take the theme's muted text and border colours.
+- **In your own markup:** `HandoffButton`, `HandoffStatus`, `MessageNotices` and `MessageAuthor` from `@boldare/askdare/react`, and `actions.handoff()` ([React](react.md#handoff-and-forms)). `useMessage()` has `author`, `name`, `avatar` and `notices` on a message, and `handoffMessage` and `handoffLink` with your words while nobody is available. `useChat().state.handoffOffered` says whether the server last said a person is offered.
 
 ## Check it
 

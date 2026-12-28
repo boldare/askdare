@@ -26,6 +26,11 @@ const STATES = [
   'live-waiting',
   'live',
   'live-ended',
+  'handoff-message',
+  'handoff-message-link',
+  'handoff-form-message',
+  'handoff-link',
+  'handoff-hidden',
 ];
 
 /** axe violations as readable lines, optionally only inside one element. */
