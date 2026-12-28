@@ -36,8 +36,8 @@ import { createRequestHandler, type RequestHandler } from './handler';
 import { createLiveChats, type LiveChats } from './live';
 
 // The admin console's `reply` and `endChat` (ADR-0055, decision 1) and the upkeep of the list of
-// live chats (decision 2). The visitor's side goes through the handler; the console's through a
-// second instance's `LiveChats` over the same stores, as another server would run it.
+// live chats (decision 2). The visitor's side goes through the handler. The console's goes through
+// a second instance's `LiveChats` over the same stores, as another server would run it.
 
 const APP = 'https://app.example.com';
 const BASE = `${APP}/api/chat`;

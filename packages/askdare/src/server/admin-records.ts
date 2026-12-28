@@ -1,7 +1,7 @@
 /**
  * Core's writes to the admin store (ADR-0032, decision 3): the turn, rating and transcript records
  * and the handoff and lead counts, from the same values the hooks get, after the response, and the
- * list of live chats (ADR-0055). A write never delays or fails a turn; a failure goes to `onError`
+ * list of live chats (ADR-0055). A write never delays or fails a turn. A failure goes to `onError`
  * by its error's class name, never its message, which could quote what was written.
  */
 import type {

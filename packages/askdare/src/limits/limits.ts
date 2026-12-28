@@ -277,7 +277,7 @@ export interface Limits {
   claimLiveEnd(key: string): Promise<{ release(): Promise<void> } | undefined>;
   /**
    * Claims a reply from the admin console for 10 minutes (ADR-0055), so sending it again after a
-   * lost answer stores it once; undefined when it was claimed already. The kill switch throws
+   * lost answer stores it once. Undefined when it was claimed already. The kill switch throws
    * `bot_unavailable` first. Release it when nothing was stored, so a retry can.
    */
   claimConsoleReply(key: string): Promise<{ release(): Promise<void> } | undefined>;

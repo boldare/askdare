@@ -581,7 +581,7 @@ describe('admin.console.live at startup', () => {
     );
     // A list gives everyone `developer`, which `role: 'owner'` doesn't reach.
     expect(warnings({ allow: ['anna'], live: { role: 'owner' } }).lines).toHaveLength(1);
-    // Without allow, ADMIN_SECRET's owner may answer; a malformed one is the console's error.
+    // Without allow, ADMIN_SECRET's owner may answer. A malformed one is the console's error.
     expect(warnings({}).lines).toEqual([]);
     expect(warnings({ allow: { anna: 'nobody' } as unknown as AdminAllow }).lines).toEqual([]);
   });

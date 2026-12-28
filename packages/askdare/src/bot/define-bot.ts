@@ -316,7 +316,7 @@ export interface HandoffConfig {
   readonly content?: 'none' | 'summary' | 'transcript';
   readonly limits?: HandoffLimits;
   /**
-   * Live chat after the handoff (ADR-0044); `true` for the defaults. Needs `liveChannel` or
+   * Live chat after the handoff (ADR-0044). `true` takes the defaults. Needs `liveChannel` or
    * `admin.console.live` in `createChatHandler`. Off when absent: the request goes one way, as in
    * ADR-0030.
    */
