@@ -40,7 +40,9 @@ export interface ChatHandlerAdminConsoleLiveOptions {
   /**
    * Who hears that a visitor waits in a new live chat, with its report, which carries contact
    * details: a function such as `emailHandoff()`, or `false` for nobody. Default: `onHandoff`
-   * without a `liveChannel`, and nothing more with one, whose thread tells the team already.
+   * without a `liveChannel`, and nothing more with one, whose thread tells the team already. With
+   * a `liveChannel`, it runs beside the channel's `open()`, so it also hears of a chat that the
+   * channel then fails to open.
    */
   readonly notify?: HandoffTransport | false;
   /**
@@ -50,8 +52,9 @@ export interface ChatHandlerAdminConsoleLiveOptions {
   readonly url?: string;
   /**
    * `'open'` offers a person only while someone who may answer has the console open and takes
-   * chats. `'always'` offers one whenever `handoff.available` does. Default `'always'` with a
-   * `liveChannel` or a notice, else `'open'`.
+   * chats. `'always'` offers one whenever `handoff.available` does, as long as the admin store
+   * answers within two seconds and the bot has fewer than 200 open chats, which `'open'` needs
+   * too. Default `'always'` with a `liveChannel` or a notice, else `'open'`.
    */
   readonly offer?: 'always' | 'open';
   /** How often an open console looks for chats and messages, in seconds, 3 to 15. Default 5. */

@@ -18,7 +18,9 @@ export interface EmailHandoffOptions {
   readonly from: string;
   /**
    * Sends one email with whatever your app already uses (Resend, Postmark, SES, nodemailer).
-   * Throw when it was not sent; the visitor is then told the request failed.
+   * Throw when it was not sent: askdare then treats the request as not delivered (ADR-0030). As
+   * the notice of a live chat in the admin console, the chat still opens while someone takes chats
+   * there.
    */
   readonly send: (email: HandoffEmail) => void | Promise<void>;
 }

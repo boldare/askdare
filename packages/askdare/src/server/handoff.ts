@@ -87,9 +87,9 @@ export interface HandoffsConfig {
    */
   readonly live?: LiveChats | undefined;
   /**
-   * `admin.console.live` (ADR-0055). A bot with `handoff.live` is then console-served: its report
-   * carries `live`, the notice hears of its chat, a chat opens for the console when no channel
-   * can take it and someone is there, and the list gets its entry.
+   * `admin.console.live` (ADR-0055). A bot with `handoff.live` is then console-served: the report
+   * of a request that opens a chat carries `live`, the notice hears of the chat, a chat opens for
+   * the console when no channel can take it and someone is there, and the list gets its entry.
    */
   readonly console?: LiveConsole | undefined;
   /**

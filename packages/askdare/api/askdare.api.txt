@@ -264,8 +264,9 @@ export interface ChatHandoffReport {
    */
   readonly transcript?: readonly ChatHandoffMessage[] | undefined;
   /**
-   * Set when the request opens a live chat in an app with `admin.console.live` (ADR-0055): the
-   * visitor is waiting now. `url` is the page where the team answers, from that option.
+   * Set when the request is opening a live chat in an app with `admin.console.live` (ADR-0055):
+   * the visitor is waiting now, unless the chat then fails to open. `url` is the page where the
+   * team answers, from that option.
    */
   readonly live?: {
     readonly url?: string | undefined;
@@ -1835,7 +1836,9 @@ interface EmailHandoffOptions {
   readonly from: string;
   /**
    * Sends one email with whatever your app already uses (Resend, Postmark, SES, nodemailer).
-   * Throw when it was not sent; the visitor is then told the request failed.
+   * Throw when it was not sent: askdare then treats the request as not delivered (ADR-0030). As
+   * the notice of a live chat in the admin console, the chat still opens while someone takes chats
+   * there.
    */
   readonly send: (email: HandoffEmail) => void | Promise<void>;
 }
@@ -2082,7 +2085,9 @@ interface ChatHandlerAdminConsoleLiveOptions {
   /**
    * Who hears that a visitor waits in a new live chat, with its report, which carries contact
    * details: a function such as `emailHandoff()`, or `false` for nobody. Default: `onHandoff`
-   * without a `liveChannel`, and nothing more with one, whose thread tells the team already.
+   * without a `liveChannel`, and nothing more with one, whose thread tells the team already. With
+   * a `liveChannel`, it runs beside the channel's `open()`, so it also hears of a chat that the
+   * channel then fails to open.
    */
   readonly notify?: HandoffTransport | false;
   /**
@@ -2092,8 +2097,9 @@ interface ChatHandlerAdminConsoleLiveOptions {
   readonly url?: string;
   /**
    * `'open'` offers a person only while someone who may answer has the console open and takes
-   * chats. `'always'` offers one whenever `handoff.available` does. Default `'always'` with a
-   * `liveChannel` or a notice, else `'open'`.
+   * chats. `'always'` offers one whenever `handoff.available` does, as long as the admin store
+   * answers within two seconds and the bot has fewer than 200 open chats, which `'open'` needs
+   * too. Default `'always'` with a `liveChannel` or a notice, else `'open'`.
    */
   readonly offer?: "always" | "open";
   /** How often an open console looks for chats and messages, in seconds, 3 to 15. Default 5. */
@@ -2275,8 +2281,9 @@ interface ChatHandlerOptions {
    * the deadline means the request failed (`onError` gets the error's name only). Required when a
    * bot turns `handoff` on, unless `liveChannel` takes its requests, or `admin.console.live`
    * answers a bot with `handoff.live`. Without `liveChannel`, it is also the notice of
-   * `admin.console.live` unless `notify` says otherwise. The report carries contact details: treat
-   * it as personal data.
+   * `admin.console.live` unless `notify` says otherwise. As that notice, a throw or the deadline
+   * fails the request only while nobody takes chats in the console, and the chat opens otherwise.
+   * The report carries contact details: treat it as personal data.
    */
   readonly onHandoff?: HandoffTransport;
   /**

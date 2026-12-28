@@ -151,8 +151,9 @@ export interface ChatHandlerOptions {
    * the deadline means the request failed (`onError` gets the error's name only). Required when a
    * bot turns `handoff` on, unless `liveChannel` takes its requests, or `admin.console.live`
    * answers a bot with `handoff.live`. Without `liveChannel`, it is also the notice of
-   * `admin.console.live` unless `notify` says otherwise. The report carries contact details: treat
-   * it as personal data.
+   * `admin.console.live` unless `notify` says otherwise. As that notice, a throw or the deadline
+   * fails the request only while nobody takes chats in the console, and the chat opens otherwise.
+   * The report carries contact details: treat it as personal data.
    */
   readonly onHandoff?: HandoffTransport;
   /**

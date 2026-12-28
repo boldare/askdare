@@ -303,8 +303,8 @@ The server's part of decisions 1, 2, 5 and 6, with the option table. No user can
 - **`by` also comes from a channel's person:** the name of a channel's event writes it, whatever `names` says, as a colleague's name does.
 - **The name `console` and `console:` targets are refused only with `console.live`.** Without it, a channel named `console` loads, and its `console:` targets are handled as before. With it, an `open()` that resolves to such a target counts as failed, and an inbound event about one is dropped before its ID is claimed.
 - **Availability is asked again at form time only for console-served bots.** Without `console.live`, a sent handoff form opens the chat as before.
-- **A `notify` function runs beside `open()`,** and the request waits for both, each within its 10 seconds.
-- **`report.live` is set only with `console.live`,** and only when the request opens a live chat. Without the option, every report stays as it was, byte for byte.
+- **A `notify` function runs beside `open()`,** and the request waits for both, each within its 10 seconds. So it also hears of a chat that the channel then fails to open.
+- **`report.live` is set only with `console.live`,** and only when the request is opening a live chat. The notice gets it before the chat opens, so the chat may still fail to open. Without the option, every report stays as it was, byte for byte.
 - **`url` must be `https:`,** by a handoff link's rules (ADR-0056) without `mailto:` and `tel:`. Unknown keys are refused, so a typo can't leave an option at its default.
 - **`onAction`'s fields:** `action` (`join`, `reply`, `end` or `done`), `subject` (the identity token's `sub`, absent for a sign-in with `ADMIN_SECRET`), `bot`, `conversationId` and `at`. `createChatHandler` wraps it, so a throw is logged by its class name only. j2 checks and resolves it, `checkSeconds` and `sessionHours`, and j3 uses them.
 - **A failed `desk` read means nobody,** also for a bot with Slack: a read that throws or takes over two seconds, beside `handoff.available`. `onError` hears its class name. A desk that counts 200 open chats means nobody too, and `onError` hears the bot's ID.

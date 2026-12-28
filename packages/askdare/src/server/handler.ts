@@ -163,10 +163,11 @@ export interface HandlerConfig {
    */
   readonly onTranscript?: ((report: ChatTranscriptReport) => void | Promise<void>) | undefined;
   /**
-   * Receives requests for a person (ADR-0030), awaited with a 10-second deadline; a throw is a
-   * failed delivery. Required when a bot turns handoff on, unless `liveChannel` takes its requests,
-   * or `consoleLive` answers a bot with `handoff.live`. Without `liveChannel`, it is also the notice
-   * of `consoleLive` by default.
+   * Receives requests for a person (ADR-0030), awaited with a 10-second deadline. A throw is a
+   * failed delivery. As the notice of `consoleLive`, its failure still opens the chat while someone
+   * takes chats in the console. Required when a bot turns handoff on, unless `liveChannel` takes
+   * its requests, or `consoleLive` answers a bot with `handoff.live`. Without `liveChannel`, it is
+   * also the notice of `consoleLive` by default.
    */
   readonly onHandoff?: HandoffTransport | undefined;
   /**
