@@ -59,6 +59,8 @@ const ADVICE = {
     'The apiKey given to anthropic() is empty. Pass the key, or leave apiKey out to read ANTHROPIC_API_KEY.',
   foreignOrigin:
     'anthropic() refused a request to another address than its baseURL. Check baseURL, and update @boldare/askdare-anthropic.',
+  unreadableFile:
+    "Anthropic couldn't read a file the visitor attached. askdare leaves that message out of later turns.",
 };
 
 const rows: [string, unknown, ModelFailure][] = [
@@ -127,6 +129,30 @@ const rows: [string, unknown, ModelFailure][] = [
     'a 413',
     apiError(413, 'request_too_large'),
     { kind: 'too_long', ...reported(413, 'request_too_large') },
+  ],
+  [
+    'a 413 for a request too large once its files are decoded',
+    apiError(413, 'request_too_large', { code: 'request_body_too_large_after_decoding' }),
+    { kind: 'too_long', ...reported(413, 'request_body_too_large_after_decoding') },
+  ],
+  ...['image_dimensions_too_large', 'document_text_limit_exceeded', 'media_processing_failed'].map(
+    (code): [string, unknown, ModelFailure] => [
+      `a 400 with ${code}, about a file the visitor attached`,
+      apiError(400, 'invalid_request_error', { code }),
+      { kind: 'blocked', advice: ADVICE.unreadableFile, ...reported(400, code) },
+    ],
+  ),
+  [
+    'a 400 with another code',
+    apiError(400, 'invalid_request_error', { code: 'media_download_failed' }),
+    { kind: 'configuration', advice: ADVICE.badRequest, ...reported(400, 'media_download_failed') },
+  ],
+  [
+    'a 400 that says too many PDF pages, without a code',
+    apiError(400, 'invalid_request_error', {
+      message: 'A maximum of 100 PDF pages may be provided.',
+    }),
+    { kind: 'configuration', advice: ADVICE.badRequest, ...reported(400, 'invalid_request_error') },
   ],
   [
     'a context window that ran out',

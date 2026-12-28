@@ -7,6 +7,7 @@ import type { DoctorCheck } from '../protocol/doctor';
 import { guardedInstructions } from '../turn/instructions';
 import { runTurn } from '../turn/run-turn';
 import { callSettings, modelReplies } from './adapter-call';
+import { adapterGrade } from './adapter-grade';
 import { adapterTurnPort } from './adapter-port';
 import { adapterTools } from './adapter-tools';
 import type { CheckedAdapter } from './model-provider';
@@ -89,10 +90,10 @@ async function adapterChecks(
 }
 
 /**
- * The {@link ModelGateway} of an adapter (ADR-0047, decision 1): core's turn loop through the
- * adapter's one model call. It has no moderation, compaction, grader or vector stores, and takes
- * no uploads or recordings: `createChatHandler` refuses bots that need them, so the two methods
- * here only guard against a request that shouldn't have come this far.
+ * The {@link ModelGateway} of an adapter (ADR-0047, decision 1): core's turn loop and the eval
+ * grader through the adapter's one model call. It has no moderation, compaction or vector stores,
+ * and takes no uploads or recordings: `createChatHandler` refuses bots that need them, so the two
+ * methods here only guard against a request that shouldn't have come this far.
  */
 export function adapterGateway(checked: CheckedAdapter): ModelGateway {
   const unavailable = async (what: string): Promise<never> => {
@@ -105,6 +106,7 @@ export function adapterGateway(checked: CheckedAdapter): ModelGateway {
     // Files from the time the app ran on OpenAI: they are out of reach here, and expire there.
     deleteFiles: async () => {},
     runTurn: async (request) => runTurn(adapterTurnPort(checked, request), request),
+    grade: (request) => adapterGrade(checked, request),
     evalInputs: ({ bot, version, context }) => ({
       instructions: guardedInstructions(bot, instructionsFor(bot, version)(context)),
       tools: adapterTools(bot, modelReplies(checked, bot.model) ?? 'off'),

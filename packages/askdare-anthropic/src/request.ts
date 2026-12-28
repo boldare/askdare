@@ -9,8 +9,20 @@ export const PROVIDER = 'anthropic';
 /** The output limit of a call whose bot sets none, thinking included (ADR-0047, decision 4). */
 export const DEFAULT_MAX_TOKENS = 4_096;
 
-/** What a file part becomes: this adapter sends no files yet. */
+/**
+ * What a file part becomes when the call holds no bytes for it, or bytes of a type Claude doesn't
+ * take inline. Core sends its own placeholder text for a file that is gone.
+ */
 export const FILE_PLACEHOLDER = '[The visitor attached a file here, which this chat cannot read.]';
+
+/** The image types Claude takes inline (`Base64ImageSource.media_type`). */
+const IMAGE_TYPES: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+]);
+const PDF_TYPE = 'application/pdf';
 
 /** The efforts Claude takes (`OutputConfig.effort`). */
 export const CLAUDE_EFFORTS: readonly ('low' | 'medium' | 'high' | 'xhigh' | 'max')[] = [
@@ -80,13 +92,42 @@ function input(text: string): Readonly<Record<string, unknown>> {
 /** Claude refuses empty text blocks. */
 const textBlock = (text: string): Block[] => (text.trim() === '' ? [] : [{ type: 'text', text }]);
 
-function partBlocks(part: StoredPart): Block[] {
+type CallFiles = ModelCall['files'];
+
+/**
+ * A file part as Claude reads it (ADR-0047, decision 4): its bytes inline, from the app's file
+ * store, never through Anthropic's Files API. Only the five types core detects from the bytes go
+ * out, with no Claude citations, so knowledge keeps askdare's markers.
+ */
+function fileBlocks(fileId: string, files: CallFiles): Block[] {
+  const file = files.get(fileId);
+  if (file === undefined) return textBlock(FILE_PLACEHOLDER);
+  const { bytes, mime } = file;
+  const data = (): string =>
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  if (IMAGE_TYPES.has(mime)) {
+    return [{ type: 'image', source: { type: 'base64', media_type: mime, data: data() } }];
+  }
+  if (mime === PDF_TYPE) {
+    // The name as OpenAI's requests send it: core's sanitized name with the type's extension.
+    return [
+      {
+        type: 'document',
+        source: { type: 'base64', media_type: PDF_TYPE, data: data() },
+        title: file.filename,
+      },
+    ];
+  }
+  return textBlock(FILE_PLACEHOLDER);
+}
+
+function partBlocks(part: StoredPart, files: CallFiles): Block[] {
   switch (part.type) {
     case 'text':
     case 'refusal':
       return textBlock(part.text);
     case 'file':
-      return textBlock(FILE_PLACEHOLDER);
+      return fileBlocks(part.fileId, files);
     default:
       return [];
   }
@@ -157,7 +198,7 @@ function stripBoundary(items: readonly StoredItem[], retry: boolean): number {
 }
 
 /** The items as messages, oldest first, each native item's content in place of what it covers. */
-function segmentsOf(items: readonly StoredItem[], boundary: number): Segment[] {
+function segmentsOf(items: readonly StoredItem[], files: CallFiles, boundary: number): Segment[] {
   const { byPlace, covered } = replays(items);
   const segments: Segment[] = [];
   items.forEach((item, index) => {
@@ -177,7 +218,7 @@ function segmentsOf(items: readonly StoredItem[], boundary: number): Segment[] {
     if (covered.has(item.id)) return;
     switch (item.type) {
       case 'message': {
-        const blocks = item.parts.flatMap(partBlocks);
+        const blocks = item.parts.flatMap((part) => partBlocks(part, files));
         if (blocks.length === 0) return;
         const role: Role = item.role === 'developer' ? 'system' : item.role;
         segments.push({ role, parts: [{ blocks }] });
@@ -256,7 +297,7 @@ export function buildRequest(call: ModelCall, options: BuildOptions = {}): Built
     input_schema: tool.parameters,
   }));
   const boundary = stripBoundary(call.items, options.stripEarlierTurns === true);
-  const segments = segmentsOf(call.items, boundary);
+  const segments = segmentsOf(call.items, call.files, boundary);
   const sent = merged(
     segments.filter((segment, index) => segment.role !== 'system' || placedWell(segments, index)),
   );
@@ -289,6 +330,9 @@ export function buildRequest(call: ModelCall, options: BuildOptions = {}): Built
     return { role: segment.role, content };
   });
   const effort = claudeEffort(call.settings.reasoningEffort);
+  const schema = call.outputSchema?.schema;
+  // Claude's JSON schema output format takes no name, so `outputSchema.name` isn't sent.
+  const format = schema === undefined ? undefined : { type: 'json_schema' as const, schema };
   return {
     body: {
       model: call.model,
@@ -304,7 +348,14 @@ export function buildRequest(call: ModelCall, options: BuildOptions = {}): Built
         : {}),
       cache_control: { type: 'ephemeral' },
       metadata: { user_id: call.endUser },
-      ...(effort === undefined ? {} : { output_config: { effort } }),
+      ...(effort === undefined && format === undefined
+        ? {}
+        : {
+            output_config: {
+              ...(effort === undefined ? {} : { effort }),
+              ...(format === undefined ? {} : { format }),
+            },
+          }),
     },
     prefix: hash,
     previous,

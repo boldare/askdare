@@ -1,6 +1,6 @@
 import type { ModelCall, StoredItem } from '@boldare/askdare';
 import { describe, expect, it } from 'vitest';
-import { FAKE_MODEL } from './fake-anthropic';
+import { FAKE_BASE_URL, FAKE_MODEL } from './fake-anthropic';
 import { useHostileEnvironment } from './hostile-environment';
 import { buildRequest, FILE_PLACEHOLDER } from './request';
 import {
@@ -45,6 +45,28 @@ const answer = (id: string, text: string): StoredItem => ({
   role: 'assistant',
   parts: [{ type: 'text', text }],
 });
+
+/** A grader's schema of two criteria, as core builds one. */
+const GRADES_SCHEMA = {
+  type: 'object',
+  properties: Object.fromEntries(
+    ['correct', 'polite'].map((id) => [
+      id,
+      {
+        type: 'object',
+        properties: {
+          id: { type: 'string', enum: [id] },
+          reasoning: { type: 'string' },
+          pass: { type: 'boolean' },
+        },
+        required: ['id', 'reasoning', 'pass'],
+        additionalProperties: false,
+      },
+    ]),
+  ),
+  required: ['correct', 'polite'],
+  additionalProperties: false,
+};
 
 describe('the request (ADR-0047, decisions 3 and 4)', () => {
   it('sends the model, the instructions as system, the pseudonym and a 5-minute cache', () => {
@@ -94,11 +116,45 @@ describe('the request (ADR-0047, decisions 3 and 4)', () => {
     expect(body).not.toHaveProperty('tool_choice');
   });
 
-  it('sends output_config only with an effort', () => {
+  it('sends output_config only with an effort or an output schema', () => {
     expect(buildRequest(modelCall()).body).not.toHaveProperty('output_config');
     expect(
       buildRequest(modelCall({ settings: { reasoningEffort: 'xhigh' } })).body.output_config,
     ).toEqual({ effort: 'xhigh' });
+  });
+
+  it("sends an output schema as Claude's JSON schema format, beside the effort", () => {
+    const outputSchema = { name: 'grades', schema: GRADES_SCHEMA };
+    expect(buildRequest(modelCall({ outputSchema, tools: [] })).body.output_config).toEqual({
+      format: { type: 'json_schema', schema: GRADES_SCHEMA },
+    });
+    expect(
+      buildRequest(modelCall({ outputSchema, tools: [], settings: { reasoningEffort: 'low' } }))
+        .body.output_config,
+    ).toEqual({ effort: 'low', format: { type: 'json_schema', schema: GRADES_SCHEMA } });
+    expect(
+      buildRequest(modelCall({ outputSchema: undefined, settings: { reasoningEffort: 'low' } }))
+        .body.output_config,
+    ).toEqual({ effort: 'low' });
+  });
+
+  it('sends an output schema the fake takes as a JSON schema format', async () => {
+    const { error } = await played(
+      testAdapter(),
+      modelCall({
+        outputSchema: { name: 'grades', schema: GRADES_SCHEMA },
+        tools: [],
+        toolChoice: 'none',
+        settings: { reasoningEffort: 'low' },
+      }),
+    );
+    expect(error).toBeUndefined();
+    const [sent] = fake().messages();
+    expect(sent?.['output_config']).toEqual({
+      effort: 'low',
+      format: { type: 'json_schema', schema: GRADES_SCHEMA },
+    });
+    expect(sent).not.toHaveProperty('tools');
   });
 
   it('sends no thinking, stop sequences, temperature, region, tier or beta setting', () => {
@@ -259,6 +315,141 @@ describe('the request (ADR-0047, decisions 3 and 4)', () => {
   it('is the same for the same call', () => {
     const call = modelCall({ items: [visitor('Hello?'), note('Nobody joined.')] });
     expect(buildRequest(call)).toEqual(buildRequest(call));
+  });
+});
+
+describe('files, inline from the file store (ADR-0047, decision 4)', () => {
+  type File = ModelCall['files'] extends ReadonlyMap<string, infer F> ? F : never;
+
+  const BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 7]);
+  const base64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
+  const file = (mime: string, filename = 'scan.bin', bytes = BYTES): File => ({
+    bytes,
+    mime,
+    filename,
+  });
+
+  const filePart = (fileId: string, kind: 'image' | 'pdf' = 'image') =>
+    ({ type: 'file', fileId, kind, name: `${fileId}.x`, location: 'file-store' }) as const;
+
+  /** A visitor's message with these parts, and a call whose files are `files`. */
+  const withFiles = (parts: readonly unknown[], files: Readonly<Record<string, File>>): ModelCall =>
+    modelCall({
+      items: [{ id: 'itm_files', type: 'message', role: 'user', parts } as StoredItem],
+      files: new Map(Object.entries(files)),
+    });
+
+  const firstContent = (call: ModelCall) =>
+    (buildRequest(call).body.messages as unknown as Message[])[0]?.content;
+
+  it.each(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])(
+    'sends %s as an image block with exactly its bytes',
+    (mime) => {
+      const content = firstContent(withFiles([filePart('f_1')], { f_1: file(mime) }));
+      expect(content).toEqual([
+        { type: 'image', source: { type: 'base64', media_type: mime, data: base64(BYTES) } },
+      ]);
+    },
+  );
+
+  it("sends a PDF as a document block with its bytes, titled with core's file name", () => {
+    const pdf = new TextEncoder().encode('%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n%%EOF');
+    const content = firstContent(
+      withFiles([filePart('f_pdf', 'pdf')], { f_pdf: file('application/pdf', 'offer.pdf', pdf) }),
+    );
+    expect(content).toEqual([
+      {
+        type: 'document',
+        source: { type: 'base64', media_type: 'application/pdf', data: base64(pdf) },
+        title: 'offer.pdf',
+      },
+    ]);
+  });
+
+  it('sets no citations, context, cache_control or transformations on a file block', () => {
+    const content = firstContent(
+      withFiles([filePart('f_1'), filePart('f_2', 'pdf')], {
+        f_1: file('image/webp'),
+        f_2: file('application/pdf', 'a.pdf'),
+      }),
+    );
+    for (const block of content ?? []) {
+      for (const field of ['citations', 'context', 'cache_control', 'transformations']) {
+        expect(block).not.toHaveProperty(field);
+      }
+    }
+  });
+
+  it('sends only the bytes of a view, not the rest of its buffer', () => {
+    const buffer = new Uint8Array([1, 2, ...BYTES, 3, 4]);
+    const view = buffer.subarray(2, 2 + BYTES.length);
+    const content = firstContent(
+      withFiles([filePart('f_1')], { f_1: file('image/png', 'a', view) }),
+    );
+    expect(content?.[0]).toMatchObject({ source: { data: base64(BYTES) } });
+  });
+
+  it('keeps the stored order of the parts', () => {
+    const content = firstContent(
+      withFiles(
+        [filePart('f_pdf', 'pdf'), { type: 'text', text: 'What do these say?' }, filePart('f_png')],
+        { f_png: file('image/png'), f_pdf: file('application/pdf', 'a.pdf') },
+      ),
+    );
+    expect(content?.map((block) => block['type'])).toEqual(['document', 'text', 'image']);
+  });
+
+  it.each<[string, Readonly<Record<string, File>>]>([
+    ['without bytes in the call', {}],
+    ['with bytes of another file', { f_other: file('image/png') }],
+    ['of another type', { f_1: file('image/svg+xml') }],
+    ['of a type Claude reads only from text', { f_1: file('text/plain') }],
+    ['of an animated type core never detects', { f_1: file('image/apng') }],
+  ])('sends a file part %s as the placeholder, never as a block', (_, files) => {
+    const content = firstContent(
+      withFiles([{ type: 'text', text: 'Look.' }, filePart('f_1')], files),
+    );
+    expect(content).toEqual([
+      { type: 'text', text: 'Look.' },
+      { type: 'text', text: FILE_PLACEHOLDER },
+    ]);
+  });
+
+  it('is the same for the same call, and for the same bytes in another array', () => {
+    const files = { f_1: file('image/png'), f_2: file('application/pdf', 'a.pdf') };
+    const parts = [filePart('f_1'), filePart('f_2', 'pdf')];
+    const call = withFiles(parts, files);
+    expect(buildRequest(call)).toEqual(buildRequest(call));
+    const copied = withFiles(parts, {
+      f_1: file('image/png', 'scan.bin', new Uint8Array(BYTES)),
+      f_2: file('application/pdf', 'a.pdf', new Uint8Array(BYTES)),
+    });
+    expect(buildRequest(copied)).toEqual(buildRequest(call));
+  });
+
+  it('covers the bytes in the hash: other bytes or the placeholder change it', () => {
+    const parts = [filePart('f_1')];
+    const base = buildRequest(withFiles(parts, { f_1: file('image/png') })).prefix;
+    const other = new Uint8Array(BYTES);
+    other[9] = 254;
+    expect(buildRequest(withFiles(parts, { f_1: file('image/png', 'a', other) })).prefix).not.toBe(
+      base,
+    );
+    expect(buildRequest(withFiles(parts, {})).prefix).not.toBe(base);
+  });
+
+  it('sends files the fake takes, in a user message', async () => {
+    const { error } = await played(
+      testAdapter(),
+      withFiles(
+        [{ type: 'text', text: 'What is this?' }, filePart('f_1'), filePart('f_2', 'pdf')],
+        {
+          f_1: file('image/gif'),
+          f_2: file('application/pdf', 'a.pdf'),
+        },
+      ),
+    );
+    expect(error).toBeUndefined();
   });
 });
 
@@ -456,5 +647,74 @@ describe('the hash of a request, which its answer stores (ADR-0047, decision 3)'
     const readBack = JSON.parse(JSON.stringify(jsonbOrder(items))) as StoredItem[];
     expect(JSON.stringify(readBack)).not.toBe(JSON.stringify(items));
     expect(prefixOf({ items: readBack })).toBe(prefixOf({ items }));
+  });
+});
+
+describe("the fake's checks of files and output formats, so the tests above mean something", () => {
+  const PNG_SOURCE = { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' };
+
+  /** What the fake answers a request with these messages and fields. */
+  async function answered(messages: readonly unknown[], fields: Record<string, unknown> = {}) {
+    const response = await fetch(`${FAKE_BASE_URL}/v1/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: FAKE_MODEL, max_tokens: 100, messages, ...fields }),
+    });
+    const { status } = response;
+    await response.body?.cancel();
+    const refusals = fake().refusals.splice(0);
+    return { status, refusals };
+  }
+
+  const asking = (...content: unknown[]) => [{ role: 'user', content }];
+
+  it.each<[string, unknown[]]>([
+    [
+      'an image outside a user message',
+      [
+        { role: 'user', content: 'What is this?' },
+        { role: 'assistant', content: [{ type: 'image', source: PNG_SOURCE }] },
+      ],
+    ],
+    [
+      'a source that is no base64',
+      asking({ type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } }),
+    ],
+    [
+      'an image type Claude lacks',
+      asking({ type: 'image', source: { ...PNG_SOURCE, media_type: 'image/svg+xml' } }),
+    ],
+    ['a document that is no PDF', asking({ type: 'document', source: PNG_SOURCE })],
+  ])('answers 400 for %s', async (_, messages) => {
+    const { status, refusals } = await answered(messages);
+    expect(status).toBe(400);
+    expect(refusals).toHaveLength(1);
+  });
+
+  it.each<[string, unknown]>([
+    ['a format of another type', { type: 'json_object' }],
+    ['a format without a schema', { type: 'json_schema' }],
+    ['a format with a name', { type: 'json_schema', name: 'grades', schema: { type: 'object' } }],
+    ['a schema that is no object', { type: 'json_schema', schema: '{"type":"object"}' }],
+  ])('answers 400 for %s', async (_, format) => {
+    const { status, refusals } = await answered(asking('Grade it.'), {
+      output_config: { format },
+    });
+    expect(status).toBe(400);
+    expect(refusals).toEqual([
+      'output_config.format: Input should be a valid json_schema output format',
+    ]);
+  });
+
+  it('takes an image and a PDF in a user message, and a JSON schema format', async () => {
+    const { status } = await answered(
+      asking(
+        { type: 'image', source: PNG_SOURCE },
+        { type: 'document', source: { ...PNG_SOURCE, media_type: 'application/pdf' } },
+        'What are these?',
+      ),
+      { output_config: { format: { type: 'json_schema', schema: { type: 'object' } } } },
+    );
+    expect(status).toBe(200);
   });
 });

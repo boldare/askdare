@@ -3,9 +3,9 @@ import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { AskdareError, TurnAbortedError } from '../errors';
+import { graderSchema } from '../eval/grader-output';
 import type { GradeRequest, ModelGateway } from '../gateway';
 import { createOpenAIGateway } from './gateway';
-import { graderSchema } from './grader';
 import { OPENAI_TEST_BASE_URL } from './testing/msw';
 
 type Body = Record<string, unknown>;

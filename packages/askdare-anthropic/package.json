@@ -1,7 +1,7 @@
 {
   "name": "@boldare/askdare-anthropic",
   "version": "0.0.0",
-  "description": "Claude for @boldare/askdare bots, straight from Anthropic's Messages API with its official SDK: text, tools, reply options, prompt caching and askdare doctor.",
+  "description": "Claude for @boldare/askdare bots, straight from Anthropic's Messages API with its official SDK: text, tools, reply options, attachments, knowledge, the eval grader, prompt caching and askdare doctor.",
   "license": "MIT",
   "author": {
     "name": "Boldare",

@@ -13,6 +13,7 @@ import { TextPipeline } from '../turn/text-pipeline';
 import { callFiles, callItems, callSettings, modelReplies } from './adapter-call';
 import { keptDone } from './adapter-done';
 import { adapterFailure, ignorePromise } from './adapter-failure';
+import { EVENTS_PER_PAUSE, MAX_ANSWER_CHARS, raced, release } from './adapter-stream';
 import { adapterTools } from './adapter-tools';
 import type { CheckedAdapter } from './model-provider';
 import type { ModelCall } from './port';
@@ -26,36 +27,6 @@ export interface AdapterStep extends PortStep {
 }
 
 type Fields = Readonly<Record<string, unknown>>;
-
-/** How many events of an adapter's are read before the turn lets timers run. */
-const EVENTS_PER_PAUSE = 256;
-/** The most text of one model call, far over any model's output: a stream without an end stops. */
-const MAX_ANSWER_CHARS = 2_000_000;
-
-/**
- * Waits for the promise, or rejects as soon as the signal aborts: an adapter that ignores the
- * signal can't hold the turn past its deadline or after the visitor left.
- */
-function raced<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  // A late rejection, once nobody waits for it, must not go unhandled.
-  promise.catch(() => undefined);
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const abort = (): void => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
-}
-
-/** Lets the adapter clean up, without waiting for it. */
-function release(iterator: AsyncIterator<unknown>): void {
-  try {
-    const returned = iterator.return?.();
-    if (returned) Promise.resolve(returned).catch(() => undefined);
-  } catch {
-    // Its own cleanup failed: nothing of the turn depends on it.
-  }
-}
 
 const isAbort = (error: unknown): boolean =>
   error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');

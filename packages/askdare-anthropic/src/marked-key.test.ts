@@ -72,6 +72,20 @@ const failing = (status: number, type: string): Answer => ({
 const failures: [string, Endpoint, readonly Answer[]][] = [
   ['401', 'messages', [failing(401, 'authentication_error')]],
   ['400', 'messages', [failing(400, 'invalid_request_error')]],
+  [
+    'a 400 about a file Claude cannot read',
+    'messages',
+    [
+      {
+        status: 400,
+        error: {
+          type: 'invalid_request_error',
+          message: 'The request failed',
+          details: { error_code: 'media_processing_failed' },
+        },
+      },
+    ],
+  ],
   ['429', 'messages', [failing(429, 'rate_limit_error')]],
   ['500', 'messages', [failing(500, 'api_error')]],
   ['529', 'messages', [failing(529, 'overloaded_error')]],

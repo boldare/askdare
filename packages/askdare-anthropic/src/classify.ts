@@ -12,6 +12,13 @@ export function isOutOfCredits(error: unknown): boolean {
   return error instanceof APIError && NO_CREDITS.test(error.apiMessage ?? '');
 }
 
+/** The codes of a 400 about a file the visitor attached (`messages.d.ts` in the SDK). */
+const FILE_ERRORS: ReadonlySet<string> = new Set([
+  'image_dimensions_too_large',
+  'document_text_limit_exceeded',
+  'media_processing_failed',
+]);
+
 const KEY_ADVICE =
   'Anthropic refused the API key. Check ANTHROPIC_API_KEY or the apiKey given to anthropic(), and that the key is active.';
 
@@ -33,6 +40,8 @@ const ADVICE = {
     "Anthropic refused the request for this key (HTTP 403). Check the key's workspace and its access to the model.",
   notFound:
     "Anthropic doesn't have the bot's model for this key (HTTP 404). Check the model in defineBot.",
+  unreadableFile:
+    "Anthropic couldn't read a file the visitor attached. askdare leaves that message out of later turns.",
 } as const;
 
 /** The wait an error asks for, from `retry-after-ms`, else `retry-after` in seconds or as a date. */
@@ -99,6 +108,12 @@ function classified(error: unknown): ModelFailure {
   const message = error.apiMessage ?? '';
   if (status >= 300 && status < 400) return configuration(ADVICE.redirect);
   if (status === 400) {
+    // It concerns the visitor's message, not the setup. Blocked on a turn's first call, core leaves
+    // that message and its file out of later requests (ADR-0042, decision 5), which would
+    // otherwise fail the same way.
+    if (code !== undefined && FILE_ERRORS.has(code)) {
+      return { kind: 'blocked', advice: ADVICE.unreadableFile, ...fields };
+    }
     if (isOutOfCredits(error)) return configuration(ADVICE.noCredits);
     if (TOO_LONG.test(message)) return { kind: 'too_long', ...fields };
     return configuration(ADVICE.badRequest);

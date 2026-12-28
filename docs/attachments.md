@@ -77,6 +77,7 @@ export const chat = createChatHandler({
 - **Deleted with their conversation,** by the visitor, the console or `sweep()`, and by `sweep()` once they are older than `files.retentionDays` (default 30), even while the conversation lives on. That also removes files uploaded but never sent. Add a lifecycle rule with the same age to the bucket as a backstop.
 - **A file the store no longer has** goes to the model as a short note in its place, such as `[An attached PDF is no longer available.]`, the same on every turn.
 - **`askdare doctor`** runs the store's own checks and uploads no test file to OpenAI.
+- **On a model adapter that reads files,** such as [`@boldare/askdare-anthropic`](../packages/askdare-anthropic/README.md#attachments), a bot gets them inline the same way. Budgets still reserve the tokens OpenAI's measurements give per image and PDF page, and settle on the real usage when the message ends.
 - A conversation started before the switch keeps its OpenAI files until they expire; both kinds are deleted with it.
 
 Any S3-compatible bucket works with [`@boldare/askdare-s3`](../packages/askdare-s3/README.md) (AWS S3, Cloudflare R2, MinIO); `memoryFiles()` keeps files in memory for tests and local development; [Custom stores](custom-store.md#file-store) shows how to write your own.

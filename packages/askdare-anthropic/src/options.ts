@@ -7,6 +7,11 @@ export interface AnthropicModel {
    * its answer (the default), which costs one more call on turns that offer them, or `off`.
    */
   readonly replies?: 'before' | 'off';
+  /**
+   * `true` lets this model grade eval runs (`eval.grader`) with Claude's structured outputs. Mark
+   * only models whose structured outputs you checked.
+   */
+  readonly structuredOutputs?: boolean;
 }
 
 export interface AnthropicOptions {
@@ -34,6 +39,8 @@ export interface CheckedOptions {
   readonly baseURL: string;
   /** `replies` by model ID: only the models the app listed. */
   readonly replies: ReadonlyMap<string, 'before' | 'off'>;
+  /** The models marked `structuredOutputs: true`. */
+  readonly structuredOutputs: ReadonlySet<string>;
 }
 
 export function invalidOption(option: string, problem: string): TypeError {
@@ -58,13 +65,17 @@ function knownKeys(
   }
 }
 
-function checkedReplies(models: unknown): Map<string, 'before' | 'off'> {
+/** What the model map says, by model ID. */
+type CheckedModels = Pick<CheckedOptions, 'replies' | 'structuredOutputs'>;
+
+function checkedModels(models: unknown): CheckedModels {
   if (!isObject(models)) throw invalidOption('models', 'must be an object of model IDs');
   const replies = new Map<string, 'before' | 'off'>();
+  const structuredOutputs = new Set<string>();
   for (const [id, entry] of Object.entries(models)) {
     const name = `models["${id}"]`;
     if (!isObject(entry)) throw invalidOption(name, 'must be an object');
-    knownKeys(entry, ['replies'], `${name}.`);
+    knownKeys(entry, ['replies', 'structuredOutputs'], `${name}.`);
     const value = entry['replies'];
     if (value === 'after') {
       throw invalidOption(
@@ -76,8 +87,13 @@ function checkedReplies(models: unknown): Map<string, 'before' | 'off'> {
       throw invalidOption(`${name}.replies`, "must be 'before' or 'off'");
     }
     if (value !== undefined) replies.set(id, value);
+    const marked = entry['structuredOutputs'];
+    if (marked !== undefined && typeof marked !== 'boolean') {
+      throw invalidOption(`${name}.structuredOutputs`, 'must be true or false');
+    }
+    if (marked === true) structuredOutputs.add(id);
   }
-  return replies;
+  return { replies, structuredOutputs };
 }
 
 /**
@@ -86,7 +102,12 @@ function checkedReplies(models: unknown): Map<string, 'before' | 'off'> {
  */
 export function checkedOptions(options: unknown): CheckedOptions {
   if (options === undefined) {
-    return { key: { given: false }, baseURL: ANTHROPIC_BASE_URL, replies: new Map() };
+    return {
+      key: { given: false },
+      baseURL: ANTHROPIC_BASE_URL,
+      replies: new Map(),
+      structuredOutputs: new Set(),
+    };
   }
   if (!isObject(options)) throw invalidOption('options', 'must be an object');
   knownKeys(options, ['apiKey', 'baseURL', 'models'], '');
@@ -101,6 +122,8 @@ export function checkedOptions(options: unknown): CheckedOptions {
       options['baseURL'] === undefined
         ? ANTHROPIC_BASE_URL
         : checkedBaseURL(options['baseURL'], invalidOption),
-    replies: options['models'] === undefined ? new Map() : checkedReplies(options['models']),
+    ...(options['models'] === undefined
+      ? { replies: new Map(), structuredOutputs: new Set() }
+      : checkedModels(options['models'])),
   };
 }

@@ -10,7 +10,7 @@ import { CLAUDE_EFFORTS, PROVIDER } from './request';
 import { respond } from './respond';
 
 /** Bump it whenever what the adapter sends changes: the eval fingerprint includes it. */
-export const ADAPTER_VERSION = '1';
+export const ADAPTER_VERSION = '2';
 
 async function* answers(
   connect: () => Anthropic,
@@ -46,10 +46,13 @@ export function anthropicAdapter(options: CheckedOptions): ModelAdapter {
     label: 'Anthropic',
     capabilities: {
       appendOnly: true,
-      inlineFiles: false,
+      inlineFiles: true,
       modelSettings: ['model.reasoning.effort'],
       reasoningEfforts: [...CLAUDE_EFFORTS],
-      model: (id) => ({ replies: options.replies.get(id) ?? 'before' }),
+      model: (id) => ({
+        replies: options.replies.get(id) ?? 'before',
+        structuredOutputs: options.structuredOutputs.has(id),
+      }),
     },
     respond: (call) => answers(connect, warn, call),
     classify: classifyAnthropic,

@@ -60,7 +60,7 @@ This doesn't verify a model for the docs: the probes in `spikes/s6b-open-respons
 
 ### Claude, straight from Anthropic
 
-`pnpm smoke packages/askdare-anthropic` checks [`@boldare/askdare-anthropic`](../packages/askdare-anthropic) on Anthropic's own API: the doctor's checks, two plain turns, a turn that calls two tools and a follow-up, a forced last step that answers in text, instructions that change between turns, a token count with an edited earlier message that the prefix check must refuse, and an unknown model. **It hasn't run yet.** The adapter's tests run against a fake API built from the streams spike S15 recorded.
+`pnpm smoke packages/askdare-anthropic` checks [`@boldare/askdare-anthropic`](../packages/askdare-anthropic) on Anthropic's own API: the doctor's checks, two plain turns, a turn that calls two tools and a follow-up, a forced last step that answers in text, instructions that change between turns, a token count with an edited earlier message that the prefix check must refuse, a turn with an image and a PDF sent inline, an answer that follows an output schema as the eval grader's call has one, and an unknown model. **It hasn't run yet.** The adapter's tests run against a fake API built from the streams spike S15 recorded.
 
 In the Claude Console, create a workspace only for this, with a **spend limit** of a few US dollars, and a key in it. Copy the key and add it to the same file:
 
@@ -70,7 +70,7 @@ pnpm smoke packages/askdare-anthropic
 ```
 
 - It uses Claude Sonnet 5.6, since Haiku's defaults hide a broken prefix (S15). `SMOKE_ANTHROPIC_MODEL=<model ID>` picks another one.
-- It makes about 12 short paid calls and 4 free ones. Estimated from list prices, not measured: under 0.05 USD on Sonnet 5.6. The test prints each call's usage, never the key or the answers (add `--disableConsoleIntercept=true` to see it).
+- It makes about 14 short paid calls and 4 free ones. Estimated from list prices, not measured: under 0.07 USD on Sonnet 5.6. The test prints each call's usage, never the key or the answers (add `--disableConsoleIntercept=true` to see it).
 - Without `ANTHROPIC_API_KEY`, the test is skipped.
 
 ### A bot that says it is an AI

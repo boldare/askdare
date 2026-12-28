@@ -1,12 +1,12 @@
 import type { Bot } from '../bot/define-bot';
-import { modelReplies } from './adapter-call';
+import { modelReplies, modelStructuredOutputs } from './adapter-call';
 import type { CheckedAdapter } from './model-provider';
 import { checkProviderSupport, type ProviderSetup } from './provider-checks';
 
 /**
  * Refuses, at startup, a bot that uses what its adapter doesn't have, in the words a profile gets
- * (ADR-0042, decision 4). `eval.grader` isn't checked: graded cases are refused on a gateway that
- * can't grade.
+ * (ADR-0042, decision 4). With `eval.grader`, that includes a grader model the adapter doesn't mark
+ * `structuredOutputs: true` or doesn't describe (decision 8), and a grader setting it doesn't list.
  */
 export function checkBotOnAdapter(bot: Bot, checked: CheckedAdapter, setup: ProviderSetup): void {
   checkProviderSupport(
@@ -24,6 +24,7 @@ export function checkBotOnAdapter(bot: Bot, checked: CheckedAdapter, setup: Prov
               fix: `Check the model ID, or what ${checked.label}'s capabilities.model() returns for it.`,
             }
           : undefined,
+      structuredOutputs: (id) => modelStructuredOutputs(checked, id),
     },
     setup,
   );

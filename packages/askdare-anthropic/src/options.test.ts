@@ -4,7 +4,7 @@ import { anthropic } from './anthropic';
 import { ANTHROPIC_BASE_URL } from './base-url';
 import { useHostileEnvironment } from './hostile-environment';
 import { type AnthropicOptions, checkedOptions } from './options';
-import { KEY } from './test-kit';
+import { KEY, testAdapter } from './test-kit';
 
 useHostileEnvironment();
 
@@ -31,8 +31,44 @@ describe('anthropic() options (ADR-0047, decisions 4 and 7)', () => {
 
   it('refuses an unknown key of a model, naming it', () => {
     expect(refusal({ apiKey: KEY, models: { 'claude-x': { replies: 'off', cache: true } } })).toBe(
-      '[askdare] anthropic(): models["claude-x"].cache is not one of its options: replies.',
+      '[askdare] anthropic(): models["claude-x"].cache is not one of its options: replies and structuredOutputs.',
     );
+  });
+
+  it.each([['yes'], [1], [null], [{ value: true }]])(
+    'refuses structuredOutputs %j, which is no boolean',
+    (value) => {
+      expect(refusal({ apiKey: KEY, models: { 'claude-x': { structuredOutputs: value } } })).toBe(
+        '[askdare] anthropic(): models["claude-x"].structuredOutputs must be true or false.',
+      );
+    },
+  );
+
+  it('marks only the models with structuredOutputs: true, and takes false', () => {
+    const { structuredOutputs } = checkedOptions({
+      models: {
+        'claude-a': { structuredOutputs: true },
+        'claude-b': { structuredOutputs: false, replies: 'off' },
+        'claude-c': { structuredOutputs: undefined },
+        'claude-d': {},
+      },
+    });
+    expect([...structuredOutputs]).toEqual(['claude-a']);
+    expect(checkedOptions(undefined).structuredOutputs.size).toBe(0);
+    expect(checkedOptions({}).structuredOutputs.size).toBe(0);
+  });
+
+  it("says structuredOutputs only for marked models in the adapter's capabilities", () => {
+    const { capabilities } = testAdapter({
+      models: {
+        'claude-a': { structuredOutputs: true },
+        'claude-b': { structuredOutputs: false, replies: 'off' },
+      },
+    });
+    expect(capabilities.model('claude-a')).toEqual({ replies: 'before', structuredOutputs: true });
+    expect(capabilities.model('claude-b')).toEqual({ replies: 'off', structuredOutputs: false });
+    expect(capabilities.model('claude-c')).toEqual({ replies: 'before', structuredOutputs: false });
+    expect(capabilities.inlineFiles).toBe(true);
   });
 
   it("refuses replies 'after', and says why", () => {

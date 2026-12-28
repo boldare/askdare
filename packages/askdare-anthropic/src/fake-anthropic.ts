@@ -2,7 +2,8 @@
  * Test code only, never exported: a fake of Anthropic's Messages API on msw, built from spike
  * S15's recorded streams (`fixtures/`) and its local stand-in (spikes/s15-claude-native/fake.ts).
  * It answers `POST /v1/messages` with SSE, `POST /v1/messages/count_tokens` and
- * `GET /v1/models/{id}`, enforces where Claude takes a `role: 'system'` message, and checks each
+ * `GET /v1/models/{id}`, enforces where Claude takes a `role: 'system'` message, an image or a PDF,
+ * which sources and types those take, and the shape of a JSON schema output format, and checks each
  * thinking block's prefix with its own hash, written apart from the adapter's so that one can
  * disprove the other. It says whether the adapter works, never how Claude behaves.
  */
@@ -149,24 +150,67 @@ const refuse = (message: string): never => {
   throw new Refused(message);
 };
 
+/** The media types of a base64 source, by block type (`Base64ImageSource`, `Base64PDFSource`). */
+const MEDIA_TYPES: Readonly<Record<string, readonly string[]>> = {
+  image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp'],
+  document: ['application/pdf'],
+};
+
+/** An image or document block: only in a user message, with a base64 source of a known type. */
+function validateFile(block: Json, role: unknown, where: string): void {
+  const type = String(block['type']);
+  const types = MEDIA_TYPES[type];
+  if (types === undefined) return;
+  if (role !== 'user') refuse(`${where}: ${type} blocks are only allowed in user messages`);
+  const source = block['source'] as Json | undefined;
+  if (source?.['type'] !== 'base64' || typeof source['data'] !== 'string') {
+    refuse(`${where}.source: Input should be a valid base64 source`);
+  }
+  if (!types.includes(String(source?.['media_type']))) {
+    refuse(
+      `${where}.source.media_type: Input should be ${types.map((each) => `'${each}'`).join(', ')}`,
+    );
+  }
+}
+
+/** `output_config.format`, when sent, is a JSON schema output format. */
+function validateFormat(body: Json): void {
+  const config = body['output_config'] as Json | undefined;
+  if (config?.['format'] === undefined) return;
+  const format = config['format'] as Json | null;
+  const schema = format?.['schema'];
+  const keys = format === null || typeof format !== 'object' ? [] : Object.keys(format).sort();
+  if (
+    format?.['type'] !== 'json_schema' ||
+    typeof schema !== 'object' ||
+    schema === null ||
+    Array.isArray(schema) ||
+    keys.join(',') !== 'schema,type'
+  ) {
+    refuse('output_config.format: Input should be a valid json_schema output format');
+  }
+}
+
 /** The rules a request must meet before any model reads it. */
 function validate(body: Json): void {
   const choice = body['tool_choice'] as Json | undefined;
   if (choice && !['auto', 'none'].includes(String(choice['type']))) {
     refuse('tool_choice: type "tool" and "any" are not supported for this model.');
   }
+  validateFormat(body);
   const messages = (body['messages'] ?? []) as Json[];
   if (messages[0]?.['role'] !== 'user')
     refuse('messages.0: the first message must be a user message');
   messages.forEach((message, i) => {
     const content = blocks(message);
     if (content.length === 0) refuse(`messages.${i}: content must not be empty`);
-    for (const block of content) {
+    const role = message['role'];
+    content.forEach((block, j) => {
       if (block['type'] === 'text' && String(block['text']).trim() === '') {
         refuse(`messages.${i}: text content blocks must contain non-whitespace text`);
       }
-    }
-    const role = message['role'];
+      validateFile(block, role, `messages.${i}.content.${j}`);
+    });
     if (role === 'system') {
       let before = i - 1;
       while (messages[before]?.['role'] === 'system') before -= 1;

@@ -2,6 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { APIError } from '@anthropic-ai/sdk';
 import type { ModelAdapter, ModelCall, ModelEvent, StoredItem } from '@boldare/askdare';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { missingAttachmentText } from '../../askdare/src/attachments/missing';
 import { classifyAnthropic } from './classify';
 import { type Answer, FAKE_MODEL, fixture, PREFIX_ERROR, PREFIX_REFUSAL } from './fake-anthropic';
 import { useHostileEnvironment } from './hostile-environment';
@@ -132,6 +133,51 @@ describe('thinking that goes back (ADR-0047, decision 3)', () => {
     chat.items = JSON.parse(JSON.stringify(jsonbOrder(chat.items))) as StoredItem[];
     await chat.turn('Thanks. One more?');
     expect(thinkingOf(lastBody())).toEqual([true, true]);
+  });
+
+  it("drops the thinking before a file that became core's placeholder, and keeps the rest", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+    const files: ModelCall['files'] = new Map([
+      ['f_photo', { bytes: png, mime: 'image/png', filename: 'photo.png' }],
+    ]);
+    const chat = new Conversation();
+    await chat.turn('What is the square?', { files });
+    chat.items.push({
+      id: 'itm_photo',
+      type: 'message',
+      role: 'user',
+      parts: [
+        { type: 'text', text: 'And what is on this photo?' },
+        {
+          type: 'file',
+          fileId: 'f_photo',
+          kind: 'image',
+          name: 'photo.png',
+          location: 'file-store',
+        },
+      ],
+    });
+    await chat.step({ files });
+    await chat.turn('Thanks.', { files });
+    expect(JSON.stringify(lastBody())).toContain('"type":"image"');
+    expect(thinkingOf(lastBody())).toEqual([true, true]);
+    // The store no longer has the file: core sends its placeholder text in its place.
+    chat.items = chat.items.map((item) =>
+      item.id === 'itm_photo' && item.type === 'message'
+        ? {
+            ...item,
+            parts: [
+              { type: 'text', text: 'And what is on this photo?' },
+              { type: 'text', text: missingAttachmentText({ kind: 'image', name: 'photo.png' }) },
+            ],
+          }
+        : item,
+    );
+    await chat.turn('One more?', { files: new Map() });
+    expect(JSON.stringify(lastBody())).not.toContain('"type":"image"');
+    expect(thinkingOf(lastBody())).toEqual([true, false, false]);
+    await chat.turn('And the last one?', { files: new Map() });
+    expect(thinkingOf(lastBody())).toEqual([true, false, false, true]);
   });
 
   it("drops the last step's thinking the turn after, and keeps the steps before it", async () => {
