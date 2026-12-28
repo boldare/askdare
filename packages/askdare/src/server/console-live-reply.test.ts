@@ -966,6 +966,24 @@ describe('endChat', () => {
     expect(await entries()).toEqual([]);
   });
 
+  it("answers deleted for another bot's conversation, and leaves its chat and its entry alone", async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const other = define({ id: 'other' });
+    const side = consoleSide([define(), other]);
+    expect(await side.endChat(other, visitor.conversationId, { target: visitor.target })).toBe(
+      'deleted',
+    );
+    expect(await side.reply(other, visitor.conversationId, replyOf(visitor.target))).toBe(
+      'deleted',
+    );
+    await settled();
+    expect(await notes(visitor.conversationId)).toEqual(['waiting']);
+    expect(await entries()).toEqual([
+      expect.objectContaining({ bot: 'support', target: visitor.target, state: 'waiting' }),
+    ]);
+  });
+
   it('refuses a malformed target and a bot without live chat, and writes nothing', async () => {
     const handler = makeHandler([define()]);
     const visitor = await waiting(handler);
@@ -1196,6 +1214,35 @@ describe('the list of live chats', () => {
     expect(await entries()).toEqual([
       expect.objectContaining({ conversationId: current.conversationId, target: current.target }),
     ]);
+  });
+
+  it('removes the entry when the chat ends from the channel, or for being idle', async () => {
+    const channel = memoryLiveChannel({ secret: 'memory-signing-secret' });
+    // Short, so the visitor's access token outlives the wait.
+    const bot = define({ handoff: { live: { idleMinutes: 5 } } });
+    const handler = makeHandler([bot], { channel });
+    const ended = await waiting(handler);
+    const quiet = await waiting(handler);
+    expect((await entries()).map((each) => each.target).sort()).toEqual(
+      [ended.target, quiet.target].sort(),
+    );
+    // A person ends it in the channel.
+    const ref = channel.refOf(ended.target) ?? '';
+    const response = await handler(
+      await channel.inbound(INBOUND, [{ kind: 'end', ref, id: 'Ev-end' }]),
+    );
+    expect(response.status).toBe(200);
+    await settled();
+    expect(await noted(ended.conversationId)).toEqual({ state: 'ended', target: ended.target });
+    expect((await entries()).map((each) => each.target)).toEqual([quiet.target]);
+    // Nobody writes for idleMinutes: the visitor's next read ends it.
+    expect(
+      await consoleSide([bot], { channel }).reply(bot, quiet.conversationId, replyOf(quiet.target)),
+    ).toBe('stored');
+    await settled();
+    clock += 6 * 60_000;
+    expect((await liveRequest(handler, quiet)).state).toBe('ended');
+    expect(await entries()).toEqual([]);
   });
 
   it("restores a missing entry on the visitor's next read, once per instance", async () => {

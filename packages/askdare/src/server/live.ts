@@ -1156,7 +1156,8 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             readonly openedAt: number;
           }
         | { readonly kind: 'ended'; readonly record: LiveRecord | undefined }
-        | { readonly kind: 'deleted' };
+        /** `gone`: the store has no such conversation. Otherwise it is another bot's. */
+        | { readonly kind: 'deleted'; readonly gone: boolean };
       const controller = new AbortController();
       const { signal } = controller;
       const timer = setTimeout(
@@ -1168,7 +1169,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         result = await retrying(
           async (): Promise<Attempt> => {
             const info = await bounded(signal, conversations.info(conversationId, signal));
-            if (!info || info.botId !== bot.id) return { kind: 'deleted' };
+            if (!info || info.botId !== bot.id) return { kind: 'deleted', gone: !info };
             const found = await bounded(signal, scan(conversationId, { messages: false, signal }));
             const { record, expired, unknown } = await bounded(
               signal,
@@ -1217,8 +1218,12 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       }
       if (result.kind !== 'stored') {
         await claim.release().catch(() => undefined);
+        // Every entry is written for its conversation's own bot, so another bot's conversation has
+        // no entry of this one to correct.
         await (result.kind === 'deleted'
-          ? listOver(bot, conversationId, target, 'ended', 0)
+          ? result.gone
+            ? listOver(bot, conversationId, target, 'ended', 0)
+            : undefined
           : listFound(bot, conversationId, target, result.record));
         return result.kind;
       }
@@ -1254,7 +1259,8 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       type Attempt =
         | { readonly kind: 'ended' }
         | { readonly kind: 'over'; readonly record: LiveRecord | undefined }
-        | { readonly kind: 'deleted' };
+        /** `gone`: the store has no such conversation. Otherwise it is another bot's. */
+        | { readonly kind: 'deleted'; readonly gone: boolean };
       const controller = new AbortController();
       const { signal } = controller;
       const timer = setTimeout(
@@ -1266,7 +1272,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         result = await retrying(
           async (): Promise<Attempt> => {
             const info = await bounded(signal, conversations.info(conversationId, signal));
-            if (!info || info.botId !== bot.id) return { kind: 'deleted' };
+            if (!info || info.botId !== bot.id) return { kind: 'deleted', gone: !info };
             const found = await bounded(signal, scan(conversationId, { messages: false, signal }));
             const { record, expired, unknown } = await bounded(
               signal,
@@ -1317,7 +1323,10 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         await listFound(bot, conversationId, target, result.record);
         return 'ended';
       }
-      await listOver(bot, conversationId, target, 'ended', 0);
+      // As in `reply`: another bot's conversation has no entry of this one.
+      if (result.kind === 'ended' || result.gone) {
+        await listOver(bot, conversationId, target, 'ended', 0);
+      }
       return result.kind;
     },
   };

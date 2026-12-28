@@ -294,6 +294,7 @@ Decision 2's list, in the three stores and `adminStoreContract`. Nothing uses it
 
 The server's part of decisions 1, 2, 5 and 6, with the option table. No user can answer yet: the console's API is task j3, and its Live view j4. Without `admin.console.live`, the handler behaves as before. Where the code departs from the decisions above, or settles what they left open:
 - **A reply carries the chat's target,** as its list entry has it. Another chat's target answers `ended`, so a colleague who answers an old entry never writes into a newer chat of the same conversation.
+- **Another bot's conversation answers `deleted`** to a reply and to an end, which leave the list alone. Every entry is written for its conversation's own bot, so the entry there is that bot's. A conversation the store no longer has gets its entry removed.
 - **A duplicate in flight answers `busy`.** The page's ID is claimed for 10 minutes. The same ID again answers `stored` once a mark in the limits store says the first was stored, and `busy` before that. A reply that finds nothing to store releases its claim, so the page can send it again.
 - **A reply's text is never cut.** Control characters are removed and the text trimmed, as a channel's text is, and then a text that is empty or longer than 4,000 UTF-16 code units is refused.
 - **A reply and an end each race their 10 seconds.** A reply cut off after its append answers `busy`, and sending it again may store it twice.
