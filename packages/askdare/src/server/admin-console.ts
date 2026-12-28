@@ -33,6 +33,7 @@ import {
   SECRET_ACCESS,
   scopedReads,
 } from './admin-roles';
+import type { ConsoleLive } from './console-live';
 import { createEvalRoute, type EvalRoute, resolveEvalOptions } from './eval';
 import { explain } from './explain';
 import type { HandlerConfig } from './handler';
@@ -429,6 +430,8 @@ export interface AdminConsoleDependencies {
    * `onHandoff` (when it has one) and no `onLead`, counted as the console's.
    */
   readonly playgroundHandoffs: (preview: (report: ChatHandoffReport) => void) => Handoffs;
+  /** Live chat answered from the console (ADR-0055), only with `admin.console.live`. */
+  readonly live?: ConsoleLive | undefined;
 }
 
 type Session = AdminGrant & { readonly expiresAt: number };

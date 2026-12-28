@@ -74,6 +74,14 @@ import {
 } from './approvals';
 import { createAvailability, hidesOffer, watchAvailability } from './availability';
 import {
+  type ConsoleLive,
+  consoleLiveWarnings,
+  type LiveConsole,
+  liveConsole,
+  overdueChats,
+  type ResolvedConsoleLive,
+} from './console-live';
+import {
   documentLanguage,
   type EmbedAssets,
   type EmbedView,
@@ -156,14 +164,21 @@ export interface HandlerConfig {
   readonly onTranscript?: ((report: ChatTranscriptReport) => void | Promise<void>) | undefined;
   /**
    * Receives requests for a person (ADR-0030), awaited with a 10-second deadline; a throw is a
-   * failed delivery. Required when a bot turns handoff on.
+   * failed delivery. Required when a bot turns handoff on, unless `liveChannel` takes its requests,
+   * or `consoleLive` answers a bot with `handoff.live`. Without `liveChannel`, it is also the notice
+   * of `consoleLive` by default.
    */
   readonly onHandoff?: HandoffTransport | undefined;
   /**
-   * Where live chats happen (ADR-0044): required by a bot with `handoff.live`. Bots without it
-   * use `onHandoff` when it is set, and the channel's one-way post otherwise.
+   * Where live chats happen (ADR-0044): a bot with `handoff.live` needs it or `consoleLive`. Bots
+   * without it use `onHandoff` when it is set, and the channel's one-way post otherwise.
    */
   readonly liveChannel?: LiveChannel | undefined;
+  /**
+   * Live chat answered from the admin console (ADR-0055), resolved from `admin.console.live`.
+   * Needs `admin.writer` with a store that has `liveChats`.
+   */
+  readonly consoleLive?: ResolvedConsoleLive | undefined;
   /**
    * Receives sent forms (ADR-0031), after the response; a throw goes to `onError` by name.
    * Required when a bot offers forms to the model.
@@ -470,15 +485,56 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       );
     }
   }
-  for (const bot of config.bots) {
-    // A live chat nobody can join would leave the bot silent until it is missed (ADR-0044).
-    if (bot.handoff?.live && !config.liveChannel) {
+  const consoleLive = config.consoleLive;
+  const adminStore = config.admin?.writer?.store;
+  if (consoleLive) {
+    // The list of live chats lives in the admin store (ADR-0055, decision 2).
+    if (!adminStore) {
       throw new TypeError(
-        `[askdare] Bot "${bot.id}" turns live chat on (handoff.live), but createChatHandler has no liveChannel. Pass one, such as slackLiveChannel().`,
+        '[askdare] admin.console.live needs admin.store, which keeps the list of live chats.',
       );
     }
+    if (!adminStore.liveChats) {
+      throw new TypeError(
+        `[askdare] admin.console.live needs an admin store with liveChats, and the admin store "${adminStore.name}" has none. Update its package, or use one that has it, such as postgresAdminStore().`,
+      );
+    }
+    if (config.liveChannel?.name === 'console') {
+      throw new TypeError(
+        '[askdare] liveChannel.name can\'t be "console" with admin.console.live: the targets of the chats only the console answers start with console:.',
+      );
+    }
+  }
+  for (const bot of config.bots) {
+    const liveChat = bot.handoff?.live;
+    // A live chat nobody can join would leave the bot silent until it is missed (ADR-0044).
+    if (liveChat && !config.liveChannel && !consoleLive) {
+      throw new TypeError(
+        `[askdare] Bot "${bot.id}" turns live chat on (handoff.live), but createChatHandler has neither a liveChannel nor admin.console.live. Pass a liveChannel, such as slackLiveChannel(), or set admin.console.live.`,
+      );
+    }
+    if (liveChat && consoleLive && !config.liveChannel) {
+      // Only the console answers: ADR-0055, decision 9.
+      if (liveChat.wholeConversation) {
+        throw new TypeError(
+          `[askdare] Bot "${bot.id}" turns handoff.live.wholeConversation on, which needs a liveChannel. The admin console reads the whole conversation itself.`,
+        );
+      }
+      // The console can't show contact details: askdare stores no form values (ADR-0031).
+      if (bot.handoff?.form && !consoleLive.notice) {
+        throw new TypeError(
+          `[askdare] Bot "${bot.id}" asks for contact details in a handoff form, but only the admin console answers its live chats, and nothing would receive them. Pass onHandoff, such as emailHandoff(), and leave admin.console.live.notify unset, or set admin.console.live.notify to a function.`,
+        );
+      }
+      const message = bot.handoff?.unavailable?.form;
+      if (message && !config.onLead && !config.onHandoff && !consoleLive.notice) {
+        throw new TypeError(
+          `[askdare] Bot "${bot.id}" takes a message in the form "${message.name}" while nobody is available, but nothing would receive it. Pass onLead or onHandoff, or set admin.console.live.notify.`,
+        );
+      }
+    }
     // A request nobody receives would tell the visitor it was sent (ADR-0030, ADR-0031).
-    if (bot.handoff && !config.onHandoff && !config.liveChannel) {
+    if (bot.handoff && !config.onHandoff && !config.liveChannel && !(liveChat && consoleLive)) {
       throw new TypeError(
         `[askdare] Bot "${bot.id}" turns handoff on, but createChatHandler has no onHandoff. Pass one, such as webhookHandoff() or emailHandoff().`,
       );
@@ -505,17 +561,31 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       );
     }
   }
-  const live: LiveChats | undefined = config.liveChannel
-    ? createLiveChats({
-        channel: config.liveChannel,
-        conversations: config.conversations,
-        limits: config.limits,
-        tokens: config.tokens,
-        bots,
-        onError: report,
-        waitUntil: config.waitUntil,
-      })
-    : undefined;
+  const consoleChats = consoleLive ? adminStore?.liveChats : undefined;
+  const seat: LiveConsole | undefined =
+    consoleLive && consoleChats && config.admin?.writer
+      ? liveConsole(consoleLive, config.admin.writer, consoleChats, report)
+      : undefined;
+  // Said once here, and by `askdare doctor` on every run.
+  const consoleWarnings = consoleLive
+    ? consoleLiveWarnings(config.bots, config.admin?.console?.allow, consoleLive.role)
+    : [];
+  for (const warning of consoleWarnings) {
+    console.warn(`[askdare] ${warning.title} ${warning.fix ?? ''}`.trimEnd());
+  }
+  const live: LiveChats | undefined =
+    config.liveChannel || seat
+      ? createLiveChats({
+          channel: config.liveChannel,
+          console: seat,
+          conversations: config.conversations,
+          limits: config.limits,
+          tokens: config.tokens,
+          bots,
+          onError: report,
+          waitUntil: config.waitUntil,
+        })
+      : undefined;
   /** The live state of a conversation of a bot with live chat, timeouts applied (ADR-0044). */
   const liveStatus = async (bot: Bot, conversationId: string, signal?: AbortSignal) =>
     bot.handoff?.live && live ? live.status(bot, conversationId, signal) : undefined;
@@ -830,14 +900,26 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     names: bot.handoff?.live?.names === true,
   });
 
-  // The one function that asks `handoff.available` (ADR-0056), for every path that needs it.
-  const availability = createAvailability({ onError: report });
+  // The one function that asks `handoff.available` (ADR-0056), for every path that needs it, and
+  // the console's desk for the bots it answers (ADR-0055, decision 6).
+  const availability = createAvailability({
+    onError: report,
+    console:
+      seat && consoleChats
+        ? {
+            serves: (bot) => bot.handoff?.live !== undefined,
+            offer: seat.options.offer,
+            desk: (bot, signal) => consoleChats.desk(bot, signal),
+          }
+        : undefined,
+  });
 
   const handoffSetup: HandoffsConfig = {
     limits: config.limits,
     conversations: config.conversations,
     onHandoff: config.onHandoff,
     live,
+    console: seat,
     onLead: config.onLead,
     onError: report,
     waitUntil: config.waitUntil,
@@ -1772,6 +1854,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const { found, status } = await live.read(bot, conversationId, {
       after: body.after,
       signal,
+      repair: true,
     });
     return jsonResponse({
       // Out of reach, the chat is taken as going on: the bot is silent meanwhile.
@@ -1804,7 +1887,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
 
   /** `POST <basePath>/handoff/<name>`: the live channel's vendor, verified by `receive` only. */
   const receiveLive = async (request: Request): Promise<Response> => {
-    if (!live) throw new AskdareError('not_found');
+    if (!live?.channel) throw new AskdareError('not_found');
     return live.inbound(request, config.clientIp(request));
   };
 
@@ -1936,6 +2019,35 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
    * callers that know CHAT_SECRET; one run at a time, since each makes a few OpenAI requests.
    */
   let doctorRunning = false;
+
+  /** `askdare doctor`'s checks of `admin.console.live` (ADR-0055), shown with every bot's. */
+  const consoleChecks = (): DoctorCheck[] => {
+    const channel = config.liveChannel;
+    return [
+      ...(channel && typeof channel.post !== 'function'
+        ? [
+            {
+              status: 'warn' as const,
+              title: `The live channel "${channel.name}" has no post(), so its threads won't show the console's replies.`,
+              fix: "Update the channel's package, or answer each chat in one place.",
+            },
+          ]
+        : []),
+      ...consoleWarnings,
+      // The list and who takes chats would differ from one instance to the next.
+      ...(!config.development && adminStore?.name === 'memory'
+        ? [
+            {
+              status: 'fail' as const,
+              title:
+                'admin.console.live keeps its list of live chats, and who takes them, in the memory admin store, and every instance has its own.',
+              fix: 'Use postgresAdminStore() from @boldare/askdare-postgres, or upstashAdminStore() from @boldare/askdare-upstash.',
+            },
+          ]
+        : []),
+    ];
+  };
+
   const runDoctor = async (request: Request): Promise<Response> => {
     await (await config.tokens()).verifyDoctor(bearerToken(request));
     return jsonResponse(await doctorReport(), 200, NO_STORE);
@@ -1978,6 +2090,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           )),
         );
       }
+      // And what live chat from the admin console needs of them (ADR-0055).
+      if (consoleLive) storeChecks.push(...consoleChecks());
       // And the file store: its checks, and no test upload to OpenAI (ADR-0037, decision 9).
       if (config.files) storeChecks.push(...(await fileStoreChecks(config.files)));
       // Every bot can resume, so the turn log's warning goes with the stores' (ADR-0027).
@@ -1995,6 +2109,16 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       const transportChecks = config.bots.some(usesTransport)
         ? await handoffChecks(config.onHandoff)
         : [];
+      // So is the notice of the bots the console answers, often the same transport.
+      const servedByConsole = (bot: Bot): boolean =>
+        consoleLive !== undefined && bot.handoff?.live !== undefined && (only?.(bot.id) ?? true);
+      const notice = consoleLive?.notice;
+      const noticeChecks =
+        notice && config.bots.some(servedByConsole)
+          ? notice === config.onHandoff && config.bots.some(usesTransport)
+            ? transportChecks
+            : await handoffChecks(notice)
+          : [];
       const bots: DoctorReport['bots'][number][] = [];
       for (const bot of config.bots) {
         if (only && !only(bot.id)) continue;
@@ -2033,7 +2157,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 {
                   status: 'ok' as const,
                   title: bot.handoff.live
-                    ? `Live chat is on, through the live channel "${config.liveChannel?.name}".`
+                    ? consoleLive
+                      ? config.liveChannel
+                        ? `Live chat is on, answered through the live channel "${config.liveChannel.name}" and the admin console.`
+                        : 'Live chat is on, answered from the admin console.'
+                      : `Live chat is on, through the live channel "${config.liveChannel?.name}".`
                     : config.onHandoff
                       ? 'Handoff is on, and onHandoff receives the requests.'
                       : `Handoff is on, and the live channel "${config.liveChannel?.name}" receives the requests.`,
@@ -2042,6 +2170,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
             : []),
           ...messageFormChecks(bot),
           ...(usesTransport(bot) ? transportChecks : []),
+          ...(servedByConsole(bot) ? noticeChecks : []),
           ...(offersForms(bot)
             ? [
                 {
@@ -2095,6 +2224,27 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     }
   };
 
+  // What the console's API answers live chats with (ADR-0055), only with `admin.console.live`.
+  const consoleLiveApi: ConsoleLive | undefined =
+    seat && live && consoleChats
+      ? {
+          options: seat.options,
+          chats: consoleChats,
+          bots: config.bots.filter((bot) => bot.handoff?.live).map((bot) => bot.id),
+          reply: live.reply,
+          end: live.endChat,
+          overdue: overdueChats({
+            live,
+            conversations: config.conversations,
+            bots,
+            list: seat.list,
+            onError: report,
+          }),
+        }
+      : undefined;
+  // The playground opens no chat, so it asks the bot's own `available` only, never the desk.
+  const playgroundAvailability = createAvailability({ onError: report });
+
   // Off by default: without `admin.console`, its paths answer 404 like any unknown path.
   const consoleOptions = config.admin?.console;
   const adminConsole =
@@ -2107,14 +2257,18 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           report,
           doctor: doctorReport,
           deleteConversation: deleteOwned,
+          live: consoleLiveApi,
           // The playground's handoffs reach a preview instead of the app's hooks, and count as
           // the console's (ADR-0032, "As built").
           playgroundHandoffs: (preview) =>
             createHandoffs({
               ...handoffSetup,
               // Never a live chat: the playground's requests reach the preview only.
-              onHandoff: config.onHandoff || config.liveChannel ? preview : undefined,
+              onHandoff:
+                config.onHandoff || config.liveChannel || consoleLive ? preview : undefined,
               live: undefined,
+              console: undefined,
+              availability: playgroundAvailability,
               onLead: undefined,
               source: 'console',
             }),
@@ -2154,7 +2308,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       if (path === '/feedback') return submitFeedback(request);
       if (path === '/handoff') return requestHandoff(request);
       if (path === '/live') return readLive(request);
-      if (live && path === `/handoff/${live.channel.name}`) return receiveLive(request);
+      if (live?.channel && path === `/handoff/${live.channel.name}`) return receiveLive(request);
       if (path === '/forms') return submitForm(request);
       if (path === '/attachments') return uploadAttachment(request);
       if (path === '/transcriptions') return transcribe(request);

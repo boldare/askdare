@@ -1,14 +1,23 @@
 /**
  * Core's writes to the admin store (ADR-0032, decision 3): the turn, rating and transcript records
- * and the handoff and lead counts, from the same values the hooks get, after the response. A write
- * never delays or fails a turn; a failure goes to `onError` by its error's class name, never its
- * message, which could quote what was written.
+ * and the handoff and lead counts, from the same values the hooks get, after the response, and the
+ * list of live chats (ADR-0055). A write never delays or fails a turn; a failure goes to `onError`
+ * by its error's class name, never its message, which could quote what was written.
  */
-import type { AdminCountEvent, AdminRatingRecord, AdminSource, AdminStore } from '../admin/port';
+import type {
+  AdminCountEvent,
+  AdminLiveChat,
+  AdminRatingRecord,
+  AdminSource,
+  AdminStore,
+} from '../admin/port';
 import type { Bot } from '../bot/define-bot';
 import { AskdareError } from '../errors';
 import { addUsage } from '../usage';
 import { hookError, type TurnRecordInput } from './stream-turn';
+
+/** How long one write to the list of live chats may take. */
+const LIVE_CHAT_WRITE_MS = 10_000;
 
 export interface AdminWriter {
   readonly store: AdminStore;
@@ -19,6 +28,13 @@ export interface AdminWriter {
   rating(record: AdminRatingRecord): Promise<void>;
   /** A handoff once its outcome is final, or a lead handed to `onLead` (ADR-0032, decision 6). */
   count(event: AdminCountEvent): Promise<void>;
+  /**
+   * Writes an entry of the list of live chats (ADR-0055, decision 2), within 10 seconds. Nothing
+   * without a store that has the list.
+   */
+  putLiveChat(chat: AdminLiveChat): Promise<void>;
+  /** Removes the entry of a chat that ended, within 10 seconds. */
+  removeLiveChat(conversationId: string, target: string): Promise<void>;
 }
 
 /**
@@ -56,6 +72,16 @@ export function adminWriter(
       );
     }
   };
+  /** A write to the list, given up after its deadline even when the store ignores the signal. */
+  const listWrite = (work: (signal: AbortSignal) => Promise<void>): Promise<void> =>
+    guarded('live chat', async () => {
+      const signal = AbortSignal.timeout(LIVE_CHAT_WRITE_MS);
+      const late = new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      late.catch(() => undefined);
+      await Promise.race([work(signal), late]);
+    });
 
   return {
     store,
@@ -128,5 +154,15 @@ export function adminWriter(
     rating: (record) => guarded('rating', () => store.recordRating(record, write)),
 
     count: (event) => guarded(event.kind, () => store.count(event)),
+
+    putLiveChat: (chat) =>
+      listWrite(async (signal) => {
+        await store.liveChats?.put(chat, { ...write, signal });
+      }),
+
+    removeLiveChat: (conversationId, target) =>
+      listWrite(async (signal) => {
+        await store.liveChats?.remove(conversationId, target, signal);
+      }),
   };
 }

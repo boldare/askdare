@@ -182,4 +182,18 @@ describe("text askdare didn't write", () => {
     expect(await textOf({ identity, contact: { email: 'eve@example.com' } })).toContain(heading);
     expect(await textOf({ contact: { email: 'ada@example.com' } })).toContain(heading);
   });
+
+  it('says that a visitor is waiting in a live chat now, with the link to the console', async () => {
+    const url = 'https://console.example.com/admin';
+    const linked = await textOf({ live: { url } });
+    expect(linked.split('\n').slice(0, 3)).toEqual([
+      'A visitor is waiting in a live chat now.',
+      `Answer in the admin console: ${url}`,
+      '',
+    ]);
+    expect(linked).not.toContain('A visitor asked to talk to a person.');
+    const bare = await textOf({ live: {} });
+    expect(bare.split('\n').slice(0, 2)).toEqual(['A visitor is waiting in a live chat now.', '']);
+    expect(bare).not.toContain('admin console');
+  });
 });

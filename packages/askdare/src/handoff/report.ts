@@ -62,6 +62,11 @@ export interface ChatHandoffReport {
    * `content: 'transcript'` only.
    */
   readonly transcript?: readonly ChatHandoffMessage[] | undefined;
+  /**
+   * Set when the request opens a live chat in an app with `admin.console.live` (ADR-0055): the
+   * visitor is waiting now. `url` is the page where the team answers, from that option.
+   */
+  readonly live?: { readonly url?: string | undefined } | undefined;
 }
 
 /** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */

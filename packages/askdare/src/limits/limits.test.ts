@@ -1103,3 +1103,45 @@ describe('web search (ADR-0038)', () => {
     expect(await counter.left()).toBe(0);
   });
 });
+
+describe("the admin console's replies (ADR-0055)", () => {
+  it('claims a reply once for 10 minutes, and a release lets it be claimed again', async () => {
+    const { limits, advance } = setup();
+    const claim = await limits.claimConsoleReply('key-1');
+    expect(claim).toBeDefined();
+    expect(await limits.claimConsoleReply('key-1')).toBeUndefined();
+    await claim?.release();
+    expect(await limits.claimConsoleReply('key-1')).toBeDefined();
+    expect(await limits.claimConsoleReply('key-2')).toBeDefined();
+    advance(10 * 60_000);
+    expect(await limits.claimConsoleReply('key-1')).toBeDefined();
+  });
+
+  it('remembers a stored reply for 10 minutes', async () => {
+    const { limits, advance } = setup();
+    expect(await limits.consoleReplyStored('key-1')).toBe(false);
+    await limits.markConsoleReply('key-1');
+    expect(await limits.consoleReplyStored('key-1')).toBe(true);
+    expect(await limits.consoleReplyStored('key-2')).toBe(false);
+    advance(10 * 60_000);
+    expect(await limits.consoleReplyStored('key-1')).toBe(false);
+  });
+
+  it('takes 60 replies a minute per subject, and nothing while the kill switch is on', async () => {
+    const { limits, advance, disable } = setup();
+    for (let index = 0; index < 60; index += 1) await limits.takeConsoleReply('subject-1');
+    await expect(limits.takeConsoleReply('subject-1')).rejects.toMatchObject({
+      code: 'rate_limited',
+    });
+    await limits.takeConsoleReply('subject-2');
+    advance(60_000);
+    await limits.takeConsoleReply('subject-1');
+    disable();
+    await expect(limits.takeConsoleReply('subject-2')).rejects.toMatchObject({
+      code: 'bot_unavailable',
+    });
+    await expect(limits.claimConsoleReply('key-3')).rejects.toMatchObject({
+      code: 'bot_unavailable',
+    });
+  });
+});

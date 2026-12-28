@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { memoryAdminStore } from '../admin/memory';
 import { defineBot } from '../bot/define-bot';
 import { memoryConversations } from '../conversations/memory';
 import { withHistory } from '../conversations/provider-history';
@@ -822,5 +823,74 @@ describe('the provider option (ADR-0042)', () => {
     expect(() =>
       createChatHandler({ bots: [orBot], conversations, provider: 'openrouter' as never }),
     ).toThrow(/openRouter\(\)/);
+  });
+});
+
+describe('admin.console.live (ADR-0055)', () => {
+  const liveBot = defineBot({
+    id: 'support',
+    model: 'test-model',
+    instructions: 'Be brief.',
+    handoff: { live: true },
+  });
+
+  it('is checked when the route loads, naming the option', () => {
+    const conversations = memoryConversations();
+    const load = (live: unknown) => () =>
+      createChatHandler({
+        bots: [liveBot],
+        conversations,
+        admin: { store: memoryAdminStore(), console: { live: live as boolean } },
+      });
+    const refused: [unknown, string][] = [
+      [{ role: 'viewer' }, 'admin.console.live.role'],
+      [{ notify: 'email' }, 'admin.console.live.notify'],
+      [{ url: 'http://console.example.com/admin' }, 'admin.console.live.url'],
+      [{ offer: 'sometimes' }, 'admin.console.live.offer'],
+      [{ checkSeconds: 2 }, 'admin.console.live.checkSeconds'],
+      [{ sessionHours: 25 }, 'admin.console.live.sessionHours'],
+      [{ onAction: 1 }, 'admin.console.live.onAction'],
+      [{ checkSecond: 5 }, 'admin.console.live.checkSecond'],
+    ];
+    for (const [value, option] of refused) {
+      expect(load(value), option).toThrow(TypeError);
+      expect(load(value), option).toThrow(option);
+    }
+    expect(load(true)).not.toThrow();
+    expect(
+      load({ url: 'https://console.example.com/admin', checkSeconds: 3, sessionHours: false }),
+    ).not.toThrow();
+  });
+
+  it('needs admin.store, with the list of live chats', () => {
+    const conversations = memoryConversations();
+    expect(() =>
+      createChatHandler({ bots: [liveBot], conversations, admin: { console: { live: true } } }),
+    ).toThrow(/admin\.console\.live needs admin\.store/);
+    expect(() =>
+      createChatHandler({
+        bots: [liveBot],
+        conversations,
+        admin: {
+          store: { ...memoryAdminStore(), liveChats: undefined },
+          console: { live: true },
+        },
+      }),
+    ).toThrow(/liveChats/);
+  });
+
+  it('starts a live bot without a liveChannel only with the option', () => {
+    const conversations = memoryConversations();
+    expect(() => createChatHandler({ bots: [liveBot], conversations })).toThrow(
+      /liveChannel[\s\S]*admin\.console\.live/,
+    );
+    expect(() =>
+      createChatHandler({
+        bots: [liveBot],
+        conversations,
+        admin: { store: memoryAdminStore(), console: { live: true } },
+      }),
+    ).not.toThrow();
+    expect(warnLog).not.toHaveBeenCalled();
   });
 });

@@ -43,6 +43,7 @@ import {
   createAvailability,
   settleWithin,
 } from './availability';
+import { consoleTarget, type LiveConsole } from './console-live';
 import { earlierConversation, type OpenRead, type TranscriptPage } from './earlier-conversation';
 import { handoffWords } from './handoff-words';
 import { isActive, type LiveChats } from './live';
@@ -81,10 +82,16 @@ export interface HandoffsConfig {
   /** Where the admin store's counts say they came from: `console` for the playground's. */
   readonly source?: AdminSource | undefined;
   /**
-   * The live channel (ADR-0044): live chats for bots with `handoff.live`, and the one-way post
-   * for other bots when there is no `onHandoff`.
+   * Live chats (ADR-0044) for bots with `handoff.live`, and the live channel's one-way post for
+   * other bots when there is no `onHandoff`.
    */
   readonly live?: LiveChats | undefined;
+  /**
+   * `admin.console.live` (ADR-0055). A bot with `handoff.live` is then console-served: its report
+   * carries `live`, the notice hears of its chat, a chat opens for the console when no channel
+   * can take it and someone is there, and the list gets its entry.
+   */
+  readonly console?: LiveConsole | undefined;
   /**
    * The bot's input checks for a text the visitor sent in a form (ADR-0022, amended): what the
    * model may read instead, or a throw when they blocked it. Reports its own failures.
@@ -423,20 +430,86 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
 
   const available = config.availability ?? createAvailability({ onError: config.onError });
 
+  /** `admin.console.live` for a bot whose live chats the console answers (ADR-0055). */
+  const consoleOf = (bot: Bot): LiveConsole | undefined =>
+    bot.handoff?.live ? config.console : undefined;
+
+  /** The hook's name in `onError`'s report: `onHandoff` is the notice unless `notify` is set. */
+  const noticeName = (served: LiveConsole): string =>
+    served.options.notice === config.onHandoff ? 'onHandoff' : 'admin.console.live.notify';
+
   /**
    * Hands the report to `onHandoff` within its deadline, or without one to the live channel's
-   * one-way post: whether it arrived.
+   * one-way post: whether it arrived. For a console-served bot, `notify` takes it when neither is
+   * there, and a missing channel is never called.
    */
-  const deliver = async (report: ChatHandoffReport): Promise<boolean> => {
+  const deliver = async (bot: Bot, report: ChatHandoffReport): Promise<boolean> => {
     const live = config.live;
+    const served = consoleOf(bot);
+    const channel = served ? live?.channel : live;
     const hook =
-      config.onHandoff ?? (live ? (each: ChatHandoffReport) => live.post(each) : undefined);
+      config.onHandoff ??
+      (channel && live ? (each: ChatHandoffReport) => live.post(each) : undefined) ??
+      served?.options.notice;
     if (!hook) return false;
     return within(
       HANDOFF_DEADLINE_MS,
       () => hook(report),
-      (error) => reportHook('onHandoff', error),
+      (error) =>
+        reportHook(
+          served && hook === served.options.notice ? noticeName(served) : 'onHandoff',
+          error,
+        ),
     );
+  };
+
+  /**
+   * Opens a live chat. For a console-served bot (ADR-0055, decisions 1 and 5): with a channel, its
+   * `open()` with the notice beside it, and the console's target when the channel fails and
+   * someone takes chats. Without one, the notice first, then the console's target, unless the
+   * notice failed and nobody takes chats. Undefined when the chat didn't open.
+   */
+  const openLive = async (
+    bot: Bot,
+    live: LiveChats,
+    report: ChatHandoffReport,
+  ): Promise<{ readonly target: string; readonly at: number } | undefined> => {
+    const served = consoleOf(bot);
+    if (!served) return live.open(bot, report);
+    const notice = served.options.notice;
+    const tell = async (): Promise<boolean> =>
+      notice
+        ? within(
+            HANDOFF_DEADLINE_MS,
+            () => notice(report),
+            (error) => reportHook(noticeName(served), error),
+          )
+        : true;
+    const forConsole = () => ({ target: consoleTarget(), at: Date.now() });
+    if (live.channel) {
+      const [opened] = await Promise.all([live.open(bot, report), tell()]);
+      if (opened) return opened;
+      return (await served.attended(bot)) ? forConsole() : undefined;
+    }
+    // Nobody would hear of a chat whose notice failed, unless someone has the console open.
+    if (!(await tell()) && !(await served.attended(bot))) return undefined;
+    return forConsole();
+  };
+
+  /** A noted chat's entry on the console's list, after its `waiting` note, never before it. */
+  const listWaiting = (bot: Bot, conversationId: string, chat: OpenedChat): void => {
+    const served = consoleOf(bot);
+    if (!served) return;
+    const at = Math.floor(chat.at);
+    const work = served.list.putLiveChat({
+      bot: bot.id,
+      conversationId,
+      target: chat.target,
+      state: 'waiting',
+      openedAt: at,
+      activityAt: at,
+    });
+    config.waitUntil?.(work);
   };
 
   /** Hands a lead to `onLead`; `await` decides whether its outcome is waited for. */
@@ -464,6 +537,8 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     extra: {
       readonly available: boolean;
       readonly contact?: Readonly<Record<string, string | boolean>> | undefined;
+      /** `admin.console.live` when the request opens a live chat for a console-served bot. */
+      readonly live?: LiveConsole | undefined;
     },
   ): Promise<MadeReport> => {
     const content = bot.handoff?.content ?? 'none';
@@ -484,6 +559,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     }
     // Exactly role and text: an author never reaches the report.
     const transcript = read?.reported.map(({ role, text }) => ({ role, text }));
+    const url = extra.live?.options.url;
     const report: ChatHandoffReport = {
       id: handoff.id,
       bot: bot.id,
@@ -499,6 +575,8 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       ...(extra.contact ? { contact: extra.contact } : {}),
       ...(summary ? { summary } : {}),
       ...(transcript ? { transcript } : {}),
+      // Only with `admin.console.live`: without it, the report stays as it was.
+      ...(extra.live ? { live: url ? { url } : {} } : {}),
     };
     return { report, read };
   };
@@ -594,15 +672,16 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       {
         available: true,
         ...(email ? { contact: { email } } : {}),
+        live: consoleOf(bot),
       },
     );
     if (handoff.live && config.live) {
-      const opened = await config.live.open(bot, report);
+      const opened = await openLive(bot, config.live, report);
       if (!opened) return finish('failed');
       count(bot, visitor, 'waiting');
       return { state: 'waiting', live: { ...opened, report, read } };
     }
-    return finish((await deliver(report)) ? 'sent' : 'failed');
+    return finish((await deliver(bot, report)) ? 'sent' : 'failed');
   };
 
   /** A form's fresh handle after a reload, or for the button while it is still open. */
@@ -723,6 +802,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           // Retried for a while: the note is the live chat, and an append may meet a busy store.
           if (chat && (await noteLive(conversationId, [waitingNote(chat)]))) {
             postEarlier(bot, conversationId, chat);
+            listWaiting(bot, conversationId, chat);
           }
         },
       };
@@ -755,6 +835,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
         if (result.live) {
           if (await noteLive(conversationId, [waitingNote(result.live)])) {
             postEarlier(bot, conversationId, result.live);
+            listWaiting(bot, conversationId, result.live);
           }
         } else {
           await note(
@@ -825,7 +906,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           await note(conversationId, [...sent, ...(await checkedValues)]);
           return { kind: 'sent' };
         }
-        const unavailable = grant.purpose === 'message';
+        const served = consoleOf(bot);
         let state: FinalState;
         let opened: HandoffResult['live'];
         return await holding(bot, conversationId, async (): Promise<FormSubmission> => {
@@ -835,6 +916,11 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
             await note(conversationId, [...sent, ...(await checkedValues)]);
             return { kind: 'sent', handoff: current };
           }
+          // A console-served bot asks again, since the form can come long after it was shown:
+          // with nobody there now, it is kept as a message (ADR-0055, decision 6).
+          const unavailable =
+            grant.purpose === 'message' ||
+            (served !== undefined && !(await available(bot, reporter)));
           const saved = async (why: 'unavailable' | 'failed'): Promise<boolean> =>
             lead(
               await leadReport({
@@ -849,12 +935,13 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
             handoffReport(tokens, bot, reporter, conversationId, handoff, {
               available: availableNow,
               contact: checked.values,
+              live: availableNow ? served : undefined,
             });
           const report = async (availableNow: boolean) => (await made(availableNow)).report;
           const live = bot.handoff?.live ? config.live : undefined;
           if (!unavailable && live) {
             const { report: liveReport, read } = await made(true);
-            const chat = await live.open(bot, liveReport);
+            const chat = await openLive(bot, live, liveReport);
             opened = chat && { ...chat, report: liveReport, read };
             state = opened
               ? 'waiting'
@@ -862,7 +949,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
                 ? 'saved'
                 : 'failed';
           } else if (!unavailable) {
-            state = (await deliver(await report(true)))
+            state = (await deliver(bot, await report(true)))
               ? 'sent'
               : config.onLead && (await saved('failed'))
                 ? 'saved'
@@ -870,7 +957,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           } else if (config.onLead) {
             state = (await saved('unavailable')) ? 'saved' : 'failed';
           } else {
-            state = (await deliver(await report(false))) ? 'saved' : 'failed';
+            state = (await deliver(bot, await report(false))) ? 'saved' : 'failed';
           }
           count(bot, visitor, state);
           // The values right after the sent note, which is where the history looks for them.
@@ -879,6 +966,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           if (opened) {
             if (await noteLive(conversationId, [...items, waitingNote(opened)])) {
               postEarlier(bot, conversationId, opened);
+              listWaiting(bot, conversationId, opened);
             }
           } else {
             await note(conversationId, items);

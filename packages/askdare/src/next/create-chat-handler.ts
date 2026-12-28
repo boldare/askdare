@@ -43,6 +43,10 @@ import type { TurnEventLog } from '../resume/turn-log';
 import { createIdentityVerifier, type IdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { type AdminWriter, adminWriter } from '../server/admin-records';
+import {
+  type ChatHandlerAdminConsoleLiveOptions,
+  resolveConsoleLive,
+} from '../server/console-live';
 import { type EvalOptions, resolveEvalOptions } from '../server/eval';
 import { explain, TROUBLESHOOTING } from '../server/explain';
 import type { ChatFeedbackReport } from '../server/feedback-report';
@@ -145,14 +149,17 @@ export interface ChatHandlerOptions {
    * Receives each request for a person (ADR-0030), such as `webhookHandoff()` or `emailHandoff()`.
    * Awaited, with a 10-second deadline: what it does decides what the visitor sees, and a throw or
    * the deadline means the request failed (`onError` gets the error's name only). Required when a
-   * bot turns `handoff` on. The report carries contact details: treat it as personal data.
+   * bot turns `handoff` on, unless `liveChannel` takes its requests, or `admin.console.live`
+   * answers a bot with `handoff.live`. Without `liveChannel`, it is also the notice of
+   * `admin.console.live` unless `notify` says otherwise. The report carries contact details: treat
+   * it as personal data.
    */
   readonly onHandoff?: HandoffTransport;
   /**
    * Where live chats happen (ADR-0044), such as `slackLiveChannel()` from `@boldare/askdare-slack`.
-   * Required when a bot sets `handoff.live`. Its vendor calls `POST <basePath>/handoff/<name>`,
-   * which only the channel's `receive` authenticates. Bots without `live` use `onHandoff` when
-   * it is set, and this channel's one-way post otherwise.
+   * A bot with `handoff.live` needs it or `admin.console.live`. Its vendor calls
+   * `POST <basePath>/handoff/<name>`, which only the channel's `receive` authenticates. Bots without
+   * `live` use `onHandoff` when it is set, and this channel's one-way post otherwise.
    */
   readonly liveChannel?: LiveChannel;
   /**
@@ -250,6 +257,13 @@ export interface ChatHandlerAdminConsoleOptions {
   readonly allow?: readonly string[] | Readonly<Record<string, AdminRole | ChatHandlerAdminUser>>;
   /** The stage 2 dashboard, such as `adminDashboard()` from `@boldare/askdare-admin`. Needs `store`. */
   readonly dashboard?: AdminDashboard;
+  /**
+   * Live chat answered from the console (ADR-0055), off unless set: `true` for every default, or
+   * an object of options. It lets console users write to visitors, for the bots with
+   * `handoff.live`. Needs `store` with `liveChats`. A value out of range or an unknown key stops
+   * the route from loading.
+   */
+  readonly live?: boolean | ChatHandlerAdminConsoleLiveOptions;
 }
 
 /** One server error, as `onError` receives it. */
@@ -497,6 +511,11 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   if (consoleOptions?.dashboard && !adminOptions?.store) {
     throw new TypeError('[askdare] admin.console.dashboard needs admin.store.');
   }
+  // The handler checks what it needs of the stores, the channel and the bots.
+  const consoleLive = resolveConsoleLive(consoleOptions?.live, {
+    onHandoff: options.onHandoff,
+    liveChannel: options.liveChannel !== undefined,
+  });
   // Whether ADMIN_SECRET or `allow` is set, and `allow` itself, are checked by the console on its
   // first request, like the other secrets, so `next build` never needs them.
   const trustProxy = options.limits?.trustProxy ?? 'auto';
@@ -563,6 +582,11 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     // Neither: a failure is a state the visitor sees, and goes to onError by name.
     onHandoff: options.onHandoff,
     liveChannel: options.liveChannel,
+    // `onAction` can't break the console's request: a throw is logged by its name only.
+    consoleLive: consoleLive && {
+      ...consoleLive,
+      onAction: guard('admin.console.live.onAction', consoleLive.onAction),
+    },
     onLead: options.onLead,
     assets: {
       loaderJs: LOADER_JS,
