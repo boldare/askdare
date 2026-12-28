@@ -154,7 +154,6 @@ Task u1 built decisions 1 to 3 on the server. These differ from the decisions ab
 - **`POST /live`'s `message` and `link`** are in its type, schema and browser check, but the server sends them only from u3.
 - **A press finds an open form through the latest history page,** read with `POST /history`'s reader. It reads only for a bot with forms, and only when the conversation has a handoff counted, since a form a handoff shows keeps its count. The count lasts 30 days from the first time the server read or took it, which can be the conversation's first answer, so an open form may stop being found before 30 days have passed since it was shown. A conversation whose count has expired takes the steps of a handoff as before. The read ends with the press's request, and then nothing else runs.
 
-
 ## As built in 0.10-u2
 
 Task u2 built decisions 1 to 3 in askdare's own chat: the widget, a chat inside a page, the embed page and the headless parts. These settle what the decisions left open:
