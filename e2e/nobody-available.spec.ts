@@ -9,10 +9,14 @@ const MESSAGE = 'We are away until Monday at 9:00.';
 const LINK = { url: 'https://example.com/book', label: 'Book a call' };
 const DEFAULT_TEXT = 'Nobody is available right now. Please try again later.';
 
+/** Sends a message and waits until its answer is complete, so a reload finds it stored. */
 async function ask(chat: Locator, text: string): Promise<Locator> {
+  const answers = chat.locator('[data-ask-part="message"][data-role="assistant"]');
+  const before = await answers.count();
   await chat.locator('[data-ask-part="input"]').fill(text);
   await chat.locator('[data-ask-part="input"]').press('Enter');
-  const reply = chat.locator('[data-ask-part="message"][data-role="assistant"]').last();
+  await expect(answers).toHaveCount(before + 1);
+  const reply = answers.nth(before);
   await expect(reply).toHaveAttribute('data-status', 'done');
   return reply;
 }
