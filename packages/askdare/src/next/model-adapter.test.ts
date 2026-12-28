@@ -637,4 +637,127 @@ describe('the doctor on an adapter', () => {
     expect(titles[picked + 1]).toBe('Acme has acme-model.');
     expect(fetched).not.toHaveBeenCalled();
   });
+
+  describe('instructions that change (ADR-0047, decision 4)', () => {
+    const CHANGED = 'The instructions changed between two reads at least a second apart.';
+    const acmeChecks = async () => [{ status: 'ok' as const, title: 'Acme has acme-model.' }];
+
+    const changing = (text = 'Be brief.') => {
+      let reads = 0;
+      return definition('support', { instructions: () => `${text} Read ${++reads}.` });
+    };
+
+    async function checksOf(options: Loose) {
+      const response = await doctor(createChatHandler(options as ChatHandlerOptions).POST);
+      const body = await response.text();
+      const report = JSON.parse(body) as {
+        bots: { checks: { status: string; title: string; fix?: string }[] }[];
+      };
+      return { body, checks: report.bots[0]?.checks ?? [] };
+    }
+
+    it("warns after the adapter's checks, with one handle", async () => {
+      const { checks } = await checksOf({
+        bots: [changing()],
+        conversations: memoryConversations(),
+        provider: modelProvider(acme([], { appendOnly: true, diagnose: acmeChecks })),
+      });
+      const titles = checks.map((check) => check.title);
+      const own = titles.indexOf('Acme has acme-model.');
+      expect(own).toBeGreaterThanOrEqual(0);
+      expect(titles[own + 1]).toBe(CHANGED);
+      expect(checks.filter((check) => check.title === CHANGED)).toEqual([
+        { status: 'warn', title: CHANGED, fix: expect.stringContaining('On Acme,') },
+      ]);
+      expect(checks[own + 1]?.fix).toContain('in a tool.');
+    });
+
+    it("warns after the resolver's pick and the adapter's checks", async () => {
+      const { checks } = await checksOf({
+        bots: [changing()],
+        conversations: memoryConversations(),
+        provider: () => modelProvider(acme([], { appendOnly: true, diagnose: acmeChecks })),
+      });
+      const titles = checks.map((check) => check.title);
+      const picked = titles.indexOf('The provider resolver picks Acme for this bot.');
+      expect(picked).toBeGreaterThanOrEqual(0);
+      expect(titles.slice(picked, picked + 3)).toEqual([
+        'The provider resolver picks Acme for this bot.',
+        'Acme has acme-model.',
+        CHANGED,
+      ]);
+    });
+
+    it('warns in production too', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      const { checks } = await checksOf({
+        bots: [changing()],
+        conversations: memoryConversations(),
+        provider: modelProvider(acme([], { appendOnly: true })),
+      });
+      expect(checks.filter((check) => check.title === CHANGED)).toHaveLength(1);
+    });
+
+    it.each([
+      ['one handle', (adapter: ModelAdapter) => modelProvider(adapter)],
+      ['a resolver', (adapter: ModelAdapter) => () => modelProvider(adapter)],
+    ])('says nothing on an adapter that is not append-only, with %s', async (_case, provider) => {
+      const { checks } = await checksOf({
+        bots: [changing()],
+        conversations: memoryConversations(),
+        provider: provider(acme([], { appendOnly: false, diagnose: acmeChecks })),
+      });
+      expect(checks.map((check) => check.title)).toContain('Acme has acme-model.');
+      expect(checks.map((check) => check.title).join('\n')).not.toContain('two reads');
+    });
+
+    it('leaves instructions that throw on every read to the version check', async () => {
+      const { checks, body } = await checksOf({
+        bots: [
+          definition('support', {
+            instructions: () => {
+              throw new TypeError(`No stock for ${MARKER}.`);
+            },
+          }),
+        ],
+        conversations: memoryConversations(),
+        provider: modelProvider(acme([], { appendOnly: true })),
+      });
+      expect(checks.filter((check) => check.title.includes('TypeError'))).toEqual([
+        expect.objectContaining({
+          status: 'fail',
+          title: 'The instructions threw TypeError for an anonymous visitor in en.',
+        }),
+      ]);
+      expect(body).not.toContain(MARKER);
+    });
+
+    it.each([
+      ['changed', () => changing(MARKER)],
+      [
+        'threw',
+        () => {
+          let reads = 0;
+          return definition('support', {
+            instructions: () => {
+              if (++reads === 2) throw new Error(`Lookup failed for ${MARKER}.`);
+              return 'Be brief.';
+            },
+          });
+        },
+      ],
+      ['unchanged', () => definition('support', { instructions: () => `Be brief. ${MARKER}` })],
+    ])('quotes neither the instructions nor an error: %s', async (_case, bot) => {
+      const logs = (['warn', 'error', 'log', 'info'] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation(() => {}),
+      );
+      const { body } = await checksOf({
+        bots: [bot()],
+        conversations: memoryConversations(),
+        provider: modelProvider(acme([], { appendOnly: true })),
+      });
+      expect(body).not.toContain(MARKER);
+      for (const log of logs) expect(inspect(log.mock.calls)).not.toContain(MARKER);
+    });
+  });
 });
