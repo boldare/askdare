@@ -18,6 +18,11 @@ const ANSWERS: Readonly<Record<ModelAdapterScenario, Answer>> = {
   broken_stream: { fixture: 'sonnet-end_turn-thinking+text', cutAfter: 9 },
 };
 
+// The eval fingerprint includes it: a change of what the adapter sends must change it here too.
+it('has the version of what it sends today', () => {
+  expect(testAdapter().version).toBe('2');
+});
+
 modelAdapterContract(
   'anthropic',
   (scenario) => {

@@ -284,6 +284,24 @@ describe('a model the adapter does not mark', () => {
     expect(adapter.calls).toHaveLength(0);
   });
 
+  it('leaves no unhandled rejection when capabilities.model() returns a promise that rejects', async () => {
+    const unhandled: unknown[] = [];
+    const listen = (reason: unknown) => void unhandled.push(reason);
+    process.on('unhandledRejection', listen);
+    try {
+      const model = (async () => {
+        throw new Error(`No such model ${MARKER}.`);
+      }) as never;
+      const error = await failure(grade(grader([], { model })));
+      expect((error as AskdareError).code).toBe('bot_unavailable');
+      // Node reports an unhandled rejection after the microtasks, before the next timer.
+      await new Promise((done) => setTimeout(done, 5));
+    } finally {
+      process.off('unhandledRejection', listen);
+    }
+    expect(unhandled).toEqual([]);
+  });
+
   it('is asked about the grader model, not another', async () => {
     const model = vi.fn((id: string) => ({
       replies: 'after' as const,

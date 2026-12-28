@@ -45,13 +45,14 @@ export async function changingInstructionsChecks(
   const names = versionNames(bot);
   const versioned = names.length > 1 || bot.version !== DEFAULT_VERSION;
   const first = names.map((name) => read(bot, name, locale));
-  const readAt = Date.now();
+  // Not Date.now(): a system clock that is set back or stands still would hold doctor up.
+  const readAt = performance.now();
   const checks = await providerChecks();
-  // A timer can fire a millisecond early by Date.now().
+  // A timer can fire a moment early by this clock.
   for (
-    let left = readAt + INSTRUCTIONS_REREAD_MS - Date.now();
+    let left = readAt + INSTRUCTIONS_REREAD_MS - performance.now();
     left > 0;
-    left = readAt + INSTRUCTIONS_REREAD_MS - Date.now()
+    left = readAt + INSTRUCTIONS_REREAD_MS - performance.now()
   ) {
     await wait(left);
   }
