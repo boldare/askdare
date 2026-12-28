@@ -54,6 +54,8 @@ test.beforeEach(async ({ page }) => {
 for (const preset of PRESETS) {
   for (const scheme of SCHEMES) {
     test(`${preset} ${scheme} has no axe violations`, async ({ page, isMobile }) => {
+      // Every gallery state in one test: axe takes over a second per state in Firefox.
+      test.setTimeout(60_000);
       // The phone keeps its own viewport.
       if (!isMobile) await page.setViewportSize({ width: 400, height: 640 });
       for (const state of STATES) {
