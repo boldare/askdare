@@ -15,6 +15,7 @@ import {
   unconfiguredModels,
 } from '../openai/profiles/startup';
 import type { DoctorCheck } from '../protocol/doctor';
+import { changingInstructionsChecks } from '../server/changing-instructions';
 import { GatewayUnavailableError } from '../server/gateway-unavailable';
 import type { CheckedServices, ServiceEntry, ServiceName } from './services';
 
@@ -116,6 +117,24 @@ function createGateway(resolved: ResolvedHandle, bot: Bot, service?: ServiceName
   });
 }
 
+/**
+ * On a provider that checks that a conversation is append-only, doctor also reads the bot's
+ * instructions twice and warns when they change (ADR-0047, decision 4). Made per bot, outside the
+ * caches, which keep one gateway per handle.
+ */
+function checkingInstructions(
+  gateway: ModelGateway,
+  resolved: ResolvedHandle,
+  bot: Bot,
+): ModelGateway {
+  if (resolved.kind !== 'adapter' || !resolved.adapter.appendOnly) return gateway;
+  const { label } = resolved;
+  return {
+    ...gateway,
+    diagnose: (request) => changingInstructionsChecks(bot, label, () => gateway.diagnose(request)),
+  };
+}
+
 const TIMEOUT = Symbol('timeout');
 
 /**
@@ -206,7 +225,10 @@ function providerGateways(options: BotGatewaysOptions): BotGateways {
   if (typeof provider !== 'function') {
     let gateway: ModelGateway | undefined;
     return {
-      gatewayFor: async (bot) => (gateway ??= createGateway(provider, bot)),
+      async gatewayFor(bot) {
+        gateway ??= createGateway(provider, bot);
+        return checkingInstructions(gateway, provider, bot);
+      },
       openaiFiles: () => NO_OPENAI_FILES,
     };
   }
@@ -270,7 +292,7 @@ function providerGateways(options: BotGatewaysOptions): BotGateways {
         };
         gateways.set(handle, gateway);
       }
-      return gateway;
+      return checkingInstructions(gateway, resolved, bot);
     },
     openaiFiles: () => NO_OPENAI_FILES,
   };

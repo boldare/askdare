@@ -100,6 +100,8 @@ Instructions that hold something that changes, such as the date or a stock level
 
 The warning holds neither the instructions nor the conversation. Put such facts in a [tool](https://askdare.vercel.app/docs/tools) instead.
 
+`askdare doctor` reads each bot's instructions twice, at least a second apart, and warns when they differ, in production too. Instructions with the time to the second, a random value or a counter show there. A date or a clock in minutes rarely changes between the two reads, so `doctor` can miss it. The adapter's warning outside production is the one that sees every change.
+
 ## Keys
 
 - **The key lives in the handle's closure.** Printing the handle shows none, and neither does anything askdare logs or reports.
@@ -120,7 +122,7 @@ Errors are logged with their kind, status, code and request ID, never with Anthr
 
 ## `askdare doctor`
 
-`npx @boldare/askdare doctor` checks each bot on Claude with free requests: the key and the model through the models endpoint, then one token count with a `system` message in it. The second request finds an account without credits, which the models endpoint misses, and a model that refuses `system` messages. No check names the key or quotes Anthropic.
+`npx @boldare/askdare doctor` checks each bot on Claude with free requests: the key and the model through the models endpoint, then one token count with a `system` message in it. The second request finds an account without credits, which the models endpoint misses, and a model that refuses `system` messages. A third check reads the bot's instructions twice, at least a second apart, and warns when they differ (see [When instructions change between turns](#when-instructions-change-between-turns)). No check names the key or quotes Anthropic or the instructions.
 
 ## Cost
 

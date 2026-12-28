@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { type BotDefinition, defineBot } from '../bot/define-bot';
 import { memoryConversations } from '../conversations/memory';
 import { memoryStore } from '../limits/store';
+import { scriptedAdapter } from '../model/fake-adapter';
+import { modelProvider } from '../model/model-provider';
 import { createOpenAIGateway } from '../openai/gateway';
 import { openai } from '../openai/openai-provider';
 import type { ModelProvider } from '../openai/profiles/model-provider';
@@ -643,5 +645,26 @@ describe('the doctor with services', () => {
     ]);
     expect(keysTo('/audio/transcriptions')).toEqual([]);
     expect(JSON.stringify(report)).not.toContain('lookup failed');
+  });
+
+  it("warns about instructions that change before the services' lines, on an append-only adapter", async () => {
+    let reads = 0;
+    const { POST } = handler({
+      bots: [definition('support', { moderation, instructions: () => `Read ${++reads}.` })],
+      provider: modelProvider(scriptedAdapter([], { id: 'acme', label: 'Acme', appendOnly: true })),
+      services: { moderation: openai({ apiKey: KEY_S }) },
+    });
+    const report = doctorReportSchema.parse(await (await doctor(POST)).json());
+    const checks = report.bots[0]?.checks ?? [];
+    const titles = checks.map((check) => check.title);
+    const changed = titles.indexOf(
+      'The instructions changed between two reads at least a second apart.',
+    );
+    expect(changed).toBeGreaterThanOrEqual(0);
+    expect(checks[changed]).toMatchObject({ status: 'warn', fix: expect.stringContaining('Acme') });
+    expect(changed).toBeLessThan(
+      titles.indexOf("This bot's messages go to OpenAI for moderation (services.moderation)."),
+    );
+    expect(keysTo('/moderations')).toEqual([`Bearer ${KEY_S}`]);
   });
 });
