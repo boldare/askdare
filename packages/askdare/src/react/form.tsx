@@ -12,6 +12,7 @@ import type { TextKey } from '../i18n/texts';
 import { type ChatFormField, FORM_FIELD_MAX_LENGTH } from '../protocol/forms';
 import { isLiveHandoff } from '../protocol/handoff';
 import { useChatConfig, useMessage, useStore, useTexts } from './context';
+import { focusElement } from './refs';
 import { Link } from './tool-results';
 
 type Values = Record<string, string | boolean>;
@@ -67,12 +68,16 @@ export interface FormProps extends Omit<ComponentProps<'form'>, 'children' | 'on
  * checked by hand first, then by the server: each error (`form-error`) is tied to its field with
  * `aria-describedby`, and the first field with an error gets focus. Once sent or expired, the
  * form becomes its `form-done` text (for a handoff's form, the handoff's outcome), which gets focus
- * if the visitor had just sent it. Use it inside `MessageList`, once per `useMessage().forms`.
+ * if the visitor had just sent it. A form for a message left while nobody is available is titled
+ * with the site's `handoffMessage`, else `handoff.unavailableTitle` (ADR-0056). While a handoff's
+ * form is open, "Talk to a person" moves focus to its first field. Use it inside `MessageList`,
+ * once per `useMessage().forms`.
  */
 export function Form({ form, ...props }: FormProps): ReactElement | null {
-  const { handoff } = useMessage();
+  const { handoff, handoffMessage } = useMessage();
   const config = useChatConfig();
-  const { actions } = useStore();
+  const store = useStore();
+  const { actions } = store;
   const t = useTexts();
   const id = useId();
   const [values, setValues] = useState<Values>({});
@@ -99,6 +104,17 @@ export function Form({ form, ...props }: FormProps): ReactElement | null {
   useEffect(() => {
     if (closed && sent.current) done.current?.focus();
   }, [closed]);
+  // "Talk to a person" while this form waits brings the visitor here (ADR-0056, decision 2).
+  const first = fields[0]?.name;
+  useEffect(
+    () =>
+      form.handle && first
+        ? store.onFocus(`form:${form.handle}`, () =>
+            focusElement({ current: own(inputs.current, first) ?? null }, true),
+          )
+        : undefined,
+    [store, form.handle, first],
+  );
 
   if (closed) {
     const email = fields.find((field) => field.type === 'email' && own(values, field.name));
@@ -145,7 +161,10 @@ export function Form({ form, ...props }: FormProps): ReactElement | null {
     // A key from a newer server that this chat doesn't know.
     return text === shown ? t('error.form.invalid') : text;
   };
-  const title = form.purpose === 'message' ? t('handoff.unavailableTitle') : definition.title;
+  const title =
+    form.purpose === 'message'
+      ? (handoffMessage ?? t('handoff.unavailableTitle'))
+      : definition.title;
   const { disclosure } = config.widget;
   const privacyUrl = disclosure ? disclosure.privacyUrl : undefined;
 

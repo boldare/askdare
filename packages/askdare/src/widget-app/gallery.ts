@@ -129,6 +129,25 @@ const withForm = (form: Partial<MessageForm>): readonly ChatMessage[] => [
   }),
 ];
 
+/*
+ * While nobody is available (ADR-0056): the visitor pressed "Talk to a person" under the latest
+ * answer, and the site answered with its own words, a link, or a form for a message.
+ */
+const AWAY = 'Our team answers on weekdays from 9:00 to 17:00.\nWe’re back on Monday at 9:00.';
+const BOOKING = { url: 'https://example.com/book', label: 'Book a call for Monday' };
+/** A form that takes a message while nobody is available. */
+const LEAVE_MESSAGE: ChatForm = {
+  name: 'message',
+  title: 'Leave a message',
+  fields: [
+    { name: 'email', type: 'email', label: 'Work email', required: true },
+    { name: 'message', type: 'textarea', label: 'Your message', required: true },
+  ],
+  submit: 'Send message',
+};
+const away = (extra: Partial<ChatMessage>): readonly ChatMessage[] =>
+  conversation.map((item) => (item.id === 'a2' ? { ...item, ...extra } : item));
+
 /** A call to approve under an answer (ADR-0038), in one of its states. */
 const card = (
   callId: string,
@@ -231,6 +250,36 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
       ),
     ],
     config: { handoff: true },
+  },
+  // Nobody is available (ADR-0056): the site's words in place of the default text, with a link.
+  'handoff-message': {
+    messages: away({ handoff: 'unavailable', handoffMessage: AWAY }),
+    config: { handoff: true },
+  },
+  'handoff-message-link': {
+    messages: away({ handoff: 'unavailable', handoffMessage: AWAY, handoffLink: BOOKING }),
+    config: { handoff: true },
+  },
+  // A form for a message, titled with the site's words, and the link after it.
+  'handoff-form-message': {
+    messages: away({
+      handoff: 'requested',
+      handoffMessage: AWAY,
+      handoffLink: BOOKING,
+      forms: [{ callId: 'c1', name: 'message', purpose: 'message', state: 'open', handle: 'h' }],
+    }),
+    config: { handoff: true, forms: [LEAVE_MESSAGE] },
+  },
+  // The default text, with the site's link.
+  'handoff-link': {
+    messages: away({ handoff: 'unavailable', handoffLink: BOOKING }),
+    config: { handoff: true },
+  },
+  // A bot that hides the button while nobody is available: the header has none.
+  'handoff-hidden': {
+    messages: conversation,
+    config: { handoff: true, handoffUnavailable: { hidesButton: true } },
+    handoffOffered: false,
   },
   // A lead form under the latest answer (ADR-0031), and the same form refused by the server.
   form: { messages: withForm({}), config: { forms: [CONTACT] } },

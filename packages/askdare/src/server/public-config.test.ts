@@ -85,6 +85,56 @@ describe('publicConfig', () => {
     expect(publicConfig(modelOnly, '/api/chat')).not.toHaveProperty('handoff');
     expect(getChatConfig({ bots: [modelOnly], bot: 'h' })).not.toHaveProperty('handoff');
   });
+
+  it('says whether a bot with handoff.unavailable hides its button, and nothing else of it', () => {
+    const base = { id: 'u', model: 'm', instructions: 'x' } as const;
+    const leave = defineForm({
+      name: 'leave_message_form',
+      model: false,
+      title: 'Leave a message',
+      fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+    });
+    const away = (handoff: Record<string, unknown>) =>
+      createBot({ ...base, forms: [leave], handoff: { available: () => false, ...handoff } });
+    const words = {
+      form: 'leave_message_form',
+      message: 'We are back on Monday at 9:00.',
+      link: { url: 'https://example.com/book', label: 'Book a call' },
+    };
+    const hasFunction = (value: unknown): boolean =>
+      typeof value === 'function' ||
+      (typeof value === 'object' && value !== null && Object.values(value).some(hasFunction));
+    for (const [hide, hidesButton] of [
+      [true, true],
+      ['button', true],
+      [false, false],
+      [undefined, false],
+    ] as const) {
+      const bot = away({ unavailable: { ...words, ...(hide === undefined ? {} : { hide }) } });
+      for (const config of [
+        publicConfig(bot, '/api/chat'),
+        getChatConfig({ bots: [bot], bot: 'u' }),
+      ]) {
+        expect(config.handoff).toBe(true);
+        expect(config.handoffUnavailable).toEqual({ hidesButton });
+        // The form is public like every form (ADR-0031), but nothing says it takes the messages.
+        const { forms, ...rest } = config;
+        expect(JSON.stringify(rest)).not.toMatch(
+          /leave_message_form|Monday|example\.com\/book|Book a call|"available"|"offered"|"hide"/,
+        );
+      }
+    }
+    const functions = away({
+      unavailable: { hide: true, message: () => 'From a function', link: () => undefined },
+    });
+    expect(publicConfig(functions, '/api/chat').handoffUnavailable).toEqual({ hidesButton: true });
+    expect(hasFunction(publicConfig(functions, '/api/chat'))).toBe(false);
+    // Without `unavailable`, or without the button, nothing at all.
+    expect(publicConfig(away({}), '/api/chat')).not.toHaveProperty('handoffUnavailable');
+    const hidden = publicConfig(away({ button: false, unavailable: { hide: true } }), '/api/chat');
+    expect(hidden).not.toHaveProperty('handoff');
+    expect(hidden).not.toHaveProperty('handoffUnavailable');
+  });
 });
 
 describe('getChatConfig', () => {

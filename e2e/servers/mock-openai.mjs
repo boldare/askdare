@@ -407,6 +407,9 @@ function statelessResponse(response, body) {
     };
     return streamResponse(response, '', undefined, clock, [clock]);
   }
+  // "[handoff]" calls the reserved `handoff` tool first, as on a stored conversation.
+  const handoff = input.at(-1)?.role === 'user' && handoffCall(body, userText, `stateless_${n}`);
+  if (handoff) return streamResponse(response, '', undefined, handoff, [handoff]);
   const scripted = ANSWERS.get(userText);
   // Files a file store sends inline (ADR-0037): every visitor message's, on every request.
   const inline = visitor

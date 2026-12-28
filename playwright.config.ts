@@ -202,6 +202,9 @@ export default defineConfig({
         ASKDARE_E2E_FILES: '1',
         // Turns on the live chat bot (site/e2e-live.ts, site/app/api/e2e-live) for e2e/live-chat.spec.ts.
         ASKDARE_E2E_LIVE: '1',
+        // Turns on the bots for a time when nobody is available (site/app/api/e2e-unavailable)
+        // for e2e/nobody-available.spec.ts.
+        ASKDARE_E2E_UNAVAILABLE: '1',
         // Handoffs go to the test webhook (e2e/servers/webhook.mjs), over HTTPS it trusts.
         HANDOFF_WEBHOOK_URL: WEBHOOK_URL,
         HANDOFF_WEBHOOK_SECRET: WEBHOOK_SECRET,

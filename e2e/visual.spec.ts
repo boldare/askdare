@@ -24,6 +24,11 @@ const STATES = [
   'live-waiting',
   'live',
   'live-ended',
+  'handoff-message',
+  'handoff-message-link',
+  'handoff-form-message',
+  'handoff-link',
+  'handoff-hidden',
 ];
 
 async function render(page: Page, query: Record<string, string>): Promise<void> {

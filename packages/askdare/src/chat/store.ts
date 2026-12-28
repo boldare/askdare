@@ -23,6 +23,7 @@ import {
 import {
   type ChatState,
   canSend,
+  handoffWaits,
   liveChat,
   type MessageForm,
   type PendingFile,
@@ -61,7 +62,10 @@ export interface ChatActions {
   /**
    * Asks for a person (ADR-0030), for the latest answer: its `handoff` is `requested` while the
    * request runs, then the final state, or `requested` with a form to fill in under it first.
-   * Does nothing before the first answer or while a handoff runs.
+   * While nobody is available, the answer may get the site's `handoffMessage` and `handoffLink`
+   * (ADR-0056). While the newest handoff form is open, it moves focus to that form's first field
+   * and sends nothing. Does nothing before the first answer, while a request or that form is on
+   * its way, or during a live chat. The server decides every press, whatever `handoffOffered` says.
    */
   handoff(): Promise<void>;
   /**
@@ -82,8 +86,11 @@ export interface ChatActions {
   focus(): void;
 }
 
-/** Where the chat wants keyboard focus: the message field, or the dictation's Done button. */
-export type FocusTarget = 'input' | 'dictation';
+/**
+ * Where the chat wants keyboard focus: the message field, the dictation's Done button, or the
+ * first field of the form with this handle.
+ */
+export type FocusTarget = 'input' | 'dictation' | `form:${string}`;
 
 export interface StartOptions {
   /** Settles when the page's identity is known; the first request waits for it. */
@@ -169,16 +176,13 @@ export function focusRequests(): {
   focus(target: FocusTarget, explicit?: boolean): void;
   onFocus(target: FocusTarget, listener: FocusListener): () => void;
 } {
-  const listeners: Record<FocusTarget, Set<FocusListener>> = {
-    input: new Set(),
-    dictation: new Set(),
-  };
+  const listeners = new Map<FocusTarget, Set<FocusListener>>();
   let pending:
     | { readonly target: FocusTarget; readonly explicit: boolean; readonly at: number }
     | undefined;
   const deliver = (target: FocusTarget, explicit: boolean): boolean => {
     let taken = false;
-    for (const listener of listeners[target]) taken = listener(explicit) || taken;
+    for (const listener of listeners.get(target) ?? []) taken = listener(explicit) || taken;
     return taken;
   };
   return {
@@ -186,11 +190,12 @@ export function focusRequests(): {
       pending = deliver(target, explicit) ? undefined : { target, explicit, at: Date.now() };
     },
     onFocus(target, listener) {
-      listeners[target].add(listener);
+      const mine = listeners.get(target) ?? new Set();
+      listeners.set(target, mine.add(listener));
       // Only while it is fresh: an element that appears much later must not grab focus.
       const fresh = pending?.target === target && Date.now() - pending.at < FOCUS_WAIT_MS;
       if (fresh && listener(pending?.explicit ?? false)) pending = undefined;
-      return () => listeners[target].delete(listener);
+      return () => mine.delete(listener);
     },
   };
 }
@@ -264,6 +269,7 @@ export function createChatStore(
     ratings: {},
     commenting: undefined,
     humanCheck: false,
+    handoffOffered: undefined,
   };
   let state = initial;
   const listeners = new Set<() => void>();
@@ -515,7 +521,11 @@ export function createChatStore(
         if (controller.signal.aborted) return;
         loaded = true;
         before = page.before;
-        set({ messages: page.messages.map(fromHistory), earlier: before ? 'more' : 'none' });
+        set({
+          messages: page.messages.map(fromHistory),
+          earlier: before ? 'more' : 'none',
+          handoffOffered: page.handoff?.offered,
+        });
         // A long live chat can push the answer that asked for a person off the latest page, and
         // its state with it: read it once (ADR-0044).
         if (config.handoff && before && !page.messages.some((message) => message.handoff)) {
@@ -545,7 +555,8 @@ export function createChatStore(
    */
   const recover = async (signal: AbortSignal): Promise<boolean> => {
     try {
-      const page = (await client.loadHistory(signal)).messages;
+      const latest = await client.loadHistory(signal);
+      const page = latest.messages;
       const { messages } = state;
       const after = (list: readonly { readonly role: string }[]): number =>
         list.findLastIndex((message) => message.role === 'user') + 1;
@@ -567,6 +578,8 @@ export function createChatStore(
           // Under the id it streamed with: the same element, announced once done, found by `end`.
           { ...fromHistory(answer), id: messages[mine]?.id ?? answer.id },
         ],
+        // In place of the `handoff.offer` the lost answer would have ended with.
+        handoffOffered: latest.handoff?.offered,
       });
       return true;
     } catch {
@@ -687,6 +700,7 @@ export function createChatStore(
           });
         }
         if (event.type === 'error') fail(event);
+        else if (event.type === 'handoff.offer') set({ handoffOffered: event.offered });
         else apply(event);
       },
       controller.signal,
@@ -733,6 +747,7 @@ export function createChatStore(
       commenting: undefined,
       activity: null,
       busy: false,
+      handoffOffered: undefined,
     });
     if (identityReady && run) loadHistory();
   };
@@ -979,6 +994,7 @@ export function createChatStore(
         error: undefined,
         busy: false,
         commenting: undefined,
+        handoffOffered: undefined,
       });
       events.emit({ type: 'conversation.reset', bot });
       focus('input');
@@ -1068,27 +1084,26 @@ export function createChatStore(
     },
 
     async handoff() {
+      // Not while a person is asked or writing.
+      if (state.phase !== 'ready' || liveChat(state.messages)) return;
+      const waits = handoffWaits(state.messages);
+      // The handoff's form is still open: the visitor goes back to it, and nothing is asked again
+      // (ADR-0056, decision 2). Nothing either while it, or a request, is on its way.
+      if (waits !== true && waits?.state === 'open') focus(`form:${waits.handle}`, true);
       const answer = state.messages.findLast((message) => message.role === 'assistant');
-      // Not while one runs, while its form waits, or while a person is asked or writing.
-      if (
-        state.phase !== 'ready' ||
-        !answer ||
-        answer.handoff === 'requested' ||
-        liveChat(state.messages)
-      ) {
-        return;
-      }
+      if (waits || !answer) return;
       const messageId = answer.id;
       apply({ type: 'handoff', messageId, state: 'requested' });
       set({ error: undefined });
       const here = present();
-      const { body, error } = await client.post('/handoff');
+      // Only a bot with `handoff.unavailable` gets the language, for its check, words and form.
+      const { body, error } = await client.post('/handoff', {
+        locale: config.handoffUnavailable && config.widget.locale,
+      });
       if (!here()) return;
-      // Checked as the stream's own events would be.
-      const reply = body as { state?: unknown; form?: object } | undefined;
-      const final = error
-        ? undefined
-        : parseEvent({ type: 'handoff', messageId, state: reply?.state });
+      // Checked as the stream's own events would be, the site's words included.
+      const reply = body as { form?: object } | undefined;
+      const final = error ? undefined : parseEvent({ ...reply, type: 'handoff', messageId });
       const form =
         reply?.form &&
         parseEvent({ ...reply.form, type: 'form', messageId, callId: nextLocalId() });
@@ -1096,8 +1111,14 @@ export function createChatStore(
         apply(final);
         if (form) apply(form);
       } else {
-        // Back to what the answer showed before (undefined: nothing).
-        apply({ type: 'handoff', messageId, state: answer.handoff as HandoffState });
+        // Back to what the answer showed before (undefined: nothing), its words included.
+        apply({
+          type: 'handoff',
+          messageId,
+          state: answer.handoff as HandoffState,
+          message: answer.handoffMessage,
+          link: answer.handoffLink,
+        });
         set({ error: error ?? t('error.upstream_error') });
       }
     },

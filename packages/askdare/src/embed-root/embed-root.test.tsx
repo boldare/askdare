@@ -93,6 +93,42 @@ describe('EmbedRoot', () => {
     await screen.findByText('You said: Hello');
   });
 
+  it('hides the button while nobody is offered, and shows the site’s message and link', async () => {
+    const link = { url: 'https://example.com/book', label: 'Book a call' };
+    const server = fakeServer({
+      answer: (text) => [
+        ...echo(text).slice(0, 3),
+        { type: 'handoff', messageId: 'msg_1', state: 'requested' },
+        {
+          type: 'handoff',
+          messageId: 'msg_1',
+          state: 'unavailable',
+          message: 'Back on Monday at 9:00.',
+          link,
+        },
+        { type: 'handoff.offer', messageId: 'msg_1', offered: false },
+        ...echo(text).slice(3),
+      ],
+    });
+    vi.stubGlobal('fetch', server.fetch);
+    const { EmbedRoot, DefaultChat } = await load();
+    render(
+      <EmbedRoot config={config({ handoff: true, handoffUnavailable: { hidesButton: true } })}>
+        <DefaultChat />
+      </EmbedRoot>,
+    );
+    const field = screen.getByRole('textbox');
+    fireEvent.change(field, { target: { value: 'A person, please' } });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Send' }).hasAttribute('disabled')).toBe(false),
+    );
+    fireEvent.keyDown(field, { key: 'Enter' });
+    const status = await screen.findByText('Back on Monday at 9:00.');
+    expect(status.getAttribute('data-ask-part')).toBe('handoff-status');
+    expect(screen.getByRole('link', { name: 'Book a call' }).getAttribute('href')).toBe(link.url);
+    expect(screen.queryByRole('button', { name: 'Talk to a person' })).toBeNull();
+  });
+
   it('joins the loader: identity, configure, events and the close button', async () => {
     const server = fakeServer({ identityKey: (token) => `key-${token.length}` });
     vi.stubGlobal('fetch', server.fetch);

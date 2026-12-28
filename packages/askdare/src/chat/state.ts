@@ -50,6 +50,16 @@ export interface ChatMessage {
    * form waits, then its final state. Shown as plain text.
    */
   readonly handoff?: HandoffState | undefined;
+  /**
+   * The site's words for this answer's handoff while nobody was available (ADR-0056), in place of
+   * the default text or a message form's title. Plain text, in the language they were sent in.
+   */
+  readonly handoffMessage?: string | undefined;
+  /**
+   * Where else the visitor can go while nobody was available (ADR-0056), sent by the site. Plain
+   * text label. Show it only when its URL passes the protocol's check again.
+   */
+  readonly handoffLink?: { readonly url: string; readonly label: string } | undefined;
   /** Forms shown under this answer, in order (ADR-0031); each stays until it is sent or expires. */
   readonly forms?: readonly MessageForm[] | undefined;
   /** A tool call this answer asks the visitor to approve before it runs (ADR-0038). */
@@ -175,6 +185,11 @@ export interface ChatState {
   readonly commenting: string | undefined;
   /** The chat waits for the visitor to pass the bot's human check before it connects. */
   readonly humanCheck: boolean;
+  /**
+   * Whether a person is offered, as the server last said with an answer or the latest history
+   * page (ADR-0056), for a bot with `handoff.unavailable.hide`. Undefined until the server says.
+   */
+  readonly handoffOffered: boolean | undefined;
 }
 
 /**
@@ -185,6 +200,23 @@ export interface ChatState {
 export function liveChat(messages: readonly ChatMessage[]): 'waiting' | 'live' | undefined {
   const state = messages.findLast((message) => message.handoff)?.handoff;
   return state === 'waiting' || state === 'live' ? state : undefined;
+}
+
+/**
+ * What a press of "Talk to a person" meets (ADR-0056, decision 2): the newest handoff or message
+ * form while it is open or being sent, `true` while a request runs (the latest answer's handoff is
+ * `requested` with no such form under it), else undefined.
+ */
+export function handoffWaits(messages: readonly ChatMessage[]): MessageForm | true | undefined {
+  const form = messages
+    .flatMap((message) => message.forms ?? [])
+    .findLast((item) => item.purpose !== 'lead');
+  if (form?.state === 'open' || form?.state === 'submitting') return form;
+  const answer = messages.findLast((message) => message.role === 'assistant');
+  return (
+    (answer?.handoff === 'requested' && !answer.forms?.some((item) => item.purpose !== 'lead')) ||
+    undefined
+  );
 }
 
 /** Whether the draft, or the files ready to go, can be sent now. */
