@@ -406,9 +406,14 @@ describe('reply', () => {
     const gate = new Promise<void>((resolve) => {
       open = resolve;
     });
+    let entered: () => void = () => {};
+    const appending = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
     const slow: ConversationStore = {
       ...conversations,
       append: async (id, items, options) => {
+        entered();
         await gate;
         return conversations.append(id, items, options);
       },
@@ -416,9 +421,9 @@ describe('reply', () => {
     const side = consoleSide([define()], { conversations: slow });
     const reply = replyOf(visitor.target);
     const first = side.reply(define(), visitor.conversationId, reply);
-    await vi.waitFor(async () => {
-      expect(await side.reply(define(), visitor.conversationId, reply)).toBe('busy');
-    });
+    // The first holds the claim once it appends.
+    await appending;
+    expect(await side.reply(define(), visitor.conversationId, reply)).toBe('busy');
     open();
     expect(await first).toBe('stored');
     expect(await side.reply(define(), visitor.conversationId, reply)).toBe('stored');
