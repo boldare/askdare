@@ -327,6 +327,17 @@ function expectNoValues(...values: string[]): void {
   }
 }
 
+/**
+ * Runs the fake timers one by one until `done`, with a real turn of the event loop between them:
+ * signing a handle is real work, and on a slow machine it must not use up the fake time.
+ */
+async function runTimersUntil(done: () => boolean): Promise<void> {
+  while (!done()) {
+    if (vi.getTimerCount() > 0) await vi.advanceTimersToNextTimerAsync();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 describe('defineBot and the handler', () => {
   it('reserves the tool names and checks the handoff form', () => {
     expect(() => define({ handoff: { form: 'missing' }, forms: [contact] })).toThrow(
@@ -1617,9 +1628,7 @@ describe('while nobody is available (ADR-0056)', () => {
         const asked = ask(other, asker).finally(() => {
           answered = true;
         });
-        for (let step = 0; step < 100 && !answered; step += 1) {
-          await vi.advanceTimersByTimeAsync(100);
-        }
+        await runTimersUntil(() => answered);
         expect(await asked).toEqual({ state: 'unavailable' });
       } finally {
         vi.useRealTimers();
@@ -1697,9 +1706,7 @@ describe("the words share available's two seconds (ADR-0056)", () => {
         .finally(() => {
           answered = true;
         });
-      for (let step = 0; step < 100 && !answered; step += 1) {
-        await vi.advanceTimersByTimeAsync(100);
-      }
+      await runTimersUntil(() => answered);
       expect(await asked).toEqual({ state: 'unavailable', link });
     } finally {
       vi.useRealTimers();
@@ -1912,9 +1919,7 @@ describe("the words' share of the two seconds, to the millisecond (ADR-0056)", (
         .finally(() => {
           answered = true;
         });
-      for (let step = 0; step < 100 && !answered; step += 1) {
-        await vi.advanceTimersByTimeAsync(100);
-      }
+      await runTimersUntil(() => answered);
       return await asked;
     } finally {
       vi.useRealTimers();

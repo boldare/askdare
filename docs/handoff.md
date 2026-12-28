@@ -219,7 +219,7 @@ The server checks again at every press of the button and every call of the tool 
 
 - **A press or a call that a [limit](#limits) stops.** It ends `limited`, or answers `429` over the button's own burst limit. So does a second call in the same answer.
 - **A press while a person is asked or writing** in a [live chat](#live-chat). It answers with the chat's state.
-- **A press while the handoff's form is still open and unsent.** It answers with that form and its words ([Limits](#limits)). askdare's chat sends no such press while the form is among the messages shown: it brings the visitor to the form.
+- **A press while the handoff's form is still open and unsent.** It answers with that form and its words ([Limits](#limits)). askdare's chat sends no such press while that form is the newest one among the messages shown: it brings the visitor to the form.
 - **A call of a hidden tool, and a call when no further step can follow,** such as on the turn's last step. It runs nothing (below).
 
 **Whether a person is offered.** For a bot with `hide` (`true` or `'button'`), the server asks `available` beside each answer, with the visitor's language and verified identity, and sends the answer as the [`handoff.offer`](protocol.md#while-nobody-is-available) event right before `message.end`. It never delays the answer's text. The latest page of the history carries the same answer from a check made for that read, with the bot's own language and the visitor's verified identity, since a history read doesn't send the visitor's language. It can be stale until the next answer or reload. Bots without `hide` pay for no extra check.
@@ -452,7 +452,7 @@ A handoff reaches a person, so it costs someone's time and has its own budget, c
 
 | Limit | Default | Range |
 | --- | --- | --- |
-| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. While the handoff's form is still open and unsent, a press answers with that form instead: no new request, and no limit taken. askdare's chat doesn't even send it while that form is among the messages shown: it brings the visitor to the form. It finds the form only for a bot with forms, and while the conversation's handoff count lasts: 30 days from the first time the server read or took that count, which can be the conversation's first answer. So it may stop finding an open form before 30 days have passed since the form was shown. A press then takes the steps of a handoff again. |
+| `perConversation` | 1 | 1 to 10. A second request in the conversation ends as `limited`. While the handoff's form is still open and unsent, a press answers with that form instead: no new request, and no limit taken. askdare's chat doesn't even send it while that form is the newest one among the messages shown: it brings the visitor to the form. It finds the form only for a bot with forms, and while the conversation's handoff count lasts: 30 days from the first time the server read or took that count, which can be the conversation's first answer. So it may stop finding an open form before 30 days have passed since the form was shown. A press then takes the steps of a handoff again. |
 | `perVisitorPerDay` | 3 | 1 to 100, per visitor or signed-in user per UTC day, and the same per IP address. |
 | `perBotPerDay` | 100 | Up to 1,000,000 for the bot per UTC day. When it runs out, `onError` hears once that day, and every request ends as `limited`. |
 
