@@ -5,7 +5,11 @@ import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
 import { storedLiveNote } from '../conversations/handoff-notes';
 import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
-import { type ConversationStore, VersionConflictError } from '../conversations/port';
+import {
+  type ConversationStore,
+  type StoredItem,
+  VersionConflictError,
+} from '../conversations/port';
 import { AskdareError } from '../errors';
 import { defineForm } from '../forms/define-form';
 import type { ModelGateway, TurnRequest } from '../gateway';
@@ -339,6 +343,45 @@ function withoutVersions(base: ConversationStore): ConversationStore {
   };
 }
 
+/**
+ * A store that holds its first append that `matches` until `release()`. The writer has read the
+ * conversation once `reached` resolves, so whatever lands meanwhile races it.
+ */
+function holdFirst(base: ConversationStore, matches: (items: readonly StoredItem[]) => boolean) {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let arrive: () => void = () => {};
+  const reached = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  let holding = true;
+  const store: ConversationStore = {
+    ...base,
+    append: async (id, items, options) => {
+      if (holding && matches(items)) {
+        holding = false;
+        arrive();
+        await held;
+      }
+      return base.append(id, items, options);
+    },
+  };
+  return { store, reached, release };
+}
+
+/** A reply's append: it carries a person's message. */
+const aReply = (items: readonly StoredItem[]): boolean =>
+  items.some((item) => storedLiveNote(item)?.kind === 'person');
+
+/** An end's append: it carries the `ended` note. */
+const anEnd = (items: readonly StoredItem[]): boolean =>
+  items.some((item) => {
+    const note = storedLiveNote(item);
+    return note?.kind === 'state' && note.state === 'ended';
+  });
+
 /** A clock that moves with each sleep, so retries reach their deadline at once. */
 function fakeTime() {
   let time = clock;
@@ -599,48 +642,125 @@ describe('reply', () => {
     const handler = makeHandler([bot]);
     const visitor = await waiting(handler);
     let tick = clock;
-    const side = consoleSide([bot], { now: () => ++tick });
-    const outcomes = await Promise.all([
-      side.reply(bot, visitor.conversationId, replyOf(visitor.target, { name: 'Anna' })),
-      side.reply(bot, visitor.conversationId, replyOf(visitor.target, { name: 'Tom' })),
-    ]);
-    expect(outcomes).toEqual(['stored', 'stored']);
+    const now = () => ++tick;
+    // Anna has read the waiting chat, and her append waits until Tom's lands.
+    const gate = holdFirst(conversations, aReply);
+    const anna = consoleSide([bot], { conversations: gate.store, now }).reply(
+      bot,
+      visitor.conversationId,
+      replyOf(visitor.target, { name: 'Anna' }),
+    );
+    await gate.reached;
+    expect(
+      await consoleSide([bot], { now }).reply(
+        bot,
+        visitor.conversationId,
+        replyOf(visitor.target, { name: 'Tom' }),
+      ),
+    ).toBe('stored');
+    gate.release();
+    expect(await anna).toBe('stored');
+    // Anna's append met Tom's and read the chat again: one `live` note, then both messages.
+    expect(await notes(visitor.conversationId)).toEqual(['waiting', 'live', 'person', 'person']);
     await settled();
     const messages = (await liveRequest(handler, visitor)).messages;
-    expect(messages).toHaveLength(2);
-    expect((await entries())[0]?.by).toBe(messages.at(-1)?.name);
+    expect(messages.map((each) => each.name)).toEqual(['Tom', 'Anna']);
+    expect((await entries())[0]?.by).toBe('Anna');
   });
 
   it('never stores a reply after the end on a store with versions', async () => {
-    for (const endFirst of [false, true]) {
-      const handler = makeHandler([define()]);
-      const visitor = await waiting(handler);
-      let tick = clock;
-      const side = consoleSide([define()], { now: () => ++tick });
-      const reply = () => side.reply(define(), visitor.conversationId, replyOf(visitor.target));
-      const end = () => side.endChat(define(), visitor.conversationId, { target: visitor.target });
-      const [replied, ended] = endFirst
-        ? (await Promise.all([end(), reply()])).toReversed()
-        : await Promise.all([reply(), end()]);
-      expect(['stored', 'ended']).toContain(replied);
-      expect(ended).toBe('ended');
-      const order = await notes(visitor.conversationId);
-      expect(order.slice(order.indexOf('ended'))).not.toContain('person');
-    }
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    // The reply has read the waiting chat, and its append waits until the end's note lands.
+    const gate = holdFirst(conversations, aReply);
+    const reply = consoleSide([define()], { conversations: gate.store }).reply(
+      define(),
+      visitor.conversationId,
+      replyOf(visitor.target),
+    );
+    await gate.reached;
+    expect(
+      await consoleSide([define()]).endChat(define(), visitor.conversationId, {
+        target: visitor.target,
+      }),
+    ).toBe('ended');
+    gate.release();
+    expect(await reply).toBe('ended');
+    expect(await notes(visitor.conversationId)).toEqual(['waiting', 'ended']);
+    expect(errors).toEqual([]);
+  });
+
+  it('ends after a reply that lands while the end appends its note', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    // The end has read the waiting chat, and its note waits until the reply lands.
+    const gate = holdFirst(conversations, anEnd);
+    const end = consoleSide([define()], { conversations: gate.store }).endChat(
+      define(),
+      visitor.conversationId,
+      { target: visitor.target },
+    );
+    await gate.reached;
+    expect(
+      await consoleSide([define()]).reply(
+        define(),
+        visitor.conversationId,
+        replyOf(visitor.target),
+      ),
+    ).toBe('stored');
+    gate.release();
+    expect(await end).toBe('ended');
+    expect(await notes(visitor.conversationId)).toEqual(['waiting', 'live', 'person', 'ended']);
+    await settled();
+    expect(await entries()).toEqual([]);
   });
 
   it('answers stored or ended on a store without versions, and throws nothing', async () => {
     const unversioned = withoutVersions(conversations);
     const handler = makeHandler([define()], { conversations: unversioned });
-    const visitor = await waiting(handler, unversioned);
-    let tick = clock;
-    const side = consoleSide([define()], { conversations: unversioned, now: () => ++tick });
-    const [replied, ended] = await Promise.all([
-      side.reply(define(), visitor.conversationId, replyOf(visitor.target)),
-      side.endChat(define(), visitor.conversationId, { target: visitor.target }),
+    const later = consoleSide([define()], { conversations: unversioned });
+
+    // The end lands while the reply appends: with no version to meet, the reply goes after it.
+    const first = await waiting(handler, unversioned);
+    const replying = holdFirst(unversioned, aReply);
+    const reply = consoleSide([define()], { conversations: replying.store }).reply(
+      define(),
+      first.conversationId,
+      replyOf(first.target),
+    );
+    await replying.reached;
+    expect(await later.endChat(define(), first.conversationId, { target: first.target })).toBe(
+      'ended',
+    );
+    replying.release();
+    expect(await reply).toBe('stored');
+    expect(await notes(first.conversationId, unversioned)).toEqual([
+      'waiting',
+      'ended',
+      'live',
+      'person',
     ]);
-    expect(['stored', 'ended']).toContain(replied);
-    expect(ended).toBe('ended');
+
+    // The reply lands while the end appends its note.
+    const second = await waiting(handler, unversioned);
+    const ending = holdFirst(unversioned, anEnd);
+    const end = consoleSide([define()], { conversations: ending.store }).endChat(
+      define(),
+      second.conversationId,
+      { target: second.target },
+    );
+    await ending.reached;
+    expect(await later.reply(define(), second.conversationId, replyOf(second.target))).toBe(
+      'stored',
+    );
+    ending.release();
+    expect(await end).toBe('ended');
+    expect(await notes(second.conversationId, unversioned)).toEqual([
+      'waiting',
+      'live',
+      'person',
+      'ended',
+    ]);
     expect(errors).toEqual([]);
   });
 });
