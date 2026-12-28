@@ -918,6 +918,46 @@ describe('the notice and the fallback (decision 5)', () => {
     expect(channel.calls.length).toBe(before);
   });
 
+  it("posts the earlier messages to the channel's own threads only", async () => {
+    const channel = memoryLiveChannel();
+    const bot = define({ handoff: { content: 'transcript', live: { wholeConversation: true } } });
+    const handler = makeHandler([bot], { channel });
+    await attend();
+    const threaded = await converse(handler);
+    expect(await askForPerson(handler, threaded)).toEqual({ state: 'waiting' });
+    const fallback = await converse(handler);
+    channel.failNext('open');
+    expect(await askForPerson(handler, fallback)).toEqual({ state: 'waiting' });
+    expect((await noted(fallback.conversationId))?.target).toMatch(TARGET);
+    await settled();
+    expect(
+      channel.calls.filter((call) => call.kind === 'earlier').map((call) => call.target),
+    ).toEqual(['memory:1']);
+  });
+
+  it("fails when the channel can't open a chat and the store can't say who takes chats", async () => {
+    let reads = 0;
+    // The check before the open finds someone. The read after the channel failed throws.
+    const flaky = withList(store, {
+      desk: async () => {
+        reads += 1;
+        if (reads > 1) throw new Error('The admin store is down.');
+        return { attended: true, open: 0 };
+      },
+    });
+    const channel = memoryLiveChannel();
+    const handler = makeHandler([define()], { channel, store: flaky });
+    const visitor = await converse(handler);
+    channel.failNext('open');
+    expect(await askForPerson(handler, visitor)).toEqual({ state: 'failed' });
+    expect(reads).toBe(2);
+    expect(errors).toEqual([
+      'internal_error: The live channel "memory" failed to open a live chat: Error.',
+      'internal_error: The admin store could not say who takes live chats: Error.',
+    ]);
+    expect(await noted(visitor.conversationId)).toBeUndefined();
+  });
+
   it('runs a notify function beside the channel once, and its failure only reaches onError', async () => {
     const channel = memoryLiveChannel();
     const told: ChatHandoffReport[] = [];

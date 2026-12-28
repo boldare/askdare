@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryAdminStore } from '../admin/memory';
-import type { AdminLiveChat, AdminLiveChats, AdminStore } from '../admin/port';
+import type { AdminLiveChat, AdminLiveChats, AdminStore, AdminWriteOptions } from '../admin/port';
 import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
-import { storedLiveNote } from '../conversations/handoff-notes';
+import { personItems, storedLiveNote, visitorItems } from '../conversations/handoff-notes';
 import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import {
@@ -521,7 +521,10 @@ describe('reply', () => {
     expect(await side.endChat(define(), ended.conversationId, { target: ended.target })).toBe(
       'ended',
     );
-    expect(await side.reply(define(), ended.conversationId, replyOf(ended.target))).toBe('ended');
+    const late = replyOf(ended.target);
+    expect(await side.reply(define(), ended.conversationId, late)).toBe('ended');
+    // Nothing was stored, so its ID is free: sent again, it answers the same, not busy.
+    expect(await side.reply(define(), ended.conversationId, late)).toBe('ended');
 
     const other = await waiting(handler);
     expect(
@@ -562,6 +565,102 @@ describe('reply', () => {
     expect(await consoleSide([define()]).reply(define(), visitor.conversationId, reply)).toBe(
       'stored',
     );
+  });
+
+  it('answers busy when the store gives no answer within 10 seconds, and frees the ID', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    let arrive: () => void = () => {};
+    const appending = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    const silent: ConversationStore = {
+      ...conversations,
+      append: () => {
+        arrive();
+        return new Promise(() => {});
+      },
+    };
+    const reply = replyOf(visitor.target);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const answer = consoleSide([define()], { conversations: silent }).reply(
+        define(),
+        visitor.conversationId,
+        reply,
+      );
+      // Its deadline runs from before the first read, so only the append is left to wait for.
+      await appending;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await answer).toBe('busy');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(errors).toEqual([]);
+    expect(await consoleSide([define()]).reply(define(), visitor.conversationId, reply)).toBe(
+      'stored',
+    );
+  });
+
+  it('keeps the subject, the reply ID and the conversation ID out of its keys in the limits store', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const keys: string[] = [];
+    const recording: RateLimitStore = {
+      shared: false,
+      hit: (key, windowMs, amount) => {
+        keys.push(key);
+        return limitsStore.hit(key, windowMs, amount);
+      },
+    };
+    const subject = 'anna@example.com';
+    const reply = replyOf(visitor.target, { subject });
+    const side = consoleSide([define()], { limits: createLimits({ store: recording }) });
+    expect(await side.reply(define(), visitor.conversationId, reply)).toBe('stored');
+    expect(await side.reply(define(), visitor.conversationId, reply)).toBe('stored');
+    // The claim, the "stored" mark and the limit of the replies.
+    const own = keys.filter((key) => /^ask:k[cmr]:/.test(key));
+    expect(own.length).toBeGreaterThanOrEqual(4);
+    for (const key of own) {
+      for (const value of [subject, reply.id, visitor.conversationId]) {
+        expect(key).not.toContain(value);
+      }
+    }
+  });
+
+  it('notes a chat out of reach again with the target it is given, for a reply and an end', async () => {
+    const handler = makeHandler([define()]);
+    /** A chat whose state note lies further back than a scan reads. */
+    const outOfReach = async () => {
+      const visitor = await waiting(handler);
+      const at = Date.now();
+      const filler: StoredItem[] = [];
+      for (let index = 0; index < 300; index += 1) {
+        filler.push(...personItems(`Old ${index}`, at), ...visitorItems(`Mine ${index}`, at));
+      }
+      for (let index = 0; index < filler.length; index += 200) {
+        await conversations.append(visitor.conversationId, filler.slice(index, index + 200));
+      }
+      return visitor;
+    };
+    const replied = await outOfReach();
+    expect(
+      await consoleSide([define()]).reply(
+        define(),
+        replied.conversationId,
+        replyOf(replied.target),
+      ),
+    ).toBe('stored');
+    expect(await noted(replied.conversationId)).toEqual({ state: 'live', target: replied.target });
+
+    const ended = await outOfReach();
+    expect(
+      await consoleSide([define()]).endChat(define(), ended.conversationId, {
+        target: ended.target,
+      }),
+    ).toBe('ended');
+    expect(await noted(ended.conversationId)).toEqual({ state: 'ended', target: ended.target });
+    expect((await entries()).map((each) => each.conversationId)).toEqual([replied.conversationId]);
   });
 
   it('allows 60 replies a minute to one subject, never counting a duplicate', async () => {
@@ -606,21 +705,28 @@ describe('reply', () => {
     expect(await refused({}, define({ id: 'plain', handoff: undefined }))).toBe('not_found');
   });
 
-  it('cleans the name as personName does', async () => {
+  it('cleans the name as personName does, for the visitor, the list and the channel', async () => {
+    const channel = memoryLiveChannel();
     const bot = define({ handoff: { live: { names: true } } });
-    const handler = makeHandler([bot]);
+    const handler = makeHandler([bot], { channel });
     const visitor = await waiting(handler);
     const name = 'Anna <b>K</b>\nBcc: everyone';
+    const cleaned = personName(name);
+    expect(cleaned).not.toMatch(/[<>\n:]/);
     expect(
-      await consoleSide([bot]).reply(
+      await consoleSide([bot], { channel }).reply(
         bot,
         visitor.conversationId,
         replyOf(visitor.target, { name }),
       ),
     ).toBe('stored');
+    await settled();
     const [shown] = (await liveRequest(handler, visitor)).messages;
-    expect(shown?.name).toBe(personName(name));
-    expect(shown?.name).not.toMatch(/[<>\n:]/);
+    expect(shown?.name).toBe(cleaned);
+    expect((await entries())[0]?.by).toBe(cleaned);
+    expect(channel.calls.filter((call) => call.kind === 'post')).toEqual([
+      expect.objectContaining({ name: cleaned }),
+    ]);
   });
 
   it('answers bot_unavailable while the kill switch is on', async () => {
@@ -633,6 +739,15 @@ describe('reply', () => {
     ).toBe('bot_unavailable');
     expect(
       await errorCode(side.endChat(define(), visitor.conversationId, { target: visitor.target })),
+    ).toBe('bot_unavailable');
+    // Before anything else is checked.
+    expect(
+      await errorCode(
+        side.reply(define(), visitor.conversationId, replyOf(visitor.target, { id: 'short' })),
+      ),
+    ).toBe('bot_unavailable');
+    expect(
+      await errorCode(side.endChat(define(), visitor.conversationId, { target: 'not a target' })),
     ).toBe('bot_unavailable');
     expect(await notes(visitor.conversationId)).toEqual(['waiting']);
   });
@@ -850,6 +965,27 @@ describe('endChat', () => {
     );
     expect(await entries()).toEqual([]);
   });
+
+  it('refuses a malformed target and a bot without live chat, and writes nothing', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const side = consoleSide([define()]);
+    for (const target of ['not a target', 'console:<b>', '']) {
+      expect(await errorCode(side.endChat(define(), visitor.conversationId, { target }))).toBe(
+        'invalid_input',
+      );
+    }
+    // The bot's own conversation, with a chat waiting, once the bot has no live chat.
+    const plain = define({ handoff: undefined });
+    expect(
+      await errorCode(side.endChat(plain, visitor.conversationId, { target: visitor.target })),
+    ).toBe('not_found');
+    await settled();
+    expect(await notes(visitor.conversationId)).toEqual(['waiting']);
+    expect(await entries()).toEqual([
+      expect.objectContaining({ target: visitor.target, state: 'waiting' }),
+    ]);
+  });
 });
 
 describe('the list of live chats', () => {
@@ -945,11 +1081,19 @@ describe('the list of live chats', () => {
   it("writes the visitor's activity, missed at the wait's end, and drops the entry at the end", async () => {
     const handler = makeHandler([define()]);
     const visitor = await waiting(handler);
-    clock += 5_000;
-    await liveRequest(handler, visitor, 'Anyone there?');
+    const opened = clock;
+    // A read first spends this instance's one-time repair, so only the messages write activity.
+    await liveRequest(handler, visitor);
     expect(await entries()).toEqual([
-      expect.objectContaining({ state: 'waiting', activityAt: clock }),
+      expect.objectContaining({ state: 'waiting', activityAt: opened }),
     ]);
+    for (const text of ['Anyone there?', 'Hello?']) {
+      clock += 5_000;
+      await liveRequest(handler, visitor, text);
+      expect(await entries()).toEqual([
+        expect.objectContaining({ state: 'waiting', activityAt: clock }),
+      ]);
+    }
     clock += 11 * 60_000;
     expect((await liveRequest(handler, visitor)).state).toBe('missed');
     expect(await entries()).toEqual([expect.objectContaining({ state: 'missed' })]);
@@ -1008,17 +1152,65 @@ describe('the list of live chats', () => {
     expect(left.some((each) => each.conversationId === gone.conversationId)).toBe(false);
   });
 
+  it('drops an overdue entry whose chat ended, or whose conversation has another chat now', async () => {
+    const channel = memoryLiveChannel();
+    const handler = makeHandler([define()], { channel });
+    const side = consoleSide([define()], { channel });
+    const overdue = overdueChats({
+      live: side,
+      conversations,
+      bots: new Map([['support', define()]]),
+      list: writerOf({}),
+      onError,
+    });
+    const quiet = await waiting(handler);
+    expect(await side.reply(define(), quiet.conversationId, replyOf(quiet.target))).toBe('stored');
+    await settled();
+    clock += 31 * 60_000;
+    const [entry] = await entries();
+    expect(entry).toMatchObject({ target: quiet.target, state: 'live' });
+    // Reading it ends it for being idle, once, and the entry goes.
+    expect(await overdue(entry ? [entry] : [])).toEqual([]);
+    await settled();
+    expect(await noted(quiet.conversationId)).toEqual({ state: 'ended', target: quiet.target });
+    expect(channel.calls.filter((call) => call.kind === 'close')).toEqual([
+      { kind: 'close', target: quiet.target, reason: 'idle' },
+    ]);
+    expect(await entries()).toEqual([]);
+
+    // An entry left from an older chat of a conversation whose new chat waits.
+    const current = await waiting(handler);
+    const older: AdminLiveChat = {
+      bot: 'support',
+      conversationId: current.conversationId,
+      target: 'memory:old',
+      state: 'waiting',
+      openedAt: clock - 20 * 60_000,
+      activityAt: clock - 20 * 60_000,
+    };
+    expect(await overdue([older])).toEqual([]);
+    expect(await noted(current.conversationId)).toEqual({
+      state: 'waiting',
+      target: current.target,
+    });
+    expect(await entries()).toEqual([
+      expect.objectContaining({ conversationId: current.conversationId, target: current.target }),
+    ]);
+  });
+
   it("restores a missing entry on the visitor's next read, once per instance", async () => {
     let puts = 0;
     let fail = true;
+    const options: (AdminWriteOptions | undefined)[] = [];
     const flaky = withList(store, {
-      put: async (chat, options) => {
+      put: async (chat, given) => {
         puts += 1;
+        options.push(given);
         if (fail) {
           fail = false;
           throw new Error('The admin store was down.');
         }
-        await store.liveChats?.put(chat, options);
+        await store.liveChats?.put(chat, given);
       },
     });
     const handler = makeHandler([define()], { store: flaky });
@@ -1030,6 +1222,11 @@ describe('the list of live chats', () => {
     await liveRequest(handler, visitor);
     expect(await entries()).toEqual([
       expect.objectContaining({ conversationId: visitor.conversationId, state: 'waiting' }),
+    ]);
+    // Each write carries the app's retention and a signal.
+    expect(options).toEqual([
+      { retentionDays: 30, signal: expect.any(AbortSignal) },
+      { retentionDays: 30, signal: expect.any(AbortSignal) },
     ]);
     const after = puts;
     await liveRequest(handler, visitor);
