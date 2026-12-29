@@ -18,7 +18,9 @@ export interface EmailHandoffOptions {
   readonly from: string;
   /**
    * Sends one email with whatever your app already uses (Resend, Postmark, SES, nodemailer).
-   * Throw when it was not sent; the visitor is then told the request failed.
+   * Throw when it was not sent: askdare then treats the request as not delivered (ADR-0030). As
+   * the notice of a live chat in the admin console, the chat still opens while someone takes chats
+   * there.
    */
   readonly send: (email: HandoffEmail) => void | Promise<void>;
 }
@@ -80,11 +82,25 @@ function replyTo(report: ChatHandoffReport): string | undefined {
   return typeof candidate === 'string' && EMAIL.test(candidate) ? candidate : undefined;
 }
 
-function body(report: ChatHandoffReport): string {
-  const lines = [
+/** The first lines: what happened, and for a live chat where to answer it. */
+function opening(report: ChatHandoffReport): string[] {
+  if (report.live) {
+    const url = report.live.url;
+    return [
+      'A visitor is waiting in a live chat now.',
+      ...(url ? [`Answer in the admin console: ${oneLine(url)}`] : []),
+    ];
+  }
+  return [
     report.available
       ? 'A visitor asked to talk to a person.'
       : 'A visitor left a message while nobody was available.',
+  ];
+}
+
+function body(report: ChatHandoffReport): string {
+  const lines = [
+    ...opening(report),
     '',
     `Bot: ${report.bot}`,
     `Reason: ${REASONS[report.reason]}`,

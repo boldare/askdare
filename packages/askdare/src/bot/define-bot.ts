@@ -244,7 +244,8 @@ export interface LiveChatLimits {
 
 /**
  * Live chat after a handoff (ADR-0044): the request opens a chat in `createChatHandler`'s
- * `liveChannel`, and the bot is silent while a person is asked or writing.
+ * `liveChannel`, or one the admin console answers with `admin.console.live` (ADR-0055), and the
+ * bot is silent while a person is asked or writing.
  */
 export interface LiveChatConfig {
   /** Minutes a request waits for a person, 1 to 120; then it is `missed`. Default 10. */
@@ -289,7 +290,8 @@ export interface ResolvedLiveChat {
 
 /**
  * Handoff to a person (ADR-0030): the model may call the `handoff` tool and the chat shows a "Talk
- * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, which is then required.
+ * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, or its `liveChannel`,
+ * and one of them is then required. A bot with `live` can have `admin.console.live` instead.
  */
 export interface HandoffConfig {
   /** The model may call the reserved `handoff` tool. Default `true`. */
@@ -314,8 +316,9 @@ export interface HandoffConfig {
   readonly content?: 'none' | 'summary' | 'transcript';
   readonly limits?: HandoffLimits;
   /**
-   * Live chat after the handoff (ADR-0044); `true` for the defaults. Needs `liveChannel` in
-   * `createChatHandler`. Off when absent: the request goes one way, as in ADR-0030.
+   * Live chat after the handoff (ADR-0044). `true` takes the defaults. Needs `liveChannel` or
+   * `admin.console.live` in `createChatHandler`. Off when absent: the request goes one way, as in
+   * ADR-0030.
    */
   readonly live?: boolean | LiveChatConfig;
   /**

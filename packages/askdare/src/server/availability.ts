@@ -9,9 +9,10 @@ export const AVAILABILITY_TIMEOUT_MS = 2_000;
 export type AvailabilityVisitor = Pick<HandoffAvailabilityContext, 'locale' | 'identity'>;
 
 /**
- * Whether a person can take a request now. The only caller of `handoff.available`. Never rejects:
- * a throw, a value other than `true` or more than two seconds count as nobody, and a failure
- * reaches `onError` by its class name only.
+ * Whether a person can take a request now. The only caller of `handoff.available`, and for a bot
+ * the admin console answers, of its desk too: both must agree. Never rejects: a throw, a value
+ * other than `true` or more than two seconds count as nobody, and a failure reaches `onError` by
+ * its class name only.
  */
 export type Availability = (bot: Bot, visitor: AvailabilityVisitor) => Promise<boolean>;
 
@@ -43,10 +44,28 @@ export async function settleWithin<T>(
   }
 }
 
+/** The most open live chats a bot of the admin console takes (ADR-0055, decision 2). */
+export const MAX_OPEN_LIVE_CHATS = 200;
+
+/** Who is at the admin console (ADR-0055, decision 6), for the bots it answers. */
+export interface AvailabilityConsole {
+  /** Whether the console answers the bot's live chats: it has `handoff.live`. */
+  readonly serves: (bot: Bot) => boolean;
+  /** `'open'`: a person only while someone takes chats in the console. */
+  readonly offer: 'always' | 'open';
+  /** The admin store's `liveChats.desk`. */
+  readonly desk: (
+    bot: string,
+    signal: AbortSignal,
+  ) => Promise<{ readonly attended: boolean; readonly open: number }>;
+}
+
 export function createAvailability(options: {
   readonly onError: (error: AskdareError) => void;
+  /** With `admin.console.live`: the bots it answers also ask its desk. */
+  readonly console?: AvailabilityConsole | undefined;
 }): Availability {
-  return async (bot, visitor) => {
+  const own = async (bot: Bot, visitor: AvailabilityVisitor): Promise<boolean> => {
     const check = bot.handoff?.available;
     if (!check) return true;
     const answer = await settleWithin(AVAILABILITY_TIMEOUT_MS, () =>
@@ -60,6 +79,38 @@ export function createAvailability(options: {
       }),
     );
     return false;
+  };
+  /** The console's half: fails closed when the store can't answer in time. */
+  const desk = async (bot: Bot, admin: AvailabilityConsole): Promise<boolean> => {
+    const controller = new AbortController();
+    const answer = await settleWithin(AVAILABILITY_TIMEOUT_MS, () =>
+      admin.desk(bot.id, controller.signal),
+    );
+    controller.abort();
+    if (!answer.ok) {
+      options.onError(
+        new AskdareError('internal_error', {
+          message: `The admin store could not say who takes live chats: ${hookError(answer.error)}.`,
+        }),
+      );
+      return false;
+    }
+    if (answer.value.open >= MAX_OPEN_LIVE_CHATS) {
+      options.onError(
+        new AskdareError('internal_error', {
+          message: `Bot "${bot.id}" has ${MAX_OPEN_LIVE_CHATS} open live chats, so nobody is offered until one ends.`,
+        }),
+      );
+      return false;
+    }
+    return admin.offer === 'always' || answer.value.attended === true;
+  };
+  return async (bot, visitor) => {
+    const admin = options.console;
+    if (!admin?.serves(bot)) return own(bot, visitor);
+    // Side by side, so both answer within the same two seconds.
+    const [person, seated] = await Promise.all([own(bot, visitor), desk(bot, admin)]);
+    return person && seated;
   };
 }
 

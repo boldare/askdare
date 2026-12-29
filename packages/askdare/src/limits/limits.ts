@@ -25,6 +25,10 @@ const LIVE_READS_PER_MINUTE = 60;
 const LIVE_READS_PER_IP_PER_MINUTE = 600;
 /** Inbound requests a minute per IP: a vendor sends from a few addresses, a busy team often. */
 const INBOUND_PER_IP_PER_MINUTE = 600;
+/** A reply from the admin console is stored once within 10 minutes (ADR-0055, decision 1). */
+const CONSOLE_REPLY_WINDOW = 10 * MINUTE;
+/** Replies from the admin console a minute per user, so a stolen session stays small. */
+const CONSOLE_REPLIES_PER_MINUTE = 60;
 /** Dictations transcribing at once, per IP and per bot, which bounds how far parallel requests can overshoot. */
 const TRANSCRIPTIONS_IN_FLIGHT_PER_IP = 2;
 const TRANSCRIPTIONS_IN_FLIGHT_PER_BOT = 10;
@@ -271,6 +275,18 @@ export interface Limits {
    * be recorded, so a later request tries again.
    */
   claimLiveEnd(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /**
+   * Claims a reply from the admin console for 10 minutes (ADR-0055), so sending it again after a
+   * lost answer stores it once. Undefined when it was claimed already. The kill switch throws
+   * `bot_unavailable` first. Release it when nothing was stored, so a retry can.
+   */
+  claimConsoleReply(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /** Marks the reply under `key` as stored for 10 minutes, so a duplicate answers `stored`. */
+  markConsoleReply(key: string): Promise<void>;
+  /** Whether the reply under `key` is marked as stored. */
+  consoleReplyStored(key: string): Promise<boolean>;
+  /** One reply from the admin console: 60 a minute per user, then `rate_limited`. */
+  takeConsoleReply(subject: string): Promise<void>;
   /** File uploads: no tokens until sent (then reserved with the turn), but they use storage. */
   checkUpload(bot: Bot, keys: UploadLimitKeys): Promise<void>;
   /** Dictations: rate per visitor, then the longest allowed duration reserved against daily speech budgets. */
@@ -742,6 +758,21 @@ export function createLimits(options: LimitsOptions): Limits {
     },
     claimLiveEvent: (key) => claimOnce(`ask:le:${key}`, LIVE_EVENT_WINDOW),
     claimLiveEnd: (key) => claimOnce(`ask:ln:${key}`, CONVERSATION_TTL),
+    async claimConsoleReply(key) {
+      assertEnabled();
+      return claimOnce(`ask:kc:${key}`, CONSOLE_REPLY_WINDOW);
+    },
+    async markConsoleReply(key) {
+      await store.hit(`ask:km:${key}`, CONSOLE_REPLY_WINDOW, 1);
+    },
+    async consoleReplyStored(key) {
+      const { count } = await store.hit(`ask:km:${key}`, CONSOLE_REPLY_WINDOW, 0);
+      return count > 0;
+    },
+    async takeConsoleReply(subject) {
+      assertEnabled();
+      await enforce(`ask:kr:${subject}`, MINUTE, CONSOLE_REPLIES_PER_MINUTE);
+    },
     async checkUpload(bot, keys) {
       assertEnabled();
       await enforce(

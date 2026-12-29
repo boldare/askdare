@@ -1,0 +1,376 @@
+/**
+ * Live chat answered from the admin console (ADR-0055): the option `admin.console.live`, checked
+ * and resolved once when the route loads, the targets of the chats only the console answers, and
+ * what the console's API gets. Nothing here logs a message's text, a name, a target or a
+ * conversation ID: failures are reported by their error's class name only.
+ */
+import type { AdminLiveChat, AdminLiveChats } from '../admin/port';
+import type { Bot } from '../bot/define-bot';
+import type { ConversationStore } from '../conversations/port';
+import { AskdareError } from '../errors';
+import type { HandoffTransport } from '../handoff/report';
+import type { DoctorCheck } from '../protocol/doctor';
+import { isHandoffLinkUrl } from '../protocol/handoff';
+import type { AdminWriter } from './admin-records';
+import { type AdminAccess, type AdminAllow, hasRole, readAllow } from './admin-roles';
+import { AVAILABILITY_TIMEOUT_MS, settleWithin } from './availability';
+import type { LiveChats } from './live';
+import { hookError } from './stream-turn';
+
+/** What `onAction` hears of an action on a live chat in the console: metadata, never content. */
+export interface ChatConsoleAction {
+  /**
+   * `join` (someone joined a chat), `reply`, `end` (a chat ended from the console) or `done` (a
+   * missed chat was taken off the list).
+   */
+  readonly action: 'join' | 'reply' | 'end' | 'done';
+  /** The `sub` of the user's identity token; absent for a sign-in with `ADMIN_SECRET`. */
+  readonly subject?: string | undefined;
+  readonly bot: string;
+  /** The conversation in your conversation store, as `onFeedback` gets it. */
+  readonly conversationId: string;
+  /** When it happened, in epoch milliseconds. */
+  readonly at: number;
+}
+
+/** `admin.console.live` as an object (ADR-0055). Each option has a default. */
+export interface ChatHandlerAdminConsoleLiveOptions {
+  /** The least role that may answer: `'reviewer'` (the default), `'developer'` or `'owner'`. */
+  readonly role?: 'reviewer' | 'developer' | 'owner';
+  /**
+   * Who hears that a visitor waits in a new live chat, with its report, which carries contact
+   * details: a function such as `emailHandoff()`, or `false` for nobody. Default: `onHandoff`
+   * without a `liveChannel`, and nothing more with one, whose thread tells the team already. With
+   * a `liveChannel`, it runs beside the channel's `open()`, so it also hears of a chat that the
+   * channel then fails to open.
+   */
+  readonly notify?: HandoffTransport | false;
+  /**
+   * The page where the team opens the console, for the link in the notice: an `https:` URL with a
+   * host, at most 2,048 characters, with no user name or password. Never built from a request.
+   */
+  readonly url?: string;
+  /**
+   * `'open'` offers a person only while someone who may answer has the console open and takes
+   * chats. `'always'` offers one whenever `handoff.available` does, as long as the admin store
+   * answers within two seconds and the bot has fewer than 200 open chats, which `'open'` needs
+   * too. Default `'always'` with a `liveChannel` or a notice, else `'open'`.
+   */
+  readonly offer?: 'always' | 'open';
+  /** How often an open console looks for chats and messages, in seconds, 3 to 15. Default 5. */
+  readonly checkSeconds?: number;
+  /**
+   * How long a user who may answer stays signed in while the console is open, in hours, 1 to 24,
+   * or `false` for the usual 15 minutes. Default 8.
+   */
+  readonly sessionHours?: number | false;
+  /** Hears who joined, replied, ended or took a chat off the list, never what was written. */
+  readonly onAction?: (action: ChatConsoleAction) => void | Promise<void>;
+}
+
+/** `admin.console.live`, checked and with its defaults. Internal. */
+export interface ResolvedConsoleLive {
+  readonly role: 'reviewer' | 'developer' | 'owner';
+  /** Who hears of a new live chat: `notify`, else `onHandoff` without a live channel. */
+  readonly notice: HandoffTransport | undefined;
+  readonly url: string | undefined;
+  readonly offer: 'always' | 'open';
+  readonly checkSeconds: number;
+  readonly sessionHours: number | false;
+  readonly onAction: ((action: ChatConsoleAction) => void | Promise<void>) | undefined;
+}
+
+const OPTIONS: readonly string[] = [
+  'role',
+  'notify',
+  'url',
+  'offer',
+  'checkSeconds',
+  'sessionHours',
+  'onAction',
+];
+const ROLES: readonly ResolvedConsoleLive['role'][] = ['reviewer', 'developer', 'owner'];
+const MINUTE = 60_000;
+/** Entries one call of `overdue` reads again at most. */
+const MAX_OVERDUE = 5;
+/** The order an entry's state moves in, and never back. */
+const STATES: readonly AdminLiveChat['state'][] = ['waiting', 'live', 'missed'];
+
+const wholeIn = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+
+/**
+ * Checks `admin.console.live` and gives it its defaults, when the route loads. `true` takes every
+ * default, and `false` or nothing turns it off. A value out of range or of the wrong type, and an
+ * unknown key, throw a `TypeError` that names the option.
+ */
+export function resolveConsoleLive(
+  value: unknown,
+  app: { readonly onHandoff?: HandoffTransport | undefined; readonly liveChannel: boolean },
+): ResolvedConsoleLive | undefined {
+  if (value === undefined || value === false) return undefined;
+  const fail = (option: string, rule: string): never => {
+    throw new TypeError(`[askdare] admin.console.live${option === '' ? '' : `.${option}`} ${rule}`);
+  };
+  if (value !== true && (typeof value !== 'object' || value === null || Array.isArray(value))) {
+    fail('', 'must be true, false or an object of options.');
+  }
+  const given = (value === true ? {} : value) as Readonly<Record<string, unknown>>;
+  for (const key of Object.keys(given)) {
+    if (!OPTIONS.includes(key)) {
+      fail(key, `is not an option. The options are ${OPTIONS.join(', ')}.`);
+    }
+  }
+  // Only `undefined` means unset: `null` is a value of the wrong type.
+  const pick = (key: string, unset?: unknown): unknown => {
+    const option = Object.hasOwn(given, key) ? given[key] : undefined;
+    return option === undefined ? unset : option;
+  };
+  const role = pick('role', 'reviewer');
+  if (!ROLES.includes(role as ResolvedConsoleLive['role'])) {
+    fail('role', "must be 'reviewer', 'developer' or 'owner'.");
+  }
+  const notify = pick('notify');
+  if (notify !== undefined && notify !== false && typeof notify !== 'function') {
+    fail('notify', 'must be a function, such as emailHandoff(), or false.');
+  }
+  const url = pick('url');
+  if (url !== undefined && !isConsoleUrl(url)) {
+    fail(
+      'url',
+      'must be an https: URL with a host, at most 2,048 characters, with no whitespace and no user name or password.',
+    );
+  }
+  const offer = pick('offer');
+  if (offer !== undefined && offer !== 'always' && offer !== 'open') {
+    fail('offer', "must be 'always' or 'open'.");
+  }
+  const checkSeconds = pick('checkSeconds', 5);
+  if (!wholeIn(checkSeconds, 3, 15)) fail('checkSeconds', 'must be a whole number from 3 to 15.');
+  const sessionHours = pick('sessionHours', 8);
+  if (sessionHours !== false && !wholeIn(sessionHours, 1, 24)) {
+    fail('sessionHours', 'must be a whole number from 1 to 24, or false.');
+  }
+  const onAction = pick('onAction');
+  if (onAction !== undefined && typeof onAction !== 'function') {
+    fail('onAction', 'must be a function.');
+  }
+  const notice =
+    notify === false
+      ? undefined
+      : notify === undefined
+        ? app.liveChannel
+          ? undefined
+          : app.onHandoff
+        : (notify as HandoffTransport);
+  return {
+    role: role as ResolvedConsoleLive['role'],
+    notice,
+    url: url as string | undefined,
+    // Without a channel and a notice, only an open console hears of a chat.
+    offer:
+      (offer as ResolvedConsoleLive['offer'] | undefined) ??
+      (app.liveChannel || notice ? 'always' : 'open'),
+    checkSeconds: checkSeconds as number,
+    sessionHours: sessionHours as number | false,
+    onAction: onAction as ResolvedConsoleLive['onAction'],
+  };
+}
+
+/** `url`: an `https:` link as a handoff link must be, which a mail client can show as it is. */
+function isConsoleUrl(value: unknown): value is string {
+  return isHandoffLinkUrl(value) && new URL(value).protocol === 'https:';
+}
+
+/** Starts the target of every chat only the admin console answers. */
+export const CONSOLE_TARGET_PREFIX = 'console:';
+
+/** A new chat's target for the admin console: `console:` and 32 random lowercase hex characters. */
+export function consoleTarget(): string {
+  return `${CONSOLE_TARGET_PREFIX}${crypto.randomUUID().replaceAll('-', '')}`;
+}
+
+/** What live chats and handoffs need of `admin.console.live`. Internal. */
+export interface LiveConsole {
+  readonly options: ResolvedConsoleLive;
+  /** The list's writes, through the admin writer: guarded, bounded and never thrown. */
+  readonly list: Pick<AdminWriter, 'putLiveChat' | 'removeLiveChat'>;
+  /**
+   * Whether someone takes chats for the bot now, within two seconds. False when the store can't
+   * say, which `onError` hears.
+   */
+  readonly attended: (bot: Bot) => Promise<boolean>;
+}
+
+export function liveConsole(
+  options: ResolvedConsoleLive,
+  writer: AdminWriter,
+  chats: AdminLiveChats,
+  onError: (error: AskdareError) => void,
+): LiveConsole {
+  return {
+    options,
+    list: writer,
+    attended: async (bot) => {
+      const controller = new AbortController();
+      const answer = await settleWithin(AVAILABILITY_TIMEOUT_MS, () =>
+        chats.desk(bot.id, controller.signal),
+      );
+      controller.abort();
+      if (answer.ok) return answer.value.attended === true;
+      onError(
+        new AskdareError('internal_error', {
+          message: `The admin store could not say who takes live chats: ${hookError(answer.error)}.`,
+        }),
+      );
+      return false;
+    },
+  };
+}
+
+/** What the admin console's API gets with `admin.console.live` (ADR-0055). Internal. */
+export interface ConsoleLive {
+  readonly options: ResolvedConsoleLive;
+  readonly chats: AdminLiveChats;
+  /** The IDs of the bots with `handoff.live`, whose chats the console answers. */
+  readonly bots: readonly string[];
+  readonly reply: LiveChats['reply'];
+  readonly end: LiveChats['endChat'];
+  /**
+   * Reads again at most five of `entries` that are past their timeout, which notes it and tells
+   * the channel once, and corrects them in the list: removed when the chat ended, was deleted or
+   * is another chat, `missed` when it was missed. Resolves to `entries` with the corrections.
+   */
+  overdue(
+    entries: readonly AdminLiveChat[],
+    signal?: AbortSignal,
+  ): Promise<readonly AdminLiveChat[]>;
+}
+
+/** `ConsoleLive.overdue`, for j3's poll of the list. */
+export function overdueChats(dependencies: {
+  readonly live: Pick<LiveChats, 'read'>;
+  readonly conversations: Pick<ConversationStore, 'info'>;
+  readonly bots: ReadonlyMap<string, Bot>;
+  readonly list: LiveConsole['list'];
+  readonly onError: (error: AskdareError) => void;
+  /** Clock in ms, for tests. */
+  readonly now?: (() => number) | undefined;
+}): ConsoleLive['overdue'] {
+  const { live, conversations, bots, list } = dependencies;
+  const now = dependencies.now ?? Date.now;
+
+  /** The entry as the conversation's notes have it now; undefined once it is off the list. */
+  const correct = async (
+    bot: Bot,
+    entry: AdminLiveChat,
+    signal: AbortSignal | undefined,
+  ): Promise<AdminLiveChat | undefined> => {
+    const { conversationId, target } = entry;
+    const info = await conversations.info(conversationId, signal);
+    if (!info || info.botId !== bot.id) {
+      await list.removeLiveChat(conversationId, target);
+      return undefined;
+    }
+    // `status`'s read, with the activity it found.
+    const { found, status } = await live.read(bot, conversationId, { messages: false, signal });
+    // Out of reach, a chat may be going on: the entry stays as it is.
+    if (status.unknown) return entry;
+    const { record } = status;
+    if (!record || record.target !== target || record.state === 'ended') {
+      await list.removeLiveChat(conversationId, target);
+      return undefined;
+    }
+    const state =
+      STATES.indexOf(record.state) > STATES.indexOf(entry.state) ? record.state : entry.state;
+    const next: AdminLiveChat = {
+      ...entry,
+      state: state as AdminLiveChat['state'],
+      activityAt: Math.max(entry.activityAt, found.activity),
+    };
+    await list.putLiveChat(next);
+    return next;
+  };
+
+  return async (entries, signal) => {
+    const time = now();
+    const due = entries
+      .filter((entry) => {
+        const settings = bots.get(entry.bot)?.handoff?.live;
+        if (!settings) return false;
+        if (entry.state === 'waiting') {
+          return time - entry.openedAt >= settings.waitMinutes * MINUTE;
+        }
+        return entry.state === 'live' && time - entry.activityAt >= settings.idleMinutes * MINUTE;
+      })
+      .slice(0, MAX_OVERDUE);
+    const corrected = new Map<AdminLiveChat, AdminLiveChat | undefined>();
+    await Promise.all(
+      due.map(async (entry) => {
+        const bot = bots.get(entry.bot);
+        if (!bot) return;
+        try {
+          corrected.set(entry, await correct(bot, entry, signal));
+        } catch (error) {
+          dependencies.onError(
+            new AskdareError('internal_error', {
+              message: `A live chat on the console's list could not be read: ${hookError(error)}.`,
+            }),
+          );
+        }
+      }),
+    );
+    return entries.flatMap((entry) => {
+      if (!corrected.has(entry)) return [entry];
+      const next = corrected.get(entry);
+      return next ? [next] : [];
+    });
+  };
+}
+
+/**
+ * The warnings of `admin.console.live` (ADR-0055), for the log at startup and `askdare doctor`: no
+ * bot with live chat, or an `allow` with nobody who may answer one. Without `allow`, `ADMIN_SECRET`
+ * signs in as an owner, who may. A malformed `allow` stays the console's error on its first
+ * request.
+ */
+export function consoleLiveWarnings(
+  bots: readonly Bot[],
+  allow: AdminAllow | undefined,
+  role: ResolvedConsoleLive['role'],
+): DoctorCheck[] {
+  const live = bots.filter((bot) => bot.handoff?.live).map((bot) => bot.id);
+  if (live.length === 0) {
+    return [
+      {
+        status: 'warn',
+        title:
+          'admin.console.live is on, but no bot has handoff.live, so the console has no chat to answer.',
+        fix: 'Set handoff.live on the bots whose visitors may talk to your team, or leave admin.console.live out.',
+      },
+    ];
+  }
+  if (allow === undefined) return [];
+  let users: ReadonlyMap<string, AdminAccess>;
+  try {
+    users = readAllow(
+      allow,
+      bots.map((bot) => bot.id),
+    ).users;
+  } catch {
+    return [];
+  }
+  const answers = [...users.values()].some(
+    (access) =>
+      hasRole(access.role, role) &&
+      (access.bots === undefined || access.bots.some((bot) => live.includes(bot))),
+  );
+  if (answers) return [];
+  return [
+    {
+      status: 'warn',
+      title: `admin.console.live is on, but no user in admin.console.allow has the role of admin.console.live.role ("${role}") or a higher one on a bot with handoff.live.`,
+      fix: 'Give someone that role on such a bot in admin.console.allow, or lower admin.console.live.role.',
+    },
+  ];
+}
