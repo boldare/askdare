@@ -167,3 +167,73 @@ describe("the review's delete", () => {
     expect(root.querySelectorAll('tbody tr')).toHaveLength(2);
   });
 });
+
+describe("a live chat's messages in the review (ADR-0055, decision 3)", () => {
+  beforeEach(() => {
+    transcript = [
+      {
+        input: 'I want a person',
+        answer: 'Someone from the team will join.',
+        at: 1,
+        itemId: 'msg_1',
+        handoff: 'ended',
+        live: [
+          { author: 'visitor', text: 'Written to the team' },
+          { author: 'person', text: 'Hello, how can I help?', name: 'Anna' },
+        ],
+      },
+      {
+        input: 'Back to the bot',
+        answer: 'A wrong answer.',
+        at: 2,
+        itemId: 'msg_2',
+        rated: 'down',
+      },
+    ];
+  });
+
+  it("shows what the visitor wrote to the team as the visitor's, after the answer", async () => {
+    await show(false);
+    await click(root.querySelectorAll<HTMLButtonElement>('tbody button')[0]);
+    const thread = [...root.querySelectorAll('section.ac-review li.ac-msg')].map((item) => [
+      item.querySelector('.ac-meta')?.textContent?.trim(),
+      item.querySelector('.ac-bubble')?.textContent?.trim(),
+    ]);
+    expect(thread).toEqual([
+      [expect.stringMatching(/^Visitor · /), 'I want a person'],
+      [expect.stringMatching(/^Bot/), 'Someone from the team will join.'],
+      ['Visitor', 'Written to the team'],
+      ['Team · Anna', 'Hello, how can I help?'],
+      [expect.stringMatching(/^Visitor · /), 'Back to the bot'],
+      [expect.stringMatching(/^Bot/), 'A wrong answer.'],
+    ]);
+  });
+
+  it("leaves it out of a draft's turns: the bot never read it", async () => {
+    await act(() => {
+      render(
+        <Conversations
+          retentionDays={30}
+          bots={['support']}
+          scoped={false}
+          languages={{ support: 'en' }}
+        />,
+        root,
+      );
+    });
+    await settle();
+    await click(root.querySelectorAll<HTMLButtonElement>('tbody button')[0]);
+    await click(button(/Draft a test case/));
+    for (
+      let tries = 0;
+      tries < 50 && !root.querySelector('dialog.ac-dialog-wide pre');
+      tries += 1
+    ) {
+      await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    const file = JSON.parse(root.querySelector('dialog.ac-dialog-wide pre')?.textContent ?? '') as {
+      cases: { turns: string[] }[];
+    };
+    expect(file.cases[0]?.turns).toEqual(['I want a person', 'Back to the bot']);
+  });
+});

@@ -1,6 +1,6 @@
 # ADR-0055: Live chat answered from the admin console
 
-- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see "Settled with the maintainer"). Decision 2's list is built by task 0.10-j1, and the server's part of decisions 1, 2, 5 and 6 with the option table by task 0.10-j2, with the details below ("As built in 0.10-j1" and "As built in 0.10-j2"). The console's API and view (decisions 3, 4 and 7) and decision 8 aren't built yet.
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see "Settled with the maintainer"). Decision 2's list is built by task 0.10-j1, the server's part of decisions 1, 2, 5 and 6 with the option table by task 0.10-j2, and the console's API (decisions 3 and 4 on the server, and decision 7's `live` action) by task 0.10-j3, with the details below ("As built in 0.10-j1", "As built in 0.10-j2" and "As built in 0.10-j3"). The Live view and decision 8 aren't built yet.
 - **Date:** 2026-12-25
 - **Amends:** [ADR-0044](0044-live-chat.md) (decision 5: a second place where people answer; decision 11: the console only reviews), [ADR-0034](0034-console-roles.md) (decision 1: a reviewer writes nothing; decision 2: the action table; decision 6: no trace of who is signed in), [ADR-0032](0032-admin-store.md) (decision 6: counts only; decision 7: the console's contents; decision 8: a session ends after 15 minutes) and [ADR-0054](0054-slack-thread-per-conversation.md) (two settings move, decision 8 below).
 - **Related:** [ADR-0004](0004-threat-model.md), [ADR-0022](0022-guardrails-implementation.md), [ADR-0030](0030-handoff.md), [ADR-0031](0031-forms-and-leads.md), [ADR-0046](0046-studio-clients.md), [ADR-0049](0049-size-budgets.md), [ADR-0050](0050-consent-settings.md).
@@ -292,7 +292,7 @@ Decision 2's list, in the three stores and `adminStoreContract`. Nothing uses it
 
 ## As built in 0.10-j2
 
-The server's part of decisions 1, 2, 5 and 6, with the option table. No user can answer yet: the console's API is task j3, and its Live view j4. Without `admin.console.live`, the handler behaves as before. Where the code departs from the decisions above, or settles what they left open:
+The server's part of decisions 1, 2, 5 and 6, with the option table. No user could answer with it alone: the console's API is task j3, and its Live view j4. Without `admin.console.live`, the handler behaves as before. Where the code departs from the decisions above, or settles what they left open:
 - **A reply carries the chat's target,** as its list entry has it. Another chat's target answers `ended`, so a colleague who answers an old entry never writes into a newer chat of the same conversation.
 - **Another bot's conversation answers `deleted`** to a reply and to an end, which leave the list alone. Every entry is written for its conversation's own bot, so the entry there is that bot's. A conversation the store no longer has gets its entry removed.
 - **A duplicate in flight answers `busy`.** The page's ID is claimed for 10 minutes. The same ID again answers `stored` once a mark in the limits store says the first was stored, and `busy` before that. A reply that finds nothing to store releases its claim, so the page can send it again.
@@ -315,6 +315,27 @@ The server's part of decisions 1, 2, 5 and 6, with the option table. No user can
 - **A console-only bot's message form** is refused with neither `onLead`, `onHandoff` nor a notice. `onHandoff` counts, since a message left while nobody is available reaches it before the notice.
 - **`wholeConversation` without a `liveChannel` is refused** at startup (decision 9).
 - **ADR-0056's "or a live channel that knows who is there" isn't built.** `handoff.unavailable` still needs `handoff.available`, which is u1's rule in `defineBot`. Letting the console's desk stand in for it is a follow-up.
+
+## As built in 0.10-j3
+
+The console's API: decisions 3 and 4 on the server, and decision 7's `live` action. The Live view is task j4. Without `admin.console.live`, the console behaves as before. Where the code departs from the decisions above, or settles what they left open:
+- **Seven actions,** each with `admin.console.live.role` as its least role: `live` (the poll), `live-page` (an older page of a chat), `live-reply`, `live-end`, `live-done`, `live-attend` and `renew`. ADR-0034's table stays as it is, and `actionRole` adds these. Each answers `404` before it reads its body to a session below the role, or one whose scope holds no bot with `handoff.live`. `renew` also answers `404` with `sessionHours: false`.
+- **Every action on a chat reads the bot from the conversation store,** never from a list entry. A conversation of a bot outside the session's live bots answers `404`.
+- **The sign-in answer gains `live`** for a user who may answer: `{ bots, checkSeconds, endsAt?, name? }`. `endsAt` is the session's end in Unix seconds, absent with `sessionHours: false`. Without `admin.console.live`, the answer is as it was.
+- **Renewal skips the sign-in limits.** `renew` presents no credential to guess, and every request already checks the kill switch, the origin, the user in `allow` with the same role and bots, and the secrets. Counting it would let a few open consoles use up the app's 20 sign-ins an hour. A renewed token keeps the session's ID, start and name. It lasts 15 minutes at most, and never past `sessionHours` after the start, read from the current options. A request after that end answers `session_expired`, also with a token renewed under a higher `sessionHours`.
+- **The session's start and name** are the admin token's `ast` and `anm` claims. A token without `ast`, from before 0.10, starts at its `iat`. A start after `iat` is refused, and so is a name that `personName` would change.
+- **References last to the session's end only for sessions that may renew:** users who may answer, with `sessionHours` set. Every other session's references end with its token, as before. Lists, reviews, the playground and the dashboard's `seal` all follow this rule.
+- **The name is read only with `admin.console.live`,** from the identity token's `name`, cleaned by `personName`. A sign-in with `ADMIN_SECRET` has none.
+- **`join` comes from the entry read before the reply:** a stored reply to a chat whose entry was `waiting`. Two people who reply at once may both be reported as joining. A failed read only skips `join`.
+- **`end` is reported whenever the end answers `ended`,** also for a chat that had just ended, which the end answers alike.
+- **`done` acts only on a missed entry.** A waiting or live one answers `open` and stays, and a chat with no entry answers `gone`.
+- **For a conversation the store no longer has,** a reply and an end answer `deleted`, and done answers `gone`, without calling j2's `reply` or `end`. Each removes the entry the session's list holds for that conversation and target. A missed entry would otherwise stay until the retention ends.
+- **The open chat's state comes from its list entry,** as the poll corrected it: `ended` when the list doesn't hold it, and `deleted` when the store has no conversation. The list reads at most 100 entries, so a chat past them shows as `ended`.
+- **The poll's open chat** answers the latest page with `reset` without an `after` on it, and otherwise the messages from `after` on, that message included, so a notice added to it reaches the page. One deadline of 10 seconds covers every read of a request, and `overdue` gets 5 of them. Writes get 10 seconds of their own.
+- **The thread's cursor is the history cursor** of `POST /history`, bound to the bot and checked against the reference's conversation. Another conversation's cursor answers `invalid_input`.
+- **The reason and summary come through an internal field of the history page,** `asked`, by the answer whose turn's handoff call ran. Another one, `toPerson`, marks the visitor's messages to a person. `POST /history` picks its fields one by one, so neither reaches a visitor. With `toPerson`, a review shows the visitor's live messages too: with transcript records, each turn's `people` becomes `live`, the team's messages and the visitor's to them in stored order.
+- **An attend names the session's live bots** under a pseudonym of its session, so two tabs, or two people with `ADMIN_SECRET`, count apart. It lapses after three minutes, and `taking: false` ends it at once.
+- **`onAction` is never awaited by the answer.** It runs in `waitUntil`, and a throw or a rejection reaches `onError` by its class name only, also with `createRequestHandler` used directly.
 
 ## Settled with the maintainer
 

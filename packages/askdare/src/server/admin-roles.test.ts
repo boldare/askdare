@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminStore, AdminTurnRecord } from '../admin/port';
-import { ACTION_ROLES, ADMIN_ROLES, hasRole, readAllow, scopedReads } from './admin-roles';
+import {
+  ACTION_ROLES,
+  ADMIN_ROLES,
+  actionRole,
+  hasRole,
+  LIVE_ACTIONS,
+  readAllow,
+  scopedReads,
+} from './admin-roles';
 
 const BOTS = ['support', 'docs', 'sales'];
 
@@ -33,6 +41,38 @@ describe('hasRole', () => {
       cases: 'developer',
       'run-case': 'developer',
     });
+  });
+});
+
+describe('actionRole (ADR-0055)', () => {
+  it("gives the table's role, whatever live chat's role is", () => {
+    for (const [action, role] of Object.entries(ACTION_ROLES)) {
+      expect(actionRole(action, undefined)).toBe(role);
+      expect(actionRole(action, 'owner')).toBe(role);
+    }
+  });
+
+  it("gives each live action live chat's role, and none without it", () => {
+    expect(LIVE_ACTIONS).toEqual([
+      'live',
+      'live-page',
+      'live-reply',
+      'live-end',
+      'live-done',
+      'live-attend',
+      'renew',
+    ]);
+    for (const action of LIVE_ACTIONS) {
+      expect(actionRole(action, undefined)).toBeUndefined();
+      expect(actionRole(action, 'reviewer')).toBe('reviewer');
+      expect(actionRole(action, 'developer')).toBe('developer');
+    }
+  });
+
+  it('gives no role to an unknown action, or to a name from the prototype', () => {
+    for (const action of ['dashboard', 'live-join', 'toString', '__proto__', '']) {
+      expect(actionRole(action, 'reviewer')).toBeUndefined();
+    }
   });
 });
 

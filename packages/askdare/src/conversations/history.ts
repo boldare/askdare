@@ -13,7 +13,12 @@ import {
 } from '../protocol/history';
 import { normalizeReplies } from '../protocol/replies';
 import { isToolUiList, MAX_TOOL_UI, type ToolUi } from '../protocol/tool-ui';
-import { HANDOFF, handoffArguments, readHandoffOutput } from '../tools/handoff';
+import {
+  HANDOFF,
+  type HandoffArguments,
+  handoffArguments,
+  readHandoffOutput,
+} from '../tools/handoff';
 import {
   APPROVAL_OUTPUTS,
   isApprovalOutput,
@@ -240,9 +245,12 @@ function readTurns(
   knowledge: boolean,
   approve: ApprovalReader | undefined,
   names: boolean,
-): { messages: HistoryMessage[]; turns: Turn[] } {
+): { messages: HistoryMessage[]; turns: Turn[]; toPerson: Set<string> } {
   const messages: HistoryMessage[] = [];
   const turns: Turn[] = [];
+  // The visitor's messages to a person, each after a `visitor` note (ADR-0044).
+  const toPerson = new Set<string>();
+  let visitor = false;
   const outputs = new Map<string, string>();
   const newTurn = (): Turn => ({ calls: [], answer: undefined, plain: true, notes: [], live: [] });
   // A person's message follows its note (ADR-0044): theirs, not an answer of the turn.
@@ -299,12 +307,16 @@ function readTurns(
     if (followsSent && isFormValues(item)) continue;
     const author = person;
     person = undefined;
+    const toTeam = visitor;
+    visitor = false;
     const live = storedLiveNote(item);
     if (live) {
       if (live.kind === 'state') turn.live.push(live.state);
       else if (live.kind === 'person') person = live;
+      else visitor = true;
       continue;
     }
+    if (toTeam && item.type === 'message' && item.role === 'user') toPerson.add(item.id);
     if (author && item.type === 'message' && item.role === 'assistant') {
       // Never rated, never settled by a guardrail, never carrying the turn's cards or options.
       const message = historyMessage(item, false);
@@ -383,7 +395,7 @@ function readTurns(
     }
   }
   close();
-  if (hidden.size === 0) return { messages, turns };
+  if (hidden.size === 0) return { messages, turns, toPerson };
   // Indices shift once hidden answers go; a turn whose answer went has none.
   const kept: HistoryMessage[] = [];
   const moved = new Map<number, number>();
@@ -395,7 +407,7 @@ function readTurns(
   for (const each of turns) {
     each.answer = each.answer === undefined ? undefined : moved.get(each.answer);
   }
-  return { messages: kept, turns };
+  return { messages: kept, turns, toPerson };
 }
 
 /**
@@ -413,8 +425,11 @@ function readHandoffs(
   readonly words: (HandoffWords | undefined)[];
   readonly forms: ShownForm[][];
   readonly origins: Map<string, FormOrigin>;
+  /** The arguments of each turn's handoff call that ran. */
+  readonly asked: (HandoffArguments | undefined)[];
 } {
   const states: (HandoffState | undefined)[] = turns.map(() => undefined);
+  const asked: (HandoffArguments | undefined)[] = turns.map(() => undefined);
   const words: (HandoffWords | undefined)[] = turns.map(() => undefined);
   // The call of the handoff each turn's words came with.
   const wordsCall: (string | undefined)[] = turns.map(() => undefined);
@@ -447,9 +462,10 @@ function readHandoffs(
         states[index] = result.state;
         words[index] = result.words;
         wordsCall[index] = call.callId;
+        const args = handoffArguments(call.arguments);
+        asked[index] = args;
         if (result.form && result.purpose) {
           show(index, call.callId, result.form, result.purpose);
-          const args = handoffArguments(call.arguments);
           origins.set(call.callId, {
             ...(result.locale ? { locale: result.locale } : {}),
             handoff: {
@@ -517,7 +533,7 @@ function readHandoffs(
     if (index !== newest) states[index] = 'ended';
     else if (current !== undefined) states[index] = current;
   });
-  return { states, words, forms, origins };
+  return { states, words, forms, origins, asked };
 }
 
 /**
@@ -624,8 +640,10 @@ export function historyPageFromItems(
   readonly generated: string[];
   readonly origins?: ReadonlyMap<string, FormOrigin> | undefined;
   readonly waiting?: ReadonlyMap<string, string> | undefined;
+  readonly asked?: ReadonlyMap<string, HandoffArguments> | undefined;
+  readonly toPerson?: ReadonlySet<string> | undefined;
 } {
-  const { messages, turns } = readTurns(
+  const { messages, turns, toPerson } = readTurns(
     oldestFirst,
     checked,
     knowledge !== undefined,
@@ -633,6 +651,12 @@ export function historyPageFromItems(
     names,
   );
   const handoffs = readHandoffs(turns, live);
+  const asked = new Map<string, HandoffArguments>();
+  turns.forEach(({ answer }, index) => {
+    const message = answer === undefined ? undefined : messages[answer];
+    const args = handoffs.asked[index];
+    if (message && args) asked.set(message.id, args);
+  });
   turns.forEach(({ answer }, index) => {
     const message = answer === undefined ? undefined : messages[answer];
     const state = handoffs.states[index];
@@ -704,6 +728,8 @@ export function historyPageFromItems(
     generated,
     ...(handoffs.origins.size > 0 ? { origins: handoffs.origins } : {}),
     ...(waiting.size > 0 ? { waiting } : {}),
+    ...(asked.size > 0 ? { asked } : {}),
+    ...(toPerson.size > 0 ? { toPerson } : {}),
   };
 }
 
