@@ -350,6 +350,8 @@ On Heroku, use `--keepAliveTimeout 95000` in the `Procfile` ([Deployment](deploy
 
 **Fix:** check the OpenAI status page and the project's usage, limits and billing in the OpenAI dashboard. `doctor` reports a spent project as "The OpenAI project is out of credit or reached its spend limit."
 
+With [`fallback`](providers.md#a-fallback-model), another model answers a turn whose first call failed for a while, such as on a rate limit or an outage, when nothing had reached the visitor yet. `onError` still gets the failure. A spent project or another setup error never moves a turn.
+
 ## In-memory rate limits
 
 **You see** this in the production log:

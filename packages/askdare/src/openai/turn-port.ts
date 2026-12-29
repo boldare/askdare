@@ -22,7 +22,7 @@ import type {
   TurnPort,
 } from '../turn/port';
 import { missingFiles, replayedFileIds } from './attachments';
-import { fromOpenAIError, missingFileError } from './errors';
+import { fromOpenAIError, isTemporary, missingFileError } from './errors';
 import { encodeFiles, type InlineFiles, toResponseInput } from './items';
 import { modelSettingsParams, serviceTierParams } from './model-settings';
 import { watchAttempts } from './profiles/client';
@@ -315,6 +315,10 @@ class ResponsesPort implements TurnPort<ResponsesStep> {
 
   blocked(error: unknown): boolean {
     return isBlocked(error, this.#profile);
+  }
+
+  temporary(error: unknown): boolean {
+    return isTemporary(error, this.#profile);
   }
 
   failure(error: unknown, deadline: boolean): Error {

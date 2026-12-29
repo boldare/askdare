@@ -1,10 +1,11 @@
 import { effortOutrunsLimit, HIGH_EFFORT_MIN_OUTPUT_TOKENS } from '../bot/model-settings';
 import { instructionsFor } from '../bot/versions';
 import { AskdareError, plainName } from '../errors';
-import type { DiagnoseRequest, ModelGateway } from '../gateway';
+import type { DiagnoseRequest, ModelGateway, TurnRequest } from '../gateway';
 import { knowledgeChecks } from '../knowledge/diagnose';
 import type { DoctorCheck } from '../protocol/doctor';
 import { guardedInstructions } from '../turn/instructions';
+import type { TurnPort } from '../turn/port';
 import { runTurn } from '../turn/run-turn';
 import { callSettings, modelReplies } from './adapter-call';
 import { adapterGrade } from './adapter-grade';
@@ -99,13 +100,15 @@ export function adapterGateway(checked: CheckedAdapter): ModelGateway {
   const unavailable = async (what: string): Promise<never> => {
     throw new AskdareError('bot_unavailable', { cause: `${checked.label} takes no ${what}.` });
   };
+  const turnPort = (request: TurnRequest): TurnPort => adapterTurnPort(checked, request);
   return {
     provider: checked.id,
     uploadFile: () => unavailable('uploads'),
     transcribe: () => unavailable('recordings'),
     // Files from the time the app ran on OpenAI: they are out of reach here, and expire there.
     deleteFiles: async () => {},
-    runTurn: async (request) => runTurn(adapterTurnPort(checked, request), request),
+    runTurn: async (request) => runTurn(turnPort(request), request),
+    turnPort,
     grade: (request) => adapterGrade(checked, request),
     evalInputs: ({ bot, version, context }) => ({
       instructions: guardedInstructions(bot, instructionsFor(bot, version)(context)),

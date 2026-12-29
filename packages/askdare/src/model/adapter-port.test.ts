@@ -1425,6 +1425,69 @@ describe('an adapter that fails', () => {
   });
 });
 
+describe('what an adapter’s port calls temporary (ADR-0047, decision 10)', () => {
+  /** Whether the port that ran the turn calls its failure temporary. */
+  async function temporary(
+    script: readonly FakeStep[],
+    adapter: FakeAdapterOptions = {},
+    request: Partial<TurnRequest> = {},
+  ): Promise<boolean> {
+    const context = await setup({}, request);
+    const port = adapterTurnPort(checkedOf(scriptedAdapter(script, adapter)), context.request);
+    const error = await runTurn(port, context.request).then(
+      () => {
+        throw new Error('The turn did not fail.');
+      },
+      (thrown: unknown) => thrown,
+    );
+    return port.temporary?.(error) === true;
+  }
+  const broken: FakeStep = [{ type: 'throw', error: new Error('The upstream said no.') }];
+  const classifying = (failure: unknown): FakeAdapterOptions => ({
+    classify: () => failure as ReturnType<ModelAdapter['classify']>,
+  });
+
+  it.each<[string, FakeAdapterOptions]>([
+    ['temporary', classifying({ kind: 'temporary', status: 529 })],
+    ['nothing, as classify returns', classifying(undefined)],
+    ['an unknown kind, as classify returns', classifying({ kind: 'fatal' })],
+    [
+      'nothing, as classify throws',
+      {
+        classify: () => {
+          throw new Error('classify broke');
+        },
+      },
+    ],
+  ])('is true when classify calls it %s', async (_, options) => {
+    expect(await temporary([broken], options)).toBe(true);
+  });
+
+  it.each<[string, FakeAdapterOptions]>([
+    ['configuration', classifying({ kind: 'configuration', advice: 'Check the key.' })],
+    ['too_long', classifying({ kind: 'too_long' })],
+    ['blocked', classifying({ kind: 'blocked' })],
+  ])('is false when classify calls it %s', async (_, options) => {
+    expect(await temporary([broken], options)).toBe(false);
+  });
+
+  it.each<[string, FakeStep]>([
+    ['an answer without text', [finish([])]],
+    ['a stream that ended without done', [text('')]],
+  ])('is false for %s, which classify never saw', async (_, step) => {
+    expect(await temporary([step])).toBe(false);
+  });
+
+  it('is false at the deadline', async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('Too long.', 'TimeoutError')), 20);
+    const options = { ignoresAbort: true };
+    expect(await temporary([[{ type: 'hang' }]], options, { signal: controller.signal })).toBe(
+      false,
+    );
+  });
+});
+
 describe('an append-only adapter (ADR-0047, decisions 3 and 4)', () => {
   const tools = [weather(() => ({ tempC: 12 }))];
   const script: FakeStep[] = [calling(call('call_1', 'get_weather')), answer('It is 12 °C.')];

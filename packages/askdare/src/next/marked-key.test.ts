@@ -54,11 +54,18 @@ const redirecting: Upstream = (authorization) =>
     headers: { location: `https://elsewhere.example.com/?key=${authorization}` },
   });
 
+/** OpenRouter's key down for a while, and every other key answered with `other`. */
+const routerDown =
+  (other: number): Upstream =>
+  (authorization) =>
+    quoting(authorization.includes(OR_KEY) ? 503 : other)(authorization);
+
 /** What a scenario sends, and which part of the app it reaches. */
 interface Scenario {
   readonly bots: readonly ReturnType<typeof definition>[];
   readonly provider: NonNullable<ChatHandlerOptions['provider']>;
   readonly services?: ChatHandlerServicesOptions;
+  readonly fallback?: ChatHandlerOptions['fallback'];
   readonly upstream?: Upstream | 'unreachable';
   readonly action: 'message' | 'dictation' | 'doctor';
 }
@@ -217,6 +224,64 @@ const scenarios: [string, Scenario][] = [
     },
   ],
   [
+    'a fallback function that throws',
+    {
+      bots: [support],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      fallback: thrown,
+      upstream: routerDown(500),
+      action: 'message',
+    },
+  ],
+  [
+    'a fallback function that rejects',
+    {
+      bots: [support],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      fallback: async () => thrown(),
+      upstream: routerDown(500),
+      action: 'message',
+    },
+  ],
+  [
+    'a fallback function that returns the key',
+    {
+      bots: [support],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      fallback: () => ({ provider: OPENAI_KEY as unknown as ModelProvider, model: MODEL }),
+      upstream: routerDown(500),
+      action: 'message',
+    },
+  ],
+  ...[401, 429, 500].map((status): [string, Scenario] => {
+    const backup = openai({ apiKey: OPENAI_KEY });
+    return [
+      `a fallback openai({ apiKey }) answered with ${status}`,
+      {
+        bots: [support],
+        provider: openRouter({ apiKey: OR_KEY, models }),
+        fallback: () => ({ provider: backup, model: MODEL }),
+        upstream: routerDown(status),
+        action: 'message',
+      },
+    ];
+  }),
+  [
+    'the doctor over fallbacks',
+    {
+      bots: [definition('throws'), definition('openai'), definition('key')],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      fallback: ({ botId }) => {
+        if (botId === 'throws') return thrown();
+        if (botId === 'key')
+          return { provider: OPENAI_KEY as unknown as ModelProvider, model: MODEL };
+        return { provider: openai({ apiKey: OPENAI_KEY }), model: MODEL };
+      },
+      upstream: quoting(401),
+      action: 'doctor',
+    },
+  ],
+  [
     'the doctor over both services',
     {
       bots: [
@@ -283,6 +348,7 @@ async function run(scenario: Scenario, hooks: boolean): Promise<void> {
     conversations: memoryConversations(),
     provider: scenario.provider,
     ...(scenario.services ? { services: scenario.services } : {}),
+    ...(scenario.fallback ? { fallback: scenario.fallback } : {}),
     ...(hooks
       ? {
           onError: (report) => void seen.push(show(report)),
@@ -315,6 +381,26 @@ describe.each(['production', 'development'])('with NODE_ENV=%s', (environment) =
     },
     30_000,
   );
+});
+
+it('moves to the fallback’s key in its scenarios, so they test its failures', async () => {
+  vi.stubEnv('NODE_ENV', 'production');
+  const backup = openai({ apiKey: OPENAI_KEY });
+  await run(
+    {
+      bots: [support],
+      provider: openRouter({ apiKey: OR_KEY, models }),
+      fallback: () => ({ provider: backup, model: MODEL }),
+      upstream: routerDown(500),
+      action: 'message',
+    },
+    true,
+  );
+  const keys = vi
+    .mocked(globalThis.fetch)
+    .mock.calls.map(([, init]) => new Headers(init?.headers).get('authorization') ?? '');
+  expect(keys.some((key) => key.includes(OR_KEY))).toBe(true);
+  expect(keys.some((key) => key.includes(OPENAI_KEY))).toBe(true);
 });
 
 it('records the marked responses it checks', async () => {

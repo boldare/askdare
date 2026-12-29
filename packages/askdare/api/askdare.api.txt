@@ -2219,6 +2219,19 @@ interface ChatHandlerOptions {
    * provider serves, and one that has no such service is refused. See docs/providers.md.
    */
   readonly services?: ChatHandlerServicesOptions;
+  /**
+   * Another model for a bot, which answers the rest of a turn when the bot's own model fails for a
+   * while (ADR-0047, decision 10). Off unless set. It gets `{ botId }` only, and returns
+   * `{ provider, model }`, or undefined for a bot without one. It applies only when the bot's
+   * provider calls the failure of the turn's first model call temporary, such as a rate limit, a
+   * server error, an overload, a timeout or a lost connection, before anything reached the visitor
+   * and before any tool ran. It lasts for that turn: the next one tries the bot's own model first. It needs a `conversations` store that
+   * keeps items, and `files` for bots with attachments. The conversation goes to that provider.
+   * See docs/providers.md.
+   */
+  readonly fallback?: (context: {
+    readonly botId: string;
+  }) => ChatHandlerFallback | undefined | Promise<ChatHandlerFallback | undefined>;
   /** Token secret, at least 32 characters. Default `process.env.CHAT_SECRET`. */
   readonly secret?: string;
   /** Former secrets still accepted during rotation. Default: comma-separated `process.env.CHAT_SECRET_PREVIOUS`. */
@@ -2347,6 +2360,13 @@ interface ChatHandlerServicesOptions {
   readonly moderation?: ModelProvider | ((context: {
     readonly botId: string;
   }) => ModelProvider | Promise<ModelProvider>) | undefined;
+}
+/** The model a bot's turn moves to when the bot's own model fails for a while (ADR-0047, decision 10). */
+interface ChatHandlerFallback {
+  /** Where it runs: openai(), openRouter() or modelProvider(). */
+  readonly provider: ModelProvider;
+  /** An ID, or an ID with its settings, as defineBot's `model` takes it. */
+  readonly model: string | BotModel;
 }
 interface ChatHandlerAdminOptions {
   /** Where admin records live, such as `postgresAdminStore()` from `@boldare/askdare-postgres`. */
@@ -2520,7 +2540,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatConsoleAction, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleLiveOptions, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, ImportOnReturnOptions, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatConsoleAction, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleLiveOptions, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFallback, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, ImportOnReturnOptions, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { ChatAttachments, ChatConfig, ChatForm, ChatFormField, ChatFormOption, ChatHumanCheck, ChatLook, ChatStyles, ChatWidget, FormFieldErrors, FormFieldType, FormPurpose, Link, LinkProps, PresetName, ThemeVariants, ToolRendererProps, ToolRenderers, ToolResults, ToolResultsProps } from "./tool-results.js";
@@ -4422,10 +4442,20 @@ export interface ChatUsageReport {
    */
   readonly source?: "chat" | "console" | "eval" | undefined;
   /**
-   * The model that answered, as the provider reports it, also when another model took over after a
-   * refusal. The configured model if none answered.
+   * The model that answered, as its provider reports it, also when another model took over after a
+   * refusal, and the fallback's after a move. When none answered, the bot's model, or the
+   * fallback's after a move.
    */
   readonly model: string;
+  /**
+   * Set when the bot's own model failed for a while on the turn's first call, and the turn moved to
+   * the model `fallback` named (ADR-0047, decision 10). `provider` is `openai`, or the profile's or
+   * adapter's ID.
+   */
+  readonly fallbackFrom?: {
+    readonly model: string;
+    readonly provider: string;
+  } | undefined;
   /** A pseudonym (HMAC) of the conversation; undefined when none was created. */
   readonly conversation: string | undefined;
   /**
@@ -4525,6 +4555,12 @@ export interface AdminTurnRecord extends AdminRecordKey {
    * Absent when there were none, and in records written before 0.9: a store reads it as 0.
    */
   readonly webSearchCalls?: number | undefined;
+  /**
+   * The bot's own model failed for a while, and the turn moved to its fallback model (ADR-0047,
+   * decision 10): `model` is the fallback's. Set only for such a turn. Records written before 0.10
+   * don't have it.
+   */
+  readonly fallback?: true | undefined;
   /**
    * What the provider says it charged for the turn, in US dollars (ADR-0042); with `costPartial`,
    * the part of it that is known. Absent on OpenAI, and when no model call reported a charge. A
@@ -4647,6 +4683,12 @@ export interface AdminDayRow {
    * absent, as from a store written before, it reads as 0.
    */
   readonly webSearchCalls?: number | undefined;
+  /**
+   * The turns that moved to a fallback model (`AdminTurnRecord.fallback`), on the row of that
+   * model, failed ones included. Stores since 0.10 always set it. Absent, as from a store written
+   * before, it reads as 0.
+   */
+  readonly fallbackTurns?: number | undefined;
   /**
    * The sum of the turns' `AdminTurnRecord.costUsd`. Absent when no turn has one, and from a store
    * that doesn't keep it. It is the row's whole cost unless `costUncoveredTurns` is set.

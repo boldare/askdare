@@ -4,6 +4,7 @@ import type { AdminDashboard, AdminRole } from '../admin/dashboard';
 import type { AdminStore } from '../admin/port';
 import { isBasePath } from '../base-path';
 import { type BotHandle, botOf, compactionWarnings } from '../bot/define-bot';
+import type { BotModel } from '../bot/model-settings';
 import { checkHostedTools } from '../bot/web-search';
 import type { ConversationStore } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
@@ -88,6 +89,19 @@ export interface ChatHandlerOptions {
    * provider serves, and one that has no such service is refused. See docs/providers.md.
    */
   readonly services?: ChatHandlerServicesOptions;
+  /**
+   * Another model for a bot, which answers the rest of a turn when the bot's own model fails for a
+   * while (ADR-0047, decision 10). Off unless set. It gets `{ botId }` only, and returns
+   * `{ provider, model }`, or undefined for a bot without one. It applies only when the bot's
+   * provider calls the failure of the turn's first model call temporary, such as a rate limit, a
+   * server error, an overload, a timeout or a lost connection, before anything reached the visitor
+   * and before any tool ran. It lasts for that turn: the next one tries the bot's own model first. It needs a `conversations` store that
+   * keeps items, and `files` for bots with attachments. The conversation goes to that provider.
+   * See docs/providers.md.
+   */
+  readonly fallback?: (context: {
+    readonly botId: string;
+  }) => ChatHandlerFallback | undefined | Promise<ChatHandlerFallback | undefined>;
   /** Token secret, at least 32 characters. Default `process.env.CHAT_SECRET`. */
   readonly secret?: string;
   /** Former secrets still accepted during rotation. Default: comma-separated `process.env.CHAT_SECRET_PREVIOUS`. */
@@ -220,6 +234,14 @@ export interface ChatHandlerServicesOptions {
     | ModelProvider
     | ((context: { readonly botId: string }) => ModelProvider | Promise<ModelProvider>)
     | undefined;
+}
+
+/** The model a bot's turn moves to when the bot's own model fails for a while (ADR-0047, decision 10). */
+export interface ChatHandlerFallback {
+  /** Where it runs: openai(), openRouter() or modelProvider(). */
+  readonly provider: ModelProvider;
+  /** An ID, or an ID with its settings, as defineBot's `model` takes it. */
+  readonly model: string | BotModel;
 }
 
 export interface ChatHandlerAdminOptions {
@@ -451,12 +473,33 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     // OpenAI hosts web search in its Responses API (ADR-0038, decision 3).
     checkHostedTools(bots, { webSearch: true });
   }
-  // Each bot's provider, from a resolver, is checked when the bot first gets it.
+  const { fallback } = options;
+  if (fallback !== undefined) {
+    if (typeof fallback !== 'function') {
+      throw new TypeError(
+        '[askdare] fallback must be a function that gets { botId } and returns { provider, model }, or undefined for a bot without a fallback.',
+      );
+    }
+    if (options.conversations === undefined || historyReader(options.conversations) !== undefined) {
+      throw new TypeError(
+        "[askdare] fallback needs a conversation store that keeps items, such as postgresConversations() from @boldare/askdare-postgres. A conversation kept at OpenAI can't continue on another model.",
+      );
+    }
+    const attaching = options.files ? undefined : bots.find((bot) => bot.attachments);
+    if (attaching) {
+      throw new TypeError(
+        `[askdare] Bot "${attaching.id}" turns attachments on, which with fallback need files in createChatHandler, such as s3Files() from @boldare/askdare-s3: files kept at OpenAI Files belong to one key.`,
+      );
+    }
+  }
+  // Each bot's provider, from a resolver, is checked when the bot first gets it, and so is its
+  // fallback's.
   const gateways = botGateways({
     provider: resolver ?? provider,
     openaiApiKey: options.openaiApiKey,
     setup,
     services,
+    fallback,
   });
   for (const warning of compactionWarnings(bots, historyReader(conversations) !== undefined)) {
     console.warn(`[askdare] ${warning}`);
@@ -612,6 +655,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     resume: turnLog,
     gateway: gateways.gatewayFor,
     openaiFiles: gateways.openaiFiles,
+    ...(fallback ? { fallback: gateways.fallbackFor } : {}),
     eval: options.eval,
     admin: adminOptions
       ? {

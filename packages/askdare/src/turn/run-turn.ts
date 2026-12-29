@@ -24,6 +24,7 @@ import { appendOnlyItems } from './append-only';
 import { triageApprovals } from './approvals';
 import { answerSuggestions, executeCalls } from './calls';
 import { CitationRegistry, storedCitation } from './citation-registry';
+import { fallbackPort } from './fallback';
 import { guardedInstructions } from './instructions';
 import { ItemTurn, storedOutputs } from './item-turn';
 import type { CallOutput, FunctionCall, PortStep, StepOffer, TurnPort } from './port';
@@ -115,13 +116,16 @@ export async function runTurn<Step extends PortStep>(
   }
 }
 
-async function turn<Step extends PortStep>(
-  port: TurnPort<Step>,
+async function turn(
+  port: TurnPort,
   request: TurnRequest,
   citations: CitationRegistry,
 ): Promise<TurnResult> {
   const { bot } = request;
-  const mode = port.replies;
+  // What every call after the first reads: the bot's port, or its fallback's once the turn moved
+  // (ADR-0047, decision 10). A turn moves at most once.
+  let active = port;
+  let moved = false;
   let usage: TokenUsage = ZERO_USAGE;
   // Options the bot's tools defined in this turn; a later call's replace an earlier one's.
   let toolReplies: readonly string[] | undefined;
@@ -221,7 +225,7 @@ async function turn<Step extends PortStep>(
       );
     // Once per turn on an append-only port: during a tool loop the turn's own reasoning goes back,
     // and instructions that changed before it, such as a clock, fail the call (ADR-0047, decision 3).
-    const turnInstructions = port.appendOnly ? instructionsNow() : undefined;
+    let turnInstructions = port.appendOnly ? instructionsNow() : undefined;
     for (let step = 1; step <= bot.limits.maxSteps; step += 1) {
       // The model suggests once, and not after a tool defined options, which win anyway.
       const offer: StepOffer = {
@@ -230,17 +234,18 @@ async function turn<Step extends PortStep>(
         form: !formShown,
         webSearch: (await web.prepare()) > 0,
       };
-      const offers = callsFunctions(bot, offer, mode);
+      const offers = callsFunctions(bot, offer, active.replies);
       const last = step === bot.limits.maxSteps || (offers && !(await covers(step + 1)));
-      let outcome: Step;
+      let outcome: PortStep;
       try {
-        outcome = await port.step({
+        outcome = await active.step({
           context,
-          items: port.appendOnly && replay ? appendOnlyItems(input, port.model.provider) : input,
+          items:
+            active.appendOnly && replay ? appendOnlyItems(input, active.model.provider) : input,
           opening: replay?.opening ?? [],
           files: replay?.files ?? NO_FILES,
           instructions: turnInstructions ?? instructionsNow(),
-          rule: lastStepRule(bot, last, offer, mode),
+          rule: lastStepRule(bot, last, offer, active.replies),
           last,
           offer,
           webSearches: web.allowed,
@@ -253,9 +258,27 @@ async function turn<Step extends PortStep>(
       } catch (error) {
         // Only the visitor's own message: after a tool call, the block can be about its result, and
         // the tool may have acted.
-        if (replay && step === 1 && !request.approval && port.blocked(error)) await replay.block();
-        const recovery = await port.recover(error);
-        if (!recovery) throw error;
+        if (replay && step === 1 && !request.approval && active.blocked(error)) {
+          await replay.block();
+        }
+        const recovery = await active.recover(error);
+        if (!recovery) {
+          const next = moved
+            ? undefined
+            : await fallbackPort(request, {
+                port: active,
+                error,
+                step,
+                context,
+                window: replay?.items,
+              });
+          if (!next) throw error;
+          moved = true;
+          active = next;
+          turnInstructions = active.appendOnly ? instructionsNow() : undefined;
+          step -= 1;
+          continue;
+        }
         input = replay ? replay.items : [...storedOutputs(recovery.outputs), ...input];
         step -= 1;
         continue;
@@ -273,7 +296,7 @@ async function turn<Step extends PortStep>(
       // Claude, the reason for append-only ports, keeps refusing a conversation while a declined
       // turn stays in it. So on such a port none of the step's calls run, nothing of it is stored,
       // and a note keeps the turn out of later requests (ADR-0047, decision 4).
-      if (port.appendOnly && outcome.reason === 'content_filter') {
+      if (active.appendOnly && outcome.reason === 'content_filter') {
         await replay?.decline();
         return { reason: 'content_filter', usage, ...replay?.state };
       }
@@ -288,7 +311,7 @@ async function turn<Step extends PortStep>(
         const refused = outcome.functionCalls.map(
           (call): CallOutput => ({ callId: call.callId, output: LAST_STEP_REFUSED }),
         );
-        if (replay) await replay.record(outcome, port.stored(outcome, undefined), refused);
+        if (replay) await replay.record(outcome, active.stored(outcome, undefined), refused);
         else await storeOutputs(request, refused);
         return { reason: 'max_steps', usage, ...replay?.state };
       }
@@ -308,7 +331,8 @@ async function turn<Step extends PortStep>(
       // A port that sends every function may get a call the step doesn't offer, such as a second
       // one in the turn, or one on a bot whose replies are off: it changes no options.
       const suggesting =
-        !port.sendsEveryTool || functionNames(bot, offer, mode).includes(SUGGEST_REPLIES);
+        !active.sendsEveryTool ||
+        functionNames(bot, offer, active.replies).includes(SUGGEST_REPLIES);
       const latest = suggesting ? suggestions.at(-1) : undefined;
       if (latest) replies = suggestedReplies(latest.arguments) ?? [];
       // Forms go out once the step's calls are done, in call order, like cards (ADR-0031).
@@ -387,7 +411,7 @@ async function turn<Step extends PortStep>(
           ...(calls.length > 0 ? await executeCalls(calls, request, callHandlers) : []),
         ];
         for (const form of forms) request.emit(form);
-        if (replay) await replay.record(outcome, port.stored(outcome, undefined), outputs);
+        if (replay) await replay.record(outcome, active.stored(outcome, undefined), outputs);
         else if (outputs.length > 0) await storeOutputs(request, outputs);
         // Once the conversation holds the call, so the visitor can't answer it before.
         request.emit({ type: 'tool.approval', messageId: request.messageId, ...triaged.card });
@@ -421,7 +445,7 @@ async function turn<Step extends PortStep>(
         const storedId = replay
           ? await replay.record(
               outcome,
-              port.stored(
+              active.stored(
                 outcome,
                 answerItemId && consulted ? new Map([[answerItemId, consulted]]) : undefined,
               ),
@@ -449,7 +473,7 @@ async function turn<Step extends PortStep>(
       for (const form of forms) request.emit(form);
       if (replay) {
         // The step's calls are stored only with their outputs, after every call has one.
-        await replay.record(outcome, port.stored(outcome, undefined), outputs);
+        await replay.record(outcome, active.stored(outcome, undefined), outputs);
         input = replay.items;
       } else {
         input = storedOutputs(outputs);
@@ -457,7 +481,7 @@ async function turn<Step extends PortStep>(
     }
     return { reason: 'max_steps', usage, ...replay?.state };
   } catch (error) {
-    throw port.failure(error, isDeadline(request.signal));
+    throw active.failure(error, isDeadline(request.signal));
   } finally {
     await web.settled();
   }

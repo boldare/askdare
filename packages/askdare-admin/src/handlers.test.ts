@@ -658,6 +658,52 @@ describe('web search fees', () => {
   });
 });
 
+describe('turns that moved to a fallback model', () => {
+  const range = { from: '2026-11-24', to: '2026-11-25', bot: 'support' };
+  const call = async (store: AdminStore): Promise<WireDays> => {
+    const keys = sealer();
+    const handler = createHandlers(prices)['days'];
+    if (!handler) throw new Error('no handler days');
+    return (await handler({
+      store,
+      input: range,
+      seal: keys.seal,
+      open: keys.open,
+      signal: new AbortController().signal,
+    })) as WireDays;
+  };
+
+  it('counts them on the fallback model’s rows and in the totals, failed ones included', async () => {
+    const store = memoryAdminStore();
+    const moved = { model: 'model-b', fallback: true as const };
+    await store.recordTurn(turn({ ...moved }));
+    await store.recordTurn(turn({ ...moved, conversationId: 'c2', at: DAY2, outcome: 'failed' }));
+    await store.recordTurn(turn({ conversationId: 'c3', at: DAY2 }));
+    const days = await call(store);
+    expect(days.models.map((row) => [row.day, row.model, row.turns, row.fallbackTurns])).toEqual([
+      ['2026-11-24', 'model-b', 1, 1],
+      ['2026-11-25', 'model-a', 1, 0],
+      ['2026-11-25', 'model-b', 1, 1],
+    ]);
+    expect(days.totals).toMatchObject({ turns: 3, failed: 1, fallbackTurns: 2 });
+  });
+
+  it('reads a daily row without them, as stores before 0.10 return it, as none', async () => {
+    const memory = memoryAdminStore();
+    await memory.recordTurn(turn({ model: 'model-b', fallback: true }));
+    const old: AdminStore = {
+      ...memory,
+      days: async (query, signal) => {
+        const days = await memory.days(query, signal);
+        return { ...days, turns: days.turns.map(({ fallbackTurns: _moved, ...row }) => row) };
+      },
+    };
+    const days = await call(old);
+    expect(days.models.map((row) => row.fallbackTurns)).toEqual([0]);
+    expect(days.totals.fallbackTurns).toBe(0);
+  });
+});
+
 describe('webSearchCost', () => {
   it('is 0 without searches, null without a price, and the price per 1,000 otherwise', () => {
     expect(webSearchCost(0, {})).toBe(0);

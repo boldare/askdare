@@ -233,5 +233,15 @@ create table ${LIVE_ATTENDS_TABLE} (
 );
 create index ${LIVE_ATTENDS_TABLE}_until_at on ${LIVE_ATTENDS_TABLE} (until_at)`,
     },
+    {
+      version: 6,
+      name: 'add fallback turns',
+      // ADR-0047, decision 10. The daily rows count the turns that moved to a fallback model. Rows
+      // written before had none, so they read as 0: with a constant default, `add column` is a
+      // catalog change, with no table rewrite and no backfill. A turn's own flag goes in its
+      // `detail`, which needs no migration.
+      sql: `
+alter table ${TURN_DAYS_TABLE} add column fallback_turns bigint not null default 0`,
+    },
   ],
 };

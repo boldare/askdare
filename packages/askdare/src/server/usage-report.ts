@@ -72,10 +72,17 @@ export interface ChatUsageReport {
    */
   readonly source?: 'chat' | 'console' | 'eval' | undefined;
   /**
-   * The model that answered, as the provider reports it, also when another model took over after a
-   * refusal. The configured model if none answered.
+   * The model that answered, as its provider reports it, also when another model took over after a
+   * refusal, and the fallback's after a move. When none answered, the bot's model, or the
+   * fallback's after a move.
    */
   readonly model: string;
+  /**
+   * Set when the bot's own model failed for a while on the turn's first call, and the turn moved to
+   * the model `fallback` named (ADR-0047, decision 10). `provider` is `openai`, or the profile's or
+   * adapter's ID.
+   */
+  readonly fallbackFrom?: { readonly model: string; readonly provider: string } | undefined;
   /** A pseudonym (HMAC) of the conversation; undefined when none was created. */
   readonly conversation: string | undefined;
   /**

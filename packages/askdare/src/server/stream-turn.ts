@@ -7,6 +7,7 @@ import type { ConversationInfo, ConversationStore } from '../conversations/port'
 import { AskdareError, forLog, TurnAbortedError, toAskdareError } from '../errors';
 import type {
   CompactionResult,
+  FallbackTarget,
   ModelGateway,
   TokenUsage,
   ToolCallRecord,
@@ -33,7 +34,9 @@ import { turnKey, turnLogTtl } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
 import { type TurnLogWriter, turnLogWriter } from '../resume/turn-log-writer';
 import { loadTurnTools } from '../tools/load';
+import type { TurnFallback } from '../turn/port';
 import { addUsage, ZERO_USAGE } from '../usage';
+import { GatewayUnavailableError } from './gateway-unavailable';
 import { blockedError, type GuardOptions, guardInput, guardOutput } from './guardrails';
 import type { ChatTranscriptCitation, ChatTranscriptReport } from './transcript-report';
 import { type ChatCompactionReport, type ChatUsageReport, providerField } from './usage-report';
@@ -173,6 +176,12 @@ export interface StreamTurnOptions {
     | undefined;
   /** Holds the budget for one more model call before a tool round; see `TurnRequest`. */
   readonly reserveCall?: (() => Promise<boolean>) | undefined;
+  /**
+   * The bot's fallback model (ADR-0047, decision 10), resolved only when the turn's first call
+   * failed for a while and nothing reached the visitor yet. Rejects with the reason it can't be
+   * had. The chat and the playground set it, and eval never does.
+   */
+  readonly fallback?: (() => Promise<FallbackTarget | undefined>) | undefined;
   /** The daily web search counters, for a bot with `webSearch`; see `TurnRequest`. */
   readonly webSearch?: TurnWebSearch | undefined;
   /**
@@ -326,7 +335,11 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       // At most four UI payloads per answer, each call once, whatever the gateway sends (ADR-0017).
       const cards = new Set<string>();
       const dropped = new Set<string>();
+      // Whether the turn sent the visitor anything, held back or not: then it never moves to a
+      // fallback model (ADR-0047, decision 10).
+      let emitted = false;
       const emitTurn = (event: ProtocolEvent): void => {
+        emitted = true;
         if (event.type === 'tool.ui') {
           if (cards.has(event.callId)) return;
           if (cards.size >= MAX_TOOL_UI) {
@@ -409,6 +422,9 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       let version: number | undefined;
       let compactionDue = false;
       let compaction: ChatCompactionReport | undefined;
+      // The gateway whose model answers: the bot's, or its fallback's once the turn moved.
+      let answering: ModelGateway = gateway;
+      let fallbackFrom: ChatUsageReport['fallbackFrom'];
 
       /**
        * Starts logging the turn's events under the answer's key, with those sent so far. Appends
@@ -456,6 +472,68 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         gateway,
         context: options.context,
         signal: deadline,
+      };
+
+      /** A fallback that can't be had, in askdare's words: never what the app's function threw. */
+      const reportFallback = (error: unknown): void => {
+        reportError(
+          error instanceof GatewayUnavailableError
+            ? error
+            : new AskdareError('internal_error', {
+                message: `The fallback model could not be had: ${hookError(error)}.`,
+              }),
+        );
+      };
+
+      /**
+       * The bot's fallback model for this turn (ADR-0047, decision 10): a port made from the turn's
+       * request with the fallback's model and its own settings, and what the reports say once the
+       * turn moved.
+       */
+      const turnFallback = (
+        request: TurnRequest,
+        resolve: () => Promise<FallbackTarget | undefined>,
+      ): TurnFallback => {
+        let target: FallbackTarget | undefined;
+        return {
+          async port() {
+            if (emitted) return undefined;
+            try {
+              target = await resolve();
+            } catch (error) {
+              reportFallback(error);
+              return undefined;
+            }
+            if (!target) return undefined;
+            const moving = {
+              ...request.bot,
+              model: target.model,
+              modelSettings: target.modelSettings,
+            };
+            try {
+              return target.gateway.turnPort?.({ ...request, bot: moving });
+            } catch (error) {
+              reportFallback(error);
+              return undefined;
+            }
+          },
+          moved(failure) {
+            // onError still hears of the bot's own failure.
+            reportError(failure);
+            fallbackFrom = { model: bot.model, provider: gateway.provider ?? 'openai' };
+            model = target?.model ?? model;
+            answering = target?.gateway ?? answering;
+            // The bot's call failed without a charge, and may have been billed all the same.
+            costWhole = false;
+          },
+          refused() {
+            reportError(
+              new AskdareError('bot_unavailable', {
+                cause: `[askdare] The fallback model of bot "${bot.id}" can't continue this conversation.`,
+              }),
+            );
+          },
+        };
       };
 
       const run = async (): Promise<void> => {
@@ -507,7 +585,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         // Tools read at runtime (an MCP server's) for this turn; one that can't be read sits out.
         turnBot = await loadTurnTools(bot, { signal: deadline, report: reportTool });
         ran = true;
-        const result = await gateway.runTurn({
+        const turnRequest: TurnRequest = {
           ...actions,
           bot: turnBot,
           conversationId,
@@ -559,7 +637,12 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             lastInput = step.usage.inputTokens;
           },
           onToolCall: (call) => tools.push(call),
-        });
+        };
+        const result = await gateway.runTurn(
+          options.fallback
+            ? { ...turnRequest, fallback: turnFallback(turnRequest, options.fallback) }
+            : turnRequest,
+        );
         finishReason = result.reason;
         answerItemId = result.answerItemId;
         version = result.version;
@@ -570,9 +653,11 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         );
         const proposed = result.replies && normalizeReplies(result.replies);
         const released = holding ? await releaseAnswer(conversationId, proposed ?? []) : 'allowed';
-        // Only an item store reports a version, so only its conversations compact.
+        // Only an item store reports a version, so only its conversations compact. Not after a
+        // move: the compaction would go to the bot's own model, which just failed.
         const { compactAt } = bot.limits;
         compactionDue =
+          fallbackFrom === undefined &&
           compactAt !== undefined &&
           version !== undefined &&
           result.compactionStopped !== true &&
@@ -764,7 +849,8 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           // Never a partial sum: a turn that broke off may have been billed for a call that never
           // reported (ADR-0042, decision 6).
           ...(costUsd !== undefined && costWhole && finishReason !== undefined ? { costUsd } : {}),
-          ...providerField(gateway),
+          ...providerField(answering),
+          ...(fallbackFrom ? { fallbackFrom } : {}),
           ...(compaction ? { compaction } : {}),
         };
         if (!options.report) return;
@@ -839,7 +925,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         try {
           await options.record({
             usage: usageReport,
-            ...(gateway.provider ? { charged: charged() } : {}),
+            ...(answering.provider ? { charged: charged() } : {}),
             conversationId,
             newConversation: options.conversationId === undefined && conversationId !== undefined,
             citations: check === 'withheld' ? 0 : citations.length,

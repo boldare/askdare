@@ -20,6 +20,7 @@ import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
 import type {
   ApprovalCall,
+  FallbackTarget,
   ModelGateway,
   RepliesReader,
   TurnAttachment,
@@ -136,6 +137,11 @@ export interface HandlerConfig {
    * that moderates or transcribes must take its gateway from here.
    */
   readonly gateway: (bot: Bot) => ModelGateway | Promise<ModelGateway>;
+  /**
+   * The bot's fallback model (ADR-0047, decision 10), for the chat's and the playground's turns,
+   * never eval's. A `GatewayUnavailableError` says why it can't be had.
+   */
+  readonly fallback?: ((bot: Bot) => Promise<FallbackTarget | undefined>) | undefined;
   /**
    * Deletes attachments kept at OpenAI Files, for every bot at once: deleting never picks a bot's
    * provider (ADR-0047, decision 5).
@@ -1229,8 +1235,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     // Beside the turn, once it passed every check (ADR-0056): whether a person is offered under
     // its answer, and for `hide: true` whether the model keeps the tool. Never rejects.
     const check = hidesOffer(bot) ? watchAvailability(availability(bot, context)) : undefined;
+    const { fallback } = config;
     const stream = streamTurn({
       gateway,
+      fallback: fallback && (() => fallback(bot)),
       conversations: config.conversations,
       owner: ownerOf(visitorId, key),
       // The store's record must agree with the token (ADR-0024): checked when the turn starts.

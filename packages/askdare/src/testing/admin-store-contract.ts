@@ -191,10 +191,15 @@ export function adminStoreContract(
     );
   };
 
-  /** A day's row of a bot and model, its web searches read as 0 when the store returns none. */
+  /**
+   * A day's row of a bot and model, its web searches and fallback turns read as 0 when the store
+   * returns none.
+   */
   const turnRow = (rows: readonly AdminDayRow[], d: string, bot: string, model: string) => {
     const row = rows.find((row) => row.day === d && row.bot === bot && row.model === model);
-    return row ? { ...row, webSearchCalls: row.webSearchCalls ?? 0 } : undefined;
+    return row
+      ? { ...row, webSearchCalls: row.webSearchCalls ?? 0, fallbackTurns: row.fallbackTurns ?? 0 }
+      : undefined;
   };
   const botRow = (rows: readonly AdminBotDayRow[], d: string, bot: string) =>
     rows.find((row) => row.day === d && row.bot === bot);
@@ -246,6 +251,7 @@ export function adminStoreContract(
           reasoningTokens: 17,
         },
         webSearchCalls: 0,
+        fallbackTurns: 0,
       });
       expect(turnRow(turns, day(1), support, 'contract-other')?.failed).toBe(1);
       expect(turnRow(turns, day(2), support, 'contract-model')?.turns).toBe(1);
@@ -322,6 +328,7 @@ export function adminStoreContract(
         failed: 0,
         unanswered: 0,
         webSearchCalls: 0,
+        fallbackTurns: 0,
         ...fields,
       });
       const { turns } = await store.days({ from: day(7), to: day(7), bot: support });
@@ -370,6 +377,46 @@ export function adminStoreContract(
         [day(9), 'contract-answered', 1, whole],
         [day(10), 'contract-answered', 1, whole],
       ]);
+    });
+
+    test('counts turns that moved to a fallback model in their own row, reading none as 0', async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      const b = conversation();
+      // In the row of the model that answered: the fallback's.
+      const moved = { bot: support, model: 'contract-fallback', fallback: true as const };
+      await store.recordTurn(turn(a, { ...moved, at: at(11, 1), newConversation: true }));
+      // A failed one counts too.
+      await store.recordTurn(
+        turn(a, { ...moved, at: at(11, 2), outcome: 'failed', errorCode: 'upstream_error' }),
+      );
+      // Without the field, as core writes a turn that didn't move, and records before 0.10.
+      await store.recordTurn(turn(b, { bot: support, at: at(11, 3), newConversation: true }));
+      // Split by model, it counts in the row of `model` only.
+      await store.recordTurn(
+        turn(b, {
+          ...moved,
+          at: at(12, 1),
+          usage: usage(100, 30),
+          usageByModel: [
+            { model: 'contract-declined', usage: usage(60, 10) },
+            { model: 'contract-fallback', usage: usage(40, 20) },
+          ],
+        }),
+      );
+      // The same turn again adds nothing.
+      await store.recordTurn(turn(a, { ...moved, at: at(11, 1), newConversation: true }));
+      const { turns } = await store.days({ from: day(11), to: day(12), bot: support });
+      const fallen = turnRow(turns, day(11), support, 'contract-fallback');
+      expect([fallen?.turns, fallen?.failed, fallen?.fallbackTurns]).toEqual([2, 1, 2]);
+      expect(turnRow(turns, day(11), support, 'contract-model')?.fallbackTurns).toBe(0);
+      expect(turnRow(turns, day(12), support, 'contract-fallback')?.fallbackTurns).toBe(1);
+      expect(turnRow(turns, day(12), support, 'contract-declined')?.fallbackTurns).toBe(0);
     });
 
     test('sums what the provider charged, and counts the turns the sum may miss', async ({

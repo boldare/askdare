@@ -1,5 +1,6 @@
 import { BadRequestError, toFile } from 'openai';
-import type { ModelGateway } from '../gateway';
+import type { ModelGateway, TurnRequest } from '../gateway';
+import type { TurnPort } from '../turn/port';
 import { runTurn } from '../turn/run-turn';
 import { deleteFiles, FILE_TTL_SECONDS } from './attachments';
 import { createOpenAIClient, type OpenAIClientOptions } from './client';
@@ -17,6 +18,7 @@ export type OpenAIGatewayOptions = OpenAIClientOptions;
 /** The default {@link ModelGateway}: the OpenAI Responses API (ADR-0002). */
 export function createOpenAIGateway(options: OpenAIGatewayOptions): ModelGateway {
   const client = createOpenAIClient(options);
+  const turnPort = (request: TurnRequest): TurnPort => openaiTurnPort(client, request);
 
   return {
     async uploadFile({ bytes, filename, mime, signal }) {
@@ -65,7 +67,9 @@ export function createOpenAIGateway(options: OpenAIGatewayOptions): ModelGateway
       }
     },
 
-    runTurn: (request) => runTurn(openaiTurnPort(client, request), request),
+    runTurn: (request) => runTurn(turnPort(request), request),
+
+    turnPort,
 
     compact: (request) => compactConversation(client, request),
 

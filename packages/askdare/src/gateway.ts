@@ -7,6 +7,7 @@ import type { DoctorCheck } from './protocol/doctor';
 import type { MessageEndReason, ProtocolEvent } from './protocol/events';
 import type { HandoffForm, HandoffState, HandoffWords } from './protocol/handoff';
 import type { ToolUi } from './protocol/tool-ui';
+import type { TurnFallback, TurnPort } from './turn/port';
 
 export interface TokenUsage {
   readonly inputTokens: number;
@@ -214,6 +215,19 @@ export interface TurnRequest {
    * chat or the console.
    */
   readonly observe?: TurnObserver | undefined;
+  /**
+   * The model the turn moves to when its first call fails for a while (ADR-0047, decision 10).
+   * Absent: the turn ends with that failure. Never set for eval.
+   */
+  readonly fallback?: TurnFallback | undefined;
+}
+
+/** A bot's fallback model as the handler resolved it (ADR-0047, decision 10). */
+export interface FallbackTarget {
+  readonly gateway: ModelGateway;
+  readonly model: string;
+  /** The fallback's own settings: the bot's never carry over. */
+  readonly modelSettings: ModelSettings;
 }
 
 /** A stored call of a tool that needs approval. */
@@ -502,6 +516,11 @@ export interface ModelGateway {
   /** Turns recorded speech into text. Nothing is stored. */
   transcribe(request: TranscriptionRequest): Promise<TranscriptionResult>;
   runTurn(request: TurnRequest): Promise<TurnResult>;
+  /**
+   * The port `runTurn` runs a turn through, so another turn's loop can move to this gateway's model
+   * (ADR-0047, decision 10). Absent: no turn moves here.
+   */
+  turnPort?(request: TurnRequest): TurnPort;
   /**
    * Summarises a conversation in an item store into one compaction item, after a turn and off the
    * visitor's path (ADR-0029). Absent: conversations are never compacted.

@@ -66,6 +66,12 @@ export interface AdminTurnRecord extends AdminRecordKey {
    */
   readonly webSearchCalls?: number | undefined;
   /**
+   * The bot's own model failed for a while, and the turn moved to its fallback model (ADR-0047,
+   * decision 10): `model` is the fallback's. Set only for such a turn. Records written before 0.10
+   * don't have it.
+   */
+  readonly fallback?: true | undefined;
+  /**
    * What the provider says it charged for the turn, in US dollars (ADR-0042); with `costPartial`,
    * the part of it that is known. Absent on OpenAI, and when no model call reported a charge. A
    * store treats anything but an amount from 0 to 1,000,000 as absent, before it writes.
@@ -195,6 +201,12 @@ export interface AdminDayRow {
    * absent, as from a store written before, it reads as 0.
    */
   readonly webSearchCalls?: number | undefined;
+  /**
+   * The turns that moved to a fallback model (`AdminTurnRecord.fallback`), on the row of that
+   * model, failed ones included. Stores since 0.10 always set it. Absent, as from a store written
+   * before, it reads as 0.
+   */
+  readonly fallbackTurns?: number | undefined;
   /**
    * The sum of the turns' `AdminTurnRecord.costUsd`. Absent when no turn has one, and from a store
    * that doesn't keep it. It is the row's whole cost unless `costUncoveredTurns` is set.

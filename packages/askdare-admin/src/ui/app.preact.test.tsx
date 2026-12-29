@@ -172,6 +172,32 @@ describe('dashboard app', () => {
     render(null, root);
   });
 
+  it('adds the turns that moved to a fallback model to the Turns tile, when there are any', async () => {
+    const days = answers['days'] as { totals: object };
+    const turnsTile = async (fallbackTurns: number) => {
+      const withMoves: DashboardHost = {
+        call: async (action) =>
+          action === 'days'
+            ? { ...days, totals: { ...days.totals, turns: 5, failed: 3, fallbackTurns } }
+            : answers[action],
+      };
+      const root = document.createElement('div');
+      document.body.append(root);
+      await act(() => render(<App host={withMoves} />, root));
+      await flush();
+      await act(() => click(root, 'Overview'));
+      await flush();
+      const tile = [...root.querySelectorAll('.ad-tile')].find((each) =>
+        each.textContent?.startsWith('Turns'),
+      );
+      const text = tile?.textContent;
+      render(null, root);
+      return text;
+    };
+    expect(await turnsTile(2)).toBe('Turns53 failed · 2 moved to a fallback model');
+    expect(await turnsTile(0)).toBe('Turns53 failed');
+  });
+
   it('shows a cost that may miss a billed call as "at least"', async () => {
     const row = {
       day: '2026-11-25',

@@ -22,6 +22,7 @@ interface TurnRow extends Mutable<AdminDayRow> {
   readonly version: string;
   readonly source: AdminSource;
   webSearchCalls: number;
+  fallbackTurns: number;
   /** Turns whose whole cost is in `costUsd`: it was reported in full, or there was none. */
   covered: number;
   /** Turns with `costPartial`, which count as uncovered in a row without a cost too. */
@@ -148,6 +149,7 @@ export function memoryAdminStore(): AdminStore {
         unanswered: 0,
         usage: zeroUsage(),
         webSearchCalls: 0,
+        fallbackTurns: 0,
         covered: 0,
         partial: 0,
       };
@@ -216,6 +218,7 @@ export function memoryAdminStore(): AdminStore {
         if (part.model !== record.model) addUsage(turnRow(record, part.model).usage, part.usage);
       }
       row.webSearchCalls += record.webSearchCalls ?? 0;
+      if (record.fallback === true) row.fallbackTurns += 1;
       const costUsd = costOf(record);
       if (costUsd !== undefined) row.costUsd = (row.costUsd ?? 0) + costUsd;
       if (record.costPartial) row.partial += 1;
@@ -277,6 +280,7 @@ export function memoryAdminStore(): AdminStore {
             unanswered: 0,
             usage: zeroUsage(),
             webSearchCalls: 0,
+            fallbackTurns: 0,
             covered: 0,
             partial: 0,
           };
@@ -287,6 +291,7 @@ export function memoryAdminStore(): AdminStore {
         total.unanswered += row.unanswered;
         addUsage(total.usage, row.usage);
         total.webSearchCalls += row.webSearchCalls;
+        total.fallbackTurns += row.fallbackTurns;
         if (row.costUsd !== undefined) total.costUsd = (total.costUsd ?? 0) + row.costUsd;
         total.covered += row.covered;
         total.partial += row.partial;

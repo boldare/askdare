@@ -460,6 +460,8 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
         ...usageCounters(split ? partOf(split, record.model) : u),
         // Web searches (0.9); a day's field without it, written before, reads as 0.
         ['ws', record.webSearchCalls ?? 0],
+        // Turns that moved to a fallback model (0.10), the same way.
+        ['fb', record.fallback === true ? 1 : 0],
         // Turns whose whole cost is in `cn`: it was reported in full, or there was none.
         [
           'ct',
@@ -608,6 +610,7 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
                 unanswered: 0,
                 usage: zeroUsage(),
                 webSearchCalls: 0,
+                fallbackTurns: 0,
               };
               turns.set(id, row);
             }
@@ -615,6 +618,8 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
               row[metric] += value;
             } else if (metric === 'ws') {
               row.webSearchCalls = (row.webSearchCalls ?? 0) + value;
+            } else if (metric === 'fb') {
+              row.fallbackTurns = (row.fallbackTurns ?? 0) + value;
             } else if (metric === 'cn' || metric === 'ct' || metric === 'cp') {
               const cost = costs.get(id) ?? { nano: undefined, covered: 0, partial: 0 };
               if (metric === 'cn') cost.nano = (cost.nano ?? 0) + value;

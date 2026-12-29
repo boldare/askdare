@@ -338,7 +338,11 @@ function Overview({ state }: { readonly state: { data?: WireDays; error?: string
         <Tile
           label="Turns"
           value={formatInteger(totals.turns)}
-          hint={`${formatInteger(totals.failed)} failed`}
+          hint={`${formatInteger(totals.failed)} failed${
+            totals.fallbackTurns > 0
+              ? ` · ${formatInteger(totals.fallbackTurns)} moved to a fallback model`
+              : ''
+          }`}
         />
         <Tile
           label="Ratings"
