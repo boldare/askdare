@@ -51,6 +51,7 @@ const POLISH = 'Wracamy w poniedziałek o 9:00.';
 const LINK_URL = 'https://example.com/book-secret';
 const VALUE = 'visitor-private-message-42';
 const EMAIL = 'visitor-private@example.com';
+const SUB = 'visitor-private-sub-31';
 
 const assets: EmbedAssets = {
   loaderJs: '',
@@ -561,6 +562,21 @@ describe('the offer after a missed chat (ADR-0056, decision 4)', () => {
     expect(offers(await everything(visitor.conversationId))).toEqual([]);
   });
 
+  it('offers nothing when the option is off by the time the chat is missed', async () => {
+    const before = makeHandler([define()]);
+    const visitor = await overdue(before);
+    const facts = (await everything(visitor.conversationId)).flatMap((item) => {
+      const live = storedLiveNote(item);
+      return live?.kind === 'state' && live.facts ? [live.facts] : [];
+    });
+    expect(facts).toHaveLength(1);
+    const after = makeHandler([define({ afterMissed: false })]);
+    appends.length = 0;
+    expect((await read(after, visitor)).state).toBe('missed');
+    expect(appends.map((append) => append.items.length)).toEqual([1]);
+    expect(offers(await everything(visitor.conversationId))).toEqual([]);
+  });
+
   it('offers nothing when the facts on the waiting note fail a check', async () => {
     const handler = makeHandler([define()]);
     const visitor = await converse(handler);
@@ -655,10 +671,10 @@ describe('a request that carried an email (ADR-0056, decision 4)', () => {
   });
 
   it("counts the signed-in visitor's email, and then offers nothing without words", async () => {
-    const identityToken = await signedIn({ sub: 'u1', email: EMAIL });
+    const identityToken = await signedIn({ sub: SUB, email: EMAIL });
     const handler = makeHandler([define()]);
     const visitor = await overdue(handler, undefined, identityToken);
-    expect((await identityOf(visitor))?.identity.email).toBe(EMAIL);
+    expect((await identityOf(visitor))?.identity).toMatchObject({ id: SUB, email: EMAIL });
     await read(handler, visitor);
     const { entry } = afterMissed(await history(handler, visitor));
     expect(entry?.handoff?.state).toBe('unavailable');
@@ -670,6 +686,7 @@ describe('a request that carried an email (ADR-0056, decision 4)', () => {
     expect((await read(bare, other)).state).toBe('missed');
     expect(appends.map((append) => append.items.length)).toEqual([1]);
     expect(offers(await everything(other.conversationId))).toEqual([]);
+    expectNoValues(SUB, EMAIL);
   });
 });
 
@@ -811,10 +828,10 @@ describe("the offer's words (ADR-0056, decision 4)", () => {
   it("get the request's language and no identity, and available isn't asked", async () => {
     const message = vi.fn(() => ({ en: WORDS, pl: POLISH }));
     const link = vi.fn(() => ({ url: LINK_URL, label: { en: 'Book', pl: 'Umów' } }));
-    const identityToken = await signedIn({ sub: 'u1' });
+    const identityToken = await signedIn({ sub: SUB, email: EMAIL });
     const handler = makeHandler([define({ message, link })]);
     const visitor = await overdue(handler, 'pl', identityToken);
-    expect((await identityOf(visitor))?.identity.id).toBe('u1');
+    expect((await identityOf(visitor))?.identity).toMatchObject({ id: SUB, email: EMAIL });
     const asked = availableCalls;
     await read(handler, visitor);
     expect(availableCalls).toBe(asked);
@@ -823,6 +840,7 @@ describe("the offer's words (ADR-0056, decision 4)", () => {
     // A reload in another language shows what was stored.
     const { entry } = afterMissed(await history(handler, visitor));
     expect(entry?.handoff).toMatchObject({ message: POLISH, link: { label: 'Umów' } });
+    expectNoValues(SUB, EMAIL);
   });
 
   it('reports a function that throws, runs late or returns something invalid by name only', async () => {

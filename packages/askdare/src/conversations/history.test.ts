@@ -444,6 +444,23 @@ describe('the offer after a missed chat (ADR-0056, decision 4)', () => {
     expect(entry?.forms?.[0]?.state).toBe('sent');
   });
 
+  it('stays out of rated, generated and the options, also with output checks', () => {
+    const unavailable = handoffNote('unavailable', undefined, words, request);
+    const items = [
+      user,
+      answer,
+      ...settledAnswerItems({ action: 'allowed' }),
+      liveStateNote('waiting', AT, TARGET),
+      missed,
+      unavailable,
+    ];
+    const page = historyPageFromItems(items, { checked: true, replies: () => ['Yes', 'No'] });
+    expect(page.messages.map((message) => message.id)).toEqual(['itm_u', 'itm_a', unavailable.id]);
+    expect(page.rated).toEqual(['itm_a']);
+    expect(page.generated).toEqual(['itm_a']);
+    expect(page.messages.filter((message) => message.replies)).toEqual([]);
+  });
+
   it('reads an offer without a form as unavailable with its words, and a plain note as before', () => {
     const plain = historyPageFromItems(chat(handoffNote('unavailable', undefined, words)), {});
     expect(plain.messages.some((message) => message.text === '' && message.handoff)).toBe(false);

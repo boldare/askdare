@@ -4,7 +4,7 @@ import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { FormFieldErrors } from '../protocol/forms';
 import { type HandoffState, isLiveHandoff } from '../protocol/handoff';
 import type { LiveNotice } from '../protocol/history';
-import { parseEvent, parseLive } from '../protocol/validate';
+import { parseEvent, parseHistory, parseLive } from '../protocol/validate';
 import { ChatClient, type OutgoingMessage, type Place, SessionRefused } from './chat-client';
 import type { ChatConfig } from './config';
 import { type ChatEvent, type ChatEventListener, eventListeners } from './events';
@@ -449,13 +449,11 @@ export function createChatStore(
    * line, once. A failed read, or a page without the offer yet, changes nothing: a reload shows it.
    */
   const offerAfterMissed = async (signal: AbortSignal): Promise<void> => {
-    let page: Awaited<ReturnType<ChatClient['loadHistory']>>;
-    try {
-      page = await client.loadHistory(signal);
-    } catch {
-      return;
-    }
-    if (signal.aborted) return;
+    // The page of the conversation shown, as `POST /live` read it: another tab may have stored
+    // its own since, and `loadHistory` would read that one and show it from then on.
+    const { body, error } = await client.post('/history', {}, signal);
+    const page = error ? undefined : parseHistory(body);
+    if (!page || signal.aborted) return;
     const missedLine = (list: readonly ChatNoticed[]): number =>
       list.findLastIndex((message) => message.notices?.some((notice) => notice.state === 'missed'));
     const found = missedLine(page.messages);

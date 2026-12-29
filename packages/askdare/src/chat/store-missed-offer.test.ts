@@ -82,13 +82,17 @@ const missedPage = (...entry: HistoryMessage[]): HistoryResponse => ({
 
 async function ready(
   live: readonly LiveResponse[],
-  later: () => HistoryResponse | Response | Promise<HistoryResponse | Response>,
+  /** The latest page after the first load, by the resume token it was asked with. */
+  later: (resumeToken: unknown) => HistoryResponse | Response | Promise<HistoryResponse | Response>,
   config: Partial<ChatConfig> = { handoff: true, handoffUnavailable: AFTER_MISSED },
   {
     first = waitingPage,
     handoff,
+    hold,
   }: Pick<FakeServerOptions, 'handoff'> & {
     readonly first?: HistoryResponse;
+    /** Each answer of `POST /live` waits for it. */
+    readonly hold?: () => Promise<void>;
   } = {},
 ) {
   const storage = memoryStorage();
@@ -96,13 +100,14 @@ async function ready(
   let loads = 0;
   let reads = 0;
   const options: FakeServerOptions = {
-    historyPage: () => {
+    historyPage: (_before, resumeToken) => {
       loads += 1;
-      return loads === 1 ? first : later();
+      return loads === 1 ? first : later(resumeToken);
     },
-    live: () => {
+    live: async () => {
       const answer = live[Math.min(reads, live.length - 1)];
       reads += 1;
+      await hold?.();
       return answer;
     },
     ...(handoff ? { handoff } : {}),
@@ -121,7 +126,7 @@ async function ready(
   store.start();
   await until(store, (state) => state.phase === 'ready');
   const histories = () => server.requests.filter((request) => request.path === '/history');
-  return { server, store, histories, focused };
+  return { server, store, storage, histories, focused };
 }
 
 const ids = (state: ChatState) => state.messages.map((message) => message.id);
@@ -279,5 +284,72 @@ describe('the offer after a missed chat', () => {
     expect(asked?.handoff).toBe('missed');
     expect(entry?.handoff).toBe('live');
     expect(reply).toMatchObject({ author: 'person', text: 'Hi there' });
+  });
+
+  it('reads the conversation shown and stays on it when another tab stored its own', async () => {
+    const { forms: _mine, ...mine } = offer({ handoff: { state: 'unavailable', message: WORDS } });
+    const { forms: _theirs, ...theirs } = offer({
+      id: 'itm_offer_y',
+      handoff: { state: 'unavailable' },
+    });
+    const { store, server, storage } = await ready(
+      [WAITING, MISSED],
+      (token) => missedPage(token === 'resume-1' ? mine : theirs),
+      undefined,
+      { handoff: () => ({ state: 'unavailable' }) },
+    );
+    // Another tab of this browser starts a conversation of its own.
+    storage.set('askdare:support:resume', 'resume-2');
+    await vi.advanceTimersByTimeAsync(3_000);
+    await settle();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await until(store, (state) => state.messages.length === 3);
+    expect(ids(store.getSnapshot())).toEqual(['h1', 'h2', 'itm_offer']);
+    await store.actions.handoff();
+    const tokens = (path: string) =>
+      server.requests
+        .filter((request) => request.path === path)
+        .map((request) => request.body['resumeToken']);
+    expect(tokens('/history')).toEqual(['resume-1', 'resume-1']);
+    expect(tokens('/handoff')).toEqual(['resume-1']);
+    expect(new Set(tokens('/live'))).toEqual(new Set(['resume-1']));
+  });
+
+  it('reads the offer once when two reads both answer missed', async () => {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { store, server, histories } = await ready(
+      [MISSED],
+      () => missedPage(offer()),
+      undefined,
+      { hold: () => gate },
+    );
+    // The poll's read and the visitor's message to the person are both on their way.
+    await vi.advanceTimersByTimeAsync(3_000);
+    const sent = store.actions.send('Anyone there?');
+    await settle();
+    expect(server.requests.filter((request) => request.path === '/live')).toHaveLength(2);
+    release();
+    await sent;
+    await until(store, (state) => state.messages.some((message) => message.id === 'itm_offer'));
+    await settle();
+    expect(histories()).toHaveLength(2);
+    expect(ids(store.getSnapshot()).filter((id) => id === 'itm_offer')).toHaveLength(1);
+  });
+
+  it("doesn't put in an entry that shows already", async () => {
+    const shown = said('o1', 'assistant', { text: '' });
+    const { store, histories } = await ready(
+      [MISSED],
+      () => missedPage({ ...shown, handoff: { state: 'unavailable', message: WORDS } }),
+      undefined,
+      { first: { messages: [...waitingPage.messages, shown] } },
+    );
+    await vi.advanceTimersByTimeAsync(3_000);
+    await settle();
+    expect(histories()).toHaveLength(2);
+    expect(ids(store.getSnapshot())).toEqual(['h1', 'h2', 'o1']);
   });
 });
