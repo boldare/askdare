@@ -623,6 +623,7 @@ export function postgresAdminStore(
         newConversation: record.newConversation,
         unanswered: record.unanswered,
         webSearchCalls: record.webSearchCalls,
+        fallback: record.fallback === true ? true : undefined,
         costUsd: costUsd ?? undefined,
         costPartial: record.costPartial,
       };
@@ -648,6 +649,7 @@ export function postgresAdminStore(
           costUsd,
           covered ? 1 : 0,
           record.costPartial ? 1 : 0,
+          record.fallback === true ? 1 : 0,
         ],
         ...(split ?? [])
           .filter((part) => part.model !== record.model)
@@ -663,6 +665,7 @@ export function postgresAdminStore(
             version,
             0,
             null,
+            0,
             0,
             0,
           ]),
@@ -691,14 +694,15 @@ export function postgresAdminStore(
           await client.query(
             `insert into ${TURN_DAYS_TABLE} (day, bot, model, source, turns, failed, unanswered,
                ${USAGE_COLUMNS.join(', ')}, version, web_search_calls, cost_usd, cost_turns,
-               cost_partial_turns)
+               cost_partial_turns, fallback_turns)
              values ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-               $15::float8, $16, $17)
+               $15::float8, $16, $17, $18)
              on conflict (day, bot, version, model, source) do update set
                turns = ${TURN_DAYS_TABLE}.turns + excluded.turns,
                failed = ${TURN_DAYS_TABLE}.failed + excluded.failed,
                unanswered = ${TURN_DAYS_TABLE}.unanswered + excluded.unanswered,
                web_search_calls = ${TURN_DAYS_TABLE}.web_search_calls + excluded.web_search_calls,
+               fallback_turns = ${TURN_DAYS_TABLE}.fallback_turns + excluded.fallback_turns,
                cost_usd = case
                  when ${TURN_DAYS_TABLE}.cost_usd is null then excluded.cost_usd
                  else ${TURN_DAYS_TABLE}.cost_usd + coalesce(excluded.cost_usd, 0)
@@ -842,6 +846,7 @@ export function postgresAdminStore(
           failed: number;
           unanswered: number;
           web_search_calls: number;
+          fallback_turns: number;
           cost_turns: number;
           cost_partial_turns: number;
           cost_usd: number | null;
@@ -849,7 +854,7 @@ export function postgresAdminStore(
       >(
         db(),
         `select to_char(day, 'YYYY-MM-DD') as day, bot, version, model,
-           ${['turns', 'failed', 'unanswered', 'web_search_calls', 'cost_turns', 'cost_partial_turns', ...USAGE_COLUMNS].map(total).join(', ')},
+           ${['turns', 'failed', 'unanswered', 'web_search_calls', 'fallback_turns', 'cost_turns', 'cost_partial_turns', ...USAGE_COLUMNS].map(total).join(', ')},
            sum(cost_usd)::float8 as cost_usd
          from ${TURN_DAYS_TABLE} where ${where}
          group by day, bot, version, model order by day, bot, version, model`,
@@ -891,6 +896,7 @@ export function postgresAdminStore(
             unanswered: Number(row.unanswered),
             usage: usageOf(row),
             webSearchCalls: Number(row.web_search_calls),
+            fallbackTurns: Number(row.fallback_turns),
             ...costFields(row),
           }),
         ),

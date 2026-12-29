@@ -290,6 +290,7 @@ function daysAnswer(days: AdminDays, from: string, to: string, pricing: Pricing)
       ...atLeast([row]),
       webSearchCalls: searches,
       webSearchCost: webSearchCost(searches, pricing.tools),
+      fallbackTurns: row.fallbackTurns ?? 0,
     };
   });
   const botDays: WireBotDay[] = days.bots.map((row) => {
@@ -339,6 +340,7 @@ function daysAnswer(days: AdminDays, from: string, to: string, pricing: Pricing)
       ...atLeast(days.turns),
       unpriced,
       webSearch: { calls: searches, cost: searchCost },
+      fallbackTurns: sum(models, (row) => row.fallbackTurns),
     },
   };
 }

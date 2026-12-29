@@ -336,6 +336,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.6 database', () => {
       { part: 'admin', version: 3, name: 'add web search calls' },
       { part: 'admin', version: 4, name: 'add provider costs' },
       { part: 'admin', version: 5, name: 'add live chats' },
+      { part: 'admin', version: 6, name: 'add fallback turns' },
     ]);
     expect((await conversations.info(conversationId))?.botId).toBe('support');
     const rows = await schema.pool.query(`select 1 from ${CONVERSATIONS_TABLE}`);
@@ -392,6 +393,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.7 database', () => {
       { part: 'admin', version: 3, name: 'add web search calls' },
       { part: 'admin', version: 4, name: 'add provider costs' },
       { part: 'admin', version: 5, name: 'add live chats' },
+      { part: 'admin', version: 6, name: 'add fallback turns' },
     ]);
     for (const table of [
       TURNS_TABLE,
@@ -483,6 +485,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.8 database', () => {
       { part: 'admin', version: 3, name: 'add web search calls' },
       { part: 'admin', version: 4, name: 'add provider costs' },
       { part: 'admin', version: 5, name: 'add live chats' },
+      { part: 'admin', version: 6, name: 'add fallback turns' },
     ]);
 
     const admin = postgresAdminStore({ pool: schema.pool });
@@ -525,6 +528,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before provider costs', () =
     expect(report.applied).toEqual([
       { part: 'admin', version: 4, name: 'add provider costs' },
       { part: 'admin', version: 5, name: 'add live chats' },
+      { part: 'admin', version: 6, name: 'add fallback turns' },
     ]);
 
     const admin = postgresAdminStore({ pool: schema.pool });
@@ -559,16 +563,17 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before live chats', () => {
     await schema.drop();
   });
 
-  it('still writes records, reports the schema as behind, and needs only version 5', async () => {
+  it('reports the schema as behind, and writes turns and live chats once migrated', async () => {
     const admin = postgresAdminStore({ pool: schema.pool });
-    await admin.recordTurn(turn({ conversationId: 'a', newConversation: true }));
-    const { turns } = await admin.days({ from: day(NOW), to: day(NOW) });
-    expect(turns.map((row) => row.turns)).toEqual([1]);
+    // The daily rows lack version 6's count of fallback turns, and nothing of the turn stays.
+    await expect(
+      admin.recordTurn(turn({ conversationId: 'a', newConversation: true })),
+    ).rejects.toThrow();
     expect(await admin.diagnose()).toEqual([
       {
         status: 'fail',
         title:
-          'Postgres admin store: the schema is at version 4; this version of @boldare/askdare-postgres needs 5.',
+          'Postgres admin store: the schema is at version 4; this version of @boldare/askdare-postgres needs 6.',
         fix: 'Run `npx askdare-postgres migrate` before this code serves requests.',
       },
     ]);
@@ -579,7 +584,13 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before live chats', () => {
     ).rejects.toThrow();
 
     const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
-    expect(report.applied).toEqual([{ part: 'admin', version: 5, name: 'add live chats' }]);
+    expect(report.applied).toEqual([
+      { part: 'admin', version: 5, name: 'add live chats' },
+      { part: 'admin', version: 6, name: 'add fallback turns' },
+    ]);
+    await admin.recordTurn(turn({ conversationId: 'a', newConversation: true }));
+    const { turns } = await admin.days({ from: day(NOW), to: day(NOW) });
+    expect(turns.map((row) => row.turns)).toEqual([1]);
     await admin.liveChats?.put(chat);
     expect(await admin.liveChats?.list({ limit: 10 })).toEqual([chat]);
     expect((await admin.diagnose())[0]?.status).toBe('ok');
@@ -589,4 +600,49 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before live chats', () => {
   });
 
   const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+});
+
+describe.skipIf(!TEST_DATABASE_URL)('the admin part before fallback turns', () => {
+  let schema: TestSchema;
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const AT = NOW - DAY_MS;
+
+  beforeAll(async () => {
+    schema = await createTestSchema();
+    // The admin part as 0.9 left it, with a day's row written by its store.
+    const released = { ...ADMIN_PART, migrations: ADMIN_PART.migrations.slice(0, 5) };
+    await migrateParts(schema.pool, [CONVERSATIONS_PART, released]);
+    await schema.pool.query(`
+      insert into ${TURN_DAYS_TABLE} (day, bot, version, model, source, turns, input_tokens,
+        output_tokens)
+      values ('${day(AT)}', 'support', 'default', 'model-b', 'chat', 2, 200, 20)`);
+  });
+
+  afterAll(async () => {
+    await schema.drop();
+  });
+
+  it('writes no turn until migrate adds version 6, and reads old rows as no fallback turns', async () => {
+    const admin = postgresAdminStore({ pool: schema.pool });
+    const moved = turn({ conversationId: 'a', at: AT + 1, model: 'model-b', fallback: true });
+    await expect(admin.recordTurn(moved)).rejects.toThrow();
+    expect((await admin.diagnose())[0]?.title).toBe(
+      'Postgres admin store: the schema is at version 5; this version of @boldare/askdare-postgres needs 6.',
+    );
+
+    const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
+    expect(report.applied).toEqual([{ part: 'admin', version: 6, name: 'add fallback turns' }]);
+    const range = { from: day(AT), to: day(AT), bot: 'support' };
+    const before = await admin.days(range);
+    expect(before.turns.map((row) => [row.turns, row.fallbackTurns])).toEqual([[2, 0]]);
+
+    await admin.recordTurn(moved);
+    await admin.recordTurn(turn({ conversationId: 'b', at: AT + 2, model: 'model-b' }));
+    const after = await admin.days(range);
+    expect(after.turns.map((row) => [row.turns, row.fallbackTurns])).toEqual([[4, 1]]);
+    const stored = await schema.pool.query<{ detail: { fallback?: boolean } }>(
+      `select detail from ${TURNS_TABLE} order by conversation_id`,
+    );
+    expect(stored.rows.map((row) => row.detail.fallback)).toEqual([true, undefined]);
+  });
 });

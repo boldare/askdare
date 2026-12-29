@@ -40,6 +40,8 @@ class AdapterPort implements TurnPort<AdapterStep> {
   readonly sendsEveryTool = true;
   readonly #checked: CheckedAdapter;
   readonly #request: TurnRequest;
+  /** The failures `classify` called temporary, apart from the port's own `upstream_error`s. */
+  readonly #temporary = new WeakSet<AskdareError>();
 
   constructor(checked: CheckedAdapter, request: TurnRequest) {
     const { bot } = request;
@@ -78,7 +80,9 @@ class AdapterPort implements TurnPort<AdapterStep> {
     let done: Fields | undefined;
     const failed = (error: unknown): unknown => {
       if (signal.aborted) return signal.reason;
-      return adapterFailure(checked, error);
+      const failure = adapterFailure(checked, error);
+      if (failure.code === 'upstream_error') this.#temporary.add(failure);
+      return failure;
     };
     const modelCall = this.#call(call);
     request.onModelCall?.();
@@ -201,6 +205,10 @@ class AdapterPort implements TurnPort<AdapterStep> {
 
   blocked(error: unknown): boolean {
     return error instanceof AskdareError && error.code === 'content_blocked';
+  }
+
+  temporary(error: unknown): boolean {
+    return error instanceof AskdareError && this.#temporary.has(error);
   }
 
   failure(error: unknown, deadline: boolean): Error {

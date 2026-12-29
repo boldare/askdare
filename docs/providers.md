@@ -129,6 +129,60 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **Web search isn't a service.** OpenAI runs it inside its own model's call, so a bot on OpenRouter can't borrow it. Write a tool instead.
 - **Embeddings don't change.** `openaiEmbedder()` keeps its own key, and each search of your documents still goes to the provider that embeds it.
 
+### A fallback model
+
+`fallback` names another model for a bot, which answers the rest of a turn when the bot's own model fails for a while ([ADR-0047](adr/0047-native-adapters-and-state.md), decision 10). It is off unless set:
+
+```ts
+import { createChatHandler, openai, openRouter } from '@boldare/askdare/next';
+
+const backup = openai({ apiKey: process.env.BACKUP_OPENAI_API_KEY });
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  conversations: postgresConversations(),
+  provider: openRouter({ models }),
+  fallback: ({ botId }) =>
+    botId === 'support' ? { provider: backup, model: '<backup model>' } : undefined,
+});
+```
+
+- **When.** The turn's first model call failed, after the usual retries, and the bot's provider calls the failure temporary, such as a rate limit, a server error, an overload, a timeout or a lost connection. Nothing had reached the visitor yet, and no tool had run.
+  - On OpenAI that is a lost connection, the SDK's own timeout, a 408, 429 or 5xx without a billing code, and a server error or rate limit inside the stream.
+  - On OpenRouter, what askdare's [classifier](#when-something-fails) calls temporary, except a refusal or a content policy.
+  - On an [adapter](#an-adapter-of-your-own-experimental), what its `classify` calls `temporary`.
+- **Never** in these cases. The turn ends with the bot's own error, or its refusal:
+  - a refusal, or a message the provider blocked
+  - a spend limit, an account without credits, or another setup error (`bot_unavailable`)
+  - a conversation that is too long
+  - a call that failed after anything reached the visitor, such as the first words or that the model is thinking, even what output checks hold back
+  - a failure on a later step, after a tool ran
+  - a turn that answers an approval card, which runs or declines a tool first
+  - a conversation that compaction summarized: the summary is for the bot's own model family
+  - a turn whose deadline passed, or whose visitor left
+  - an [eval](eval.md) case
+- **For how long.** The rest of that turn, its tool rounds included. The next turn tries the bot's own model first. A turn moves once: when the fallback fails too, the turn ends with the fallback's error. The fallback has what is left of the bot's `limits.turnTimeoutMs`.
+- **What it takes.** The function gets `{ botId }` and nothing else, and returns `{ provider, model }`, or `undefined` for a bot without a fallback. `provider` is anything that [`provider`](#a-provider-and-a-key-per-bot) takes. `model` is what `defineBot` takes, an ID or `{ id, reasoning, verbosity }`. The bot's own model settings don't carry over. The function runs for every turn that needs it, and askdare keeps nothing of its answer, as with a provider function.
+- **What it needs.** A `conversations` store that keeps items, since a conversation kept at OpenAI can't continue on another model. And `files` for bots with attachments, since files kept at OpenAI Files belong to one key. `createChatHandler` throws at startup otherwise.
+- **Checks.** The bot is checked on the fallback's provider with the fallback's model and settings, as on a provider a function returns: when it first gets that fallback, once per handle, bot and model. Voice, moderation and eval stay with the bot's own provider or `services`, so those checks leave them out. `npx @boldare/askdare doctor` adds a line such as `When <bot model> fails for a while, this bot's conversation goes to <model> on OpenRouter (fallback).`, then the fallback's own checks with its model. A bot whose function returns `undefined` gets no such lines.
+- **When the fallback can't be had,** the turn ends with the bot's own error. The log says why, and never what the function threw or returned:
+
+  | When | The log says |
+  | --- | --- |
+  | the function throws or rejects | `The fallback resolver failed for bot "<id>".` |
+  | it takes longer than 10 seconds | `The fallback resolver took longer than 10 s for bot "<id>".` |
+  | it returns something other than `{ provider, model }` | `The fallback resolver returned something other than { provider, model } for bot "<id>".` |
+  | it returns a model that `defineBot` would refuse | `The fallback resolver returned an invalid model for bot "<id>".` |
+  | the bot fails its checks on the fallback's provider | `The fallback model of bot "<id>" can't run on <provider>. …` |
+  | the fallback's key is empty | `Bot "<id>": the apiKey given to openai() in fallback is empty.` |
+  | the fallback reads a key that isn't set | `Bot "<id>": fallback is openai() without an apiKey, and OPENAI_API_KEY is not set.` |
+
+  `onError` gets each as `bot_unavailable`, besides the bot's own failure.
+- **Reports.** [`onUsage`](route-handler.md#onusage) gets the model that answered as `model`, and `fallbackFrom: { model, provider }` names the bot's own, with `openai` or the profile's or adapter's ID. `onError` still gets the bot's own failure, so your monitoring sees the outage. The [dashboard](admin.md#4-add-the-dashboard) counts the turns that moved. The fallback's answer is stored like any other, and later turns read it.
+- **Costs.** The fallback's call reserves one more model call of the bot's budgets before it starts. When a budget can't hold it, the turn ends with the bot's own error. The fallback's provider bills its calls, and its prompt cache starts empty. The bot's failed call may have been billed too, so `onUsage` has no `costUsd` for the turn, and on a provider that reports charges the dashboard shows the known part as "at least".
+- **Privacy.** The conversation goes to the fallback's provider: a second company, when it isn't the bot's own. Name it in your privacy notice ([Privacy](privacy.md#with-a-fallback-model)). The earlier reasoning stays behind, since only the provider that wrote it can read it, and native content goes only to its own provider.
+- **Eval never falls back.** An eval case runs on the bot's own model, so its verdicts and fingerprint are that model's. The console's playground falls back like the chat.
+
 ## What works, and what doesn't
 
 Answers, your tools, MCP tools, your own knowledge index, reply options, handoff, forms, live chat, output checks, prompt versions, budgets and eval run through the same code as on OpenAI. What only OpenAI has isn't there, and `createChatHandler` refuses to start with it, naming the bot and what to do. Voice and moderation are back once [`services`](#voice-and-moderation-from-openai) names OpenAI for them. With a [provider function](#a-provider-and-a-key-per-bot), the bot answers `bot_unavailable` with the same words when it first gets OpenRouter:
@@ -175,7 +229,7 @@ For your privacy notice: name OpenRouter, Inc. (USA) as a processor, with the pr
 
 ## Costs
 
-OpenRouter says what it charged for each call, so [`onUsage`](route-handler.md#onusage) gets `costUsd`: the turn's cost in US dollars. It is there only when every call of the turn reported one, so it is never a partial sum. A turn that failed or was stopped has none, and neither has one whose call was tried again after a lost connection or a timeout: OpenRouter may have billed the attempt that got no answer too. On your own upstream key (OpenRouter's BYOK) it is absent, because OpenRouter doesn't see that bill.
+OpenRouter says what it charged for each call, so [`onUsage`](route-handler.md#onusage) gets `costUsd`: the turn's cost in US dollars. It is there only when every call of the turn reported one, so it is never a partial sum. A turn that failed or was stopped has none, and neither has one whose call was tried again after a lost connection or a timeout, or one that moved to a [fallback model](#a-fallback-model): OpenRouter may have billed the attempt that got no answer too. On your own upstream key (OpenRouter's BYOK) it is absent, because OpenRouter doesn't see that bill.
 
 The [dashboard](admin.md#4-add-the-dashboard) uses these costs before your `prices`, and also keeps the known part of a turn that broke off: a sum that may miss a billed call shows as "at least". That matters for open-weight models, whose price depends on who answered.
 
@@ -197,7 +251,7 @@ In development the chat shows the reason; otherwise look in the server log or `o
 | `OpenRouter refused the request field …` | Update `@boldare/askdare`, or [report it](https://github.com/boldare/askdare/issues/new/choose) |
 | `OpenRouter refused the conversation as askdare sent it (invalid_prompt) …` | The same: sending the message again gives the same answer. The visitor can start a new conversation |
 
-A rate limit or an outage shows visitors "The assistant is temporarily unavailable. Please try again." See [status.openrouter.ai](https://status.openrouter.ai). A 503 that keeps coming back can also mean that no upstream provider meets your `routing`; the log says so.
+A rate limit or an outage shows visitors "The assistant is temporarily unavailable. Please try again." With [`fallback`](#a-fallback-model), another model answers such a turn instead, when nothing had reached the visitor yet. See [status.openrouter.ai](https://status.openrouter.ai). A 503 that keeps coming back can also mean that no upstream provider meets your `routing`; the log says so.
 
 **A guardrail of your OpenRouter account that blocks content** (its prompt injection check or a content filter set to *block*) shows visitors "This message cannot be processed." The log says that a guardrail blocked it, never what it found. The blocked message stays in the history, but askdare leaves it, with its page description and files, out of every later request: OpenRouter checks the whole conversation again each time, and it would block the rest. The conversation goes on with the visitor's next message. A block after a tool call is different, since it can be about what the tool returned: then nothing is left out, and if the next messages are blocked too, the visitor needs a new conversation. If your tools or knowledge return text that trips the check, set the guardrail to *redact* or *flag*.
 

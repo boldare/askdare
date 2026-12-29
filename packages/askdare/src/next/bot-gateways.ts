@@ -1,5 +1,17 @@
 import type { Bot } from '../bot/define-bot';
-import type { DiagnoseRequest, ModelGateway, TranscriptionRequest } from '../gateway';
+import {
+  botModelSchema,
+  describeModelSettings,
+  type ModelSettings,
+  modelId,
+  modelSettings,
+} from '../bot/model-settings';
+import type {
+  DiagnoseRequest,
+  FallbackTarget,
+  ModelGateway,
+  TranscriptionRequest,
+} from '../gateway';
 import { checkBotOnAdapter } from '../model/adapter-checks';
 import { adapterGateway } from '../model/adapter-gateway';
 import { createOpenAIGateway } from '../openai/gateway';
@@ -27,6 +39,12 @@ export type ProviderResolver = (context: {
   readonly botId: string;
 }) => ModelProvider | Promise<ModelProvider>;
 
+/**
+ * The app's function that names a bot's fallback model, or undefined for none (ADR-0047, decision
+ * 10). askdare checks what it returns.
+ */
+export type FallbackResolver = (context: { readonly botId: string }) => unknown;
+
 export interface BotGatewaysOptions {
   /** A handle checked at startup, a resolver, or undefined for OpenAI with `OPENAI_API_KEY`. */
   readonly provider: ResolvedHandle | ProviderResolver | undefined;
@@ -35,6 +53,8 @@ export interface BotGatewaysOptions {
   readonly setup: () => ProviderSetup;
   /** Who transcribes and moderates for every bot that uses it (ADR-0047, decision 6). */
   readonly services?: CheckedServices | undefined;
+  /** The app's `fallback` function (ADR-0047, decision 10). */
+  readonly fallback?: FallbackResolver | undefined;
 }
 
 export interface BotGateways {
@@ -42,16 +62,27 @@ export interface BotGateways {
   gatewayFor(bot: Bot): Promise<ModelGateway>;
   /** Deletes OpenAI Files, handler-wide: never through a resolver (ADR-0047, decision 5). */
   openaiFiles(): Pick<ModelGateway, 'deleteFiles'>;
+  /**
+   * The bot's fallback model, checked on its provider, or undefined for a bot without one. Throws
+   * a `GatewayUnavailableError` when it can't be had. Never cached: the function runs every time.
+   */
+  fallbackFor(bot: Bot): Promise<FallbackTarget | undefined>;
 }
+
+/** The gateways of the bots' own providers, before their fallbacks. */
+type OwnGateways = Omit<BotGateways, 'fallbackFor'>;
 
 /** With a provider, attachments were never sent to OpenAI Files here, and earlier ones expire. */
 const NO_OPENAI_FILES: Pick<ModelGateway, 'deleteFiles'> = { deleteFiles: async () => {} };
 
 const prefix = /^\[askdare\] /;
 
-/** The option a handle came from: `provider`, or the entry of `services` it serves. */
-const optionOf = (service: ServiceName | undefined): string =>
-  service === undefined ? 'provider' : `services.${service}`;
+/** Where a handle came from besides `provider`: an entry of `services`, or `fallback`. */
+type HandleOption = ServiceName | 'fallback';
+
+/** The option a handle came from: `provider`, the entry of `services` it serves, or `fallback`. */
+const optionOf = (option: HandleOption | undefined): string =>
+  option === undefined ? 'provider' : option === 'fallback' ? option : `services.${option}`;
 
 /** A handle whose gateway reads a key: any but an adapter's, which keeps its own. */
 type KeyedHandle = Exclude<ResolvedHandle, { readonly kind: 'adapter' }>;
@@ -68,30 +99,43 @@ function missingVariable(resolved: KeyedHandle): GatewayUnavailableError {
   });
 }
 
-/** `openai()` without a key, in `services`: it reads `OPENAI_API_KEY`, never the bot's key. */
-function missingServiceVariable(service: ServiceName, bot: Bot): GatewayUnavailableError {
-  const option = optionOf(service);
+/**
+ * A handle without a key in `services` or `fallback`: it reads its variable, such as
+ * `OPENAI_API_KEY`, never the bot's key.
+ */
+function missingOptionVariable(
+  resolved: KeyedHandle,
+  option: HandleOption,
+  bot: Bot,
+): GatewayUnavailableError {
+  const name = optionOf(option);
+  const { keyVariable } = resolved;
+  const factory = resolved.kind === 'profile' ? resolved.profile.factory : 'openai';
+  const key =
+    resolved.kind === 'profile' ? `a key of your ${resolved.label} account` : 'an OpenAI key';
   return new GatewayUnavailableError(
-    `[askdare] Bot "${bot.id}": ${option} is openai() without an apiKey, and OPENAI_API_KEY is not set.`,
+    `[askdare] Bot "${bot.id}": ${name} is ${factory}() without an apiKey, and ${keyVariable} is not set.`,
     {
       status: 'fail',
-      title: `OPENAI_API_KEY, which ${option} reads, is not set where the app runs.`,
-      fix: `Add an OpenAI key to the app's environment, or pass one to openai({ apiKey }) in ${option}.`,
+      title: `${keyVariable}, which ${name} reads, is not set where the app runs.`,
+      fix: `Add ${key} to the app's environment, or pass one to ${factory}({ apiKey }) in ${name}.`,
     },
   );
 }
 
 /** The key a gateway uses: the one given, and only that, or the variable's when none was given. */
-function keyOf(resolved: KeyedHandle, bot: Bot, service: ServiceName | undefined): string {
+function keyOf(resolved: KeyedHandle, bot: Bot, option: HandleOption | undefined): string {
   if (!resolved.keyGiven) {
     const key = process.env[resolved.keyVariable];
     if (key) return key;
-    throw service === undefined ? missingVariable(resolved) : missingServiceVariable(service, bot);
+    throw option === undefined
+      ? missingVariable(resolved)
+      : missingOptionVariable(resolved, option, bot);
   }
   const { apiKey } = resolved;
   if (typeof apiKey === 'string' && apiKey !== '') return apiKey;
   const factory = resolved.kind === 'profile' ? resolved.profile.factory : 'openai';
-  const given = service === undefined ? `${factory}()` : `${factory}() in ${optionOf(service)}`;
+  const given = option === undefined ? `${factory}()` : `${factory}() in ${optionOf(option)}`;
   return unavailable(
     `[askdare] Bot "${bot.id}": the apiKey given to ${given} is empty.`,
     `The apiKey given to ${given} is empty.`,
@@ -103,9 +147,9 @@ function unavailable(cause: string, title: string, fix: string): never {
   throw new GatewayUnavailableError(cause, { status: 'fail', title, fix });
 }
 
-function createGateway(resolved: ResolvedHandle, bot: Bot, service?: ServiceName): ModelGateway {
+function createGateway(resolved: ResolvedHandle, bot: Bot, option?: HandleOption): ModelGateway {
   if (resolved.kind === 'adapter') return adapterGateway(resolved.adapter);
-  const apiKey = keyOf(resolved, bot, service);
+  const apiKey = keyOf(resolved, bot, option);
   if (resolved.kind === 'profile') {
     return createProfileGateway({ profile: resolved.profile, apiKey, givenKey: resolved.keyGiven });
   }
@@ -137,6 +181,54 @@ function checkingInstructions(
 
 const TIMEOUT = Symbol('timeout');
 
+/** A failed function of the app's, in askdare's words, which name the bot and the option. */
+const resolverFailure = (option: string, bot: Bot, what: string, fix: string): never =>
+  unavailable(
+    `[askdare] The ${option} resolver ${what} for bot "${bot.id}".`,
+    `The ${option} resolver ${what} for this bot.`,
+    fix,
+  );
+
+/**
+ * What an app's function returns for a bot, within 10 s, given the bot's ID and nothing else.
+ * Nothing of what it threw leaves this function.
+ */
+async function bounded(
+  resolver: (context: { readonly botId: string }) => unknown,
+  bot: Bot,
+  option: string,
+): Promise<unknown> {
+  const context = Object.freeze({ botId: bot.id });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<typeof TIMEOUT>((done) => {
+    timer = setTimeout(() => done(TIMEOUT), RESOLVER_TIMEOUT_MS);
+  });
+  let returned: unknown;
+  try {
+    // A synchronous throw rejects it too.
+    const call = new Promise<unknown>((done) => done(resolver(context)));
+    returned = await Promise.race([call, deadline]);
+  } catch {
+    return resolverFailure(
+      option,
+      bot,
+      'failed',
+      `Check the function given as ${option} in createChatHandler. askdare doesn't log its error, which could hold a key.`,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+  if (returned === TIMEOUT) {
+    return resolverFailure(
+      option,
+      bot,
+      `took longer than ${RESOLVER_TIMEOUT_MS / 1000} s`,
+      `Make the function given as ${option} answer sooner, for example by caching its lookups.`,
+    );
+  }
+  return returned;
+}
+
 /**
  * The resolver's answer for a bot: nothing of what it threw or returned leaves this function. A
  * `service` function must return `openai()`, the only provider that serves one.
@@ -147,36 +239,8 @@ async function resolve(
   service?: ServiceName,
 ): Promise<{ readonly handle: object; readonly resolved: ResolvedHandle }> {
   const option = optionOf(service);
-  const context = Object.freeze({ botId: bot.id });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<typeof TIMEOUT>((done) => {
-    timer = setTimeout(() => done(TIMEOUT), RESOLVER_TIMEOUT_MS);
-  });
-  const fail = (what: string, fix: string): never =>
-    unavailable(
-      `[askdare] The ${option} resolver ${what} for bot "${bot.id}".`,
-      `The ${option} resolver ${what} for this bot.`,
-      fix,
-    );
-  let returned: unknown;
-  try {
-    // A synchronous throw rejects it too.
-    const call = new Promise<unknown>((done) => done(resolver(context)));
-    returned = await Promise.race([call, deadline]);
-  } catch {
-    return fail(
-      'failed',
-      `Check the function given as ${option} in createChatHandler. askdare doesn't log its error, which could hold a key.`,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-  if (returned === TIMEOUT) {
-    return fail(
-      `took longer than ${RESOLVER_TIMEOUT_MS / 1000} s`,
-      `Make the function given as ${option} answer sooner, for example by caching its lookups.`,
-    );
-  }
+  const fail = (what: string, fix: string): never => resolverFailure(option, bot, what, fix);
+  const returned = await bounded(resolver, bot, option);
   if (returned === undefined) {
     return fail(
       'returned no provider',
@@ -209,7 +273,7 @@ async function resolve(
  * one handle, one gateway, created on first use. With a resolver, the resolver runs for every
  * operation, and the gateway and each bot's check are kept per handle it returned.
  */
-function providerGateways(options: BotGatewaysOptions): BotGateways {
+function providerGateways(options: BotGatewaysOptions): OwnGateways {
   const { provider } = options;
   if (provider === undefined) {
     let gateway: ModelGateway | undefined;
@@ -345,10 +409,10 @@ const TRANSCRIBED: DoctorCheck = {
 };
 
 /**
- * The gateway of each bot (ADR-0047, decisions 5 and 6): its provider's, with the transcription
- * and moderation of `services` in place of the provider's for a bot that uses them.
+ * Each bot's provider's gateway, with the transcription and moderation of `services` in place of
+ * the provider's for a bot that uses them (ADR-0047, decision 6).
  */
-export function botGateways(options: BotGatewaysOptions): BotGateways {
+function servicedGateways(options: BotGatewaysOptions): OwnGateways {
   const own = providerGateways(options);
   const { services } = options;
   if (!services || (services.transcription === undefined && services.moderation === undefined)) {
@@ -406,6 +470,197 @@ export function botGateways(options: BotGatewaysOptions): BotGateways {
       };
     },
     openaiFiles: own.openaiFiles,
+  };
+}
+
+/** A bot's fallback as its function named it: the handle, its provider and the model. */
+interface NamedFallback {
+  readonly handle: object;
+  readonly resolved: ResolvedHandle;
+  readonly model: string;
+  readonly modelSettings: ModelSettings;
+}
+
+/**
+ * What the `fallback` function names for a bot, read within 10 s: undefined for a bot without a
+ * fallback. Nothing of what it threw or returned leaves this function.
+ */
+async function nameFallback(
+  fallback: FallbackResolver,
+  bot: Bot,
+): Promise<NamedFallback | undefined> {
+  const returned = await bounded(fallback, bot, 'fallback');
+  if (returned === undefined) return undefined;
+  const { provider, model } = (
+    typeof returned === 'object' && returned !== null ? returned : {}
+  ) as {
+    readonly provider?: unknown;
+    readonly model?: unknown;
+  };
+  const resolved = handleOrUndefined(provider);
+  if (!resolved) {
+    return resolverFailure(
+      'fallback',
+      bot,
+      'returned something other than { provider, model }',
+      'Return { provider, model } for a bot with a fallback, with a provider made by openai() or openRouter(), imported from @boldare/askdare/next, or by modelProvider() from @boldare/askdare. Return undefined for a bot without one.',
+    );
+  }
+  const parsed = botModelSchema.safeParse(model);
+  if (!parsed.success) {
+    return resolverFailure(
+      'fallback',
+      bot,
+      'returned an invalid model',
+      "Return model as defineBot's model takes it: a model ID, or { id, reasoning, verbosity }.",
+    );
+  }
+  return {
+    handle: provider as object,
+    resolved,
+    model: modelId(parsed.data),
+    modelSettings: modelSettings(parsed.data),
+  };
+}
+
+/**
+ * Each bot's fallback model (ADR-0047, decision 10): named by the app's function on every call,
+ * checked once per handle, bot and model, as a bot is on the provider a resolver returns, with one
+ * gateway per handle. Voice and moderation stay with the bot's own provider or `services`, and
+ * eval never falls back, so the checks leave those out.
+ */
+function fallbackGateways(
+  fallback: FallbackResolver,
+  setup: () => ProviderSetup,
+): {
+  readonly fallbackFor: (bot: Bot) => Promise<FallbackTarget | undefined>;
+  readonly checks: (bot: Bot) => Promise<DoctorCheck[]>;
+} {
+  const gateways = new WeakMap<object, ModelGateway>();
+  /** Per handle, by bot and model: undefined when the bot passed, its failure otherwise. */
+  const checked = new WeakMap<object, Map<string, GatewayUnavailableError | undefined>>();
+
+  const check = (named: NamedFallback, bot: Bot): void => {
+    const { handle, resolved, model } = named;
+    let bots = checked.get(handle);
+    if (!bots) {
+      bots = new Map();
+      checked.set(handle, bots);
+    }
+    const key = [bot.id, model, describeModelSettings(named.modelSettings)].join('\u0000');
+    if (bots.has(key)) {
+      const failure = bots.get(key);
+      if (failure) throw failure;
+      return;
+    }
+    let failure: GatewayUnavailableError | undefined;
+    if (resolved.kind !== 'openai') {
+      const moved: Bot = { ...bot, model, modelSettings: named.modelSettings };
+      const known: ProviderSetup = {
+        ...setup(),
+        eval: undefined,
+        services: { transcription: true, moderation: true },
+      };
+      try {
+        if (resolved.kind === 'adapter') {
+          checkBotOnAdapter(moved, resolved.adapter, known);
+        } else {
+          checkBotOnProvider(moved, resolved.profile, known);
+          const unconfigured = unconfiguredModels([moved], resolved.profile);
+          if (unconfigured !== undefined) console.warn(`[askdare] ${unconfigured}`);
+        }
+      } catch (error) {
+        // askdare's own words about the bot's setup: they name no key.
+        const words =
+          error instanceof TypeError
+            ? error.message.replace(prefix, '')
+            : `Bot "${bot.id}" could not be checked on ${resolved.label}.`;
+        failure = new GatewayUnavailableError(
+          `[askdare] The fallback model of bot "${bot.id}" can't run on ${resolved.label}. ${words}`,
+          {
+            status: 'fail',
+            title: `This bot's fallback model can't run on ${resolved.label}.`,
+            fix: words,
+          },
+        );
+      }
+    }
+    bots.set(key, failure);
+    if (failure) throw failure;
+  };
+
+  const targetOf = (named: NamedFallback, bot: Bot): FallbackTarget => {
+    check(named, bot);
+    const { handle, resolved } = named;
+    let gateway = gateways.get(handle);
+    if (!gateway) {
+      gateway = createGateway(resolved, bot, 'fallback');
+      gateways.set(handle, gateway);
+    }
+    return {
+      gateway: checkingInstructions(gateway, resolved, bot),
+      model: named.model,
+      modelSettings: named.modelSettings,
+    };
+  };
+
+  return {
+    async fallbackFor(bot) {
+      const named = await nameFallback(fallback, bot);
+      return named && targetOf(named, bot);
+    },
+    async checks(bot) {
+      let named: NamedFallback | undefined;
+      let target: FallbackTarget;
+      try {
+        named = await nameFallback(fallback, bot);
+        if (!named) return [];
+        target = targetOf(named, bot);
+      } catch (error) {
+        if (!(error instanceof GatewayUnavailableError)) throw error;
+        return [error.check];
+      }
+      return [
+        {
+          status: 'ok',
+          title: `When ${bot.model} fails for a while, this bot's conversation goes to ${target.model} on ${named.resolved.label} (fallback).`,
+        },
+        ...(await target.gateway.diagnose({
+          model: target.model,
+          modelSettings: target.modelSettings,
+          maxOutputTokens: bot.limits.maxOutputTokens,
+          vectorStoreId: bot.knowledge?.vectorStoreId,
+          webSearch: bot.webSearch !== undefined,
+          attachments: false,
+        })),
+      ];
+    },
+  };
+}
+
+/**
+ * The gateway of each bot (ADR-0047, decisions 5, 6 and 10): its provider's, with the
+ * transcription and moderation of `services` for a bot that uses them, and its fallback model.
+ * Doctor checks the fallback after the bot's own provider.
+ */
+export function botGateways(options: BotGatewaysOptions): BotGateways {
+  const own = servicedGateways(options);
+  const { fallback } = options;
+  if (!fallback) return { ...own, fallbackFor: async () => undefined };
+  const fallbacks = fallbackGateways(fallback, options.setup);
+  return {
+    async gatewayFor(bot) {
+      const gateway = await own.gatewayFor(bot);
+      return {
+        ...gateway,
+        diagnose: async (request) => [
+          ...(await gateway.diagnose(request)),
+          ...(await fallbacks.checks(bot)),
+        ],
+      };
+    },
+    openaiFiles: own.openaiFiles,
+    fallbackFor: fallbacks.fallbackFor,
   };
 }
 

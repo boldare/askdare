@@ -1,6 +1,6 @@
 # ADR-0032: The admin console and the `AdminStore` port
 
-- **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p2, a1, a2, c5 and a3. Decisions 2, 7, 8 and 9 are amended below ("As built in 0.7"), decisions 2 and 9 again for web search fees ("As built in 0.9-w1"), decision 9 for cache writes ("As built in 0.10-p1"), and decisions 2 and 3 for turns that ran on more than one model ("As built in 0.10-g9").
+- **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p2, a1, a2, c5 and a3. Decisions 2, 7, 8 and 9 are amended below ("As built in 0.7"), decisions 2 and 9 again for web search fees ("As built in 0.9-w1"), decision 9 for cache writes ("As built in 0.10-p1"), decisions 2 and 3 for turns that ran on more than one model ("As built in 0.10-g9"), and decision 2 for turns that moved to a fallback model ("As built in 0.10-g8").
 - **Date:** 2026-11-26
 - **Extended by:** [ADR-0046](0046-studio-clients.md) (2026-12-25): `sweep()` for named bots.
 - **Extends:** [ADR-0016](0016-admin.md), which stays accepted. This ADR fixes what building it needs: the `AdminStore` port, how a deleted or swept conversation reaches it, how the stage 1 console is served and signed into, and what `@boldare/askdare-admin` contains. Where it refines ADR-0016, it says so (decision 3).
@@ -378,6 +378,13 @@ Amended on 2026-12-28 (0.10-g9): a turn that ran on more than one model, from [A
 - **Decision 2, the stores:** the memory store adds each part to its row. Postgres upserts `model`'s daily row with its part, and each other part's row with turns, failures, unanswered, web searches and cost counters at 0, in the same transaction and only when the turn row was inserted. Its upsert adds `excluded.turns` instead of a fixed 1, and the rows go in the order of their model. It needs no migration. Upstash adds each other part's token fields to that model's row in the same script call, and `days()` already reads a row of fields alone as one with no turn.
 - **Decision 3, who writes:** core copies `usageByModel` from the report, and adds a compaction's usage to `model`'s part, so the parts still sum to the record's `usage`.
 - **Decision 9, what the dashboard shows:** nothing changes in `@boldare/askdare-admin`. It already prices each daily row at its model, a row with no turn included. The conversation list prices a conversation only when its bot answered with one priced model in the range, so a bot with a declining model's row shows no price there.
+
+## As built in 0.10-g8
+
+Amended on 2026-12-29 (0.10-g8): the turns that moved to a fallback model, from [ADR-0047](0047-native-adapters-and-state.md), decision 10 ("The console counts such turns").
+- **Decision 2, the port:** `AdminTurnRecord` has `fallback?: true`, set by core only for a turn that moved, whose `model` is then the fallback's. Records written before 0.10 don't have it. `AdminDayRow` counts such turns as `fallbackTurns?: number`, failed ones included, only in the row of the turn's `model`, as the turn itself counts with a `usageByModel` split. A store since 0.10 always sets it, and a row without it, from a store written before, reads as 0. `adminStoreContract` checks that it sums, that a repeated turn adds nothing, and that a turn without the field counts 0. `AdminConversationSummary` doesn't carry it, as it doesn't carry web searches.
+- **Decision 2, the stores:** Postgres' admin part gets migration 6, `fallback_turns bigint not null default 0` on the daily turn rows: a catalog change, with no table rewrite and no backfill. Until it runs, this version can't write turns to the admin store, though the chat goes on. The turn row keeps the flag in `detail`, which needs no column. Upstash counts it as a daily field of its own (`fb`), written only for a turn that moved, so an old day reads 0 with no migration. The memory store sums it per row and in the totals.
+- **Decision 9, what the dashboard shows:** when the range has any, the "Turns" tile's hint adds them, such as "3 failed · 2 moved to a fallback model".
 
 ## Settled with the maintainer (2026-11-26)
 

@@ -1,5 +1,6 @@
 import { AskdareError } from '../../errors';
-import type { ModelGateway } from '../../gateway';
+import type { ModelGateway, TurnRequest } from '../../gateway';
+import type { TurnPort } from '../../turn/port';
 import { runTurn } from '../../turn/run-turn';
 import type { OpenAIClientOptions } from '../client';
 import { evalInputs } from '../eval-inputs';
@@ -26,13 +27,15 @@ export function createProfileGateway(options: ProfileGatewayOptions): ModelGatew
   const unavailable = async (what: string): Promise<never> => {
     throw new AskdareError('bot_unavailable', { cause: `${profile.label} takes no ${what}.` });
   };
+  const turnPort = (request: TurnRequest): TurnPort => openaiTurnPort(client, request, profile);
   return {
     provider: profile.id,
     uploadFile: () => unavailable('uploads'),
     transcribe: () => unavailable('recordings'),
     // Files from the time the app ran on OpenAI: they are out of reach here, and expire there.
     deleteFiles: async () => {},
-    runTurn: (request) => runTurn(openaiTurnPort(client, request, profile), request),
+    runTurn: (request) => runTurn(turnPort(request), request),
+    turnPort,
     diagnose: (request) => diagnoseProfile(client, profile, request, givenKey === true),
     grade: (request) => grade(client, request, profile),
     evalInputs: (request) => evalInputs(request, profile),

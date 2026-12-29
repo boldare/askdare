@@ -356,6 +356,67 @@ describe('upstashAdminStore', () => {
     ]);
   });
 
+  it('counts a turn that moved to a fallback model in its daily row, and nothing for one that didn’t', async () => {
+    const redis = calls();
+    const store = upstashAdminStore({ redis });
+    const turn = {
+      bot: 'support',
+      conversationId: 'conv_1',
+      visitor: 'visitor',
+      at: Date.UTC(2026, 11, 28, 12),
+      source: 'chat',
+      version: 'default',
+      model: 'model-b',
+      durationMs: 1,
+      outcome: 'completed',
+      usage: {
+        inputTokens: 10,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 1,
+        reasoningTokens: 0,
+      },
+      steps: 1,
+      tools: [],
+      citations: 0,
+      newConversation: false,
+      unanswered: false,
+    } as const;
+    await store.recordTurn({ ...turn, fallback: true });
+    await store.recordTurn({ ...turn, at: turn.at + 1 });
+    const field = `["t","chat","support","model-b","default"]\u001ffb`;
+    const [moved, stayed] = redis.args.map((args) => args.map(String));
+    expect(moved?.[moved.indexOf(field) + 1]).toBe('1');
+    expect(stayed).not.toContain(field);
+  });
+
+  it('reads fallback turns from the daily rows, and a row without them as 0', async () => {
+    const day = Math.floor(Date.UTC(2026, 11, 28) / DAY_MS);
+    const row = (model: string) => `~["t","chat","support","${model}","default"]\u001f`;
+    const redis: RedisEval = {
+      async eval<_TArgs extends unknown[], TData>() {
+        return [
+          [
+            day,
+            `${row('model-b')}turns`,
+            3,
+            `${row('model-b')}fb`,
+            2,
+            // Written before 0.10: no fallback field.
+            `${row('model-c')}turns`,
+            1,
+          ],
+        ] as TData;
+      },
+    };
+    const store = upstashAdminStore({ redis });
+    const { turns } = await store.days({ from: '2026-12-28', to: '2026-12-28' });
+    expect(turns.map((r) => [r.model, r.turns, r.fallbackTurns])).toEqual([
+      ['model-b', 3, 2],
+      ['model-c', 1, 0],
+    ]);
+  });
+
   it('reports a database it cannot reach as a failed check', async () => {
     const store = upstashAdminStore({ redis: unreachable });
     const checks = await store.diagnose?.();

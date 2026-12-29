@@ -730,8 +730,11 @@ export function createAdminConsole(
       inputChars: text.length + instructionsFor(bot, version)(context).length,
       attachmentTokens: 0,
     });
+    // The playground moves to the fallback model like the chat (ADR-0047, decision 10).
+    const { fallback } = config;
     const stream = streamTurn({
       gateway,
+      fallback: fallback && (() => fallback(bot)),
       conversations: config.conversations,
       owner,
       owns: conversationId

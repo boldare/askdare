@@ -260,4 +260,60 @@ describe('adminWriter', () => {
     await turn({ costUsd: 0.25, costPartial: true }, { outcome: 'stopped' });
     expect(written.at(-1)).toMatchObject({ costUsd: 0.25, costPartial: true });
   });
+
+  it('marks a turn that moved to a fallback model, on the row of that model, and no other', async () => {
+    const written: AdminTurnRecord[] = [];
+    const memory = memoryAdminStore();
+    const store: AdminStore = {
+      ...memory,
+      recordTurn: (record, options) => {
+        written.push(record);
+        return memory.recordTurn(record, options);
+      },
+    };
+    const writer = adminWriter(store, { transcripts: false, retentionDays: 30, onError: () => {} });
+    const bot = createBot({ id: 'support', model: 'test-model', instructions: 'Help.' });
+    const at = Date.UTC(2026, 11, 28, 12);
+    const turn = (conversationId: string, fields: Partial<ChatUsageReport>) =>
+      writer.turn(bot, 'chat', {
+        usage: {
+          bot: 'support',
+          version: 'default',
+          model: 'test-model',
+          conversation: 'pseudonym',
+          visitor: 'visitor',
+          startedAt: at,
+          durationMs: 100,
+          outcome: 'completed',
+          usage,
+          steps: 1,
+          tools: [],
+          ...fields,
+        },
+        conversationId,
+        newConversation: true,
+        citations: 1,
+        check: undefined,
+        transcript: undefined,
+      });
+    const fallbackFrom = { model: 'test-model', provider: 'openai' };
+
+    await turn('conv_moved', { model: 'backup-model', fallbackFrom });
+    await turn('conv_failed', { model: 'backup-model', fallbackFrom, outcome: 'failed' });
+    await turn('conv_stayed', {});
+
+    expect(written.map((record) => [record.conversationId, record.model, record.fallback])).toEqual(
+      [
+        ['conv_moved', 'backup-model', true],
+        ['conv_failed', 'backup-model', true],
+        ['conv_stayed', 'test-model', undefined],
+      ],
+    );
+    expect(written.filter((record) => 'fallback' in record)).toHaveLength(2);
+    const { turns } = await memory.days({ from: '2026-12-28', to: '2026-12-28' });
+    expect(turns.map((row) => [row.model, row.turns, row.failed, row.fallbackTurns])).toEqual([
+      ['backup-model', 2, 1, 2],
+      ['test-model', 1, 0, 0],
+    ]);
+  });
 });

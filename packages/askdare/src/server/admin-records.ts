@@ -136,6 +136,7 @@ export function adminWriter(
                 ? { usageByModel: splitWithCompaction(report, report.usageByModel) }
                 : {}),
               ...(report.webSearchCalls ? { webSearchCalls: report.webSearchCalls } : {}),
+              ...(report.fallbackFrom ? { fallback: true } : {}),
               // Not with a compaction, whose usage is in the record but whose charge is not.
               ...(report.compaction ? {} : turn.charged),
               steps: report.steps,

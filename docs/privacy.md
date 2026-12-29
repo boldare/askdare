@@ -301,12 +301,22 @@ For a bot whose [provider](providers.md) is `openRouter()`, given to `createChat
 - **What goes to OpenAI with `services`:** with `services.transcription`, each dictation of a bot with `voice`. With `services.moderation`, the texts that [Moderation](#moderation) lists, for a bot with `moderation`. Both go with the key you give the entry, or with `OPENAI_API_KEY` for `openai()` without `apiKey`. Without `services`, a bot on OpenRouter with `voice` or `moderation` is refused.
 - **What stays at OpenAI:** search queries and documents, if you use `openaiEmbedder()`. If the site ran on OpenAI before, earlier attachments stay in OpenAI Files until they expire, at most 30 days after the upload, also when the visitor deletes the conversation.
 
+## With a fallback model
+
+With [`fallback`](providers.md#a-fallback-model), a turn whose first model call failed for a while goes on at the model you named for the bot.
+
+- **What it gets:** the whole conversation, as the bot's own provider would, for each turn that moves.
+- **A second company:** when the fallback's provider isn't the bot's own, such as OpenAI for a bot on OpenRouter, that company gets the conversations of the turns that move. Name it in your notice.
+- **What stays behind:** the earlier reasoning, which only the provider that wrote it can read. Native content goes only to its own provider.
+- **What doesn't move:** voice and moderation stay with the bot's own provider or `services`, and eval cases run on the bot's own model.
+
 ## Subprocessors
 
 | Who | When | What they receive |
 | --- | --- | --- |
 | OpenAI | Always, unless every bot's [provider](providers.md) is `openRouter()` and nothing else uses OpenAI, such as `services` or `openaiEmbedder()` | Everything under [At OpenAI](#at-openai), or with OpenRouter, what `services` and `openaiEmbedder()` send it |
 | OpenRouter, and the company that runs the model | For the bots whose provider is `openRouter()` | Everything a model request holds. See [With OpenRouter](#with-openrouter) |
+| The provider of a bot's fallback model | With `fallback`, for the turns that move to it, also when it is another company than the bot's own provider | Everything a model request holds. See [With a fallback model](#with-a-fallback-model) |
 | Cloudflare | With `security.humanVerifier: turnstile(…)` | The visitor's browser runs the Turnstile widget; your server sends its token. See [At Cloudflare](#at-cloudflare) |
 | Upstash | With `@boldare/askdare-upstash` | Rate-limit counters, whose names hold IP addresses, visitor IDs and conversation IDs. With `upstashTurnLog()`, the [turn log](#turn-log): the text of answers being written, for a few minutes |
 | Your hosting provider, such as Vercel or Heroku | Always | Every request to the app, with IP addresses, and the server log |

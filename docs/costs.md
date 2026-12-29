@@ -96,7 +96,7 @@ The budgets are checked before each message. A few things let the real number en
            + maxResults × 800 (with a knowledge base)
   ```
 
-  The first call is reserved before the message starts. A bot with tools reserves one more call before each round of tool calls; when a budget can't hold it, the model answers without tools instead. When the message ends, the reservations are replaced by the real usage. Tool results and the model's own earlier output in the same message aren't in the estimate, so the counter can end slightly above the budget; the next message is then refused.
+  The first call is reserved before the message starts. A bot with tools reserves one more call before each round of tool calls; when a budget can't hold it, the model answers without tools instead. A turn that moves to a [fallback model](providers.md#a-fallback-model) reserves one more call before the fallback's first one. When a budget can't hold it, the turn ends with the bot's own error. When the message ends, the reservations are replaced by the real usage. Tool results and the model's own earlier output in the same message aren't in the estimate, so the counter can end slightly above the budget; the next message is then refused.
 - **A message that fails, or is cut off by `turnTimeoutMs`, stays charged at its estimate,** whatever it really cost.
 - **Dictations in progress** can go over the day's speech budget once, before further dictation is blocked.
 - **The budgets count tokens only.** File search call fees, vector store storage, file storage, `doctor` runs and `kb sync` are not in them.

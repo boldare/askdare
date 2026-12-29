@@ -4,6 +4,7 @@ import type {
   StoredCitation,
   StoredItem,
 } from '../conversations/port';
+import type { AskdareError } from '../errors';
 import type { InlineFile, TokenUsage, ToolCallRecord } from '../gateway';
 import type { CitationRegistry } from './citation-registry';
 
@@ -161,6 +162,21 @@ export interface TurnPort<Step extends PortStep = PortStep> {
   recover(error: unknown): Promise<PortRecovery | undefined>;
   /** Whether the provider refused the content of the call, not the setup (ADR-0042). */
   blocked(error: unknown): boolean;
+  /**
+   * Whether the call failed for a while, so another model may answer (ADR-0047, decision 10).
+   * Absent means never.
+   */
+  temporary?(error: unknown): boolean;
   /** The client-safe error a failed turn ends with. */
   failure(error: unknown, deadline: boolean): Error;
+}
+
+/** The model a turn moves to when its first call fails for a while (ADR-0047, decision 10). */
+export interface TurnFallback {
+  /** The fallback's port for the rest of the turn, or undefined. Never rejects. */
+  port(): Promise<TurnPort | undefined>;
+  /** Called once, right before the fallback's first call, with the bot's own failure. */
+  moved(failure: AskdareError): void;
+  /** Called instead of `moved` when the fallback's port refuses the stored conversation. */
+  refused(): void;
 }

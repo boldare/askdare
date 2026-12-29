@@ -5,6 +5,7 @@ import {
   APIUserAbortError,
   NotFoundError,
 } from 'openai';
+import { isBillingCode } from '../billing';
 import { MODEL_SETTING_REJECTED } from '../bot/model-settings';
 import { conversationGone } from '../conversations/owner';
 import {
@@ -79,6 +80,55 @@ export function failureOf(error: APIError): UpstreamFailure {
   };
 }
 
+/** What a classified failure's cause is named, so a temporary one can be told apart (`isTemporary`). */
+const PROVIDER_ERROR = 'ProviderError';
+
+/** The codes of a failure inside OpenAI's stream that passes by itself (`ResponseError.code`). */
+const TEMPORARY_STREAM_CODES: ReadonlySet<unknown> = new Set([
+  'server_error',
+  'rate_limit_exceeded',
+]);
+
+/** Refusals a profile's classifier calls temporary for now (ADR-0042, decision 5). */
+const REFUSALS: ReadonlySet<unknown> = new Set(['refusal', 'content_policy_violation']);
+
+const codeOf = (cause: unknown): unknown =>
+  typeof cause === 'object' && cause !== null ? (cause as { code?: unknown }).code : undefined;
+
+/**
+ * Whether a model call failed for a while, so another model may answer the turn (ADR-0047,
+ * decision 10). Always for a lost connection, the SDK's own timeout included. On OpenAI, also for
+ * 408, 429 and 5xx without a billing code, and for a server error or rate limit inside the stream.
+ * With a profile, also for what its classifier calls temporary, refusals excepted.
+ */
+export function isTemporary(error: unknown, profile?: ProviderProfile): boolean {
+  if (error instanceof APIConnectionError) return true;
+  if (profile) {
+    const failure = fromOpenAIError(error, false, undefined, profile);
+    const cause = failure instanceof AskdareError ? failure.cause : undefined;
+    // Only what the classifier made, not askdare's own error for a stream that stopped early.
+    return (
+      failure instanceof AskdareError &&
+      failure.code === 'upstream_error' &&
+      cause instanceof Error &&
+      cause.name === PROVIDER_ERROR &&
+      !REFUSALS.has(codeOf(cause))
+    );
+  }
+  if (error instanceof APIError) {
+    const status = error.status ?? 0;
+    return (
+      (status === 408 || status === 429 || status >= 500) &&
+      !isBillingCode(error.code ?? error.type)
+    );
+  }
+  return (
+    error instanceof AskdareError &&
+    error.code === 'upstream_error' &&
+    TEMPORARY_STREAM_CODES.has(codeOf(error.cause))
+  );
+}
+
 /** A `response.failed` event, or an `error` one, as a profile's classifier reads it. */
 export function streamFailure(event: {
   readonly error: unknown;
@@ -114,7 +164,7 @@ export function fromFailure(
       `${profile.label} failed the request${said ? ` (${said})` : ''}.${hint ? ` ${hint}` : ''}`,
     ),
     {
-      name: 'ProviderError',
+      name: PROVIDER_ERROR,
       status,
       code,
       requestId: details.requestId ?? undefined,

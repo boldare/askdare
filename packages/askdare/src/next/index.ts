@@ -61,6 +61,7 @@ export type {
   ChatHandlerAdminConsoleOptions,
   ChatHandlerAdminOptions,
   ChatHandlerAdminUser,
+  ChatHandlerFallback,
   ChatHandlerFilesOptions,
   ChatHandlerLimitsOptions,
   ChatHandlerOptions,
