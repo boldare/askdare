@@ -247,6 +247,71 @@ describe('a call the declining model began (ADR-0047, decision 4)', () => {
   });
 });
 
+describe('a block the beta API marks incomplete (ADR-0047, decision 4)', () => {
+  /** A call whose input was cut off, and whose stop says so. No block takes its index after it. */
+  const cutCall = (index: number, name: string): StreamEvent[] => [
+    {
+      type: 'content_block_start',
+      index,
+      content_block: { type: 'tool_use', id: 'toolu_redacted', name, input: {} },
+    },
+    {
+      type: 'content_block_delta',
+      index,
+      delta: { type: 'input_json_delta', partial_json: '{"city": "Os' },
+    },
+    { type: 'content_block_stop', index, incomplete: true },
+  ];
+
+  it('never makes a call of an incomplete tool_use, even when the stop asks for calls', async () => {
+    const { done } = await play({
+      events: [
+        messageStart(),
+        ...textBlock(0, 'Let me check.'),
+        ...cutCall(1, 'get_weather'),
+        ...messageEnd('tool_use'),
+      ],
+    });
+    expect(done?.stop).toBe('tool_calls');
+    expect(callNames(done)).toEqual([]);
+    expect(typesOf(done)).toEqual(['text']);
+    expect(JSON.stringify(done?.items)).not.toContain('"city": "Os');
+  });
+
+  it("never makes a call of the answering model's incomplete tool_use after a handover", async () => {
+    const { done } = await play({
+      events: [
+        ...handoverPartway((index) => [
+          ...textBlock(index, 'Let me check.'),
+          ...cutCall(index + 1, 'get_time'),
+        ]),
+        ...messageEndWithAttempts('tool_use'),
+      ],
+    });
+    expect(callNames(done)).toEqual([]);
+    expect(typesOf(done)).toEqual(['fallback', 'text']);
+  });
+
+  it('keeps the text of an incomplete text block in the message, and out of what goes back', async () => {
+    const { done, text } = await play({
+      events: [
+        messageStart(),
+        ...thinkingBlock(0),
+        ...textBlock(1, 'It is sunny. '),
+        ...textBlock(2, 'And tomor').slice(0, -1),
+        { type: 'content_block_stop', index: 2, incomplete: true },
+        ...messageEnd('max_tokens'),
+      ],
+    });
+    expect(text).toBe('It is sunny. And tomor');
+    expect(messageText(done)).toEqual([text]);
+    expect(contentOf(done)?.map((block) => block['text'] ?? block.type)).toEqual([
+      'thinking',
+      'It is sunny. ',
+    ]);
+  });
+});
+
 describe('a handover that ends badly (ADR-0047, decision 4)', () => {
   it('ends as a refusal when the model that took over declines too', async () => {
     const { done, text } = await play({
