@@ -364,13 +364,28 @@ const validBodies = (
   ['renew', {}],
 ];
 
-/** Each live action with a body it refuses. */
+/**
+ * Each live action with a body it refuses, each past one bound. The reference `r` opens nothing,
+ * so a bound that went missing would answer `404` instead of `400`.
+ */
 const INVALID_BODIES: readonly (readonly [string, unknown])[] = [
   ['live', { chat: { reference: '', target: 't' } }],
+  ['live', { chat: { reference: 'r'.repeat(4_097), target: 't' } }],
+  ['live', { chat: { reference: 'r', target: '' } }],
+  ['live', { chat: { reference: 'r', target: 't', after: '' } }],
+  ['live', { chat: { reference: 'r', target: 't', after: 'a'.repeat(257) } }],
   ['live-page', { reference: 'r' }],
+  ['live-page', { reference: 'r', cursor: '' }],
+  ['live-page', { reference: 'r', cursor: 'c'.repeat(4_097) }],
+  ['live-page', { reference: 'r'.repeat(4_097), cursor: 'c' }],
   ['live-reply', { reference: 'r', target: 't', id: 'short', text: 'Hi' }],
+  ['live-reply', { reference: 'r', target: 't', id: 'i'.repeat(65), text: 'Hi' }],
+  ['live-reply', { reference: 'r', target: '', id: 'i'.repeat(16), text: 'Hi' }],
+  ['live-reply', { reference: 'r', target: 't', id: 'i'.repeat(16), text: 'x'.repeat(16_001) }],
   ['live-end', { reference: 'r', target: 't'.repeat(129) }],
+  ['live-end', { reference: 'r'.repeat(4_097), target: 't' }],
   ['live-done', { target: 't' }],
+  ['live-done', { reference: '', target: 't' }],
   ['live-attend', { taking: 'yes' }],
   ['renew', 'not json'],
 ];
