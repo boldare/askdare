@@ -6,7 +6,7 @@ Bots of [`@boldare/askdare`](https://www.npmjs.com/package/@boldare/askdare) on 
 
 `anthropic()` runs a bot's model calls on Claude behind askdare's model adapter port ([ADR-0047](https://github.com/boldare/askdare/blob/main/docs/adr/0047-native-adapters-and-state.md)): text, tools, reply options, attachments, knowledge, the eval grader, prompt caching, errors, keys and `askdare doctor`. Budgets, tool checks, approvals, handoff, forms, guardrails and the order of stored messages stay askdare's own, as on OpenAI. The port is experimental until 1.0, so a minor release may change it.
 
-The package's tests run against a fake of Anthropic's API built from streams recorded in spike S15. It hasn't been run live yet: see [Live testing](https://askdare.vercel.app/docs/live-testing#claude-straight-from-anthropic).
+The package's tests run against a fake of Anthropic's API built from streams recorded in spike S15. Its live test passed on Claude Sonnet 5.6 on 28 and 29 December 2026: see [Live testing](https://askdare.vercel.app/docs/live-testing#claude-straight-from-anthropic).
 
 ## Install
 
@@ -172,7 +172,7 @@ Errors are logged with their kind, status, code and request ID, never with Anthr
 
 ## `askdare doctor`
 
-`npx @boldare/askdare doctor` checks each bot on Claude with free requests: the key and the model through the models endpoint, then one token count with a `system` message in it. The second request finds an account without credits, which the models endpoint misses, and a model that refuses `system` messages. A third check reads the bot's instructions twice, at least a second apart, and warns when they differ (see [When instructions change between turns](#when-instructions-change-between-turns)). No check names the key or quotes Anthropic or the instructions.
+`npx @boldare/askdare doctor` checks each bot on Claude with free requests: the key and the model through the models endpoint, then one token count with a `system` message in it. The second request finds an account without credits, which the models endpoint misses, and a model that refuses `system` messages. Another check reads the bot's instructions twice, at least a second apart, and warns when they differ (see [When instructions change between turns](#when-instructions-change-between-turns)). No check names the key or quotes Anthropic or the instructions.
 
 For a model with `refusalFallback`, the models request carries the beta, and one more check says whether the model has a fallback after a refusal: it fails when Anthropic lists none, and warns when Anthropic doesn't say. It never names the fallback models. The token count stays as it is, since token counting takes no fallback.
 

@@ -197,6 +197,18 @@ describe('a handover partway (ADR-0047, decision 4)', () => {
     expect(callNames(done)).toEqual(['get_time']);
   });
 
+  it('keeps only the cut-off text when the model that answered wrote nothing but thinking', async () => {
+    const { done, text } = await play({
+      events: [
+        ...handoverPartway((index) => thinkingBlock(index)),
+        ...messageEndWithAttempts('end_turn'),
+      ],
+    });
+    expect(text).toBe('I can look that');
+    expect(done?.items.map((item) => item.type)).toEqual(['message']);
+    expect(messageText(done)).toEqual([text]);
+  });
+
   it('changes nothing for an answer without a fallback block', async () => {
     const { done } = await play({ events: answered('Hello.') });
     expect(typesOf(done)).toEqual(['thinking', 'text']);

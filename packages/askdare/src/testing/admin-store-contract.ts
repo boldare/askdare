@@ -305,6 +305,8 @@ export function adminStoreContract(
       const answered = usage(40, 20);
       const split = [
         { model: 'contract-declined', usage: declined },
+        // Without tokens: no row.
+        { model: 'contract-silent', usage: usage(0, 0) },
         { model: 'contract-answered', usage: answered },
       ];
       const record = turn(a, {
@@ -360,7 +362,9 @@ export function adminStoreContract(
         model: `contract-part-${index}`,
         usage: index === 0 ? whole : usage(0, 0),
       }));
-      for (const [index, usageByModel] of [off, one, nine].entries()) {
+      // Malformed: a part without its counts.
+      const bare = [...off.slice(1), { model: 'contract-declined' }] as unknown as typeof off;
+      for (const [index, usageByModel] of [off, one, nine, bare].entries()) {
         await store.recordTurn(
           turn(a, {
             bot: support,
@@ -371,11 +375,12 @@ export function adminStoreContract(
           }),
         );
       }
-      const { turns } = await store.days({ from: day(8), to: day(10), bot: support });
+      const { turns } = await store.days({ from: day(8), to: day(11), bot: support });
       expect(turns.map((each) => [each.day, each.model, each.turns, each.usage])).toEqual([
         [day(8), 'contract-answered', 1, whole],
         [day(9), 'contract-answered', 1, whole],
         [day(10), 'contract-answered', 1, whole],
+        [day(11), 'contract-answered', 1, whole],
       ]);
     });
 
