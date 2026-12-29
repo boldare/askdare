@@ -18,7 +18,7 @@ This page lists what data the chat handles, where it goes and how long it stays,
 | A human-check token and what Cloudflare's widget collects, with [`security.humanVerifier`](configuration.md#human-check) | Cloudflare | Cloudflare's retention |
 | IP addresses, visitor IDs, conversation IDs | Rate-limit counters, in your server's memory or in Upstash | IP addresses up to 2 days, conversation IDs up to 30 days |
 | The events of answers being written: answer text, sources, cards, reply options | The [turn log](#turn-log), in your server's memory or in Upstash, so a visitor whose connection drops can resume the answer | The bot's turn timeout plus one minute after the answer's last event: three minutes by default |
-| An HMAC of the visitor or user ID (`safety_identifier`) | Sent to OpenAI with every model request | OpenAI's retention |
+| An HMAC of the visitor or user ID (`safety_identifier`) | Sent with every model request: to OpenAI, or to Anthropic as `metadata.user_id` for bots on Claude | The provider's retention |
 | Error reports | Your server log, or your `onError` function | Your hosting's log retention |
 | Turn reports: token counts, timings, tool names, pseudonyms | Your `onUsage` function, if you set one | Wherever you keep them |
 | Ratings of answers and the comments visitors write | Your `onFeedback` function, if you set one | Wherever you keep them |
@@ -167,7 +167,7 @@ While an answer streams, its events are also written to a turn log, so a visitor
 
 ### `safety_identifier`
 
-Every model request carries a `safety_identifier`, so OpenAI can trace abuse to one end user instead of to your whole project.
+Every model request carries a `safety_identifier`, so OpenAI can trace abuse to one end user instead of to your whole project. A bot on Claude through `@boldare/askdare-anthropic` sends Anthropic the same value as `metadata.user_id`.
 
 - For an anonymous visitor, it is an HMAC of the random visitor ID.
 - For a signed-in visitor, it is an HMAC of `user:` followed by your user ID, so it is the same on every device.
@@ -301,6 +301,18 @@ For a bot whose [provider](providers.md) is `openRouter()`, given to `createChat
 - **What goes to OpenAI with `services`:** with `services.transcription`, each dictation of a bot with `voice`. With `services.moderation`, the texts that [Moderation](#moderation) lists, for a bot with `moderation`. Both go with the key you give the entry, or with `OPENAI_API_KEY` for `openai()` without `apiKey`. Without `services`, a bot on OpenRouter with `voice` or `moderation` is refused.
 - **What stays at OpenAI:** search queries and documents, if you use `openaiEmbedder()`. If the site ran on OpenAI before, earlier attachments stay in OpenAI Files until they expire, at most 30 days after the upload, also when the visitor deletes the conversation.
 
+## With Anthropic
+
+For a bot whose [provider](providers.md#claude-from-anthropic) is `anthropic()` from `@boldare/askdare-anthropic`, given to `createChatHandler` or returned by its provider function, model requests go to Anthropic instead of OpenAI.
+
+- **What it gets:** the same as under [What each message sends](#what-each-message-sends), with the whole conversation in every request, since it lives in your own store. Attached files go inline from your [file store](attachments.md#in-your-own-storage), never to Anthropic's Files API. The visitor's pseudonym goes as `metadata.user_id`, the value OpenAI gets as [`safety_identifier`](#safety_identifier).
+- **What it keeps,** as Anthropic's [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) page read on 2026-12-24: prompts and answers aren't kept by default. "Covered Models" (Fable, Mythos and Opus 5.6) need 30-day retention, unless the organisation qualifies for them with zero data retention (ZDR). Otherwise Anthropic refuses the request. Content that its safety systems flag may be kept for up to 2 years, ZDR included. Check the retention of each bot's model.
+- **Where:** there is no EU region. Inference runs `global` by default, or `us`, and data at rest is in the US ([data residency](https://platform.claude.com/docs/en/manage-claude/data-residency), [Keeping chat data in the EU](recipe-eu.md#anthropic-directly)).
+- **With `refusalFallback`:** when a model declines, Anthropic may hand the turn to another Claude model, which works under its own data retention.
+- **What your store keeps:** Claude's own content beside each answer, its thinking included, as Anthropic returned it. It is deleted with the conversation.
+- **What goes to OpenAI with `services`:** with `services.transcription`, each dictation of a bot with `voice`. With `services.moderation`, the texts that [Moderation](#moderation) lists, for a bot with `moderation`. With `openaiEmbedder()`, the search queries and documents of your index. Without `services`, a bot on Claude with `voice` or `moderation` is refused.
+- **Its terms:** Anthropic's [data processing addendum](https://www.anthropic.com/legal/data-processing-addendum) is public and part of its commercial terms, and its [sub-processors](https://trust.anthropic.com/subprocessors) are listed.
+
 ## With a fallback model
 
 With [`fallback`](providers.md#a-fallback-model), a turn whose first model call failed for a while goes on at the model you named for the bot.
@@ -314,8 +326,9 @@ With [`fallback`](providers.md#a-fallback-model), a turn whose first model call 
 
 | Who | When | What they receive |
 | --- | --- | --- |
-| OpenAI | Always, unless every bot's [provider](providers.md) is `openRouter()` and nothing else uses OpenAI, such as `services` or `openaiEmbedder()` | Everything under [At OpenAI](#at-openai), or with OpenRouter, what `services` and `openaiEmbedder()` send it |
+| OpenAI | Always, unless every bot runs on another [provider](providers.md) (`openRouter()`, `anthropic()` or an adapter) and nothing else uses OpenAI, such as `services` or `openaiEmbedder()` | Everything under [At OpenAI](#at-openai), or with another provider, what `services` and `openaiEmbedder()` send it |
 | OpenRouter, and the company that runs the model | For the bots whose provider is `openRouter()` | Everything a model request holds. See [With OpenRouter](#with-openrouter) |
+| Anthropic | For the bots whose provider is `anthropic()` | Everything a model request holds, files inline, and the pseudonym as `metadata.user_id`. See [With Anthropic](#with-anthropic) |
 | The provider of a bot's fallback model | With `fallback`, for the turns that move to it, also when it is another company than the bot's own provider | Everything a model request holds. See [With a fallback model](#with-a-fallback-model) |
 | Cloudflare | With `security.humanVerifier: turnstile(…)` | The visitor's browser runs the Turnstile widget; your server sends its token. See [At Cloudflare](#at-cloudflare) |
 | Upstash | With `@boldare/askdare-upstash` | Rate-limit counters, whose names hold IP addresses, visitor IDs and conversation IDs. With `upstashTurnLog()`, the [turn log](#turn-log): the text of answers being written, for a few minutes |
@@ -366,7 +379,7 @@ There is no previous-secret setting for `IDENTITY_SECRET`. When you change it:
 
 ## For your privacy notice
 
-- [ ] Name OpenAI, and Upstash and Cloudflare if you use them, as processors, and your hosting provider. With `provider: openRouter()`, name OpenRouter and the providers it may pass messages to.
+- [ ] Name OpenAI, and Upstash and Cloudflare if you use them, as processors, and your hosting provider. With `provider: openRouter()`, name OpenRouter and the providers it may pass messages to. With `anthropic()`, name Anthropic, with the retention of each bot's model, and say that it has no EU region.
 - [ ] If you turn on `moderation`, say that messages or answers are also checked by OpenAI's moderation.
 - [ ] Say that conversations, including what visitors type and attach, are stored by OpenAI until deleted, and how visitors delete them.
 - [ ] If you moved conversations from OpenAI to your own store, say that copies were made, that the originals stay at OpenAI until you delete them there, and that deleting them there doesn't erase their messages.

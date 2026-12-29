@@ -28,7 +28,7 @@ Limits (in `limits`): `transcriptionsPerVisitorPerHour` (default 30), and speech
 
 ## On another provider
 
-OpenRouter has no transcription, so a bot there with `voice` needs `services.transcription` in `createChatHandler`, such as `openai({ apiKey })`. Without it, the bot is refused. An `OPENAI_API_KEY` in the environment isn't enough. The entry transcribes for every bot with `voice`, bots on OpenAI included. See [Voice and moderation from OpenAI](providers.md#voice-and-moderation-from-openai).
+OpenRouter and Claude from Anthropic have no transcription, so a bot on either with `voice` needs `services.transcription` in `createChatHandler`, such as `openai({ apiKey })`. Without it, the bot is refused. An `OPENAI_API_KEY` in the environment isn't enough. The entry transcribes for every bot with `voice`, bots on OpenAI included. See [Voice and moderation from OpenAI](providers.md#voice-and-moderation-from-openai).
 
 ## Embedding
 
