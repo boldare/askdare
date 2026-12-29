@@ -646,6 +646,29 @@ describe('prompt versions in grants (ADR-0039, decision 2)', () => {
     }
   });
 
+  it("refuses a lead form's handle that carries a missed chat's request (ADR-0056)", async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const lead = {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      callId: 'call_1',
+      form: 'contact',
+      purpose: 'lead',
+      locale: 'en',
+    } as const;
+    const handoff = { id: `ho_${'e5'.repeat(16)}`, reason: 'sales', trigger: 'model' } as const;
+    // The handoff's other claims are ignored on a lead's handle, so only `missed` refuses it.
+    const plain = await tokens.issueForm('support', { ...lead, handoff });
+    await expect(tokens.verifyForm(plain.token, 'support')).resolves.toEqual(lead);
+    const carrying = await tokens.issueForm('support', {
+      ...lead,
+      handoff: { ...handoff, missed: `ho_${'c3'.repeat(16)}` },
+    });
+    await expect(tokens.verifyForm(carrying.token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
   it('reads a handle sealed before 0.8 as having no version', async () => {
     const tokens = await createTokenService({ secret: SECRET });
     const { token } = await tokens.issueResume('support', {

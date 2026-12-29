@@ -499,4 +499,24 @@ describe("a missed chat's offer note (ADR-0056, decision 4)", () => {
       expect(storedHandoffNote(item), line).toEqual({ kind: 'handoff', state: 'unavailable' });
     }
   });
+
+  it('never writes an invalid request, nor a key it does not know', () => {
+    for (const bad of [
+      { ...request, id: 'ho_1' },
+      { ...request, id: `hv_${'0'.repeat(32)}` },
+      { ...request, reason: 'bored' },
+      { ...request, trigger: 'person' },
+    ]) {
+      const note = handoffNote('unavailable', undefined, words, bad as unknown as typeof request);
+      expect(textOf(note), JSON.stringify(bad)).not.toContain('[askdare:missed-offer]');
+      expect(storedHandoffNote(note)).toEqual({ kind: 'handoff', state: 'unavailable', words });
+    }
+    const extra = { ...request, contact: 'anna@example.com' } as typeof request;
+    const kept = handoffNote('unavailable', undefined, words, extra);
+    expect(textOf(kept)).not.toContain('anna@example.com');
+    expect(textOf(kept).split('\n').at(-1)).toBe(
+      `[askdare:missed-offer] {"id":"${ID}","reason":"visitor_asked","trigger":"visitor"}`,
+    );
+    expect(storedHandoffNote(kept)).toHaveProperty('missed', request);
+  });
 });
