@@ -3,12 +3,14 @@ import {
   type BotDefinition,
   defineBot,
   defineTool,
+  memoryAdminStore,
   memoryConversations,
   memoryFiles,
   type StoredItem,
 } from '@boldare/askdare';
 import {
   type ChatHandlerOptions,
+  type ChatUsageReport,
   createChatHandler,
   type ModelProvider,
 } from '@boldare/askdare/next';
@@ -31,14 +33,19 @@ import {
 import { EVAL_PROTOCOL } from '../../askdare/src/protocol/eval';
 import { anthropic } from './anthropic';
 import {
+  ANSWERING_MODEL,
   answered,
+  DECLINING_MODEL,
+  handoverPartway,
   messageEnd,
+  messageEndWithAttempts,
   messageStart,
   parallelCalls,
   refusedAfterText,
   toolUse,
 } from './built-events';
 import { FAKE_BASE_URL, FAKE_MODEL } from './fake-anthropic';
+import { SERVER_SIDE_FALLBACK_BETA } from './fallback';
 import { useHostileEnvironment } from './hostile-environment';
 import { KEY, useFakeAnthropic } from './test-kit';
 
@@ -303,6 +310,162 @@ describe('a turn on Claude through createChatHandler', () => {
     const chat = await conversation(definition(), resolve);
     expect(textOf(await chat.send('Hello?'))).toBe('Hello from Claude.');
     expect(resolve).toHaveBeenCalled();
+  });
+});
+
+describe('a bot whose model has refusalFallback (ADR-0047, decision 4)', () => {
+  const withFallback = () => provider({ models: { [FAKE_MODEL]: { refusalFallback: true } } });
+  const sentWith = () =>
+    fake()
+      .requests.filter((each) => each.endpoint === 'messages')
+      .map((each) => [each.body?.['fallbacks'], each.headers['anthropic-beta']]);
+  const DECLINED = {
+    inputTokens: 40,
+    cachedInputTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 8,
+    reasoningTokens: 0,
+  };
+  const ANSWERED = {
+    inputTokens: 67,
+    cachedInputTokens: 10,
+    cacheWriteTokens: 5,
+    outputTokens: 30,
+    reasoningTokens: 12,
+  };
+
+  it('sends fallbacks and the beta with every request of a turn', async () => {
+    fake().script(
+      'messages',
+      {
+        events: [
+          messageStart(),
+          ...toolUse(0, 'suggest_replies', { items: ['Weather tomorrow?', 'Time in Paris?'] }),
+          ...messageEnd('tool_use'),
+        ],
+      },
+      { events: answered('It is 12 °C in Oslo.') },
+    );
+    const replies = await conversation(
+      definition({ tools, widget: { replies: 'suggest' } }),
+      withFallback(),
+    );
+    await replies.send('Weather in Oslo?');
+    fake().script(
+      'messages',
+      { events: parallelCalls('get_weather', 'get_time') },
+      { events: answered('It is cloudy.') },
+    );
+    const last = await conversation(definition({ tools, limits: { maxSteps: 2 } }), withFallback());
+    await last.send('Weather and time in Oslo?');
+    const sent = fake().messages();
+    // The reply options, the answer, a step with calls and the forced last step.
+    expect(sent.map((body) => (body['tools'] as { name: string }[]).length)).toEqual([3, 3, 2, 2]);
+    expect(sent[3]?.['tool_choice']).toEqual({ type: 'none' });
+    expect(sentWith()).toEqual(Array(4).fill(['default', SERVER_SIDE_FALLBACK_BETA]));
+  });
+
+  it("never runs a call the declining model began, and runs the other model's once", async () => {
+    fake().script(
+      'messages',
+      {
+        events: [
+          ...handoverPartway(
+            (index) => toolUse(index, 'get_time', { city: 'Oslo' }),
+            (index) => toolUse(index, 'get_weather', { city: 'Oslo' }),
+          ),
+          ...messageEndWithAttempts('tool_use'),
+        ],
+      },
+      { events: answered('It is 14:05 in Oslo.') },
+    );
+    const chat = await conversation(definition({ tools }), withFallback());
+    const streamed = await chat.send('Time in Oslo?');
+    expect(textOf(streamed)).toContain('I can look that');
+    expect(textOf(streamed)).toContain('It is 14:05 in Oslo.');
+    expect(endOf(streamed)).toEqual(['completed']);
+    expect(weatherRun).not.toHaveBeenCalled();
+    expect(timeRun).toHaveBeenCalledTimes(1);
+    const items = await chat.items();
+    expect(items.flatMap((item) => (item.type === 'call' ? [item.name] : []))).toEqual([
+      'get_time',
+    ]);
+    expect(sentWith()).toEqual(Array(2).fill(['default', SERVER_SIDE_FALLBACK_BETA]));
+  });
+
+  it("reports the model that answered, every attempt and each model's part", async () => {
+    fake().script('messages', {
+      events: [...handoverPartway(), ...messageEndWithAttempts('end_turn')],
+    });
+    const reports: ChatUsageReport[] = [];
+    const store = memoryAdminStore();
+    const chat = await conversation(definition(), withFallback(), {
+      onUsage: (report) => void reports.push(report),
+      admin: { store },
+    });
+    await chat.send('Can you look that up?');
+    expect(reports).toHaveLength(1);
+    const [report] = reports;
+    expect(report).toMatchObject({
+      model: ANSWERING_MODEL,
+      usage: {
+        inputTokens: 107,
+        cachedInputTokens: 10,
+        cacheWriteTokens: 5,
+        outputTokens: 38,
+        reasoningTokens: 12,
+      },
+      usageByModel: [
+        { model: DECLINING_MODEL, usage: DECLINED },
+        { model: ANSWERING_MODEL, usage: ANSWERED },
+      ],
+    });
+    const day = new Date(report?.startedAt ?? 0).toISOString().slice(0, 10);
+    const { turns } = await store.days({ from: day, to: day });
+    // One row per model, and the turn counted once, in the row of the model that answered.
+    expect(turns.map((row) => [row.model, row.turns, row.usage])).toEqual([
+      [ANSWERING_MODEL, 1, ANSWERED],
+      [DECLINING_MODEL, 0, DECLINED],
+    ]);
+  });
+
+  it('ends a turn the other model declines too with content_filter, and logs no category', async () => {
+    const logged = (['log', 'info', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    );
+    fake().script('messages', {
+      events: [
+        ...handoverPartway((index) => toolUse(index, 'get_time', { city: 'Oslo' })),
+        {
+          type: 'message_delta',
+          delta: {
+            stop_reason: 'refusal',
+            stop_sequence: null,
+            stop_details: { type: 'refusal', category: 'bio', explanation: 'A secret reason.' },
+          },
+          usage: { output_tokens: 8, iterations: [] },
+        },
+        { type: 'message_stop' },
+      ],
+    });
+    const chat = await conversation(definition({ tools }), withFallback());
+    const declined = await chat.send('A question both models decline.');
+    expect(endOf(declined)).toEqual(['content_filter']);
+    expect(timeRun).not.toHaveBeenCalled();
+    expect(weatherRun).not.toHaveBeenCalled();
+    fake().script('messages', { events: answered('Happy to help with something else.') });
+    await chat.send('Something else, then?');
+    const next = JSON.stringify(bodies()[1]?.messages);
+    expect(next).not.toContain('A question both models decline.');
+    expect(next).not.toContain('I can look that');
+    expect(next).not.toContain('"fallback"');
+    expect(bodies()[1]?.messages.map((message) => message.role)).toEqual(['user', 'system']);
+    const printed = JSON.stringify(
+      [vi.mocked(console.error), vi.mocked(console.warn), ...logged].flatMap(
+        (spy) => spy.mock.calls,
+      ),
+    );
+    expect(printed).not.toMatch(/cyber|bio|secret reason/i);
   });
 });
 

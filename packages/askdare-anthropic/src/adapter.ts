@@ -10,17 +10,18 @@ import { CLAUDE_EFFORTS, PROVIDER } from './request';
 import { respond } from './respond';
 
 /** Bump it whenever what the adapter sends changes: the eval fingerprint includes it. */
-export const ADAPTER_VERSION = '2';
+export const ADAPTER_VERSION = '3';
 
 async function* answers(
   connect: () => Anthropic,
   warn: (call: ModelCall) => void,
   call: ModelCall,
+  refusalFallback: boolean,
 ): AsyncGenerator<ModelEvent> {
   if (call.signal.aborted) throw call.signal.reason;
   const client = connect();
   warn(call);
-  yield* respond(client, call);
+  yield* respond(client, call, { refusalFallback });
 }
 
 /**
@@ -54,8 +55,11 @@ export function anthropicAdapter(options: CheckedOptions): ModelAdapter {
         structuredOutputs: options.structuredOutputs.has(id),
       }),
     },
-    respond: (call) => answers(connect, warn, call),
+    respond: (call) => answers(connect, warn, call, options.refusalFallback.has(call.model)),
     classify: classifyAnthropic,
-    diagnose: (request) => diagnoseAnthropic(connect, request),
+    diagnose: (request) =>
+      diagnoseAnthropic(connect, request, {
+        refusalFallback: options.refusalFallback.has(request.model),
+      }),
   };
 }

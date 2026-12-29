@@ -3,6 +3,7 @@ import { APIConnectionError, APIError } from '@anthropic-ai/sdk';
 import type { AdapterDiagnoseRequest, ModelAdapter } from '@boldare/askdare';
 import { classifyAnthropic, isOutOfCredits } from './classify';
 import { MissingKeyError } from './errors';
+import { SERVER_SIDE_FALLBACK_BETA } from './fallback';
 import { CLAUDE_EFFORTS } from './request';
 
 type DoctorCheck = Awaited<ReturnType<ModelAdapter['diagnose']>>[number];
@@ -57,15 +58,43 @@ const stopped: DoctorCheck = {
   title: 'The checks of Anthropic stopped before they ended.',
 };
 
+/** Whether the model has a fallback after a refusal, as the beta models endpoint says. */
+function fallbackCheck(model: string, info: unknown): DoctorCheck {
+  const allowed =
+    typeof info === 'object' && info !== null
+      ? (info as { readonly allowed_fallback_models?: unknown }).allowed_fallback_models
+      : undefined;
+  // The models it names are never shown: only whether there are any.
+  if (Array.isArray(allowed) && allowed.length > 0) {
+    return {
+      status: 'ok',
+      title: `Anthropic can retry a refusal on ${model} on another model (beta).`,
+    };
+  }
+  if (Array.isArray(allowed)) {
+    return {
+      status: 'fail',
+      title: `Anthropic has no fallback after a refusal on ${model}.`,
+      fix: 'Remove refusalFallback for this model in anthropic({ models }), or use a model that has one.',
+    };
+  }
+  return {
+    status: 'warn',
+    title: `Anthropic didn't say whether ${model} has a fallback after a refusal.`,
+    fix: "Check the model in Anthropic's docs, or remove refusalFallback for it.",
+  };
+}
+
 /**
  * Free checks for `askdare doctor` (ADR-0047, decision 4): the key and the model through the
- * models endpoint, then one token count with a `system` message, which finds an account without
- * credits and a model that refuses such messages. At most 3 checks, none with the key or the
- * API's message.
+ * models endpoint, with `refusalFallback` whether the model has a fallback after a refusal, then
+ * one token count with a `system` message, which finds an account without credits and a model that
+ * refuses such messages. At most 3 checks, none with the key or the API's message.
  */
 export async function diagnoseAnthropic(
   connect: () => Anthropic,
   request: AdapterDiagnoseRequest,
+  options: { readonly refusalFallback?: boolean } = {},
 ): Promise<readonly DoctorCheck[]> {
   let client: Anthropic;
   try {
@@ -78,8 +107,21 @@ export async function diagnoseAnthropic(
   if (signal.aborted) return [stopped];
   const checks: DoctorCheck[] = [];
   try {
-    await client.models.retrieve(model, {}, { ...NO_RETRY, signal });
-    checks.push({ status: 'ok', title: `Anthropic has the model ${model} for this key.` });
+    // One request either way. The beta's answer also says whether the model has a fallback.
+    if (options.refusalFallback === true) {
+      const info: unknown = await client.beta.models.retrieve(
+        model,
+        { betas: [SERVER_SIDE_FALLBACK_BETA] },
+        { ...NO_RETRY, signal },
+      );
+      checks.push(
+        { status: 'ok', title: `Anthropic has the model ${model} for this key.` },
+        fallbackCheck(model, info),
+      );
+    } else {
+      await client.models.retrieve(model, {}, { ...NO_RETRY, signal });
+      checks.push({ status: 'ok', title: `Anthropic has the model ${model} for this key.` });
+    }
   } catch (error) {
     if (signal.aborted) return [stopped];
     const status = statusOf(error);

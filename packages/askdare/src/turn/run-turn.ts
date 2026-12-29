@@ -268,6 +268,7 @@ async function turn<Step extends PortStep>(
         ...(outcome.costUsd === undefined ? {} : { costUsd: outcome.costUsd }),
         ...(outcome.lostAttempt ? { costPartial: true } : {}),
         ...(outcome.usageKnown ? {} : { usageMissing: true }),
+        ...(outcome.byModel ? { byModel: outcome.byModel } : {}),
       });
       // Claude, the reason for append-only ports, keeps refusing a conversation while a declined
       // turn stays in it. So on such a port none of the step's calls run, nothing of it is stored,

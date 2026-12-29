@@ -4,6 +4,7 @@ import { anthropicAdapter } from './adapter';
 import { anthropicClient } from './client';
 import { diagnoseAnthropic } from './diagnose';
 import { type Answer, FAKE_BASE_URL, FAKE_MODEL } from './fake-anthropic';
+import { SERVER_SIDE_FALLBACK_BETA } from './fallback';
 import { useHostileEnvironment } from './hostile-environment';
 import { checkedOptions } from './options';
 import { KEY, testAdapter, useFakeAnthropic } from './test-kit';
@@ -227,5 +228,86 @@ describe('diagnose (ADR-0047, decision 4)', () => {
     await vi.waitUntil(() => endpoints().includes('count_tokens'));
     controller.abort();
     expect(await found).toEqual([MODEL_OK, STOPPED]);
+  });
+});
+
+describe('diagnose with refusalFallback (ADR-0047, decision 4)', () => {
+  const withFallback = () => testAdapter({ models: { [FAKE_MODEL]: { refusalFallback: true } } });
+  const model = (fields: Record<string, unknown>): Answer => ({
+    json: { type: 'model', id: FAKE_MODEL, display_name: FAKE_MODEL, ...fields },
+  });
+  const FAIL = {
+    status: 'fail',
+    title: `Anthropic has no fallback after a refusal on ${FAKE_MODEL}.`,
+    fix: 'Remove refusalFallback for this model in anthropic({ models }), or use a model that has one.',
+  };
+  const WARN = {
+    status: 'warn',
+    title: `Anthropic didn't say whether ${FAKE_MODEL} has a fallback after a refusal.`,
+    fix: "Check the model in Anthropic's docs, or remove refusalFallback for it.",
+  };
+
+  it('reads the model with the beta, once, and says it has a fallback', async () => {
+    expect(await checks(withFallback())).toEqual([
+      MODEL_OK,
+      {
+        status: 'ok',
+        title: `Anthropic can retry a refusal on ${FAKE_MODEL} on another model (beta).`,
+      },
+      COUNT_OK,
+    ]);
+    expect(endpoints()).toEqual(['models', 'count_tokens']);
+    const [read, count] = fake().requests;
+    expect(read?.headers['anthropic-beta']).toBe(SERVER_SIDE_FALLBACK_BETA);
+    // The token count takes neither, so it stays as without the option.
+    expect(count?.headers['anthropic-beta']).toBeUndefined();
+    expect(count?.body).not.toHaveProperty('fallbacks');
+  });
+
+  it.each<[string, Record<string, unknown>, unknown]>([
+    ['an empty list', { allowed_fallback_models: [] }, FAIL],
+    ['null', { allowed_fallback_models: null }, WARN],
+    ['nothing', {}, WARN],
+    ['no list', { allowed_fallback_models: 'claude-x' }, WARN],
+  ])('makes %s of fallback models a check of its own', async (_, fields, expected) => {
+    fake().script('models', model(fields));
+    expect(await checks(withFallback())).toEqual([MODEL_OK, expected, COUNT_OK]);
+  });
+
+  it('never names the models the endpoint lists', async () => {
+    fake().script(
+      'models',
+      model({ allowed_fallback_models: ['claude-listed-1', 'claude-listed-2'] }),
+    );
+    const found = await checks(withFallback());
+    expect(found.map((check) => check.status)).toEqual(['ok', 'ok', 'ok']);
+    expect(JSON.stringify(found)).not.toContain('claude-listed');
+  });
+
+  it.each([
+    [401, 'authentication_error'],
+    [404, 'not_found_error'],
+  ])('answers a %i as without the option, with no check of the fallback', async (status, type) => {
+    fake().script('models', failing(status, type));
+    const found = await checks(withFallback());
+    fake().script('models', failing(status, type));
+    expect(found).toEqual(await checks());
+    expect(JSON.stringify(found)).not.toContain('fallback');
+  });
+
+  it('names another failure as without the option, and still counts', async () => {
+    fake().script('models', failing(500, 'api_error'));
+    expect(await checks(withFallback())).toEqual([
+      { status: 'fail', title: 'Could not read the model (HTTP 500, temporary).' },
+      COUNT_OK,
+    ]);
+  });
+
+  it('sends the same requests as before without the option', async () => {
+    await checks();
+    for (const request of fake().requests) {
+      expect(request.headers['anthropic-beta']).toBeUndefined();
+      expect(request.body ?? {}).not.toHaveProperty('fallbacks');
+    }
   });
 });

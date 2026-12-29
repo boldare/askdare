@@ -177,7 +177,8 @@ export interface ModelCall {
  *   place in `items`: one whose place matters needs `covers`. A `refusal` declines the turn.
  *   A call's `callId` must be new in the conversation and at most 128 characters: approvals, forms
  *   and outputs find their call by it. `usage` and `model` are as the provider reports them, and
- *   `costUsd` what it charged, if it says.
+ *   `costUsd` what it charged, if it says. `attempts` splits `usage` by model for a call the
+ *   provider ran on more than one.
  *
  * @experimental A minor release may change it until 1.0.
  */
@@ -204,6 +205,25 @@ export type ModelEvent =
       readonly model: string | undefined;
       /** What the provider charged for the call, in US dollars. */
       readonly costUsd?: number | undefined;
+      /**
+       * The attempts of a call the provider ran on more than one model, in order, the one that
+       * answered last, such as a declined attempt and the model that took over. Then `usage` is
+       * their sum and `model` the model that answered. Absent for a call on one model.
+       */
+      readonly attempts?:
+        | readonly {
+            readonly model: string;
+            readonly usage: {
+              /** Every input token, those read from and written to the cache included. */
+              readonly inputTokens: number;
+              readonly cachedInputTokens: number;
+              readonly cacheWriteTokens: number;
+              /** Every output token, reasoning included. */
+              readonly outputTokens: number;
+              readonly reasoningTokens: number;
+            };
+          }[]
+        | undefined;
     };
 
 /**

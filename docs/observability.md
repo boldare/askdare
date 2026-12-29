@@ -32,7 +32,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 });
 ```
 
-Multiply the counters by your model's prices to get money. Cached input is part of the input and usually costs less; reasoning tokens are part of the output. `conversation` is a pseudonym that stays the same for every turn of a conversation, so you can sum a conversation's cost without knowing whose it was. [Costs](costs.md) explains what drives them. On [OpenRouter](providers.md#costs), `costUsd` is the turn's charge in US dollars.
+Multiply the counters by your model's prices to get money. Cached input is part of the input and usually costs less; reasoning tokens are part of the output. `conversation` is a pseudonym that stays the same for every turn of a conversation, so you can sum a conversation's cost without knowing whose it was. [Costs](costs.md) explains what drives them. On [OpenRouter](providers.md#costs), `costUsd` is the turn's charge in US dollars. When more than one model ran in a turn, `usageByModel` holds each model's tokens: count those by their own model rather than all of `usage` under `model`.
 
 ## Tracing with OpenTelemetry
 
@@ -48,7 +48,7 @@ import { otelUsage } from '@boldare/askdare-otel';
 export const { GET, POST, DELETE } = createChatHandler({ bots, onUsage: otelUsage() });
 ```
 
-Each turn becomes a `chat <model>` span with the token counts, the finish reason and the conversation's pseudonym. Each tool call becomes an `execute_tool <name>` span inside it, marked as an error when it failed or timed out. A turn with several model calls (rounds of tool calls) is one `chat` span with their usage summed. `gen_ai.provider.name` is `openai`, or `openrouter` for a bot whose [provider](providers.md) is `openRouter()`.
+Each turn becomes a `chat <model>` span with the token counts, the finish reason and the conversation's pseudonym. Each tool call becomes an `execute_tool <name>` span inside it, marked as an error when it failed or timed out. A turn with several model calls (rounds of tool calls) is one `chat` span with their usage summed. A turn that ran on more than one model is one span too, with all of its usage under `model`, the model that answered: the spans don't split it by model. `gen_ai.provider.name` is `openai`, or `openrouter` for a bot whose [provider](providers.md) is `openRouter()`.
 
 A tool span's `gen_ai.tool.type` follows the call's `kind`, and `askdare.tool.kind` keeps the kind itself, so you can still tell an `httpTool` from an MCP tool:
 

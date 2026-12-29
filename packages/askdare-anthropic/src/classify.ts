@@ -6,6 +6,8 @@ import { ForeignOriginError, MissingKeyError, UnexpectedStopError } from './erro
 const NO_CREDITS = /credit balance is too low/i;
 /** Not recorded yet: the wording Anthropic's docs give for a prompt over the context window. */
 const TOO_LONG = /prompt is too long|exceeds? the (model's )?context (window|limit)/i;
+/** Not recorded yet: the wording Anthropic's docs give for `fallbacks` on a model without one. */
+const NO_FALLBACK = /does not support the `?fallbacks`? parameter/i;
 
 /** Whether Anthropic's error says the account has no credits. It comes as a 400, not a 402 (S15). */
 export function isOutOfCredits(error: unknown): boolean {
@@ -31,6 +33,8 @@ const ADVICE = {
   redirect:
     "Anthropic's address answered with a redirect, which askdare doesn't follow: it would send the key and the conversation elsewhere. Check baseURL in anthropic().",
   noCredits: 'The Anthropic account has no credits left. Add credits in the Claude Console.',
+  noFallback:
+    "Anthropic has no fallback after a refusal on the bot's model. Remove refusalFallback for it in anthropic({ models }).",
   spendLimit:
     'The Anthropic account or workspace reached its spend limit. Raise it in the Claude Console, or wait for it to reset.',
   badRequest:
@@ -115,6 +119,7 @@ function classified(error: unknown): ModelFailure {
       return { kind: 'blocked', advice: ADVICE.unreadableFile, ...fields };
     }
     if (isOutOfCredits(error)) return configuration(ADVICE.noCredits);
+    if (NO_FALLBACK.test(message)) return configuration(ADVICE.noFallback);
     if (TOO_LONG.test(message)) return { kind: 'too_long', ...fields };
     return configuration(ADVICE.badRequest);
   }

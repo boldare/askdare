@@ -32,6 +32,11 @@ export interface StepRecord {
   readonly costPartial?: true | undefined;
   /** Another provider reported no usage that can be true: `usage` is zero, not what was used. */
   readonly usageMissing?: true | undefined;
+  /**
+   * `usage` per model, for a call the provider ran on more than one model: `model` answered, and
+   * the parts sum to `usage`. Absent for a call on one model.
+   */
+  readonly byModel?: readonly { readonly model: string; readonly usage: TokenUsage }[] | undefined;
 }
 
 /**

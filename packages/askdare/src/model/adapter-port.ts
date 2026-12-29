@@ -161,6 +161,7 @@ class AdapterPort implements TurnPort<AdapterStep> {
       citedFiles: false,
       items: kept.items,
       citations: call.citations,
+      ...(kept.byModel ? { byModel: kept.byModel } : {}),
     };
   }
 

@@ -5,7 +5,10 @@
  * `GET /v1/models/{id}`, enforces where Claude takes a `role: 'system'` message, an image or a PDF,
  * which sources and types those take, and the shape of a JSON schema output format, and checks each
  * thinking block's prefix with its own hash, written apart from the adapter's so that one can
- * disprove the other. It says whether the adapter works, never how Claude behaves.
+ * disprove the other. For the retry after a refusal, it refuses `fallbacks` and `fallback` blocks
+ * without the beta header and `fallbacks` in a token count, as Anthropic's docs say, and with the
+ * beta its models endpoint names a fallback model. None of that was recorded. It says whether the
+ * adapter works, never how Claude behaves.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -48,7 +51,15 @@ export type Answer =
       /** The error that event holds. Default: overloaded. */
       readonly streamError?: FakeError;
     }
-  | { readonly events: readonly StreamEvent[]; readonly cutAfter?: number }
+  | {
+      readonly events: readonly StreamEvent[];
+      readonly cutAfter?: number;
+      /**
+       * Keeps the model `message_start` names, as after a refusal before any output, instead of
+       * the request's.
+       */
+      readonly keepModel?: boolean;
+    }
   | {
       readonly status: number;
       readonly error: FakeError;
@@ -101,6 +112,12 @@ const READS: Readonly<Record<string, readonly string[]>> = {
   'claude-sonnet-5-6': ['claude-haiku-5-5'],
   'claude-haiku-5-5': [],
 };
+
+/** The beta of the retry after a refusal, which `fallbacks` and `fallback` blocks need. */
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+
+/** The fallback model the models endpoint names, with the beta. */
+const FAKE_FALLBACK_MODEL = 'claude-sonnet-5';
 
 const PREFIX_MESSAGE =
   'Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block".';
@@ -253,6 +270,33 @@ function validate(body: Json): void {
   });
 }
 
+/**
+ * The retry after a refusal. From the docs: `fallbacks` and a `fallback` block in a message each
+ * need the beta header as its only value. The fake's own, since the docs only say to drop them: no
+ * block but text and `fallback` blocks before an assistant message's last `fallback` block.
+ */
+function validateFallback(body: Json, beta: string | null): void {
+  const exact = beta === FALLBACK_BETA;
+  if (body['fallbacks'] !== undefined && !exact) {
+    refuse(`fallbacks: requires the anthropic-beta header "${FALLBACK_BETA}"`);
+  }
+  ((body['messages'] ?? []) as Json[]).forEach((message, i) => {
+    const content = blocks(message);
+    const last = content.findLastIndex((block) => block['type'] === 'fallback');
+    if (last >= 0 && !exact) {
+      refuse(`messages.${i}.content.${last}: fallback blocks require the anthropic-beta header`);
+    }
+    const kept = content
+      .slice(0, Math.max(last, 0))
+      .findIndex((block) => block['type'] !== 'text' && block['type'] !== 'fallback');
+    if (message['role'] === 'assistant' && kept >= 0) {
+      refuse(
+        `messages.${i}.content.${kept}: only text and fallback blocks may precede the last fallback block`,
+      );
+    }
+  });
+}
+
 /** What the check compares: everything before a message, without thinking, as merged turns. */
 function prefixOf(body: Json, upTo: number): string {
   const turns: { role: unknown; content: Json[] }[] = [];
@@ -366,11 +410,16 @@ export function fakeAnthropic(options: FakeOptions = {}): FakeAnthropic {
           index,
         }),
       ).toString('base64url');
+    const keepModel = 'keepModel' in answer && answer.keepModel === true;
     const rewritten = events.map((event): Json => {
       const copy = structuredClone(event) as Json;
       if (copy['type'] === 'message_start') {
         const message = copy['message'] as Json;
-        copy['message'] = { ...message, id: `msg_fake_${id}`, model };
+        copy['message'] = {
+          ...message,
+          id: `msg_fake_${id}`,
+          model: keepModel ? message['model'] : model,
+        };
       }
       if (copy['type'] === 'content_block_start') {
         const index = Number(copy['index']);
@@ -453,6 +502,7 @@ export function fakeAnthropic(options: FakeOptions = {}): FakeAnthropic {
   function checked(request: Request, body: Json): Response | { readonly previous: string | null } {
     try {
       validate(body);
+      validateFallback(body, request.headers.get('anthropic-beta'));
       return { previous: check(body) };
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
@@ -464,6 +514,12 @@ export function fakeAnthropic(options: FakeOptions = {}): FakeAnthropic {
   const handlers: HttpHandler[] = [
     http.post(`${base}/v1/messages/count_tokens`, async ({ request }) => {
       const body = (await record('count_tokens', request)) ?? {};
+      // Token counting doesn't take `fallbacks`, say the docs.
+      if (body['fallbacks'] !== undefined) {
+        const message = 'fallbacks: Extra inputs are not permitted';
+        refusals.push(message);
+        return errorResponse(request, 400, { type: 'invalid_request_error', message });
+      }
       const scripted = scripts.count_tokens.shift();
       if (scripted) return answered(request, scripted, body, null);
       const result = checked(request, body);
@@ -488,6 +544,10 @@ export function fakeAnthropic(options: FakeOptions = {}): FakeAnthropic {
         created_at: '2026-11-01T00:00:00Z',
         max_input_tokens: 1_000_000,
         max_tokens: 128_000,
+        // A field of the beta's answer only.
+        ...(request.headers.get('anthropic-beta') === FALLBACK_BETA
+          ? { allowed_fallback_models: [FAKE_FALLBACK_MODEL] }
+          : {}),
       });
     }),
     // Anything else: recorded, and never answered as an API would.

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { type Bot, createBot } from '../bot/define-bot';
 import { type FakeConversations, fakeConversations } from '../conversations/testing/fake-store';
 import { AskdareError } from '../errors';
-import type { ModelGateway, TurnRequest, TurnResult } from '../gateway';
+import type { ModelGateway, StepRecord, TurnRequest, TurnResult } from '../gateway';
 import type { ProtocolEvent } from '../protocol/events';
 import { decodeEvent, SseParser } from '../protocol/sse';
 import { memoryTurnLog } from '../resume/memory-turn-log';
@@ -439,6 +439,94 @@ describe('streamTurn', () => {
     });
     expect(failed).toMatchObject({ outcome: 'failed', steps: 1 });
     expect(failed).not.toHaveProperty('costUsd');
+  });
+
+  it("reports each model's part of a turn where a call ran on more than one model", async () => {
+    const reported = async (steps: readonly StepRecord[]): Promise<ChatUsageReport | undefined> => {
+      const gateway = fakeGateway(async (request) => {
+        for (const step of steps) request.onStep?.(step);
+        return COMPLETED;
+      });
+      let report: ChatUsageReport | undefined;
+      let work: Promise<unknown> | undefined;
+      await collect(
+        streamTurn(
+          options({
+            gateway,
+            report: (each) => {
+              report = each;
+            },
+            waitUntil: (promise) => {
+              work = promise;
+            },
+          }),
+        ),
+      );
+      await work;
+      return report;
+    };
+    const used = (n: number) => ({
+      inputTokens: 10 * n,
+      cachedInputTokens: n,
+      cacheWriteTokens: 0,
+      outputTokens: 2 * n,
+      reasoningTokens: 0,
+    });
+    // A step that handed over, then one on the model that answered.
+    const handedOver = await reported([
+      {
+        model: 'model-b',
+        usage: used(3),
+        byModel: [
+          { model: 'model-a', usage: used(1) },
+          { model: 'model-b', usage: used(2) },
+        ],
+      },
+      { model: 'model-b', usage: used(4) },
+    ]);
+    expect(handedOver).toMatchObject({
+      model: 'model-b',
+      usage: used(7),
+      usageByModel: [
+        { model: 'model-a', usage: used(1) },
+        { model: 'model-b', usage: used(6) },
+      ],
+    });
+    // A step without a model counts under the bot's.
+    expect(
+      (
+        await reported([
+          { model: undefined, usage: used(1) },
+          {
+            model: 'model-b',
+            usage: used(3),
+            byModel: [
+              { model: 'model-a', usage: used(1) },
+              { model: 'model-b', usage: used(2) },
+            ],
+          },
+        ])
+      )?.usageByModel,
+    ).toEqual([
+      { model: 'test-model', usage: used(1) },
+      { model: 'model-a', usage: used(1) },
+      { model: 'model-b', usage: used(2) },
+    ]);
+    // Steps on two models, none of which split: as before.
+    const plain = await reported([
+      { model: 'model-a', usage: used(1) },
+      { model: 'model-b', usage: used(2) },
+    ]);
+    expect(plain).toMatchObject({ model: 'model-b', usage: used(3) });
+    expect(plain).not.toHaveProperty('usageByModel');
+    // More models than a store takes.
+    const many = Array.from({ length: 9 }, (_, index) => ({
+      model: `model-${index}`,
+      usage: used(1),
+    }));
+    const tooMany = await reported([{ model: 'model-8', usage: used(9), byModel: many }]);
+    expect(tooMany).toMatchObject({ usage: used(9) });
+    expect(tooMany).not.toHaveProperty('usageByModel');
   });
 
   it('records what is known of a turn that broke off, as a part (code review)', async () => {

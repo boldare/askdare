@@ -254,6 +254,20 @@ describe('classify (ADR-0047, decision 4)', () => {
     expect(wait).toBeLessThanOrEqual(60_000);
   });
 
+  it.each([
+    'claude-haiku-5-5 does not support the `fallbacks` parameter.',
+    'This model does not support the fallbacks parameter',
+  ])('makes a 400 that refuses fallbacks configuration, with what to change: %s', (message) => {
+    const failure = classifyAnthropic(apiError(400, 'invalid_request_error', { message }));
+    expect(failure).toEqual({
+      kind: 'configuration',
+      advice:
+        "Anthropic has no fallback after a refusal on the bot's model. Remove refusalFallback for it in anthropic({ models }).",
+      ...reported(400, 'invalid_request_error'),
+    });
+    expect(JSON.stringify(failure)).not.toContain('claude-haiku');
+  });
+
   it('never throws', () => {
     const hostile = new Proxy(new Error('x'), {
       get() {

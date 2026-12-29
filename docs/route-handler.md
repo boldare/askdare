@@ -130,7 +130,7 @@ It may be async. askdare calls it after the stream has closed, so it never delay
 | `bot` | `string` | The bot's ID. |
 | `version` | `string` | The [prompt version](configuration.md#prompt-versions) that answered: the bot's `version` (`default` unless named), or the one its experiment gave the conversation. |
 | `source` | `'chat' \| 'console' \| 'eval'` | Who ran the turn: a visitor's chat, the console's [playground](admin.md), or [`askdare eval`](eval.md). |
-| `model` | `string` | The model that answered, as OpenAI reports it. The configured model if none answered. |
+| `model` | `string` | The model that answered, as the provider reports it, also when another model took over after a refusal (`refusalFallback` in [`@boldare/askdare-anthropic`](https://github.com/boldare/askdare/tree/main/packages/askdare-anthropic#another-try-after-a-refusal)). The configured model if none answered. |
 | `conversation` | `string \| undefined` | A pseudonym (HMAC) of the conversation, the same for every turn of it. Undefined when none was created. |
 | `visitor` | `string` | A pseudonym (HMAC) of the signed-in user's ID, or of the visitor's when nobody is signed in: the same value OpenAI gets as `safety_identifier`. |
 | `startedAt` | `number` | When the turn started, in epoch milliseconds. |
@@ -138,7 +138,8 @@ It may be async. askdare calls it after the stream has closed, so it never delay
 | `outcome` | `'completed' \| 'stopped' \| 'failed'` | `stopped` when the turn was aborted before it could answer. |
 | `finishReason` | `string` | Why the answer ended: `completed`, `max_steps`, `max_output_tokens` or `content_filter`. Absent when it failed. |
 | `errorCode` | `string` | The stable error code (see [`onError`](#onerror)), when it failed. |
-| `usage` | `ChatTokenUsage` | `inputTokens`, `cachedInputTokens`, `cacheWriteTokens`, `outputTokens` and `reasoningTokens`, summed over the turn's model calls. Cached and cache-write tokens are part of the input; reasoning tokens are part of the output. |
+| `usage` | `ChatTokenUsage` | `inputTokens`, `cachedInputTokens`, `cacheWriteTokens`, `outputTokens` and `reasoningTokens`, summed over the turn's model calls. Cached and cache-write tokens are part of the input; reasoning tokens are part of the output. A call that another model took over counts every attempt. |
+| `usageByModel` | `{ model, usage }[] \| undefined` | Each model's part of `usage`, when more than one model ran in the turn, such as a model that declined and the one that took over. The parts sum to `usage`. Price each part at its own model. Absent when one model ran. |
 | `steps` | `number` | Model calls in the turn: one, plus one after each round of tool calls. |
 | `tools` | `ChatToolCallReport[]` | One per tool call: `name`, `startedAt`, `durationMs`, `outcome` (`ok`, `error` or `timeout`), `kind` (`function`, `http`, `mcp` or `web_search`) and, for `http`, the server's `status` code when it answered. Never the arguments, the result, a URL or headers. |
 | `costUsd` | `number \| undefined` | What the model provider says it charged for the turn, in US dollars, apart from a compaction's. Only on [OpenRouter](providers.md#costs), and only when every model call of the turn reported it. |

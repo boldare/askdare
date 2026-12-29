@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ModelCall, StoredItem, StoredPart } from '@boldare/askdare';
 import { canonicalJson, sha256 } from './canonical-json';
+import { isFallback } from './fallback';
 import { type Block, isThinking, type NativeData, nativeData, thinkingHash } from './native-data';
 
 /** The `id` of this adapter, which marks its native items. */
@@ -56,11 +57,14 @@ interface Replay {
 
 /** A request as sent, with what its answer's native item keeps. */
 export interface BuiltRequest {
-  readonly body: Anthropic.MessageStreamParams;
+  /** `fallbacks` is a field of the beta API only, set only when `fallback` is. */
+  readonly body: Anthropic.MessageStreamParams & { readonly fallbacks?: 'default' };
   /** The hash of the whole request, its note included. */
   readonly prefix: string;
   /** The hash of the last thinking block it sends, or null. */
   readonly previous: string | null;
+  /** The request goes to the beta API, with the beta of the retry after a refusal. */
+  readonly fallback: boolean;
 }
 
 export interface BuildOptions {
@@ -69,6 +73,8 @@ export interface BuildOptions {
    * after Claude's prefix check refused a request (ADR-0047, decision 3, rule 6).
    */
   readonly stripEarlierTurns?: boolean;
+  /** The bot's model has `refusalFallback`: Anthropic may retry a refusal on another model. */
+  readonly refusalFallback?: boolean;
 }
 
 const byName = (a: { readonly name: string }, b: { readonly name: string }): number =>
@@ -136,9 +142,14 @@ function partBlocks(part: StoredPart, files: CallFiles): Block[] {
 /**
  * The native items that can stand for what they cover, by the place of the first item they cover:
  * their data is this adapter's, every covered item is there and is part of an answer, and the calls
- * it covers are those its `tool_use` blocks name.
+ * it covers are those its `tool_use` blocks name. Content with a `fallback` block goes back only
+ * with the beta, which Anthropic requires for it, so a call without `refusalFallback` sends what
+ * it covers instead.
  */
-function replays(items: readonly StoredItem[]): {
+function replays(
+  items: readonly StoredItem[],
+  fallback: boolean,
+): {
   readonly byPlace: ReadonlyMap<number, Replay>;
   readonly covered: ReadonlySet<string>;
 } {
@@ -153,7 +164,7 @@ function replays(items: readonly StoredItem[]): {
     const data = nativeData(item.data);
     // An item that covers nothing gets no place: Math.min() of no places is Infinity.
     const covers = item.covers ?? [];
-    if (data === undefined) return;
+    if (data === undefined || (!fallback && data.content.some(isFallback))) return;
     const found = covers.map((id) => {
       const place = places.get(id);
       return place === undefined ? undefined : { place, item: items[place] };
@@ -198,8 +209,13 @@ function stripBoundary(items: readonly StoredItem[], retry: boolean): number {
 }
 
 /** The items as messages, oldest first, each native item's content in place of what it covers. */
-function segmentsOf(items: readonly StoredItem[], files: CallFiles, boundary: number): Segment[] {
-  const { byPlace, covered } = replays(items);
+function segmentsOf(
+  items: readonly StoredItem[],
+  files: CallFiles,
+  boundary: number,
+  fallback: boolean,
+): Segment[] {
+  const { byPlace, covered } = replays(items, fallback);
   const segments: Segment[] = [];
   items.forEach((item, index) => {
     const replay = byPlace.get(index);
@@ -296,8 +312,9 @@ export function buildRequest(call: ModelCall, options: BuildOptions = {}): Built
     description: tool.description,
     input_schema: tool.parameters,
   }));
+  const fallback = options.refusalFallback === true;
   const boundary = stripBoundary(call.items, options.stripEarlierTurns === true);
-  const segments = segmentsOf(call.items, call.files, boundary);
+  const segments = segmentsOf(call.items, call.files, boundary, fallback);
   const sent = merged(
     segments.filter((segment, index) => segment.role !== 'system' || placedWell(segments, index)),
   );
@@ -356,8 +373,11 @@ export function buildRequest(call: ModelCall, options: BuildOptions = {}): Built
               ...(format === undefined ? {} : { format }),
             },
           }),
+      // askdare never names the models: Anthropic picks the one it recommends for the refusal.
+      ...(fallback ? { fallbacks: 'default' as const } : {}),
     },
     prefix: hash,
     previous,
+    fallback,
   };
 }

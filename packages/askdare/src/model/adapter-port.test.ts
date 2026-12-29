@@ -1007,6 +1007,106 @@ describe('what askdare keeps of done (T51)', () => {
     }
   });
 
+  /** An attempt's usage, `n` times a unit, so attempts add up as `n` does. */
+  const used = (n: number) => ({
+    inputTokens: 10 * n,
+    cachedInputTokens: n,
+    cacheWriteTokens: n,
+    outputTokens: 2 * n,
+    reasoningTokens: n,
+  });
+  const attempt = (model: string, n: number) => ({ model, usage: used(n) });
+
+  it.each<[number, unknown[]]>([
+    [2, [attempt('model-0', 1), attempt('model-1', 2)]],
+    [8, [attempt('model-0', 12), attempt('model-1', 15), attempt('model-2', 9)]],
+  ])(
+    'counts %i attempts as their sum, whatever usage says, split by model in first-seen order',
+    async (n, byModel) => {
+      const attempts = Array.from({ length: n }, (_, index) =>
+        attempt(`model-${index % 3}`, index + 1),
+      );
+      const { steps } = await turn([
+        [text('Hi'), finish([message('m', 'Hi')], { attempts, model: 'model-1' })],
+      ]);
+      const sum = used((n * (n + 1)) / 2);
+      expect(steps[0]).toEqual({ model: 'model-1', usage: sum, byModel });
+    },
+  );
+
+  it('sums two attempts on one model, with no split', async () => {
+    const { steps } = await turn([
+      [
+        text('Hi'),
+        finish([message('m', 'Hi')], { attempts: [attempt('model-0', 1), attempt('model-0', 2)] }),
+      ],
+    ]);
+    expect(steps[0]).toEqual({ model: 'fake-model-2026', usage: used(3) });
+  });
+
+  it.each<[string, unknown]>([
+    ['one attempt', [attempt('model-0', 1)]],
+    ['nine attempts', Array.from({ length: 9 }, (_, index) => attempt(`model-${index}`, 1))],
+    ['an empty model name', [attempt('', 1), attempt('model-1', 1)]],
+    ['a model name over 200 characters', [attempt('m'.repeat(201), 1), attempt('model-1', 1)]],
+    [
+      'counts that cannot be true',
+      [{ model: 'model-0', usage: { inputTokens: -1, outputTokens: 2 } }, attempt('model-1', 1)],
+    ],
+    ['no usage', [{ model: 'model-0' }, attempt('model-1', 1)]],
+    ['no list', { model: 'model-0', usage: used(1) }],
+  ])('ignores attempts with %s, and counts usage as for one model', async (_, attempts) => {
+    const { steps } = await turn([[text('Hi'), finish([message('m', 'Hi')], { attempts })]]);
+    expect(steps[0]).toEqual({ model: 'fake-model-2026', usage: FAKE_USAGE });
+  });
+
+  it('splits no usage it takes as unknown', async () => {
+    const nothing = { ...used(0), inputTokens: 0 };
+    const { steps } = await turn([
+      [
+        text('Hi'),
+        finish([message('m', 'Hi')], {
+          attempts: [
+            { model: 'model-0', usage: nothing },
+            { model: 'model-1', usage: nothing },
+          ],
+        }),
+      ],
+    ]);
+    expect(steps[0]).toEqual({
+      model: 'fake-model-2026',
+      usage: used(0),
+      usageMissing: true,
+    });
+  });
+
+  it('reports the split of a step that handed over, and none of the step after it', async () => {
+    const { steps } = await turn(
+      [
+        [
+          finish([call('call_1', 'get_weather')], {
+            stop: 'tool_calls',
+            model: 'model-answered',
+            attempts: [attempt('model-declined', 1), attempt('model-answered', 2)],
+          }),
+        ],
+        [
+          text('Sunny.'),
+          finish([message('m', 'Sunny.')], { model: 'model-answered', usage: used(4) }),
+        ],
+      ],
+      { bot: { tools: [weather(() => ({ sky: 'sunny' }))] } },
+    );
+    expect(steps).toEqual([
+      {
+        model: 'model-answered',
+        usage: used(3),
+        byModel: [attempt('model-declined', 1), attempt('model-answered', 2)],
+      },
+      { model: 'model-answered', usage: used(4) },
+    ]);
+  });
+
   it.each<[unknown, string | undefined]>([
     ['commentary', 'commentary'],
     ['final_answer', 'final_answer'],

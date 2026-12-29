@@ -12,6 +12,7 @@ export function messageStart(
     cache_read_input_tokens: 0,
     output_tokens: 1,
   },
+  model = 'claude-sonnet-5-6',
 ): StreamEvent {
   return {
     type: 'message_start',
@@ -19,7 +20,7 @@ export function messageStart(
       id: 'msg_redacted',
       type: 'message',
       role: 'assistant',
-      model: 'claude-sonnet-5-6',
+      model,
       content: [],
       stop_reason: null,
       stop_sequence: null,
@@ -177,5 +178,125 @@ export function withPingAndUnknown(): StreamEvent[] {
     ...textBlock(1, 'It is ', 'sunny.'),
     { type: 'ping' },
     ...messageEnd('end_turn'),
+  ];
+}
+
+/*
+ * The retry after a refusal (`refusalFallback`), from Anthropic's docs on server-side fallback and
+ * the SDK's beta types (`BetaFallbackBlock`, `BetaRawContentBlockStopEvent.incomplete`,
+ * `BetaIterationsUsage`), never from a recorded stream. The shape of the last `message_delta`, with
+ * `usage.iterations` in it, is a guess: the docs only say to read the usage there.
+ */
+
+/** The model the requests name, which declines in these streams. */
+export const DECLINING_MODEL = 'claude-sonnet-5-6';
+/** The model that takes over. */
+export const ANSWERING_MODEL = 'claude-sonnet-5';
+
+/** A `fallback` block: a start and a stop, with no deltas. */
+export function fallbackBlock(
+  index: number,
+  from: string = DECLINING_MODEL,
+  to: string = ANSWERING_MODEL,
+  category: string | null = 'cyber',
+): StreamEvent[] {
+  return [
+    {
+      type: 'content_block_start',
+      index,
+      content_block: {
+        type: 'fallback',
+        from: { model: from },
+        to: { model: to },
+        trigger: { type: 'refusal', category },
+      },
+    },
+    { type: 'content_block_stop', index },
+  ];
+}
+
+/** Text cut off by a handover: no stop of its own, but one with `incomplete: true`. */
+function cutText(index: number, ...pieces: string[]): StreamEvent[] {
+  return [
+    ...textBlock(index, ...pieces).slice(0, -1),
+    { type: 'content_block_stop', index, incomplete: true },
+  ];
+}
+
+/** One entry of `usage.iterations`, as the SDK's types give it. */
+type Iteration = Readonly<Record<string, string | number | null>>;
+
+/** The usage of each attempt, the declined one first: the one that answered is the top-level. */
+export const DECLINED_USAGE: Iteration = {
+  type: 'message',
+  model: DECLINING_MODEL,
+  input_tokens: 40,
+  output_tokens: 8,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: 0,
+};
+export const ANSWERED_USAGE: Iteration = {
+  type: 'fallback_message',
+  model: ANSWERING_MODEL,
+  input_tokens: 52,
+  output_tokens: 30,
+  cache_read_input_tokens: 10,
+  cache_creation_input_tokens: 5,
+};
+
+/** The last `message_delta`, its usage with `iterations`, then `message_stop`. A guess. */
+export function messageEndWithAttempts(
+  stop: string,
+  iterations: readonly unknown[] = [DECLINED_USAGE, ANSWERED_USAGE],
+  usage: Readonly<Record<string, unknown>> = {
+    input_tokens: 52,
+    output_tokens: 30,
+    cache_read_input_tokens: 10,
+    cache_creation_input_tokens: 5,
+    output_tokens_details: { thinking_tokens: 12 },
+  },
+): StreamEvent[] {
+  return messageEnd(stop, { ...usage, iterations });
+}
+
+/**
+ * A refusal partway, in the SDK's shape: the declining model's text block stops with
+ * `incomplete: true`, the `fallback` block takes its index, and the other model's content follows.
+ * `before` is what the declining model began after that text, such as thinking or a call.
+ */
+export function handoverPartway(
+  after: (index: number) => StreamEvent[] = (index) => textBlock(index, 'Here is ', 'the answer.'),
+  before: (index: number) => StreamEvent[] = () => [],
+): StreamEvent[] {
+  const begun = before(0);
+  const at = begun.length > 0 ? 1 : 0;
+  return [
+    messageStart(),
+    ...begun,
+    ...cutText(at, 'I can ', 'look that'),
+    ...fallbackBlock(at),
+    ...after(at + 1),
+  ];
+}
+
+/** A refusal after a complete text block: the `fallback` block takes the next index. */
+export function handoverAfterText(
+  after: (index: number) => StreamEvent[] = (index) => textBlock(index, 'Here is ', 'the answer.'),
+): StreamEvent[] {
+  return [
+    messageStart(),
+    ...thinkingBlock(0),
+    ...textBlock(1, 'Let me check.'),
+    ...fallbackBlock(2),
+    ...after(3),
+  ];
+}
+
+/** A refusal before any output: `message_start` already names the model that answers. */
+export function handoverBeforeOutput(): StreamEvent[] {
+  return [
+    messageStart(undefined, ANSWERING_MODEL),
+    ...fallbackBlock(0),
+    ...textBlock(1, 'Here is ', 'the answer.'),
   ];
 }

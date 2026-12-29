@@ -50,6 +50,17 @@ export interface AdminTurnRecord extends AdminRecordKey {
   /** The turn's usage plus its compaction's, if any. */
   readonly usage: ChatTokenUsage;
   /**
+   * Each model's part of `usage` when more than one model ran in the turn, as `onUsage` reports it,
+   * with a compaction's usage in `model`'s part. A valid split has 2 to 8 parts, each with a model
+   * name of 1 to 200 characters and whole counts from 0, that sum to `usage` field by field. A store
+   * adds each part to that model's daily row and counts the turn only in `model`'s row, which gets
+   * zeros when no part names it. It ignores any other split and counts all of `usage` under
+   * `model`, as a store that doesn't know the field does.
+   */
+  readonly usageByModel?:
+    | readonly { readonly model: string; readonly usage: ChatTokenUsage }[]
+    | undefined;
+  /**
    * Web searches the turn ran, as OpenAI bills them (ADR-0038), the count `onUsage` reports.
    * Absent when there were none, and in records written before 0.9: a store reads it as 0.
    */
@@ -171,6 +182,10 @@ export interface AdminDayRow {
   /** The prompt version (ADR-0039); a row without one, kept before 0.8, reads as `default`. */
   readonly version?: string | undefined;
   readonly model: string;
+  /**
+   * The turns whose `AdminTurnRecord.model` this is. A row can hold tokens with no turn: a model's
+   * part of turns that another model answered (`AdminTurnRecord.usageByModel`).
+   */
   readonly turns: number;
   readonly failed: number;
   readonly unanswered: number;

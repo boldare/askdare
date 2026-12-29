@@ -2,11 +2,17 @@ import { randomUUID } from 'node:crypto';
 import type { ModelCall, ModelEvent, StoredItem } from '@boldare/askdare';
 import { sha256 } from './canonical-json';
 import { CutStreamError, UnexpectedStopError } from './errors';
+import { isFallback } from './fallback';
 import { type Block, isThinking, type NativeData } from './native-data';
 import { type BuiltRequest, PROVIDER } from './request';
 
 type Done = Extract<ModelEvent, { readonly type: 'done' }>;
 type Fields = Readonly<Record<string, unknown>>;
+type Usage = NonNullable<Done['usage']>;
+type Attempt = NonNullable<Done['attempts']>[number];
+
+/** The entries of `usage.iterations` that are one model's attempt at the answer. */
+const ATTEMPTS: ReadonlySet<unknown> = new Set(['message', 'fallback_message']);
 
 const STOPS: Readonly<Record<string, Done['stop']>> = {
   end_turn: 'end',
@@ -32,6 +38,36 @@ const isIndex = (value: unknown): value is number =>
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
 
+const isWhole = (value: unknown): boolean => Number.isSafeInteger(value) && Number(value) >= 0;
+
+/** Anthropic's counts as the port counts them: input includes cache reads and writes. */
+function mapped(usage: Fields, reasoning: unknown): Usage {
+  const read = count(usage['cache_read_input_tokens']);
+  const written = count(usage['cache_creation_input_tokens']);
+  return {
+    inputTokens: count(usage['input_tokens']) + read + written,
+    cachedInputTokens: read,
+    cacheWriteTokens: written,
+    outputTokens: count(usage['output_tokens']),
+    reasoningTokens: count(reasoning),
+  };
+}
+
+const thinkingTokens = (usage: Fields): unknown => {
+  const details = usage['output_tokens_details'];
+  return isObject(details) ? details['thinking_tokens'] : undefined;
+};
+
+/**
+ * The model of one attempt. Assumed from the SDK's types, never recorded: an entry of a declined
+ * attempt with no model is the model the request named.
+ */
+function attemptModel(entry: Fields, asked: string): string | undefined {
+  const { model } = entry;
+  if (typeof model === 'string') return model === '' ? undefined : model;
+  return entry['type'] === 'message' && (model === null || model === undefined) ? asked : undefined;
+}
+
 /** A content block as it streams in, with a `tool_use` block's input as JSON text so far. */
 interface Streaming {
   readonly block: Record<string, unknown>;
@@ -53,7 +89,9 @@ function toolInput(state: Streaming): { readonly input: unknown; readonly json: 
 
 /**
  * Reads one streamed answer (ADR-0047, decisions 4 and 8): `read` turns each stream event into the
- * port's events, and `done` gives the items to store once the stream ended.
+ * port's events, and `done` gives the items to store once the stream ended. An answer Anthropic
+ * handed to another model after a refusal (`refusalFallback`) is one answer: all its text, the
+ * calls of the model that answered, and its attempts' usage.
  */
 export class AnswerReader {
   #model: string | undefined;
@@ -79,6 +117,13 @@ export class AnswerReader {
         return this.#started(event['index'], event['content_block']);
       case 'content_block_delta':
         return this.#delta(event['index'], event['delta']);
+      case 'content_block_stop': {
+        // Only the beta API marks a block incomplete: the end of the response or another model
+        // cut it off. Its text stays in the message, since the visitor saw it.
+        const { index } = event;
+        if (event['incomplete'] === true && isIndex(index)) this.#blocks[index] = undefined;
+        return [];
+      }
       case 'message_delta': {
         const delta = event['delta'];
         if (isObject(delta) && delta['stop_reason'] !== undefined)
@@ -126,6 +171,13 @@ export class AnswerReader {
           ? [{ type: 'call', callId: id, name }]
           : [];
       }
+      case 'fallback': {
+        // The model that writes what follows: the last one to start answers the call.
+        const to = block['to'];
+        const model = isObject(to) ? to['model'] : undefined;
+        if (typeof model === 'string' && model !== '') this.#model = model;
+        return [];
+      }
       default:
         return [];
     }
@@ -172,14 +224,22 @@ export class AnswerReader {
   /**
    * The answer's content as it can go back: thinking only with its signature, no blank text, and
    * `tool_use` blocks only when Claude stopped for them, since a call without a result is refused.
+   * Before the last `fallback` block, only text and `fallback` blocks go back, as Anthropic asks,
+   * so a call a declining model began never runs.
    */
   #content(runs: boolean): { readonly content: Block[]; readonly calls: StoredItem[] } {
     const content: Block[] = [];
     const calls: StoredItem[] = [];
-    for (const state of this.#blocks) {
+    const handover = this.#blocks.findLastIndex(
+      (state) => state !== undefined && isFallback(state.block as Block),
+    );
+    for (const [index, state] of this.#blocks.entries()) {
       if (state === undefined) continue;
       const block = state.block as Block;
-      if (block.type === 'thinking') {
+      if (index < handover) {
+        const text = block.type === 'text' && String(block['text']).trim() !== '';
+        if (text || isFallback(block)) content.push(block);
+      } else if (block.type === 'thinking') {
         if (typeof block['signature'] === 'string' && block['signature'] !== '')
           content.push(block);
       } else if (block.type === 'redacted_thinking') {
@@ -214,13 +274,7 @@ export class AnswerReader {
     const reason = this.#stop;
     if (reason === 'schema_enforcement_failed' && call.outputSchema !== undefined) {
       // The answer broke the schema, and Anthropic says to discard it: core reports no grades.
-      return {
-        type: 'done',
-        stop: 'end',
-        items: [],
-        usage: this.#usageCounts(),
-        model: this.#model,
-      };
+      return { type: 'done', stop: 'end', items: [], ...this.#finished(call) };
     }
     const stop =
       typeof reason === 'string' && Object.hasOwn(STOPS, reason) ? STOPS[reason] : undefined;
@@ -238,7 +292,7 @@ export class AnswerReader {
       ...(phase === undefined ? {} : { phase }),
       parts: [{ type: 'text', text }],
     });
-    const finished = { usage: this.#usageCounts(), model: this.#model };
+    const finished = this.#finished(call);
     if (stop === 'refusal') {
       // Stored text equals streamed text. Core keeps none of it, and runs no call.
       return { type: 'done', stop, items: text === '' ? [] : [message(undefined)], ...finished };
@@ -249,7 +303,7 @@ export class AnswerReader {
       ...(text === '' ? [] : [message(runs ? 'commentary' : 'final_answer')]),
       ...calls.map((each, index) => ({ ...each, id: `${base}_call_${index}` })),
     ];
-    if (items.length > 0 && !content.every(isThinking)) {
+    if (items.length > 0 && content.some((block) => !isThinking(block) && !isFallback(block))) {
       const data: NativeData = {
         v: 1,
         content,
@@ -270,17 +324,56 @@ export class AnswerReader {
     return { type: 'done', stop, items, ...finished };
   }
 
-  #usageCounts(): NonNullable<Done['usage']> {
-    const usage = this.#usage;
-    const details = usage['output_tokens_details'];
-    const read = count(usage['cache_read_input_tokens']);
-    const written = count(usage['cache_creation_input_tokens']);
-    return {
-      inputTokens: count(usage['input_tokens']) + read + written,
-      cachedInputTokens: read,
-      cacheWriteTokens: written,
-      outputTokens: count(usage['output_tokens']),
-      reasoningTokens: isObject(details) ? count(details['thinking_tokens']) : 0,
-    };
+  /** The usage and the model that answered, and each attempt when more than one model ran. */
+  #finished(call: ModelCall): Pick<Done, 'usage' | 'model' | 'attempts'> {
+    const attempts = this.#attempts(call.model);
+    if (attempts === undefined) {
+      return { usage: mapped(this.#usage, thinkingTokens(this.#usage)), model: this.#model };
+    }
+    const usage = attempts.reduce<Usage>(
+      (sum, { usage: each }) => ({
+        inputTokens: sum.inputTokens + each.inputTokens,
+        cachedInputTokens: sum.cachedInputTokens + each.cachedInputTokens,
+        cacheWriteTokens: sum.cacheWriteTokens + each.cacheWriteTokens,
+        outputTokens: sum.outputTokens + each.outputTokens,
+        reasoningTokens: sum.reasoningTokens + each.reasoningTokens,
+      }),
+      mapped({}, undefined),
+    );
+    return { usage, model: this.#model, attempts };
+  }
+
+  /**
+   * Each attempt of `usage.iterations`, in order, when there are two or more and every one can be
+   * counted: the top-level usage covers only the attempt that answered. Otherwise undefined, and
+   * the top-level usage stands.
+   */
+  #attempts(asked: string): Attempt[] | undefined {
+    const iterations = this.#usage['iterations'];
+    if (!Array.isArray(iterations)) return undefined;
+    const entries = iterations.filter(
+      (entry: unknown): entry is Fields => isObject(entry) && ATTEMPTS.has(entry['type']),
+    );
+    if (entries.length < 2) return undefined;
+    const attempts: Attempt[] = [];
+    for (const [index, entry] of entries.entries()) {
+      const counts = [
+        entry['input_tokens'],
+        entry['output_tokens'],
+        entry['cache_read_input_tokens'],
+        entry['cache_creation_input_tokens'],
+      ];
+      const model = attemptModel(entry, asked);
+      if (model === undefined || !counts.every(isWhole)) return undefined;
+      const own = thinkingTokens(entry);
+      const reasoning =
+        own !== undefined
+          ? own
+          : index === entries.length - 1
+            ? thinkingTokens(this.#usage)
+            : undefined;
+      attempts.push({ model, usage: mapped(entry, reasoning) });
+    }
+    return attempts;
   }
 }

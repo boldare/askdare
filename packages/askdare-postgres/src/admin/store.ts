@@ -283,6 +283,59 @@ const MAX_COST = 1_000_000;
 const costOf = ({ costUsd }: AdminTurnRecord): number | null =>
   typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : null;
 
+type Usage = AdminTurnRecord['usage'];
+type UsageSplit = NonNullable<AdminTurnRecord['usageByModel']>;
+
+const USAGE_FIELDS = [
+  'inputTokens',
+  'cachedInputTokens',
+  'cacheWriteTokens',
+  'outputTokens',
+  'reasoningTokens',
+] as const;
+
+/** A usage's counts in the order of `USAGE_COLUMNS`. */
+const tokensOf = (usage: Usage): number[] => USAGE_FIELDS.map((field) => usage[field]);
+
+/**
+ * The turn's usage per model, when it is a split a store may use: 2 to 8 parts, each with a model
+ * name of 1 to 200 characters and whole counts, that sum to `usage` field by field. Otherwise
+ * undefined, and all of `usage` counts under `model`.
+ */
+function splitOf({ usage, usageByModel }: AdminTurnRecord): UsageSplit | undefined {
+  if (!Array.isArray(usageByModel) || usageByModel.length < 2 || usageByModel.length > 8) {
+    return undefined;
+  }
+  const parts: UsageSplit = usageByModel;
+  const named = parts.every(
+    (part) =>
+      typeof part?.model === 'string' &&
+      part.model.length >= 1 &&
+      part.model.length <= 200 &&
+      USAGE_FIELDS.every((field) => {
+        const value: unknown = part.usage?.[field];
+        return Number.isSafeInteger(value) && Number(value) >= 0;
+      }),
+  );
+  const sums = USAGE_FIELDS.every(
+    (field) => parts.reduce((sum, part) => sum + part.usage[field], 0) === usage[field],
+  );
+  return named && sums ? parts : undefined;
+}
+
+/** `model`'s part of a split: zeros when no part names it. */
+function partOf(split: UsageSplit, model: string): Usage {
+  const sum = (field: (typeof USAGE_FIELDS)[number]): number =>
+    split.reduce((total, part) => total + (part.model === model ? part.usage[field] : 0), 0);
+  return {
+    inputTokens: sum('inputTokens'),
+    cachedInputTokens: sum('cachedInputTokens'),
+    cacheWriteTokens: sum('cacheWriteTokens'),
+    outputTokens: sum('outputTokens'),
+    reasoningTokens: sum('reasoningTokens'),
+  };
+}
+
 /** A daily row's known cost, and how many of its turns that may miss a part of. */
 const costFields = (row: {
   readonly turns: number;
@@ -576,13 +629,44 @@ export function postgresAdminStore(
       const searches = searchesOf(record);
       const covered =
         !record.costPartial && (costUsd !== null || usage.inputTokens + usage.outputTokens === 0);
-      const tokens = [
-        usage.inputTokens,
-        usage.cachedInputTokens,
-        usage.cacheWriteTokens,
-        usage.outputTokens,
-        usage.reasoningTokens,
-      ];
+      const tokens = tokensOf(usage);
+      const split = splitOf(record);
+      // The turn counts in its model's row only. Rows go in the order of their model, so two turns
+      // that touch the same rows never wait for each other in turn.
+      const days: (string | number | null)[][] = [
+        [
+          day,
+          record.bot,
+          record.model,
+          record.source,
+          1,
+          record.outcome === 'failed' ? 1 : 0,
+          record.unanswered ? 1 : 0,
+          ...tokensOf(split ? partOf(split, record.model) : usage),
+          version,
+          searches,
+          costUsd,
+          covered ? 1 : 0,
+          record.costPartial ? 1 : 0,
+        ],
+        ...(split ?? [])
+          .filter((part) => part.model !== record.model)
+          .map((part) => [
+            day,
+            record.bot,
+            part.model,
+            record.source,
+            0,
+            0,
+            0,
+            ...tokensOf(part.usage),
+            version,
+            0,
+            null,
+            0,
+            0,
+          ]),
+      ].sort((a, b) => (String(a[2]) < String(b[2]) ? -1 : String(a[2]) > String(b[2]) ? 1 : 0));
       await underLock(record.conversationId, async (client) => {
         const inserted = await client.query(
           `insert into ${TURNS_TABLE} (conversation_id, at, bot, visitor, source, model,
@@ -603,40 +687,29 @@ export function postgresAdminStore(
         );
         // The same turn again: already written and counted.
         if (inserted.rowCount === 0) return false;
-        await client.query(
-          `insert into ${TURN_DAYS_TABLE} (day, bot, model, source, turns, failed, unanswered,
-             ${USAGE_COLUMNS.join(', ')}, version, web_search_calls, cost_usd, cost_turns,
-             cost_partial_turns)
-           values ($1::date, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-             $14::float8, $15, $16)
-           on conflict (day, bot, version, model, source) do update set
-             turns = ${TURN_DAYS_TABLE}.turns + 1,
-             failed = ${TURN_DAYS_TABLE}.failed + excluded.failed,
-             unanswered = ${TURN_DAYS_TABLE}.unanswered + excluded.unanswered,
-             web_search_calls = ${TURN_DAYS_TABLE}.web_search_calls + excluded.web_search_calls,
-             cost_usd = case
-               when ${TURN_DAYS_TABLE}.cost_usd is null then excluded.cost_usd
-               else ${TURN_DAYS_TABLE}.cost_usd + coalesce(excluded.cost_usd, 0)
-             end,
-             cost_turns = ${TURN_DAYS_TABLE}.cost_turns + excluded.cost_turns,
-             cost_partial_turns =
-               ${TURN_DAYS_TABLE}.cost_partial_turns + excluded.cost_partial_turns,
-             ${USAGE_COLUMNS.map((column) => `${column} = ${TURN_DAYS_TABLE}.${column} + excluded.${column}`).join(', ')}`,
-          [
-            day,
-            record.bot,
-            record.model,
-            record.source,
-            record.outcome === 'failed' ? 1 : 0,
-            record.unanswered ? 1 : 0,
-            ...tokens,
-            version,
-            searches,
-            costUsd,
-            covered ? 1 : 0,
-            record.costPartial ? 1 : 0,
-          ],
-        );
+        for (const values of days) {
+          await client.query(
+            `insert into ${TURN_DAYS_TABLE} (day, bot, model, source, turns, failed, unanswered,
+               ${USAGE_COLUMNS.join(', ')}, version, web_search_calls, cost_usd, cost_turns,
+               cost_partial_turns)
+             values ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+               $15::float8, $16, $17)
+             on conflict (day, bot, version, model, source) do update set
+               turns = ${TURN_DAYS_TABLE}.turns + excluded.turns,
+               failed = ${TURN_DAYS_TABLE}.failed + excluded.failed,
+               unanswered = ${TURN_DAYS_TABLE}.unanswered + excluded.unanswered,
+               web_search_calls = ${TURN_DAYS_TABLE}.web_search_calls + excluded.web_search_calls,
+               cost_usd = case
+                 when ${TURN_DAYS_TABLE}.cost_usd is null then excluded.cost_usd
+                 else ${TURN_DAYS_TABLE}.cost_usd + coalesce(excluded.cost_usd, 0)
+               end,
+               cost_turns = ${TURN_DAYS_TABLE}.cost_turns + excluded.cost_turns,
+               cost_partial_turns =
+                 ${TURN_DAYS_TABLE}.cost_partial_turns + excluded.cost_partial_turns,
+               ${USAGE_COLUMNS.map((column) => `${column} = ${TURN_DAYS_TABLE}.${column} + excluded.${column}`).join(', ')}`,
+            values,
+          );
+        }
         if (record.newConversation) {
           await client.query(bumpBotDay('conversations'), [
             day,

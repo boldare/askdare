@@ -512,6 +512,108 @@ describe('a turn on an adapter', () => {
   });
 });
 
+describe('a turn whose call an adapter ran on two models', () => {
+  const execute = vi.fn(({ city }: { city: string }) => ({ city, tempC: 12 }));
+  const bot = definition('support', {
+    tools: [
+      defineTool({
+        name: 'get_weather',
+        description: 'Current weather for a city.',
+        input: z.object({ city: z.string() }),
+        execute,
+      }),
+    ],
+  });
+  const used = (n: number) => ({
+    inputTokens: 10 * n,
+    cachedInputTokens: n,
+    cacheWriteTokens: n,
+    outputTokens: 2 * n,
+    reasoningTokens: n,
+  });
+  const answer = (said: string, extra: Record<string, unknown>): FakeStep => [
+    { type: 'text', delta: said },
+    {
+      type: 'done',
+      stop: 'end',
+      items: [
+        { id: 'm_1', type: 'message', role: 'assistant', parts: [{ type: 'text', text: said }] },
+      ],
+      usage: used(4),
+      model: 'acme-answered',
+      ...extra,
+    },
+  ];
+
+  async function usageOf(script: readonly FakeStep[]): Promise<readonly ChatUsageReport[]> {
+    execute.mockClear();
+    const usage: ChatUsageReport[] = [];
+    const { POST } = createChatHandler({
+      bots: [bot],
+      conversations: memoryConversations(),
+      provider: modelProvider(acme(script)),
+      onUsage: (report) => void usage.push(report),
+    });
+    const token = await accessToken(POST, 'support');
+    await events(
+      await POST(
+        post(
+          '/messages',
+          { botId: 'support', text: 'Weather in Oslo?' },
+          { authorization: `Bearer ${token}` },
+        ),
+      ),
+    );
+    await settle();
+    return usage;
+  }
+
+  it("reports each model's part when the first step handed over and the second went to the model that answered", async () => {
+    const usage = await usageOf([
+      [
+        { type: 'call', callId: 'call_1', name: 'get_weather' },
+        {
+          type: 'done',
+          stop: 'tool_calls',
+          items: [
+            {
+              id: 'c_1',
+              type: 'call',
+              callId: 'call_1',
+              name: 'get_weather',
+              arguments: '{"city":"Oslo"}',
+            },
+          ],
+          usage: FAKE_USAGE,
+          model: 'acme-answered',
+          attempts: [
+            { model: 'acme-declined', usage: used(1) },
+            { model: 'acme-answered', usage: used(2) },
+          ],
+        },
+      ],
+      answer('It is 12 °C in Oslo.', {}),
+    ]);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({
+      model: 'acme-answered',
+      steps: 2,
+      usage: used(7),
+      usageByModel: [
+        { model: 'acme-declined', usage: used(1) },
+        { model: 'acme-answered', usage: used(6) },
+      ],
+    });
+  });
+
+  it('reports no split for a turn without attempts', async () => {
+    const usage = await usageOf([answer('It is 12 °C in Oslo.', {})]);
+    expect(usage[0]).toMatchObject({ model: 'acme-answered', usage: used(4) });
+    expect(usage[0]).not.toHaveProperty('usageByModel');
+  });
+});
+
 describe('an adapter that renames itself after modelProvider()', () => {
   /** What the conversation held before the turn: native items of OpenAI and of the adapter. */
   const history: StoredItem[] = [

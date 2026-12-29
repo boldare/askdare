@@ -85,6 +85,11 @@ export interface PortStep {
   /** The model that answered, as the provider reports it. */
   readonly model: string | undefined;
   readonly usage: TokenUsage;
+  /**
+   * `usage` per model, for a call the provider ran on more than one model, such as a declined
+   * attempt and the model that took over. Its parts sum to `usage`. Unset on OpenAI's port.
+   */
+  readonly byModel?: readonly { readonly model: string; readonly usage: TokenUsage }[] | undefined;
   /** False when the provider reported no usage that can be true. `usage` is zero then. */
   readonly usageKnown: boolean;
   /** What the provider says it charged, in US dollars. Undefined when it doesn't (ADR-0042). */

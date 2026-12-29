@@ -15,6 +15,7 @@ import type { Bot } from '../bot/define-bot';
 import { AskdareError } from '../errors';
 import { addUsage } from '../usage';
 import { hookError, type TurnRecordInput } from './stream-turn';
+import type { ChatUsageReport } from './usage-report';
 
 /** How long one write to the list of live chats may take. */
 const LIVE_CHAT_WRITE_MS = 10_000;
@@ -49,6 +50,24 @@ export function unanswered(
 ): boolean {
   if (turn.outcome === 'failed' || turn.check === 'withheld') return true;
   return turn.outcome === 'completed' && turn.citations === 0 && bot.knowledge !== undefined;
+}
+
+type UsageSplit = NonNullable<ChatUsageReport['usageByModel']>;
+
+/**
+ * The report's usage per model, with its compaction's usage in `model`'s part, so the parts still
+ * sum to the record's `usage`.
+ */
+function splitWithCompaction(report: ChatUsageReport, split: UsageSplit): UsageSplit {
+  const { compaction, model } = report;
+  if (!compaction) return split;
+  const named = split.some((part) => part.model === model);
+  return [
+    ...split.map((part) =>
+      part.model === model ? { model, usage: addUsage(part.usage, compaction.usage) } : part,
+    ),
+    ...(named ? [] : [{ model, usage: compaction.usage }]),
+  ];
 }
 
 export function adminWriter(
@@ -113,6 +132,9 @@ export function adminWriter(
               usage: report.compaction
                 ? addUsage(report.usage, report.compaction.usage)
                 : report.usage,
+              ...(report.usageByModel
+                ? { usageByModel: splitWithCompaction(report, report.usageByModel) }
+                : {}),
               ...(report.webSearchCalls ? { webSearchCalls: report.webSearchCalls } : {}),
               // Not with a compaction, whose usage is in the record but whose charge is not.
               ...(report.compaction ? {} : turn.charged),

@@ -84,6 +84,28 @@ describe('memoryAdminStore', () => {
     ).toBe(1);
   });
 
+  it("counts a turn whose split names no part of its model in that model's row, with zeros", async () => {
+    const store = memoryAdminStore();
+    const part = (inputTokens: number) => ({ ...turn.usage, inputTokens, outputTokens: 0 });
+    await store.recordTurn({
+      ...turn,
+      usage: { ...turn.usage, inputTokens: 5, outputTokens: 0 },
+      usageByModel: [
+        { model: 'a', usage: part(2) },
+        { model: 'b', usage: part(3) },
+      ],
+    });
+    const { turns } = await store.days(range);
+    expect(turns.map((row) => [row.model, row.turns, row.usage.inputTokens])).toEqual([
+      ['a', 0, 2],
+      ['b', 0, 3],
+      ['m', 1, 0],
+    ]);
+    // The conversation keeps the whole turn.
+    const [summary] = (await store.conversations({ ...range, order: 'latest', limit: 1 })).items;
+    expect([summary?.turns, summary?.usage.inputTokens]).toEqual([1, 5]);
+  });
+
   it('refuses a cursor it did not issue', async () => {
     const store = memoryAdminStore();
     await expect(store.ratings({ ...range, limit: 10, cursor: 'nope' })).rejects.toThrow();

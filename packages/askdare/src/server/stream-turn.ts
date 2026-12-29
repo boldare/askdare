@@ -38,6 +38,9 @@ import { blockedError, type GuardOptions, guardInput, guardOutput } from './guar
 import type { ChatTranscriptCitation, ChatTranscriptReport } from './transcript-report';
 import { type ChatCompactionReport, type ChatUsageReport, providerField } from './usage-report';
 
+/** The most models a turn's usage is split by: a store ignores a longer split. */
+const MAX_USAGE_MODELS = 8;
+
 export interface StreamTurnOptions {
   readonly gateway: ModelGateway;
   /** Where the conversation lives (ADR-0024). */
@@ -369,6 +372,9 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
       let steps = 0;
       let model: string | undefined;
       let usage = ZERO_USAGE;
+      /** `usage` per model, and whether a call ran on more than one (`StepRecord.byModel`). */
+      const byModel = new Map<string, TokenUsage>();
+      let split = false;
       let webSearchCalls = 0;
       /** What the model calls so far cost, as far as they said so (ADR-0042). */
       let costUsd: number | undefined;
@@ -540,6 +546,12 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             steps += 1;
             model = step.model ?? model;
             usage = addUsage(usage, step.usage);
+            if (step.byModel) split = true;
+            for (const part of step.byModel ?? [
+              { model: step.model ?? bot.model, usage: step.usage },
+            ]) {
+              byModel.set(part.model, addUsage(byModel.get(part.model) ?? ZERO_USAGE, part.usage));
+            }
             if (step.usageMissing) usageMissing = true;
             webSearchCalls += step.webSearchCalls ?? 0;
             if (step.costUsd !== undefined) costUsd = (costUsd ?? 0) + step.costUsd;
@@ -740,6 +752,12 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           ...(finishReason ? { finishReason } : {}),
           ...(errorCode ? { errorCode } : {}),
           usage,
+          // Only after a call ran on more than one model, so every other turn reports as before.
+          ...(split && byModel.size >= 2 && byModel.size <= MAX_USAGE_MODELS
+            ? {
+                usageByModel: [...byModel].map(([name, part]) => ({ model: name, usage: part })),
+              }
+            : {}),
           steps,
           tools,
           webSearchCalls,

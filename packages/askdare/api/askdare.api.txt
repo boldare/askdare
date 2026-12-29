@@ -4421,7 +4421,10 @@ export interface ChatUsageReport {
    * (`eval`), so cost tracking can tell them apart. Always set by askdare since 0.8.
    */
   readonly source?: "chat" | "console" | "eval" | undefined;
-  /** The model that answered, as OpenAI reports it; the configured model if none answered. */
+  /**
+   * The model that answered, as the provider reports it, also when another model took over after a
+   * refusal. The configured model if none answered.
+   */
   readonly model: string;
   /** A pseudonym (HMAC) of the conversation; undefined when none was created. */
   readonly conversation: string | undefined;
@@ -4439,8 +4442,20 @@ export interface ChatUsageReport {
   readonly finishReason?: MessageEndReason | undefined;
   /** The stable error code, when the turn failed. */
   readonly errorCode?: ErrorCode | undefined;
-  /** What OpenAI reported for the model calls that finished; less than billed if one broke off. */
+  /**
+   * What the provider reported for the model calls that finished, every attempt of a call included.
+   * Less than billed if one broke off.
+   */
   readonly usage: ChatTokenUsage;
+  /**
+   * Each model's part of `usage`, when more than one model ran in the turn, such as a model that
+   * declined and the one that took over (`refusalFallback` in `@boldare/askdare-anthropic`). The
+   * parts sum to `usage`. Absent when one model ran: then all of `usage` is `model`'s.
+   */
+  readonly usageByModel?: readonly {
+    readonly model: string;
+    readonly usage: ChatTokenUsage;
+  }[] | undefined;
   /** Model calls in the turn: one, plus one after each round of tool calls. */
   readonly steps: number;
   readonly tools: readonly ChatToolCallReport[];
@@ -4493,6 +4508,18 @@ export interface AdminTurnRecord extends AdminRecordKey {
   readonly errorCode?: ErrorCode | undefined;
   /** The turn's usage plus its compaction's, if any. */
   readonly usage: ChatTokenUsage;
+  /**
+   * Each model's part of `usage` when more than one model ran in the turn, as `onUsage` reports it,
+   * with a compaction's usage in `model`'s part. A valid split has 2 to 8 parts, each with a model
+   * name of 1 to 200 characters and whole counts from 0, that sum to `usage` field by field. A store
+   * adds each part to that model's daily row and counts the turn only in `model`'s row, which gets
+   * zeros when no part names it. It ignores any other split and counts all of `usage` under
+   * `model`, as a store that doesn't know the field does.
+   */
+  readonly usageByModel?: readonly {
+    readonly model: string;
+    readonly usage: ChatTokenUsage;
+  }[] | undefined;
   /**
    * Web searches the turn ran, as OpenAI bills them (ADR-0038), the count `onUsage` reports.
    * Absent when there were none, and in records written before 0.9: a store reads it as 0.
@@ -4607,6 +4634,10 @@ export interface AdminDayRow {
   /** The prompt version (ADR-0039); a row without one, kept before 0.8, reads as `default`. */
   readonly version?: string | undefined;
   readonly model: string;
+  /**
+   * The turns whose `AdminTurnRecord.model` this is. A row can hold tokens with no turn: a model's
+   * part of turns that another model answered (`AdminTurnRecord.usageByModel`).
+   */
   readonly turns: number;
   readonly failed: number;
   readonly unanswered: number;
@@ -5235,7 +5266,8 @@ export interface ModelCall {
  *   place in `items`: one whose place matters needs `covers`. A `refusal` declines the turn.
  *   A call's `callId` must be new in the conversation and at most 128 characters: approvals, forms
  *   and outputs find their call by it. `usage` and `model` are as the provider reports them, and
- *   `costUsd` what it charged, if it says.
+ *   `costUsd` what it charged, if it says. `attempts` splits `usage` by model for a call the
+ *   provider ran on more than one.
  *
  * @experimental A minor release may change it until 1.0.
  */
@@ -5266,6 +5298,23 @@ export type ModelEvent = {
   readonly model: string | undefined;
   /** What the provider charged for the call, in US dollars. */
   readonly costUsd?: number | undefined;
+  /**
+   * The attempts of a call the provider ran on more than one model, in order, the one that
+   * answered last, such as a declined attempt and the model that took over. Then `usage` is
+   * their sum and `model` the model that answered. Absent for a call on one model.
+   */
+  readonly attempts?: readonly {
+    readonly model: string;
+    readonly usage: {
+      /** Every input token, those read from and written to the cache included. */
+      readonly inputTokens: number;
+      readonly cachedInputTokens: number;
+      readonly cacheWriteTokens: number;
+      /** Every output token, reasoning included. */
+      readonly outputTokens: number;
+      readonly reasoningTokens: number;
+    };
+  }[] | undefined;
 };
 /**
  * What an error means for the bot (ADR-0042, decision 5):
