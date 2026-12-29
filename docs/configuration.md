@@ -139,7 +139,7 @@ defineBot({
 
 | Field | Values | What it does |
 | --- | --- | --- |
-| `id` | string, required | The OpenAI model ID, as in the string form. |
+| `id` | string, required | The model ID of the bot's provider, as in the string form. |
 | `reasoning.effort` | `'none'`, `'minimal'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` | How long the model thinks before it answers. Lower is faster and spends fewer output tokens; higher answers harder questions better. OpenAI recommends `low` for chat assistants and customer support. |
 | `verbosity` | `'low'`, `'medium'`, `'high'` | How long and detailed the answers are. OpenAI recommends it over asking for brevity in the instructions. |
 
@@ -148,6 +148,7 @@ defineBot({
 - **Which values a model takes depends on the model**, and the API can't say in advance: for example, some models reject `none` or `minimal`, and older models take only `verbosity: 'medium'`. The model's page in [OpenAI's docs](https://developers.openai.com/api/docs/models) lists them. `defineBot` checks only that the value is on the lists above, so a typo fails at startup. Run `npx @boldare/askdare doctor` before you deploy a change to the model or its settings: it sends them and names a value the model rejects. In production, a rejected setting fails every turn with `bot_unavailable` ([troubleshooting](troubleshooting.md#the-assistant-is-unavailable)).
 - **Raise `limits.maxOutputTokens` with the effort.** Reasoning tokens are output tokens, so at a high effort the model can spend the whole limit thinking and answer nothing. `doctor` warns when the effort is `high` or above and `maxOutputTokens` is under 4,096.
 - **Costs:** the effort changes the output tokens of each turn more than any other setting ([Costs](costs.md#choosing-a-model)).
+- **On another provider.** On Claude from Anthropic, `reasoning.effort` takes `low`, `medium`, `high`, `xhigh` and `max`, and `verbosity` is refused at startup. On OpenRouter, `verbosity` is refused. See [Model providers](providers.md).
 
 `temperature`, `top_p`, `reasoning.summary`, `reasoning.mode` and `service_tier` are not settings: current reasoning models reject sampling parameters, and the others are left out on purpose ([ADR-0036](adr/0036-model-settings.md), decision 1). Eval runs alone can use OpenAI's Flex tier, with `createChatHandler({ eval: { serviceTier: 'flex' } })` ([Testing answers](eval.md#paying-less-flex)).
 
@@ -161,6 +162,8 @@ defineBot({
 | `identity` | `VisitorIdentity \| undefined` | The signed-in visitor, verified with `IDENTITY_SECRET`. `undefined` for anonymous visitors. See [Signed-in visitors](identity.md). |
 
 Put no secrets in instructions. Assume visitors can make the model reveal them.
+
+On a provider that checks that a conversation is append-only, such as Claude, the instructions are read once per turn. A change between turns costs the model's earlier reasoning and part of the prompt cache, so put facts that change, such as the date or a stock level, in a [tool](tools.md) ([Claude from Anthropic](providers.md#claude-from-anthropic)).
 
 ### Prompt versions
 
@@ -453,6 +456,14 @@ The library doesn't read these. `npx @boldare/askdare init`, the starter and the
 | `KV_REST_API_TOKEN` | Used when `UPSTASH_REDIS_REST_TOKEN` isn't set. |
 
 A database from the Vercel Marketplace (Upstash for Redis) sets the `KV_` names in the project. One created in the Upstash console shows the `UPSTASH_` names to copy. The store reads them on first use, not at import.
+
+### `@boldare/askdare-anthropic`
+
+| Variable | Notes |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | Read by `anthropic()` when no `apiKey` is given, on the first request. Never read when `apiKey` is given, even as `undefined` or empty. |
+
+No other variable of Anthropic's SDK takes effect: not its base URL, custom headers, log level or tracing, and no other credential. See [Claude from Anthropic](providers.md#claude-from-anthropic).
 
 ## Where to go next
 

@@ -1,8 +1,24 @@
 # Model providers
 
-askdare runs on OpenAI unless you say otherwise. From 0.9, a chat handler can run its bots through [OpenRouter](https://openrouter.ai) instead, which serves models of many companies behind one API and one key ([ADR-0042](adr/0042-provider-profiles.md)).
+askdare runs on OpenAI unless you say otherwise. From 0.9, a chat handler can run its bots through [OpenRouter](https://openrouter.ai) instead, which serves models of many companies behind one API and one key ([ADR-0042](adr/0042-provider-profiles.md)). From 0.10, it can also run them on Claude straight from Anthropic with [`@boldare/askdare-anthropic`](../packages/askdare-anthropic/README.md), on an [adapter of your own](#an-adapter-of-your-own-experimental), and with a [provider and a key per bot](#a-provider-and-a-key-per-bot) ([ADR-0047](adr/0047-native-adapters-and-state.md)).
 
-Use a model [on the list](#verified-models): we tested Claude Haiku 5.5, Claude Sonnet 5.6 and GLM 5.3. Others may work, but some fail in ways a visitor sees.
+On OpenRouter, use a model [on the list](#verified-models): we tested Claude Haiku 5.5, Claude Sonnet 5.6 and GLM 5.3. Others may work, but some fail in ways a visitor sees.
+
+[Claude straight from Anthropic](#claude-from-anthropic) isn't on that list. Its live smoke test has passed on Claude Sonnet 5.6 only, and parts of it, such as an answer that another model takes over after a refusal, haven't run live in askdare yet.
+
+## What each provider keeps
+
+Where a bot's conversations live, and what its provider keeps of each request, depend on the route:
+
+| Route | Where conversations live | What the provider keeps of a request | An EU option |
+| --- | --- | --- | --- |
+| OpenAI with the default store | At OpenAI, in your project, with no expiry. Deleting a conversation doesn't erase its messages: someone with your project's key and a message's ID can still read it ([What deleting does at OpenAI](privacy.md#what-deleting-does-at-openai)) | Stored responses for 30 days by default, and abuse-monitoring logs for up to 30 days ([Responses](privacy.md#responses)) | Not for conversations: OpenAI's residency page doesn't list `/v1/conversations` ([Keeping chat data in the EU](recipe-eu.md)) |
+| OpenAI with your own store | In your own store | No conversation and no response (`store: false`), and abuse-monitoring logs for up to 30 days. Attached files go to OpenAI Files unless `files` is set ([With your own conversation store](privacy.md#with-your-own-conversation-store)) | OpenAI's EU endpoint with an EU project ([Keeping chat data in the EU](recipe-eu.md)) |
+| OpenRouter | In your own store. OpenRouter stores no conversation unless logging is turned on in your account | Generated output for up to 48 hours unless you turn that off. By default, only upstream providers with zero data retention, except what their safety checks flag ([Where messages go](#where-messages-go)) | An EU address, on OpenRouter's Business or Enterprise plan ([Options](#options), [Keeping chat data in the EU](recipe-eu.md)) |
+| Anthropic | In your own store, since Anthropic's API keeps no conversation | Read on 2026-12-24 ([data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)): prompts and answers aren't kept by default. "Covered Models" (Fable, Mythos and Opus 5.6) need 30-day retention, unless the organisation qualifies for them with zero data retention (ZDR). Otherwise Anthropic refuses the request. Content that safety systems flag may be kept for up to 2 years, ZDR included | None. Inference runs `global` (the default) or `us`, and data at rest is in the US ([Anthropic directly](recipe-eu.md#anthropic-directly)) |
+| An [adapter of your own](#an-adapter-of-your-own-experimental) | In your own store | What its provider's terms say | What its provider's terms say |
+
+This is a developer's reading of the vendors' pages, not legal advice. See [Privacy](privacy.md) and [Compliance](compliance.md).
 
 ## Set it up
 
@@ -54,6 +70,8 @@ export const { GET, POST, DELETE } = createChatHandler({
 });
 ```
 
+`anthropic({ apiKey })` from [`@boldare/askdare-anthropic`](#claude-from-anthropic) works in a provider function as `openRouter({ apiKey })` does, with one handle per key.
+
 - **The bot's ID and nothing else.** The function gets `{ botId }` of a bot you registered, never the request, the visitor or the page, so a visitor can't steer it ([ADR-0004](adr/0004-threat-model.md)).
 - **No silent default.** A bot without a provider is never moved to another account. It answers `bot_unavailable`, and the log names the bot, never what the function threw or returned, which could hold a key:
 
@@ -70,6 +88,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **The model stays the bot's.** Model IDs differ between providers, so a bot that moves changes `model` and `provider` together.
 - **Changing a bot's key** loses its earlier reasoning and nothing else: a provider drops reasoning that another account wrote. A bot's `knowledge.vectorStoreId` must be in the project of its key. `openaiEmbedder()` keeps its own key. Files sent to OpenAI Files before the move expire there within 30 days.
 - **Restrict each key** to what askdare needs, and give it a spend limit ([ADR-0004](adr/0004-threat-model.md)): one process now holds the keys of several accounts.
+- **Keep keys out of bot definitions and out of code.** Look each one up in the function, as `keyFor` does above ([ADR-0047](adr/0047-native-adapters-and-state.md), Consequences).
 
 `openai()` takes two options:
 
@@ -100,7 +119,7 @@ With `openai()`, vector stores, web search and compaction run on its key, and so
 
 ### Voice and moderation from OpenAI
 
-OpenRouter has no transcription and no moderation. To keep `voice` and `moderation` on bots that run there, name OpenAI for them in `services` ([ADR-0047](adr/0047-native-adapters-and-state.md), decision 6):
+OpenRouter and Anthropic have no transcription and no moderation. To keep `voice` and `moderation` on bots that run there, name OpenAI for them in `services` ([ADR-0047](adr/0047-native-adapters-and-state.md), decision 6):
 
 ```ts
 import { createChatHandler, openai, openRouter } from '@boldare/askdare/next';
@@ -115,9 +134,9 @@ export const { GET, POST, DELETE } = createChatHandler({
 });
 ```
 
-- **Never implied.** An `OPENAI_API_KEY` in the environment isn't enough: a site that chose another provider would otherwise send recordings or messages to OpenAI without deciding to. Without an entry, a bot with `voice` or `moderation` on OpenRouter is refused, and the message names `services.transcription` or `services.moderation`.
+- **Never implied.** An `OPENAI_API_KEY` in the environment isn't enough: a site that chose another provider would otherwise send recordings or messages to OpenAI without deciding to. Without an entry, a bot with `voice` or `moderation` on OpenRouter, on Claude or on an adapter is refused, and the message names `services.transcription` or `services.moderation`.
 - **For every bot that uses it.** `services.transcription` transcribes the dictations of every bot with `voice`, and `services.moderation` checks the texts of every bot with `moderation`, bots on OpenAI included. A bot's provider never decides where its recordings and moderated texts go once the entry is set.
-- **`openai()` or a function.** An entry is `openai()`, with its own `apiKey` or with `OPENAI_API_KEY`. Other providers, such as `openRouter()`, are refused at startup. A function gets `{ botId }` and returns `openai()`, with the rules of a [provider function](#a-provider-and-a-key-per-bot): askdare doesn't keep its answer, and a failure answers `bot_unavailable`, with the log in the same words, `services.transcription` or `services.moderation` in place of `provider`. The transcription function runs for each dictation. The moderation function runs for each operation of a bot with `moderation` that needs a model, so a broken one stops that bot. One more failure is its own:
+- **`openai()` or a function.** An entry is `openai()`, with its own `apiKey` or with `OPENAI_API_KEY`. Other providers, such as `openRouter()` or `anthropic()`, are refused at startup. A function gets `{ botId }` and returns `openai()`, with the rules of a [provider function](#a-provider-and-a-key-per-bot): askdare doesn't keep its answer, and a failure answers `bot_unavailable`, with the log in the same words, `services.transcription` or `services.moderation` in place of `provider`. The transcription function runs for each dictation. The moderation function runs for each operation of a bot with `moderation` that needs a model, so a broken one stops that bot. One more failure is its own:
 
   | When the function | The log says |
   | --- | --- |
@@ -126,7 +145,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **What `doctor` shows.** For each bot that uses a service, a line that says where its recordings or messages go, such as `This bot's recordings go to OpenAI for transcription (services.transcription).`, then that service's checks with its own key: the transcription model and one second of silence, or one free moderation request.
 - **Costs.** Transcription is billed to the key of `services.transcription`. Moderation is free.
 - **When the moderation request fails**, the message passes with one log line, as for a bot on OpenAI ([Guardrails](guardrails.md)). When an entry can't give a key, such as `openai({ apiKey: '' })`, what needs it answers `bot_unavailable` before anything is sent: each dictation, or each operation of a bot with `moderation`.
-- **Web search isn't a service.** OpenAI runs it inside its own model's call, so a bot on OpenRouter can't borrow it. Write a tool instead.
+- **Web search isn't a service.** OpenAI runs it inside its own model's call, so a bot on OpenRouter or on Claude can't borrow it. Write a tool instead.
 - **Embeddings don't change.** `openaiEmbedder()` keeps its own key, and each search of your documents still goes to the provider that embeds it.
 
 ### A fallback model
@@ -254,6 +273,130 @@ In development the chat shows the reason; otherwise look in the server log or `o
 A rate limit or an outage shows visitors "The assistant is temporarily unavailable. Please try again." With [`fallback`](#a-fallback-model), another model answers such a turn instead, when nothing had reached the visitor yet. See [status.openrouter.ai](https://status.openrouter.ai). A 503 that keeps coming back can also mean that no upstream provider meets your `routing`; the log says so.
 
 **A guardrail of your OpenRouter account that blocks content** (its prompt injection check or a content filter set to *block*) shows visitors "This message cannot be processed." The log says that a guardrail blocked it, never what it found. The blocked message stays in the history, but askdare leaves it, with its page description and files, out of every later request: OpenRouter checks the whole conversation again each time, and it would block the rest. The conversation goes on with the visitor's next message. A block after a tool call is different, since it can be about what the tool returned: then nothing is left out, and if the next messages are blocked too, the visitor needs a new conversation. If your tools or knowledge return text that trips the check, set the guardrail to *redact* or *flag*.
+
+## Claude from Anthropic
+
+[`@boldare/askdare-anthropic`](../packages/askdare-anthropic/README.md) runs bots on Claude straight from Anthropic's Messages API, under your own contract with Anthropic ([ADR-0047](adr/0047-native-adapters-and-state.md)). It is an [adapter](#an-adapter-of-your-own-experimental) on askdare's model port, which is experimental until 1.0: a minor release may change it.
+
+What has run, and what hasn't:
+
+- The package's tests run against a fake of Anthropic's API, built from streams recorded in spike S15.
+- Its live smoke test passed on Claude Sonnet 5.6 on 28 and 29 December 2026. The release checklist runs it again on Sonnet or Opus before a release that changes the add-on.
+- It isn't on the [verified list](#verified-models).
+- Not confirmed yet: a real refusal, Anthropic's wording for a prompt that is too long, and output at high effort. No prompt of the live test is meant to be refused, so an answer that another model takes over with `refusalFallback` hasn't run live.
+
+### Use it
+
+1. **Install the package:** `npm install @boldare/askdare-anthropic`.
+2. **Keep conversations in your own store,** such as Postgres ([Own your data](own-your-data.md)). Anthropic's API keeps no conversation, so askdare sends each one whole.
+3. **Create a key** in the Claude Console, in a workspace of its own with a spend limit, and put it in `ANTHROPIC_API_KEY`, in `.env.local` and at your host.
+4. **Pass `provider: anthropic()`,** and give each bot its Claude model and `model.reasoning.effort`. The package names no model, and Anthropic's docs advise setting the effort, since the default is `medium` on some models and `high` on others.
+
+```ts
+// app/api/chat/[...askdare]/route.ts
+import { anthropic } from '@boldare/askdare-anthropic';
+import { postgresConversations } from '@boldare/askdare-postgres';
+import { createChatHandler } from '@boldare/askdare/next';
+import { bots } from '@/askdare.config';
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  conversations: postgresConversations(),
+  provider: anthropic(), // ANTHROPIC_API_KEY, read on the first request
+});
+```
+
+```ts
+defineBot({
+  id: 'support',
+  model: { id: 'claude-sonnet-5-6', reasoning: { effort: 'low' } },
+  instructions: 'You answer questions about our product.',
+});
+```
+
+5. **Run `npx @boldare/askdare doctor`.** It checks the key and each bot's model through Anthropic's free models endpoint. Then it makes one free token count with a `system` message in it, which finds an account without credits and a model that refuses such messages. It also reads each bot's instructions twice, at least a second apart, and warns when they differ.
+
+`doctor`'s environment check doesn't know `ANTHROPIC_API_KEY` yet. Against an app on this machine, it fails with `OPENAI_API_KEY is not set.` when neither `OPENAI_API_KEY` nor `OPENROUTER_API_KEY` is set. The checks of Claude still run, but `doctor` then reports a problem and exits with an error.
+
+For some bots only, or with a key per bot, return `anthropic({ apiKey })` from a [provider function](#a-provider-and-a-key-per-bot).
+
+### Its options
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `apiKey` | `process.env.ANTHROPIC_API_KEY` | Read on the first request. A key given here is the only one used. Given but `undefined` or empty, the bot answers `bot_unavailable`, and `ANTHROPIC_API_KEY` is never read |
+| `baseURL` | `https://api.anthropic.com` | An https URL, or http on this machine, with no user, password or query. `ANTHROPIC_BASE_URL` is never read |
+| `models` | none | Settings by model ID, for the models that need any. See below |
+
+| Key in `models` | Default | Meaning |
+| --- | --- | --- |
+| `replies` | `'before'` | When a bot with `widget.replies: 'suggest'` may offer reply options: `'before'` its answer, or `'off'`. `'after'` is refused: asked for options after the answer, Sonnet and Opus lost 7 of 10 answers in spike S15 |
+| `structuredOutputs` | `false` | `true` lets the model grade [eval runs](eval.md) (`eval.grader`). Mark only models whose structured outputs you checked |
+| `refusalFallback` | `false` | `true` lets Anthropic retry a refusal of this model on the model it recommends. It is a beta of Anthropic's API. See below |
+
+A bad option, an unknown one included, throws a `TypeError` when `anthropic()` is called, without printing the key.
+
+### What a bot on Claude can't use
+
+`createChatHandler` refuses these at startup. With a provider function, the bot answers `bot_unavailable` from its first message instead, except without a conversation store or with attachments but no `files`: a provider function needs those at startup anyway.
+
+- no conversation store of your own
+- `knowledge.vectorStoreId` and `webSearch`
+- `moderation` and `voice`, unless [`services`](#voice-and-moderation-from-openai) names a provider for them
+- `attachments` without `files`
+- `limits.compactAt`. Bound conversations with `limits.maxTurns`.
+- `eval.serviceTier`
+- `eval.grader` on a model without `structuredOutputs: true`
+- `model.verbosity`, and an effort Claude doesn't take. `model.reasoning.effort` takes `low`, `medium`, `high`, `xhigh` and `max`.
+
+### What is different on Claude
+
+- **Reply options come before the answer.** On Sonnet and Opus that is one more call on the turns that offer them, about 1 s in spike S15, which measured it with a throwaway adapter.
+- **Prompt caching is on,** with Anthropic's 5-minute lifetime.
+- **Instructions are read once per turn.** Instructions that change between turns, such as a date or a stock level, cost Claude's earlier reasoning and part of the cache. Put facts that change in a [tool](tools.md) ([ADR-0047](adr/0047-native-adapters-and-state.md), decision 3). Outside production, the adapter warns once per handle and model.
+- **A declined turn is left out of later requests,** since Claude keeps refusing a conversation while it holds one. History still shows it.
+- **`refusalFallback`** lets Anthropic hand a declined turn to another Claude model, possibly an older or smaller one. It is a beta of Anthropic's API, off by default, and an answer that another model takes over hasn't run live. Haiku 5.5 has no fallback, and `doctor` finds that. See [Another try after a refusal](../packages/askdare-anthropic/README.md#another-try-after-a-refusal).
+- **Your store keeps Claude's own content** beside each answer, thinking included, and deletes it with the conversation. In spike S15, with a throwaway adapter, a 20-turn conversation took 79 to 106 KB, 58 to 75 KB of it Claude's content.
+- **Attachments, knowledge and the grader** have their own rules: see the README's [Attachments](../packages/askdare-anthropic/README.md#attachments), [Knowledge](../packages/askdare-anthropic/README.md#knowledge) and [Grading eval runs](../packages/askdare-anthropic/README.md#grading-eval-runs).
+
+### Its key
+
+- **`ANTHROPIC_API_KEY` is read only without `apiKey`,** on the first request, so `next build` needs no key.
+- **None of the SDK's other environment variables apply:** not its base URL, custom headers, log level or tracing, and no other credential.
+- **Only known headers go out:** the SDK's own, the API version and the key, and for a model with `refusalFallback` one beta header.
+- **The address must be https,** or http on this machine. A request to another address never leaves, and redirects aren't followed.
+- **The key lives in the handle's closure.** Printing the handle shows none, and nothing askdare logs or reports does.
+
+### What Anthropic keeps
+
+- **Prompts and answers,** as Anthropic's [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) page read on 2026-12-24: not kept by default. "Covered Models" (Fable, Mythos and Opus 5.6) need 30-day retention, unless the organisation qualifies for them with zero data retention (ZDR). Otherwise Anthropic refuses the request: the bot answers `bot_unavailable`, and the log names data retention among what to check.
+- **Flagged content.** What Anthropic's safety systems flag may be kept for up to 2 years, ZDR included.
+- **No EU region.** Inference runs `global` or `us`, and data at rest is in the US. askdare sends no region, so Anthropic's default, `global`, applies. See [Anthropic directly](recipe-eu.md#anthropic-directly).
+- **Files go inline** from your file store, never to Anthropic's Files API.
+- **The end user's pseudonym** goes as `metadata.user_id`: the same HMAC OpenAI gets as `safety_identifier`, never an ID or an e-mail.
+- **With `refusalFallback`,** the model that answers works under its own data retention.
+- **OpenAI may still be involved.** With `services` and `openaiEmbedder()`, OpenAI gets the dictations, moderated texts and searches of your documents that those send.
+
+More in [With Anthropic](privacy.md#with-anthropic).
+
+### What Claude costs
+
+- **No `costUsd`.** Anthropic returns tokens, not a charge.
+- **Set `prices`** for the [dashboard](admin.md#4-add-the-dashboard), for each model, with `cachedInput` and `cacheWrite` ([the admin README](../packages/askdare-admin/README.md)). Without `cacheWrite`, cache writes are priced as plain input, 20 % below what Claude charges for them.
+- **Haiku 5.5 costs five times more for prompts above 100,000 tokens,** which daily totals can't show ([ADR-0047](adr/0047-native-adapters-and-state.md), decision 8).
+- **With `refusalFallback`,** every attempt is billed at its own model's price, and `usageByModel` gives each model's part. Set `prices` for the models Anthropic may fall back to as well.
+- **What a chat costs.** In spike S15, with a throwaway adapter and at list prices, a 20-turn conversation cost 0.0035 USD on Haiku 5.5, 0.056 on Sonnet 5.6 and 0.19 on Opus 5.6.
+
+Budgets and limits are in [Costs](costs.md).
+
+### When Claude fails
+
+- A bad key, an unknown model, an account without credits, a spend limit or a retention the model needs: `bot_unavailable`, and the log says what to check.
+- A rate limit, an overload or a server error: "The assistant is temporarily unavailable. Please try again." With [`fallback`](#a-fallback-model), another model answers such a turn instead, when nothing had reached the visitor yet.
+- A conversation too long for the model: "This conversation is too long. Please start a new one."
+- Claude declines: the usual text for a refusal, and later requests leave that turn out.
+
+Errors are logged with their kind, status, code and request ID, never with Anthropic's message, which can quote the request. Every case is in the README's [Errors](../packages/askdare-anthropic/README.md#errors) table.
 
 ## Verified models
 
