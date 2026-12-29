@@ -6,15 +6,20 @@
 import { z } from 'zod';
 import { dayOf } from '../admin/bounds';
 import type { AdminDashboard } from '../admin/dashboard';
-import type { AdminConversationSummary, AdminStore } from '../admin/port';
+import type { AdminConversationSummary, AdminLiveChat, AdminStore } from '../admin/port';
 import { type Bot, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
 import { hasVersion, instructionsFor, versionNames } from '../bot/versions';
 import { itemHistory } from '../conversations/history';
 import type { ConversationInfo, ConversationStoreCheck } from '../conversations/port';
-import { historyReader } from '../conversations/provider-history';
+import {
+  type HistoryPage,
+  type HistoryPosition,
+  historyReader,
+} from '../conversations/provider-history';
 import { AskdareError, clientLeft, toAskdareError } from '../errors';
 import type { EvalCase } from '../eval/format';
+import { personName } from '../handoff/live';
 import type { ChatHandoffReport } from '../handoff/report';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
 import { EVAL_PROTOCOL } from '../protocol/eval';
@@ -23,17 +28,18 @@ import type { AdminGrant } from '../security/tokens';
 import { transcriptModels } from './admin-models';
 import type { AdminWriter } from './admin-records';
 import {
-  ACTION_ROLES,
   type AdminAccess,
   type AdminAllow,
   type AdminRole,
+  actionRole,
   hasRole,
   inScope,
+  LIVE_ACTIONS,
   readAllow,
   SECRET_ACCESS,
   scopedReads,
 } from './admin-roles';
-import type { ConsoleLive } from './console-live';
+import type { ChatConsoleAction, ConsoleLive } from './console-live';
 import { createEvalRoute, type EvalRoute, resolveEvalOptions } from './eval';
 import { explain } from './explain';
 import type { HandlerConfig } from './handler';
@@ -139,6 +145,35 @@ const anyBody = z.unknown();
 /** Pages of 👎 ratings a review reads to find its conversation's (ADR-0035, decision 2). */
 const RATING_PAGES = 5;
 const doctorBody = z.object({ stream: z.boolean().optional() });
+/** A live chat in the console (ADR-0055): its conversation's reference and its target. */
+const liveReference = z.string().min(1).max(4096);
+const liveTarget = z.string().min(1).max(128);
+const liveBody = z.object({
+  chat: z
+    .object({
+      reference: liveReference,
+      target: liveTarget,
+      after: z.string().min(1).max(256).optional(),
+    })
+    .optional(),
+});
+const livePageBody = z.object({ reference: liveReference, cursor: z.string().min(1).max(4096) });
+const liveChatBody = z.object({ reference: liveReference, target: liveTarget });
+const liveReplyBody = liveChatBody.extend({
+  id: z.string().min(16).max(64),
+  // j2's `reply` checks the 4,000 characters after cleaning the text.
+  text: z.string().max(16_000),
+});
+const liveAttendBody = z.object({ taking: z.boolean() });
+const renewBody = z.object({});
+/** A poll's reads, and each write of a live action, end after this. */
+const LIVE_DEADLINE_MS = 10_000;
+/** `overdue` reads again what is past its timeout within this, so a poll still answers in time. */
+const OVERDUE_DEADLINE_MS = 5_000;
+/** The page marks that someone takes chats once a minute, and a mark lapses after three. */
+const ATTEND_MS = 180_000;
+/** The live list's entries one read gives at most. */
+const LIVE_LIST_LIMIT = 100;
 
 /** What the console's doctor streams while it runs: the shared store checks, then each bot's own. */
 export type DoctorProgress =
@@ -172,10 +207,17 @@ export function consoleHandoffFrame(report: ChatHandoffReport): ConsoleHandoffFr
   };
 }
 
-/** Where a handoff or a form happened under an answer, without the handles that would act on it. */
-function reviewMarkers(message: HistoryMessage): Record<string, unknown> {
+/**
+ * Where a handoff or a form happened under an answer, without the handles that would act on it,
+ * and who wrote a message in a live chat: a person, or the visitor to a person.
+ */
+function reviewMarkers(
+  message: HistoryMessage,
+  toPerson: ReadonlySet<string> | undefined,
+): Record<string, unknown> {
   return {
     ...(message.author ? { author: message.author } : {}),
+    ...(toPerson?.has(message.id) ? { author: 'visitor' } : {}),
     ...(message.author && message.name ? { name: message.name } : {}),
     ...(message.handoff ? { handoff: message.handoff.state } : {}),
     ...(message.forms?.length
@@ -571,6 +613,28 @@ export function createAdminConsole(
   const sameScope = (a: AdminAccess, b: AdminAccess): boolean =>
     a.role === b.role && JSON.stringify(a.bots ?? null) === JSON.stringify(b.bots ?? null);
 
+  const live = dependencies.live;
+
+  /**
+   * The bots whose live chats a session may answer (ADR-0055, decision 4): those of its scope with
+   * `handoff.live`, when its role is at least `admin.console.live.role`. None for anyone else.
+   */
+  const liveBotsOf = (access: AdminAccess): readonly string[] =>
+    live && hasRole(access.role, live.options.role)
+      ? live.bots.filter((id) => inScope(access, id))
+      : [];
+
+  /**
+   * When the session ends, in Unix seconds, from the current options: `sessionHours` after its
+   * start for a session that may answer and renew, else when its token ends.
+   */
+  const sessionEnd = (session: Session): number => {
+    const hours = live?.options.sessionHours;
+    return hours === undefined || hours === false || liveBotsOf(session).length === 0
+      ? session.expiresAt
+      : session.startedAt + hours * 3600;
+  };
+
   /**
    * The session behind the request's Bearer token, still valid for the current configuration: a
    * rotated secret, or a user removed from `allow` or given another role or bots, ends it here.
@@ -591,6 +655,10 @@ export function createAdminConsole(
     ) {
       throw new AskdareError('unauthorized');
     }
+    // A token renewed under a higher `sessionHours` still ends with the session.
+    if (Math.floor(Date.now() / 1000) >= sessionEnd(session)) {
+      throw new AskdareError('session_expired');
+    }
     return session;
   };
 
@@ -608,6 +676,7 @@ export function createAdminConsole(
     const body = await readJson(request, signInBody);
     const tokens = await config.tokens();
     let subject: string | undefined;
+    let name: string | undefined;
     if ('secret' in body) {
       const secret = consoleConfig.secret();
       if (secret !== undefined && (await sameSecret(body.secret, secret))) subject = 'secret';
@@ -618,6 +687,8 @@ export function createAdminConsole(
         : undefined;
       if (result?.ok && allow.has(result.verified.identity.id)) {
         subject = `user:${result.verified.identity.id}`;
+        // Only live chat shows it, to colleagues and maybe to the visitor (ADR-0055, decision 4).
+        if (live) name = personName(result.verified.identity.name);
       }
     }
     const current = subject === undefined ? undefined : await currentAccess(allow, subject);
@@ -628,7 +699,10 @@ export function createAdminConsole(
       fingerprint: current.fingerprint,
       role: access.role,
       ...(access.bots === undefined ? {} : { bots: access.bots }),
+      ...(name === undefined ? {} : { name }),
     });
+    const session: Session = { ...issued.grant, expiresAt: issued.expiresAt };
+    const liveBots = liveBotsOf(session);
     return json({
       token: issued.token,
       expiresAt: issued.expiresAt,
@@ -645,6 +719,16 @@ export function createAdminConsole(
       store: writer ? { name: writer.store.name, transcripts: writer.transcripts } : null,
       retentionDays: admin.retentionDays,
       dashboard: dashboard !== undefined && writer !== undefined,
+      ...(live && liveBots.length > 0
+        ? {
+            live: {
+              bots: liveBots,
+              checkSeconds: live.options.checkSeconds,
+              ...(live.options.sessionHours === false ? {} : { endsAt: sessionEnd(session) }),
+              ...(name === undefined ? {} : { name }),
+            },
+          }
+        : {}),
     });
   };
 
@@ -677,7 +761,7 @@ export function createAdminConsole(
     (await config.tokens()).sealAdminReference(
       conversationId,
       session.session,
-      session.expiresAt,
+      sessionEnd(session),
       version,
     );
 
@@ -975,8 +1059,9 @@ export function createAdminConsole(
   };
 
   /**
-   * The conversation store's latest history page, and whether the playground made the
-   * conversation (its owner is an admin); undefined for an unknown conversation.
+   * The conversation store's latest history page, the visitor's messages to a person on it, and
+   * whether the playground made the conversation (its owner is an admin); undefined for an unknown
+   * conversation.
    */
   const readHistory = async (
     id: string,
@@ -984,7 +1069,12 @@ export function createAdminConsole(
     /** The conversation store's answer, when the caller already asked it. */
     known?: { readonly info: ConversationInfo | undefined },
   ): Promise<
-    { readonly messages: readonly HistoryMessage[]; readonly console: boolean } | undefined
+    | {
+        readonly messages: readonly HistoryMessage[];
+        readonly toPerson: ReadonlySet<string> | undefined;
+        readonly console: boolean;
+      }
+    | undefined
   > => {
     const info = known ? known.info : await config.conversations.info(id, signal);
     const bot = info ? config.bots.find((candidate) => candidate.id === info.botId) : undefined;
@@ -997,7 +1087,11 @@ export function createAdminConsole(
       // A reviewer sees the names kept, which only a bot with `handoff.live.names` keeps.
       names: true,
     });
-    return { messages: history.messages, console: info.owner?.startsWith('admin:') === true };
+    return {
+      messages: history.messages,
+      toPerson: history.toPerson,
+      console: info.owner?.startsWith('admin:') === true,
+    };
   };
 
   /**
@@ -1037,23 +1131,39 @@ export function createAdminConsole(
           );
     if (records.length > 0) {
       // Best effort: a review without the markers is still a review.
+      const toPerson = read.history?.toPerson;
       const marked = new Map(
         (read.history?.messages ?? []).map(
-          (message) => [message.id, reviewMarkers(message)] as const,
+          (message) => [message.id, reviewMarkers(message, toPerson)] as const,
         ),
       );
-      // A live chat's messages from people have no record: each goes after the answer before it.
-      const people = new Map<string, { text: string; name?: string }[]>();
+      // A live chat's messages, a person's and the visitor's to them, have no record: each goes
+      // after the recorded answer before it.
+      type LiveMessage =
+        | { readonly author: 'person'; readonly text: string; readonly name?: string }
+        | { readonly author: 'visitor'; readonly text: string };
+      const liveAfter = new Map<string, LiveMessage[]>();
       const recorded = new Set(records.flatMap((record) => (record.itemId ? [record.itemId] : [])));
       let after: string | undefined;
       for (const message of read.history?.messages ?? []) {
-        if (recorded.has(message.id)) after = message.id;
-        else if (message.author === 'person' && after !== undefined) {
-          const list = people.get(after) ?? [];
-          list.push(
-            message.name ? { text: message.text, name: message.name } : { text: message.text },
-          );
-          people.set(after, list);
+        if (recorded.has(message.id)) {
+          after = message.id;
+          continue;
+        }
+        const entry: LiveMessage | undefined =
+          message.author === 'person'
+            ? {
+                author: 'person',
+                text: message.text,
+                ...(message.name ? { name: message.name } : {}),
+              }
+            : toPerson?.has(message.id)
+              ? { author: 'visitor', text: message.text }
+              : undefined;
+        if (entry && after !== undefined) {
+          const list = liveAfter.get(after) ?? [];
+          list.push(entry);
+          liveAfter.set(after, list);
         }
       }
       const modelOf = await transcriptModels(store, records, request.signal);
@@ -1073,8 +1183,8 @@ export function createAdminConsole(
           ...(models[index] === undefined ? {} : { model: models[index] }),
           ...(record.itemId ? marked.get(record.itemId) : {}),
           ...(record.itemId ? rated.marks.get(record.itemId) : {}),
-          ...(record.itemId && people.has(record.itemId)
-            ? { people: people.get(record.itemId) }
+          ...(record.itemId && liveAfter.has(record.itemId)
+            ? { live: liveAfter.get(record.itemId) }
             : {}),
         })),
         ...(rated.signedIn ? { signedIn: true } : {}),
@@ -1097,7 +1207,7 @@ export function createAdminConsole(
         text: message.text,
         attachments: message.attachments,
         citations: message.citations,
-        ...reviewMarkers(message),
+        ...reviewMarkers(message, history.toPerson),
         ...(message.role === 'assistant' && !message.author ? rated.marks.get(message.id) : {}),
       })),
       ...(rated.signedIn ? { signedIn: true } : {}),
@@ -1141,6 +1251,321 @@ export function createAdminConsole(
       if (signal.aborted) throw error;
       return { marks: new Map(), signedIn: false };
     }
+  };
+
+  /** Live chat for a session that may answer, with its live bots; `404` for anyone else. */
+  const answering = (
+    session: Session,
+  ): { readonly live: ConsoleLive; readonly bots: readonly string[] } => {
+    const bots = liveBotsOf(session);
+    if (!live || bots.length === 0) throw new AskdareError('not_found');
+    return { live, bots };
+  };
+
+  /** One deadline for every read of a live request, so a poll answers within 10 seconds. */
+  const readSignal = (request: Request): AbortSignal =>
+    AbortSignal.any([request.signal, AbortSignal.timeout(LIVE_DEADLINE_MS)]);
+  /** A write's own deadline, not the request's: a page that leaves still gets it done. */
+  const writeSignal = (): AbortSignal => AbortSignal.timeout(LIVE_DEADLINE_MS);
+
+  /**
+   * The conversation behind a live action's reference, with its bot read from the conversation
+   * store, never from a list entry: `404` unless it is one of the session's live bots. Without
+   * `bot` when the store no longer has the conversation.
+   */
+  const liveConversation = async (
+    session: Session,
+    bots: readonly string[],
+    reference: string,
+    signal: AbortSignal,
+  ): Promise<{ readonly id: string; readonly bot?: Bot }> => {
+    const id = await openReference(session, reference);
+    const info = await config.conversations.info(id, signal);
+    if (!info) return { id };
+    const bot = findBot(info.botId);
+    if (!bots.includes(bot.id)) throw new AskdareError('not_found');
+    return { id, bot };
+  };
+
+  /** The list's entry of a chat, among the entries of `bots`. */
+  const listed = async (
+    chats: ConsoleLive['chats'],
+    bots: readonly string[],
+    id: string,
+    target: string,
+    signal: AbortSignal,
+  ): Promise<AdminLiveChat | undefined> =>
+    (await chats.list({ bots, limit: LIVE_LIST_LIMIT }, signal)).find(
+      (entry) => entry.conversationId === id && entry.target === target,
+    );
+
+  /**
+   * Takes a chat whose conversation the store no longer has off the session's list. Only a missed
+   * entry would otherwise stay there until the retention ends.
+   */
+  const forget = async (
+    chats: ConsoleLive['chats'],
+    bots: readonly string[],
+    id: string,
+    target: string,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    if (await listed(chats, bots, id, target, signal)) {
+      await chats.remove(id, target, writeSignal());
+    }
+  };
+
+  /**
+   * Tells `onAction` of an action on a live chat, never with its text, and never awaited by the
+   * answer: neither a throw nor a rejection reaches it, and `report` hears the error's class name.
+   */
+  const announce = (
+    action: ChatConsoleAction['action'],
+    session: Session,
+    bot: string,
+    conversationId: string,
+  ): void => {
+    const onAction = live?.options.onAction;
+    if (!onAction) return;
+    const event: ChatConsoleAction = {
+      action,
+      ...(session.subject.startsWith('user:')
+        ? { subject: session.subject.slice('user:'.length) }
+        : {}),
+      bot,
+      conversationId,
+      at: Date.now(),
+    };
+    const work = Promise.resolve()
+      .then(() => onAction(event))
+      .catch((error: unknown) => {
+        report(
+          new AskdareError('internal_error', {
+            message: `admin.console.live.onAction failed: ${hookError(error)}.`,
+          }),
+        );
+      });
+    config.waitUntil?.(work);
+  };
+
+  /**
+   * One message of a live chat's thread: what the review shows of it, its live notices, and the
+   * model's reason and summary under the answer that asked for a person. No handles, options,
+   * cards or avatars.
+   */
+  const threadMessage = (message: HistoryMessage, page: HistoryPage): Record<string, unknown> => {
+    const asked = page.asked?.get(message.id);
+    return {
+      id: message.id,
+      role: message.role,
+      text: message.text,
+      attachments: message.attachments,
+      citations: message.citations,
+      ...reviewMarkers(message, page.toPerson),
+      ...(message.notices?.length ? { notices: message.notices } : {}),
+      ...(asked
+        ? { asked: { reason: asked.reason, ...(asked.summary ? { summary: asked.summary } : {}) } }
+        : {}),
+    };
+  };
+
+  /** A page of a live chat's thread, as the review reads it, and the cursor of the older one. */
+  const threadPage = async (
+    bot: Bot,
+    id: string,
+    signal: AbortSignal,
+    before?: HistoryPosition,
+  ): Promise<{ readonly page: HistoryPage; readonly before?: string }> => {
+    const read = historyReader(config.conversations) ?? itemHistory(config.conversations);
+    const page = await read(id, {
+      signal,
+      before,
+      checked: checksOutput(bot.guardrails),
+      knowledge: bot.knowledge?.index,
+      names: true,
+    });
+    if (!page.next) return { page };
+    const tokens = await config.tokens();
+    const cursor = await tokens.issueHistoryCursor(bot.id, { conversationId: id, ...page.next });
+    return { page, before: cursor.token };
+  };
+
+  /**
+   * The console's poll (ADR-0055, decision 7): the live chats of the session's bots, corrected
+   * where past their timeouts, and, for the open chat, what is new on its latest page. Sealed
+   * references stand for conversations: no conversation ID is in the answer.
+   */
+  const pollLive = async (request: Request, session: Session): Promise<Response> => {
+    const { live, bots } = answering(session);
+    const body = await readJson(request, liveBody);
+    const reads = readSignal(request);
+    const listing = (async () =>
+      live.overdue(
+        await live.chats.list({ bots, limit: LIVE_LIST_LIMIT }, reads),
+        AbortSignal.any([reads, AbortSignal.timeout(OVERDUE_DEADLINE_MS)]),
+      ))();
+    const open = body.chat
+      ? (async (chat) => {
+          const { id, bot } = await liveConversation(session, bots, chat.reference, reads);
+          return { id, read: bot && (await threadPage(bot, id, reads)) };
+        })(body.chat)
+      : undefined;
+    const [entries, opened] = await Promise.all([listing, open]);
+    const chats = await Promise.all(
+      entries.map(async (entry) => ({
+        reference: await seal(session, entry.conversationId),
+        target: entry.target,
+        bot: entry.bot,
+        state: entry.state,
+        openedAt: entry.openedAt,
+        activityAt: entry.activityAt,
+        ...(entry.by ? { by: entry.by } : {}),
+      })),
+    );
+    if (!body.chat || !opened) return json({ chats });
+    if (!opened.read) return json({ chats, chat: { state: 'deleted', messages: [] } });
+    const { target, after } = body.chat;
+    const { page, before } = opened.read;
+    const state =
+      entries.find((entry) => entry.conversationId === opened.id && entry.target === target)
+        ?.state ?? 'ended';
+    const from = after === undefined ? -1 : page.messages.findIndex(({ id }) => id === after);
+    // From `after` on, that message included: a notice added to it reaches the page.
+    const chat =
+      from === -1
+        ? {
+            state,
+            messages: page.messages.map((message) => threadMessage(message, page)),
+            reset: true,
+            ...(before ? { before } : {}),
+          }
+        : {
+            state,
+            messages: page.messages.slice(from).map((message) => threadMessage(message, page)),
+          };
+    return json({ chats, chat });
+  };
+
+  /** An older page of a live chat's thread, from the cursor of the newer one. */
+  const pageLive = async (request: Request, session: Session): Promise<Response> => {
+    const { bots } = answering(session);
+    const body = await readJson(request, livePageBody);
+    const reads = readSignal(request);
+    const { id, bot } = await liveConversation(session, bots, body.reference, reads);
+    if (!bot) throw new AskdareError('not_found');
+    const tokens = await config.tokens();
+    const cursor = await tokens.verifyHistoryCursor(body.cursor, bot.id);
+    // Bound to the reference's conversation, as `POST /history` binds it to the visitor's.
+    if (cursor.conversationId !== id) {
+      throw new AskdareError('invalid_input', {
+        message: 'The history cursor is invalid. Load the history again.',
+      });
+    }
+    const { page, before } = await threadPage(bot, id, reads, {
+      before: cursor.before,
+      skip: cursor.skip,
+    });
+    return json({
+      messages: page.messages.map((message) => threadMessage(message, page)),
+      ...(before ? { before } : {}),
+    });
+  };
+
+  /** A reply from the console, stored by j2's `reply` with the session's name and subject. */
+  const replyLive = async (request: Request, session: Session): Promise<Response> => {
+    const { live, bots } = answering(session);
+    const body = await readJson(request, liveReplyBody);
+    const reads = readSignal(request);
+    const { id, bot } = await liveConversation(session, bots, body.reference, reads);
+    if (!bot) {
+      await forget(live.chats, bots, id, body.target, reads);
+      return json({ outcome: 'deleted' });
+    }
+    // The entry before the reply says whether it joins the chat. Two people replying at once may
+    // both be reported as joining.
+    let joins = false;
+    try {
+      joins = (await listed(live.chats, [bot.id], id, body.target, reads))?.state === 'waiting';
+    } catch (error) {
+      report(
+        new AskdareError('internal_error', {
+          message: `The list of live chats could not be read before a reply: ${hookError(error)}.`,
+        }),
+      );
+    }
+    const outcome = await live.reply(bot, id, {
+      id: body.id,
+      target: body.target,
+      text: body.text,
+      name: session.name,
+      subject: session.subject,
+    });
+    if (outcome === 'stored') {
+      if (joins) announce('join', session, bot.id, id);
+      announce('reply', session, bot.id, id);
+    }
+    return json({ outcome });
+  };
+
+  /** Ends a live chat from the console, through j2's `end`. */
+  const endLive = async (request: Request, session: Session): Promise<Response> => {
+    const { live, bots } = answering(session);
+    const body = await readJson(request, liveChatBody);
+    const reads = readSignal(request);
+    const { id, bot } = await liveConversation(session, bots, body.reference, reads);
+    if (!bot) {
+      await forget(live.chats, bots, id, body.target, reads);
+      return json({ outcome: 'deleted' });
+    }
+    const outcome = await live.end(bot, id, { target: body.target });
+    // Also for a chat that had just ended, which `end` answers alike.
+    if (outcome === 'ended') announce('end', session, bot.id, id);
+    return json({ outcome });
+  };
+
+  /** Takes a missed chat off the list. A waiting or live one stays, `open`. */
+  const doneLive = async (request: Request, session: Session): Promise<Response> => {
+    const { live, bots } = answering(session);
+    const body = await readJson(request, liveChatBody);
+    const reads = readSignal(request);
+    const { id, bot } = await liveConversation(session, bots, body.reference, reads);
+    if (!bot) {
+      await forget(live.chats, bots, id, body.target, reads);
+      return json({ outcome: 'gone' });
+    }
+    const entry = await listed(live.chats, [bot.id], id, body.target, reads);
+    if (!entry) return json({ outcome: 'gone' });
+    if (entry.state !== 'missed') return json({ outcome: 'open' });
+    await live.chats.remove(id, body.target, writeSignal());
+    announce('done', session, bot.id, id);
+    return json({ outcome: 'done' });
+  };
+
+  /**
+   * Says that the session takes chats for its live bots (ADR-0055, decision 6). The page marks it
+   * once a minute, so a mark lapses after three. `taking: false` ends it at once.
+   */
+  const attendLive = async (request: Request, session: Session): Promise<Response> => {
+    const { live, bots } = answering(session);
+    const body = await readJson(request, liveAttendBody);
+    const tokens = await config.tokens();
+    // Per session: two tabs, or two people with ADMIN_SECRET, count apart.
+    const who = await tokens.pseudonym(`console-attend:${session.session}`);
+    const until = body.taking ? Date.now() + ATTEND_MS : Date.now();
+    await live.chats.attend(who, bots, until, writeSignal());
+    return json(body.taking ? { taking: true, until } : { taking: false });
+  };
+
+  /**
+   * The next token of a session that may answer (ADR-0055, decision 4), up to its end. `authorize`
+   * has run every check of a sign-in but the credential, so the sign-in limits don't count it.
+   */
+  const renewSession = async (request: Request, session: Session): Promise<Response> => {
+    answering(session);
+    await readJson(request, renewBody);
+    const tokens = await config.tokens();
+    const issued = await tokens.renewAdmin(session, sessionEnd(session));
+    return json({ token: issued.token, expiresAt: issued.expiresAt });
   };
 
   /**
@@ -1278,7 +1703,7 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
     });
   };
 
-  /** The console's actions; `ACTION_ROLES` says who may run each. */
+  /** The console's actions; `actionRole` says who may run each. */
   const actions: Readonly<
     Record<string, (request: Request, session: Session) => Promise<Response> | Response>
   > = {
@@ -1291,7 +1716,20 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
     'delete-conversation': deleteAny,
     cases: listCases,
     'run-case': runCase,
+    live: pollLive,
+    'live-page': pageLive,
+    'live-reply': replyLive,
+    'live-end': endLive,
+    'live-done': doneLive,
+    'live-attend': attendLive,
+    renew: renewSession,
   };
+
+  /** A live action needs a live bot in the scope, and `renew` a `sessionHours` too. */
+  const mayRun = (action: string, session: Session): boolean =>
+    !LIVE_ACTIONS.includes(action) ||
+    (liveBotsOf(session).length > 0 &&
+      (action !== 'renew' || live?.options.sessionHours !== false));
 
   const route = async (request: Request, path: string, method: string): Promise<Response> => {
     const allow = checkSetup();
@@ -1305,8 +1743,8 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
       if (api?.[1]) {
         const session = await authorize(request, allow);
         const [, action, sub] = api;
-        // The permission table (ADR-0034, decision 2), checked before an action reads its body. A
-        // role too low answers as an action that doesn't exist.
+        // The permission table (ADR-0034, decision 2) and live chat's role (ADR-0055), checked
+        // before an action reads its body. A role too low answers as an action that doesn't exist.
         if (sub !== undefined) {
           if (
             action === 'dashboard' &&
@@ -1315,10 +1753,12 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
           ) {
             return runDashboard(request, session, sub);
           }
-        } else if (Object.hasOwn(actions, action) && Object.hasOwn(ACTION_ROLES, action)) {
-          const least = ACTION_ROLES[action];
+        } else if (Object.hasOwn(actions, action)) {
+          const least = actionRole(action, live?.options.role);
           const run = actions[action];
-          if (least && run && hasRole(session.role, least)) return run(request, session);
+          if (least && run && hasRole(session.role, least) && mayRun(action, session)) {
+            return run(request, session);
+          }
         }
       }
     }

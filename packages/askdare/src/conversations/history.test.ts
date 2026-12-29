@@ -271,3 +271,92 @@ describe("the site's words and a live chat on the same answer (ADR-0056)", () =>
     expect(historyFromItems(items, {})[1]?.handoff).toEqual({ state: 'waiting' });
   });
 });
+
+describe('the internal fields of a history page (ADR-0055)', () => {
+  const AT = Date.UTC(2026, 11, 28, 10);
+  const TARGET = 'console:0123456789abcdef0123456789abcdef';
+  const answer = (id: string): StoredItem => ({
+    id,
+    type: 'message',
+    role: 'assistant',
+    parts: [{ type: 'text', text: 'Answer.' }],
+  });
+  const handoffCall = (callId: string, args: string, output?: string): StoredItem[] => [
+    { id: `itm_c_${callId}`, type: 'call', callId, name: HANDOFF, arguments: args },
+    ...(output === undefined
+      ? []
+      : [{ id: `itm_o_${callId}`, type: 'call_output' as const, callId, output }]),
+  ];
+
+  it("puts the model's reason and summary under the answer whose turn handed off", () => {
+    const items = [
+      user,
+      ...handoffCall(
+        'call_h',
+        JSON.stringify({ reason: 'complaint', summary: '  Wants a refund.  ' }),
+        handoffOutput('waiting'),
+      ),
+      // A second call in the turn didn't run: the first one's arguments stay.
+      ...handoffCall('call_l', JSON.stringify({ reason: 'sales' }), handoffOutput('limited')),
+      answer('itm_a'),
+      liveStateNote('waiting', AT, TARGET),
+    ];
+    const page = historyPageFromItems(items, {});
+    expect(page.asked).toEqual(
+      new Map([['itm_a', { reason: 'complaint', summary: 'Wants a refund.' }]]),
+    );
+    expect(page.messages.find((message) => message.id === 'itm_a')).not.toHaveProperty('asked');
+  });
+
+  it('leaves out a handoff call that never ran, and a page without either field', () => {
+    const failed = historyPageFromItems(
+      [user, ...handoffCall('call_h', JSON.stringify({ reason: 'complaint' })), answer('itm_a')],
+      {},
+    );
+    expect(failed).not.toHaveProperty('asked');
+    expect(failed).not.toHaveProperty('toPerson');
+  });
+
+  it("marks the visitor's messages to a person, and no other visitor message", () => {
+    const first = visitorItems('Are you there?', AT + 1_000);
+    const second = visitorItems('Thanks!', AT + 3_000);
+    const later: StoredItem = {
+      id: 'itm_later',
+      type: 'message',
+      role: 'user',
+      parts: [{ type: 'text', text: 'A question for the bot' }],
+    };
+    const items = [
+      user,
+      ...handoffCall(
+        'call_h',
+        JSON.stringify({ reason: 'visitor_asked' }),
+        handoffOutput('waiting'),
+      ),
+      answer('itm_a'),
+      liveStateNote('waiting', AT, TARGET),
+      ...first,
+      liveStateNote('live', AT + 2_000, TARGET),
+      ...personItems('Hello, how can I help?', AT + 2_000, 'Anna'),
+      ...second,
+      liveStateNote('ended', AT + 4_000, TARGET),
+      later,
+      answer('itm_b'),
+    ];
+    const page = historyPageFromItems(items, { names: true });
+    expect(page.toPerson).toEqual(new Set([first[1]?.id, second[1]?.id]));
+    expect(page.messages.map((message) => message.text)).toEqual([
+      'Hi',
+      'Answer.',
+      'Are you there?',
+      'Hello, how can I help?',
+      'Thanks!',
+      'A question for the bot',
+      'Answer.',
+    ]);
+    // The messages themselves don't say it: the field is the server's own.
+    expect(page.messages.filter((message) => message.role === 'user' && message.author)).toEqual(
+      [],
+    );
+  });
+});

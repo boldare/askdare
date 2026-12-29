@@ -5,8 +5,9 @@ import type { AdminDashboard, AdminRole } from '../admin/dashboard';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminStore } from '../admin/port';
 import { type Bot, createBot } from '../bot/define-bot';
+import { liveStateNote, personItems, visitorItems } from '../conversations/handoff-notes';
 import { memoryConversations } from '../conversations/memory';
-import type { ConversationStore } from '../conversations/port';
+import type { ConversationStore, StoredItem } from '../conversations/port';
 import { defineForm } from '../forms/define-form';
 import type { ChatLeadReport } from '../forms/lead-report';
 import type { ModelGateway, TurnRequest } from '../gateway';
@@ -18,6 +19,7 @@ import { decodeEvent, SseParser } from '../protocol/sse';
 import { createIdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { defineTool } from '../tools/define-tool';
+import { HANDOFF, handoffOutput } from '../tools/handoff';
 import {
   type AdminHandlerConfig,
   CONSOLE_HEADERS,
@@ -2082,5 +2084,113 @@ describe('the Tests view and drafts from 👎 (0.8-q4)', () => {
     expect(review.messages.find((message) => message['role'] === 'assistant')).toMatchObject({
       rated: 'down',
     });
+  });
+});
+
+describe("a live chat's messages in a review (ADR-0055, decision 3)", () => {
+  const helpdesk = createBot({
+    id: 'helpdesk',
+    model: 'test-model',
+    instructions: 'Help.',
+    handoff: { content: 'transcript' },
+  });
+  const AT = Date.now() - 60_000;
+  const TARGET = 'console:0123456789abcdef0123456789abcdef';
+  const say = (id: string, role: 'user' | 'assistant', text: string): StoredItem => ({
+    id,
+    type: 'message',
+    role,
+    parts: [{ type: 'text', text }],
+  });
+
+  /** A conversation whose visitor asked for a person, talked to one, then to the bot again. */
+  async function liveConversation(conversations: ConversationStore): Promise<string> {
+    const id = await conversations.create({ botId: 'helpdesk', owner: 'visitor:v1' });
+    await conversations.append(id, [
+      say('itm_u1', 'user', 'I want a person'),
+      {
+        id: 'itm_c1',
+        type: 'call',
+        callId: 'call_h',
+        name: HANDOFF,
+        arguments: JSON.stringify({ reason: 'visitor_asked' }),
+      },
+      { id: 'itm_o1', type: 'call_output', callId: 'call_h', output: handoffOutput('waiting') },
+      say('itm_a1', 'assistant', 'Someone will join.'),
+      liveStateNote('waiting', AT, TARGET),
+      ...visitorItems('Written to the team', AT + 1_000),
+      liveStateNote('live', AT + 2_000, TARGET),
+      ...personItems('Hello, how can I help?', AT + 2_000, 'Anna'),
+      ...visitorItems('Thanks!', AT + 3_000),
+      liveStateNote('ended', AT + 4_000, TARGET),
+      say('itm_u2', 'user', 'Back to the bot'),
+      say('itm_a2', 'assistant', 'An answer.'),
+    ]);
+    return id;
+  }
+
+  async function review(handler: RequestHandler, id: string) {
+    const { token } = await signIn(handler);
+    const session = await tokens.verifyAdmin(token ?? '');
+    const reference = await tokens.sealAdminReference(id, session.session, session.expiresAt);
+    const response = await handler(
+      post('/admin/api/conversation', { conversation: reference }, bearer(token)),
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()) as {
+      transcript?: Record<string, unknown>[];
+      messages?: Record<string, unknown>[];
+    };
+  }
+
+  it("puts the visitor's messages to the team and the team's replies after the recorded answer", async () => {
+    const { handler, store, conversations } = setup({ bots: [helpdesk], transcripts: true });
+    const id = await liveConversation(conversations);
+    for (const [index, [itemId, input, answer]] of [
+      ['itm_a1', 'I want a person', 'Someone will join.'],
+      ['itm_a2', 'Back to the bot', 'An answer.'],
+    ].entries()) {
+      await store.recordTranscript({
+        bot: 'helpdesk',
+        conversationId: id,
+        visitor: 'v_1',
+        at: AT + index * 10_000,
+        source: 'chat',
+        version: 'default',
+        itemId,
+        input: input ?? '',
+        attachments: 0,
+        answer,
+        citations: [],
+        reason: 'completed',
+      });
+    }
+    const { transcript = [] } = await review(handler, id);
+    expect(transcript.map((turn) => turn['live'])).toEqual([
+      [
+        { author: 'visitor', text: 'Written to the team' },
+        { author: 'person', text: 'Hello, how can I help?', name: 'Anna' },
+        { author: 'visitor', text: 'Thanks!' },
+      ],
+      undefined,
+    ]);
+    expect(transcript.some((turn) => 'people' in turn)).toBe(false);
+  });
+
+  it('marks them without records, beside the other markers', async () => {
+    const { handler, conversations } = setup({ bots: [helpdesk] });
+    const id = await liveConversation(conversations);
+    const { messages = [] } = await review(handler, id);
+    expect(messages.map(({ role, text, author }) => ({ role, text, author }))).toEqual([
+      { role: 'user', text: 'I want a person', author: undefined },
+      { role: 'assistant', text: 'Someone will join.', author: undefined },
+      { role: 'user', text: 'Written to the team', author: 'visitor' },
+      { role: 'assistant', text: 'Hello, how can I help?', author: 'person' },
+      { role: 'user', text: 'Thanks!', author: 'visitor' },
+      { role: 'user', text: 'Back to the bot', author: undefined },
+      { role: 'assistant', text: 'An answer.', author: undefined },
+    ]);
+    expect(messages[1]).toMatchObject({ handoff: 'ended' });
+    expect(JSON.stringify(messages)).not.toContain('reason');
   });
 });

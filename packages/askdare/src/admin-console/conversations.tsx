@@ -49,8 +49,11 @@ interface TranscriptTurn extends Markers {
   readonly reason?: string | undefined;
   readonly rated?: 'down' | undefined;
   readonly comment?: string | undefined;
-  /** What people from the team wrote after this answer, in a live chat (ADR-0044). */
-  readonly people?: readonly { readonly text: string; readonly name?: string | undefined }[];
+  /** A live chat's messages after this answer: the team's, and the visitor's to them (ADR-0044). */
+  readonly live?: readonly (
+    | { readonly author: 'person'; readonly text: string; readonly name?: string | undefined }
+    | { readonly author: 'visitor'; readonly text: string }
+  )[];
 }
 interface Review {
   /** `console` for the playground's conversations, whose handoffs were never delivered. */
@@ -107,13 +110,11 @@ function threadOf(review: Review): Message[] {
           (turn.reason && NOTE[turn.reason]) ??
           (turn.answer === undefined ? 'No answer was stored.' : undefined),
       },
-      ...(turn.people ?? []).map(
-        (person): Message => ({
-          role: 'assistant',
-          text: person.text,
-          author: 'person',
-          name: person.name,
-        }),
+      ...(turn.live ?? []).map(
+        (message): Message =>
+          message.author === 'visitor'
+            ? { role: 'user', text: message.text, author: 'visitor' }
+            : { role: 'assistant', text: message.text, author: 'person', name: message.name },
       ),
     ]);
   }
@@ -236,9 +237,10 @@ function ReviewPane(props: {
       bot,
       language: known ? language : 'en',
       guessedLanguage: !known,
+      // What the visitor wrote to a person never reached the bot.
       turns: messages
         .slice(0, index)
-        .filter((message) => message.role === 'user')
+        .filter((message) => message.role === 'user' && message.author !== 'visitor')
         .map((message) => ({ text: message.text, attachments: message.attachments })),
       answer: answer.text,
       comment: answer.comment,

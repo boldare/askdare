@@ -1,4 +1,9 @@
-import { EncryptJWT } from 'jose';
+import {
+  type CompactJWEHeaderParameters,
+  decodeProtectedHeader,
+  EncryptJWT,
+  jwtDecrypt,
+} from 'jose';
 import { describe, expect, it } from 'vitest';
 import { createTokenService, newVisitorId } from './tokens';
 
@@ -386,6 +391,136 @@ describe('admin session tokens (ADR-0034, decision 5)', () => {
       role: 'superuser' as never,
     });
     await expect(tokens.verifyAdmin(issued.token)).rejects.toMatchObject({ code: 'unauthorized' });
+  });
+});
+
+describe('admin sessions that renew (ADR-0055, decision 4)', () => {
+  const START = 1_900_000_000;
+
+  /** The key the service seals with, derived from the secret as the service derives it. */
+  async function sealingKey(): Promise<Uint8Array> {
+    const encoder = new TextEncoder();
+    const material = await crypto.subtle.importKey('raw', encoder.encode(SECRET), 'HKDF', false, [
+      'deriveBits',
+    ]);
+    const info = encoder.encode('askdare token encryption v1');
+    const salt = encoder.encode('askdare');
+    return new Uint8Array(
+      await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, material, 256),
+    );
+  }
+
+  const claimsOf = async (token: string, at: number) =>
+    (await jwtDecrypt(token, await sealingKey(), { currentDate: new Date(at * 1000) })).payload;
+
+  /** An admin token of the service with other claims, sealed as the service seals one. */
+  async function adminToken(claims: Record<string, unknown>) {
+    const service = await createTokenService({ secret: SECRET, now: () => START });
+    const { token } = await service.issueAdmin({
+      subject: 'secret',
+      fingerprint: 'f',
+      role: 'owner',
+    });
+    const { iat: _iat, exp: _exp, ...kept } = await claimsOf(token, START);
+    return new EncryptJWT({ ...kept, ...claims })
+      .setProtectedHeader(decodeProtectedHeader(token) as CompactJWEHeaderParameters)
+      .setIssuedAt(START)
+      .setExpirationTime(START + 900)
+      .encrypt(await sealingKey());
+  }
+
+  it('reads a token sealed as the service seals one', async () => {
+    const tokens = await createTokenService({ secret: SECRET, now: () => START + 10 });
+    expect(await tokens.verifyAdmin(await adminToken({}))).toMatchObject({
+      subject: 'secret',
+      startedAt: START,
+    });
+  });
+
+  it('writes the start and the name, and reads them back', async () => {
+    let clock = START;
+    const tokens = await createTokenService({ secret: SECRET, now: () => clock });
+    const issued = await tokens.issueAdmin({
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'reviewer',
+      name: 'Anna Kowalska',
+    });
+    expect(issued.grant).toMatchObject({ startedAt: START, name: 'Anna Kowalska' });
+    expect(issued.token).not.toContain('Anna');
+    expect(await tokens.verifyAdmin(issued.token)).toMatchObject({
+      startedAt: START,
+      name: 'Anna Kowalska',
+    });
+    const claims = await claimsOf(issued.token, START);
+    expect(claims).toMatchObject({ ast: START, anm: 'Anna Kowalska' });
+    clock += 60;
+    const nameless = await tokens.issueAdmin({
+      subject: 'secret',
+      fingerprint: 'f',
+      role: 'owner',
+    });
+    expect(await claimsOf(nameless.token, clock)).not.toHaveProperty('anm');
+    expect(await tokens.verifyAdmin(nameless.token)).not.toHaveProperty('name');
+  });
+
+  it('starts a token without a start when it was issued', async () => {
+    const tokens = await createTokenService({ secret: SECRET, now: () => START + 10 });
+    const verified = await tokens.verifyAdmin(await adminToken({ ast: undefined }));
+    expect(verified.startedAt).toBe(START);
+  });
+
+  it('refuses a start after the issue, or not a whole number, and a name personName would change', async () => {
+    const tokens = await createTokenService({ secret: SECRET, now: () => START + 10 });
+    for (const claims of [
+      { ast: START + 1 },
+      { ast: START - 0.5 },
+      { ast: String(START) },
+      { anm: 'Anna <b>' },
+      { anm: 'Anna\nKowalska' },
+      { anm: '' },
+      { anm: 42 },
+    ]) {
+      await expect(
+        tokens.verifyAdmin(await adminToken(claims)),
+        JSON.stringify(claims),
+      ).rejects.toMatchObject({
+        code: 'unauthorized',
+      });
+    }
+    expect((await tokens.verifyAdmin(await adminToken({ ast: START - 60 }))).startedAt).toBe(
+      START - 60,
+    );
+  });
+
+  it('renews with every field of the grant, for 15 minutes at most and never past the end', async () => {
+    let clock = START;
+    const tokens = await createTokenService({ secret: SECRET, now: () => clock });
+    const issued = await tokens.issueAdmin({
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'reviewer',
+      bots: ['support'],
+      name: 'Anna',
+    });
+    clock += 600;
+    const renewed = await tokens.renewAdmin(issued.grant, START + 8 * 3600);
+    expect(renewed.expiresAt).toBe(clock + 900);
+    expect(await tokens.verifyAdmin(renewed.token)).toEqual({
+      ...issued.grant,
+      expiresAt: clock + 900,
+    });
+    // Close to the end, the token ends with the session.
+    clock = START + 8 * 3600 - 60;
+    const last = await tokens.renewAdmin(issued.grant, START + 8 * 3600);
+    expect(last.expiresAt).toBe(START + 8 * 3600);
+    clock = START + 8 * 3600;
+    await expect(tokens.renewAdmin(issued.grant, START + 8 * 3600)).rejects.toMatchObject({
+      code: 'session_expired',
+    });
+    await expect(tokens.verifyAdmin(last.token)).rejects.toMatchObject({
+      code: 'session_expired',
+    });
   });
 });
 

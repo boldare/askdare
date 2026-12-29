@@ -48,8 +48,11 @@ export interface Citation {
 /** Where a handoff or a form happened under an answer. */
 export interface Markers {
   readonly handoff?: string | undefined;
-  /** A person from the team wrote it, in a live chat (ADR-0044); `name` when it was kept. */
-  readonly author?: 'person' | undefined;
+  /**
+   * In a live chat (ADR-0044): a person from the team wrote it, with `name` when it was kept, or
+   * the visitor wrote it to them.
+   */
+  readonly author?: 'person' | 'visitor' | undefined;
   readonly name?: string | undefined;
   readonly forms?: readonly { name: string; purpose: string; state: string }[] | undefined;
 }

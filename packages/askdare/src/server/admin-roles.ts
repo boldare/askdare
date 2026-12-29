@@ -125,6 +125,26 @@ export const ACTION_ROLES: Readonly<Record<string, AdminRole>> = {
   'run-case': 'developer',
 };
 
+/** The actions of live chat in the console (ADR-0055), whose least role is `admin.console.live.role`. */
+export const LIVE_ACTIONS: readonly string[] = [
+  'live',
+  'live-page',
+  'live-reply',
+  'live-end',
+  'live-done',
+  'live-attend',
+  'renew',
+];
+
+/**
+ * The least role of a console action: the table's, `liveRole` for a live action, and undefined for
+ * any other action, or for a live action without `admin.console.live`.
+ */
+export function actionRole(action: string, liveRole: AdminRole | undefined): AdminRole | undefined {
+  if (Object.hasOwn(ACTION_ROLES, action)) return ACTION_ROLES[action];
+  return LIVE_ACTIONS.includes(action) ? liveRole : undefined;
+}
+
 /** What a dashboard handler may read. */
 export type AdminStoreReads = AdminDashboardRequest['store'];
 

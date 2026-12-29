@@ -1,6 +1,7 @@
 import type { RepliesReader, UiReader } from '../gateway';
 import type { KnowledgeIndex } from '../knowledge/port';
 import type { HistoryMessage } from '../protocol/history';
+import type { HandoffArguments } from '../tools/handoff';
 import type { LiveState } from './handoff-notes';
 import type { FormOrigin } from './history';
 import type { ConversationStore } from './port';
@@ -39,6 +40,10 @@ export interface HistoryPage {
    * (ADR-0038), for the hash its fresh handle is bound to. Never sent to the client.
    */
   readonly waiting?: ReadonlyMap<string, string> | undefined;
+  /** The model's reason and summary, by the answer whose turn handed off. Never sent to clients. */
+  readonly asked?: ReadonlyMap<string, HandoffArguments> | undefined;
+  /** The IDs of the visitor's messages to a person in a live chat. Never sent to the client. */
+  readonly toPerson?: ReadonlySet<string> | undefined;
 }
 
 /**
