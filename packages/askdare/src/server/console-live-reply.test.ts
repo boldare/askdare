@@ -323,6 +323,9 @@ const replyOf = (target: string, extra: Partial<Parameters<LiveChats['reply']>[2
   };
 };
 
+/** For `overdue`, whose reads only its signal bounds. */
+const { signal } = new AbortController();
+
 /** An admin store whose list is replaced in part. */
 function withList(base: AdminStore, list: Partial<AdminLiveChats>): AdminStore {
   const chats = base.liveChats;
@@ -685,6 +688,37 @@ describe('reply', () => {
         replyOf(visitor.target, { subject: 'tom' }),
       ),
     ).toBe('stored');
+  });
+
+  it('frees the ID of a reply over the rate, so sending it again is not busy', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const side = consoleSide([define()]);
+    for (let index = 0; index < 60; index += 1) {
+      await side.reply(define(), visitor.conversationId, replyOf(visitor.target));
+    }
+    const late = replyOf(visitor.target);
+    expect(await errorCode(side.reply(define(), visitor.conversationId, late))).toBe(
+      'rate_limited',
+    );
+    expect(await errorCode(side.reply(define(), visitor.conversationId, late))).toBe(
+      'rate_limited',
+    );
+  });
+
+  it('copies the state note forward once it lies 200 items back', async () => {
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const side = consoleSide([define()]);
+    const say = () => side.reply(define(), visitor.conversationId, replyOf(visitor.target));
+    expect(await say()).toBe('stored');
+    expect(await say()).toBe('stored');
+    expect(await notes(visitor.conversationId)).toEqual(['waiting', 'live', 'person', 'person']);
+    const old: StoredItem[] = [];
+    while (old.length < 200) old.push(...visitorItems('Mine', Date.now()));
+    await conversations.append(visitor.conversationId, old);
+    expect(await say()).toBe('stored');
+    expect((await notes(visitor.conversationId)).slice(-2)).toEqual(['live', 'person']);
   });
 
   it('refuses a malformed reply, and a bot without live chat', async () => {
@@ -1147,15 +1181,15 @@ describe('the list of live chats', () => {
       list: writerOf({}),
       onError,
     });
-    const first = await overdue(await entries());
+    const first = await overdue(await entries(), signal);
     expect(reads).toHaveLength(5);
     expect(first.filter((each) => each.state === 'missed')).toHaveLength(5);
     expect(first).toHaveLength(7);
-    const second = await overdue(first);
+    const second = await overdue(first, signal);
     expect(reads).toHaveLength(7);
     expect(second.every((each) => each.state === 'missed')).toBe(true);
     await settled();
-    expect(await overdue(await entries())).toHaveLength(7);
+    expect(await overdue(await entries(), signal)).toHaveLength(7);
     expect(reads).toHaveLength(7);
     const missed = channel.calls.filter((call) => call.kind === 'close');
     expect(missed.map((call) => call.target).sort()).toEqual([...opened].sort());
@@ -1166,7 +1200,7 @@ describe('the list of live chats', () => {
     const gone = await waiting(handler);
     await conversations.delete(gone.conversationId);
     clock += 11 * 60_000;
-    const left = await overdue(await entries());
+    const left = await overdue(await entries(), signal);
     expect(left.some((each) => each.conversationId === gone.conversationId)).toBe(false);
   });
 
@@ -1188,7 +1222,7 @@ describe('the list of live chats', () => {
     const [entry] = await entries();
     expect(entry).toMatchObject({ target: quiet.target, state: 'live' });
     // Reading it ends it for being idle, once, and the entry goes.
-    expect(await overdue(entry ? [entry] : [])).toEqual([]);
+    expect(await overdue(entry ? [entry] : [], signal)).toEqual([]);
     await settled();
     expect(await noted(quiet.conversationId)).toEqual({ state: 'ended', target: quiet.target });
     expect(channel.calls.filter((call) => call.kind === 'close')).toEqual([
@@ -1206,7 +1240,7 @@ describe('the list of live chats', () => {
       openedAt: clock - 20 * 60_000,
       activityAt: clock - 20 * 60_000,
     };
-    expect(await overdue([older])).toEqual([]);
+    expect(await overdue([older], signal)).toEqual([]);
     expect(await noted(current.conversationId)).toEqual({
       state: 'waiting',
       target: current.target,

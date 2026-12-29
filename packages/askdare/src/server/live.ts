@@ -262,7 +262,7 @@ export interface LiveChats {
   /**
    * The visitor's message to the person: limits, then the bot's checks, then `send()`, then the
    * conversation. A chat only the console answers has no `send()`. `check` resolves to the text to
-   * send and store, or throws what the visitor sees; it runs once a message. Absent for a bot
+   * send and store, or throws what the visitor sees. It runs once a message. Absent for a bot
    * without input checks.
    */
   write(

@@ -2070,7 +2070,7 @@ interface ChatConsoleAction {
    * missed chat was taken off the list).
    */
   readonly action: "join" | "reply" | "end" | "done";
-  /** The `sub` of the user's identity token; absent for a sign-in with `ADMIN_SECRET`. */
+  /** The `sub` of the user's identity token. Absent for a sign-in with `ADMIN_SECRET`. */
   readonly subject?: string | undefined;
   readonly bot: string;
   /** The conversation in your conversation store, as `onFeedback` gets it. */
@@ -2087,7 +2087,8 @@ interface ChatHandlerAdminConsoleLiveOptions {
    * details: a function such as `emailHandoff()`, or `false` for nobody. Default: `onHandoff`
    * without a `liveChannel`, and nothing more with one, whose thread tells the team already. With
    * a `liveChannel`, it runs beside the channel's `open()`, so it also hears of a chat that the
-   * channel then fails to open.
+   * channel then fails to open. It also gets a message left while nobody is available, when the app
+   * has no `onLead`, `onHandoff` or `liveChannel` to take it.
    */
   readonly notify?: HandoffTransport | false;
   /**

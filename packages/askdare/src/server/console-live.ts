@@ -24,7 +24,7 @@ export interface ChatConsoleAction {
    * missed chat was taken off the list).
    */
   readonly action: 'join' | 'reply' | 'end' | 'done';
-  /** The `sub` of the user's identity token; absent for a sign-in with `ADMIN_SECRET`. */
+  /** The `sub` of the user's identity token. Absent for a sign-in with `ADMIN_SECRET`. */
   readonly subject?: string | undefined;
   readonly bot: string;
   /** The conversation in your conversation store, as `onFeedback` gets it. */
@@ -42,7 +42,8 @@ export interface ChatHandlerAdminConsoleLiveOptions {
    * details: a function such as `emailHandoff()`, or `false` for nobody. Default: `onHandoff`
    * without a `liveChannel`, and nothing more with one, whose thread tells the team already. With
    * a `liveChannel`, it runs beside the channel's `open()`, so it also hears of a chat that the
-   * channel then fails to open.
+   * channel then fails to open. It also gets a message left while nobody is available, when the app
+   * has no `onLead`, `onHandoff` or `liveChannel` to take it.
    */
   readonly notify?: HandoffTransport | false;
   /**
@@ -240,10 +241,11 @@ export interface ConsoleLive {
    * Reads again at most five of `entries` that are past their timeout, which notes it and tells
    * the channel once, and corrects them in the list: removed when the chat ended, was deleted or
    * is another chat, `missed` when it was missed. Resolves to `entries` with the corrections.
+   * Only `signal` bounds the reads, so it needs a deadline.
    */
   overdue(
     entries: readonly AdminLiveChat[],
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<readonly AdminLiveChat[]>;
 }
 
@@ -260,11 +262,11 @@ export function overdueChats(dependencies: {
   const { live, conversations, bots, list } = dependencies;
   const now = dependencies.now ?? Date.now;
 
-  /** The entry as the conversation's notes have it now; undefined once it is off the list. */
+  /** The entry as the conversation's notes have it now. Undefined once it is off the list. */
   const correct = async (
     bot: Bot,
     entry: AdminLiveChat,
-    signal: AbortSignal | undefined,
+    signal: AbortSignal,
   ): Promise<AdminLiveChat | undefined> => {
     const { conversationId, target } = entry;
     const info = await conversations.info(conversationId, signal);

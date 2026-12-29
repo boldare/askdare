@@ -1113,7 +1113,9 @@ describe("the admin console's replies (ADR-0055)", () => {
     await claim?.release();
     expect(await limits.claimConsoleReply('key-1')).toBeDefined();
     expect(await limits.claimConsoleReply('key-2')).toBeDefined();
-    advance(10 * 60_000);
+    advance(10 * 60_000 - 1);
+    expect(await limits.claimConsoleReply('key-1')).toBeUndefined();
+    advance(1);
     expect(await limits.claimConsoleReply('key-1')).toBeDefined();
   });
 
@@ -1123,7 +1125,9 @@ describe("the admin console's replies (ADR-0055)", () => {
     await limits.markConsoleReply('key-1');
     expect(await limits.consoleReplyStored('key-1')).toBe(true);
     expect(await limits.consoleReplyStored('key-2')).toBe(false);
-    advance(10 * 60_000);
+    advance(10 * 60_000 - 1);
+    expect(await limits.consoleReplyStored('key-1')).toBe(true);
+    advance(1);
     expect(await limits.consoleReplyStored('key-1')).toBe(false);
   });
 
