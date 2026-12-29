@@ -35,8 +35,8 @@ import { createLiveChats, type LiveChats } from './live';
 
 // Live chat answered from the admin console (ADR-0055) through the handler: the option, the startup
 // checks, the three setups of decision 1, the notice and `offer`. The gateway is a fake that does
-// what the model would, as in live.test.ts. No user can answer through the console yet (task j3),
-// so replies go through a second instance's `LiveChats.reply`, as another server would.
+// what the model would, as in live.test.ts. The console's API has tests of its own, so here
+// replies go through a second instance's `LiveChats.reply`, as another server would.
 
 const APP = 'https://app.example.com';
 const BASE = `${APP}/api/chat`;
@@ -126,7 +126,7 @@ afterEach(() => {
 interface Setup {
   /** Absent: only the console answers. */
   readonly channel?: MemoryLiveChannel | undefined;
-  /** `admin.console.live`; `false` turns it off. Default `true`. */
+  /** `admin.console.live`. `false` turns it off. Default `true`. */
   readonly live?: boolean | ChatHandlerAdminConsoleLiveOptions;
   readonly onHandoff?: HandoffTransport | undefined;
   readonly onLead?: ((report: ChatLeadReport) => void) | undefined;
@@ -1042,6 +1042,20 @@ describe('the notice and the fallback (decision 5)', () => {
     const [open] = channel.calls;
     expect(open?.kind === 'open' && open.report).toEqual(told[0]);
     expect(errors).toEqual(['internal_error: The admin.console.live.notify hook failed: Error.']);
+  });
+
+  it('tells notify of a chat that the channel then fails to open', async () => {
+    const channel = memoryLiveChannel();
+    const told: ChatHandoffReport[] = [];
+    const handler = makeHandler([define()], {
+      channel,
+      live: { notify: async (report) => void told.push(report) },
+    });
+    const visitor = await converse(handler);
+    channel.failNext('open');
+    expect(await askForPerson(handler, visitor)).toEqual({ state: 'failed' });
+    expect(told).toHaveLength(1);
+    expect(told[0]?.live).toBeDefined();
   });
 
   it('hands a message left while nobody is available to onLead, else onHandoff, else notify', async () => {
