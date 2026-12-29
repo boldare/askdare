@@ -286,6 +286,92 @@ export function adminStoreContract(
       expect(turnRow(turns, day(6), support, 'contract-model')?.webSearchCalls).toBe(0);
     });
 
+    test("adds each model's part of a turn to its own row, counting the turn once", async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      // A model that declined, then the one that answered: 100 and 30 tokens between them.
+      const declined = usage(60, 10);
+      const answered = usage(40, 20);
+      const split = [
+        { model: 'contract-declined', usage: declined },
+        { model: 'contract-answered', usage: answered },
+      ];
+      const record = turn(a, {
+        bot: support,
+        at: at(7, 1),
+        model: 'contract-answered',
+        usage: usage(100, 30),
+        usageByModel: split,
+        unanswered: true,
+        newConversation: true,
+      });
+      await store.recordTurn(record);
+      // The same turn again adds nothing.
+      await store.recordTurn(record);
+      const row = (model: string, fields: Partial<AdminDayRow>) => ({
+        day: day(7),
+        bot: support,
+        version: 'default',
+        model,
+        turns: 0,
+        failed: 0,
+        unanswered: 0,
+        webSearchCalls: 0,
+        ...fields,
+      });
+      const { turns } = await store.days({ from: day(7), to: day(7), bot: support });
+      expect(versioned(turnRow(turns, day(7), support, 'contract-answered'))).toEqual(
+        row('contract-answered', { turns: 1, unanswered: 1, usage: answered }),
+      );
+      expect(versioned(turnRow(turns, day(7), support, 'contract-declined'))).toEqual(
+        row('contract-declined', { usage: declined }),
+      );
+      expect(turns.length).toBe(2);
+    });
+
+    test('counts all of a turn under its model when its split is not one to use', async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      const whole = usage(100, 30);
+      // Input and output sum, cached input doesn't: 20 and 20 of 50.
+      const off = [
+        { model: 'contract-declined', usage: { ...usage(60, 10), cachedInputTokens: 20 } },
+        { model: 'contract-answered', usage: usage(40, 20) },
+      ];
+      const one = [{ model: 'contract-declined', usage: whole }];
+      const nine = Array.from({ length: 9 }, (_, index) => ({
+        model: `contract-part-${index}`,
+        usage: index === 0 ? whole : usage(0, 0),
+      }));
+      for (const [index, usageByModel] of [off, one, nine].entries()) {
+        await store.recordTurn(
+          turn(a, {
+            bot: support,
+            at: at(8 + index, 1),
+            model: 'contract-answered',
+            usage: whole,
+            usageByModel,
+          }),
+        );
+      }
+      const { turns } = await store.days({ from: day(8), to: day(10), bot: support });
+      expect(turns.map((each) => [each.day, each.model, each.turns, each.usage])).toEqual([
+        [day(8), 'contract-answered', 1, whole],
+        [day(9), 'contract-answered', 1, whole],
+        [day(10), 'contract-answered', 1, whole],
+      ]);
+    });
+
     test('sums what the provider charged, and counts the turns the sum may miss', async ({
       store,
       bot,

@@ -63,7 +63,7 @@ Return the same handle while the key is the same: each handle has its own client
 | --- | --- | --- |
 | `apiKey` | `process.env.ANTHROPIC_API_KEY`, read on the first request | A key given here is the only one used. Given as `undefined` or empty, the bot answers `bot_unavailable`, and no variable is read |
 | `baseURL` | `https://api.anthropic.com` | An https URL, or http on this machine, with no user, password or query. `ANTHROPIC_BASE_URL` is never read |
-| `models` | none | Settings by model ID. `{ [id]: { replies: 'off' } }` turns reply options off for that model. Otherwise a model asks for them before it answers, which costs one more call on the turns that offer them. `{ [id]: { structuredOutputs: true } }` lets that model grade eval runs (see [Grading eval runs](#grading-eval-runs)) |
+| `models` | none | Settings by model ID. `{ [id]: { replies: 'off' } }` turns reply options off for that model. Otherwise a model asks for them before it answers, which costs one more call on the turns that offer them. `{ [id]: { structuredOutputs: true } }` lets that model grade eval runs (see [Grading eval runs](#grading-eval-runs)). `{ [id]: { refusalFallback: true } }` lets Anthropic retry a refusal of that model on another model (see [Another try after a refusal](#another-try-after-a-refusal)) |
 
 `replies: 'after'` is refused: asked for options after the answer, Sonnet and Opus lost 7 of 10 answers in spike S15. A bad option throws a `TypeError` when `anthropic()` is called, without printing the key.
 
@@ -135,11 +135,26 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 Mark only models whose structured outputs you checked. `eval.grader` on a model without the mark is refused at startup, or the bot answers `bot_unavailable` when a provider function returns the handle. An answer that breaks the schema is reported as not graded, never as a pass. The grader's tokens are reported like any others, with no charged cost. See [Eval](https://askdare.vercel.app/docs/eval).
 
+## Another try after a refusal
+
+```ts
+provider: anthropic({ models: { 'claude-sonnet-5-6': { refusalFallback: true } } }),
+```
+
+When that model declines, Anthropic can retry on the model it recommends for the refusal. This is a beta of Anthropic's API, and askdare hasn't run it live. It is off by default.
+
+- **Another model answers,** possibly an older or smaller one. The visitor gets one answer: text streamed before the handover stays, and the other model goes on from it. A call the declining model began never runs. When the other model declines too, the turn ends as any refusal does.
+- **Not every model has a fallback.** Haiku 5.5 has none, and `askdare doctor` finds that. Opus 5.6 and Sonnet 5.6 never retry a refusal in the categories `general_harms` and `reasoning_extraction`.
+- **Each attempt has its own output limit and is billed at its own model's price.** The budget's reservation before a call covers one attempt. The budget settles on the real usage of every attempt when the message ends.
+- **For about an hour,** Anthropic sends the conversation's later turns straight to the model that answered, and reports name that model.
+- **askdare's notes go to Claude as `system` messages.** Anthropic's docs say the fallback model must take those, and don't say what happens when it doesn't. A site whose turns fail after a refusal turns the option off.
+- **Turning it off later** keeps stored conversations working. Later requests send what the handed-over answers said, without Claude's own content, so they lose only reasoning, never what was said.
+
 ## Keys
 
 - **The key lives in the handle's closure.** Printing the handle shows none, and neither does anything askdare logs or reports.
 - **It reads `ANTHROPIC_API_KEY` only when no `apiKey` is given,** and honours none of the SDK's other variables: not its base URL, custom headers, log level or tracing, and no other credential. A key in code is the SDK client's only credential.
-- **Only known headers go out:** the SDK's own, the API version the SDK was built for, and last the key's `Authorization` header. None comes from `ANTHROPIC_CUSTOM_HEADERS`, whatever names it holds. A request to another address than `baseURL` never leaves, and redirects aren't followed.
+- **Only known headers go out:** the SDK's own, the API version the SDK was built for, and last the key's `Authorization` header. A model with `refusalFallback` adds one beta header, `anthropic-beta: server-side-fallback-2026-07-01`, and no other beta ever goes out. None comes from `ANTHROPIC_CUSTOM_HEADERS`, whatever names it holds. A request to another address than `baseURL` never leaves, and redirects aren't followed.
 
 ## Errors
 
@@ -148,7 +163,8 @@ Mark only models whose structured outputs you checked. `eval.grader` on a model 
 | A bad key, an unknown model, an account without credits, a spend limit, a request Anthropic refuses (400), 402, 403, a redirect | `bot_unavailable`, and the log says what to check |
 | A conversation too long for the model | "This conversation is too long. Please start a new one." |
 | Rate limits, overload (529), server errors, a broken connection | `upstream_error`, with `Retry-After` when Anthropic gives one |
-| Claude declines | The usual text for `content_filter`. No call of that answer runs, and later requests leave the declined turn out |
+| Claude declines | The usual text for `content_filter`. No call of that answer runs, and later requests leave the declined turn out. With `refusalFallback`, another model may answer instead, and this happens only when that model declines too |
+| A model without a fallback, with `refusalFallback` (400) | `bot_unavailable`, and the log says to remove `refusalFallback` for that model |
 | Claude can't read a file the visitor attached (an image too large, a PDF with too much text, a file it can't process) | "This message cannot be processed." Later requests leave that message and its file out |
 | An empty answer | `upstream_error` |
 
@@ -158,10 +174,14 @@ Errors are logged with their kind, status, code and request ID, never with Anthr
 
 `npx @boldare/askdare doctor` checks each bot on Claude with free requests: the key and the model through the models endpoint, then one token count with a `system` message in it. The second request finds an account without credits, which the models endpoint misses, and a model that refuses `system` messages. A third check reads the bot's instructions twice, at least a second apart, and warns when they differ (see [When instructions change between turns](#when-instructions-change-between-turns)). No check names the key or quotes Anthropic or the instructions.
 
+For a model with `refusalFallback`, the models request carries the beta, and one more check says whether the model has a fallback after a refusal: it fails when Anthropic lists none, and warns when Anthropic doesn't say. It never names the fallback models. The token count stays as it is, since token counting takes no fallback.
+
 ## Cost
 
 Anthropic returns tokens, not a price, so askdare reports no charged cost for Claude. For the cost in the [admin dashboard](https://askdare.vercel.app/docs/admin), set `prices` for each model, with `cachedInput` and `cacheWrite`: Claude charges more for writing to the prompt cache than for plain input. See [Costs](https://askdare.vercel.app/docs/costs).
 
+With `refusalFallback`, each attempt is billed at its own model's price. A turn where another model took over reports `usage` as the sum of every attempt and `usageByModel` with each model's part, and the dashboard adds each part to its model's row. Set `prices` for the models Anthropic may fall back to as well.
+
 ## Where the data goes
 
-Anthropic's API has no EU region: inference runs worldwide or in the US, and data at rest stays in the US. For a site that must keep processing in the EU, see [Keeping chat data in the EU](https://askdare.vercel.app/docs/recipe-eu#anthropic-directly).
+Anthropic's API has no EU region: inference runs worldwide or in the US, and data at rest stays in the US. With `refusalFallback`, another Claude model may answer, under that model's own data retention. For a site that must keep processing in the EU, see [Keeping chat data in the EU](https://askdare.vercel.app/docs/recipe-eu#anthropic-directly).

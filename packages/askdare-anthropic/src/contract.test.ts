@@ -20,7 +20,7 @@ const ANSWERS: Readonly<Record<ModelAdapterScenario, Answer>> = {
 
 // The eval fingerprint includes it: a change of what the adapter sends must change it here too.
 it('has the version of what it sends today', () => {
-  expect(testAdapter().version).toBe('2');
+  expect(testAdapter().version).toBe('3');
 });
 
 modelAdapterContract(

@@ -5,6 +5,7 @@ import { classifyAnthropic } from './classify';
 import { anthropicClient } from './client';
 import { ForeignOriginError, MissingKeyError } from './errors';
 import { type Answer, FAKE_BASE_URL } from './fake-anthropic';
+import { SERVER_SIDE_FALLBACK_BETA } from './fallback';
 import { ANTHROPIC_VERSION, guardedFetch } from './guarded-fetch';
 import {
   HOSTILE_ENVIRONMENT,
@@ -115,6 +116,26 @@ describe('where requests go (ADR-0047, decision 7)', () => {
     expect(init?.redirect).toBe('manual');
   });
 
+  it('passes anthropic-beta only as exactly the beta of refusalFallback', async () => {
+    const fetched = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response('{}'));
+    const send = guardedFetch(new URL(FAKE_BASE_URL).origin, KEY);
+    const values = [
+      SERVER_SIDE_FALLBACK_BETA,
+      `${SERVER_SIDE_FALLBACK_BETA},a-beta-2026-01-01`,
+      `a-beta-2026-01-01, ${SERVER_SIDE_FALLBACK_BETA}`,
+      'server-side-fallback-2026-06-01',
+      ` ${SERVER_SIDE_FALLBACK_BETA}x`,
+    ];
+    for (const value of values) {
+      await send(`${FAKE_BASE_URL}/v1/messages`, { headers: { 'anthropic-beta': value } });
+    }
+    expect(
+      fetched.mock.calls.map(([, init]) => new Headers(init?.headers).get('anthropic-beta')),
+    ).toEqual([SERVER_SIDE_FALLBACK_BETA, null, null, null, null]);
+  });
+
   it('makes the refusal of the SDK’s client configuration', async () => {
     const client = anthropicClient(KEY, FAKE_BASE_URL);
     const error = await client.get('https://evil.example.com/v1/models', { maxRetries: 0 }).then(
@@ -222,6 +243,21 @@ describe('what a request carries (ADR-0047, decision 7)', () => {
         headers['authorization'],
         headers['user-agent'],
       ]).toEqual(['application/json', '2026-10-21', `Bearer ${KEY}`, 'Anthropic/JS 1.25.0']);
+    }
+  });
+
+  it('sends exactly the beta of refusalFallback with the option, whatever the variables say', async () => {
+    const adapter = testAdapter({ models: { 'claude-sonnet-5-6': { refusalFallback: true } } });
+    expect((await played(adapter, modelCall())).error).toBeUndefined();
+    await diagnose(adapter);
+    const [turn, model, count] = fake().requests;
+    expect(turn?.headers['anthropic-beta']).toBe(SERVER_SIDE_FALLBACK_BETA);
+    expect(model?.headers['anthropic-beta']).toBe(SERVER_SIDE_FALLBACK_BETA);
+    // The token count takes no `fallbacks`, so it goes without the beta.
+    expect(count?.headers['anthropic-beta']).toBeUndefined();
+    for (const { headers } of fake().requests) {
+      expect(headers['authorization']).toBe(`Bearer ${KEY}`);
+      expect(JSON.stringify(headers)).not.toMatch(/hostile|x-api-key/);
     }
   });
 

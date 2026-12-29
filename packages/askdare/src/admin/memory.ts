@@ -52,6 +52,49 @@ const MAX_COST = 1_000_000;
 const costOf = ({ costUsd }: AdminTurnRecord): number | undefined =>
   typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : undefined;
 const tokens = (usage: ChatTokenUsage): number => usage.inputTokens + usage.outputTokens;
+
+const USAGE_FIELDS = [
+  'inputTokens',
+  'cachedInputTokens',
+  'cacheWriteTokens',
+  'outputTokens',
+  'reasoningTokens',
+] as const;
+type UsageSplit = NonNullable<AdminTurnRecord['usageByModel']>;
+
+/**
+ * The turn's usage per model, when it is a split a store may use: 2 to 8 parts, each with a model
+ * name of 1 to 200 characters and whole counts, that sum to `usage` field by field. Otherwise
+ * undefined, and all of `usage` counts under `model`.
+ */
+function splitOf({ usage, usageByModel }: AdminTurnRecord): UsageSplit | undefined {
+  if (!Array.isArray(usageByModel) || usageByModel.length < 2 || usageByModel.length > 8) {
+    return undefined;
+  }
+  const parts: UsageSplit = usageByModel;
+  const named = parts.every(
+    (part) =>
+      typeof part?.model === 'string' &&
+      part.model.length >= 1 &&
+      part.model.length <= 200 &&
+      USAGE_FIELDS.every((field) => {
+        const value: unknown = part.usage?.[field];
+        return Number.isSafeInteger(value) && Number(value) >= 0;
+      }),
+  );
+  const sums = USAGE_FIELDS.every(
+    (field) => parts.reduce((sum, part) => sum + part.usage[field], 0) === usage[field],
+  );
+  return named && sums ? parts : undefined;
+}
+
+/** `model`'s part of a split: zeros when no part names it. */
+const partOf = (split: UsageSplit, model: string): ChatTokenUsage => {
+  const total = zeroUsage();
+  for (const part of split) if (part.model === model) addUsage(total, part.usage);
+  return total;
+};
+
 const key = (...parts: readonly (string | number)[]): string => parts.join('\u0000');
 // Copies in and out, so nobody changes a stored record behind the store's back.
 const copy = <T>(value: T): T => structuredClone(value);
@@ -88,17 +131,17 @@ export function memoryAdminStore(): AdminStore {
   const botRows = new Map<string, BotRow>();
   const live = memoryLiveChats();
 
-  const turnRow = (record: AdminTurnRecord): TurnRow => {
+  const turnRow = (record: AdminTurnRecord, model: string = record.model): TurnRow => {
     const day = dayOf(record.at);
     const version = versionOf(record);
-    const id = key(day, record.bot, version, record.model, record.source);
+    const id = key(day, record.bot, version, model, record.source);
     let row = turnRows.get(id);
     if (!row) {
       row = {
         day,
         bot: record.bot,
         version,
-        model: record.model,
+        model,
         source: record.source,
         turns: 0,
         failed: 0,
@@ -167,7 +210,11 @@ export function memoryAdminStore(): AdminStore {
       row.turns += 1;
       if (record.outcome === 'failed') row.failed += 1;
       if (record.unanswered) row.unanswered += 1;
-      addUsage(row.usage, record.usage);
+      const split = splitOf(record);
+      addUsage(row.usage, split ? partOf(split, record.model) : record.usage);
+      for (const part of split ?? []) {
+        if (part.model !== record.model) addUsage(turnRow(record, part.model).usage, part.usage);
+      }
       row.webSearchCalls += record.webSearchCalls ?? 0;
       const costUsd = costOf(record);
       if (costUsd !== undefined) row.costUsd = (row.costUsd ?? 0) + costUsd;

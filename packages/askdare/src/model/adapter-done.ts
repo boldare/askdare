@@ -3,7 +3,7 @@ import type { StoredItem, StoredPart } from '../conversations/port';
 import { AskdareError } from '../errors';
 import type { TokenUsage } from '../gateway';
 import type { FunctionCall, PortStep } from '../turn/port';
-import { checkedUsage, modelName, type ReportedUsage, ZERO_USAGE } from '../usage';
+import { addUsage, checkedUsage, modelName, type ReportedUsage, ZERO_USAGE } from '../usage';
 import type { CheckedAdapter } from './model-provider';
 
 /** What askdare keeps of a `done`, with an ID for each item that is unique within it. */
@@ -17,6 +17,11 @@ export interface KeptDone {
   readonly usageKnown: boolean;
   readonly model: string | undefined;
   readonly costUsd: number | undefined;
+  /**
+   * `usage` per model, in the order the attempts first name each, when the call ran on two models or
+   * more. Its parts sum to `usage`.
+   */
+  readonly byModel?: PortStep['byModel'];
 }
 
 const REASONS: Readonly<Record<string, PortStep['reason']>> = {
@@ -28,6 +33,8 @@ const REASONS: Readonly<Record<string, PortStep['reason']>> = {
 
 /** The longest call ID the protocol carries. */
 const MAX_CALL_ID = 128;
+/** The most attempts of one call askdare counts: more is a broken report. */
+const MAX_ATTEMPTS = 8;
 /** The most characters of JSON kept of one native item: every later call sends it again. */
 const MAX_NATIVE_CHARS = 1_000_000;
 
@@ -122,6 +129,37 @@ function candidate(value: unknown, { id: provider, label }: CheckedAdapter): Can
     default:
       return undefined;
   }
+}
+
+interface Attempt {
+  readonly model: string;
+  readonly usage: TokenUsage;
+}
+
+/**
+ * The attempts of `done`, when they can be counted: 2 to 8 of them, each with a model name and
+ * usage that can be true. Anything else is ignored, and `done.usage` counts as for one model.
+ */
+function attemptsOf(value: unknown): readonly Attempt[] | undefined {
+  if (!Array.isArray(value) || value.length < 2 || value.length > MAX_ATTEMPTS) return undefined;
+  const attempts: Attempt[] = [];
+  for (const entry of value as readonly unknown[]) {
+    if (!isObject(entry)) return undefined;
+    const model = modelName(entry['model']);
+    const usage = isObject(entry['usage']) ? checkedUsage(entry['usage']) : undefined;
+    if (model === undefined || usage === undefined) return undefined;
+    attempts.push({ model, usage });
+  }
+  return attempts;
+}
+
+/** The attempts' usage per model, first named first, or undefined when they name one model. */
+function usageByModel(attempts: readonly Attempt[]): readonly Attempt[] | undefined {
+  const byModel = new Map<string, TokenUsage>();
+  for (const { model, usage } of attempts) {
+    byModel.set(model, addUsage(byModel.get(model) ?? ZERO_USAGE, usage));
+  }
+  return byModel.size < 2 ? undefined : [...byModel].map(([model, usage]) => ({ model, usage }));
 }
 
 const textOf = (items: readonly Candidate[]): string =>
@@ -261,13 +299,18 @@ export function keptDone(
   }
   const text = neutral.findLast((item) => item.type === 'message');
   const reported: ReportedUsage | undefined = isObject(done['usage']) ? done['usage'] : undefined;
-  const counted = checkedUsage(reported);
+  // Counted from the attempts, whatever `usage` says: each attempt is billed.
+  const attempts = attemptsOf(done['attempts']);
+  const counted = attempts
+    ? attempts.reduce((sum, attempt) => addUsage(sum, attempt.usage), ZERO_USAGE)
+    : checkedUsage(reported);
   // Zeros for a call that happened aren't counts: taken as they are, the bot's budget is free.
   const usage =
     counted?.inputTokens && (counted.outputTokens > 0 || (streamed === '' && calls.length === 0))
       ? counted
       : undefined;
   const cost = done['costUsd'];
+  const byModel = usage && attempts ? usageByModel(attempts) : undefined;
   return {
     reason,
     items: kept,
@@ -282,5 +325,6 @@ export function keptDone(
     usageKnown: usage !== undefined,
     model: modelName(done['model']),
     costUsd: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : undefined,
+    ...(byModel ? { byModel } : {}),
   };
 }

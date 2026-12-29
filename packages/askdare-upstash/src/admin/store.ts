@@ -242,6 +242,65 @@ const costOf = ({ costUsd }: AdminTurnRecord): number | undefined =>
   typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : undefined;
 const by = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+type Usage = AdminTurnRecord['usage'];
+type UsageSplit = NonNullable<AdminTurnRecord['usageByModel']>;
+
+const USAGE_FIELDS = [
+  'inputTokens',
+  'cachedInputTokens',
+  'cacheWriteTokens',
+  'outputTokens',
+  'reasoningTokens',
+] as const;
+
+/** A usage as a daily row's fields. */
+const usageCounters = (usage: Usage): [string, number][] => [
+  ['i', usage.inputTokens],
+  ['ci', usage.cachedInputTokens],
+  ['cw', usage.cacheWriteTokens],
+  ['o', usage.outputTokens],
+  ['r', usage.reasoningTokens],
+];
+
+/**
+ * The turn's usage per model, when it is a split a store may use: 2 to 8 parts, each with a model
+ * name of 1 to 200 characters and whole counts, that sum to `usage` field by field. Otherwise
+ * undefined, and all of `usage` counts under `model`.
+ */
+function splitOf({ usage, usageByModel }: AdminTurnRecord): UsageSplit | undefined {
+  if (!Array.isArray(usageByModel) || usageByModel.length < 2 || usageByModel.length > 8) {
+    return undefined;
+  }
+  const parts: UsageSplit = usageByModel;
+  const named = parts.every(
+    (part) =>
+      typeof part?.model === 'string' &&
+      part.model.length >= 1 &&
+      part.model.length <= 200 &&
+      USAGE_FIELDS.every((field) => {
+        const value: unknown = part.usage?.[field];
+        return Number.isSafeInteger(value) && Number(value) >= 0;
+      }),
+  );
+  const sums = USAGE_FIELDS.every(
+    (field) => parts.reduce((sum, part) => sum + part.usage[field], 0) === usage[field],
+  );
+  return named && sums ? parts : undefined;
+}
+
+/** `model`'s part of a split: zeros when no part names it. */
+function partOf(split: UsageSplit, model: string): Usage {
+  const sum = (field: (typeof USAGE_FIELDS)[number]): number =>
+    split.reduce((total, part) => total + (part.model === model ? part.usage[field] : 0), 0);
+  return {
+    inputTokens: sum('inputTokens'),
+    cachedInputTokens: sum('cachedInputTokens'),
+    cacheWriteTokens: sum('cacheWriteTokens'),
+    outputTokens: sum('outputTokens'),
+    reasoningTokens: sum('reasoningTokens'),
+  };
+}
+
 /**
  * Admin records in Upstash Redis (ADR-0032), for sites with no SQL database. Every query is answered
  * from aggregates, sorted sets and summaries kept at write time, each write and read is one atomic
@@ -393,15 +452,12 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       const row = turnRow(record.source, record.bot, record.model, version);
       const u = record.usage;
       const costUsd = costOf(record);
+      const split = splitOf(record);
       const counters: [string, number][] = [
         ['turns', 1],
         ['failed', record.outcome === 'failed' ? 1 : 0],
         ['unanswered', record.unanswered ? 1 : 0],
-        ['i', u.inputTokens],
-        ['ci', u.cachedInputTokens],
-        ['cw', u.cacheWriteTokens],
-        ['o', u.outputTokens],
-        ['r', u.reasoningTokens],
+        ...usageCounters(split ? partOf(split, record.model) : u),
         // Web searches (0.9); a day's field without it, written before, reads as 0.
         ['ws', record.webSearchCalls ?? 0],
         // Turns whose whole cost is in `cn`: it was reported in full, or there was none.
@@ -418,6 +474,15 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       for (const [metric, value] of counters) {
         const count = whole(value);
         if (count !== 0) increments.push(`${row}${SEP}${metric}`, count);
+      }
+      // The other models' parts: tokens in their own rows, with no turn.
+      for (const part of split ?? []) {
+        if (part.model === record.model) continue;
+        const other = turnRow(record.source, record.bot, part.model, version);
+        for (const [metric, value] of usageCounters(part.usage)) {
+          const count = whole(value);
+          if (count !== 0) increments.push(`${other}${SEP}${metric}`, count);
+        }
       }
       // Also when it is 0: the field's presence says that a turn reported a charge.
       if (costUsd !== undefined) {

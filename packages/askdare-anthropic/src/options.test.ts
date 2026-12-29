@@ -31,7 +31,7 @@ describe('anthropic() options (ADR-0047, decisions 4 and 7)', () => {
 
   it('refuses an unknown key of a model, naming it', () => {
     expect(refusal({ apiKey: KEY, models: { 'claude-x': { replies: 'off', cache: true } } })).toBe(
-      '[askdare] anthropic(): models["claude-x"].cache is not one of its options: replies and structuredOutputs.',
+      '[askdare] anthropic(): models["claude-x"].cache is not one of its options: replies, structuredOutputs and refusalFallback.',
     );
   });
 
@@ -56,6 +56,30 @@ describe('anthropic() options (ADR-0047, decisions 4 and 7)', () => {
     expect([...structuredOutputs]).toEqual(['claude-a']);
     expect(checkedOptions(undefined).structuredOutputs.size).toBe(0);
     expect(checkedOptions({}).structuredOutputs.size).toBe(0);
+  });
+
+  it.each([['yes'], [1], [null], [{ value: true }]])(
+    'refuses refusalFallback %j, which is no boolean',
+    (value) => {
+      expect(refusal({ apiKey: KEY, models: { m: { refusalFallback: value } } })).toBe(
+        '[askdare] anthropic(): models["m"].refusalFallback must be true or false.',
+      );
+    },
+  );
+
+  it('marks only the models with refusalFallback: true, and none by default', () => {
+    const { refusalFallback } = checkedOptions({
+      models: {
+        'claude-a': { refusalFallback: true },
+        'claude-b': { refusalFallback: false, replies: 'off' },
+        'claude-c': { refusalFallback: undefined },
+        'claude-d': { structuredOutputs: true },
+      },
+    });
+    expect([...refusalFallback]).toEqual(['claude-a']);
+    expect(checkedOptions(undefined).refusalFallback.size).toBe(0);
+    expect(checkedOptions({}).refusalFallback.size).toBe(0);
+    expect(checkedOptions({ models: {} }).refusalFallback.size).toBe(0);
   });
 
   it("says structuredOutputs only for marked models in the adapter's capabilities", () => {

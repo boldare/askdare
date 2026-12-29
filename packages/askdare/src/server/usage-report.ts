@@ -71,7 +71,10 @@ export interface ChatUsageReport {
    * (`eval`), so cost tracking can tell them apart. Always set by askdare since 0.8.
    */
   readonly source?: 'chat' | 'console' | 'eval' | undefined;
-  /** The model that answered, as OpenAI reports it; the configured model if none answered. */
+  /**
+   * The model that answered, as the provider reports it, also when another model took over after a
+   * refusal. The configured model if none answered.
+   */
   readonly model: string;
   /** A pseudonym (HMAC) of the conversation; undefined when none was created. */
   readonly conversation: string | undefined;
@@ -89,8 +92,19 @@ export interface ChatUsageReport {
   readonly finishReason?: MessageEndReason | undefined;
   /** The stable error code, when the turn failed. */
   readonly errorCode?: ErrorCode | undefined;
-  /** What OpenAI reported for the model calls that finished; less than billed if one broke off. */
+  /**
+   * What the provider reported for the model calls that finished, every attempt of a call included.
+   * Less than billed if one broke off.
+   */
   readonly usage: ChatTokenUsage;
+  /**
+   * Each model's part of `usage`, when more than one model ran in the turn, such as a model that
+   * declined and the one that took over (`refusalFallback` in `@boldare/askdare-anthropic`). The
+   * parts sum to `usage`. Absent when one model ran: then all of `usage` is `model`'s.
+   */
+  readonly usageByModel?:
+    | readonly { readonly model: string; readonly usage: ChatTokenUsage }[]
+    | undefined;
   /** Model calls in the turn: one, plus one after each round of tool calls. */
   readonly steps: number;
   readonly tools: readonly ChatToolCallReport[];

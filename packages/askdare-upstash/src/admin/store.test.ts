@@ -257,6 +257,78 @@ describe('upstashAdminStore', () => {
     expect(none).not.toContain(field);
   });
 
+  it("adds each model's part to its own row in the same call, and the turn only to its model's", async () => {
+    const redis = calls();
+    const store = upstashAdminStore({ redis });
+    const used = (n: number) => ({
+      inputTokens: 10 * n,
+      cachedInputTokens: n,
+      cacheWriteTokens: n,
+      outputTokens: 2 * n,
+      reasoningTokens: n,
+    });
+    const turn = {
+      bot: 'support',
+      conversationId: 'conv_1',
+      visitor: 'visitor',
+      at: Date.UTC(2026, 11, 26, 12),
+      source: 'chat',
+      version: 'default',
+      model: 'model-b',
+      durationMs: 1,
+      outcome: 'completed',
+      usage: used(3),
+      steps: 1,
+      tools: [],
+      citations: 1,
+      newConversation: false,
+      unanswered: false,
+    } as const;
+    await store.recordTurn({
+      ...turn,
+      usageByModel: [
+        { model: 'model-a', usage: used(1) },
+        { model: 'model-b', usage: used(2) },
+      ],
+    });
+    // A split of one part is not one to use: all of the turn goes under its model.
+    await store.recordTurn({ ...turn, usageByModel: [{ model: 'model-a', usage: used(3) }] });
+    const row = (model: string) => `["t","chat","support","${model}","default"]\u001f`;
+    /** The field/increment pairs, after the prefix, the time, the time to live and 11 arguments. */
+    const increments = (args: readonly unknown[] | undefined) => {
+      const pairs: Record<string, number> = {};
+      for (let i = 14; i < (args?.length ?? 0); i += 2) {
+        pairs[String(args?.[i])] = Number(args?.[i + 1]);
+      }
+      return pairs;
+    };
+    const [split, whole] = redis.args;
+    expect(redis.args).toHaveLength(2);
+    expect(increments(split)).toEqual({
+      [`${row('model-b')}turns`]: 1,
+      [`${row('model-b')}i`]: 20,
+      [`${row('model-b')}ci`]: 2,
+      [`${row('model-b')}cw`]: 2,
+      [`${row('model-b')}o`]: 4,
+      [`${row('model-b')}r`]: 2,
+      [`${row('model-a')}i`]: 10,
+      [`${row('model-a')}ci`]: 1,
+      [`${row('model-a')}cw`]: 1,
+      [`${row('model-a')}o`]: 2,
+      [`${row('model-a')}r`]: 1,
+    });
+    // The turn itself keeps its whole usage.
+    expect(String(split?.[11]).split(' ').slice(0, 5)).toEqual(['30', '3', '3', '6', '3']);
+    expect(increments(whole)).toEqual({
+      [`${row('model-b')}turns`]: 1,
+      [`${row('model-b')}i`]: 30,
+      [`${row('model-b')}ci`]: 3,
+      [`${row('model-b')}cw`]: 3,
+      [`${row('model-b')}o`]: 6,
+      [`${row('model-b')}r`]: 3,
+    });
+  });
+
   it('reads web searches from the daily rows, and a row without them as 0', async () => {
     const day = Math.floor(Date.UTC(2026, 11, 4) / DAY_MS);
     const row = (model: string) => `~["t","chat","support","${model}","default"]\u001f`;

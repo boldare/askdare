@@ -141,6 +141,8 @@ The report holds pseudonyms, never message text. A turn that breaks off mid-answ
 
 On [OpenRouter](providers.md#costs), the report also has `costUsd`, what the turn was charged, so there is nothing to multiply.
 
+When more than one model ran in a turn, such as a Claude model that declined and the one Anthropic handed the answer to (`refusalFallback` in [`@boldare/askdare-anthropic`](../packages/askdare-anthropic#another-try-after-a-refusal)), the report also has `usageByModel`: each model's tokens, which sum to `usage`. Price each part at its own model, not all of `usage` at `model`, which names only the model that answered.
+
 ## Choosing a model
 
 The model decides most of the bill, which is why askdare never picks one for you.

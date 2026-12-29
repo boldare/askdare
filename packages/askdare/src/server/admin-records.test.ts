@@ -138,6 +138,86 @@ describe('adminWriter', () => {
     expect(turns.map((row) => [row.turns, row.webSearchCalls])).toEqual([[3, 3]]);
   });
 
+  it("copies each model's part, with a compaction's usage in the part of the model that answered", async () => {
+    const written: AdminTurnRecord[] = [];
+    const memory = memoryAdminStore();
+    const store: AdminStore = {
+      ...memory,
+      recordTurn: (record, options) => {
+        written.push(record);
+        return memory.recordTurn(record, options);
+      },
+    };
+    const writer = adminWriter(store, { transcripts: false, retentionDays: 30, onError: () => {} });
+    const bot = createBot({ id: 'support', model: 'test-model', instructions: 'Help.' });
+    const at = Date.UTC(2026, 11, 26, 12);
+    const used = (n: number) => ({
+      inputTokens: 10 * n,
+      cachedInputTokens: n,
+      cacheWriteTokens: n,
+      outputTokens: 2 * n,
+      reasoningTokens: n,
+    });
+    const usageByModel = [
+      { model: 'model-declined', usage: used(1) },
+      { model: 'model-answered', usage: used(2) },
+    ];
+    const turn = (conversationId: string, extra: Partial<ChatUsageReport>) =>
+      writer.turn(bot, 'chat', {
+        usage: {
+          bot: 'support',
+          version: 'default',
+          model: 'model-answered',
+          conversation: 'pseudonym',
+          visitor: 'visitor',
+          startedAt: at,
+          durationMs: 100,
+          outcome: 'completed',
+          usage: used(3),
+          usageByModel,
+          steps: 1,
+          tools: [],
+          ...extra,
+        },
+        conversationId,
+        newConversation: true,
+        citations: 1,
+        check: undefined,
+        transcript: undefined,
+      });
+
+    await turn('conv_split', {});
+    await turn('conv_compacted', {
+      compaction: { outcome: 'compacted', usage: used(5), durationMs: 50 },
+    });
+    // The compaction's model answered no part of the turn: it gets a part of its own.
+    await turn('conv_other', {
+      model: 'model-third',
+      compaction: { outcome: 'compacted', usage: used(5), durationMs: 50 },
+    });
+    await turn('conv_plain', { usageByModel: undefined });
+
+    expect(written.map((record) => [record.usage, record.usageByModel])).toEqual([
+      [used(3), usageByModel],
+      [
+        used(8),
+        [
+          { model: 'model-declined', usage: used(1) },
+          { model: 'model-answered', usage: used(7) },
+        ],
+      ],
+      [used(8), [...usageByModel, { model: 'model-third', usage: used(5) }]],
+      [used(3), undefined],
+    ]);
+    expect(written.filter((record) => 'usageByModel' in record)).toHaveLength(3);
+    const { turns } = await memory.days({ from: '2026-12-26', to: '2026-12-26' });
+    expect(turns.map((row) => [row.model, row.turns, row.usage])).toEqual([
+      ['model-answered', 3, used(2 + 7 + 2 + 3)],
+      ['model-declined', 0, used(3)],
+      ['model-third', 1, used(5)],
+    ]);
+  });
+
   it("keeps the provider's charge, except for a turn whose compaction it leaves out", async () => {
     const written: AdminTurnRecord[] = [];
     const memory = memoryAdminStore();

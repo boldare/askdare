@@ -8,9 +8,13 @@
  * broken prefix (S15). It drives the adapter itself, not core's chat route: the smoke job has no
  * build step, and its config aliases only `@boldare/askdare` and its `./testing` entry.
  *
- * A run makes about 14 short paid calls and 4 free ones. The image and the PDF add a few thousand
- * input tokens. Estimated from list prices, not measured: under 0.07 USD on Sonnet 5.6. It prints
+ * A run makes about 17 short paid calls and 6 free ones. The image and the PDF add a few thousand
+ * input tokens. Estimated from list prices, not measured: under 0.08 USD on Sonnet 5.6. It prints
  * the usage of each call, never the key or the answers.
+ *
+ * The cases with `refusalFallback` need a model that has a fallback, as Sonnet 5.6 does. They never
+ * ask for anything meant to be refused: they check that Anthropic takes the beta, `fallbacks` and a
+ * `fallback` block written by hand.
  */
 import { crc32, deflateSync } from 'node:zlib';
 import { APIError } from '@anthropic-ai/sdk';
@@ -325,6 +329,89 @@ describe.skipIf(!apiKey)(`Claude (live, ${model})`, () => {
     const parsed = JSON.parse(text) as Record<string, { readonly pass?: unknown }>;
     for (const id of criteria) expect(typeof parsed[id]?.pass).toBe('boolean');
   }, 120_000);
+
+  describe('with refusalFallback', () => {
+    const withFallback = (): ModelAdapter =>
+      anthropicAdapter(
+        checkedOptions({
+          apiKey,
+          baseURL: ANTHROPIC_BASE_URL,
+          models: { [model]: { refusalFallback: true } },
+        }),
+      );
+
+    it('passes the doctor checks, the fallback included', async () => {
+      const checks = await withFallback().diagnose({
+        model,
+        settings: { reasoningEffort: 'low' },
+        maxOutputTokens: 1_024,
+        signal: AbortSignal.timeout(20_000),
+      });
+      console.log(`doctor, refusalFallback: ${checks.map((check) => check.status).join(', ')}`);
+      expect(checks.map((check) => check.status)).toEqual(['ok', 'ok', 'ok']);
+    }, 30_000);
+
+    it('answers a plain turn with the beta and fallbacks', async () => {
+      const done = await respond(
+        withFallback(),
+        call([visitor('Name one city in Denmark, in one word.')], { tools: [] }),
+        'fallback, plain',
+      );
+      expect(done.stop).toBe('end');
+    }, 60_000);
+
+    /** A turn whose answer was handed over, written by hand: text, a `fallback` block, text. */
+    const handedOver = (): StoredItem[] => [
+      visitor('Name one city in Norway, in one word.'),
+      {
+        id: 'itm_smoke_handover',
+        type: 'message',
+        role: 'assistant',
+        phase: 'final_answer',
+        parts: [{ type: 'text', text: 'Let me think. Oslo.' }],
+      },
+      {
+        id: 'itm_smoke_handover_native',
+        type: 'native',
+        provider: 'anthropic',
+        family: model,
+        covers: ['itm_smoke_handover'],
+        data: {
+          v: 1,
+          content: [
+            { type: 'text', text: 'Let me think.' },
+            {
+              type: 'fallback',
+              from: { model },
+              to: { model },
+              trigger: { type: 'refusal', category: 'cyber' },
+            },
+            { type: 'text', text: ' Oslo.' },
+          ],
+          prefix: 'hand-written',
+          previous: null,
+          system: 'hand-written',
+        },
+      },
+      visitor('And one in Sweden?'),
+    ];
+
+    it('takes a fallback block in the history with the option', async () => {
+      const items = handedOver();
+      expect(JSON.stringify(buildRequest(call(items), { refusalFallback: true }).body)).toContain(
+        '"fallback"',
+      );
+      const done = await respond(withFallback(), call(items, { tools: [] }), 'fallback, history');
+      expect(done.stop).toBe('end');
+    }, 60_000);
+
+    it('leaves that block out without the option', async () => {
+      const items = handedOver();
+      expect(JSON.stringify(buildRequest(call(items)).body)).not.toContain('"fallback"');
+      const done = await respond(adapter(), call(items, { tools: [] }), 'fallback, option off');
+      expect(done.stop).toBe('end');
+    }, 60_000);
+  });
 
   it('makes an unknown model configuration', async () => {
     let thrown: unknown;

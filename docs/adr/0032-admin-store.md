@@ -1,6 +1,6 @@
 # ADR-0032: The admin console and the `AdminStore` port
 
-- **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p2, a1, a2, c5 and a3. Decisions 2, 7, 8 and 9 are amended below ("As built in 0.7"), decisions 2 and 9 again for web search fees ("As built in 0.9-w1"), and decision 9 for cache writes ("As built in 0.10-p1").
+- **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p2, a1, a2, c5 and a3. Decisions 2, 7, 8 and 9 are amended below ("As built in 0.7"), decisions 2 and 9 again for web search fees ("As built in 0.9-w1"), decision 9 for cache writes ("As built in 0.10-p1"), and decisions 2 and 3 for turns that ran on more than one model ("As built in 0.10-g9").
 - **Date:** 2026-11-26
 - **Extended by:** [ADR-0046](0046-studio-clients.md) (2026-12-25): `sweep()` for named bots.
 - **Extends:** [ADR-0016](0016-admin.md), which stays accepted. This ADR fixes what building it needs: the `AdminStore` port, how a deleted or swept conversation reaches it, how the stage 1 console is served and signed into, and what `@boldare/askdare-admin` contains. Where it refines ADR-0016, it says so (decision 3).
@@ -370,6 +370,14 @@ Amended on 2026-12-04 (task 0.9-w1): web search fees reach the dashboard. Before
 Amended on 2026-12-24 (0.10-p1): a price for cache writes, from [ADR-0047](0047-native-adapters-and-state.md), decision 8.
 - **Decision 9, the prices:** `prices` also takes an optional `cacheWrite` per model, the price per million input tokens written to the prompt cache. Without it, those tokens are priced as input, as before. A cost the provider reports still comes before the app's prices (ADR-0042, decision 6).
 - **Decision 9, what the dashboard shows:** the "By bot and model" table has a "Cache writes" column with the count. Prices stay on the server, and the browser gets the count, never the price.
+
+## As built in 0.10-g9
+
+Amended on 2026-12-28 (0.10-g9): a turn that ran on more than one model, from [ADR-0047](0047-native-adapters-and-state.md), decision 4, the row "Retry after a refusal". With `refusalFallback`, Anthropic may hand a declined answer to another model, and each attempt is billed at its own model's price. Before, a record had one `model`, so the dashboard priced all of a turn's tokens at the model that answered.
+- **Decision 2, the port:** `AdminTurnRecord` has `usageByModel?: { model, usage }[]`, each model's part of `usage`, as `ChatUsageReport.usageByModel` reports it. A store uses it only when it has 2 to 8 parts, each with a model name of 1 to 200 characters and whole counts from 0, that sum to `usage` field by field. It then adds each part to that model's daily row and counts the turn, with its failure, unanswered flag, web searches and charge, only in `model`'s row, which gets zeros for tokens when no part names it. A store ignores any other split and counts all of `usage` under `model`, as a store written before does, so a record without the field, or one a store can't trust, reads as before. `AdminDayRow.turns` can be 0 on a row with tokens. The turn's own record and the conversation's summary keep the whole `usage` and `model`. `adminStoreContract` checks a valid split, a repeated write, and splits that don't sum or have 1 or 9 parts.
+- **Decision 2, the stores:** the memory store adds each part to its row. Postgres upserts `model`'s daily row with its part, and each other part's row with turns, failures, unanswered, web searches and cost counters at 0, in the same transaction and only when the turn row was inserted. Its upsert adds `excluded.turns` instead of a fixed 1, and the rows go in the order of their model. It needs no migration. Upstash adds each other part's token fields to that model's row in the same script call, and `days()` already reads a row of fields alone as one with no turn.
+- **Decision 3, who writes:** core copies `usageByModel` from the report, and adds a compaction's usage to `model`'s part, so the parts still sum to the record's `usage`.
+- **Decision 9, what the dashboard shows:** nothing changes in `@boldare/askdare-admin`. It already prices each daily row at its model, a row with no turn included. The conversation list prices a conversation only when its bot answered with one priced model in the range, so a bot with a declining model's row shows no price there.
 
 ## Settled with the maintainer (2026-11-26)
 

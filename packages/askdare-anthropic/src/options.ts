@@ -12,6 +12,11 @@ export interface AnthropicModel {
    * only models whose structured outputs you checked.
    */
   readonly structuredOutputs?: boolean;
+  /**
+   * `true` lets Anthropic retry a refusal of this model on the model it recommends, a beta of its
+   * API. Another model then answers, and every attempt is billed. Off by default.
+   */
+  readonly refusalFallback?: boolean;
 }
 
 export interface AnthropicOptions {
@@ -41,6 +46,8 @@ export interface CheckedOptions {
   readonly replies: ReadonlyMap<string, 'before' | 'off'>;
   /** The models marked `structuredOutputs: true`. */
   readonly structuredOutputs: ReadonlySet<string>;
+  /** The models marked `refusalFallback: true`. */
+  readonly refusalFallback: ReadonlySet<string>;
 }
 
 export function invalidOption(option: string, problem: string): TypeError {
@@ -66,16 +73,23 @@ function knownKeys(
 }
 
 /** What the model map says, by model ID. */
-type CheckedModels = Pick<CheckedOptions, 'replies' | 'structuredOutputs'>;
+type CheckedModels = Pick<CheckedOptions, 'replies' | 'structuredOutputs' | 'refusalFallback'>;
+
+const noModels = (): CheckedModels => ({
+  replies: new Map(),
+  structuredOutputs: new Set(),
+  refusalFallback: new Set(),
+});
 
 function checkedModels(models: unknown): CheckedModels {
   if (!isObject(models)) throw invalidOption('models', 'must be an object of model IDs');
   const replies = new Map<string, 'before' | 'off'>();
   const structuredOutputs = new Set<string>();
+  const refusalFallback = new Set<string>();
   for (const [id, entry] of Object.entries(models)) {
     const name = `models["${id}"]`;
     if (!isObject(entry)) throw invalidOption(name, 'must be an object');
-    knownKeys(entry, ['replies', 'structuredOutputs'], `${name}.`);
+    knownKeys(entry, ['replies', 'structuredOutputs', 'refusalFallback'], `${name}.`);
     const value = entry['replies'];
     if (value === 'after') {
       throw invalidOption(
@@ -92,8 +106,13 @@ function checkedModels(models: unknown): CheckedModels {
       throw invalidOption(`${name}.structuredOutputs`, 'must be true or false');
     }
     if (marked === true) structuredOutputs.add(id);
+    const fallback = entry['refusalFallback'];
+    if (fallback !== undefined && typeof fallback !== 'boolean') {
+      throw invalidOption(`${name}.refusalFallback`, 'must be true or false');
+    }
+    if (fallback === true) refusalFallback.add(id);
   }
-  return { replies, structuredOutputs };
+  return { replies, structuredOutputs, refusalFallback };
 }
 
 /**
@@ -102,12 +121,7 @@ function checkedModels(models: unknown): CheckedModels {
  */
 export function checkedOptions(options: unknown): CheckedOptions {
   if (options === undefined) {
-    return {
-      key: { given: false },
-      baseURL: ANTHROPIC_BASE_URL,
-      replies: new Map(),
-      structuredOutputs: new Set(),
-    };
+    return { key: { given: false }, baseURL: ANTHROPIC_BASE_URL, ...noModels() };
   }
   if (!isObject(options)) throw invalidOption('options', 'must be an object');
   knownKeys(options, ['apiKey', 'baseURL', 'models'], '');
@@ -122,8 +136,6 @@ export function checkedOptions(options: unknown): CheckedOptions {
       options['baseURL'] === undefined
         ? ANTHROPIC_BASE_URL
         : checkedBaseURL(options['baseURL'], invalidOption),
-    ...(options['models'] === undefined
-      ? { replies: new Map(), structuredOutputs: new Set() }
-      : checkedModels(options['models'])),
+    ...(options['models'] === undefined ? noModels() : checkedModels(options['models'])),
   };
 }
