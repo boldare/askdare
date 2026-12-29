@@ -1,8 +1,9 @@
 /**
- * Text both ways (ADR-0044, decision 8). Into Slack, the visitor's and the report's text is escaped
- * as Slack documents (`&`, `<` and `>` only), so `<!channel>`, `<@U…>` and `<url|label>` are inert,
- * and posted with `mrkdwn: false`, so `*`, `_`, `~` and backticks stay as typed. Out of Slack, a
- * person's message (Slack's `mrkdwn`) becomes the Markdown the chat renders, everything else escaped.
+ * Text both ways (ADR-0044, decision 8). Into Slack, the visitor's text, the report's and the
+ * replies written in the admin console (ADR-0055) are escaped as Slack documents (`&`, `<` and `>`
+ * only), so `<!channel>`, `<@U…>` and `<url|label>` are inert, and posted with `mrkdwn: false`, so
+ * `*`, `_`, `~` and backticks stay as typed. Out of Slack, a person's message (Slack's `mrkdwn`)
+ * becomes the Markdown the chat renders, everything else escaped.
  */
 
 /** Slack's recommended limit for a message's `text`; longer text is split into several messages. */
@@ -52,11 +53,21 @@ const CONTROL = /(?![\t\n\v\f\r\u0085])\p{Cc}/gu;
 
 /** Who wrote it, over the quote in the thread and first in the notification. */
 const VISITOR = 'Visitor';
+/** The label of a reply written in the admin console, before the colleague's name. */
+export const CONSOLE_LABEL = 'From the admin console';
+/** The most code points of a colleague's name, as core's `personName` counts them. */
+const MAX_NAME = 64;
+/** Where a mention's `<!`, `<@` or `<#` is split over two elements. */
+const MENTION_START = /(?<=<)(?=[!@#])/;
+
+/** Line breaks and blanks as single spaces. */
+const oneLine = (text: string): string =>
+  text.replace(LINE_BREAK, ' ').replace(BLANK_RUN, ' ').replace(/\s/g, ' ');
 
 /**
  * A visitor's message as Slack gets it. The thread shows `blocks`: the text in a quote, whose bar
  * Slack draws beside every line, so nothing typed in it can look like one of the add-on's own
- * posts, which have none. `text` is what notifications and screen readers get instead: on one
+ * sentences, which have none. `text` is what notifications and screen readers get instead: on one
  * line, after a label the visitor can't move from the start.
  *
  * A rich text element's `text` is literal, as mentions, links and emoji are elements of their own,
@@ -68,6 +79,26 @@ export function visitorMessage(message: string): {
   readonly text: string;
   readonly blocks: readonly unknown[];
 } {
+  return quoted(VISITOR, message);
+}
+
+/**
+ * A reply written in the admin console as Slack gets it: quoted as the visitor's messages are,
+ * under its own label with the colleague's name when there is one. Its Markdown stays as typed.
+ */
+export function consoleMessage(
+  message: string,
+  name?: string | undefined,
+): { readonly text: string; readonly blocks: readonly unknown[] } {
+  const shown = [...oneLine(name ?? '').trim()].slice(0, MAX_NAME).join('').trim();
+  return quoted(shown === '' ? CONSOLE_LABEL : `${CONSOLE_LABEL}, by ${shown}`, message);
+}
+
+/** The label in bold over a quote with the message, and the one line that stands for both. */
+function quoted(
+  label: string,
+  message: string,
+): { readonly text: string; readonly blocks: readonly unknown[] } {
   const lines = message.replace(LINE_BREAK, '\n');
   const shown =
     lines.length <= MAX_SLACK_TEXT
@@ -75,19 +106,21 @@ export function visitorMessage(message: string): {
       : `${cutUnits(lines, MAX_SLACK_TEXT - CUT_MARK.length)}${CUT_MARK}`;
   return {
     // Runs of blanks go too: they could wrap a forged sentence onto a line of its own.
-    text: slackText(`${VISITOR}: ${message.replace(LINE_BREAK, ' ').replace(BLANK_RUN, ' ')}`),
+    text: slackText(`${label}: ${message.replace(LINE_BREAK, ' ').replace(BLANK_RUN, ' ')}`),
     blocks: [
       {
         type: 'rich_text',
         elements: [
           {
             type: 'rich_text_section',
-            elements: [{ type: 'text', text: VISITOR, style: { bold: true } }],
+            elements: label
+              .split(MENTION_START)
+              .map((text) => ({ type: 'text', text, style: { bold: true } })),
           },
           {
             type: 'rich_text_quote',
             elements: shown
-              .split(/(?<=<)(?=[!@#])/)
+              .split(MENTION_START)
               .map((text) => ({ type: 'text', text, style: { unlink: true } })),
           },
         ],

@@ -1,6 +1,6 @@
 # ADR-0055: Live chat answered from the admin console
 
-- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see "Settled with the maintainer"). Decision 2's list is built by task 0.10-j1, the server's part of decisions 1, 2, 5 and 6 with the option table by task 0.10-j2, and the console's API (decisions 3 and 4 on the server, and decision 7's `live` action) by task 0.10-j3, with the details below ("As built in 0.10-j1", "As built in 0.10-j2" and "As built in 0.10-j3"). The Live view and decision 8 aren't built yet.
+- **Status:** Accepted on 2026-12-25 by the maintainer, with every recommendation (see "Settled with the maintainer"). Decision 2's list is built by task 0.10-j1, the server's part of decisions 1, 2, 5 and 6 with the option table by task 0.10-j2, the console's API (decisions 3 and 4 on the server, and decision 7's `live` action) by task 0.10-j3, and Slack's `post` (decision 1) by task 0.10-j5, with the details below ("As built in 0.10-j1", "As built in 0.10-j2", "As built in 0.10-j3" and "As built in 0.10-j5"). The Live view and decision 8 aren't built yet.
 - **Date:** 2026-12-25
 - **Amends:** [ADR-0044](0044-live-chat.md) (decision 5: a second place where people answer; decision 11: the console only reviews), [ADR-0034](0034-console-roles.md) (decision 1: a reviewer writes nothing; decision 2: the action table; decision 6: no trace of who is signed in), [ADR-0032](0032-admin-store.md) (decision 6: counts only; decision 7: the console's contents; decision 8: a session ends after 15 minutes) and [ADR-0054](0054-slack-thread-per-conversation.md) (two settings move, decision 8 below).
 - **Related:** [ADR-0004](0004-threat-model.md), [ADR-0022](0022-guardrails-implementation.md), [ADR-0030](0030-handoff.md), [ADR-0031](0031-forms-and-leads.md), [ADR-0046](0046-studio-clients.md), [ADR-0049](0049-size-budgets.md), [ADR-0050](0050-consent-settings.md).
@@ -336,6 +336,20 @@ The console's API: decisions 3 and 4 on the server, and decision 7's `live` acti
 - **The reason and summary come through an internal field of the history page,** `asked`, by the answer whose turn's handoff call ran. Another one, `toPerson`, marks the visitor's messages to a person. `POST /history` picks its fields one by one, so neither reaches a visitor. With `toPerson`, a review shows the visitor's live messages too: with transcript records, each turn's `people` becomes `live`, the team's messages and the visitor's to them in stored order.
 - **An attend names the session's live bots** under a pseudonym of its session, so two tabs, or two people with `ADMIN_SECRET`, count apart. It lapses after three minutes, and `taking: false` ends it at once.
 - **`onAction` is never awaited by the answer.** It runs in `waitUntil`, and a throw or a rejection reaches `onError` by its class name only, also with `createRequestHandler` used directly.
+
+## As built in 0.10-j5
+
+`slackLiveChannel()` implements `post` (decision 1), so a reply written in the console shows in the chat's Slack thread. Where the code settles what the decision left open:
+- **The label** is a bold "From the admin console" over a quote with the reply, as the visitor's messages have "Visitor" (ADR-0044, decision 8). With a name, which core passes only for a bot with `handoff.live.names`, it reads "From the admin console, by Anna Kowalska". The name is put on one line and cut at 64 code points, as core's `personName` counts them.
+- **The reply shows as typed,** line breaks kept. Its Markdown isn't converted to Slack's formatting, and nothing in it is parsed, so a `<!channel>` notifies nobody and nothing is linked.
+- **Notifications get one line:** the label, a colon and the reply, with line breaks and runs of blanks as one space.
+- **The cut at 4,000:** the line once escaped, and the quote, are each cut at 4,000 UTF-16 code units and then end with "…". Core refuses longer replies, so only the label and the escaping can push a reply past it.
+- **A quote Slack refuses** (`invalid_blocks`, `invalid_blocks_format` or `msg_blocks_too_long`) goes as the labelled line alone, as the visitor's messages do.
+- **One `429` retry,** after its `Retry-After`, within core's 10 seconds. Any other failure is thrown, and the reply stays stored.
+- **A ✅ on the post ends the chat,** as on any message of the thread. The instance that posted it remembers its thread, so a ✅ that reaches that instance needs no `conversations.replies` call. Another instance reads the thread once, as for any message it didn't post.
+- **Slack's event for the post is dropped** in `receive` by its `bot_id`, as the add-on's other posts are, so the reply never reaches the visitor twice.
+- **`INSTRUCTIONS` is unchanged.** No such post starts with "Visitor", whatever the name or the reply, so its rule still holds.
+- **Not yet seen in a real workspace:** the case in `slack.smoke.ts` is written, not run.
 
 ## Settled with the maintainer
 
