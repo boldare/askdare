@@ -57,13 +57,13 @@ interface Replay {
 
 /** A request as sent, with what its answer's native item keeps. */
 export interface BuiltRequest {
-  /** `fallbacks` is a field of the beta API only, which `fallback` says to call. */
+  /** `fallbacks` is a field of the beta API only, set only when `fallback` is. */
   readonly body: Anthropic.MessageStreamParams & { readonly fallbacks?: 'default' };
   /** The hash of the whole request, its note included. */
   readonly prefix: string;
   /** The hash of the last thinking block it sends, or null. */
   readonly previous: string | null;
-  /** It goes with the beta of the retry after a refusal (`refusalFallback`). */
+  /** The request goes to the beta API, with the beta of the retry after a refusal. */
   readonly fallback: boolean;
 }
 

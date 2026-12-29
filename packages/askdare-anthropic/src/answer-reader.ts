@@ -118,8 +118,8 @@ export class AnswerReader {
       case 'content_block_delta':
         return this.#delta(event['index'], event['delta']);
       case 'content_block_stop': {
-        // Only the beta API sends it: the block was cut off, by the end of the response or by
-        // another model taking over. Its text stays in the message, since the visitor saw it.
+        // Only the beta API marks a block incomplete: the end of the response or another model
+        // cut it off. Its text stays in the message, since the visitor saw it.
         const { index } = event;
         if (event['incomplete'] === true && isIndex(index)) this.#blocks[index] = undefined;
         return [];

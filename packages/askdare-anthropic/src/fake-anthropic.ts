@@ -117,7 +117,7 @@ const READS: Readonly<Record<string, readonly string[]>> = {
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 /** The fallback model the models endpoint names, with the beta. */
-export const FAKE_FALLBACK_MODEL = 'claude-fable-5-2';
+const FAKE_FALLBACK_MODEL = 'claude-sonnet-5';
 
 const PREFIX_MESSAGE =
   'Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block".';

@@ -107,7 +107,7 @@ export async function diagnoseAnthropic(
   if (signal.aborted) return [stopped];
   const checks: DoctorCheck[] = [];
   try {
-    // One request either way: the beta's adds whether the model has a fallback.
+    // One request either way. The beta's answer also says whether the model has a fallback.
     if (options.refusalFallback === true) {
       const info: unknown = await client.beta.models.retrieve(
         model,

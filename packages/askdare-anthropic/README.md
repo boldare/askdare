@@ -154,7 +154,7 @@ When that model declines, Anthropic can retry on the model it recommends for the
 
 - **The key lives in the handle's closure.** Printing the handle shows none, and neither does anything askdare logs or reports.
 - **It reads `ANTHROPIC_API_KEY` only when no `apiKey` is given,** and honours none of the SDK's other variables: not its base URL, custom headers, log level or tracing, and no other credential. A key in code is the SDK client's only credential.
-- **Only known headers go out:** the SDK's own, the API version the SDK was built for, and last the key's `Authorization` header. A model with `refusalFallback` adds one beta header, `anthropic-beta: server-side-fallback-2026-07-01`, and no other beta ever goes out. None comes from `ANTHROPIC_CUSTOM_HEADERS`, whatever names it holds. A request to another address than `baseURL` never leaves, and redirects aren't followed.
+- **Only known headers go out:** the SDK's own, the API version the SDK was built for, and last the key's `Authorization` header. For a model with `refusalFallback`, its Messages requests and `doctor`'s read of the model add one beta header, `anthropic-beta: server-side-fallback-2026-07-01`. No other beta ever goes out. None comes from `ANTHROPIC_CUSTOM_HEADERS`, whatever names it holds. A request to another address than `baseURL` never leaves, and redirects aren't followed.
 
 ## Errors
 
@@ -163,7 +163,7 @@ When that model declines, Anthropic can retry on the model it recommends for the
 | A bad key, an unknown model, an account without credits, a spend limit, a request Anthropic refuses (400), 402, 403, a redirect | `bot_unavailable`, and the log says what to check |
 | A conversation too long for the model | "This conversation is too long. Please start a new one." |
 | Rate limits, overload (529), server errors, a broken connection | `upstream_error`, with `Retry-After` when Anthropic gives one |
-| Claude declines | The usual text for `content_filter`. No call of that answer runs, and later requests leave the declined turn out. With `refusalFallback`, another model may answer instead, and this happens only when that model declines too |
+| Claude declines | The usual text for `content_filter`. No call of that answer runs, and later requests leave the declined turn out. With `refusalFallback`, another model may take over and answer, and then only its own refusal ends the turn this way |
 | A model without a fallback, with `refusalFallback` (400) | `bot_unavailable`, and the log says to remove `refusalFallback` for that model |
 | Claude can't read a file the visitor attached (an image too large, a PDF with too much text, a file it can't process) | "This message cannot be processed." Later requests leave that message and its file out |
 | An empty answer | `upstream_error` |
@@ -180,7 +180,7 @@ For a model with `refusalFallback`, the models request carries the beta, and one
 
 Anthropic returns tokens, not a price, so askdare reports no charged cost for Claude. For the cost in the [admin dashboard](https://askdare.vercel.app/docs/admin), set `prices` for each model, with `cachedInput` and `cacheWrite`: Claude charges more for writing to the prompt cache than for plain input. See [Costs](https://askdare.vercel.app/docs/costs).
 
-With `refusalFallback`, each attempt is billed at its own model's price. A turn where another model took over reports `usage` as the sum of every attempt and `usageByModel` with each model's part, and the dashboard adds each part to its model's row. Set `prices` for the models Anthropic may fall back to as well.
+With `refusalFallback`, each attempt is billed at its own model's price. A turn where another model took over reports `usage` as the sum of every attempt and `usageByModel` with each model's part. The admin stores askdare ships add each part to its model's row, so the dashboard prices it at that model. Set `prices` for the models Anthropic may fall back to as well.
 
 ## Where the data goes
 
