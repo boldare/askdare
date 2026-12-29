@@ -1055,3 +1055,66 @@ describe("the offer's form (ADR-0056, decision 4)", () => {
     expect(page.messages.at(-1)?.handoff?.state).toBe('waiting');
   });
 });
+
+describe('a live chat asked for after the offer (ADR-0056, decision 4)', () => {
+  const VARIANTS = [
+    ['the words alone', { form: false }, false],
+    ['its form, once sent', {}, true],
+  ] as const;
+
+  for (const [name, options, send] of VARIANTS) {
+    it(`shows on the offer after ${name} and a reload, where the chat put it`, async () => {
+      const handler = makeHandler([define(options)]);
+      const visitor = await overdue(handler);
+      expect((await read(handler, visitor)).state).toBe('missed');
+      if (send) {
+        const handle = afterMissed(await history(handler, visitor)).entry?.forms?.[0]?.handle;
+        expect(await submit(handler, visitor, handle ?? '')).toEqual({
+          state: 'sent',
+          handoff: 'saved',
+        });
+      }
+      expect((await press(handler, visitor)).state).toBe('waiting');
+      const page = await history(handler, visitor);
+      const { before, entry } = afterMissed(page);
+      // The missed chat stays on the answer that asked, and the newer one is on the offer: the
+      // newest message with a handoff, so a client reads `POST /live` for it.
+      expect(before?.handoff).toEqual({ state: 'missed' });
+      expect(entry?.handoff).toEqual({ state: 'waiting' });
+      expect(entry?.notices?.map((notice) => notice.state)).toEqual(['waiting']);
+      expect(page.messages.findLast((message) => message.handoff)?.id).toBe(entry?.id);
+      if (send) expect(entry?.forms?.map((form) => form.state)).toEqual(['sent']);
+      // A person joins: their reply follows, and the offer shows the chat going on.
+      const target = channel?.latestTarget() ?? '';
+      await handler(
+        await (channel as MemoryLiveChannel).inbound(INBOUND, [
+          { kind: 'message', ref: channel?.refOf(target) ?? '', id: 'Ev-join', text: 'Hi there' },
+        ]),
+      );
+      await settled();
+      expect((await read(handler, visitor)).state).toBe('live');
+      const joined = await history(handler, visitor);
+      expect(afterMissed(joined).entry?.handoff).toEqual({ state: 'live' });
+      expect(afterMissed(joined).before?.handoff).toEqual({ state: 'missed' });
+      expect(joined.messages.at(-1)).toMatchObject({ author: 'person', text: 'Hi there' });
+    });
+  }
+
+  it('follows a second missed chat with a second offer, right after the first', async () => {
+    const handler = makeHandler([define({ form: false })]);
+    const visitor = await overdue(handler);
+    expect((await read(handler, visitor)).state).toBe('missed');
+    expect((await press(handler, visitor)).state).toBe('waiting');
+    clock += 3 * 60_000;
+    expect((await read(handler, visitor)).state).toBe('missed');
+    const { before, entry } = afterMissed(await history(handler, visitor));
+    expect(before).toMatchObject({ text: '', handoff: { state: 'missed' } });
+    expect(before?.notices?.map((notice) => notice.state)).toEqual(['waiting', 'missed']);
+    expect(entry?.handoff).toEqual({
+      state: 'unavailable',
+      message: WORDS,
+      link: { url: LINK_URL, label: 'Book a call' },
+    });
+    expect(offers(await everything(visitor.conversationId))).toHaveLength(2);
+  });
+});

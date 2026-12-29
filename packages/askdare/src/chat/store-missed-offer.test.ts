@@ -84,6 +84,12 @@ async function ready(
   live: readonly LiveResponse[],
   later: () => HistoryResponse | Response | Promise<HistoryResponse | Response>,
   config: Partial<ChatConfig> = { handoff: true, handoffUnavailable: AFTER_MISSED },
+  {
+    first = waitingPage,
+    handoff,
+  }: Pick<FakeServerOptions, 'handoff'> & {
+    readonly first?: HistoryResponse;
+  } = {},
 ) {
   const storage = memoryStorage();
   storage.set('askdare:support:resume', 'resume-1');
@@ -92,13 +98,14 @@ async function ready(
   const options: FakeServerOptions = {
     historyPage: () => {
       loads += 1;
-      return loads === 1 ? waitingPage : later();
+      return loads === 1 ? first : later();
     },
     live: () => {
       const answer = live[Math.min(reads, live.length - 1)];
       reads += 1;
       return answer;
     },
+    ...(handoff ? { handoff } : {}),
   };
   const server = fakeServer(options);
   const store = createChatStore(testConfig(config), { client: testClient(server, storage) });
@@ -230,5 +237,47 @@ describe('the offer after a missed chat', () => {
       handoffMessage: WORDS,
     });
     expect(store.getSnapshot().messages[2]).not.toHaveProperty('forms');
+  });
+
+  it('takes a press after the offer on the offer, where the history puts it', async () => {
+    const { forms: _forms, ...bare } = offer({ handoff: { state: 'unavailable', message: WORDS } });
+    const { store, server } = await ready([MISSED, WAITING], () => missedPage(bare), undefined, {
+      handoff: () => ({ state: 'waiting' }),
+    });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await until(store, (state) => state.messages.length === 3);
+    await store.actions.handoff();
+    const [, asked, entry] = store.getSnapshot().messages;
+    expect(asked?.handoff).toBe('missed');
+    expect(entry).toMatchObject({ id: 'itm_offer', handoff: 'waiting' });
+    expect(entry?.notices?.map((notice) => notice.state)).toEqual(['waiting']);
+    // The chat waits, so the chat reads it.
+    const reads = () => server.requests.filter((request) => request.path === '/live').length;
+    const before = reads();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await settle();
+    expect(reads()).toBeGreaterThan(before);
+  });
+
+  it('reads a chat asked for after the offer when a reload shows it on the offer', async () => {
+    const { forms: _forms, ...bare } = offer({
+      handoff: { state: 'waiting' },
+      notices: [{ state: 'waiting', at: 3 }],
+    });
+    const person = said('p1', 'assistant', { author: 'person', text: 'Hi there' });
+    const { store, server } = await ready(
+      [{ state: 'live', messages: [person] }],
+      () => missedPage(bare),
+      undefined,
+      { first: missedPage(bare) },
+    );
+    expect(store.getSnapshot().messages.at(-1)?.handoff).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(3_000);
+    await until(store, (state) => state.messages.length === 4);
+    expect(server.requests.filter((request) => request.path === '/live')).toHaveLength(1);
+    const [, asked, entry, reply] = store.getSnapshot().messages;
+    expect(asked?.handoff).toBe('missed');
+    expect(entry?.handoff).toBe('live');
+    expect(reply).toMatchObject({ author: 'person', text: 'Hi there' });
   });
 });

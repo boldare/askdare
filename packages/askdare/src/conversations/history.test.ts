@@ -457,4 +457,50 @@ describe('the offer after a missed chat (ADR-0056, decision 4)', () => {
     });
     expect(page.messages.at(-1)).not.toHaveProperty('forms');
   });
+
+  it('takes a press made while it is the latest answer, and the live chat that press opens', () => {
+    const unavailable = handoffNote('unavailable', undefined, words, request);
+    const second = liveStateNote('waiting', AT + 700_000, 'C0123:1700000000.000200');
+    const page = historyPageFromItems(chat(unavailable, second), {});
+    const entry = page.messages.find((message) => message.id === unavailable.id);
+    expect(page.messages[1]?.handoff).toEqual({ state: 'missed' });
+    expect(entry?.handoff).toEqual({ state: 'waiting' });
+    expect(entry?.notices).toEqual([{ state: 'waiting', at: AT + 700_000 }]);
+    expect(page.messages.findLast((message) => message.handoff)?.id).toBe(unavailable.id);
+    // Nobody available for the press: its words replace the offer's, as in the chat.
+    const later = { message: 'Still away.' };
+    const pressed = historyPageFromItems(
+      chat(unavailable, handoffNote('unavailable', undefined, later)),
+      {},
+    );
+    expect(pressed.messages.at(-1)).toMatchObject({
+      id: unavailable.id,
+      handoff: { state: 'unavailable', ...later },
+    });
+  });
+
+  it('leaves a press after a newer answer on that answer', () => {
+    const unavailable = handoffNote('unavailable', undefined, words, request);
+    const newer: StoredItem = {
+      id: 'itm_b',
+      type: 'message',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Back again.' }],
+    };
+    const page = historyPageFromItems(
+      chat(
+        unavailable,
+        { ...visitor, id: 'itm_v3' },
+        newer,
+        liveStateNote('waiting', AT + 700_000, 'C0123:1700000000.000200'),
+      ),
+      {},
+    );
+    expect(page.messages.find((message) => message.id === unavailable.id)?.handoff).toEqual({
+      state: 'unavailable',
+      ...words,
+    });
+    expect(page.messages.at(-1)).toMatchObject({ id: 'itm_b', handoff: { state: 'waiting' } });
+    expect(page.rated).toEqual(['itm_a', 'itm_b']);
+  });
 });
