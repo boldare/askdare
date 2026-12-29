@@ -210,10 +210,11 @@ handoff: {
 | `form` | the bot's `form` | the name of a form in `forms`, or `false` | Where the visitor leaves a message. Its values go where they go today: to `onLead`, else to `onHandoff` with `available: false`. With `false`, the request ends `unavailable` and doesn't count toward the [limits](#limits). |
 | `message` | the texts `handoff.unavailable` and `handoff.unavailableTitle` | plain text, 1 to 500 characters, with line feeds but no other control character. One string, one per language, or a function | Your words in place of the default text, or of the form's title. |
 | `link` | none | `{ url, label }`, or a function that returns one. `url`: `https:` (with a host), `mailto:` or `tel:`, without a user name or password, up to 2,048 characters, no whitespace. `label`: plain text on one line, up to 120 characters, one string or one per language | Where else the visitor can go, such as a booking page or a help center. |
+| `afterMissed` | `false` | `true` or `false`. `true` needs `handoff.live` and something to offer: the form for a message, `message` or `link` | Whether the same form, message and link are offered once a live chat request has waited `waitMinutes` with nobody joining ([below](#after-a-live-chat-nobody-joined)). |
 
 **`hide: true` loses messages.** A visitor who would have written gets no sign that a person exists. Prefer a form, which every visitor can leave a message in.
 
-**Words and links come from your code, never from the model.** `defineBot` checks static ones. A function gets what `available` gets (`{ bot, locale, identity }`), may be async, and shares `available`'s two seconds. When it returns `undefined`, the visitor gets the default text or no link. When it throws, runs out of time or returns something invalid, `onError` hears its name and the error's class name only, such as "The handoff.unavailable.message function failed: TypeError.", and the visitor gets the default text or no link. `message` and `link` fail on their own. They are checked again whenever they are read back.
+**Words and links come from your code, never from the model.** `defineBot` checks static ones. A function gets what `available` gets (`{ bot, locale, identity }`), may be async, and shares `available`'s two seconds. After a missed live chat, it gets the request's language and no identity instead ([below](#after-a-live-chat-nobody-joined)). When it returns `undefined`, the visitor gets the default text or no link. When it throws, runs out of time or returns something invalid, `onError` hears its name and the error's class name only, such as "The handoff.unavailable.message function failed: TypeError.", and the visitor gets the default text or no link. `message` and `link` fail on their own. They are checked again whenever they are read back.
 
 The server checks again at every press of the button and every call of the tool that gets past the limits, whatever the page or the model said. A press or a call that finds nobody available gets the form, the message and the link, also with `hide`. These never call `available`:
 
@@ -224,7 +225,7 @@ The server checks again at every press of the button and every call of the tool 
 
 **Whether a person is offered.** For a bot with `hide` (`true` or `'button'`), the server asks `available` beside each answer, with the visitor's language and verified identity, and sends the answer as the [`handoff.offer`](protocol.md#while-nobody-is-available) event right before `message.end`. It never delays the answer's text. The latest page of the history carries the same answer from a check made for that read, with the bot's own language and the visitor's verified identity, since a history read doesn't send the visitor's language. It can be stale until the next answer or reload. Bots without `hide` pay for no extra check.
 
-askdare's chat hides **Talk to a person** while the latest answer or the history says nobody is offered, and shows it again with the next answer that offers a person. Its public configuration says only that the bot has `unavailable` and hides its button (`handoffUnavailable: { hidesButton }`), never whether anyone is available. So for a bot with `hide`, the button first shows with an answer that offers a person, never during the first answer, and it is never shown and then taken away. A visitor whose focus was on the button when it went finds it in the message field.
+askdare's chat hides **Talk to a person** while the latest answer or the history says nobody is offered, and shows it again with the next answer that offers a person. Its public configuration says only that the bot has `unavailable`, whether it hides its button, and whether it has `afterMissed` (`handoffUnavailable: { hidesButton, afterMissed }`), never whether anyone is available. A bot with the button gets it, and so does a bot with `afterMissed` without the button. So for a bot with `hide`, the button first shows with an answer that offers a person, never during the first answer, and it is never shown and then taken away. A visitor whose focus was on the button when it went finds it in the message field.
 
 **The model's tool with `hide: true`.** A turn reads its check's answer once, before its first model call, and keeps it for the whole turn:
 
@@ -240,6 +241,29 @@ The `handoff.offer` event of that answer carries the check's answer, also when i
 **askdare's chat shows them as plain text,** never as Markdown or HTML, with their line feeds. It checks the link again in the page and shows none whose URL isn't `https:`, `mailto:` or `tel:`. The link (part `handoff-link`) sits under the status, outside the part that screen readers hear, and opens in a new tab without a referrer.
 
 `askdare doctor` warns when the form for a message has no required `email` or `phone` field, since nobody could answer the message.
+
+### After a live chat nobody joined
+
+With `afterMissed: true`, a [live chat](#live-chat) request that waited `waitMinutes` with nobody joining is followed by the same form, message and link as a press while nobody is available. It is off by default, because the team already has the request and a form would ask some visitors twice.
+
+```ts
+handoff: {
+  live: { waitMinutes: 10 },
+  available: isOfficeHours,
+  unavailable: {
+    form: 'message',
+    message: { en: 'Nobody could join. Leave us a message.', pl: 'Nikt nie mógł dołączyć. Zostaw wiadomość.' },
+    afterMissed: true,
+  },
+},
+```
+
+- **When.** The server stores the offer in the same append as the chat's `missed` note, so the request that finds the chat missed writes both, once. A person whose first message lands first keeps the chat going, and nothing is offered.
+- **What.** The form for a message, `message` and `link`, as the bot has them then. A request that carried an email gets no form: a signed-in visitor's verified email, or a non-empty `email` field of the handoff form sent with it. With no form, no message and no link, nothing is offered.
+- **The words.** `message` and `link` functions get `{ bot, locale }`: the request's language and no identity, since a chat can turn missed without any request from the visitor. `available` isn't asked. They have two seconds, which is added once to the request that writes the `missed` note.
+- **Which chats.** Only those opened while the option was on: the request's facts are stored on its `waiting` note then ([Privacy](#privacy)). A chat opened before has none, and nothing follows it.
+- **In askdare's chat,** the offer shows right after the line that says nobody could join, and so does a reload. Its words are read to screen readers once, and focus doesn't move. A press of **Talk to a person** while its form is open brings the visitor to it.
+- **The message** goes where a message left while nobody is available goes: to `onLead` with `source.why: 'missed'` and `source.missedId`, else to `onHandoff` with `available: false`, an `id` of its own and `missedId`, the `id` of the request nobody joined. It is delivered also when someone is available again, without asking `available` or opening a chat, and also while a newer live chat goes on. It doesn't count as another handoff.
 
 ## Where requests go
 
@@ -325,7 +349,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 - **`replyTo`** is the visitor's email, from the form or the signed-in identity, so the person answers the visitor by replying. Without one, the email says the visitor left no address.
 - **The subject** is fixed text with the bot and the reason, such as "Handoff request from support: a complaint". Nothing the visitor typed goes into a header, and line breaks are removed from every header as a second guard.
-- **The body** lists the reason, who asked, the language and time, the handoff, conversation and visitor IDs (the visitor's is the pseudonym), the signed-in user, the contact details, and the summary and messages when `content` adds them. Your support inbox keeps it all.
+- **The body** lists the reason, who asked, the language and time, the handoff, conversation and visitor IDs (the visitor's is the pseudonym), the signed-in user, the contact details, and the summary and messages when `content` adds them. Your support inbox keeps it all. A message left [after a live chat nobody joined](#after-a-live-chat-nobody-joined) starts with "A visitor left a message after a live chat nobody joined." and names the missed chat's handoff ID on the line after its own.
 - **What askdare didn't write is marked.** Every line of the summary and of a message starts with `>`, and so does every line of a form field with more than one, so a visitor who types "Bot:" and an answer can't pass it off as the bot's. The contact details say that the visitor typed them and nobody verified them, unless they are only the signed-in user's own address.
 - **Plain text only.** askdare writes no HTML email, so nothing from the conversation can carry a hidden link or a tracking image.
 - **`send` must throw when the email wasn't sent,** or the visitor is told it was.
@@ -435,6 +459,7 @@ If either throws, the visitor sees the request as failed (or saved), though the 
 | `contact` | `Record<string, string \| boolean>` | The form's values by field name, or `{ email }` from a signed-in identity. Absent without either. |
 | `summary` | `string` | The model's note for the person, with `content: 'summary'` or `'transcript'`. Absent for the button, and when the model wrote none. |
 | `transcript` | `{ role, text }[]` | The visible messages of the conversation's latest history page, oldest first, with `content: 'transcript'` only: at most 50 messages and 64 KB, the oldest cut first. The same text the chat shows, after output checks. |
+| `missedId` | `string` | Only on a message left [after a live chat nobody joined](#after-a-live-chat-nobody-joined): the `id` of that chat's request, so the team can put the two together. The message's own `id` differs. |
 
 What `content` adds:
 
@@ -472,7 +497,8 @@ What leaves your app, and where:
 What askdare keeps:
 
 - **No request.** The report passes from the request to `onHandoff` and is gone. askdare never logs it.
-- **A note in the conversation,** `[askdare:handoff]` with the state and a fixed sentence, no content of the visitor's. While nobody is available, it also holds your `message` and `link`, so don't put personal data in them. It lives wherever the conversation does, and is deleted with it.
+- **A note in the conversation,** `[askdare:handoff]` with the state and a fixed sentence, no content of the visitor's. While nobody is available, and after a live chat nobody joined with `afterMissed`, it also holds your `message` and `link`, so don't put personal data in them. It lives wherever the conversation does, and is deleted with it.
+- **With `afterMissed`, a live chat's `waiting` note** also holds its request's facts: its handoff ID, language, reason and trigger, and whether it carried an email. Never the email itself, an identity, a summary or anything the visitor wrote. The offer after a missed chat names that handoff ID again. The model reads both lines where notes reach it as stored, as in OpenAI's conversations. A provider that checks that a conversation is append-only gets fixed sentences instead.
 - **Counters** for the limits, with visitor IDs and IP addresses in their names, as for every [rate limit](privacy.md#ip-addresses).
 - **With an [admin store](admin.md),** a daily count per bot of handoffs by state. No conversation, visitor, reason or contact details.
 
@@ -525,7 +551,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `waiting` | The request reached the live channel; nobody has written yet. Counted once as a delivered handoff. | Silent | "You asked to talk to a person from our team." (`handoff.asked`). The message field says "Waiting for a person to join. You can write to them here." (`handoff.waiting`) |
 | `live` | A person wrote in the conversation. | Silent | "Anna joined the chat." (`handoff.joinedName`, with `names`), else "A person from our team joined the chat." (`handoff.joined`). The notice under the message field says "You’re chatting with a person from our team." (`handoff.live`) |
 | `ended` | The person ended it in their tool, or nobody wrote for `idleMinutes`. | Answers again | "Anna left the chat. The assistant is back." (`handoff.endedName`, with `names`), else "The chat with our team has ended. The assistant is back." (`handoff.ended`) |
-| `missed` | Nobody wrote within `waitMinutes`. The request stays in the team's tool, as a one-way request would. | Answers again | "Nobody could join right now. The team has your request and will get back to you if you left a way to reach you." (`handoff.missed`) |
+| `missed` | Nobody wrote within `waitMinutes`. The request stays in the team's tool, as a one-way request would. With `unavailable.afterMissed`, the bot's form, message and link follow ([After a live chat nobody joined](#after-a-live-chat-nobody-joined)). | Answers again | "Nobody could join right now. The team has your request and will get back to you if you left a way to reach you." (`handoff.missed`), then the offer, with `afterMissed` |
 
 Each change is a line in the conversation, where it happened: a small, muted line across the chat with its time (`notice`), after the message it followed. A person joining comes before their first reply, the end after the last message of the chat. The lines are kept in the conversation's history (`notices` on the message before them), so a reload shows the same lines in the same places, once each. Screen readers hear each new line once, in order with the replies it came with, and focus never moves. The name in a line is the person who wrote first (joined) or last (left), only for a bot with `names`; an idle timeout reads as the person leaving too. A one-way request's outcome still shows under the answer that asked (`HandoffStatus`), which shows nothing for these four states.
 

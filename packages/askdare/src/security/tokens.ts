@@ -155,6 +155,11 @@ export interface FormGrant {
         readonly trigger: 'model' | 'visitor';
         /** The model's note, with `content: 'summary'` or `'transcript'`. */
         readonly summary?: string | undefined;
+        /**
+         * The `id` of a live chat request nobody joined, for the form offered after it (ADR-0056,
+         * decision 4). Set only from the server's own notes.
+         */
+        readonly missed?: string | undefined;
       }
     | undefined;
 }
@@ -637,6 +642,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
               hrs: grant.handoff.reason,
               htr: grant.handoff.trigger,
               ...(grant.handoff.summary ? { hsm: grant.handoff.summary } : {}),
+              ...(grant.handoff.missed ? { hms: grant.handoff.missed } : {}),
             }
           : {}),
       }),
@@ -644,7 +650,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     async verifyForm(token, botId) {
       try {
         const { payload } = await verify(token, FORM_TYP, botId);
-        const { cid, cal, frm, pur, loc, ids, ver, hid, hrs, htr, hsm } = payload;
+        const { cid, cal, frm, pur, loc, ids, ver, hid, hrs, htr, hsm, hms } = payload;
         const handoff = pur === 'handoff' || pur === 'message';
         if (
           typeof payload.sub !== 'string' ||
@@ -666,7 +672,9 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
               typeof hrs !== 'string' ||
               !HANDOFF_REASON_CLAIM.test(hrs) ||
               (htr !== 'model' && htr !== 'visitor') ||
-              (hsm !== undefined && typeof hsm !== 'string')))
+              (hsm !== undefined && typeof hsm !== 'string') ||
+              (hms !== undefined && (typeof hms !== 'string' || !HANDOFF_ID.test(hms))))) ||
+          (!handoff && hms !== undefined)
         ) {
           throw new AskdareError('not_found');
         }
@@ -686,6 +694,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
                   reason: hrs as NonNullable<FormGrant['handoff']>['reason'],
                   trigger: htr as 'model' | 'visitor',
                   ...(typeof hsm === 'string' ? { summary: hsm } : {}),
+                  ...(typeof hms === 'string' ? { missed: hms } : {}),
                 },
               }
             : {}),

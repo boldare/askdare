@@ -154,3 +154,46 @@ describe("the site's words on an append-only provider (ADR-0056, as built in 0.1
     }
   });
 });
+
+describe('a missed chat on an append-only provider (ADR-0056, as built in 0.10-u3)', () => {
+  const facts = {
+    id: `ho_${'a'.repeat(32)}`,
+    locale: 'pl',
+    reason: 'cannot_help',
+    trigger: 'model',
+    email: true,
+  } as const;
+  const request = { id: facts.id, reason: facts.reason, trigger: facts.trigger };
+
+  it("places the waiting note with facts as the same fixed sentence, without the request's ID", () => {
+    const placed = placedNoteText(liveStateNote('waiting', AT, TARGET, facts));
+    expect(placed).toBe(placedNoteText(liveStateNote('waiting', AT, TARGET)));
+    expect(placed).toBe(`${LEAD}\n${LIVE_SENTENCES.waiting}`);
+    expect(placed).not.toContain(facts.id);
+  });
+
+  it("places each note of the offer as a fixed sentence, without the site's words or the ID", () => {
+    const words = {
+      message: 'MARKED We answer at 9.',
+      link: { url: 'https://example.com/MARKED', label: 'MARKED Book' },
+    };
+    const call = `hm_${'b'.repeat(32)}`;
+    const offer = [
+      handoffNote('requested', call, words, request),
+      handoffNote('unavailable', undefined, words, request),
+      formShownNote('note', call, 'message', 'pl'),
+    ];
+    const fixed = [
+      `${LEAD}\n${HANDOFF_SENTENCES.requested}`,
+      `${LEAD}\n${HANDOFF_SENTENCES.unavailable}`,
+      `${LEAD}\nThe visitor was shown a form under one of your earlier answers.`,
+    ];
+    offer.forEach((item, index) => {
+      const placed = placedNoteText(item);
+      expect(placed).toBe(fixed[index]);
+      expect(placed).not.toContain('MARKED');
+      expect(placed).not.toContain(facts.id);
+      expect(placed).not.toContain('hm_');
+    });
+  });
+});

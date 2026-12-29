@@ -25,7 +25,8 @@ export interface ChatLeadReport {
   readonly conversationId: string;
   /**
    * `model` for a form the model showed; `handoff` for a message left through a handoff's form,
-   * because nobody was available or the request could not be delivered.
+   * because nobody was available, the request could not be delivered, or nobody joined its live
+   * chat.
    */
   readonly source:
     | { readonly kind: 'model' }
@@ -34,6 +35,12 @@ export interface ChatLeadReport {
         readonly reason: 'visitor_asked' | 'cannot_help' | 'complaint' | 'sensitive' | 'sales';
         readonly trigger: 'model' | 'visitor';
         readonly delivered: false;
-        readonly why: 'unavailable' | 'failed';
+        /** `missed` for a message left after a live chat that nobody joined. */
+        readonly why: 'unavailable' | 'failed' | 'missed';
+        /**
+         * With `why: 'missed'` only: the `id` of the request nobody joined, as its
+         * `ChatHandoffReport` had it, so the team can put the two together.
+         */
+        readonly missedId?: string | undefined;
       };
 }

@@ -52,7 +52,7 @@ const conversation: readonly ChatMessage[] = [
 const at = (minute: number): number => Date.UTC(2026, 11, 21, 10, minute);
 
 const asked = (
-  handoff: 'waiting' | 'live' | 'ended',
+  handoff: 'waiting' | 'live' | 'ended' | 'missed',
   notices: ChatMessage['notices'] = [{ state: 'waiting', at: at(30) }],
 ): readonly ChatMessage[] => [
   ...conversation,
@@ -147,6 +147,19 @@ const LEAVE_MESSAGE: ChatForm = {
 };
 const away = (extra: Partial<ChatMessage>): readonly ChatMessage[] =>
   conversation.map((item) => (item.id === 'a2' ? { ...item, ...extra } : item));
+
+/**
+ * Nobody joined the live chat in time (ADR-0056, decision 4): the missed line, then the site's
+ * offer as an entry of its own.
+ */
+const missed = (offer: Partial<ChatMessage>): readonly ChatMessage[] => [
+  ...asked('missed', [
+    { state: 'waiting', at: at(30) },
+    { state: 'missed', at: at(40) },
+  ]),
+  message('o3', 'assistant', '', { handoffMessage: AWAY, handoffLink: BOOKING, ...offer }),
+];
+const AFTER_MISSED = { hidesButton: false, afterMissed: true } as const;
 
 /** A call to approve under an answer (ADR-0038), in one of its states. */
 const card = (
@@ -274,6 +287,19 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
   'handoff-link': {
     messages: away({ handoff: 'unavailable', handoffLink: BOOKING }),
     config: { handoff: true },
+  },
+  // After a missed chat: a form for a message titled with the site's words, and the link after it.
+  'live-missed-form': {
+    messages: missed({
+      handoff: 'requested',
+      forms: [{ callId: 'c3', name: 'message', purpose: 'message', state: 'open', handle: 'h' }],
+    }),
+    config: { handoff: true, forms: [LEAVE_MESSAGE], handoffUnavailable: AFTER_MISSED },
+  },
+  // The same for a visitor who left an email with the request: the words and the link, no form.
+  'live-missed-message': {
+    messages: missed({ handoff: 'unavailable' }),
+    config: { handoff: true, handoffUnavailable: AFTER_MISSED },
   },
   // A bot that hides the button while nobody is available: the header has none.
   'handoff-hidden': {

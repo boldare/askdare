@@ -52,6 +52,8 @@ export const GALLERY_STATES = [
   'live-waiting',
   'live',
   'live-ended',
+  'live-missed-form',
+  'live-missed-message',
   'handoff-message',
   'handoff-message-link',
   'handoff-form-message',

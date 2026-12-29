@@ -585,6 +585,7 @@ describe('handoff.unavailable (ADR-0056)', () => {
       form: contact,
       message: undefined,
       link: undefined,
+      afterMissed: false,
     });
     expect(bot({}, { available, form: undefined }).handoff?.unavailable?.form).toBe(false);
     expect(bot({ form: 'note', hide: 'button' }).handoff?.unavailable).toMatchObject({
@@ -634,8 +635,60 @@ describe('handoff.unavailable (ADR-0056)', () => {
     refuses({ hide: 1 }, 'handoff.unavailable.hide', "must be true, false or 'button'");
   });
 
-  it('refuses afterMissed, which is not accepted yet', () => {
-    refuses({ afterMissed: true }, 'handoff.unavailable', /Unrecognized key: "afterMissed"/);
+  describe('afterMissed (decision 4)', () => {
+    const live = { available, live: true };
+    const path = 'handoff.unavailable.afterMissed';
+
+    it('is false by default, and takes true with a live chat and something to offer', () => {
+      expect(bot({}, live).handoff?.unavailable?.afterMissed).toBe(false);
+      expect(bot({ afterMissed: false }).handoff?.unavailable?.afterMissed).toBe(false);
+      expect(bot({ afterMissed: true }, live).handoff?.unavailable?.afterMissed).toBe(true);
+      // The form for a message alone, the words alone, or the link alone is enough.
+      expect(() => bot({ afterMissed: true, form: 'note' }, live)).not.toThrow();
+      expect(() =>
+        bot({ afterMissed: true, form: false, message: 'Back at 9.' }, live),
+      ).not.toThrow();
+      expect(() =>
+        bot(
+          { afterMissed: true, form: false, link: { url: 'https://example.com/b', label: 'Book' } },
+          live,
+        ),
+      ).not.toThrow();
+      expect(() =>
+        bot(
+          { afterMissed: true, message: () => undefined },
+          { available, live: true, form: undefined },
+        ),
+      ).not.toThrow();
+    });
+
+    it('refuses a value that is not a boolean', () => {
+      refuses({ afterMissed: 'yes' }, path, 'must be true or false');
+      refuses({ afterMissed: 1 }, path, 'must be true or false');
+    });
+
+    it('refuses true without handoff.live', () => {
+      refuses({ afterMissed: true }, path, 'needs handoff.live: only a live chat can be missed');
+      expect(() => bot({ afterMissed: true }, { available, live: false })).toThrow(path);
+    });
+
+    it('refuses true with nothing to offer', () => {
+      const why = 'has nothing to offer: set unavailable.form, message or link';
+      const refused = (unavailable: unknown, handoff: Record<string, unknown>) => {
+        expect(() => bot(unavailable, handoff)).toThrow(TypeError);
+        expect(() => bot(unavailable, handoff)).toThrow(path);
+        expect(() => bot(unavailable, handoff)).toThrow(why);
+      };
+      refused({ afterMissed: true, form: false }, live);
+      // Neither unavailable.form nor handoff.form.
+      refused({ afterMissed: true }, { ...live, form: undefined });
+    });
+
+    it('still needs handoff.available', () => {
+      expect(() => bot({ afterMissed: true }, { live: true })).toThrow(
+        'handoff.unavailable needs handoff.available',
+      );
+    });
   });
 
   it('refuses a message that is empty, too long, badly tagged or holds a control character', () => {

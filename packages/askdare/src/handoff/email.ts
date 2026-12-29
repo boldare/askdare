@@ -84,6 +84,9 @@ function replyTo(report: ChatHandoffReport): string | undefined {
 
 /** The first lines: what happened, and for a live chat where to answer it. */
 function opening(report: ChatHandoffReport): string[] {
+  if (report.missedId !== undefined) {
+    return ['A visitor left a message after a live chat nobody joined.'];
+  }
   if (report.live) {
     const url = report.live.url;
     return [
@@ -108,6 +111,9 @@ function body(report: ChatHandoffReport): string {
     `Language: ${report.locale}`,
     `Time: ${new Date(report.createdAt).toISOString()}`,
     `Handoff ID: ${report.id}`,
+    ...(report.missedId === undefined
+      ? []
+      : [`Handoff ID of the missed chat: ${oneLine(report.missedId)}`]),
     `Conversation ID: ${report.conversationId}`,
     `Visitor: ${report.visitor}`,
   ];

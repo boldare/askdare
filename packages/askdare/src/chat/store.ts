@@ -2,7 +2,8 @@ import type { TextKey } from '../i18n/texts';
 import type { ApprovalState } from '../protocol/approval';
 import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { FormFieldErrors } from '../protocol/forms';
-import type { HandoffState } from '../protocol/handoff';
+import { type HandoffState, isLiveHandoff } from '../protocol/handoff';
+import type { LiveNotice } from '../protocol/history';
 import { parseEvent, parseLive } from '../protocol/validate';
 import { ChatClient, type OutgoingMessage, type Place, SessionRefused } from './chat-client';
 import type { ChatConfig } from './config';
@@ -156,6 +157,9 @@ export interface ChatStoreOptions {
   /** The page's greeting, starters and context from the start, so the server renders them. */
   readonly page?: PageOptions;
 }
+
+/** A message with a live chat's lines, as the history and the state both have them. */
+type ChatNoticed = { readonly notices?: readonly Pick<LiveNotice, 'state'>[] | undefined };
 
 /** How long a focus request waits for its element to appear, such as the field after a dictation. */
 const FOCUS_WAIT_MS = 2_000;
@@ -422,7 +426,10 @@ export function createChatStore(
     const fresh = messages.length - state.messages.length;
     quiet = fresh > 0 || text !== undefined ? 0 : quiet + 1;
     cursor = reply.after ?? cursor;
+    // Read where it is set, so two reads that both learn of it read the offer once.
+    const missed = liveChat(state.messages) === 'waiting' && reply.state === 'missed';
     set({ messages });
+    if (missed && config.handoffUnavailable?.afterMissed) void offerAfterMissed(signal);
     for (let index = 0; index < fresh; index += 1) {
       events.emit({
         type: 'message.received',
@@ -434,6 +441,38 @@ export function createChatStore(
       });
     }
     return { kind: 'sent' };
+  };
+  /**
+   * After a live chat nobody joined, for a bot with `handoffUnavailable.afterMissed` (ADR-0056,
+   * decision 4): the offer the server stored with the `missed` note, from the latest history page,
+   * since `POST /live` carries no words. It goes in right after the message with the newest missed
+   * line, once. A failed read, or a page without the offer yet, changes nothing: a reload shows it.
+   */
+  const offerAfterMissed = async (signal: AbortSignal): Promise<void> => {
+    let page: Awaited<ReturnType<ChatClient['loadHistory']>>;
+    try {
+      page = await client.loadHistory(signal);
+    } catch {
+      return;
+    }
+    if (signal.aborted) return;
+    const missedLine = (list: readonly ChatNoticed[]): number =>
+      list.findLastIndex((message) => message.notices?.some((notice) => notice.state === 'missed'));
+    const found = missedLine(page.messages);
+    const entry = found === -1 ? undefined : page.messages[found + 1];
+    const offered =
+      entry?.role === 'assistant' &&
+      entry.author === undefined &&
+      entry.text === '' &&
+      entry.handoff !== undefined &&
+      !isLiveHandoff(entry.handoff.state);
+    if (!entry || !offered) return;
+    const { messages } = state;
+    const at = missedLine(messages);
+    if (at === -1 || messages.some((message) => message.id === entry.id)) return;
+    set({
+      messages: [...messages.slice(0, at + 1), fromHistory(entry), ...messages.slice(at + 1)],
+    });
   };
   const poll = async (): Promise<void> => {
     reader = undefined;

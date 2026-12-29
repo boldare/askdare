@@ -376,6 +376,13 @@ export interface HandoffUnavailable {
     | ((
         context: HandoffAvailabilityContext,
       ) => HandoffLink | undefined | Promise<HandoffLink | undefined>);
+  /**
+   * Whether the same form, message and link are offered once a live chat request has waited
+   * `handoff.live.waitMinutes` with nobody joining. Default `false`. Needs `handoff.live` and
+   * something to offer. A visitor whose request carried an email gets no form. The functions get
+   * the request's language and no identity.
+   */
+  readonly afterMissed?: boolean;
 }
 
 /** A bot's handoff settings, resolved. Internal. */
@@ -400,6 +407,7 @@ export interface ResolvedUnavailable {
   /** Static words are checked, trimmed and have canonical tags. */
   readonly message: HandoffUnavailable['message'];
   readonly link: HandoffUnavailable['link'];
+  readonly afterMissed: boolean;
 }
 
 export interface VoiceConfig {
@@ -987,6 +995,7 @@ const definitionShape = z.object({
               form: z.unknown().optional(),
               message: z.unknown().optional(),
               link: z.unknown().optional(),
+              afterMissed: z.unknown().optional(),
             })
             .strict()
             .optional(),
@@ -1273,6 +1282,8 @@ export function handoffLinkProblem(
 function unavailableIssues(
   handoff: {
     readonly available?: unknown;
+    readonly form?: unknown;
+    readonly live?: unknown;
     readonly unavailable?: Readonly<Record<string, unknown>> | undefined;
   },
   forms: readonly Form[],
@@ -1283,7 +1294,7 @@ function unavailableIssues(
   if (handoff.available === undefined) {
     issues.push({ path, message: 'needs handoff.available, which says whether anyone is there' });
   }
-  const { hide, form, message, link } = options;
+  const { hide, form, message, link, afterMissed } = options;
   if (hide !== undefined && typeof hide !== 'boolean' && hide !== 'button') {
     issues.push({ path: [...path, 'hide'], message: "must be true, false or 'button'" });
   }
@@ -1311,6 +1322,24 @@ function unavailableIssues(
       path: [...path, 'link', ...(linkProblem.field ? [linkProblem.field] : [])],
       message: linkProblem.message,
     });
+  }
+  const missedPath = [...path, 'afterMissed'];
+  if (afterMissed !== undefined && typeof afterMissed !== 'boolean') {
+    issues.push({ path: missedPath, message: 'must be true or false' });
+  } else if (afterMissed === true) {
+    if (handoff.live === undefined || handoff.live === false) {
+      issues.push({
+        path: missedPath,
+        message: 'needs handoff.live: only a live chat can be missed',
+      });
+    }
+    const messageForm = form === undefined ? handoff.form !== undefined : form !== false;
+    if (!messageForm && message === undefined && link === undefined) {
+      issues.push({
+        path: missedPath,
+        message: 'has nothing to offer: set unavailable.form, message or link',
+      });
+    }
   }
   return issues;
 }
@@ -1355,6 +1384,7 @@ function resolveUnavailable(
       link === undefined || typeof link === 'function'
         ? link
         : Object.freeze({ url: link.url, label: normalizeFormText(link.label) }),
+    afterMissed: unavailable.afterMissed ?? false,
   });
 }
 

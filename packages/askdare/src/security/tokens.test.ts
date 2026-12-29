@@ -610,6 +610,42 @@ describe('prompt versions in grants (ADR-0039, decision 2)', () => {
     }
   });
 
+  it("seals a missed chat's request in a form handle, absent when unset (ADR-0056)", async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const missed = `ho_${'c3'.repeat(16)}`;
+    const grant = {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      callId: `hm_${'d4'.repeat(16)}`,
+      form: 'note',
+      purpose: 'message',
+      locale: 'pl',
+      handoff: {
+        id: `ho_${'e5'.repeat(16)}`,
+        reason: 'cannot_help',
+        trigger: 'model',
+        missed,
+      },
+    } as const;
+    const sealed = await tokens.issueForm('support', grant);
+    expect(await tokens.verifyForm(sealed.token, 'support')).toEqual(grant);
+    expect(readable(sealed.token)).not.toContain(missed);
+    const { missed: _missed, ...plain } = grant.handoff;
+    const without = await tokens.issueForm('support', { ...grant, handoff: plain });
+    const read = await tokens.verifyForm(without.token, 'support');
+    expect(read.handoff).toEqual(plain);
+    expect(read.handoff).not.toHaveProperty('missed');
+    for (const bad of ['ho_short', `hv_${'0'.repeat(32)}`, `ho_${'A'.repeat(32)}`]) {
+      const refused = await tokens.issueForm('support', {
+        ...grant,
+        handoff: { ...grant.handoff, missed: bad },
+      });
+      await expect(tokens.verifyForm(refused.token, 'support'), bad).rejects.toMatchObject({
+        code: 'not_found',
+      });
+    }
+  });
+
   it('reads a handle sealed before 0.8 as having no version', async () => {
     const tokens = await createTokenService({ secret: SECRET });
     const { token } = await tokens.issueResume('support', {

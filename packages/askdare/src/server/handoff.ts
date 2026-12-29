@@ -186,17 +186,43 @@ function toModelLines(
 
 /**
  * A live chat opened (ADR-0044): its target and when, for the `waiting` note, and its report with
- * what the report's read kept, for the earlier messages.
+ * what the report's read kept, for the earlier messages. `email` says whether the request carried
+ * an email, for what follows a missed chat (ADR-0056, decision 4).
  */
 interface OpenedChat {
   readonly target: string;
   readonly at: number;
   readonly report: ChatHandoffReport;
   readonly read: OpenRead | undefined;
+  readonly email: boolean;
 }
 
-const waitingNote = (chat: OpenedChat): StoredItem =>
-  liveStateNote('waiting', chat.at, chat.target);
+/** With the request's facts for a bot with `handoff.unavailable.afterMissed`, and only then. */
+const waitingNote = (bot: Bot, chat: OpenedChat): StoredItem =>
+  liveStateNote(
+    'waiting',
+    chat.at,
+    chat.target,
+    bot.handoff?.unavailable?.afterMissed
+      ? {
+          id: chat.report.id,
+          locale: chat.report.locale,
+          reason: chat.report.reason,
+          trigger: chat.report.trigger,
+          email: chat.email,
+        }
+      : undefined,
+  );
+
+/** Whether a sent form holds an email: a field of type `email` that isn't empty. */
+const formEmail = (
+  fields: readonly FormFieldSpec[],
+  values: Readonly<Record<string, string | boolean>>,
+): boolean =>
+  fields.some((field) => {
+    const value = values[field.name];
+    return field.type === 'email' && typeof value === 'string' && value !== '';
+  });
 
 /** With the site's words when nobody was available (ADR-0056). */
 type HandoffResult = {
@@ -539,6 +565,8 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       readonly contact?: Readonly<Record<string, string | boolean>> | undefined;
       /** `admin.console.live` when the request opens a live chat for a console-served bot. */
       readonly live?: LiveConsole | undefined;
+      /** The `id` of the request nobody joined, for a message left after it. */
+      readonly missedId?: string | undefined;
     },
   ): Promise<MadeReport> => {
     const content = bot.handoff?.content ?? 'none';
@@ -577,6 +605,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       ...(transcript ? { transcript } : {}),
       // Only with `admin.console.live`: without it, the report stays as it was.
       ...(extra.live ? { live: url ? { url } : {} } : {}),
+      ...(extra.missedId === undefined ? {} : { missedId: extra.missedId }),
     };
     return { report, read };
   };
@@ -679,7 +708,10 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       const opened = await openLive(bot, config.live, report);
       if (!opened) return finish('failed');
       count(bot, visitor, 'waiting');
-      return { state: 'waiting', live: { ...opened, report, read } };
+      return {
+        state: 'waiting',
+        live: { ...opened, report, read, email: email !== undefined && email !== '' },
+      };
     }
     return finish((await deliver(bot, report)) ? 'sent' : 'failed');
   };
@@ -800,7 +832,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           const chat = opened;
           opened = undefined;
           // Retried for a while: the note is the live chat, and an append may meet a busy store.
-          if (chat && (await noteLive(conversationId, [waitingNote(chat)]))) {
+          if (chat && (await noteLive(conversationId, [waitingNote(bot, chat)]))) {
             postEarlier(bot, conversationId, chat);
             listWaiting(bot, conversationId, chat);
           }
@@ -833,7 +865,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
         });
         const words = handoffWordsOf(result);
         if (result.live) {
-          if (await noteLive(conversationId, [waitingNote(result.live)])) {
+          if (await noteLive(conversationId, [waitingNote(bot, result.live)])) {
             postEarlier(bot, conversationId, result.live);
             listWaiting(bot, conversationId, result.live);
           }
@@ -907,11 +939,15 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           return { kind: 'sent' };
         }
         const served = consoleOf(bot);
+        // A message left after a live chat nobody joined (ADR-0056, decision 4): a message
+        // whoever is available now and whatever chat goes on, and not counted again, since its
+        // request counted once when it reached `waiting`.
+        const missed = handoff.missed;
         let state: FinalState;
         let opened: HandoffResult['live'];
         return await holding(bot, conversationId, async (): Promise<FormSubmission> => {
           // A person is already asked or writing: the form's details are noted, nobody else asked.
-          const current = await liveState(bot, conversationId);
+          const current = missed === undefined ? await liveState(bot, conversationId) : undefined;
           if (current) {
             await note(conversationId, [...sent, ...(await checkedValues)]);
             return { kind: 'sent', handoff: current };
@@ -919,9 +955,10 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           // A console-served bot asks again, since the form can come long after it was shown:
           // with nobody there now, it is kept as a message (ADR-0055, decision 6).
           const unavailable =
+            missed !== undefined ||
             grant.purpose === 'message' ||
             (served !== undefined && !(await available(bot, reporter)));
-          const saved = async (why: 'unavailable' | 'failed'): Promise<boolean> =>
+          const saved = async (why: 'unavailable' | 'failed' | 'missed'): Promise<boolean> =>
             lead(
               await leadReport({
                 kind: 'handoff',
@@ -929,6 +966,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
                 trigger: handoff.trigger,
                 delivered: false,
                 why,
+                ...(why === 'missed' && missed !== undefined ? { missedId: missed } : {}),
               }),
             );
           const made = (availableNow: boolean) =>
@@ -936,13 +974,19 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
               available: availableNow,
               contact: checked.values,
               live: availableNow ? served : undefined,
+              missedId: missed,
             });
           const report = async (availableNow: boolean) => (await made(availableNow)).report;
           const live = bot.handoff?.live ? config.live : undefined;
           if (!unavailable && live) {
             const { report: liveReport, read } = await made(true);
             const chat = await openLive(bot, live, liveReport);
-            opened = chat && { ...chat, report: liveReport, read };
+            opened = chat && {
+              ...chat,
+              report: liveReport,
+              read,
+              email: Boolean(reporter.identity?.email) || formEmail(form.fields, checked.values),
+            };
             state = opened
               ? 'waiting'
               : config.onLead && (await saved('failed'))
@@ -955,16 +999,18 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
                 ? 'saved'
                 : 'failed';
           } else if (config.onLead) {
-            state = (await saved('unavailable')) ? 'saved' : 'failed';
+            state = (await saved(missed === undefined ? 'unavailable' : 'missed'))
+              ? 'saved'
+              : 'failed';
           } else {
             state = (await deliver(bot, await report(false))) ? 'saved' : 'failed';
           }
-          count(bot, visitor, state);
+          if (missed === undefined) count(bot, visitor, state);
           // The values right after the sent note, which is where the history looks for them.
           const items = [...sent, ...(await checkedValues), handoffNote(state, callId)];
           // An opened chat's note is retried: without it, nobody's replies reach the visitor.
           if (opened) {
-            if (await noteLive(conversationId, [...items, waitingNote(opened)])) {
+            if (await noteLive(conversationId, [...items, waitingNote(bot, opened)])) {
               postEarlier(bot, conversationId, opened);
               listWaiting(bot, conversationId, opened);
             }

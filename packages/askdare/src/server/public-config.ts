@@ -32,6 +32,7 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
     ...widget
   } = bot.widget;
   const resolved = view.theme ?? theme;
+  const unavailable = bot.handoff?.unavailable;
   const locale = view.locale ?? (widget.locale === 'auto' ? 'en' : widget.locale);
   const texts = textsFor(locale, widgetTexts(bot.widget, locale));
   return {
@@ -68,14 +69,16 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
     ...(bot.forms.length > 0 ? { forms: bot.forms.map((form) => publicForm(form, locale)) } : {}),
     // Only whether the button shows; the rest of the handoff settings stay on the server. With
     // `unavailable`, whether the button waits for an answer that offers a person, so it never
-    // shows and then goes, and the chat sends its language with a press (ADR-0056). Never whether
-    // anyone is available, since this is cached and the same for every visitor.
-    ...(bot.handoff?.button
+    // shows and then goes, and the chat sends its language with a press (ADR-0056). With
+    // `afterMissed`, also without the button, that the chat reads the offer after a missed chat.
+    // Never whether anyone is available, since this is cached and the same for every visitor.
+    ...(bot.handoff?.button ? { handoff: true as const } : {}),
+    ...(unavailable && (bot.handoff?.button || unavailable.afterMissed)
       ? {
-          handoff: true as const,
-          ...(bot.handoff.unavailable
-            ? { handoffUnavailable: { hidesButton: bot.handoff.unavailable.hide !== false } }
-            : {}),
+          handoffUnavailable: {
+            hidesButton: unavailable.hide !== false,
+            ...(unavailable.afterMissed ? { afterMissed: true as const } : {}),
+          },
         }
       : {}),
     ...(bot.voice ? { voice: { maxSeconds: bot.voice.maxSeconds } } : {}),

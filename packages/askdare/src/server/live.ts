@@ -8,6 +8,7 @@
 import type { Bot } from '../bot/define-bot';
 import {
   isFormValues,
+  type LiveRequestFacts,
   type LiveState,
   liveStateNote,
   personItems,
@@ -39,6 +40,7 @@ import type { TokenService } from '../security/tokens';
 import { CONSOLE_TARGET_PREFIX, type LiveConsole } from './console-live';
 import type { EarlierMessages } from './earlier-conversation';
 import { readBytes } from './http';
+import { missedOfferItems } from './missed-offer';
 import { hookError } from './stream-turn';
 
 /** The largest inbound request a live channel's route reads (ADR-0044, decision 5). */
@@ -122,6 +124,11 @@ export interface LiveRecord {
   readonly at: number;
   /** The live channel's target; absent only in a note written without one. */
   readonly target?: string | undefined;
+  /**
+   * A `waiting` chat's request, for a bot with `handoff.unavailable.afterMissed` (ADR-0056,
+   * decision 4). Absent for a chat opened before the option was on: then nothing is offered.
+   */
+  readonly facts?: LiveRequestFacts | undefined;
 }
 
 /** What one read of the conversation's newest items found. */
@@ -580,7 +587,12 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         if (record === undefined && over === undefined) {
           activity = Math.max(activity, note.at);
           if (note.kind === 'state') {
-            record = { state: note.state, at: note.at, target: note.target };
+            record = {
+              state: note.state,
+              at: note.at,
+              target: note.target,
+              ...(note.facts ? { facts: note.facts } : {}),
+            };
             depth = considered - 1;
             // Without a cursor, the person's messages of this chat are the ones after its state.
             if (after === undefined) collecting = false;
@@ -684,7 +696,9 @@ export function createLiveChats(config: LiveConfig): LiveChats {
 
   /**
    * Appends a chat's end and tells the channel, once across requests, then the list follows in the
-   * background. `list: false` leaves the list to the caller.
+   * background. `list: false` leaves the list to the caller. A `missed` note of a chat whose
+   * request has facts comes with the offer of a bot with `handoff.unavailable.afterMissed`, in the
+   * same append (ADR-0056, decision 4). Its words are resolved only once the claim is taken.
    */
   const end = async (
     bot: Bot,
@@ -695,16 +709,24 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     options: { readonly expect?: number | undefined; readonly list?: boolean | undefined } = {},
   ): Promise<boolean> => {
     const target = record.target;
-    const key = await (await config.tokens()).pseudonym(
-      `live-end:${conversationId}:${target ?? ''}:${record.at}`,
-    );
+    const tokens = await config.tokens();
+    const key = await tokens.pseudonym(`live-end:${conversationId}:${target ?? ''}:${record.at}`);
     const claim = await limits.claimLiveEnd(key);
     // Another request is ending it right now: the chat is over all the same.
     if (!claim) return false;
     try {
+      const offer =
+        state === 'missed' && record.facts
+          ? await missedOfferItems(
+              bot,
+              { conversationId, target: target ?? '', at: record.at, facts: record.facts },
+              tokens,
+              config.onError,
+            )
+          : [];
       await conversations.append(
         conversationId,
-        [liveStateNote(state, now(), target ?? '')],
+        [liveStateNote(state, now(), target ?? ''), ...offer],
         options.expect === undefined ? {} : { expect: options.expect },
       );
     } catch (error) {
@@ -805,7 +827,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       const current = record && isActive(record.state) && record.target === target;
       await conversations.append(
         conversationId,
-        current ? [liveStateNote(record.state, record.at, target), ...items] : items,
+        current ? [liveStateNote(record.state, record.at, target, record.facts), ...items] : items,
         { expect: info?.version },
       );
     };
