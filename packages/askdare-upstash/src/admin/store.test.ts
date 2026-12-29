@@ -293,6 +293,14 @@ describe('upstashAdminStore', () => {
     });
     // A split of one part is not one to use: all of the turn goes under its model.
     await store.recordTurn({ ...turn, usageByModel: [{ model: 'model-a', usage: used(3) }] });
+    // Neither is one whose parts don't sum to the turn's usage.
+    await store.recordTurn({
+      ...turn,
+      usageByModel: [
+        { model: 'model-a', usage: { ...used(1), cachedInputTokens: 2 } },
+        { model: 'model-b', usage: used(2) },
+      ],
+    });
     const row = (model: string) => `["t","chat","support","${model}","default"]\u001f`;
     /** The field/increment pairs, after the prefix, the time, the time to live and 11 arguments. */
     const increments = (args: readonly unknown[] | undefined) => {
@@ -302,8 +310,8 @@ describe('upstashAdminStore', () => {
       }
       return pairs;
     };
-    const [split, whole] = redis.args;
-    expect(redis.args).toHaveLength(2);
+    const [split, whole, off] = redis.args;
+    expect(redis.args).toHaveLength(3);
     expect(increments(split)).toEqual({
       [`${row('model-b')}turns`]: 1,
       [`${row('model-b')}i`]: 20,
@@ -327,6 +335,7 @@ describe('upstashAdminStore', () => {
       [`${row('model-b')}o`]: 6,
       [`${row('model-b')}r`]: 3,
     });
+    expect(increments(off)).toEqual(increments(whole));
   });
 
   it('reads web searches from the daily rows, and a row without them as 0', async () => {

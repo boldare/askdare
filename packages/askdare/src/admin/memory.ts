@@ -82,11 +82,17 @@ function splitOf({ usage, usageByModel }: AdminTurnRecord): UsageSplit | undefin
         return Number.isSafeInteger(value) && Number(value) >= 0;
       }),
   );
+  // Before the sums: a part that isn't one has no counts to read.
+  if (!named) return undefined;
   const sums = USAGE_FIELDS.every(
     (field) => parts.reduce((sum, part) => sum + part.usage[field], 0) === usage[field],
   );
-  return named && sums ? parts : undefined;
+  return sums ? parts : undefined;
 }
+
+/** Whether a part has anything to add: one without tokens gets no row. */
+const hasTokens = (usage: ChatTokenUsage): boolean =>
+  USAGE_FIELDS.some((field) => usage[field] > 0);
 
 /** `model`'s part of a split: zeros when no part names it. */
 const partOf = (split: UsageSplit, model: string): ChatTokenUsage => {
@@ -213,7 +219,8 @@ export function memoryAdminStore(): AdminStore {
       const split = splitOf(record);
       addUsage(row.usage, split ? partOf(split, record.model) : record.usage);
       for (const part of split ?? []) {
-        if (part.model !== record.model) addUsage(turnRow(record, part.model).usage, part.usage);
+        if (part.model === record.model || !hasTokens(part.usage)) continue;
+        addUsage(turnRow(record, part.model).usage, part.usage);
       }
       row.webSearchCalls += record.webSearchCalls ?? 0;
       const costUsd = costOf(record);

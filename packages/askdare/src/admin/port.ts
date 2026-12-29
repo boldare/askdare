@@ -52,10 +52,10 @@ export interface AdminTurnRecord extends AdminRecordKey {
   /**
    * Each model's part of `usage` when more than one model ran in the turn, as `onUsage` reports it,
    * with a compaction's usage in `model`'s part. A valid split has 2 to 8 parts, each with a model
-   * name of 1 to 200 characters and whole counts from 0, that sum to `usage` field by field. A store
-   * adds each part to that model's daily row and counts the turn only in `model`'s row, which gets
-   * zeros when no part names it. It ignores any other split and counts all of `usage` under
-   * `model`, as a store that doesn't know the field does.
+   * name of 1 to 200 characters and whole counts from 0, that sum to `usage` field by field. A
+   * store adds each part to that model's daily row and counts the turn only in `model`'s row, which
+   * gets zeros when no part names it. A part without tokens adds no row. It ignores any other split
+   * and counts all of `usage` under `model`, as a store that doesn't know the field does.
    */
   readonly usageByModel?:
     | readonly { readonly model: string; readonly usage: ChatTokenUsage }[]
