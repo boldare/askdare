@@ -2174,6 +2174,11 @@ input[aria-invalid="true"] {
   margin: 0;
 }
 
+/* End chat and Done keep their place without Back to the list. */
+.ac-live-chat .ac-card-head > :not(.ac-live-back) {
+  margin-left: auto;
+}
+
 .ac-live-head {
   display: grid;
   gap: 4px;

@@ -142,6 +142,17 @@ test('a colleague answers a visitor from the Live view, across a renewal, and th
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport({
       ratio: 1,
     });
+    // A taller reply field leaves less room for the thread, which stays at its last message.
+    const height = await conversation.evaluate((element) => element.clientHeight);
+    await reply.fill('One\nTwo\nThree\nFour');
+    const room = () => conversation.evaluate((element) => element.clientHeight);
+    await expect.poll(room).toBeLessThan(height);
+    const below = () =>
+      conversation.evaluate(
+        (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
+      );
+    await expect.poll(below).toBeLessThan(2);
+    await reply.fill('');
   });
 
   await test.step('a reply reaches the visitor under the colleague’s name', async () => {

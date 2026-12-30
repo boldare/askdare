@@ -72,6 +72,16 @@ export function LiveChat(props: {
       element.scrollTop = element.scrollHeight;
     }
   }, [chat.messages]);
+  // A taller reply field, a banner or a phone's keyboard makes the thread shorter: stay at its end.
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (atEnd.current) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const act = async (action: 'live-end' | 'live-done'): Promise<void> => {
     setBusy(true);
