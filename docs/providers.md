@@ -178,7 +178,7 @@ export const { GET, POST, DELETE } = createChatHandler({
   - a failure on a later step, after a tool ran
   - a turn that answers an approval card, which runs or declines a tool first
   - a conversation that compaction summarized: the summary is for the bot's own model family
-  - a turn whose deadline passed, or whose visitor left
+  - a turn whose deadline passed, or whose visitor left before it started
   - an [eval](eval.md) case
 - **For how long.** The rest of that turn, its tool rounds included. The next turn tries the bot's own model first. A turn moves once: when the fallback fails too, the turn ends with the fallback's error. The fallback has what is left of the bot's `limits.turnTimeoutMs`.
 - **What it takes.** The function gets `{ botId }` and nothing else, and returns `{ provider, model }`, or `undefined` for a bot without a fallback. `provider` is anything that [`provider`](#a-provider-and-a-key-per-bot) takes. `model` is what `defineBot` takes, an ID or `{ id, reasoning, verbosity }`. The bot's own model settings don't carry over. The function runs for every turn that needs it, and askdare keeps nothing of its answer, as with a provider function.

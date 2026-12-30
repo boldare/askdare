@@ -638,14 +638,14 @@ export function createSlackLiveChannel(
 }
 
 /**
- * A live channel in Slack (ADR-0044, decision 8): each request for a person is posted to a
- * channel, and with live chat it opens a thread there. The team answers the visitor in the thread
- * and ends the chat with a ✅ reaction on the request or any message in its thread. For a bot with
+ * A live channel in Slack (ADR-0044, decision 8): each request for a person is posted to a channel,
+ * and with live chat it opens a thread there. The team answers the visitor in the thread and ends
+ * the chat with a ✅ reaction on the request or any message in its thread. For a bot with
  * `handoff.live.wholeConversation`, the earlier messages follow in that thread. Replies written in
- * the admin console are posted to the thread. Slack calls
- * `POST <basePath>/handoff/slack`, verified by the app's signing secret. Uses `fetch` and
- * `node:crypto`, with no Slack SDK. It logs only a setup mistake that makes replies do nothing,
- * once per Slack error code, with no token, channel, text or person in it.
+ * the admin console are posted to the thread. Slack calls `POST <basePath>/handoff/slack`, verified
+ * by the app's signing secret. Uses `fetch` and `node:crypto`, with no Slack SDK. It logs only a
+ * setup mistake that makes replies do nothing, once per Slack error code, with no token, channel,
+ * text or person in it.
  */
 export function slackLiveChannel(options: SlackLiveChannelOptions): LiveChannel {
   return createSlackLiveChannel(options, TIMINGS);

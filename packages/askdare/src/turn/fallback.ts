@@ -10,7 +10,7 @@ export interface FailedCall {
   readonly error: unknown;
   readonly step: number;
   readonly context: ConversationContext;
-  /** The replayed window of an item store; undefined with a provider store. */
+  /** The replayed window of an item store. Undefined with a provider store. */
   readonly window: readonly StoredItem[] | undefined;
 }
 

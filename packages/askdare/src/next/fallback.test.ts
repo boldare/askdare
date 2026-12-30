@@ -15,6 +15,7 @@ import {
 import type { ModelProvider } from '../model/model-provider';
 import { modelProvider } from '../model/model-provider';
 import { openaiConversations } from '../openai/conversations';
+import { openai } from '../openai/openai-provider';
 import { doctorReportSchema } from '../protocol/doctor';
 import type { ProtocolEvent } from '../protocol/events';
 import type { ChatUsageReport } from '../server/usage-report';
@@ -517,6 +518,16 @@ describe('a fallback that can’t be had', () => {
       () => ({ provider: refusingProvider, model: 'unknown-model' }),
       'The fallback model of bot "support" can\'t run on Backup.',
     ],
+    [
+      'returns openai() with an empty key',
+      () => ({ provider: openai({ apiKey: '' }), model: 'backup-model' }),
+      'Bot "support": the apiKey given to openai() in fallback is empty.',
+    ],
+    [
+      'returns openai(), whose variable isn’t set',
+      () => ({ provider: openai(), model: 'backup-model' }),
+      'Bot "support": fallback is openai() without an apiKey, and OPENAI_API_KEY is not set.',
+    ],
   ])('ends with the bot’s own error when the function %s, and reports why', async (_, fn, why) => {
     const handle = handler(acme([down]), fn as Fallback);
     const [seen = []] = await conversation(handle, ['Hello?']);
@@ -606,6 +617,25 @@ describe('createChatHandler with fallback', () => {
 });
 
 describe('the doctor with fallback', () => {
+  it('leaves voice, moderation and eval to the bot’s own provider', async () => {
+    // OpenAI has all three, the fallback's adapter none.
+    const bot = definition('support', {
+      voice: { model: 'test-transcribe' },
+      moderation: { model: 'test-moderation' },
+    });
+    const handle = createChatHandler({
+      bots: [bot],
+      conversations: memoryConversations(),
+      provider: openai({ apiKey: 'sk-test' }),
+      fallback: () => ({ provider: modelProvider(backup()), model: 'backup-model' }),
+      eval: { serviceTier: 'flex' },
+    }).POST;
+    const report = doctorReportSchema.parse(await (await doctor(handle)).json());
+    const titles = report.bots[0]?.checks.map((check) => check.title);
+    expect(titles).toContain('Backup answers backup-model.');
+    expect(titles).not.toContain("This bot's fallback model can't run on Backup.");
+  });
+
   it('says where a bot’s conversation goes, then checks the fallback with its model', async () => {
     const provider = modelProvider(backup());
     const bots = [support, definition('broken'), definition('refused'), definition('none')];

@@ -137,7 +137,11 @@ describe('into Slack: labelled quotes', () => {
     expect(label(undefined)).toBe(CONSOLE_LABEL);
     for (const blank of ['', '   ', '\n', ' \t ']) expect(label(blank)).toBe(CONSOLE_LABEL);
     expect(label(' Anna \r\n  Kowalska\u0085 ')).toBe(`${CONSOLE_LABEL}, by Anna Kowalska`);
-    expect(label('Anna​​Kowalska')).toBe(`${CONSOLE_LABEL}, by Anna Kowalska`);
+    // A tab or a no-break space alone is a space too.
+    for (const blank of ['\t', '\u00a0']) {
+      expect(label(`Anna${blank}Kowalska`)).toBe(`${CONSOLE_LABEL}, by Anna Kowalska`);
+    }
+    expect(label('Anna\u200b\u200bKowalska')).toBe(`${CONSOLE_LABEL}, by Anna Kowalska`);
     // Code points, not UTF-16 code units: a letter outside the BMP counts once and stays whole.
     expect(label('𝒜'.repeat(100))).toBe(`${CONSOLE_LABEL}, by ${'𝒜'.repeat(64)}`);
     expect(label(`${'a'.repeat(63)} b`)).toBe(`${CONSOLE_LABEL}, by ${'a'.repeat(63)}`);

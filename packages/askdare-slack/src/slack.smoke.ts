@@ -206,6 +206,7 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)(
         expect(JSON.stringify(posts[0]?.blocks)).not.toMatch(
           /"type":"(user|usergroup|channel|broadcast|link)"/,
         );
+        await channel.close(target, 'person', signal());
       },
       TIMEOUT_MS,
     );

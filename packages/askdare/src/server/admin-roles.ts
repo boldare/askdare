@@ -111,7 +111,10 @@ export function inScope(access: AdminAccess, bot: string | undefined): boolean {
   return access.bots === undefined || (bot !== undefined && access.bots.includes(bot));
 }
 
-/** The least role of each console action (ADR-0034, decision 2), checked before any body is read. */
+/**
+ * The least role of each console action (ADR-0034, decision 2), checked before any body is read.
+ * The actions of live chat aren't here: `admin.console.live.role` is theirs (ADR-0055).
+ */
 export const ACTION_ROLES: Readonly<Record<string, AdminRole>> = {
   config: 'reviewer',
   doctor: 'developer',
