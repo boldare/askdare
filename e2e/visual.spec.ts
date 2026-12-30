@@ -85,10 +85,13 @@ test('a tool card inside a page', async ({ page }) => {
   await expect(reply).toHaveAttribute('data-status', 'done');
   await expect(reply.locator('[data-ask-part="tool-result"]')).toHaveCount(1);
   await page.evaluate(() => document.fonts.ready);
-  // The answer's width follows its text, whose conversation ID and time change on every run.
+  // The answer's width follows its text, whose conversation ID and time change on every run. The
+  // card's masked date fills its line on some days ("Wednesday 30 December"), and the clock's digits
+  // then decide whether it wraps, so it stays on one line while it is captured.
   await page.addStyleTag({
     content: `.inline-chat { position: fixed; top: 0; left: 0; width: 832px; }
-      .inline-chat [data-role="assistant"] [data-ask-part="message-body"] { width: 420px; }`,
+      .inline-chat [data-role="assistant"] [data-ask-part="message-body"] { width: 420px; }
+      .inline-chat [data-card-time] { overflow: hidden; white-space: nowrap; }`,
   });
   await expect(reply).toHaveScreenshot('inline-tool-card.png', {
     mask: [reply.locator('[data-card-time]'), reply.locator('[data-ask-part="bubble"]')],
