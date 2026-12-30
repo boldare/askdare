@@ -122,11 +122,11 @@ export function LiveChat(props: {
   };
 
   return (
-    <section class="ac-card ac-live-chat" aria-label={`Chat on ${chat.bot}`}>
+    <section class="ac-card ac-live-chat" aria-label={`Chat on ${chat.bot}`} data-state={state}>
       <div class="ac-card-head">
         <button
           type="button"
-          class="ac-btn ac-ghost ac-small"
+          class="ac-btn ac-ghost ac-small ac-live-back"
           onClick={() => {
             if (state === 'deleted') drafts.delete(chat.target);
             props.onClose();

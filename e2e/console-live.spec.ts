@@ -16,6 +16,9 @@ const DESKS: Readonly<Record<string, { readonly bot: string; readonly user: stri
   chromium: { bot: 'console-desktop', user: 'e2e-desk' },
   mobile: { bot: 'console-phone', user: 'e2e-phone' },
 };
+/** A message to the team long enough that six make a thread taller than the window. */
+const LONG =
+  'I ordered a desk lamp two weeks ago, and the tracking page has said that the label was created ever since. Nobody answers the phone number on the receipt, and the email I sent last Monday came back. Could you check where it is, or send another one?';
 /** A poll every 15 s without an open chat, every 5 s with one, with room for a slow machine. */
 const LIST = { timeout: 20_000 };
 const READ = { timeout: 15_000 };
@@ -120,10 +123,25 @@ test('a colleague answers a visitor from the Live view, across a renewal, and th
     await expect(page).toHaveTitle(/^\(1\) /);
   });
 
-  await test.step('the chat opens with the visitor’s message', async () => {
+  await test.step('the visitor writes more to the team while the chat waits', async () => {
+    const sent = visitor.locator('[data-ask-part="message"][data-role="user"]');
+    for (let index = 1; index <= 6; index += 1) {
+      await write(visitor, `${index}. ${LONG}`);
+      await expect(sent).toHaveCount(index + 1);
+    }
+  });
+
+  await test.step('the chat opens with the thread, and the reply field shows without scrolling the page', async () => {
     await page.locator('.ac-live-row').first().click();
     await expect(page.getByRole('heading', { name: `Chat on ${desk.bot}` })).toBeVisible();
     await expect(thread.getByText('Hello', { exact: true })).toBeVisible();
+    await expect(thread.getByText(/^6\. I ordered/)).toBeVisible();
+    const conversation = page.getByRole('region', { name: 'Conversation' });
+    expect(await conversation.evaluate((element) => element.scrollHeight > innerHeight)).toBe(true);
+    await expect(reply).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport({
+      ratio: 1,
+    });
   });
 
   await test.step('a reply reaches the visitor under the colleague’s name', async () => {

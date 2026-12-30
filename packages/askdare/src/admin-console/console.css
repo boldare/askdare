@@ -2110,12 +2110,61 @@ input[aria-invalid="true"] {
   color: var(--muted);
 }
 
+/*
+ * An open chat fits the window, so the reply field shows without scrolling the page: the console
+ * takes the window's height and only the messages scroll. Below the minimums the page scrolls,
+ * as it does for a short window or one zoomed in.
+ */
+.ac-app:has(.ac-live-open) {
+  height: 100dvh;
+  min-height: 480px;
+}
+
+.ac-main:has(.ac-live-open) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 20px;
+}
+
+.ac-app:has(.ac-live-open) .ac-foot,
+.ac-main:has(.ac-live-open) .ac-lead,
+.ac-live-view:has(.ac-live-open) .ac-live-hint {
+  display: none;
+}
+
+.ac-live-view:has(.ac-live-open) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ac-live-view:has(.ac-live-open) .ac-live-tools {
+  margin-bottom: 16px;
+}
+
+.ac-live-open {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 0;
+}
+
+/* Its own scroll beside the chat, with room for the rows' focus rings. */
+.ac-live-open .ac-live-side {
+  min-height: 0;
+  margin: -4px;
+  padding: 4px;
+  overflow-y: auto;
+}
+
 .ac-live-chat {
   --pad: 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  height: clamp(480px, calc(100dvh - 240px), 820px);
+  min-height: 360px;
   padding: var(--pad);
   overflow: hidden;
 }
@@ -2210,13 +2259,33 @@ input[aria-invalid="true"] {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* On a phone, the list or the chat: Back to the list returns to it. */
-  .ac-live-open .ac-live-side {
+  /*
+   * On a phone, an open chat takes the place of the list and of everything above it, and Back to
+   * the list returns to them. The view's heading stays for screen readers.
+   */
+  .ac-live-open .ac-live-side,
+  .ac-live-view:has(.ac-live-open) .ac-live-tools {
     display: none;
   }
 
-  .ac-live-chat {
-    height: max(440px, calc(100dvh - 160px));
+  .ac-main:has(.ac-live-open) {
+    padding-top: 16px;
+  }
+
+  .ac-main:has(.ac-live-open) .ac-page-head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* With the list beside the chat, Back to the list only closes a chat that left the list. */
+@media (min-width: 901px) {
+  .ac-live-chat:not([data-state="ended"], [data-state="deleted"]) .ac-live-back {
+    display: none;
   }
 }
 
