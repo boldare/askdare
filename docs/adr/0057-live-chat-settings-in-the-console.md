@@ -1,6 +1,6 @@
 # ADR-0057: Where a bot's live chats are answered, and its settings in the console
 
-- **Status:** Proposed on 2026-12-30, waiting for the maintainer. Not built.
+- **Status:** Accepted on 2026-12-30 by the maintainer, as proposed. Not built.
 - **Date:** 2026-12-30
 - **Amends:** [ADR-0055](0055-live-chat-from-the-console.md) (decision 1: with a channel and the console, a chat always goes to both) and [ADR-0032](0032-admin-store.md) (the admin store also keeps a few settings).
 - **Related:** [ADR-0034](0034-console-roles.md) (roles), [ADR-0040](0040-studio.md) (bots managed in a database), [ADR-0054](0054-slack-thread-per-conversation.md), [ADR-0056](0056-when-nobody-is-available.md).

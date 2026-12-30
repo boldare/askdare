@@ -1,6 +1,6 @@
 # ADR-0058: Times on messages
 
-- **Status:** Proposed on 2026-12-30, waiting for the maintainer. Not built.
+- **Status:** Accepted on 2026-12-30 by the maintainer, as proposed. Not built.
 - **Date:** 2026-12-30
 - **Amends:** [ADR-0024](0024-conversation-store.md) (what a history page carries) and [ADR-0055](0055-live-chat-from-the-console.md) (decision 3: what the Live view shows).
 - **Related:** [ADR-0006](0006-support-matrix-and-versioning.md) (protocol), [ADR-0014](0014-runtime-language.md) (languages), [ADR-0049](0049-size-budgets.md).
