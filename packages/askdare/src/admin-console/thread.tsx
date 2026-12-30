@@ -1,7 +1,7 @@
 /** @jsxImportSource preact */
 /**
- * A conversation as the playground and the review show it. The visitor's words are text; answers
- * go through the chat's sanitized Markdown renderer; sources, tools, handoffs and forms are text.
+ * A conversation as the playground, the review and the Live view show it. The visitor's words are
+ * text; answers go through the chat's sanitized Markdown renderer; sources, tools, handoffs and forms are text.
  */
 import type { ComponentChildren } from 'preact';
 import { useId } from 'preact/hooks';

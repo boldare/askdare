@@ -233,6 +233,31 @@ describe('a turn whose first call fails for a while (ADR-0047, decision 10)', ()
     expect(fallback.port).toHaveBeenCalledTimes(1);
   });
 
+  it('reserves each later call at what the fallback can write', async () => {
+    const reserveCall = vi.fn(async (_tokens: number) => true);
+    const { request } = await setup(
+      { tools: [weatherTool()], limits: { maxSteps: 4 } },
+      { reserveCall },
+    );
+    const fallback = fallbackTo(undefined);
+    const moving: TurnRequest = { ...request, fallback };
+    const bot = fakePort(moving, 'bot', [down]);
+    const backup = fakePort(
+      moving,
+      'backup',
+      [
+        () => step('backup-model', undefined, [oslo]),
+        () => step('backup-model', undefined, [{ ...oslo, callId: 'call_2' }]),
+        () => step('backup-model', 'It is 12 °C.'),
+      ],
+      { defaultMaxOutputTokens: 4_096 },
+    );
+    fallback.port.mockResolvedValue(backup.port);
+
+    expect((await runTurn(bot.port, moving)).reason).toBe('completed');
+    expect(reserveCall.mock.calls).toEqual([[1_024], [7_168], [4_096], [1_024]]);
+  });
+
   it('moves at most once: a fallback that fails ends the turn with its own error', async () => {
     const { request } = await setup();
     const fallback = fallbackTo(undefined);

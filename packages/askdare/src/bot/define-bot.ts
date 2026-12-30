@@ -220,7 +220,10 @@ export interface AttachmentConfig {
 export interface HandoffAvailabilityContext {
   readonly bot: string;
   readonly locale: string;
-  /** The signed-in user, verified (ADR-0009); undefined when anonymous. */
+  /**
+   * The signed-in user, verified (ADR-0009). Undefined when anonymous, and always after a missed
+   * chat (`handoff.unavailable.afterMissed`).
+   */
   readonly identity?: VisitorIdentity | undefined;
 }
 
@@ -342,9 +345,11 @@ export interface HandoffLink {
 
 /**
  * The choices for a time when nobody is available (ADR-0056). Words and links come from your
- * code, never from the model. A function gets what `available` gets and shares its two seconds.
- * When it returns nothing, the visitor gets the default text or no link. When it throws, runs out
- * of time or returns something invalid, `onError` hears its name only, with the same result.
+ * code, never from the model. A function gets what `available` gets and shares its two seconds,
+ * except after a missed chat (see `afterMissed`): then it gets no identity and has two seconds of
+ * its own. When it returns nothing, the visitor gets the default text or no link. When it throws,
+ * runs out of time or returns something invalid, `onError` hears its name only, with the same
+ * result.
  */
 export interface HandoffUnavailable {
   /**

@@ -80,9 +80,15 @@ export function LiveReply(props: {
         { reference: chat.reference, target, id: replyAs, text: reply },
       );
       if (outcome === 'stored') {
-        drafts.delete(target);
         joined.add(target);
-        setText('');
+        // What was typed while the reply was on its way is the next one, so it stays.
+        const typed = drafts.get(target)?.text ?? text;
+        if (typed === text) {
+          drafts.delete(target);
+          setText('');
+        } else {
+          drafts.set(target, { text: typed });
+        }
       } else if (outcome === 'busy') {
         setError('The chat was busy, so your reply wasn’t sent. Send it again.');
       } else {

@@ -30,7 +30,7 @@ let list: LiveEntry[];
 let threads: Map<string, LiveMessage[]>;
 let older: Map<string, LiveMessage[]>;
 let gone: Set<string>;
-let reply: () => string | Response | 'network';
+let reply: () => string | Response | Promise<string>;
 let ending: () => string;
 let marking: () => string;
 let failing: boolean;
@@ -110,7 +110,7 @@ beforeEach(() => {
           if (failing) throw new TypeError('Failed to fetch');
           return Response.json(answerLive(body));
         case 'live-reply': {
-          const outcome = reply();
+          const outcome = await reply();
           if (outcome === 'network') throw new TypeError('Failed to fetch');
           if (outcome instanceof Response) return outcome;
           if (outcome === 'stored') {
@@ -469,6 +469,31 @@ describe('the Live view: replies', () => {
     expect(ids).toHaveLength(4);
     expect(new Set(ids).size).toBe(1);
     expect(field()?.value).toBe('');
+  });
+
+  it('keeps what is typed while a reply is on its way, as the next reply', async () => {
+    list = [entry('a', 'waiting')];
+    await show();
+    await open('a');
+    let stored = (): void => {};
+    reply = () =>
+      new Promise((resolve) => {
+        stored = () => resolve('stored');
+      });
+    await type('Yes');
+    await press();
+    await type('Yes, and');
+    stored();
+    await settle();
+    expect(field()?.value).toBe('Yes, and');
+    // Even the same words are a reply of their own.
+    reply = () => 'stored';
+    await type('Yes');
+    await press();
+    expect(field()?.value).toBe('');
+    const ids = sent('live-reply').map((call) => call.body['id']);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
   });
 
   it('gives a changed text a new ID', async () => {

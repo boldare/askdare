@@ -87,6 +87,7 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
   /** Words to announce again, once the announcement was emptied. */
   const [again, setAgain] = useState<string>();
   const t = useTexts();
+  const afterMissed = useChatConfig().handoffUnavailable?.afterMissed;
   const loading = useChatState((state) => state.phase === 'loading');
   const messages = useChatState((state) => state.messages);
   const latest = messages.at(-1);
@@ -180,7 +181,7 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
   useEffect(() => {
     const before = known.current;
     known.current = messages;
-    if (before.length === 0) return;
+    if (!afterMissed || before.length === 0) return;
     const ids = new Set(before.map((message) => message.id));
     const said = messages
       .flatMap((message, index) => {
