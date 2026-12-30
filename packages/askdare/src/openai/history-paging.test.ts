@@ -1,6 +1,7 @@
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { visitorItems } from '../conversations/handoff-notes';
 import type { StoredItem } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
 import {
@@ -93,6 +94,20 @@ describe('openaiConversations history: pages of whole turns (ADR-0024, decision 
     await expectWholeTurnPages(read, 'conv_long', stored);
     // The API returns at most 100 items per page.
     expect(Math.max(...limits)).toBeLessThanOrEqual(100);
+  });
+
+  it('marks every message to a person when asked to, also where a page starts at one', async () => {
+    // Pages of 100 items start at a message's own item, with its note on the page before.
+    const live = Array.from({ length: 120 }, (_, index) =>
+      visitorItems(`v${index}`, 1_000 + index),
+    );
+    const stored = [...live.flat(), ...longConversation(1).slice(0, 1)];
+    serve('conv_live', stored, []);
+    const pages = await readEveryPage(read, 'conv_live', { toPerson: true });
+    expect(pages.length).toBeGreaterThan(1);
+    expect(new Set(pages.flatMap((page) => [...(page.toPerson ?? [])]))).toEqual(
+      new Set(live.map(([, message]) => message?.id)),
+    );
   });
 
   it('answers a short conversation with one page and no cursor, as before', async () => {

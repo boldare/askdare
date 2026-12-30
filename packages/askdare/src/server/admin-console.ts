@@ -161,7 +161,7 @@ const livePageBody = z.object({ reference: liveReference, cursor: z.string().min
 const liveChatBody = z.object({ reference: liveReference, target: liveTarget });
 const liveReplyBody = liveChatBody.extend({
   id: z.string().min(16).max(64),
-  // j2's `reply` checks the 4,000 characters after cleaning the text.
+  // `reply` in live.ts checks the 4,000 characters after cleaning the text.
   text: z.string().max(16_000),
 });
 const liveAttendBody = z.object({ taking: z.boolean() });
@@ -1060,7 +1060,7 @@ export function createAdminConsole(
 
   /**
    * The conversation store's latest history page, the visitor's messages to a person on it, and
-   * whether the playground made the conversation (its owner is an admin); undefined for an unknown
+   * whether the playground made the conversation (its owner is an admin). Undefined for an unknown
    * conversation.
    */
   const readHistory = async (
@@ -1086,6 +1086,7 @@ export function createAdminConsole(
       knowledge: bot.knowledge?.index,
       // A reviewer sees the names kept, which only a bot with `handoff.live.names` keeps.
       names: true,
+      toPerson: true,
     });
     return {
       messages: history.messages,
@@ -1253,7 +1254,7 @@ export function createAdminConsole(
     }
   };
 
-  /** Live chat for a session that may answer, with its live bots; `404` for anyone else. */
+  /** Live chat for a session that may answer, with its live bots. Anyone else gets `404`. */
   const answering = (
     session: Session,
   ): { readonly live: ConsoleLive; readonly bots: readonly string[] } => {
@@ -1383,6 +1384,7 @@ export function createAdminConsole(
       checked: checksOutput(bot.guardrails),
       knowledge: bot.knowledge?.index,
       names: true,
+      toPerson: true,
     });
     if (!page.next) return { page };
     const tokens = await config.tokens();
@@ -1471,7 +1473,7 @@ export function createAdminConsole(
     });
   };
 
-  /** A reply from the console, stored by j2's `reply` with the session's name and subject. */
+  /** A reply from the console, stored with the session's name and subject. */
   const replyLive = async (request: Request, session: Session): Promise<Response> => {
     const { live, bots } = answering(session);
     const body = await readJson(request, liveReplyBody);
@@ -1507,7 +1509,7 @@ export function createAdminConsole(
     return json({ outcome });
   };
 
-  /** Ends a live chat from the console, through j2's `end`. */
+  /** Ends a live chat from the console. */
   const endLive = async (request: Request, session: Session): Promise<Response> => {
     const { live, bots } = answering(session);
     const body = await readJson(request, liveChatBody);
@@ -1703,7 +1705,7 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
     });
   };
 
-  /** The console's actions; `actionRole` says who may run each. */
+  /** The console's actions. `actionRole` says who may run each. */
   const actions: Readonly<
     Record<string, (request: Request, session: Session) => Promise<Response> | Response>
   > = {

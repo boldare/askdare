@@ -95,6 +95,7 @@ const ALLOW = {
   'support-reviewer-2': { role: 'reviewer', bots: ['support'] },
   'support-developer': { role: 'developer', bots: ['support'] },
   'docs-reviewer': { role: 'reviewer', bots: ['docs'] },
+  'docs-developer': { role: 'developer', bots: ['docs'] },
 } as const satisfies AdminAllow;
 const ROLES: readonly AdminRole[] = ['viewer', 'reviewer', 'developer', 'owner'];
 
@@ -345,6 +346,25 @@ async function referenceOf(token: string, conversationId: string): Promise<strin
 }
 
 /** A reply with a fresh ID, as the page makes one. */
+/** `setTimeout` and `AbortSignal.timeout` on the test's clock. */
+function fakeTimeouts(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(
+      () => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
+      ms,
+    );
+    return controller.signal;
+  });
+}
+
+/** Never settles before `signal` aborts, as a store that hangs. */
+const hangs = (signal: AbortSignal | undefined): Promise<never> =>
+  new Promise((_, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+
 const replyBody = (reference: string, target: string, text = REPLY_TEXT) => {
   replies += 1;
   return { reference, target, id: `reply_${String(replies).padStart(12, '0')}`, text };
@@ -442,7 +462,7 @@ describe.each(['reviewer', 'developer'] as const)('live actions with role %s', (
     const handler = makeHandler({ live: { role: liveRole } });
     const chat = await waiting(handler);
     const outside = await waiting(handler, 'sales');
-    const docsOnly = await signInAs(handler, 'docs-reviewer');
+    const docsOnly = await signInAs(handler, `docs-${liveRole}`);
     const reference = await referenceOf(docsOnly.token, chat.conversationId);
     for (const [action, body] of validBodies(reference, chat.target)) {
       expect((await ask(handler, docsOnly.token, action, body)).status, action).toBe(404);
@@ -564,9 +584,7 @@ describe('the poll', () => {
       info: (id, signal) => {
         if (!hang) return conversations.info(id, signal);
         started();
-        return new Promise((_, reject) => {
-          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
-        });
+        return hangs(signal);
       },
     };
     const handler = makeHandler({ conversations: hanging });
@@ -575,15 +593,7 @@ describe('the poll', () => {
     clock += 30 * 60_000;
     const { token } = await signInAs(handler, 'reviewer');
     hang = true;
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-      const controller = new AbortController();
-      setTimeout(
-        () => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
-        ms,
-      );
-      return controller.signal;
-    });
+    fakeTimeouts();
     const poll = ask(handler, token, 'live', {});
     await reading;
     await vi.advanceTimersByTimeAsync(10_000);
@@ -595,6 +605,33 @@ describe('the poll', () => {
     expect(errors).toContain(
       "internal_error: A live chat on the console's list could not be read: TimeoutError.",
     );
+  });
+
+  it('gives up on an open chat that can’t be read after 10 seconds', async () => {
+    let hang = false;
+    const handler = makeHandler({
+      conversations: {
+        ...conversations,
+        info: (id, signal) => (hang ? hangs(signal) : conversations.info(id, signal)),
+      },
+    });
+    const chat = await waiting(handler);
+    const { token } = await signInAs(handler, 'reviewer');
+    const reference = await referenceOf(token, chat.conversationId);
+    hang = true;
+    fakeTimeouts();
+    let status = 0;
+    const poll = ask(handler, token, 'live', { chat: { reference, target: chat.target } }).then(
+      (answer) => {
+        status = answer.status;
+      },
+    );
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(status).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await poll;
+    expect(status).toBeGreaterThanOrEqual(500);
   });
 
   it("answers the open chat's latest page, then what is new from the last message on", async () => {
@@ -844,6 +881,52 @@ describe('replies, ends and done', () => {
     expect(refused.status).toBe(429);
     expect(refused.body.error.code).toBe('rate_limited');
     expect((await reply(second.token)).body).toEqual({ outcome: 'stored' });
+  });
+
+  it('stores a reply when the list can’t be read before it, and only skips join', async () => {
+    const handler = makeHandler();
+    const chat = await waiting(handler);
+    const { token } = await signInAs(handler, 'reviewer');
+    const reference = await referenceOf(token, chat.conversationId);
+    if (!store.liveChats) throw new Error('no list');
+    vi.spyOn(store.liveChats, 'list').mockRejectedValueOnce(new RangeError(REPLY_TEXT));
+    const body = replyBody(reference, chat.target);
+    expect((await ask(handler, token, 'live-reply', body)).body).toEqual({ outcome: 'stored' });
+    await settled();
+    expect(heard.map(({ action }) => action)).toEqual(['reply']);
+    expect(errors).toContain(
+      'internal_error: The list of live chats could not be read before a reply: RangeError.',
+    );
+    // The same reply sent again, after an answer that got lost, is heard again.
+    expect((await ask(handler, token, 'live-reply', body)).body).toEqual({ outcome: 'stored' });
+    await settled();
+    expect(heard.map(({ action }) => action)).toEqual(['reply', 'reply']);
+  });
+
+  it.each([
+    ['live-done', 'remove'],
+    ['live-attend', 'attend'],
+  ] as const)('gives up on a write of %s that hangs after 10 seconds', async (action, method) => {
+    const handler = makeHandler();
+    const chat = await waiting(handler);
+    const { token } = await signInAs(handler, 'reviewer');
+    const reference = await referenceOf(token, chat.conversationId);
+    const [entry] = await entries();
+    if (!entry || !store.liveChats) throw new Error('no entry');
+    await store.liveChats.put({ ...entry, state: 'missed' });
+    const write = vi
+      .spyOn(store.liveChats, method)
+      .mockImplementation((...args: unknown[]) => hangs(args.at(-1) as AbortSignal | undefined));
+    fakeTimeouts();
+    const answer = ask(
+      handler,
+      token,
+      action,
+      action === 'live-done' ? { reference, target: chat.target } : { taking: true },
+    );
+    await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await answer).status).toBeGreaterThanOrEqual(500);
   });
 
   it('takes a missed chat off the list, leaves an open one, and knows none', async () => {

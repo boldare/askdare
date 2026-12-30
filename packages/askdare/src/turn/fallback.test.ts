@@ -113,8 +113,9 @@ function fakePort(
   return { port, calls };
 }
 
+const DOWN = 'The bot’s provider is down.';
 const down = (): never => {
-  throw new Outage('The bot’s provider is down.');
+  throw new Outage(DOWN);
 };
 
 /** A fallback that offers `port`, with spies on what the loop tells it. */
@@ -446,6 +447,27 @@ describe('a turn that stays on the bot’s model and ends with its error', () =>
     expect(fallback.port).not.toHaveBeenCalled();
   });
 
+  it('once the deadline passed while the fallback was looked up', async () => {
+    const deadline = new AbortController();
+    const reserveCall = vi.fn(async () => true);
+    const { request } = await setup({}, { signal: deadline.signal, reserveCall });
+    const fallback = fallbackTo(undefined);
+    const moving: TurnRequest = { ...request, fallback };
+    const bot = fakePort(moving, 'bot', [down]);
+    const backup = fakePort(moving, 'backup', [() => step('backup-model', 'Hello!')]);
+    fallback.port.mockImplementation(async () => {
+      deadline.abort(new DOMException('The turn took too long.', 'TimeoutError'));
+      return backup.port;
+    });
+
+    await failure(runTurn(bot.port, moving));
+
+    expect(fallback.port).toHaveBeenCalledTimes(1);
+    expect(reserveCall).not.toHaveBeenCalled();
+    expect(fallback.moved).not.toHaveBeenCalled();
+    expect(backup.calls).toHaveLength(0);
+  });
+
   it('when the fallback has no port', async () => {
     const { request } = await setup();
     const fallback = fallbackTo(undefined);
@@ -488,7 +510,8 @@ describe('a turn that stays on the bot’s model and ends with its error', () =>
     const reserveCall = vi.fn(reserve);
     const { request } = await setup({ limits: { maxSteps: 1 } }, { reserveCall });
     const { error, fallback } = await stays(request);
-    expect(String((error as AskdareError).cause)).toContain('bot:');
+    // The bot's own failure, not the limits store's.
+    expect(String((error as AskdareError).cause)).toBe(`bot: ${new Outage(DOWN)}`);
     expect(fallback.port).toHaveBeenCalledTimes(1);
     expect(reserveCall).toHaveBeenCalledTimes(1);
   });

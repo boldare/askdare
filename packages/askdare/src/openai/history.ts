@@ -3,6 +3,7 @@ import type { ConversationItem } from 'openai/resources/conversations/items';
 import {
   HISTORY_ITEMS,
   historyPageFromItems,
+  leadsToPerson,
   pageOfTurns,
   type RawPage,
 } from '../conversations/history';
@@ -68,6 +69,7 @@ export async function listHistory(
     approval,
     names,
     live,
+    toPerson,
   }: HistoryRequest = {},
 ): Promise<HistoryPage> {
   const { items, next } = await pageOfTurns(
@@ -93,6 +95,7 @@ export async function listHistory(
     },
     startsTurn,
     before,
+    toPerson ? (item) => leadsToPerson(fromConversationItem(item)) : undefined,
   );
   const sources: KnowledgeSources = new Map();
   // Oldest first, so the newest search results win when a file was retagged in between. A turn's

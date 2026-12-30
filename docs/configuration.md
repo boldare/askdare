@@ -78,7 +78,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | Field | Type | Default | Rules |
 | --- | --- | --- | --- |
 | `id` | `string` | required | 1–48 lowercase letters, digits or dashes, starting with a letter or digit. Used in the script tag (`widget.js?bot=<id>`) and in routes. Unique within a handler. |
-| `model` | `string \| BotModel` | required | An OpenAI model ID, not empty, or `{ id, reasoning: { effort }, verbosity }`. askdare never picks a model for you. See [Model settings](#model-settings). |
+| `model` | `string \| BotModel` | required | A model ID of the bot's provider, not empty, or `{ id, reasoning: { effort }, verbosity }`. askdare never picks a model for you. See [Model settings](#model-settings). |
 | `instructions` | `string \| (context: BotContext) => string` | required | A non-empty string, or a function. See [Instructions](#instructions). |
 | `version` | `string` | `'default'` | The name of `instructions`, in every report and admin record. 1–32 lowercase letters, digits or dashes, starting with a letter. See [Prompt versions](#prompt-versions). |
 | `versions` | `Record<string, BotVersion>` | none | Other versions of the instructions by name: `{ instructions }`, a string or a function as above. Names as `version`, all different; at most 10 versions with the bot's own. |
@@ -148,7 +148,7 @@ defineBot({
 - **Which values a model takes depends on the model**, and the API can't say in advance: for example, some models reject `none` or `minimal`, and older models take only `verbosity: 'medium'`. The model's page in [OpenAI's docs](https://developers.openai.com/api/docs/models) lists them. `defineBot` checks only that the value is on the lists above, so a typo fails at startup. Run `npx @boldare/askdare doctor` before you deploy a change to the model or its settings: it sends them and names a value the model rejects. In production, a rejected setting fails every turn with `bot_unavailable` ([troubleshooting](troubleshooting.md#the-assistant-is-unavailable)).
 - **Raise `limits.maxOutputTokens` with the effort.** Reasoning tokens are output tokens, so at a high effort the model can spend the whole limit thinking and answer nothing. `doctor` warns when the effort is `high` or above and `maxOutputTokens` is under 4,096.
 - **Costs:** the effort changes the output tokens of each turn more than any other setting ([Costs](costs.md#choosing-a-model)).
-- **On another provider.** On Claude from Anthropic, `reasoning.effort` takes `low`, `medium`, `high`, `xhigh` and `max`, and `verbosity` is refused at startup. On OpenRouter, `verbosity` is refused. See [Model providers](providers.md).
+- **On another provider.** On Claude from Anthropic, `reasoning.effort` takes `low`, `medium`, `high`, `xhigh` and `max`, and `verbosity` is refused at startup. With a provider given as a function, the bot answers `bot_unavailable` on its first message instead. On OpenRouter, `verbosity` is refused. See [Model providers](providers.md).
 
 `temperature`, `top_p`, `reasoning.summary`, `reasoning.mode` and `service_tier` are not settings: current reasoning models reject sampling parameters, and the others are left out on purpose ([ADR-0036](adr/0036-model-settings.md), decision 1). Eval runs alone can use OpenAI's Flex tier, with `createChatHandler({ eval: { serviceTier: 'flex' } })` ([Testing answers](eval.md#paying-less-flex)).
 

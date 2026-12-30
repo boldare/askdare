@@ -335,6 +335,7 @@ The console's API: decisions 3 and 4 on the server, and decision 7's `live` acti
 - **The thread's cursor is the history cursor** of `POST /history`, bound to the bot and checked against the reference's conversation. Another conversation's cursor answers `invalid_input`.
 - **The reason and summary come through an internal field of the history page,** `asked`, by the answer whose turn's handoff call ran. Another one, `toPerson`, marks the visitor's messages to a person. `POST /history` picks its fields one by one, so neither reaches a visitor. With `toPerson`, a review shows the visitor's live messages too: with transcript records, each turn's `people` becomes `live`, the team's messages and the visitor's to them in stored order.
 - **An attend names the session's live bots** under a pseudonym of its session, so two tabs, or two people with `ADMIN_SECRET`, count apart. It lapses after three minutes, and `taking: false` ends it at once.
+- **`onAction` hears a second `reply` when the page sends a stored reply again,** under the same ID, after a lost answer.
 - **`onAction` is never awaited by the answer.** It runs in `waitUntil`, and a throw or a rejection reaches `onError` by its class name only, also with `createRequestHandler` used directly.
 
 ## As built in 0.10-j5
@@ -346,7 +347,7 @@ The console's API: decisions 3 and 4 on the server, and decision 7's `live` acti
 - **The cut at 4,000:** the line once escaped, and the quote, are each cut at 4,000 UTF-16 code units and then end with "…". Core refuses longer replies, so only the label and the escaping can push a reply past it.
 - **A quote Slack refuses** (`invalid_blocks`, `invalid_blocks_format` or `msg_blocks_too_long`) goes as the labelled line alone, as the visitor's messages do.
 - **One `429` retry,** after its `Retry-After`, within core's 10 seconds. Any other failure is thrown, and the reply stays stored.
-- **A ✅ on the post ends the chat,** as on any message of the thread. The instance that posted it remembers its thread, so a ✅ that reaches that instance needs no `conversations.replies` call. Another instance reads the thread once, as for any message it didn't post.
+- **A ✅ on the post ends the chat,** as on any message of the thread. The instance that posted it needs no `conversations.replies` call for a ✅ while it still remembers the thread (up to 2,000 posts). Another instance reads the thread once, as for any message it didn't post.
 - **Slack's event for the post is dropped** in `receive` by its `bot_id`, as the add-on's other posts are, so the reply never reaches the visitor twice.
 - **`INSTRUCTIONS` is unchanged.** No such post starts with "Visitor", whatever the name or the reply, so its rule still holds.
 - **Not yet seen in a real workspace:** the case in `slack.smoke.ts` is written, not run.

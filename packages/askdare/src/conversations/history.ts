@@ -70,11 +70,16 @@ export interface RawPage<Item> {
  * before a store cursor (a store may cap `limit`), the same ones each time for the same cursor:
  * stores are append-only. `next` is where the following older page ends; absent at the
  * conversation's start.
+ *
+ * With `leads`, an item it accepts right before a turn's start belongs to that turn, so no page
+ * starts between the two. That takes one more read, of a single item, when a store page starts at
+ * the turn's own start.
  */
 export async function pageOfTurns<Item>(
   read: (before: string | undefined, limit: number) => Promise<RawPage<Item>>,
   startsTurn: (item: Item) => boolean,
   from: HistoryPosition | undefined,
+  leads?: (item: Item) => boolean,
 ): Promise<{ readonly items: readonly Item[]; readonly next?: HistoryPosition | undefined }> {
   const skip = from?.skip ?? 0;
   // A full page past the items already shown, where the store's own page limit allows it.
@@ -82,22 +87,35 @@ export async function pageOfTurns<Item>(
   let items = page.items.slice(0, Math.max(0, page.items.length - skip));
   const after = (before: string | undefined): HistoryPosition | undefined =>
     before === undefined ? undefined : { before, skip: 0 };
+  /** The page that starts at a store page's oldest item, whose lead may be on the page before. */
+  const fromEdge = async (whole: readonly Item[], before: string | undefined) => {
+    if (leads && before !== undefined) {
+      const older = await read(before, 1);
+      const lead = older.items.at(-1);
+      if (lead !== undefined && leads(lead)) {
+        return { items: [lead, ...whole], next: after(older.before) };
+      }
+    }
+    return { items: whole, next: after(before) };
+  };
   for (let reads = 1; ; reads += 1) {
     const [oldest] = items;
-    if (oldest !== undefined && startsTurn(oldest)) return { items, next: after(page.before) };
+    if (oldest !== undefined && startsTurn(oldest)) return fromEdge(items, page.before);
     const cursor = page.before;
     if (cursor === undefined) return { items };
     if (reads >= MAX_READS) return { items, next: after(cursor) };
     page = await read(cursor, HISTORY_ITEMS);
-    const start = page.items.findLastIndex(startsTurn);
+    let start = page.items.findLastIndex(startsTurn);
     if (start === -1) {
       items = [...page.items, ...items];
       continue;
     }
-    items = [...page.items.slice(start), ...items];
+    if (start === 0) return fromEdge([...page.items, ...items], page.before);
+    const lead = page.items[start - 1];
+    if (lead !== undefined && leads?.(lead)) start -= 1;
     // The items older than the turn's start stay for the next page, read again from this cursor.
     return {
-      items,
+      items: [...page.items.slice(start), ...items],
       next: start === 0 ? after(page.before) : { before: cursor, skip: page.items.length - start },
     };
   }
@@ -105,6 +123,10 @@ export async function pageOfTurns<Item>(
 
 const startsStoredTurn = (item: StoredItem): boolean =>
   item.type === 'message' && item.role === 'user';
+
+/** The note before a visitor's message to a person, which marks that message (ADR-0044). */
+export const leadsToPerson = (item: StoredItem): boolean =>
+  storedLiveNote(item)?.kind === 'visitor';
 
 type StoredMessage = Extract<StoredItem, { type: 'message' }>;
 
@@ -739,12 +761,13 @@ export function historyPageFromItems(
  * apart.
  */
 export function itemHistory(store: ConversationStore): HistoryReader {
-  return async (conversationId, { signal, before, replies, ...request }) => {
+  return async (conversationId, { signal, before, replies, toPerson, ...request }) => {
     try {
       const { items, next } = await pageOfTurns(
         (cursor, limit) => store.page(conversationId, { before: cursor, limit, signal }),
         startsStoredTurn,
         before,
+        toPerson ? leadsToPerson : undefined,
       );
       // Options belong to the latest answer, which only the latest page has.
       const page = historyPageFromItems(items, {

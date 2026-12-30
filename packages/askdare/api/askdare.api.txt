@@ -2221,13 +2221,13 @@ interface ChatHandlerOptions {
   readonly services?: ChatHandlerServicesOptions;
   /**
    * Another model for a bot, which answers the rest of a turn when the bot's own model fails for a
-   * while (ADR-0047, decision 10). Off unless set. It gets `{ botId }` only, and returns
-   * `{ provider, model }`, or undefined for a bot without one. It applies only when the bot's
-   * provider calls the failure of the turn's first model call temporary, such as a rate limit, a
-   * server error, an overload, a timeout or a lost connection, before anything reached the visitor
-   * and before any tool ran. It lasts for that turn: the next one tries the bot's own model first. It needs a `conversations` store that
-   * keeps items, and `files` for bots with attachments. The conversation goes to that provider.
-   * See docs/providers.md.
+   * while (ADR-0047, decision 10). Off unless set. It gets `{ botId }` only, and returns `{
+   * provider, model }`, or undefined for a bot without one. It applies only when the bot's provider
+   * calls the failure of the turn's first model call temporary, such as a rate limit, a server
+   * error, an overload, a timeout or a lost connection, before anything reached the visitor and
+   * before any tool ran. It lasts for that turn: the next one tries the bot's own model first. It
+   * needs a `conversations` store that keeps items, and `files` for bots with attachments. The
+   * conversation goes to that provider. See docs/providers.md.
    */
   readonly fallback?: (context: {
     readonly botId: string;

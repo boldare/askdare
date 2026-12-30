@@ -1407,6 +1407,21 @@ describe('a turn that moves to the fallback model (ADR-0047, decision 10)', () =
     expect(report && 'provider' in report).toBe(false);
   });
 
+  it('reports the fallback’s model when its call fails too', async () => {
+    const { report } = await run({
+      gateway: portGateway('bot', [down]),
+      fallback: async () => ({
+        gateway: portGateway('backup', [new Error('Down as well.')]),
+        model: 'backup-model',
+        modelSettings: {},
+      }),
+    });
+    expect(report).toMatchObject({
+      model: 'backup-model',
+      fallbackFrom: { model: 'test-model', provider: 'openai' },
+    });
+  });
+
   it('moves a playground turn too, reported as the console’s', async () => {
     const backup = portGateway('backup', ['Hello.']);
     const { report, events } = await run({
