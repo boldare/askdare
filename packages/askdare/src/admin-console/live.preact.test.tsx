@@ -652,9 +652,11 @@ describe('the Live view: drafts, renewal and the session’s end', () => {
     });
   }
 
-  it('never warns without the session’s end', async () => {
+  it('never warns, and never renews, without the session’s end', async () => {
     await show();
+    stopLive = startLive({ poll, session, startedAt, show: () => {} });
     await settle(60 * MINUTE);
     expect(text()).not.toContain('Your session ends');
+    expect(sent('renew')).toEqual([]);
   });
 });
