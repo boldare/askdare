@@ -1,6 +1,7 @@
+import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
-import { ADMIN_SECRET } from './support/admin';
+import { ADMIN_SECRET, IDENTITY_SECRET } from './support/admin';
 
 // Every preset in both schemes and every state the gallery renders (ADR-0008).
 const APP = 'http://localhost:3100/api/chat/embed/demo';
@@ -185,6 +186,80 @@ test('the admin console views', async ({ page }) => {
   await page.getByRole('button', { name: 'Run doctor' }).click();
   await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible({ timeout: 60_000 });
   await expect(page).toHaveScreenshot('admin-console-doctor.png');
+});
+
+// The console's Live view (ADR-0055), on the e2e console route (site/app/api/e2e-console) as the
+// reviewer of its `console-visual` bot: a chat with the visitor's message, a reply and a draft, on
+// a laptop in light and dark and on a phone. Waits and times move with the clock, and a mask is as
+// wide as what it covers. So every <time> is masked, a chat's lines give their times one width, and
+// a row's wait is masked with the rest of its line, whose text moves with it. One sign-in, under
+// the route's limit of 5 a minute.
+test('the admin console Live view', async ({ browser, page }) => {
+  test.setTimeout(120_000);
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { sub: 'e2e-visual', name: 'Tom', aud: 'askdare:admin', iat: now, exp: now + 300 };
+  const unsigned = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}`;
+  const identity = `${unsigned}.${createHmac('sha256', IDENTITY_SECRET).update(unsigned).digest('base64url')}`;
+  const route = 'http://localhost:3100/api/e2e-console';
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${route}/admin#identity=${identity}`);
+
+  // A chat an earlier attempt left would change the picture: end it, or take it off the list.
+  const rows = page.locator('.ac-live-row');
+  await expect(page.getByText('Nobody is waiting').or(rows.first())).toBeVisible({
+    timeout: 20_000,
+  });
+  for (let left = await rows.count(); left > 0; left = await rows.count()) {
+    await rows.first().click();
+    const end = page.getByRole('button', { name: 'End chat', exact: true });
+    const done = page.getByRole('button', { name: 'Done', exact: true });
+    await expect(end.or(done)).toBeVisible();
+    if (await end.isVisible()) {
+      await end.click();
+      await expect(page.getByText('This chat ended. The bot is back.')).toBeVisible();
+      await page.getByRole('button', { name: 'Back to the list' }).click();
+    } else {
+      await done.click();
+    }
+    await expect(rows).toHaveCount(left - 1, { timeout: 20_000 });
+  }
+  await page.getByRole('switch', { name: 'Taking chats' }).check();
+
+  const visitorContext = await browser.newContext();
+  const visitor = await visitorContext.newPage();
+  await visitor.goto(`${route}/embed/console-visual`);
+  const field = visitor.getByRole('textbox', { name: 'Type your message…' });
+  await field.fill('Hello');
+  await field.press('Enter');
+  await expect(
+    visitor.locator('[data-ask-part="message"][data-role="assistant"]').last(),
+  ).toHaveAttribute('data-status', 'done');
+  await visitor.getByRole('button', { name: 'Talk to a person' }).click();
+  await expect(visitor.locator('[data-ask-part="notice"][data-state="waiting"]')).toBeVisible();
+  await field.fill('My order hasn’t arrived yet.');
+  await field.press('Enter');
+
+  await expect(rows).toHaveCount(1, { timeout: 20_000 });
+  await rows.first().click();
+  const thread = page.getByRole('list', { name: 'Messages' });
+  await expect(thread.getByText('My order hasn’t arrived yet.')).toBeVisible();
+  const reply = page.getByRole('textbox', { name: 'Reply to the visitor' });
+  await reply.fill('Hi, I’m Tom. Let me look into it.');
+  await reply.press('Enter');
+  await expect(thread.getByText('Hi, I’m Tom. Let me look into it.')).toBeVisible();
+  await expect(page.getByText('In a live chat · Tom')).toBeVisible({ timeout: 20_000 });
+  await reply.fill('Your order left our warehouse');
+  await visitorContext.close();
+  await page.evaluate(() => document.fonts.ready);
+
+  const mask = [page.locator('time'), page.locator('.ac-live-row-meta')];
+  await expect(page).toHaveScreenshot('admin-console-live.png', { mask });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page).toHaveScreenshot('admin-console-live-dark.png', { mask });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(page).toHaveScreenshot('admin-console-live-phone.png', { mask });
 });
 
 // The public demo console (0.8-e1): signed in from the site as its reviewer, the Bots view and

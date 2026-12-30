@@ -41,7 +41,12 @@ const failure = async (response: Response): Promise<ConsoleError> => {
 };
 
 /** Sends one request; resolves to the raw response, or throws the API's error. */
-export async function send(action: string, body: unknown, keepalive = false): Promise<Response> {
+export async function send(
+  action: string,
+  body: unknown,
+  keepalive = false,
+  signal?: AbortSignal,
+): Promise<Response> {
   const response = await fetch(`${API}/${action}`, {
     method: 'POST',
     headers: {
@@ -50,6 +55,7 @@ export async function send(action: string, body: unknown, keepalive = false): Pr
     },
     body: JSON.stringify(body ?? {}),
     keepalive,
+    signal: signal ?? null,
   });
   if (response.ok) return response;
   const error = await failure(response);

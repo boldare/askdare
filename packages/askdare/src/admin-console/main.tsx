@@ -12,22 +12,42 @@ import { Bots } from './bots';
 import { Conversations } from './conversations';
 import { Dashboard } from './dashboard';
 import { Doctor, forgetDoctorRun } from './doctor';
+import { createLivePoll, type LivePoll } from './live-poll';
 import { BoldareLogo, Orb } from './marks';
 import { Playground } from './playground';
 import { SignIn } from './sign-in';
+import { Thread } from './thread';
 import { type ConfigView, can, type SessionView } from './types';
 import { describeError, ErrorNotice, Icon, type IconName, Lazy, lazyView, Spinner } from './ui';
 import './console.css';
 
 /** The Tests view, from a chunk of its own: only a `developer` who opens it needs it. */
 const tests = lazyView(() => import('./tests').then((module) => module.Tests));
+/**
+ * The Live view (ADR-0055, decision 3), from a chunk of its own: only a user who may answer needs
+ * it. The chunk shares `api` and `ui` with the page. Everything else reaches it through its props
+ * and `startLive`, so the page and its chunks keep one shared chunk.
+ */
+const live = lazyView(() => import('./live').then((module) => module.Live));
+
+/** Stops the poll and the Live chunk's work. `quiet` sends nothing, for a session already over. */
+let stopLive: ((quiet: boolean) => void) | undefined;
 
 const root = document.getElementById('askdare-console');
 const [dashboardScript, dashboardStyle] = (root?.dataset['dashboard'] ?? '').split(' ');
 
-const VIEWS = ['Bots', 'Doctor', 'Playground', 'Tests', 'Conversations', 'Dashboard'] as const;
+const VIEWS = [
+  'Live',
+  'Bots',
+  'Doctor',
+  'Playground',
+  'Tests',
+  'Conversations',
+  'Dashboard',
+] as const;
 type View = (typeof VIEWS)[number];
 const VIEW_ICONS: Readonly<Record<View, IconName>> = {
+  Live: 'person',
   Bots: 'bots',
   Doctor: 'doctor',
   Playground: 'chat',
@@ -38,6 +58,8 @@ const VIEW_ICONS: Readonly<Record<View, IconName>> = {
 
 function intro(view: View, session: SessionView): ComponentChildren {
   switch (view) {
+    case 'Live':
+      return 'Chats with visitors who asked for a person. Your replies go to the visitor’s chat, and End chat brings the bot back.';
     case 'Bots':
       return (
         <>
@@ -76,11 +98,13 @@ function Console(props: { readonly session: SessionView; readonly onSignOut: () 
   const { role } = session;
   // The views of the role (ADR-0034); the server refuses the others whatever the page shows.
   const views = VIEWS.filter((name) =>
-    name === 'Dashboard'
-      ? dashboardScript && session.dashboard
-      : name === 'Conversations'
-        ? session.store && can(role, 'reviewer')
-        : can(role, name === 'Bots' ? 'reviewer' : 'developer'),
+    name === 'Live'
+      ? session.live
+      : name === 'Dashboard'
+        ? dashboardScript && session.dashboard
+        : name === 'Conversations'
+          ? session.store && can(role, 'reviewer')
+          : can(role, name === 'Bots' ? 'reviewer' : 'developer'),
   );
   // A viewer never needs the bots' configuration, and isn't sent it.
   const needsConfig = can(role, 'reviewer');
@@ -90,12 +114,47 @@ function Console(props: { readonly session: SessionView; readonly onSignOut: () 
   const [error, setError] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
+  const [poll] = useState<LivePoll | undefined>(
+    () => session.live && createLivePoll(session.live.checkSeconds),
+  );
+  // The page's clock when the token arrived, to read the server's times against (ADR-0055).
+  const [startedAt] = useState(Date.now);
+  const [waiting, setWaiting] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per session
   useEffect(() => {
     if (!needsConfig) return;
     call<ConfigView>('config')
       .then(setConfig)
       .catch((failure: unknown) => setError(describeError(failure)));
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per session
+  useEffect(() => {
+    if (!poll) return;
+    let stopChunk: ((quiet: boolean) => void) | undefined;
+    let stopped = false;
+    const stop = (quiet: boolean): void => {
+      if (stopped) return;
+      stopped = true;
+      stopLive = undefined;
+      stopChunk?.(quiet);
+      poll.stop();
+    };
+    stopLive = stop;
+    const unsubscribe = poll.subscribe(() => setWaiting(poll.count()));
+    poll.start();
+    // Taking chats, renewal and alerts. Without the chunk, Lazy's notice says so, and the
+    // session simply isn't renewed.
+    import('./live').then(
+      (module) => {
+        if (stopped) return;
+        stopChunk = module.startLive({ poll, session, startedAt, show: () => go('Live') });
+      },
+      () => {},
+    );
+    return () => {
+      unsubscribe();
+      stop(true);
+    };
   }, []);
   // After a switch (not on the first view), focus lands on the new view's heading.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on each switch of view
@@ -136,6 +195,15 @@ function Console(props: { readonly session: SessionView; readonly onSignOut: () 
               >
                 <Icon name={VIEW_ICONS[name]} />
                 {name}
+                {name === 'Live' && waiting > 0 && (
+                  <>
+                    {' '}
+                    <span class="ac-badge">
+                      {waiting}
+                      <span class="ac-sr"> waiting</span>
+                    </span>
+                  </>
+                )}
               </button>
             ))}
           </nav>
@@ -164,7 +232,12 @@ function Console(props: { readonly session: SessionView; readonly onSignOut: () 
           )}
         </header>
         {error && <ErrorNotice>{error}</ErrorNotice>}
-        {needsConfig && !config && !error && <Spinner label="Loading the configuration…" />}
+        {needsConfig && !config && !error && view !== 'Live' && (
+          <Spinner label="Loading the configuration…" />
+        )}
+        {poll && view === 'Live' && (
+          <Lazy view={live} props={{ poll, session, startedAt, Thread }} />
+        )}
         {config && view === 'Bots' && <Bots config={config} />}
         {config && view === 'Doctor' && <Doctor bots={config.bots} />}
         {config && view === 'Playground' && <Playground bots={config.bots} />}
@@ -206,6 +279,7 @@ function App() {
   useEffect(
     () =>
       whenSignedOut(() => {
+        stopLive?.(true);
         forgetDoctorRun();
         setNotice('Your session has ended. Sign in again to carry on.');
         setSession(undefined);
@@ -216,6 +290,8 @@ function App() {
     <Console
       session={session}
       onSignOut={() => {
+        // Before the token goes: the chunk says with it that this tab no longer takes chats.
+        stopLive?.(false);
         setToken(undefined);
         forgetDoctorRun();
         setNotice('You’re signed out.');
