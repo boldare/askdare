@@ -81,11 +81,12 @@ export interface ChatConfig {
    */
   readonly handoff?: true;
   /**
-   * Present when the bot shows the button and has `handoff.unavailable` (ADR-0056). With
-   * `hidesButton`, the button shows only once an answer or the history says a person is offered.
-   * It never says whether anyone is available.
+   * Present when the bot has `handoff.unavailable` and shows the button or turns `afterMissed` on
+   * (ADR-0056). With `hidesButton`, the button shows only once an answer or the history says a
+   * person is offered. With `afterMissed`, the chat reads the latest history page once after a
+   * live chat nobody joined, for the bot's offer. It never says whether anyone is available.
    */
-  readonly handoffUnavailable?: { readonly hidesButton: boolean };
+  readonly handoffUnavailable?: { readonly hidesButton: boolean; readonly afterMissed?: true };
   /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
    * with one look.

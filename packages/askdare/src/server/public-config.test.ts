@@ -135,6 +135,60 @@ describe('publicConfig', () => {
     expect(hidden).not.toHaveProperty('handoff');
     expect(hidden).not.toHaveProperty('handoffUnavailable');
   });
+
+  it('adds afterMissed for a bot with the option, also without the button (ADR-0056)', () => {
+    const base = { id: 'u', model: 'm', instructions: 'x' } as const;
+    const leave = defineForm({
+      name: 'leave_message_form',
+      model: false,
+      title: 'Leave a message',
+      fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+    });
+    const missed = (handoff: Record<string, unknown>, unavailable: Record<string, unknown> = {}) =>
+      createBot({
+        ...base,
+        forms: [leave],
+        handoff: {
+          available: () => false,
+          live: true,
+          ...handoff,
+          unavailable: {
+            form: 'leave_message_form',
+            message: 'We are back on Monday at 9:00.',
+            link: { url: 'https://example.com/book', label: 'Book a call' },
+            afterMissed: true,
+            ...unavailable,
+          },
+        },
+      });
+    for (const [bot, expected] of [
+      [missed({}), { hidesButton: false, afterMissed: true }],
+      [missed({}, { hide: true }), { hidesButton: true, afterMissed: true }],
+      [missed({ button: false }), { hidesButton: false, afterMissed: true }],
+      [missed({ button: false }, { hide: 'button' }), { hidesButton: true, afterMissed: true }],
+    ] as const) {
+      for (const config of [
+        publicConfig(bot, '/api/chat'),
+        getChatConfig({ bots: [bot], bot: 'u' }),
+      ]) {
+        expect(config.handoffUnavailable).toEqual(expected);
+        expect(config.handoff).toBe(bot.handoff?.button ? true : undefined);
+        const { forms: _forms, ...rest } = config;
+        expect(JSON.stringify(rest)).not.toMatch(
+          /leave_message_form|Monday|example\.com\/book|Book a call|"available"|"offered"/,
+        );
+      }
+    }
+    // The same bot without the option: byte for byte what it was, with and without the button.
+    const before = (handoff: Record<string, unknown>) =>
+      JSON.stringify(publicConfig(missed(handoff, { afterMissed: false }), '/api/chat'));
+    const unset = (handoff: Record<string, unknown>) =>
+      JSON.stringify(publicConfig(missed(handoff, { afterMissed: undefined }), '/api/chat'));
+    expect(before({})).toBe(unset({}));
+    expect(before({})).toContain('"handoff":true,"handoffUnavailable":{"hidesButton":false}');
+    expect(before({ button: false })).toBe(unset({ button: false }));
+    expect(before({ button: false })).not.toContain('handoffUnavailable');
+  });
 });
 
 describe('getChatConfig', () => {

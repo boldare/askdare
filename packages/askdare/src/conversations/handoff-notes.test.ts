@@ -366,3 +366,157 @@ describe("a handoff note's words line starts with its marker (ADR-0056)", () => 
     expect(storedHandoffNote(stored)).toEqual({ kind: 'handoff', state: 'unavailable' });
   });
 });
+
+describe("a waiting note's request facts (ADR-0056, decision 4)", () => {
+  const TARGET = 'C0123:1700000000.000100';
+  const ID = `ho_${'0123456789abcdef'.repeat(2)}`;
+  const facts = {
+    id: ID,
+    locale: 'pl',
+    reason: 'cannot_help',
+    trigger: 'model',
+    email: true,
+  } as const;
+  /** A `waiting` note whose facts line holds `line`. */
+  const noted = (line: string): StoredItem => ({
+    id: 'itm_w',
+    type: 'message',
+    role: 'developer',
+    parts: [
+      {
+        type: 'text',
+        text: `[askdare:live] waiting ${AT} ${TARGET}\nSentence.\n[askdare:live-request] ${line}`,
+      },
+    ],
+  });
+
+  it('adds one line after the sentence, and the first line stays as a 0.9 server reads it', () => {
+    const note = liveStateNote('waiting', AT, TARGET, facts);
+    const lines = textOf(note).split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe(`[askdare:live] waiting ${AT} ${TARGET}`);
+    expect(lines.slice(0, 2)).toEqual(textOf(liveStateNote('waiting', AT, TARGET)).split('\n'));
+    expect(lines[2]).toBe(
+      `[askdare:live-request] {"id":"${ID}","locale":"pl","reason":"cannot_help","trigger":"model","email":true}`,
+    );
+    expect(storedLiveNote(note)).toEqual({
+      kind: 'state',
+      state: 'waiting',
+      at: AT,
+      target: TARGET,
+      facts,
+    });
+  });
+
+  it('writes no line without facts, or on another state', () => {
+    expect(textOf(liveStateNote('waiting', AT, TARGET)).split('\n')).toHaveLength(2);
+    expect(textOf(liveStateNote('missed', AT, TARGET, facts)).split('\n')).toHaveLength(2);
+    expect(storedLiveNote(liveStateNote('waiting', AT, TARGET))).not.toHaveProperty('facts');
+  });
+
+  it('reads every invalid variant as no facts, and keeps the state', () => {
+    const good = { ...facts };
+    for (const variant of [
+      { ...good, id: 'ho_short' },
+      { ...good, id: `hv_${'0'.repeat(32)}` },
+      { ...good, locale: 'pl pl' },
+      { ...good, locale: '' },
+      { ...good, reason: 'curious' },
+      { ...good, trigger: 'person' },
+      { ...good, email: 'yes' },
+      { ...good, email: 1 },
+      { ...good, extra: 1 },
+      { id: ID, locale: 'pl', reason: 'cannot_help', trigger: 'model' },
+    ]) {
+      expect(storedLiveNote(noted(JSON.stringify(variant))), JSON.stringify(variant)).toEqual({
+        kind: 'state',
+        state: 'waiting',
+        at: AT,
+        target: TARGET,
+      });
+    }
+    for (const broken of ['{', '[]', '"text"', 'null']) {
+      expect(storedLiveNote(noted(broken))).not.toHaveProperty('facts');
+    }
+    expect(storedLiveNote(noted(JSON.stringify(good)))).toHaveProperty('facts', facts);
+  });
+
+  it('never writes invalid facts, nor a key it does not know', () => {
+    const note = liveStateNote('waiting', AT, TARGET, { ...facts, locale: 'no spaces' });
+    expect(textOf(note)).not.toContain('[askdare:live-request]');
+    const extra = { ...facts, contact: 'anna@example.com' } as typeof facts;
+    const kept = liveStateNote('waiting', AT, TARGET, extra);
+    expect(textOf(kept)).not.toContain('anna@example.com');
+    expect(storedLiveNote(kept)).toHaveProperty('facts', facts);
+  });
+});
+
+describe("a missed chat's offer note (ADR-0056, decision 4)", () => {
+  const ID = `ho_${'fedcba9876543210'.repeat(2)}`;
+  const request = { id: ID, reason: 'visitor_asked', trigger: 'visitor' } as const;
+  const words = { message: 'Back at 9.' };
+
+  it('adds a last line that marks it, read back with the words', () => {
+    const note = handoffNote('requested', 'hm_1', words, request);
+    const lines = textOf(note).split('\n');
+    expect(lines[0]).toBe('[askdare:handoff] requested hm_1');
+    expect(lines.at(-1)).toBe(
+      `[askdare:missed-offer] {"id":"${ID}","reason":"visitor_asked","trigger":"visitor"}`,
+    );
+    expect(storedHandoffNote(note)).toEqual({
+      kind: 'handoff',
+      state: 'requested',
+      callId: 'hm_1',
+      words,
+      missed: request,
+    });
+    expect(storedHandoffNote(handoffNote('unavailable', undefined, {}, request))).toEqual({
+      kind: 'handoff',
+      state: 'unavailable',
+      missed: request,
+    });
+  });
+
+  it('reads a line with an unknown key or a bad value as no offer', () => {
+    for (const line of [
+      JSON.stringify({ ...request, extra: true }),
+      JSON.stringify({ ...request, id: 'ho_1' }),
+      JSON.stringify({ ...request, reason: 'bored' }),
+      JSON.stringify({ id: ID, reason: 'sales' }),
+      '{',
+    ]) {
+      const item: StoredItem = {
+        id: 'itm_o',
+        type: 'message',
+        role: 'developer',
+        parts: [
+          {
+            type: 'text',
+            text: `[askdare:handoff] unavailable\nSentence.\n[askdare:missed-offer] ${line}`,
+          },
+        ],
+      };
+      expect(storedHandoffNote(item), line).toEqual({ kind: 'handoff', state: 'unavailable' });
+    }
+  });
+
+  it('never writes an invalid request, nor a key it does not know', () => {
+    for (const bad of [
+      { ...request, id: 'ho_1' },
+      { ...request, id: `hv_${'0'.repeat(32)}` },
+      { ...request, reason: 'bored' },
+      { ...request, trigger: 'person' },
+    ]) {
+      const note = handoffNote('unavailable', undefined, words, bad as unknown as typeof request);
+      expect(textOf(note), JSON.stringify(bad)).not.toContain('[askdare:missed-offer]');
+      expect(storedHandoffNote(note)).toEqual({ kind: 'handoff', state: 'unavailable', words });
+    }
+    const extra = { ...request, contact: 'anna@example.com' } as typeof request;
+    const kept = handoffNote('unavailable', undefined, words, extra);
+    expect(textOf(kept)).not.toContain('anna@example.com');
+    expect(textOf(kept).split('\n').at(-1)).toBe(
+      `[askdare:missed-offer] {"id":"${ID}","reason":"visitor_asked","trigger":"visitor"}`,
+    );
+    expect(storedHandoffNote(kept)).toHaveProperty('missed', request);
+  });
+});

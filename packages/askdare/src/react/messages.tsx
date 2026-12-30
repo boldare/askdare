@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { ChatMessage, PendingFile, SentFile } from '../chat/state';
 import { pluralText } from '../i18n/format';
+import { isLiveHandoff } from '../protocol/handoff';
 import {
   MessageProvider,
   useChatConfig,
@@ -33,6 +34,28 @@ const hasContent = (message: ChatMessage): boolean =>
   message.handoff !== undefined ||
   (message.forms?.length ?? 0) > 0 ||
   message.approval !== undefined;
+
+/**
+ * The offer after a live chat nobody joined (ADR-0056, decision 4): an answer with no text, only a
+ * handoff that isn't a live chat's, and maybe its form.
+ */
+const isOffer = (message: ChatMessage): boolean =>
+  message.role === 'assistant' &&
+  message.author === undefined &&
+  message.status === 'done' &&
+  message.text === '' &&
+  message.handoff !== undefined &&
+  !isLiveHandoff(message.handoff);
+
+/** The words an offer shows first: the site's message, else the form's title or the status. */
+const offerWords = (t: ReturnType<typeof useTexts>, message: ChatMessage): string => {
+  if (message.handoffMessage) return message.handoffMessage;
+  if (message.forms?.some((form) => form.purpose !== 'lead')) return t('handoff.unavailableTitle');
+  const state = message.handoff;
+  return state === undefined || isLiveHandoff(state)
+    ? ''
+    : t(state === 'requested' ? 'handoff.connecting' : `handoff.${state}`);
+};
 
 export type MessagesProps = ComponentProps<'div'>;
 
@@ -71,6 +94,8 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
   const first = useChatState((state) => state.messages[0]?.id);
   const loadingEarlier = useChatState((state) => state.earlier === 'loading');
   const shown = useRef(first);
+  /** The messages at the last look, for an offer put in among them. */
+  const known = useRef<readonly ChatMessage[]>([]);
   const log = own.current;
   // How far from the bottom the visitor reads, before older messages go in above.
   const fromBottom = first !== shown.current && log ? log.scrollHeight - log.scrollTop : 0;
@@ -148,6 +173,31 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
       }
     }
   }, [latest, commenting]);
+  // The offer after a live chat nobody joined comes after the missed line, which was read already.
+  // A fresh status paragraph isn't read reliably, so its words are read here once. Only one put in
+  // right after a message shown before: not on a load, nor in older messages loaded above.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the messages change
+  useEffect(() => {
+    const before = known.current;
+    known.current = messages;
+    if (before.length === 0) return;
+    const ids = new Set(before.map((message) => message.id));
+    const said = messages
+      .flatMap((message, index) => {
+        const previous = messages[index - 1];
+        return isOffer(message) && !ids.has(message.id) && previous && ids.has(previous.id)
+          ? [offerWords(t, message)]
+          : [];
+      })
+      .join('\n');
+    if (said === '') return;
+    if (said === finished) {
+      setFinished('');
+      setAgain(said);
+    } else {
+      setFinished(said);
+    }
+  }, [messages]);
   // What gets focus comes fully into view: Firefox and Safari leave a control that is only partly
   // in view half clipped at the edge of the list (WCAG 2.4.11). A native listener, since Preact's
   // onFocus doesn't bubble.

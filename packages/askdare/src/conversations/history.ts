@@ -32,6 +32,7 @@ import {
   isFormValues,
   type LiveNote,
   type LiveState,
+  type MissedRequest,
   storedHandoffNote,
   storedLiveNote,
 } from './handoff-notes';
@@ -212,6 +213,11 @@ interface Turn {
    * `null` once its card couldn't be shown, which still takes the turn's one card.
    */
   approval?: TurnApproval | null;
+  /**
+   * Set on the turn that a missed chat's offer starts (ADR-0056, decision 4): the request nobody
+   * joined. Its answer is the offer's entry, which is never rated and never has cards or options.
+   */
+  readonly offer?: MissedRequest | undefined;
 }
 
 interface TurnApproval {
@@ -247,14 +253,17 @@ export interface FormOrigin {
         readonly reason: 'visitor_asked' | 'cannot_help' | 'complaint' | 'sensitive' | 'sales';
         readonly trigger: 'model' | 'visitor';
         readonly summary?: string | undefined;
+        /** The `id` of the live chat request nobody joined, for the form offered after it. */
+        readonly missed?: string | undefined;
       }
     | undefined;
 }
 
 /**
- * Splits the items, oldest first, into turns at each visitor message, and maps the visible ones
- * to messages. A call that failed while running has no output, as in the live turn, where only
- * successful calls define options and payloads. The oldest turn may start before the page does.
+ * Splits the items, oldest first, into turns at each visitor message and at each missed chat's offer
+ * (ADR-0056, decision 4), and maps the visible ones to messages. A call that failed while running
+ * has no output, as in the live turn, where only successful calls define options and payloads. The
+ * oldest turn may start before the page does.
  *
  * Guardrail notes (ADR-0022) settle the answers before them in their turn: `allowed` shows them,
  * `withheld` hides them, `replaced` hides them and shows the assistant message after the note.
@@ -355,6 +364,18 @@ function readTurns(
       continue;
     }
     const handoff = storedHandoffNote(item);
+    if (handoff?.kind === 'handoff' && handoff.missed) {
+      // The offer is the latest answer once it shows, as in askdare's chat: a press before the
+      // visitor's next message, and a live chat it opens, go with it. The missed chat's own notes
+      // came before it.
+      close();
+      turn = { ...newTurn(), offer: handoff.missed };
+      messages.push({ id: item.id, role: 'assistant', text: '', citations: [], attachments: 0 });
+      // Never unsettled: no output check hides it.
+      turn.answer = messages.length - 1;
+      turn.notes.push(handoff);
+      continue;
+    }
     if (handoff) {
       turn.notes.push(handoff);
       afterSentNote = handoff.kind === 'form' && handoff.state === 'sent';
@@ -437,7 +458,9 @@ function readTurns(
  * the server wrote (ADR-0030, ADR-0031). A note that names a form's call settles that form, and a
  * handoff state that names one goes to the answer the form is under. The site's words while nobody
  * was available (ADR-0056) go with the state: a later note of the same handoff keeps them, such as
- * its form's `saved`, and a newer handoff on that answer replaces them.
+ * its form's `saved`, and a newer handoff on that answer replaces them. A missed chat's offer
+ * (ADR-0056, decision 4) is read as a press while nobody is available, on the turn it starts. Its
+ * form finds that turn by call ID, in whatever order the offer's notes were stored.
  */
 function readHandoffs(
   turns: readonly Turn[],
@@ -458,6 +481,14 @@ function readHandoffs(
   const forms: ShownForm[][] = turns.map(() => []);
   const origins = new Map<string, FormOrigin>();
   const owner = new Map<string, { turn: number; form: number }>();
+  // Each offer's call, with the turn it starts and the request nobody joined.
+  const offers = new Map<string, { readonly turn: number; readonly missed: MissedRequest }>();
+  turns.forEach((turn, index) => {
+    const [first] = turn.notes;
+    if (turn.offer && first?.kind === 'handoff' && first.callId !== undefined) {
+      if (!offers.has(first.callId)) offers.set(first.callId, { turn: index, missed: turn.offer });
+    }
+  });
   const show = (turn: number, callId: string, name: string, purpose: FormPurpose): void => {
     if (owner.has(callId)) return;
     const list = forms[turn];
@@ -502,6 +533,16 @@ function readHandoffs(
   });
   turns.forEach((turn, index) => {
     for (const note of turn.notes) {
+      const offer = note.kind === 'form' ? offers.get(note.callId) : undefined;
+      if (offer && note.kind === 'form' && note.state === 'shown' && note.purpose !== undefined) {
+        show(offer.turn, note.callId, note.name, note.purpose);
+        const { id, reason, trigger } = offer.missed;
+        origins.set(note.callId, {
+          ...(note.locale ? { locale: note.locale } : {}),
+          handoff: { reason, trigger, missed: id },
+        });
+        continue;
+      }
       if (note.kind === 'handoff') {
         const target = note.callId === undefined ? undefined : owner.get(note.callId);
         const at = target?.turn ?? index;
@@ -690,6 +731,13 @@ export function historyPageFromItems(
       ...(forms.length > 0 ? { forms } : {}),
     };
   });
+  // The entries of missed chats' offers: a handoff and a form only, never rated or with options.
+  const offerIds = new Set(
+    turns.flatMap(({ answer, offer }) => {
+      const message = offer && answer !== undefined ? messages[answer] : undefined;
+      return message ? [message.id] : [];
+    }),
+  );
   // What happened in a live chat, after the message it followed (ADR-0044).
   const notices = liveNotices(oldestFirst, new Set(messages.map(({ id }) => id)), names);
   messages.forEach((message, index) => {
@@ -708,7 +756,7 @@ export function historyPageFromItems(
   // An answer that asks for approval is a question, not one to rate.
   const rated = turns.flatMap(({ answer, plain, approval: card }) => {
     const message = answer === undefined || !plain || card ? undefined : messages[answer];
-    return message ? [message.id] : [];
+    return message && !offerIds.has(message.id) ? [message.id] : [];
   });
   // A redacted answer is still the model's (ADR-0045); a card without text has nothing to mark.
   const generated = messages.flatMap(({ id, role, author, text }) =>
@@ -731,6 +779,7 @@ export function historyPageFromItems(
     replies &&
     latest?.role === 'assistant' &&
     latest.author === undefined &&
+    !offerIds.has(latest.id) &&
     last?.plain &&
     !last.approval
   ) {

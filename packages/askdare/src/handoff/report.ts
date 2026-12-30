@@ -72,6 +72,11 @@ export interface ChatHandoffReport {
    * team answers, from that option.
    */
   readonly live?: { readonly url?: string | undefined } | undefined;
+  /**
+   * Set only on a message left after a live chat that nobody joined (ADR-0056): the `id` of that
+   * chat's request. The message's own `id` differs.
+   */
+  readonly missedId?: string | undefined;
 }
 
 /** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */

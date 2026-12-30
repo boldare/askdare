@@ -360,3 +360,164 @@ describe('the internal fields of a history page (ADR-0055)', () => {
     );
   });
 });
+
+describe('the offer after a missed chat (ADR-0056, decision 4)', () => {
+  const AT = Date.UTC(2026, 11, 29, 10);
+  const TARGET = 'C0123:1700000000.000100';
+  const request = { id: `ho_${'a'.repeat(32)}`, reason: 'cannot_help', trigger: 'model' } as const;
+  const words = { message: 'Back at 9.', link: { url: 'https://example.com/b', label: 'Book' } };
+  const CALL = `hm_${'b'.repeat(32)}`;
+  const answer: StoredItem = {
+    id: 'itm_a',
+    type: 'message',
+    role: 'assistant',
+    parts: [{ type: 'text', text: 'I asked the team.' }],
+  };
+  const visitor: StoredItem = {
+    id: 'itm_v',
+    type: 'message',
+    role: 'user',
+    parts: [{ type: 'text', text: 'Hello?' }],
+  };
+  const offer = handoffNote('requested', CALL, words, request);
+  const shown = formShownNote('note', CALL, 'message', 'pl');
+  const missed = liveStateNote('missed', AT + 600_000, TARGET);
+  const chat = (...after: StoredItem[]): StoredItem[] => [
+    user,
+    answer,
+    liveStateNote('waiting', AT, TARGET),
+    ...visitorItems('Anyone?', AT + 1_000),
+    missed,
+    ...after,
+  ];
+
+  it('is an entry of its own right after the missed line, whatever order its notes have', () => {
+    for (const items of [chat(offer, shown), chat(shown, offer)]) {
+      const page = historyPageFromItems(items, { replies: () => ['Yes', 'No'] });
+      const at = page.messages.findIndex((message) =>
+        message.notices?.some((notice) => notice.state === 'missed'),
+      );
+      expect(page.messages[at]?.text).toBe('Anyone?');
+      expect(page.messages[at + 1]).toEqual({
+        id: offer.id,
+        role: 'assistant',
+        text: '',
+        citations: [],
+        attachments: 0,
+        handoff: { state: 'requested', ...words },
+        forms: [{ callId: CALL, name: 'note', purpose: 'message', state: 'open' }],
+      });
+      // The answer that asked keeps the chat's state, and the entry gets no options.
+      expect(page.messages[1]?.handoff).toEqual({ state: 'missed' });
+      expect(page.messages.at(-1)?.replies).toBeUndefined();
+      expect(page.rated).not.toContain(offer.id);
+      expect(page.generated).not.toContain(offer.id);
+      expect(page.origins?.get(CALL)).toEqual({
+        locale: 'pl',
+        handoff: { reason: 'cannot_help', trigger: 'model', missed: request.id },
+      });
+    }
+  });
+
+  it('is never hidden by output checks, and settles with its form', () => {
+    const items = [
+      user,
+      answer,
+      ...settledAnswerItems({ action: 'allowed' }),
+      liveStateNote('waiting', AT, TARGET),
+      missed,
+      offer,
+      shown,
+      { ...visitor, id: 'itm_v2' },
+      formSentNote('note', CALL),
+      handoffNote('saved', CALL),
+    ];
+    const page = historyPageFromItems(items, { checked: true });
+    const entry = page.messages.find((message) => message.id === offer.id);
+    expect(page.messages.map((message) => message.id)).toEqual([
+      'itm_u',
+      'itm_a',
+      offer.id,
+      'itm_v2',
+    ]);
+    expect(entry?.handoff).toEqual({ state: 'saved', ...words });
+    expect(entry?.forms?.[0]?.state).toBe('sent');
+  });
+
+  it('stays out of rated, generated and the options, also with output checks', () => {
+    const unavailable = handoffNote('unavailable', undefined, words, request);
+    const items = [
+      user,
+      answer,
+      ...settledAnswerItems({ action: 'allowed' }),
+      liveStateNote('waiting', AT, TARGET),
+      missed,
+      unavailable,
+    ];
+    const page = historyPageFromItems(items, { checked: true, replies: () => ['Yes', 'No'] });
+    expect(page.messages.map((message) => message.id)).toEqual(['itm_u', 'itm_a', unavailable.id]);
+    expect(page.rated).toEqual(['itm_a']);
+    expect(page.generated).toEqual(['itm_a']);
+    expect(page.messages.filter((message) => message.replies)).toEqual([]);
+  });
+
+  it('reads an offer without a form as unavailable with its words, and a plain note as before', () => {
+    const plain = historyPageFromItems(chat(handoffNote('unavailable', undefined, words)), {});
+    expect(plain.messages.some((message) => message.text === '' && message.handoff)).toBe(false);
+    const page = historyPageFromItems(
+      chat(handoffNote('unavailable', undefined, words, request)),
+      {},
+    );
+    expect(page.messages.at(-1)).toMatchObject({
+      text: '',
+      handoff: { state: 'unavailable', ...words },
+    });
+    expect(page.messages.at(-1)).not.toHaveProperty('forms');
+  });
+
+  it('takes a press made while it is the latest answer, and the live chat that press opens', () => {
+    const unavailable = handoffNote('unavailable', undefined, words, request);
+    const second = liveStateNote('waiting', AT + 700_000, 'C0123:1700000000.000200');
+    const page = historyPageFromItems(chat(unavailable, second), {});
+    const entry = page.messages.find((message) => message.id === unavailable.id);
+    expect(page.messages[1]?.handoff).toEqual({ state: 'missed' });
+    expect(entry?.handoff).toEqual({ state: 'waiting' });
+    expect(entry?.notices).toEqual([{ state: 'waiting', at: AT + 700_000 }]);
+    expect(page.messages.findLast((message) => message.handoff)?.id).toBe(unavailable.id);
+    // Nobody available for the press: its words replace the offer's, as in the chat.
+    const later = { message: 'Still away.' };
+    const pressed = historyPageFromItems(
+      chat(unavailable, handoffNote('unavailable', undefined, later)),
+      {},
+    );
+    expect(pressed.messages.at(-1)).toMatchObject({
+      id: unavailable.id,
+      handoff: { state: 'unavailable', ...later },
+    });
+  });
+
+  it('leaves a press after a newer answer on that answer', () => {
+    const unavailable = handoffNote('unavailable', undefined, words, request);
+    const newer: StoredItem = {
+      id: 'itm_b',
+      type: 'message',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Back again.' }],
+    };
+    const page = historyPageFromItems(
+      chat(
+        unavailable,
+        { ...visitor, id: 'itm_v3' },
+        newer,
+        liveStateNote('waiting', AT + 700_000, 'C0123:1700000000.000200'),
+      ),
+      {},
+    );
+    expect(page.messages.find((message) => message.id === unavailable.id)?.handoff).toEqual({
+      state: 'unavailable',
+      ...words,
+    });
+    expect(page.messages.at(-1)).toMatchObject({ id: 'itm_b', handoff: { state: 'waiting' } });
+    expect(page.rated).toEqual(['itm_a', 'itm_b']);
+  });
+});

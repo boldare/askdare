@@ -196,4 +196,19 @@ describe("text askdare didn't write", () => {
     expect(bare.split('\n').slice(0, 2)).toEqual(['A visitor is waiting in a live chat now.', '']);
     expect(bare).not.toContain('admin console');
   });
+
+  it('names the missed chat of a message left after it, and leaves other reports as they were', async () => {
+    const missedId = `ho_${'a'.repeat(32)}`;
+    const left = await textOf({ available: false, id: `ho_${'b'.repeat(32)}`, missedId });
+    const lines = left.split('\n');
+    expect(lines[0]).toBe('A visitor left a message after a live chat nobody joined.');
+    const at = lines.indexOf(`Handoff ID: ho_${'b'.repeat(32)}`);
+    expect(lines[at + 1]).toBe(`Handoff ID of the missed chat: ${missedId}`);
+    expect(left).not.toContain('while nobody was available');
+    const plain = await textOf({ available: false });
+    expect(plain.split('\n')[0]).toBe('A visitor left a message while nobody was available.');
+    expect(plain).not.toContain('missed chat');
+    expect(await textOf({})).toBe(await textOf({ missedId: undefined }));
+    expect(await textOf({})).not.toContain('missed chat');
+  });
 });

@@ -415,15 +415,16 @@ export class ChatClient {
   }
 
   /**
-   * Posts to `/handoff` (the visitor's button, ADR-0030), `/forms` (a form's values, ADR-0031) or
-   * `/live` (a live chat, ADR-0044) with the conversation's resume token. Resolves to the status
-   * (0 when nothing came back) and the JSON body, with the message to show when the request
+   * Posts to `/handoff` (the visitor's button, ADR-0030), `/forms` (a form's values, ADR-0031),
+   * `/live` (a live chat, ADR-0044) or `/history` (the latest page of the conversation shown, for
+   * the offer after a missed chat, ADR-0056) with the conversation's resume token. Resolves to the
+   * status (0 when nothing came back) and the JSON body, with the message to show when the request
    * failed, `signal` aborting it included. A visitor's message to a person outlives the page,
    * unless it is very long: whoever sends it and follows a link expects it to arrive. It goes to
    * `place`, where it was written, or nowhere. Never throws.
    */
   async post(
-    path: '/handoff' | '/forms' | '/live',
+    path: '/handoff' | '/forms' | '/live' | '/history',
     values: Readonly<Record<string, unknown>> = {},
     signal?: AbortSignal,
     place: Place = this.place,

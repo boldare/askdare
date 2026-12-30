@@ -178,7 +178,7 @@ const callback = defineForm({
 | `visitor` | `string` | The same pseudonym (HMAC) `onUsage`, `onFeedback` and `onHandoff` report. |
 | `identity` | `VisitorIdentity` | The signed-in user, verified. Absent for anonymous visitors. |
 | `conversationId` | `string` | The conversation in your conversation store. Never sent to the browser. |
-| `source` | object | `{ kind: 'model' }` for a form the model showed. `{ kind: 'handoff', reason, trigger, delivered: false, why }` for a message left through a [handoff's form](handoff.md#contact-details), because nobody was available (`why: 'unavailable'`) or the request couldn't be delivered (`'failed'`). |
+| `source` | object | `{ kind: 'model' }` for a form the model showed. `{ kind: 'handoff', reason, trigger, delivered: false, why, missedId? }` for a message left through a [handoff's form](handoff.md#contact-details), because nobody was available (`why: 'unavailable'`), the request couldn't be delivered (`'failed'`), or nobody joined its live chat (`'missed'`, [after a live chat nobody joined](handoff.md#after-a-live-chat-nobody-joined)). Only with `'missed'`, `missedId` is the `id` of the request nobody joined, as its `onHandoff` report or live channel had it, and `reason` and `trigger` are that request's. |
 
 A message left through a handoff is different in one way: `onLead` is awaited then, with ten seconds, because whether it succeeded decides whether the visitor sees "saved" or "failed".
 

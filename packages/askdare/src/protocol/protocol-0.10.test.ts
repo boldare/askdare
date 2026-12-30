@@ -122,6 +122,38 @@ describe('a 0.9 client', () => {
     });
   });
 
+  it('reads the offer after a missed chat as an answer with a handoff and a form (decision 4)', () => {
+    const asked = {
+      ...ANSWER,
+      handoff: { state: 'missed' },
+      notices: [
+        { state: 'waiting', at: 1 },
+        { state: 'missed', at: 2 },
+      ],
+    };
+    const forms = [{ callId: `hm_${'a'.repeat(32)}`, ...FORM, state: 'open' }];
+    const entry = {
+      id: 'itm_offer',
+      role: 'assistant',
+      text: '',
+      citations: [],
+      attachments: 0,
+      handoff: { state: 'requested', ...WORDS },
+      forms,
+    };
+    const page = { messages: [asked, entry], handoff: { offered: false } };
+    expect(historyResponseSchema.parse(page)).toEqual(page);
+    expect(parseHistory(page)).toEqual(page);
+    expect(parseHistory09(page)).toEqual({
+      messages: [asked, { ...entry, handoff: { state: 'requested' } }],
+    });
+    const unavailable = { ...entry, handoff: { state: 'unavailable', ...WORDS } };
+    const { forms: _forms, ...bare } = unavailable;
+    expect(parseHistory09({ messages: [asked, bare] })).toEqual({
+      messages: [asked, { ...bare, handoff: { state: 'unavailable' } }],
+    });
+  });
+
   it('sends POST /handoff without a locale, which the 0.10 server takes', () => {
     const body = { botId: 'support', resumeToken: 'r.t' };
     expect(handoffRequestSchema.parse(body)).toEqual(body);

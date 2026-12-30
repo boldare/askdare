@@ -53,11 +53,13 @@ function oneWayLine(report: ChatHandoffReport): string {
 
 function lines(report: ChatHandoffReport, live: boolean, dropped: number): string[] {
   const out = [
-    live
-      ? 'A visitor wants to chat with a person.'
-      : report.available
-        ? 'A visitor asked to talk to a person.'
-        : 'A visitor left a message while nobody was available.',
+    report.missedId !== undefined
+      ? 'A visitor left a message after a live chat nobody joined.'
+      : live
+        ? 'A visitor wants to chat with a person.'
+        : report.available
+          ? 'A visitor asked to talk to a person.'
+          : 'A visitor left a message while nobody was available.',
     '',
     `Bot: ${report.bot}`,
     `Reason: ${REASONS[report.reason]}`,
@@ -65,6 +67,9 @@ function lines(report: ChatHandoffReport, live: boolean, dropped: number): strin
     `Language: ${report.locale}`,
     `Time: ${new Date(report.createdAt).toISOString()}`,
     `Handoff ID: ${report.id}`,
+    ...(report.missedId === undefined
+      ? []
+      : [`Handoff ID of the missed chat: ${oneLine(report.missedId)}`]),
     `Visitor: ${report.visitor}`,
   ];
   if (report.identity) {

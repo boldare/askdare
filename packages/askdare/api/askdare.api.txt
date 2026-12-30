@@ -271,6 +271,11 @@ export interface ChatHandoffReport {
   readonly live?: {
     readonly url?: string | undefined;
   } | undefined;
+  /**
+   * Set only on a message left after a live chat that nobody joined (ADR-0056): the `id` of that
+   * chat's request. The message's own `id` differs.
+   */
+  readonly missedId?: string | undefined;
 }
 /** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
 export interface HandoffCheck {
@@ -1349,6 +1354,13 @@ export interface HandoffUnavailable {
   readonly message?: FormText | ((context: HandoffAvailabilityContext) => FormText | undefined | Promise<FormText | undefined>);
   /** Where else the visitor can go, such as a booking page, or a function that returns it. */
   readonly link?: HandoffLink | ((context: HandoffAvailabilityContext) => HandoffLink | undefined | Promise<HandoffLink | undefined>);
+  /**
+   * Whether the same form, message and link are offered once a live chat request has waited
+   * `handoff.live.waitMinutes` with nobody joining. Default `false`. Needs `handoff.live` and
+   * something to offer. A visitor whose request carried an email gets no form. The functions get
+   * the request's language and no identity.
+   */
+  readonly afterMissed?: boolean;
 }
 export interface VoiceConfig {
   /** OpenAI transcription model, for example `gpt-transcribe`. Required: the library never assumes a model. */
@@ -1670,12 +1682,14 @@ interface ChatConfig {
    */
   readonly handoff?: true;
   /**
-   * Present when the bot shows the button and has `handoff.unavailable` (ADR-0056). With
-   * `hidesButton`, the button shows only once an answer or the history says a person is offered.
-   * It never says whether anyone is available.
+   * Present when the bot has `handoff.unavailable` and shows the button or turns `afterMissed` on
+   * (ADR-0056). With `hidesButton`, the button shows only once an answer or the history says a
+   * person is offered. With `afterMissed`, the chat reads the latest history page once after a
+   * live chat nobody joined, for the bot's offer. It never says whether anyone is available.
    */
   readonly handoffUnavailable?: {
     readonly hidesButton: boolean;
+    readonly afterMissed?: true;
   };
   /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
@@ -1807,7 +1821,8 @@ interface ChatLeadReport {
   readonly conversationId: string;
   /**
    * `model` for a form the model showed; `handoff` for a message left through a handoff's form,
-   * because nobody was available or the request could not be delivered.
+   * because nobody was available, the request could not be delivered, or nobody joined its live
+   * chat.
    */
   readonly source: {
     readonly kind: "model";
@@ -1816,7 +1831,13 @@ interface ChatLeadReport {
     readonly reason: "visitor_asked" | "cannot_help" | "complaint" | "sensitive" | "sales";
     readonly trigger: "model" | "visitor";
     readonly delivered: false;
-    readonly why: "unavailable" | "failed";
+    /** `missed` for a message left after a live chat that nobody joined. */
+    readonly why: "unavailable" | "failed" | "missed";
+    /**
+     * With `why: 'missed'` only: the `id` of the request nobody joined, as its
+     * `ChatHandoffReport` had it, so the team can put the two together.
+     */
+    readonly missedId?: string | undefined;
   };
 }
 /** The email `emailHandoff` asks your `send` function to deliver: plain text only. */
@@ -3841,12 +3862,14 @@ export interface ChatConfig {
    */
   readonly handoff?: true;
   /**
-   * Present when the bot shows the button and has `handoff.unavailable` (ADR-0056). With
-   * `hidesButton`, the button shows only once an answer or the history says a person is offered.
-   * It never says whether anyone is available.
+   * Present when the bot has `handoff.unavailable` and shows the button or turns `afterMissed` on
+   * (ADR-0056). With `hidesButton`, the button shows only once an answer or the history says a
+   * person is offered. With `afterMissed`, the chat reads the latest history page once after a
+   * live chat nobody joined, for the bot's offer. It never says whether anyone is available.
    */
   readonly handoffUnavailable?: {
     readonly hidesButton: boolean;
+    readonly afterMissed?: true;
   };
   /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot

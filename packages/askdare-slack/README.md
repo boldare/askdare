@@ -184,6 +184,7 @@ defineBot({
 - **Files** don't reach the visitor: the add-on answers "Files don’t reach the visitor. Write your answer as text in this thread." Edits, deletions and other apps' posts are ignored. A reply also sent to the channel counts as a reply.
 - **The end:** a ✅ (`:white_check_mark:`) on any message in the thread (the request, the instructions, the visitor's messages, your replies or the admin console's), by anyone in the channel. When the chat ends, the thread says why: you ended it, nobody wrote for `idleMinutes`, nobody joined within `waitMinutes`, or the visitor's conversation is gone. After that, replies in the thread reach nobody, and the first one is answered with the last of these sentences.
 - **A one-way request** (a bot without `live`) has no metadata and no instructions; its last line says replies there don't reach the visitor, with the visitor's email if they left one.
+- **A message left after a live chat nobody joined** (a bot with `handoff.unavailable.afterMissed` in an app with neither `onLead` nor `onHandoff`, where the message is posted one way) starts with "A visitor left a message after a live chat nobody joined." and names the missed chat's handoff ID on the line after its own, so your team can find that chat's thread.
 
 ### Formatting in replies
 
