@@ -69,6 +69,12 @@ export interface ModelCapabilities {
    */
   readonly reasoningEfforts?: readonly ReasoningEffort[];
   /**
+   * The output limit the adapter sends when `ModelCall.maxOutputTokens` is undefined, reasoning
+   * included: a whole number from 16 to 128,000 tokens. askdare's budgets reserve it for each such
+   * call.
+   */
+  readonly defaultMaxOutputTokens: number;
+  /**
    * How one model behaves. askdare calls it at startup for each bot's model and for `eval.grader`'s
    * model, and refuses a bot when it throws. It calls it again on every turn and grader call, so
    * keep it quick and its answers the same.
@@ -153,7 +159,8 @@ export interface ModelCall {
     | undefined;
   /**
    * The bot's `limits.maxOutputTokens`, or undefined when the bot sets none and the call isn't a
-   * turn's last step. Then send the provider's default. On the eval grader's call, 4,000 tokens.
+   * turn's last step. Then send `capabilities.defaultMaxOutputTokens`. On the eval grader's call,
+   * 4,000 tokens.
    */
   readonly maxOutputTokens: number | undefined;
   /**

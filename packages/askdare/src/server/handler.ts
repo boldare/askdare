@@ -30,6 +30,7 @@ import type {
 import { AVATAR_ORIGIN, LIVE_CHANNEL_NAME, type LiveChannel } from '../handoff/live';
 import type { HandoffTransport } from '../handoff/report';
 import { canonicalLocale } from '../i18n/texts';
+import { callOutputTokens } from '../limits/call-output-tokens';
 import type { Limits } from '../limits/limits';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
 import type { FeedbackHandle } from '../protocol/events';
@@ -1226,6 +1227,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         inputChars:
           text.length + instructionsFor(bot, version)(context).length + (pageContext?.length ?? 0),
         attachmentTokens,
+        maxOutputTokens: callOutputTokens(bot, gateway.defaultMaxOutputTokens, 1),
       });
     } catch (error) {
       await claim?.release().catch(() => undefined);
@@ -1306,7 +1308,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
             }
           : undefined,
       offered: check?.answer,
-      reserveCall: () => reservation.extend(),
+      reserveCall: (maxOutputTokens) => reservation.extend(maxOutputTokens),
       // Counted like handoffs: per bot, per visitor or user and per IP (ADR-0038).
       webSearch: bot.webSearch
         ? config.limits.webSearches(bot, {

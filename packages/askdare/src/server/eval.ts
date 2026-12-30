@@ -22,6 +22,7 @@ import {
 } from '../eval/grader';
 import type { CitedSource, GradeResult, ModelGateway, TokenUsage, TurnObserver } from '../gateway';
 import { canonicalLocale } from '../i18n/texts';
+import { callOutputTokens } from '../limits/call-output-tokens';
 import type { EvalTurnLimitKeys, TurnReservation } from '../limits/limits';
 import {
   EVAL_GRADER_VERSION,
@@ -385,6 +386,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
         const reservation = await reserve(bot, {
           conversationId,
           inputChars: text.length + instructions(context).length,
+          maxOutputTokens: callOutputTokens(bot, gateway.defaultMaxOutputTokens, 1),
         });
         const observe: TurnObserver = {
           searched: (source) => {
@@ -483,7 +485,7 @@ export function createEvalRoute(dependencies: EvalRouteDependencies): EvalRoute 
                   requestApproval: async () => EVAL_APPROVAL_HANDLE,
                 })
               : undefined,
-          reserveCall: () => reservation.extend(),
+          reserveCall: (maxOutputTokens) => reservation.extend(maxOutputTokens),
           // Only the bot's daily searches: an eval run has no visitor or IP (ADR-0035, decision 4).
           webSearch: bot.webSearch ? config.limits.webSearches(bot, {}) : undefined,
           reserveCompaction: (inputTokens) => reservation.compaction(inputTokens),

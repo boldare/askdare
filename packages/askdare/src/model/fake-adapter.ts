@@ -33,6 +33,8 @@ export interface FakeAdapterOptions {
   readonly inlineFiles?: boolean;
   readonly modelSettings?: readonly ModelSettingName[];
   readonly reasoningEfforts?: readonly ReasoningEffort[];
+  /** 1,024 by default, as much as a bot's `limits.maxOutputTokens`, so reservations stay the same. */
+  readonly defaultMaxOutputTokens?: number;
   readonly replies?: RepliesMode;
   readonly model?: ModelAdapter['capabilities']['model'];
   /** Plays every event even after the signal aborted. */
@@ -79,6 +81,7 @@ export function scriptedAdapter(
       inlineFiles: options.inlineFiles ?? true,
       modelSettings: options.modelSettings ?? ['model.reasoning.effort', 'model.verbosity'],
       ...(options.reasoningEfforts ? { reasoningEfforts: options.reasoningEfforts } : {}),
+      defaultMaxOutputTokens: options.defaultMaxOutputTokens ?? 1_024,
       model: options.model ?? (() => ({ replies: options.replies ?? 'after' })),
     },
     respond(call) {

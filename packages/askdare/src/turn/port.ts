@@ -145,6 +145,11 @@ export interface TurnPort<Step extends PortStep = PortStep> {
    * OpenAI's path leaves it unset: `allowed_tools` holds its model to the step's functions.
    */
   readonly sendsEveryTool?: boolean | undefined;
+  /**
+   * What a call writes at most when the bot sets no limit and the call isn't the turn's last. Absent
+   * on OpenAI and OpenRouter, which send `limits.maxOutputTokens` on every call.
+   */
+  readonly defaultMaxOutputTokens?: number | undefined;
   /** Throws `bot_unavailable` for a stored conversation this provider can't continue. */
   accept(context: ConversationContext): void;
   /** One model call. Emits protocol events while it streams, then resolves to the step. */

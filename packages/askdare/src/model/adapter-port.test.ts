@@ -199,6 +199,14 @@ describe('the port of an adapter', () => {
     });
   });
 
+  it('carries the defaultMaxOutputTokens modelProvider() checked', async () => {
+    const { request } = await setup();
+    const adapter = scriptedAdapter([], { defaultMaxOutputTokens: 4_096 });
+    const checked = checkedOf(adapter);
+    (adapter.capabilities as { defaultMaxOutputTokens: number }).defaultMaxOutputTokens = 16;
+    expect(adapterTurnPort(checked, request).defaultMaxOutputTokens).toBe(4_096);
+  });
+
   it('refuses a conversation the provider keeps', async () => {
     const { request } = await setup();
     const port = adapterTurnPort(checkedOf(scriptedAdapter([])), request);
@@ -219,6 +227,7 @@ describe('an adapter that changes after modelProvider() checked it', () => {
         appendOnly: true,
         inlineFiles: false,
         modelSettings: ['model.reasoning.effort', 'model.verbosity'],
+        defaultMaxOutputTokens: 64_000,
         model: () => ({ replies: 'after' }),
       },
     });
@@ -268,6 +277,7 @@ describe('an adapter that changes after modelProvider() checked it', () => {
       model: { provider: 'acme' },
       appendOnly: false,
       inlineFiles: true,
+      defaultMaxOutputTokens: 1_024,
     });
     const sent = adapter.calls[0];
     expect(sent?.items.map((item) => item.id)).toContain('n_first');

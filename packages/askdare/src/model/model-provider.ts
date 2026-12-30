@@ -35,6 +35,7 @@ export interface CheckedAdapter {
   readonly modelSettings: readonly ModelSettingName[];
   /** The efforts the adapter sends, without repeats. Undefined: every effort. */
   readonly reasoningEfforts: readonly ReasoningEffort[] | undefined;
+  readonly defaultMaxOutputTokens: number;
   /** The capabilities object as checked: `model` is called on it. */
   readonly capabilities: ModelCapabilities;
   /** The adapter as the app passed it: its methods are called on it. */
@@ -44,6 +45,9 @@ export interface CheckedAdapter {
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 const SETTINGS: readonly ModelSettingName[] = ['model.reasoning.effort', 'model.verbosity'];
 const KNOWN_EFFORTS: readonly string[] = EFFORTS;
+/** The range of `limits.maxOutputTokens`, so a default sizes a reservation as a bot's limit would. */
+const MIN_OUTPUT_TOKENS = 16;
+const MAX_OUTPUT_TOKENS = 128_000;
 
 /** Kept beside the handles, so printing one shows nothing of its adapter. */
 const adapters = new WeakMap<object, CheckedAdapter>();
@@ -97,7 +101,8 @@ export function modelProvider(adapter: ModelAdapter): ModelProvider {
   if (typeof capabilities !== 'object' || capabilities === null) {
     throw invalid("the adapter's capabilities must be an object.");
   }
-  const { appendOnly, inlineFiles, modelSettings, reasoningEfforts } = capabilities;
+  const { appendOnly, inlineFiles, modelSettings, reasoningEfforts, defaultMaxOutputTokens } =
+    capabilities;
   if (typeof appendOnly !== 'boolean') {
     throw invalid('capabilities.appendOnly must be true or false.');
   }
@@ -126,6 +131,13 @@ export function modelProvider(adapter: ModelAdapter): ModelProvider {
       `capabilities.reasoningEfforts must be a list of at least one of ${EFFORTS.map((effort) => `'${effort}'`).join(', ')}, or left out.`,
     );
   }
+  if (
+    !Number.isSafeInteger(defaultMaxOutputTokens) ||
+    defaultMaxOutputTokens < MIN_OUTPUT_TOKENS ||
+    defaultMaxOutputTokens > MAX_OUTPUT_TOKENS
+  ) {
+    throw invalid('capabilities.defaultMaxOutputTokens must be a whole number from 16 to 128,000.');
+  }
   if (typeof capabilities.model !== 'function') {
     throw invalid('capabilities.model must be a function.');
   }
@@ -143,6 +155,7 @@ export function modelProvider(adapter: ModelAdapter): ModelProvider {
         reasoningEfforts === undefined
           ? undefined
           : Object.freeze([...new Set<ReasoningEffort>(reasoningEfforts)]),
+      defaultMaxOutputTokens,
       capabilities,
       adapter,
     }),

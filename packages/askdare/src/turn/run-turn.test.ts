@@ -329,6 +329,41 @@ describe('runTurn', () => {
     expect(result.reason).toBe('completed');
   });
 
+  it.each<[string, Partial<BotDefinition['limits']>, number | undefined, number[][]]>([
+    ["the provider's default, and 1,024 for the last step", {}, 4_096, [[4_096], [1_024]]],
+    ["the bot's own limit on every call", { maxOutputTokens: 512 }, 4_096, [[512], [512]]],
+    [
+      "limits.maxOutputTokens on a port without a default (OpenAI's path)",
+      {},
+      undefined,
+      [[1_024], [1_024]],
+    ],
+  ])('reserves each later call at what it can write: %s', async (_, limits, tokens, expected) => {
+    const reserveCall = vi.fn(async (_tokens: number) => true);
+    const { request } = await setup(
+      { tools: [weatherTool(() => ({ tempC: 12 }))], limits: { ...limits, maxSteps: 3 } },
+      { reserveCall },
+    );
+    let count = 0;
+    const asks = (): FakeStep => {
+      count += 1;
+      return calling({
+        callId: `call_${count}`,
+        name: 'get_weather',
+        arguments: '{"city":"Oslo"}',
+      });
+    };
+    const { port, calls } = fakePort(
+      request,
+      [asks, asks, () => answer('Done.')],
+      tokens === undefined ? {} : { defaultMaxOutputTokens: tokens },
+    );
+
+    expect((await runTurn(port, request)).reason).toBe('completed');
+    expect(calls).toHaveLength(3);
+    expect(reserveCall.mock.calls).toEqual(expected);
+  });
+
   it("ends a failed call with the port's failure, and keeps the visitor's message", async () => {
     const { request, stored } = await setup();
     const cause = new Error('The provider is down.');

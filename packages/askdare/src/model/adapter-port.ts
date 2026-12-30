@@ -37,6 +37,7 @@ class AdapterPort implements TurnPort<AdapterStep> {
   readonly replies: RepliesMode;
   readonly inlineFiles: boolean;
   readonly appendOnly: boolean;
+  readonly defaultMaxOutputTokens: number;
   readonly sendsEveryTool = true;
   readonly #checked: CheckedAdapter;
   readonly #request: TurnRequest;
@@ -57,6 +58,7 @@ class AdapterPort implements TurnPort<AdapterStep> {
     this.replies = replies;
     this.inlineFiles = checked.inlineFiles;
     this.appendOnly = checked.appendOnly;
+    this.defaultMaxOutputTokens = checked.defaultMaxOutputTokens;
   }
 
   accept(context: ConversationContext): void {

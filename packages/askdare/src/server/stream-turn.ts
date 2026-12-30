@@ -175,7 +175,7 @@ export interface StreamTurnOptions {
     | ((write: (frame: { readonly type: `console.${string}` }) => void) => void)
     | undefined;
   /** Holds the budget for one more model call before a tool round; see `TurnRequest`. */
-  readonly reserveCall?: (() => Promise<boolean>) | undefined;
+  readonly reserveCall?: ((maxOutputTokens: number) => Promise<boolean>) | undefined;
   /**
    * The bot's fallback model (ADR-0047, decision 10), resolved only when the turn's first call
    * failed for a while and nothing reached the visitor yet. Rejects with the reason it can't be

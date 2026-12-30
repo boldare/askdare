@@ -313,6 +313,54 @@ describe('a turn on Claude through createChatHandler', () => {
   });
 });
 
+describe('the budget a turn on Claude reserves (ADR-0004, ADR-0047 decision 4)', () => {
+  /** A visitor's first message, answered by the handler itself: a 429 comes as JSON. */
+  async function first(bot: ReturnType<typeof definition>, options: Partial<ChatHandlerOptions>) {
+    const { POST } = createChatHandler({
+      bots: [bot],
+      conversations: memoryConversations(),
+      provider: provider(),
+      ...options,
+    });
+    const token = await accessToken(POST, 'support');
+    return POST(
+      post('/messages', { botId: 'support', text: 'Hi' }, { authorization: `Bearer ${token}` }),
+    );
+  }
+
+  // The first call can write 4,096 tokens, more than the 3,000 an address has for the day.
+  const ownless = () => definition({ limits: { dailyTokensPerIp: 3_000 } });
+
+  it.each<[string, Partial<ChatHandlerOptions>]>([
+    ['with a provider handle', {}],
+    [
+      'with a provider function and a fallback',
+      {
+        provider: async () => provider(),
+        fallback: () => ({ provider: provider(), model: FAKE_MODEL }),
+      },
+    ],
+  ])('refuses a bot without its own limit %s before any request', async (_, options) => {
+    const response = await first(ownless(), options);
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: { code: 'budget_exceeded' } });
+    expect(bodies()).toHaveLength(0);
+  });
+
+  it('answers the same bot with limits.maxOutputTokens 1,024', async () => {
+    fake().script('messages', { events: answered('Hello!') });
+    const response = await first(
+      definition({ limits: { dailyTokensPerIp: 3_000, maxOutputTokens: 1_024 } }),
+      {},
+    );
+    expect(response.status).toBe(200);
+    const streamed = await events(response);
+    await settle();
+    expect(textOf(streamed)).toBe('Hello!');
+    expect(bodies().map((body) => body.max_tokens)).toEqual([1_024]);
+  });
+});
+
 describe('a bot whose model has refusalFallback (ADR-0047, decision 4)', () => {
   const withFallback = () => provider({ models: { [FAKE_MODEL]: { refusalFallback: true } } });
   const sentWith = () =>

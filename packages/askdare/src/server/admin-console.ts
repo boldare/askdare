@@ -21,6 +21,7 @@ import { AskdareError, clientLeft, toAskdareError } from '../errors';
 import type { EvalCase } from '../eval/format';
 import { personName } from '../handoff/live';
 import type { ChatHandoffReport } from '../handoff/report';
+import { callOutputTokens } from '../limits/call-output-tokens';
 import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
 import { EVAL_PROTOCOL } from '../protocol/eval';
 import type { HistoryMessage } from '../protocol/history';
@@ -813,6 +814,7 @@ export function createAdminConsole(
       conversationId,
       inputChars: text.length + instructionsFor(bot, version)(context).length,
       attachmentTokens: 0,
+      maxOutputTokens: callOutputTokens(bot, gateway.defaultMaxOutputTokens, 1),
     });
     // The playground moves to the fallback model like the chat (ADR-0047, decision 10).
     const { fallback } = config;
@@ -871,7 +873,7 @@ export function createAdminConsole(
               };
             }
           : undefined,
-      reserveCall: () => reservation.extend(),
+      reserveCall: (maxOutputTokens) => reservation.extend(maxOutputTokens),
       // The playground's searches cost the bot's daily searches like a visitor's (ADR-0038).
       webSearch: bot.webSearch
         ? config.limits.webSearches(bot, { subject: visitorId, clientIp: config.clientIp(request) })
@@ -1019,6 +1021,7 @@ export function createAdminConsole(
           conversationId: keys.conversationId,
           inputChars: keys.inputChars,
           attachmentTokens: 0,
+          maxOutputTokens: keys.maxOutputTokens,
         }),
     );
     for (const [name, value] of Object.entries(CONSOLE_HEADERS)) {

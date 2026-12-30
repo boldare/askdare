@@ -1,7 +1,7 @@
 import { SignJWT } from 'jose';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { type BotDefinition, createBot } from '../bot/define-bot';
+import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
 import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import { ownerOf } from '../conversations/owner';
@@ -19,7 +19,7 @@ import type {
   TurnRequest,
 } from '../gateway';
 import type { HandoffTransport } from '../handoff/report';
-import { createLimits } from '../limits/limits';
+import { createLimits, type Limits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
 import { type DoctorReport, doctorReportSchema } from '../protocol/doctor';
 import type { ProtocolEvent } from '../protocol/events';
@@ -1093,6 +1093,95 @@ describe('limits', () => {
       }),
     );
     expect(doctor.status).toBe(503);
+  });
+});
+
+describe('what a turn reserves for its model calls (ADR-0047, decisions 4 and 5)', () => {
+  /** A gateway whose turn asks for one more call that may write `next` tokens. */
+  const gatewayWith = (defaultMaxOutputTokens: number | undefined, next = 2_048): ModelGateway => ({
+    ...gateway,
+    ...(defaultMaxOutputTokens === undefined ? {} : { defaultMaxOutputTokens }),
+    runTurn: async (request) => {
+      await request.reserveCall?.(next);
+      return gateway.runTurn(request);
+    },
+  });
+
+  /** A handler whose limits record what each turn reserves. */
+  const reserving = (bots: readonly Bot[], gatewayOf: (bot: Bot) => ModelGateway) => {
+    const limits = createLimits({ store: memoryStore() });
+    const begun: { readonly bot: string; readonly maxOutputTokens: number | undefined }[] = [];
+    const extended: (number | undefined)[] = [];
+    const recorded: Limits = {
+      ...limits,
+      async beginTurn(target, keys) {
+        begun.push({ bot: target.id, maxOutputTokens: keys.maxOutputTokens });
+        const reservation = await limits.beginTurn(target, keys);
+        return {
+          ...reservation,
+          extend: (tokens) => {
+            extended.push(tokens);
+            return reservation.extend(tokens);
+          },
+        };
+      },
+    };
+    const own = createRequestHandler({
+      openaiFiles: () => gateway,
+      bots,
+      basePath: '/api/chat',
+      assets,
+      conversations,
+      gateway: gatewayOf,
+      tokens: async () => tokens,
+      limits: recorded,
+      clientIp: () => 'ip',
+      onError: () => {},
+    });
+    const send = async (botId: string, visitor: string) => {
+      const access = (await tokens.issueAccess(botId, `v_${visitor.repeat(16)}`)).token;
+      const response = await own(
+        post('/messages', { botId, text: 'Hi' }, { authorization: `Bearer ${access}` }),
+      );
+      expect(response.status).toBe(200);
+      await response.text();
+    };
+    return { send, begun, extended };
+  };
+
+  const plain = (id: string, limits: BotDefinition['limits'] = {}): Bot =>
+    createBot({ id, model: 'm', instructions: 'x', limits });
+
+  it.each<[string, BotDefinition['limits'], number | undefined, number]>([
+    ["the provider's default", {}, 4_096, 4_096],
+    ['limits.maxOutputTokens when the first step is the last', { maxSteps: 1 }, 4_096, 1_024],
+    ["the bot's own limit", { maxOutputTokens: 700 }, 4_096, 700],
+    ['limits.maxOutputTokens on a gateway without a default', {}, undefined, 1_024],
+  ])('holds the first call at %s', async (_, limits, tokens, expected) => {
+    const support = plain('support', limits);
+    const { send, begun } = reserving([support], () => gatewayWith(tokens));
+    await send('support', 'b1');
+    expect(begun).toEqual([{ bot: 'support', maxOutputTokens: expected }]);
+  });
+
+  it('holds each later call at what the turn asks for', async () => {
+    const { send, extended } = reserving([plain('support')], () => gatewayWith(4_096, 1_536));
+    await send('support', 'b2');
+    expect(extended).toEqual([1_536]);
+  });
+
+  it("holds each bot's call at its own provider's default", async () => {
+    const claude = gatewayWith(4_096);
+    const other = gatewayWith(2_000);
+    const { send, begun } = reserving([plain('first'), plain('second')], (target) =>
+      target.id === 'first' ? claude : other,
+    );
+    await send('first', 'b3');
+    await send('second', 'b4');
+    expect(begun).toEqual([
+      { bot: 'first', maxOutputTokens: 4_096 },
+      { bot: 'second', maxOutputTokens: 2_000 },
+    ]);
   });
 });
 

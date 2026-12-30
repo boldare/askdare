@@ -160,10 +160,12 @@ export interface TurnRequest {
   readonly signal: AbortSignal;
   readonly emit: (event: ProtocolEvent) => void;
   /**
-   * Holds the budget for one more model call before a round of tool calls. False when it can't:
-   * the step then answers without tools. Absent means every call is covered.
+   * Holds the budget for one more model call before a round of tool calls. `maxOutputTokens` is
+   * what that call can write. At a move to a fallback model, it also includes what the fallback
+   * may write beyond the calls already held. False when it can't: the step then answers without
+   * tools. Absent means every call is covered.
    */
-  readonly reserveCall?: (() => Promise<boolean>) | undefined;
+  readonly reserveCall?: ((maxOutputTokens: number) => Promise<boolean>) | undefined;
   /** Called as each model call starts: one without its `onStep` may have been billed all the same. */
   readonly onModelCall?: (() => void) | undefined;
   /** Called after each model call, so a turn that fails later still reports what it spent. */
@@ -509,6 +511,11 @@ export interface ModelGateway {
    * ADR-0047). Absent on OpenAI.
    */
   readonly provider?: string | undefined;
+  /**
+   * What a call writes at most when the bot sets no limit and the call isn't the turn's last. Absent
+   * on OpenAI and OpenRouter, which send `limits.maxOutputTokens` on every call.
+   */
+  readonly defaultMaxOutputTokens?: number | undefined;
   /** Stores a visitor's file as model input and returns its ID. Files expire after 30 days. */
   uploadFile(upload: UploadRequest): Promise<string>;
   /** Deletes visitors' files, such as those of a deleted conversation. Best effort. */

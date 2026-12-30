@@ -27,6 +27,7 @@ const adapter: ModelAdapter = {
     inlineFiles: false,
     modelSettings: ['model.reasoning.effort'],
     reasoningEfforts: ['low', 'medium', 'high'],
+    defaultMaxOutputTokens: 4_096,
     model: () => ({ replies: 'before', structuredOutputs: true }),
   },
   async *respond(call: ModelCall): AsyncIterable<ModelEvent> {
