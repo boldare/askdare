@@ -1,6 +1,14 @@
 import { Lexer, type Token } from 'marked';
 import { describe, expect, it } from 'vitest';
-import { escapeForSlack, fromSlack, MAX_LIVE_TEXT, slackText } from './text';
+import {
+  CONSOLE_LABEL,
+  consoleMessage,
+  escapeForSlack,
+  fromSlack,
+  MAX_LIVE_TEXT,
+  slackText,
+  visitorMessage,
+} from './text';
 
 /**
  * The Markdown as the chat renders it, in short HTML: lexed with marked as core's renderer does
@@ -74,6 +82,65 @@ describe('into Slack', () => {
     expect(emoji.length).toBeLessThanOrEqual(4000);
     expect(emoji).toBe(`${'a'.repeat(3998)}…`);
     expect(slackText('abcdef', 4)).toBe('abc…');
+  });
+});
+
+describe('into Slack: labelled quotes', () => {
+  /** The label's elements and the quote's, as the block holds them. */
+  const partsOf = (blocks: readonly unknown[]) => {
+    const [block] = blocks as { elements: { type: string; elements: unknown[] }[] }[];
+    return block?.elements.map((element) => [element.type, element.elements]);
+  };
+
+  it("posts the visitor's message as before", () => {
+    expect(visitorMessage('hi <!here>\n& bye')).toEqual({
+      text: 'Visitor: hi &lt;!here&gt; &amp; bye',
+      blocks: [
+        {
+          type: 'rich_text',
+          elements: [
+            {
+              type: 'rich_text_section',
+              elements: [{ type: 'text', text: 'Visitor', style: { bold: true } }],
+            },
+            {
+              type: 'rich_text_quote',
+              elements: [
+                { type: 'text', text: 'hi <', style: { unlink: true } },
+                { type: 'text', text: '!here>\n& bye', style: { unlink: true } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("labels a console reply as the console's, with the name in bold", () => {
+    const { text, blocks } = consoleMessage('*Hi*\n_there_', 'Anna <@U0BOSS>');
+    expect(text).toBe(`${CONSOLE_LABEL}, by Anna &lt;@U0BOSS&gt;: *Hi* _there_`);
+    expect(partsOf(blocks)).toEqual([
+      [
+        'rich_text_section',
+        [
+          { type: 'text', text: `${CONSOLE_LABEL}, by Anna <`, style: { bold: true } },
+          { type: 'text', text: '@U0BOSS>', style: { bold: true } },
+        ],
+      ],
+      ['rich_text_quote', [{ type: 'text', text: '*Hi*\n_there_', style: { unlink: true } }]],
+    ]);
+    expect(consoleMessage('Hi').text).toBe(`${CONSOLE_LABEL}: Hi`);
+  });
+
+  it('keeps a name on one line and within 64 characters, as core counts them', () => {
+    const label = (name: string | undefined) => consoleMessage('x', name).text.slice(0, -3);
+    expect(label(undefined)).toBe(CONSOLE_LABEL);
+    for (const blank of ['', '   ', '\n', ' \t ']) expect(label(blank)).toBe(CONSOLE_LABEL);
+    expect(label(' Anna \r\n  Kowalska\u0085 ')).toBe(`${CONSOLE_LABEL}, by Anna Kowalska`);
+    expect(label('Anna​​Kowalska')).toBe(`${CONSOLE_LABEL}, by Anna Kowalska`);
+    // Code points, not UTF-16 code units: a letter outside the BMP counts once and stays whole.
+    expect(label('𝒜'.repeat(100))).toBe(`${CONSOLE_LABEL}, by ${'𝒜'.repeat(64)}`);
+    expect(label(`${'a'.repeat(63)} b`)).toBe(`${CONSOLE_LABEL}, by ${'a'.repeat(63)}`);
   });
 });
 

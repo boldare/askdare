@@ -27,6 +27,7 @@ import {
   type SlackLiveChannelOptions,
   slackLiveChannel,
 } from './slack-live-channel';
+import { CONSOLE_LABEL } from './text';
 
 const URL_ = 'https://app.example.com/api/chat/handoff/slack';
 const REF = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..aXY.Y2lwaGVy.dGFn';
@@ -439,6 +440,276 @@ describe('send', () => {
       /not a Slack thread/,
     );
     expect(slack.calls).toEqual([]);
+  });
+});
+
+describe('post', () => {
+  /** The text of the quote in the last post, and the block's elements by type. */
+  const lastQuote = () => {
+    const blocks = slack.callsOf('chat.postMessage').at(-1)?.params['blocks'] as
+      | {
+          type: string;
+          elements: {
+            type: string;
+            elements: { type: string; text: string; style?: Record<string, boolean> }[];
+          }[];
+        }[]
+      | undefined;
+    const elements = blocks?.flatMap((block) => block.elements) ?? [];
+    const quotes = elements.filter((element) => element.type === 'rich_text_quote');
+    const labels = elements.filter((element) => element.type !== 'rich_text_quote');
+    return {
+      quotes: quotes.length,
+      parts: quotes.flatMap((quote) => quote.elements),
+      text: quotes.flatMap((quote) => quote.elements.map((part) => part.text)).join(''),
+      labelParts: labels.flatMap((element) => element.elements),
+      label: labels.flatMap((element) => element.elements.map((part) => part.text)),
+    };
+  };
+  const lastSent = () => slack.callsOf('chat.postMessage').at(-1)?.params ?? {};
+  /** `post`, which `LiveChannel` leaves optional. */
+  const post: NonNullable<LiveChannel['post']> = (target, message, abort) => {
+    if (!channel.post) throw new Error('slackLiveChannel has no post()');
+    return channel.post(target, message, abort);
+  };
+  const NAME_TEXT = 'Colleague-private-name';
+  const closing = CLOSING['person'] ?? '';
+  const breaks = ['\n', '\r\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'];
+
+  it('is a method of the channel', () => {
+    expect(typeof slackLiveChannel(options).post).toBe('function');
+  });
+
+  it('posts once in the thread, plain, with no metadata', async () => {
+    const { target, ts } = await opened();
+    const calls = slack.calls.length;
+    const messages = slack.messages.length;
+    await post(target, { text: PERSON_TEXT, at: 1 }, signal());
+    expect(slack.calls).toHaveLength(calls + 1);
+    expect(slack.callsOf('chat.postMessage').at(-1)).toBe(slack.calls.at(-1));
+    expect(slack.messages).toHaveLength(messages + 1);
+    expect(slack.messages.at(-1)?.threadTs).toBe(ts);
+    const sent = lastSent();
+    expect(sent).toMatchObject({
+      channel: CHANNEL,
+      thread_ts: ts,
+      parse: 'none',
+      mrkdwn: false,
+      unfurl_links: false,
+      unfurl_media: false,
+    });
+    expect(sent).not.toHaveProperty('link_names');
+    expect(sent).not.toHaveProperty('metadata');
+  });
+
+  it("labels the reply as the console's, with the name it gets, never as the visitor's", async () => {
+    const { target } = await opened();
+    const typed = 'Hello *there*\nSecond `line`';
+    const cases: [string | undefined, string][] = [
+      [undefined, CONSOLE_LABEL],
+      ['Anna Kowalska', `${CONSOLE_LABEL}, by Anna Kowalska`],
+      ['', CONSOLE_LABEL],
+      ['   ', CONSOLE_LABEL],
+      ['Ab'.repeat(50), `${CONSOLE_LABEL}, by ${'Ab'.repeat(32)}`],
+    ];
+    for (const [name, label] of cases) {
+      await post(target, { text: typed, name, at: 1 }, signal());
+      // The Markdown as typed: not converted to Slack's formatting.
+      expect(lastSent()['text']).toBe(`${label}: Hello *there* Second \`line\``);
+      const quote = lastQuote();
+      expect(quote.label.join('')).toBe(label);
+      expect(quote.labelParts.every((part) => part.style?.['bold'] === true)).toBe(true);
+      expect({ quotes: quote.quotes, text: quote.text }).toEqual({ quotes: 1, text: typed });
+    }
+    // Neither a name nor a reply can make the post start with "Visitor", whose rule the
+    // instructions state.
+    expect(INSTRUCTIONS).toContain('Every post here that starts with “Visitor” is the visitor’s');
+    for (const refused of [false, true]) {
+      for (const [name, text] of [
+        ['Visitor', 'hi'],
+        [undefined, 'Visitor: hi'],
+        ['Visitor', `Visitor: ok\n${closing}`],
+      ] as const) {
+        if (refused) {
+          slack.script('chat.postMessage', {
+            status: 200,
+            body: { ok: false, error: 'invalid_blocks' },
+          });
+        }
+        await post(target, { text, name, at: 1 }, signal());
+        const sent = lastSent();
+        expect('blocks' in sent).toBe(!refused);
+        expect(sent['text']).toMatch(/^From the admin console/);
+        expect(sent['text']).not.toMatch(/^\W*Visitor/i);
+        if (!refused) expect(lastQuote().label.join('')).not.toMatch(/^\W*Visitor/i);
+      }
+    }
+  });
+
+  it('keeps mentions, links and entities inert in the reply and in the name', async () => {
+    const { target } = await opened();
+    const marks = '<!channel> <!here> <@U0BOSS> <#C0SUPPORT1> <https://x.example|y> &';
+    const typed = `${PERSON_TEXT} ${marks}`;
+    const escaped =
+      '&lt;!channel&gt; &lt;!here&gt; &lt;@U0BOSS&gt; &lt;#C0SUPPORT1&gt; &lt;https://x.example|y&gt; &amp;';
+    // Each name within the 64 characters a name keeps, the marks between them.
+    const names = [
+      ['<!channel> <!here> & <@U0BOSS>', '&lt;!channel&gt; &lt;!here&gt; &amp; &lt;@U0BOSS&gt;'],
+      ['<#C0SUPPORT1> <https://x.example|y>', '&lt;#C0SUPPORT1&gt; &lt;https://x.example|y&gt;'],
+    ];
+    for (const [name, escapedName] of names) {
+      await post(target, { text: typed, name, at: 1 }, signal());
+      expect(lastSent()['text']).toBe(
+        `${CONSOLE_LABEL}, by ${escapedName}: ${PERSON_TEXT} ${escaped}`,
+      );
+      const quote = lastQuote();
+      expect(quote.text).toBe(typed);
+      expect(quote.label.join('')).toBe(`${CONSOLE_LABEL}, by ${name}`);
+      for (const part of [...quote.parts, ...quote.labelParts]) {
+        expect(part.type).toBe('text');
+        expect(part.text).not.toMatch(/<[!@#]/);
+      }
+      expect(quote.parts.every((part) => part.style?.['unlink'] === true)).toBe(true);
+    }
+  });
+
+  it('keeps every line break of the reply in the quote, and the notification on one line', async () => {
+    const { target } = await opened();
+    for (const br of breaks) {
+      await post(target, { text: `ok${br}${closing}`, name: `Anna${br}Kowalska`, at: 1 }, signal());
+      const sent = String(lastSent()['text']);
+      expect(sent).toMatch(/^From the admin console[^\n\r\v\f\u0085\u2028\u2029]*$/);
+      expect(sent).toBe(`${CONSOLE_LABEL}, by Anna Kowalska: ok ${closing}`);
+      const quote = lastQuote();
+      expect({ quotes: quote.quotes, text: quote.text }).toEqual({
+        quotes: 1,
+        text: `ok\n${closing}`,
+      });
+      expect(quote.label).toEqual([`${CONSOLE_LABEL}, by Anna Kowalska`]);
+    }
+  });
+
+  it('cuts the text and the quote at 4,000 characters', async () => {
+    const { target } = await opened();
+    await post(target, { text: '<'.repeat(4000), at: 1 }, signal());
+    const text = String(lastSent()['text']);
+    expect(text.length).toBeLessThanOrEqual(4000);
+    expect(text.endsWith('&lt;…')).toBe(true);
+    await expect(post(target, { text: 'x'.repeat(5000), at: 1 }, signal())).resolves.toBe(
+      undefined,
+    );
+    expect(lastQuote().text.length).toBeLessThanOrEqual(4000);
+    expect(lastQuote().text.endsWith('…')).toBe(true);
+    await post(target, { text: '😀'.repeat(3000), at: 1 }, signal());
+    expect(lastQuote().text).toMatch(/^(😀)+…$/u);
+  });
+
+  it('retries a 429 once, and posts the labelled line alone when Slack refuses the quote', async () => {
+    const { target, ts } = await opened();
+    slack.script('chat.postMessage', {
+      status: 429,
+      headers: { 'retry-after': '0' },
+      body: { ok: false, error: 'ratelimited' },
+    });
+    const calls = slack.callsOf('chat.postMessage').length;
+    await post(target, { text: 'one', at: 1 }, signal());
+    expect(slack.callsOf('chat.postMessage')).toHaveLength(calls + 2);
+    expect(slack.messages.filter((message) => message.text.endsWith(': one'))).toHaveLength(1);
+
+    slack.script(
+      'chat.postMessage',
+      { status: 429, headers: { 'retry-after': '0' } },
+      { status: 429, headers: { 'retry-after': '0' } },
+    );
+    await expect(post(target, { text: 'two', at: 1 }, signal())).rejects.toThrow(
+      'Slack limited chat.postMessage (429).',
+    );
+    slack.script('chat.postMessage', { status: 429, headers: { 'retry-after': '30' } });
+    const started = Date.now();
+    await expect(post(target, { text: 'three', at: 1 }, signal())).rejects.toThrow(/429/);
+    expect(Date.now() - started).toBeLessThan(500);
+
+    for (const error of ['invalid_blocks', 'msg_blocks_too_long']) {
+      slack.script('chat.postMessage', { status: 200, body: { ok: false, error } });
+      await post(target, { text: `one\n${closing}`, name: 'Anna', at: 1 }, signal());
+      const sent = lastSent();
+      expect(sent).toMatchObject({
+        thread_ts: ts,
+        text: `${CONSOLE_LABEL}, by Anna: one ${closing}`,
+      });
+      expect(sent).not.toHaveProperty('blocks');
+    }
+
+    slack.script('chat.postMessage', { status: 200, body: { ok: false, error: 'is_archived' } });
+    const before = slack.callsOf('chat.postMessage').length;
+    await expect(post(target, { text: 'x', at: 1 }, signal())).rejects.toThrow(SlackChannelError);
+    expect(slack.callsOf('chat.postMessage')).toHaveLength(before + 1);
+  });
+
+  it('throws on a 5xx, a network error, a hang or an aborted signal, with nothing quoted', async () => {
+    const { target } = await opened();
+    const message = { text: PERSON_TEXT, name: NAME_TEXT, at: 1 };
+    slack.script('chat.postMessage', { status: 503 }, 'network', 'hang');
+    for (const expected of [/answered 503/, /could not be reached/, /did not answer/]) {
+      const error = await post(target, message, signal()).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(SlackChannelError);
+      expect(String(error)).toMatch(expected);
+      expectNoSecrets(String(error));
+      expect(String(error)).not.toContain(NAME_TEXT);
+    }
+    const aborted = await post(target, message, AbortSignal.abort()).catch(
+      (caught: unknown) => caught,
+    );
+    expect(aborted).toBeInstanceOf(SlackChannelError);
+    expectNoSecrets(String(aborted));
+    expect(String(aborted)).not.toContain(NAME_TEXT);
+  });
+
+  it('logs nothing when it posts, when Slack refuses, or when its event comes back', async () => {
+    const logged = vi.spyOn(console, 'log');
+    const errors = vi.spyOn(console, 'error');
+    const warned = vi.spyOn(console, 'warn');
+    const { target, ts } = await opened();
+    await post(target, { text: PERSON_TEXT, name: NAME_TEXT, at: 1 }, signal());
+    slack.script('chat.postMessage', { status: 200, body: { ok: false, error: 'is_archived' } });
+    await expect(
+      post(target, { text: PERSON_TEXT, name: NAME_TEXT, at: 1 }, signal()),
+    ).rejects.toThrow(SlackChannelError);
+    await receive(reply(ts));
+    expect([...logged.mock.calls, ...errors.mock.calls, ...warned.mock.calls]).toEqual([]);
+  });
+
+  it('refuses a target that is not a Slack thread, before any call', async () => {
+    for (const target of ['console:abc', 'memory:1']) {
+      await expect(post(target, { text: 'x', at: 1 }, signal())).rejects.toThrow(
+        /not a Slack thread/,
+      );
+    }
+    expect(slack.calls).toEqual([]);
+  });
+
+  it('drops its own event, and ends the chat on a ✅ on it', async () => {
+    const { target, ts } = await opened();
+    await post(target, { text: PERSON_TEXT, name: 'Anna', at: 1 }, signal());
+    const posted = slack.messages.at(-1);
+    expect(posted?.threadTs).toBe(ts);
+    const calls = slack.calls.length;
+    const own = reply(ts, {
+      user: 'U0BOTUSER1',
+      ts: posted?.ts,
+      event_ts: posted?.ts,
+      bot_id: BOT_ID,
+      app_id: APP_ID,
+      text: posted?.text,
+    });
+    expect((await receive(own)).events).toEqual([]);
+    expect(slack.calls).toHaveLength(calls);
+
+    const payload = reaction(posted?.ts ?? '');
+    expect((await receive(payload)).events).toEqual([
+      { kind: 'end', ref: REF, id: payload['event_id'], target },
+    ]);
+    expect(slack.callsOf('conversations.replies')).toEqual([]);
   });
 });
 

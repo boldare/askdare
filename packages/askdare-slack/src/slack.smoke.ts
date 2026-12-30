@@ -3,6 +3,7 @@ import type { ChatHandoffReport, LiveEarlierMessage } from '@boldare/askdare/nex
 import { describe, expect, it, vi } from 'vitest';
 import { slackAvailability } from './slack-availability';
 import { slackLiveChannel } from './slack-live-channel';
+import { CONSOLE_LABEL } from './text';
 
 // slackLiveChannel against the maintainer's free Slack workspace, before a release. Runs only when its
 // variables are set, in .env.smoke.local (docs/live-testing.md):
@@ -10,8 +11,9 @@ import { slackLiveChannel } from './slack-live-channel';
 // It checks what the docs leave open, with real Slack answers: that a request's metadata reads
 // back through conversations.history with this app's app_id, that the visitor's `<!channel>` stays
 // text, that Slack takes a quote of 4,000 characters and one full of mentions' first characters,
-// that every post lands in the thread, and that a long earlier conversation follows a request
-// there, each message once. Slack's own events need a public Request URL,
+// that every post lands in the thread, that a reply from the admin console arrives there quoted
+// under its label with no mention read in it, and that a long earlier conversation follows a
+// request there, each message once. Slack's own events need a public Request URL,
 // which the manual run in docs/live-testing.md covers; here they are signed with the real secret.
 const env = process.env;
 const token = env['SMOKE_SLACK_TOKEN'];
@@ -184,6 +186,26 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)(
         // The instructions, three messages and the closing line under the request: none was split.
         expect(messages).toHaveLength(6);
         expect(texts.at(-1)).toMatch(/^The chat has ended/);
+      },
+      TIMEOUT_MS,
+    );
+
+    it(
+      'posts a reply from the admin console in the thread, quoted under its label',
+      async () => {
+        const target = await channel.open(report, { ref, signal: signal() });
+        const [, ts = ''] = target.split(':');
+        if (!channel.post) throw new Error('slackLiveChannel has no post()');
+        const text = `${run} from the console\n<!channel> <@U0000000> <#C0000000> <!`;
+        await channel.post(target, { text, name: 'Anna Kowalska', at: Date.now() }, signal());
+
+        const messages = await thread(token, channelId, ts);
+        const posts = messages.filter((message) => quoteText(message.blocks) === text);
+        expect(posts).toHaveLength(1);
+        expect(posts[0]?.text).toMatch(new RegExp(`^${CONSOLE_LABEL}, by Anna Kowalska: `));
+        expect(JSON.stringify(posts[0]?.blocks)).not.toMatch(
+          /"type":"(user|usergroup|channel|broadcast|link)"/,
+        );
       },
       TIMEOUT_MS,
     );
