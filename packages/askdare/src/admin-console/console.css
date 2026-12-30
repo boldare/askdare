@@ -2212,6 +2212,15 @@ input[aria-invalid="true"] {
   font-size: 0.8rem;
 }
 
+/*
+ * One width for every time, wider than the widest ("12:59 PM"), so the size of a line, and of a
+ * picture's mask over its time, doesn't follow the clock.
+ */
+.ac-live-line time {
+  display: inline-block;
+  min-inline-size: 5em;
+}
+
 .ac-live-asked {
   display: grid;
   gap: 4px;

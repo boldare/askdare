@@ -190,8 +190,10 @@ test('the admin console views', async ({ page }) => {
 
 // The console's Live view (ADR-0055), on the e2e console route (site/app/api/e2e-console) as the
 // reviewer of its `console-visual` bot: a chat with the visitor's message, a reply and a draft, on
-// a laptop in light and dark and on a phone. Waits and times move with the clock, so every <time>
-// is masked. One sign-in, under the route's limit of 5 a minute.
+// a laptop in light and dark and on a phone. Waits and times move with the clock, and a mask is as
+// wide as what it covers. So every <time> is masked, a chat's lines give their times one width, and
+// a row's wait is masked with the rest of its line, whose text moves with it. One sign-in, under
+// the route's limit of 5 a minute.
 test('the admin console Live view', async ({ browser, page }) => {
   test.setTimeout(120_000);
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -251,7 +253,7 @@ test('the admin console Live view', async ({ browser, page }) => {
   await visitorContext.close();
   await page.evaluate(() => document.fonts.ready);
 
-  const mask = [page.locator('time')];
+  const mask = [page.locator('time'), page.locator('.ac-live-row-meta')];
   await expect(page).toHaveScreenshot('admin-console-live.png', { mask });
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page).toHaveScreenshot('admin-console-live-dark.png', { mask });
