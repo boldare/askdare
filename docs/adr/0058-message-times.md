@@ -1,6 +1,6 @@
 # ADR-0058: Times on messages
 
-- **Status:** Accepted on 2026-12-30 by the maintainer, as proposed. Not built.
+- **Status:** Accepted on 2026-12-30 by the maintainer, who added the same day that a site configures and styles times (decisions 3 and 4). Not built.
 - **Date:** 2026-12-30
 - **Amends:** [ADR-0024](0024-conversation-store.md) (what a history page carries) and [ADR-0055](0055-live-chat-from-the-console.md) (decision 3: what the Live view shows).
 - **Related:** [ADR-0006](0006-support-matrix-and-versioning.md) (protocol), [ADR-0014](0014-runtime-language.md) (languages), [ADR-0049](0049-size-budgets.md).
@@ -18,32 +18,48 @@ Neither the visitor nor the person who answers sees when a message was written. 
 
 A message sent or received while the page is open takes the page's own clock until it is read from history. On OpenAI's store a reloaded message has no time and none is made up.
 
-### 2. How times are shown
+### 2. How times look by default
 
 - **A separator per day:** "Today", "Yesterday", then the date, in the reader's language and time zone. A conversation that is all from today has none.
 - **One time per group:** under the last of the messages one author wrote within five minutes, small and muted. The lines of a live chat keep theirs.
 - **The full date and time** on hover, focus or a tap on that time, and always in its `<time>` for screen readers.
 - **Nothing is announced:** a time is not part of what the live region reads out.
 
-### 3. Where they are shown
+### 3. The site decides whether, where and how
 
-- **The console:** always, in the Live view and in the Conversations review.
-- **The visitor's chat:** `widget.times`, per bot:
+`widget.times` is a value, or an object with any of the options below:
 
-| Value | Shows times |
-| --- | --- |
-| **`'live'`** (default) | On the messages of a live chat, from the request on |
-| `true` | On every message |
-| `false` | Only on live chat's lines, as today |
+```ts
+widget: {
+  times: { show: 'all', messages: 'each', clock: '24h' }, // or 'live', true, false
+}
+```
 
-The default is `'live'` because a person takes minutes to answer, where a bot takes seconds. The headless components get the time as data, and a component to show it.
+| Option | Default | Other values | What it decides |
+| --- | --- | --- | --- |
+| `show` | `'live'` | `'all'`, `false` | Where: on the messages of a live chat from the request on, on every message, or only on live chat's own lines, as today. `true` is `'all'` |
+| `messages` | `'group'` | `'each'`, `'hover'`, `false` | One time under a group, one under every message, only when a message is pointed at, focused or tapped, or none |
+| `days` | `true` | `false` | The separators between days |
+| `groupMinutes` | `5` | 1 to 60 | How far apart two messages of one group may be |
+| `clock` | `'auto'` | `'12h'`, `'24h'` | The clock. `'auto'` follows the reader's language |
+
+- **The default is `'live'`** because a person takes minutes to answer, where a bot takes seconds.
+- **The console** takes the same object as `admin.console.times`, with `show: 'all'` as its default. The person who answers needs times more than the visitor does, but a team may turn them off or change their form too.
+- **With `messages: 'hover'`** the time keeps its place in the layout, so nothing moves, and it stays readable for screen readers.
+
+### 4. Styling
+
+- **Three parts with public names,** as every part of the chat has: `message-time`, `day` (the separator) and `day-label`. `widget.css` and a page's own style sheet can change their color, size, position or line, or hide them.
+- **Colors and sizes come from the theme** (ADR-0008), so each built-in theme and both color schemes have readable times with nothing to set.
+- **The headless components** get the time as data, with `Chat.MessageTime` and `Chat.Day`. Each takes a function for its content, so a site can write "5 minutes ago" or its own format.
+- **The docs show recipes:** times inside the bubble, times beside the message, and only separators.
 
 ## Build tasks
 
 | Task | Waits for | Owns |
 | --- | --- | --- |
-| **r4** the time in the protocol and the console | j4 | `protocol/history.ts`, `conversations/history.ts`, `server/admin-console.ts`, `admin-console/live-thread.tsx`, `admin-console/thread.tsx` |
-| **r5** times in the visitor's chat | r4, and ADR-0057's r1 (`bot/define-bot.ts`) | `react/`, `chat/`, `bot/define-bot.ts` (`widget.times`), `i18n/`, `BUDGETS.md` |
+| **r4** the time in the protocol and the console, with `admin.console.times` | j4 | `protocol/history.ts`, `conversations/history.ts`, `server/admin-console.ts`, `admin-console/live-thread.tsx`, `admin-console/thread.tsx` |
+| **r5** times in the visitor's chat | r4, and ADR-0057's r1 (`bot/define-bot.ts`) | `react/` with its themes, `chat/`, `bot/define-bot.ts` (`widget.times`), `docs/styling.md`, `docs/themes.md`, the state gallery, `BUDGETS.md` |
 
 "Today" and "Yesterday" come from the browser's `Intl.RelativeTimeFormat`, so they need no new text.
 
@@ -55,6 +71,7 @@ The default is `'live'` because a person takes minutes to answer, where a bot ta
 
 ## Alternatives considered
 
-- **A time in every bubble.** It crowds a narrow chat, and most messages of a group share one minute.
-- **Relative times only** ("5 minutes ago"). They need a timer, change while being read, and say too little in a review a week later.
+- **A time under every message as the default.** It crowds a narrow chat, and most messages of a group share one minute.
+- **Relative times** ("5 minutes ago") as a built-in form. They need a timer, change while being read, and say too little a week later. A site can still write them with `Chat.MessageTime`.
+- **A free format string.** It ignores the reader's language, and the function of `Chat.MessageTime` covers what `clock` doesn't.
 - **Off by default for visitors.** Then most live chats would leave a visitor guessing how long they have waited.
