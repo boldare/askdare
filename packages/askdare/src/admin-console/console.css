@@ -1947,3 +1947,287 @@ input[aria-invalid="true"] {
     white-space: nowrap;
   }
 }
+
+/* ---------- Live: the tab's count, taking chats, the list and the open chat ---------- */
+
+.ac-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--solid);
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ac-tabs button[aria-current="page"] .ac-badge {
+  background: var(--on-button);
+  color: #a3285a;
+}
+
+.ac-live-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.ac-live-hint {
+  max-width: 72ch;
+  margin: 8px 0 16px;
+}
+
+.ac-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ac-switch-track {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--inset);
+  transition: background-color 0.16s ease;
+}
+
+.ac-switch-track::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.16s ease;
+}
+
+.ac-switch[aria-checked="true"] .ac-switch-track {
+  border-color: transparent;
+  background: var(--button);
+}
+
+.ac-switch[aria-checked="true"] .ac-switch-track::before {
+  background: var(--on-button);
+  transform: translateX(18px);
+}
+
+/* A live region stays in the page while empty, out of the layout. */
+.ac-live-notices {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.ac-live-notices:empty {
+  position: absolute;
+}
+
+.ac-live-warn {
+  align-items: center;
+  justify-content: space-between;
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: var(--warn-soft);
+}
+
+.ac-live {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.ac-live-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ac-live-row {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ac-live-row:hover {
+  border-color: var(--line-strong);
+}
+
+.ac-live-row[aria-current] {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+}
+
+.ac-live-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ac-live-row-meta {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.ac-live-state {
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.ac-live-waiting {
+  color: var(--warn);
+}
+
+.ac-live-live {
+  color: var(--ok);
+}
+
+.ac-live-missed {
+  color: var(--muted);
+}
+
+.ac-live-chat {
+  --pad: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: clamp(480px, calc(100dvh - 240px), 820px);
+  padding: var(--pad);
+  overflow: hidden;
+}
+
+.ac-live-chat .ac-card-head,
+.ac-live-chat .ac-live-notices {
+  margin: 0;
+}
+
+.ac-live-head {
+  display: grid;
+  gap: 4px;
+}
+
+.ac-live-head h2 {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.ac-live-scroll {
+  flex: 1;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 4px var(--pad);
+  border-top: 1px solid var(--line);
+  overflow-anchor: none;
+}
+
+.ac-live-earlier {
+  display: flex;
+  margin: 12px auto 16px;
+}
+
+.ac-live-scroll > .ac-thread {
+  padding-top: 12px;
+}
+
+.ac-live-line {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.ac-live-asked {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+
+.ac-live-reply {
+  flex-direction: column;
+  align-items: stretch;
+  margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad));
+  padding: 12px var(--pad) var(--pad);
+}
+
+.ac-live-field {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.ac-live-field textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 180px;
+  resize: none;
+  field-sizing: content;
+}
+
+.ac-live-field textarea[aria-invalid="true"] {
+  border-color: var(--fail);
+}
+
+.ac-live-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  border-radius: 12px;
+  background: var(--warn-soft);
+}
+
+.ac-live-confirm .ac-dialog-actions {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .ac-live {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* On a phone, the list or the chat: Back to the list returns to it. */
+  .ac-live-open .ac-live-side {
+    display: none;
+  }
+
+  .ac-live-chat {
+    height: max(440px, calc(100dvh - 160px));
+  }
+}
+
+@media (max-width: 600px) {
+  .ac-live-chat {
+    --pad: 16px;
+  }
+}
+
+@media (forced-colors: active) {
+  .ac-switch[aria-checked="true"] .ac-switch-track::before {
+    background: CanvasText;
+  }
+}

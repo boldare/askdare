@@ -3,11 +3,14 @@
  * A conversation as the playground and the review show it. The visitor's words are text; answers
  * go through the chat's sanitized Markdown renderer; sources, tools, handoffs and forms are text.
  */
+import type { ComponentChildren } from 'preact';
 import { useId } from 'preact/hooks';
 import type { Citation, FormSpec, HandoffPreview, Markers } from './types';
 import { formatDate, Icon, Markdown, SourceLink } from './ui';
 
 export interface Message extends Markers {
+  /** The stored message's ID, where the thread can grow at both ends (the Live view). */
+  readonly id?: string | undefined;
   readonly role: 'user' | 'assistant' | 'error';
   readonly text: string;
   readonly at?: number | undefined;
@@ -203,15 +206,17 @@ export function Thread(props: {
   readonly fromConsole?: boolean | undefined;
   /** Offers a draft test case from a 👎 answer, by its place in `messages` (`reviewer` and up). */
   readonly onDraft?: ((index: number) => void) | undefined;
+  /** What shows under a message, after everything the thread shows of it. */
+  readonly after?: ((message: Message) => ComponentChildren) | undefined;
 }) {
   const { playground } = props;
   return (
     <ol class="ac-thread" aria-label={props.label}>
+      {/* A thread without IDs, as the playground's and a review's, only grows or is replaced. */}
       {props.messages.map((message, index) => {
         if (message.role === 'error') {
           return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a thread only ever grows or is replaced
-            <li key={index} class="ac-msg ac-msg-error" role="alert">
+            <li key={message.id ?? index} class="ac-msg ac-msg-error" role="alert">
               <Icon name="fail" />
               <span>{message.text}</span>
             </li>
@@ -219,8 +224,7 @@ export function Thread(props: {
         }
         const user = message.role === 'user';
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a thread only ever grows or is replaced
-          <li key={index} class={`ac-msg ac-msg-${message.role}`}>
+          <li key={message.id ?? index} class={`ac-msg ac-msg-${message.role}`}>
             <p class="ac-meta">
               {user
                 ? 'Visitor'
@@ -300,6 +304,7 @@ export function Thread(props: {
                 ))}
               </ul>
             ) : null}
+            {props.after?.(message)}
           </li>
         );
       })}
