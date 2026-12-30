@@ -2260,8 +2260,8 @@ input[aria-invalid="true"] {
   }
 
   /*
-   * On a phone, an open chat takes the place of the list and of everything above it, and Back to
-   * the list returns to them. The view's heading stays for screen readers.
+   * On a phone, an open chat takes the place of the list, the view's heading and Taking chats, and
+   * Back to the list returns to them. The heading stays for screen readers.
    */
   .ac-live-open .ac-live-side,
   .ac-live-view:has(.ac-live-open) .ac-live-tools {
