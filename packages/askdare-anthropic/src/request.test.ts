@@ -98,6 +98,11 @@ describe('the request (ADR-0047, decisions 3 and 4)', () => {
     expect(buildRequest(modelCall({ maxOutputTokens })).body.max_tokens).toBe(sent);
   });
 
+  it('declares as its default the max_tokens it sends without a limit, which budgets reserve', () => {
+    const sent = buildRequest(modelCall({ maxOutputTokens: undefined })).body.max_tokens;
+    expect(testAdapter().capabilities.defaultMaxOutputTokens).toBe(sent);
+  });
+
   it('sends the tools in their order, without strict, and the tool choice', () => {
     const { body } = buildRequest(modelCall({ toolChoice: 'none' }));
     expect(body.tools).toEqual(

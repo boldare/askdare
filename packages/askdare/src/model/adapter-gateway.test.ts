@@ -204,6 +204,14 @@ describe("an adapter's gateway", () => {
     expect(gateway.vectorStoreFiles).toBeUndefined();
   });
 
+  it('carries the defaultMaxOutputTokens modelProvider() checked', () => {
+    const adapter = scriptedAdapter([], { defaultMaxOutputTokens: 4_096 });
+    const checked = adapterOf(modelProvider(adapter));
+    if (!checked) throw new Error('modelProvider() refused the adapter.');
+    (adapter.capabilities as { defaultMaxOutputTokens: number }).defaultMaxOutputTokens = 16;
+    expect(adapterGateway(checked).defaultMaxOutputTokens).toBe(4_096);
+  });
+
   it('describes what a turn sends for the eval fingerprint, with the adapter ID and version', () => {
     const bot = createBot({ id: 'support', model: 'acme-model', instructions: 'Be brief.' });
     const inputs = adapterGateway(checkedOf({ id: 'acme', version: '2.1.0' })).evalInputs?.({

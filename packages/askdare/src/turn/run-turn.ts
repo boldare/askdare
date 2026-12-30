@@ -5,6 +5,7 @@ import type { StoredCitation, StoredItem } from '../conversations/port';
 import { AskdareError } from '../errors';
 import type { InlineFile, TokenUsage, TurnRequest, TurnResult } from '../gateway';
 import type { Passage } from '../knowledge/port';
+import { callOutputTokens } from '../limits/call-output-tokens';
 import type { ProtocolEvent } from '../protocol/events';
 import { handoffWordsOf } from '../protocol/handoff';
 import type { ToolUi } from '../protocol/tool-ui';
@@ -169,7 +170,12 @@ async function turn(
   let covered = 1;
   const covers = async (call: number): Promise<boolean> => {
     if (covered >= call) return true;
-    if (request.reserveCall && !(await request.reserveCall())) return false;
+    if (
+      request.reserveCall &&
+      !(await request.reserveCall(callOutputTokens(bot, active.defaultMaxOutputTokens, call)))
+    ) {
+      return false;
+    }
     covered = call;
     return true;
   };
@@ -269,6 +275,7 @@ async function turn(
                 port: active,
                 error,
                 step,
+                covered,
                 context,
                 window: replay?.items,
               });

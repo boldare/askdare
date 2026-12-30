@@ -12,7 +12,7 @@ import { defineForm } from '../forms/define-form';
 import type { ChatLeadReport } from '../forms/lead-report';
 import type { ModelGateway, TurnRequest } from '../gateway';
 import type { ChatHandoffReport } from '../handoff/report';
-import { createLimits } from '../limits/limits';
+import { createLimits, type Limits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
 import type { ProtocolEvent } from '../protocol/events';
 import { decodeEvent, SseParser } from '../protocol/sse';
@@ -145,6 +145,8 @@ function setup(
     /** Bots besides `support` and `docs`. */
     bots?: readonly Bot[];
     eval?: HandlerConfig['eval'];
+    gateway?: ModelGateway;
+    limits?: Limits;
   } = {},
 ): Setup {
   script = async () => {};
@@ -183,13 +185,15 @@ function setup(
     bots: [bot, knowledgeBot, ...(options.bots ?? [])],
     basePath: '/api/chat',
     assets,
-    gateway: () => gateway,
+    gateway: () => options.gateway ?? gateway,
     conversations,
     tokens: async () => tokens,
-    limits: createLimits({
-      store: memoryStore(),
-      ...(options.disabled ? { disabled: options.disabled } : {}),
-    }),
+    limits:
+      options.limits ??
+      createLimits({
+        store: memoryStore(),
+        ...(options.disabled ? { disabled: options.disabled } : {}),
+      }),
     clientIp: (request) => request.headers.get('x-test-ip') ?? 'test',
     onError,
     onUsage: (report) => {
@@ -255,6 +259,25 @@ const identityToken = (sub: string, { audience = 'askdare:admin', lifetime = 300
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
+
+/** Limits that record what each turn's first call may write. */
+function recordingLimits(): { readonly limits: Limits; readonly begun: (number | undefined)[] } {
+  const limits = createLimits({ store: memoryStore() });
+  const begun: (number | undefined)[] = [];
+  return {
+    limits: {
+      ...limits,
+      beginTurn: (target, keys) => {
+        begun.push(keys.maxOutputTokens);
+        return limits.beginTurn(target, keys);
+      },
+    },
+    begun,
+  };
+}
+
+/** A provider whose calls write 4,096 tokens when the bot sets no limit, as Claude's do. */
+const claudeLike: ModelGateway = { ...gateway, defaultMaxOutputTokens: 4_096 };
 
 // The admin store keys a turn by its conversation and start time in milliseconds, so two turns of
 // one conversation that start in the same millisecond count once. The mocked gateway is that fast.
@@ -569,6 +592,16 @@ describe('the admin console route', () => {
 });
 
 describe('the playground', () => {
+  it("holds the first call at what the bot's provider can write", async () => {
+    const { limits, begun } = recordingLimits();
+    const { handler } = setup({ gateway: claudeLike, limits });
+    const { token } = await signIn(handler);
+    await events(
+      await handler(post('/admin/api/message', { botId: 'support', text: 'Hi' }, bearer(token))),
+    );
+    expect(begun).toEqual([4_096]);
+  });
+
   it('runs real turns marked console, owned by the admin, with sealed references', async () => {
     const { handler, store, conversations, usage, settled } = setup();
     const { token } = await signIn(handler);
@@ -1875,6 +1908,20 @@ describe('the Tests view and drafts from 👎 (0.8-q4)', () => {
     const polish = await runCase(handler, token, { bot: 'support', index: 1, id: 'polish' });
     expect(((await polish.json()) as { passed: boolean }).passed).toBe(false);
     expect(turns.at(-1)?.context.locale).toBe('pl');
+  });
+
+  it("holds a run's first call at what the bot's provider can write", async () => {
+    const { limits, begun } = recordingLimits();
+    const { handler } = setup({
+      console: { allow: ALLOW },
+      eval: evalOptions,
+      gateway: claudeLike,
+      limits,
+    });
+    const token = await signInAs(handler, 'developer');
+    const response = await runCase(handler, token, { bot: 'support', index: 0, id: 'greets' });
+    expect(response.status).toBe(200);
+    expect(begun).toEqual([4_096]);
   });
 
   it('runs a case against the prompt version the page picks (ADR-0039, 0.8-v4)', async () => {

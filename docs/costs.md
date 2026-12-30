@@ -91,12 +91,14 @@ The budgets are checked before each message. A few things let the real number en
   ```text
   one call = input tokens of the last model call of the previous message
            + characters of the instructions, message and page context / 2
-           + maxOutputTokens
+           + what the call can write
            + tokens of the attached files
            + maxResults × 800 (with a knowledge base)
   ```
 
-  The first call is reserved before the message starts. A bot with tools reserves one more call before each round of tool calls; when a budget can't hold it, the model answers without tools instead. A turn that moves to a [fallback model](providers.md#a-fallback-model) reserves one more call before the fallback's first one. When a budget can't hold it, the turn ends with the bot's own error. When the message ends, the reservations are replaced by the real usage. Tool results and the model's own earlier output in the same message aren't in the estimate, so the counter can end slightly above the budget; the next message is then refused.
+  What the call can write is the bot's `limits.maxOutputTokens` when the bot sets it. Otherwise it is 1,024 on OpenAI and OpenRouter, and the adapter's default on a model adapter: 4,096 on Claude through [`@boldare/askdare-anthropic`](../packages/askdare-anthropic). On step `limits.maxSteps`, always a turn's last, it is `maxOutputTokens`, 1,024 unless the bot sets it.
+
+  The first call is reserved before the message starts. A bot with tools reserves one more call before each round of tool calls; when a budget can't hold it, the model answers without tools instead. A turn that moves to a [fallback model](providers.md#a-fallback-model) reserves one more call before the fallback's first one, for what the fallback's model can write. When that is more than the bot's own model writes, the call already held for the next step is raised by the difference. When a budget can't hold it, the turn ends with the bot's own error. When the message ends, the reservations are replaced by the real usage. Tool results and the model's own earlier output in the same message aren't in the estimate, so the counter can end slightly above the budget; the next message is then refused.
 - **A message that fails, or is cut off by `turnTimeoutMs`, stays charged at its estimate,** whatever it really cost.
 - **Dictations in progress** can go over the day's speech budget once, before further dictation is blocked.
 - **The budgets count tokens only.** File search call fees, vector store storage, file storage, `doctor` runs and `kb sync` are not in them.
@@ -158,7 +160,7 @@ The model decides most of the bill, which is why askdare never picks one for you
 
 - Raising it raises the most a single call can cost, and the reservation of every message.
 - Lowering it too far cuts answers off. With a reasoning model, the reasoning can use up the whole limit before any visible text: OpenAI still bills the input and reasoning tokens, and the visitor gets an empty or cut-off answer. Raise it with the reasoning effort: `doctor` warns at `high` or above with less than 4,096.
-- **On Claude** through [`@boldare/askdare-anthropic`](../packages/askdare-anthropic), a bot without a limit of its own gets 4,096 tokens per call, thinking included, and 1,024 on a turn's last step. askdare still reserves 1,024 output tokens for each of its calls, so a call may write more than was reserved. When the message ends, the real usage replaces the reservations. Set `limits.maxOutputTokens` to make the reservation and the limit the same.
+- **On Claude** through [`@boldare/askdare-anthropic`](../packages/askdare-anthropic), a bot without a limit of its own gets 4,096 tokens per call, thinking included, and 1,024 on a turn's last step. askdare reserves what each call may write: 4,096 output tokens for each call before step `limits.maxSteps`, and 1,024 for that step. When the message ends, the real usage replaces the reservations.
 
 ## Long conversations
 

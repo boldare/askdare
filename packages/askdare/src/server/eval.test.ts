@@ -427,6 +427,23 @@ describe('POST /eval: a run', () => {
     expect(turns[0]).toMatchObject({ source: 'eval', context: { locale: 'en' }, attachments: [] });
   });
 
+  it("holds each turn's first call at what the bot's provider can write", async () => {
+    const limits = createLimits({ store: memoryStore() });
+    const begun: (number | undefined)[] = [];
+    const handler = makeHandler([define()], {
+      gateway: () => ({ ...gateway, defaultMaxOutputTokens: 4_096 }),
+      limits: {
+        ...limits,
+        beginEvalTurn: (target, keys) => {
+          begun.push(keys.maxOutputTokens);
+          return limits.beginEvalTurn(target, keys);
+        },
+      },
+    });
+    await result(await runCase(handler, testCase({ turns: ['Team plan?', 'And a year?'] })));
+    expect(begun).toEqual([4_096, 4_096]);
+  });
+
   it('includes the answer only when asked', async () => {
     const run = await result(await runCase(makeHandler([define()]), testCase(), { answer: true }));
     expect(run.answer).toBe('The Team plan costs 8,00 € per user [1].');

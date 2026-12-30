@@ -6,7 +6,7 @@ import { diagnoseAnthropic } from './diagnose';
 import { MissingKeyError } from './errors';
 import { instructionsWarning } from './instructions-warning';
 import type { CheckedOptions } from './options';
-import { CLAUDE_EFFORTS, PROVIDER } from './request';
+import { CLAUDE_EFFORTS, DEFAULT_MAX_TOKENS, PROVIDER } from './request';
 import { respond } from './respond';
 
 /** Bump it whenever what the adapter sends changes: the eval fingerprint includes it. */
@@ -50,6 +50,7 @@ export function anthropicAdapter(options: CheckedOptions): ModelAdapter {
       inlineFiles: true,
       modelSettings: ['model.reasoning.effort'],
       reasoningEfforts: [...CLAUDE_EFFORTS],
+      defaultMaxOutputTokens: DEFAULT_MAX_TOKENS,
       model: (id) => ({
         replies: options.replies.get(id) ?? 'before',
         structuredOutputs: options.structuredOutputs.has(id),

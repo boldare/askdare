@@ -103,6 +103,7 @@ export function adapterGateway(checked: CheckedAdapter): ModelGateway {
   const turnPort = (request: TurnRequest): TurnPort => adapterTurnPort(checked, request);
   return {
     provider: checked.id,
+    defaultMaxOutputTokens: checked.defaultMaxOutputTokens,
     uploadFile: () => unavailable('uploads'),
     transcribe: () => unavailable('recordings'),
     // Files from the time the app ran on OpenAI: they are out of reach here, and expire there.

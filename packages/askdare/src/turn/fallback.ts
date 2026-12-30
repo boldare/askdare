@@ -1,6 +1,7 @@
 import type { ConversationContext, StoredItem } from '../conversations/port';
 import { AskdareError } from '../errors';
 import type { TurnRequest } from '../gateway';
+import { callOutputTokens } from '../limits/call-output-tokens';
 import type { TurnPort } from './port';
 
 /** What the turn knows when its call failed and no recovery helped. */
@@ -9,6 +10,8 @@ export interface FailedCall {
   readonly port: TurnPort;
   readonly error: unknown;
   readonly step: number;
+  /** The calls the turn holds budget for, the failed one included. */
+  readonly covered: number;
   readonly context: ConversationContext;
   /** The replayed window of an item store. Undefined with a provider store. */
   readonly window: readonly StoredItem[] | undefined;
@@ -50,7 +53,34 @@ export async function fallbackPort(
   }
   // The deadline may have passed while the fallback was resolved.
   if (signal.aborted) return undefined;
-  if (request.reserveCall && !(await request.reserveCall().catch(() => false))) return undefined;
+  if (
+    request.reserveCall &&
+    !(await request
+      .reserveCall(fallbackOutputTokens(request, port, next, failed.covered))
+      .catch(() => false))
+  ) {
+    return undefined;
+  }
   fallback.moved(failure);
   return next;
+}
+
+/**
+ * What the fallback's one reservation holds: its own call, and the raise of each later call the
+ * turn already holds on the bot's terms, since such a call may run on the fallback. Never less
+ * than the fallback's own call.
+ */
+function fallbackOutputTokens(
+  request: TurnRequest,
+  port: TurnPort,
+  next: TurnPort,
+  covered: number,
+): number {
+  const out = (target: TurnPort, call: number): number =>
+    callOutputTokens(request.bot, target.defaultMaxOutputTokens, call);
+  let tokens = out(next, 1);
+  for (let call = 2; call <= covered; call += 1) {
+    tokens += Math.max(0, out(next, call) - out(port, call));
+  }
+  return tokens;
 }

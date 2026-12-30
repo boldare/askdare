@@ -296,6 +296,55 @@ describe('a turn whose first call fails for a while (ADR-0047, decision 10)', ()
     expect((await runTurn(bot.port, moving)).reason).toBe('completed');
     expect(reserveCall).toHaveBeenCalledTimes(1);
   });
+
+  it.each<[string, number, number | undefined, number | undefined, number[][]]>([
+    [
+      "its own call, and raises call 2, held at the bot's 1,024, to the fallback's 4,096",
+      3,
+      undefined,
+      4_096,
+      [[1_024], [4_096 + 3_072]],
+    ],
+    [
+      'its own call only when call 2 is the last step anyway',
+      2,
+      undefined,
+      4_096,
+      [[1_024], [4_096]],
+    ],
+    [
+      'its own call only when the fallback writes less than the bot',
+      3,
+      4_096,
+      undefined,
+      [[4_096], [1_024]],
+    ],
+  ])('reserves what the fallback can write: %s', async (_, maxSteps, bots, fallbacks, expected) => {
+    const reserveCall = vi.fn(async (_tokens: number) => true);
+    const { request } = await setup(
+      { tools: [weatherTool()], limits: { maxSteps } },
+      { reserveCall },
+    );
+    const fallback = fallbackTo(undefined);
+    const moving: TurnRequest = { ...request, fallback };
+    const bot = fakePort(
+      moving,
+      'bot',
+      [down],
+      bots === undefined ? {} : { defaultMaxOutputTokens: bots },
+    );
+    const backup = fakePort(
+      moving,
+      'backup',
+      [() => step('backup-model', 'Hello!')],
+      fallbacks === undefined ? {} : { defaultMaxOutputTokens: fallbacks },
+    );
+    fallback.port.mockResolvedValue(backup.port);
+
+    expect((await runTurn(bot.port, moving)).reason).toBe('completed');
+    expect(fallback.moved).toHaveBeenCalledTimes(1);
+    expect(reserveCall.mock.calls).toEqual(expected);
+  });
 });
 
 describe('a turn that stays on the bot’s model and ends with its error', () => {
@@ -514,5 +563,28 @@ describe('a turn that stays on the bot’s model and ends with its error', () =>
     expect(String((error as AskdareError).cause)).toBe(`bot: ${new Outage(DOWN)}`);
     expect(fallback.port).toHaveBeenCalledTimes(1);
     expect(reserveCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('when the budget refuses what the fallback can write, though it held the bot’s next call', async () => {
+    const reserveCall = vi.fn(async (tokens: number) => tokens <= 1_024);
+    const { request } = await setup(
+      { tools: [weatherTool()], limits: { maxSteps: 3 } },
+      { reserveCall },
+    );
+    const fallback = fallbackTo(undefined);
+    const moving: TurnRequest = { ...request, fallback };
+    const bot = fakePort(moving, 'bot', [down]);
+    const backup = fakePort(moving, 'backup', [() => step('backup-model', 'Hello!')], {
+      defaultMaxOutputTokens: 4_096,
+    });
+    fallback.port.mockResolvedValue(backup.port);
+
+    const error = await failure(runTurn(bot.port, moving));
+
+    expect((error as AskdareError).code).toBe('upstream_error');
+    expect(String((error as AskdareError).cause)).toContain('bot:');
+    expect(reserveCall.mock.calls).toEqual([[1_024], [7_168]]);
+    expect(fallback.moved).not.toHaveBeenCalled();
+    expect(backup.calls).toHaveLength(0);
   });
 });

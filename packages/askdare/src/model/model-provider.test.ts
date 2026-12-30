@@ -58,6 +58,23 @@ describe('modelProvider (ADR-0047, decision 1)', () => {
     ['reasoningEfforts that is no list', () => capabilities({ reasoningEfforts: MARKER })],
     ['reasoningEfforts that is null', () => capabilities({ reasoningEfforts: null })],
     ['model that is no function', () => capabilities({ model: { replies: 'after' } })],
+    [
+      'no defaultMaxOutputTokens',
+      () => {
+        const { defaultMaxOutputTokens: _, ...rest } = valid().capabilities;
+        return changed({ capabilities: rest });
+      },
+    ],
+    ['defaultMaxOutputTokens 0', () => capabilities({ defaultMaxOutputTokens: 0 })],
+    ['defaultMaxOutputTokens 15', () => capabilities({ defaultMaxOutputTokens: 15 })],
+    ['defaultMaxOutputTokens 128,001', () => capabilities({ defaultMaxOutputTokens: 128_001 })],
+    ['defaultMaxOutputTokens 1.5', () => capabilities({ defaultMaxOutputTokens: 1.5 })],
+    ['defaultMaxOutputTokens NaN', () => capabilities({ defaultMaxOutputTokens: Number.NaN })],
+    [
+      'defaultMaxOutputTokens Infinity',
+      () => capabilities({ defaultMaxOutputTokens: Number.POSITIVE_INFINITY }),
+    ],
+    ['defaultMaxOutputTokens as a string', () => capabilities({ defaultMaxOutputTokens: MARKER })],
   ])('refuses %s with a TypeError that prints none of it', (_, adapter) => {
     let thrown: unknown;
     try {
@@ -129,6 +146,22 @@ describe('modelProvider (ADR-0047, decision 1)', () => {
       appendOnly: true,
       modelSettings: [],
     });
+  });
+
+  it.each([16, 128_000])('accepts defaultMaxOutputTokens %i', (tokens) => {
+    const checked = adapterOf(modelProvider(capabilities({ defaultMaxOutputTokens: tokens })));
+    expect(checked?.defaultMaxOutputTokens).toBe(tokens);
+  });
+
+  it('keeps the defaultMaxOutputTokens it checked after the adapter changed it', () => {
+    const adapter = {
+      ...valid(),
+      capabilities: { ...valid().capabilities, defaultMaxOutputTokens: 4_096 },
+    } as { -readonly [K in keyof ModelAdapter]: ModelAdapter[K] };
+    const handle = modelProvider(adapter);
+    (adapter.capabilities as { defaultMaxOutputTokens: number }).defaultMaxOutputTokens = 16;
+    adapter.capabilities = { ...adapter.capabilities, defaultMaxOutputTokens: 100 };
+    expect(adapterOf(handle)?.defaultMaxOutputTokens).toBe(4_096);
   });
 
   it('keeps the reasoning efforts once each and frozen, and none when the adapter lists none', () => {
