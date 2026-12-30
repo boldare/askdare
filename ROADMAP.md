@@ -70,6 +70,8 @@ Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done
   - a recipe for keeping data in the EU (OpenAI's EU endpoint, Azure, a local model).
 
 - **Live chat answered from the admin console** ([ADR-0055](docs/adr/0055-live-chat-from-the-console.md), moved here from 0.16 on 2026-12-25): a Live view with waiting chats, replies, a notice to the team and a longer session, for teams without Slack or beside it. Tasks j1 to j7.
+- **Where each bot's live chats are answered, and settings in the console** ([ADR-0057](docs/adr/0057-live-chat-settings-in-the-console.md), accepted on 2026-12-30): Slack, the console or both, per bot. An owner can pause live chat and change its waiting times, names and message in the console, without a deploy. Tasks r1 to r3.
+- **Times on messages** ([ADR-0058](docs/adr/0058-message-times.md), accepted on 2026-12-30): a separator per day and one time per group of messages, in the console and in the visitor's chat. A site decides whether, where and in which form they show, and styles them. Tasks r4 and r5.
 - **What the chat does while nobody is available** ([ADR-0056](docs/adr/0056-when-nobody-is-available.md)): the site chooses its own message, another form, a link, or no offer of a person at all, also after a live chat that nobody joined. Without the setting, nothing changes. Tasks u1 to u3.
 - **Live chat only while chosen people are available in Slack** (moved here from 0.16 on 2026-12-25): `slackAvailability()` in `@boldare/askdare-slack` is a bot's `handoff.available`. It asks Slack's `users.getPresence` for 1 to 20 chosen people (the `users:read` scope), optionally their Do Not Disturb schedule with `dnd.info` (`dnd:read`), and keeps each answer for `cacheSeconds`. While none of them is active, the chat offers what it offers when nobody is available: the form as a message to leave, or `unavailable`. Core doesn't change. Task l1.
 - **The whole conversation for the person when a live chat starts** (moved here from 0.16 on 2026-12-26): with `handoff.live.wholeConversation`, the request keeps the newest messages and the earlier ones follow in its thread, oldest first, from the conversation's first message. `maxMessages` (default 200) and `maxCharacters` (default 100,000) count back from the request's newest message, and the oldest are left out. It needs `handoff.content: 'transcript'`, so the bot's content level still applies, and a live channel with the new optional `earlier()`, which `slackLiveChannel()` has. It sends more personal data to Slack. Task l2.
@@ -109,6 +111,13 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - chat events and consent to analytics, as a setting: by default events go out as they do today; a site can hold them until the page reports consent, and choose which events wait. A recipe for common cookie banners;
   - "never trapped": a way to a person always in view, and detection of loops and frustration, with 0.10's answers for when no one is available (ADR-0056);
   - a statement against EN 301 549 v4.1.1.
+- **0.11, live chat, the next step** (chosen by the maintainer on 2026-12-30; a track beside trust, each part a setting of its own, with an ADR first where data or the protocol changes):
+  - ready-made answers, inserted with one click and edited before they are sent;
+  - what the person sees about the visitor: the page they write from and their language. The page's address is personal data, so what is kept and for how long is decided first;
+  - a rating of the live chat once it ends, apart from the ratings of the bot's answers;
+  - handing a chat to a colleague;
+  - "is typing", both ways. The chat polls today, so the ADR weighs what it costs in requests;
+  - notifications while the console is closed (web push: keys, a service worker and stored subscriptions).
 - **0.12, knowledge that keeps up:**
   - sources by URL, sitemap and crawl;
   - importing a help center (Zendesk, Intercom);
@@ -250,6 +259,8 @@ Ordered when a release is planned:
 - adopting an anonymous conversation at sign-in (`reassign`, ADR-0024), and a Postgres turn log (ADR-0027), with rate limits and budgets in Postgres too, so a site that has Postgres and no Upstash can run several instances;
 - a deployment guide for a server of your own: Docker, `next start` behind a reverse proxy, one instance or several, and the stores each needs;
 - copying and exporting a conversation (business hours are 0.16's);
+- files in a live chat, both ways (the maintainer, 2026-12-30);
+- the console in other languages, Polish first: its texts behind translation keys, as the chat's are, with a language to pick and texts a site can change (the maintainer, 2026-12-30);
 - a `CustomEvent` for GTM ([ADR-0013](docs/adr/0013-browser-events.md));
 - from 0.8's plan, not built in 0.8: `npx @boldare/askdare init` turning the console on with a generated `ADMIN_SECRET` (a form whose submission runs a model turn is 0.14's); admin metrics per conversation: handoff facts per conversation so the resolution rate isn't a daily ratio, a better "unanswered questions" signal than the citation heuristic, more dashboard queries with their Upstash backfill ([ADR-0032](docs/adr/0032-admin-store.md)); the greeting's text following a language switch while it is shown ([ADR-0033](docs/adr/0033-greeting-and-loader-budget.md));
 - from the 0.7 decisions, each only when someone asks (ready-made e-mail adapters are 0.16's): handoff reasons a bot defines itself ([ADR-0030](docs/adr/0030-handoff.md)); form fields the model fills in, which first needs an ADR on prompt injection ([ADR-0031](docs/adr/0031-forms-and-leads.md)); a `POST <basePath>/sweep` route for cron services ([ADR-0032](docs/adr/0032-admin-store.md)); a greeting shown once per session even when the visitor ignores it, which would need storage before the visitor acts ([ADR-0033](docs/adr/0033-greeting-and-loader-budget.md));
