@@ -423,8 +423,13 @@
     align-items: flex-end;
   }
 
-  /* Who wrote a person's message in a live chat (ADR-0044), above its bubble. */
+  /* Who wrote a person's message in a live chat (ADR-0044), above its bubble, level with the face. */
   [data-ask-part="author"]:where([data-ask-skin] *) {
+    display: flex;
+    align-items: center;
+    /* The face's height and its offset. */
+    min-height: 30px;
+    margin-top: 2px;
     color: var(--ask-color-muted);
     font-size: 0.75rem;
     font-weight: 600;
@@ -840,8 +845,8 @@
 
   [data-ask-part="notice-time"]:where([data-ask-skin] *) {
     margin-inline-start: 0.35em;
+    font-size: 0.65rem;
     white-space: nowrap;
-    opacity: 0.75;
     font-variant-numeric: tabular-nums;
   }
 
@@ -857,8 +862,7 @@
     gap: var(--ask-space);
     margin: calc(var(--ask-space) * 0.5) 0;
     color: var(--ask-color-muted);
-    font-size: 0.75rem;
-    font-weight: 600;
+    font-size: 0.6875rem;
     line-height: 1.4;
     text-align: center;
     animation: ask-rise 260ms var(--ask-ease) both;
@@ -878,9 +882,10 @@
     position: relative;
     display: inline-block;
     min-inline-size: 5em;
+    margin-top: -2px;
     border-radius: 4px;
     color: var(--ask-color-muted);
-    font-size: 0.75rem;
+    font-size: 0.65rem;
     line-height: 1.4;
     opacity: 1;
     font-variant-numeric: tabular-nums;
@@ -916,6 +921,7 @@
     background: var(--ask-color-background);
     box-shadow: var(--ask-shadow);
     color: var(--ask-color-text);
+    font-size: 0.75rem;
     content: attr(data-full) / "";
     text-align: start;
     white-space: normal;

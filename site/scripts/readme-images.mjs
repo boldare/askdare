@@ -148,7 +148,7 @@ const shots = {
     part: '[data-ask-part="form"]',
   }),
   // A person from the team in the same chat, with the lines that say so.
-  live: await chat({ state: 'live', preset: 'aura', height: 560 }),
+  live: await chat({ state: 'live', preset: 'aura', height: 570 }),
   // From tools/recording (record:console), so refresh that one first.
   dashboard: await file('public/console/dashboard.png', 'image/png'),
   recorder: await chat({
