@@ -78,6 +78,12 @@ export interface ChatMessage {
   readonly avatar?: string | undefined;
   /** What happened in a live chat right after this message, oldest first (ADR-0044). */
   readonly notices?: readonly ChatNotice[] | undefined;
+  /**
+   * When it was written, in epoch milliseconds (ADR-0058): the conversation store's time from the
+   * history, or the page's clock for a message sent or received in this visit until the history
+   * has one. Absent when the store doesn't know, as on OpenAI Conversations after a reload.
+   */
+  readonly at?: number | undefined;
 }
 
 /**

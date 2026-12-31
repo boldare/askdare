@@ -56,8 +56,8 @@ Each token is a CSS variable, set per bot from its theme. Colors are hex.
 | `accent`, `onAccent` | `--ask-color-accent`, `--ask-color-on-accent` | Buttons, links, focus ring, and the text on them |
 | `background` | `--ask-color-background` | Panel |
 | `surface` | `--ask-color-surface` | Assistant bubbles, cards, chips |
-| `text`, `muted` | `--ask-color-text`, `--ask-color-muted` | Text, secondary text |
-| `border` | `--ask-color-border` | Hairlines (alpha allowed: `#rrggbbaa`) |
+| `text`, `muted` | `--ask-color-text`, `--ask-color-muted` | Text, secondary text, such as [message times](styling.md#message-times) and day labels |
+| `border` | `--ask-color-border` | Hairlines, such as the lines of a day's separator (alpha allowed: `#rrggbbaa`) |
 | `danger`, `success` | `--ask-color-danger`, `--ask-color-success` | Errors, checks |
 | `userBubble`, `onUserBubble` | `--ask-color-user-bubble`, `--ask-color-on-user-bubble` | The visitor's messages |
 | `backdrop` | `--ask-backdrop` | Background behind the panel, such as a gradient, or `none` |

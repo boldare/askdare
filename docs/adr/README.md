@@ -61,7 +61,7 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0055](0055-live-chat-from-the-console.md) | Live chat answered from the admin console | Accepted (for 0.10) |
 | [0056](0056-when-nobody-is-available.md) | What the chat does while nobody is available | Accepted (for 0.10), decisions 1 to 3 built on the server (0.10-u1) and in the chat (0.10-u2), decision 4 built (0.10-u3) |
 | [0057](0057-live-chat-settings-in-the-console.md) | Where a bot's live chats are answered, and its settings in the console | Accepted (for 0.10) |
-| [0058](0058-message-times.md) | Times on messages | Accepted (for 0.10), decisions 1 and 2 built in the console with admin.console.times (0.10-r4) |
+| [0058](0058-message-times.md) | Times on messages | Accepted (for 0.10), built: the console with admin.console.times (0.10-r4), the visitor's chat with widget.times (0.10-r5) |
 
 ## Template
 

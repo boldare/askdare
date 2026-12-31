@@ -850,6 +850,7 @@ export function createChatStore(
             attachments: files.length,
             files,
             status: 'done',
+            at: Date.now(),
           },
         ],
       });

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { resolveTimes } from './options';
+import { CHAT_TIMES, checkTimes, resolveTimes } from './options';
 
 const OPTION = 'admin.console.times';
 const DEFAULTS = { messages: 'group', days: true, groupMinutes: 5, clock: 'auto' } as const;
@@ -76,6 +76,26 @@ describe('resolveTimes', () => {
     const resolve = (): unknown => resolveTimes(value, OPTION, 'all');
     expect(resolve).toThrow(TypeError);
     expect(resolve).toThrow(message);
+  });
+});
+
+describe('the chat’s defaults', () => {
+  it('are what widget.times resolves to when a bot sets none', () => {
+    expect(CHAT_TIMES).toEqual(resolveTimes(undefined, 'widget.times', 'live'));
+  });
+});
+
+describe('checkTimes', () => {
+  it('gives the key and the rule of a problem apart, without a final period', () => {
+    expect(checkTimes({ groupMinutes: 0 }, 'live')).toEqual({
+      key: 'groupMinutes',
+      rule: 'must be a whole number from 1 to 60',
+    });
+    expect(checkTimes(null, 'live')).toEqual({
+      key: '',
+      rule: "must be true, false, 'live', 'all' or an object of options",
+    });
+    expect(checkTimes('all', 'live')).toEqual(resolveTimes('all', OPTION, 'live'));
   });
 });
 

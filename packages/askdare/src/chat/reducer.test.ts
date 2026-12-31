@@ -36,6 +36,7 @@ describe('applyEvent', () => {
         citations: [{ index: 1, title: 'Pricing', url: 'https://example.com/pricing' }],
         attachments: 0,
         status: 'done',
+        at: expect.any(Number),
       },
     ]);
   });
@@ -309,6 +310,7 @@ describe('a live chat (ADR-0044)', () => {
       name: 'Anna',
       status: 'done',
       handoff: undefined,
+      at: expect.any(Number),
     });
   });
 
@@ -446,6 +448,81 @@ describe('a live chat (ADR-0044)', () => {
     expect(canSend(state)).toBe(false);
     expect(canSend({ ...state, draft: 'Hi' })).toBe(true);
     expect(canSend({ ...state, messages: [] })).toBe(true);
+  });
+});
+
+describe('when messages were written (ADR-0058)', () => {
+  const PAGE = new Date(2026, 11, 31, 14, 5).getTime();
+  const STORED = new Date(2026, 11, 31, 14, 4, 58).getTime();
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(PAGE);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('gives an answer the page’s clock at its start, and keeps it to its end', () => {
+    let messages = applyEvent([], { type: 'message.start', messageId: 'm' });
+    expect(messages[0]?.at).toBe(PAGE);
+    vi.setSystemTime(PAGE + 30_000);
+    messages = applyEvent(messages, { type: 'text.delta', messageId: 'm', delta: 'Hi' });
+    messages = applyEvent(messages, { type: 'message.end', messageId: 'm', reason: 'completed' });
+    expect(messages[0]).toMatchObject({ status: 'done', at: PAGE });
+  });
+
+  it('keeps the time of a history message, and makes none up without one', () => {
+    const answer = {
+      id: 'm',
+      role: 'assistant',
+      text: 'Hi',
+      citations: [],
+      attachments: 0,
+    } as const;
+    expect(fromHistory({ ...answer, at: STORED }).at).toBe(STORED);
+    expect(fromHistory(answer)).not.toHaveProperty('at');
+  });
+
+  it("keeps the server's time on a person's message from /live, or gives it the page's clock", () => {
+    const asked: readonly ChatMessage[] = [
+      fromHistory({ id: 'u1', role: 'user', text: 'A person', citations: [], attachments: 0 }),
+      {
+        ...fromHistory({
+          id: 'a1',
+          role: 'assistant',
+          text: 'Asked.',
+          citations: [],
+          attachments: 0,
+        }),
+        handoff: 'live',
+      },
+    ];
+    const person = (id: string, at?: number): HistoryMessage => ({
+      id,
+      role: 'assistant',
+      text: id,
+      citations: [],
+      attachments: 0,
+      author: 'person',
+      ...(at === undefined ? {} : { at }),
+    });
+    const after = applyLive(asked, {
+      state: 'live',
+      messages: [person('p1', STORED), person('p2')],
+    });
+    expect(after.map(({ id, at }) => [id, at])).toEqual([
+      ['u1', undefined],
+      ['a1', undefined],
+      ['p1', STORED],
+      ['p2', PAGE],
+    ]);
+    // A read that brings nothing new changes no time.
+    vi.setSystemTime(PAGE + 60_000);
+    const again = applyLive(after, {
+      state: 'live',
+      messages: [person('p1', STORED), person('p2')],
+    });
+    expect(again.map(({ at }) => at)).toEqual([undefined, undefined, STORED, PAGE]);
   });
 });
 

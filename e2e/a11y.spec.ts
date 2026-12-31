@@ -26,6 +26,7 @@ const STATES = [
   'live-waiting',
   'live',
   'live-ended',
+  'times',
   'live-missed-form',
   'live-missed-message',
   'handoff-message',
