@@ -67,7 +67,7 @@ Or [try it first, in five minutes](#your-chatbot-in-five-minutes), without your 
 
 ## What you get
 
-[![What it does: answers from your documents with citations, your own tools, images and PDFs, voice input, and secure by default. Forms and leads, your team answering in the chat from Slack, and a console with costs, ratings, leads and handoffs. Also React, the AI SDK and AG-UI, MCP tools, HubSpot and Zendesk, tests for answers, prompt versions, your own Postgres, models on OpenRouter, and seven languages.](.github/assets/askdare-features.png)](https://askdare.vercel.app/#features)
+[![What it does: answers from your documents with citations, your own tools, images and PDFs, voice input, and secure by default. Forms and leads, your team answering in the chat from Slack or the admin console, and a console with costs, ratings, leads and handoffs. Also React, the AI SDK and AG-UI, MCP tools, HubSpot and Zendesk, tests for answers, prompt versions, your own Postgres, models from Anthropic and on OpenRouter, and seven languages.](.github/assets/askdare-features.png)](https://askdare.vercel.app/#features)
 
 - **It answers and acts:** from [your documents](docs/knowledge-base.md), with its sources, and with [your own tools](docs/tools.md), [MCP servers](docs/tools.md#tools-from-an-mcp-server) and [cards](docs/react.md#tool-cards). Visitors can send [images and PDFs](docs/attachments.md), [dictate](docs/voice-input.md) or click a [reply](docs/reply-options.md).
 - **It brings in your team:** [forms and leads](docs/forms.md), [handoff to a person](docs/handoff.md), [live chat](docs/handoff.md#live-chat) from Slack or the admin console, and tickets in [HubSpot](docs/handoff.md#hubspot) and [Zendesk](docs/handoff.md#zendesk).

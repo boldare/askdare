@@ -295,7 +295,7 @@ const hero = (flat = false) => `
       <h1><span>An</span> <strong>AI assistant</strong><br><span>for any website,</span><br><strong>in one script tag</strong></h1>
       <p class="lead">An open-source Next.js library for OpenAI and other models. It answers from your documents, calls your tools and hands over to your team, with security built in.</p>
       <div class="term"><span class="p">$</span> npm install @boldare/askdare</div>
-      <ul class="tags"><li>Next.js 16</li><li>OpenAI and OpenRouter</li><li>Open source, MIT</li></ul>
+      <ul class="tags"><li>Next.js 16</li><li>OpenAI, Claude, OpenRouter</li><li>Open source, MIT</li></ul>
     </div>
     <div class="frame"><img src="${shots.conversation}" alt=""></div>
   </div>`;
@@ -417,14 +417,14 @@ const features = () => `
         <p>The bot shows a short form when it needs one. The answers go to your code.</p>
         <div class="shot"><img src="${shots.form}" alt=""></div></div>
       <div class="tile card"><h3>Your team in the chat</h3>
-        <p>A visitor asks for a person, and your team answers in the same window from Slack.</p>
+        <p>A visitor asks for a person, and your team answers from Slack or the admin console.</p>
         <div class="shot"><img src="${shots.live}" alt=""></div></div>
       <div class="tile card console"><h3>A console for your team</h3>
         <p>Costs, ratings, leads, handoffs and the conversations behind them.</p>
         <div class="shot"><img src="${shots.dashboard}" alt=""></div></div>
     </div>
     <div class="strip"><ul class="tags">
-      <li>React, AI SDK, AG-UI</li><li>MCP tools</li><li>HubSpot, Zendesk</li><li>Tests for answers</li><li>Prompt versions</li><li>Your own Postgres</li><li>Models on OpenRouter</li><li>7 languages</li>
+      <li>React, AI SDK, AG-UI</li><li>MCP tools</li><li>HubSpot, Zendesk</li><li>Tests for answers</li><li>Prompt versions</li><li>Your own Postgres</li><li>Claude and OpenRouter</li><li>7 languages</li>
     </ul></div>
   </div>`;
 
