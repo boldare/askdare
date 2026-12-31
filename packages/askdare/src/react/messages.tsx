@@ -22,6 +22,7 @@ import {
 import { noticeText } from './handoff';
 import { Markdown, safeUrl } from './markdown';
 import { useMergedRef } from './refs';
+import { PlaceProvider, usePlaces, visuallyHidden } from './times';
 
 /** False for an answer that ended (or failed) before any text or sources, or options to show. */
 const hasContent = (message: ChatMessage): boolean =>
@@ -58,16 +59,6 @@ const offerWords = (t: ReturnType<typeof useTexts>, message: ChatMessage): strin
 };
 
 export type MessagesProps = ComponentProps<'div'>;
-
-/** Visually hidden, but read by screen readers. */
-const hidden = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap',
-} as const;
 
 /**
  * The conversation, following the latest message as it streams. Holds the welcome, `LoadEarlier`,
@@ -222,7 +213,7 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
         {...props}
         ref={useMergedRef(own, ref)}
       />
-      <div data-ask-part="announcement" role="status" style={hidden}>
+      <div data-ask-part="announcement" role="status" style={visuallyHidden}>
         {finished}
       </div>
     </>
@@ -234,14 +225,19 @@ export interface MessageListProps {
   readonly children?: ReactNode;
 }
 
-/** Renders its children for every message worth showing. Has no element of its own. */
+/**
+ * Renders its children for every message worth showing. Has no element of its own. It places the
+ * times and day separators of `MessageTime` and `Day` over the messages it shows.
+ */
 export function MessageList({ children }: MessageListProps): ReactElement {
   const messages = useChatState((state) => state.messages);
+  const shown = messages.filter(hasContent);
+  const places = usePlaces(shown);
   return (
     <>
-      {messages.filter(hasContent).map((message) => (
+      {shown.map((message, index) => (
         <MessageProvider key={message.id} message={message}>
-          {children}
+          <PlaceProvider place={places[index]}>{children}</PlaceProvider>
         </MessageProvider>
       ))}
     </>

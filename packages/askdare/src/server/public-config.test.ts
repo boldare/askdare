@@ -266,4 +266,52 @@ describe('getChatConfig', () => {
     expect(JSON.stringify(polish)).not.toContain('textsByLocale');
     expect(JSON.stringify(polish)).not.toContain('Hello');
   });
+
+  it('carries widget.times with every option set (ADR-0058)', () => {
+    const base = { id: 't', model: 'm', instructions: 'x' } as const;
+    const DEFAULTS = {
+      show: 'live',
+      messages: 'group',
+      days: true,
+      groupMinutes: 5,
+      clock: 'auto',
+    };
+    const timed = createBot({ ...base, widget: { times: { messages: 'each', clock: '24h' } } });
+    for (const config of [
+      publicConfig(timed, '/api/chat'),
+      getChatConfig({ bots: [timed], bot: 't' }),
+    ]) {
+      expect(config.widget.times).toEqual({ ...DEFAULTS, messages: 'each', clock: '24h' });
+    }
+    expect(publicConfig(createBot(base), '/api/chat').widget.times).toEqual(DEFAULTS);
+    expect(
+      publicConfig(createBot({ ...base, widget: { times: true } }), '/api/chat').widget.times,
+    ).toEqual({ ...DEFAULTS, show: 'all' });
+    // The five options and nothing else of the bot's widget comes with them.
+    const { widget } = publicConfig(timed, '/api/chat');
+    expect(Object.keys(widget.times ?? {}).sort()).toEqual([
+      'clock',
+      'days',
+      'groupMinutes',
+      'messages',
+      'show',
+    ]);
+    expect(Object.keys(widget).sort()).toEqual([
+      'avatar',
+      'colorScheme',
+      'disclosure',
+      'greeting',
+      'launcherGreeting',
+      'launcherLabel',
+      'locale',
+      'placeholder',
+      'preset',
+      'starters',
+      'subtitle',
+      'texts',
+      'times',
+      'title',
+      'variants',
+    ]);
+  });
 });

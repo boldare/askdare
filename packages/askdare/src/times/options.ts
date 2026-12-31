@@ -19,13 +19,37 @@ export interface MessageTimes {
   readonly clock?: 'auto' | '12h' | '24h';
 }
 
-/** `MessageTimes`, checked and with every field set. Internal. */
+/**
+ * `MessageTimes`, checked and with every field set. The chat gets it in its public configuration
+ * (`ChatWidget.times`), and the console with its sign-in.
+ */
 export interface ResolvedTimes {
   readonly show: 'live' | 'all' | false;
   readonly messages: 'group' | 'each' | 'hover' | false;
   readonly days: boolean;
   readonly groupMinutes: number;
   readonly clock: 'auto' | '12h' | '24h';
+}
+
+/**
+ * The chat's times when a bot sets none: on a live chat's messages, one per group of five minutes,
+ * with day separators and the reader's clock. Browser code reads this, never `resolveTimes`, so the
+ * checks stay out of the chat's bundles.
+ */
+export const CHAT_TIMES: ResolvedTimes = {
+  show: 'live',
+  messages: 'group',
+  days: true,
+  groupMinutes: 5,
+  clock: 'auto',
+};
+
+/** What is wrong with a times option. */
+export interface TimesProblem {
+  /** The key, or `''` for the value as a whole. */
+  readonly key: string;
+  /** The rule the value breaks, without a final period. */
+  readonly rule: string;
 }
 
 const OPTIONS: readonly string[] = ['show', 'messages', 'days', 'groupMinutes', 'clock'];
@@ -36,23 +60,23 @@ const CLOCKS: readonly unknown[] = ['auto', '12h', '24h'];
 /**
  * Checks a times option and gives it its defaults: `show` as given, one time per group of five
  * minutes, day separators and the reader's clock. A value of the wrong type, out of range, or an
- * unknown key throws a `TypeError` that names `option`.
+ * unknown key gives its first problem instead.
  */
-export function resolveTimes(value: unknown, option: string, show: 'live' | 'all'): ResolvedTimes {
-  const fail = (key: string, rule: string): never => {
-    throw new TypeError(`[askdare] ${option}${key === '' ? '' : `.${key}`} ${rule}`);
-  };
-  const given: Readonly<Record<string, unknown>> =
+export function checkTimes(value: unknown, show: 'live' | 'all'): ResolvedTimes | TimesProblem {
+  const given: Readonly<Record<string, unknown>> | undefined =
     value === undefined
       ? {}
       : typeof value === 'object' && value !== null && !Array.isArray(value)
         ? (value as Readonly<Record<string, unknown>>)
         : SHOW.includes(value)
           ? { show: value }
-          : fail('', "must be true, false, 'live', 'all' or an object of options.");
+          : undefined;
+  if (!given) {
+    return { key: '', rule: "must be true, false, 'live', 'all' or an object of options" };
+  }
   for (const key of Object.keys(given)) {
     if (!OPTIONS.includes(key)) {
-      fail(key, `is not an option. The options are ${OPTIONS.join(', ')}.`);
+      return { key, rule: `is not an option. The options are ${OPTIONS.join(', ')}` };
     }
   }
   // Only `undefined` means unset: `null` is a value of the wrong type.
@@ -61,11 +85,13 @@ export function resolveTimes(value: unknown, option: string, show: 'live' | 'all
     return picked === undefined ? unset : picked;
   };
   const where = pick('show', show);
-  if (!SHOW.includes(where)) fail('show', "must be true, false, 'live' or 'all'.");
+  if (!SHOW.includes(where)) return { key: 'show', rule: "must be true, false, 'live' or 'all'" };
   const messages = pick('messages', 'group');
-  if (!MESSAGES.includes(messages)) fail('messages', "must be 'group', 'each', 'hover' or false.");
+  if (!MESSAGES.includes(messages)) {
+    return { key: 'messages', rule: "must be 'group', 'each', 'hover' or false" };
+  }
   const days = pick('days', true);
-  if (typeof days !== 'boolean') fail('days', 'must be true or false.');
+  if (typeof days !== 'boolean') return { key: 'days', rule: 'must be true or false' };
   const groupMinutes = pick('groupMinutes', 5);
   if (
     typeof groupMinutes !== 'number' ||
@@ -73,10 +99,10 @@ export function resolveTimes(value: unknown, option: string, show: 'live' | 'all
     groupMinutes < 1 ||
     groupMinutes > 60
   ) {
-    fail('groupMinutes', 'must be a whole number from 1 to 60.');
+    return { key: 'groupMinutes', rule: 'must be a whole number from 1 to 60' };
   }
   const clock = pick('clock', 'auto');
-  if (!CLOCKS.includes(clock)) fail('clock', "must be 'auto', '12h' or '24h'.");
+  if (!CLOCKS.includes(clock)) return { key: 'clock', rule: "must be 'auto', '12h' or '24h'" };
   return {
     show: where === true ? 'all' : (where as ResolvedTimes['show']),
     messages: messages as ResolvedTimes['messages'],
@@ -84,4 +110,18 @@ export function resolveTimes(value: unknown, option: string, show: 'live' | 'all
     groupMinutes: groupMinutes as number,
     clock: clock as ResolvedTimes['clock'],
   };
+}
+
+/**
+ * `checkTimes`, throwing a `TypeError` that names `option` and the key for a problem, such as
+ * `[askdare] admin.console.times.days must be true or false.`
+ */
+export function resolveTimes(value: unknown, option: string, show: 'live' | 'all'): ResolvedTimes {
+  const checked = checkTimes(value, show);
+  if ('rule' in checked) {
+    throw new TypeError(
+      `[askdare] ${option}${checked.key === '' ? '' : `.${checked.key}`} ${checked.rule}.`,
+    );
+  }
+  return checked;
 }

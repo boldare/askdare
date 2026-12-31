@@ -92,6 +92,8 @@ export type { RootProps } from './root';
 export { Root } from './root';
 export type { ThemeProps } from './theme';
 export { Theme } from './theme';
+export type { DayProps, MessageTimeProps } from './times';
+export { Day, MessageTime } from './times';
 export type {
   LinkProps,
   ToolRendererProps,

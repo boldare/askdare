@@ -68,7 +68,8 @@ export function applyLive(
 ): readonly ChatMessage[] {
   const added = replies
     .slice(replies.findLastIndex((reply) => messages.some(({ id }) => id === reply.id)) + 1)
-    .map(fromHistory);
+    // The page's clock for a reply without the store's time, until the history has one (ADR-0058).
+    .map((reply) => ({ ...fromHistory(reply), at: reply.at ?? Date.now() }));
   const all = [...messages, ...added];
   const known = messages.findLast((message) => message.handoff);
   const answer =
@@ -131,6 +132,7 @@ export function applyEvent(
           citations: [],
           attachments: 0,
           status: 'streaming',
+          at: Date.now(),
         },
       ];
     case 'text.delta':

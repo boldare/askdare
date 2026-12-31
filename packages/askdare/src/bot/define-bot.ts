@@ -24,6 +24,7 @@ import {
   themeDefinitionSchema,
   themeWarnings,
 } from '../theme/theme';
+import { checkTimes, type MessageTimes, type ResolvedTimes, resolveTimes } from '../times/options';
 import type { Tool } from '../tools/define-tool';
 import { HANDOFF } from '../tools/handoff';
 import { modelForms, SHOW_FORM } from '../tools/show-form';
@@ -512,6 +513,14 @@ export interface WidgetConfig {
       | { readonly theme: PresetName | ThemeDefinition; readonly css?: string }
     >
   >;
+  /**
+   * When messages were written, in the visitor's chat (ADR-0058). By default only the messages of a
+   * live chat show times (`show: 'live'`), one under each group one author wrote within 5 minutes
+   * (`messages: 'group'`, `groupMinutes: 5`), with a separator per day (`days: true`) and the
+   * visitor's language's clock (`clock: 'auto'`). `true` is `'all'`, and `false` shows only a live
+   * chat's lines with their times.
+   */
+  readonly times?: boolean | 'live' | 'all' | MessageTimes;
 }
 
 /** One of a bot's looks, resolved: its theme and the CSS that goes with it. */
@@ -550,6 +559,8 @@ export interface BotWidget {
   readonly theme: ResolvedTheme;
   /** The looks besides the default one, by name (ADR-0041); empty for a bot with one look. */
   readonly looks: Readonly<Record<string, BotLook>>;
+  /** Where and how the chat shows message times, with every option set (ADR-0058). */
+  readonly times: ResolvedTimes;
 }
 
 /** Another version of a bot's instructions (ADR-0039). Everything else is the bot's. */
@@ -1168,6 +1179,17 @@ const definitionShape = z.object({
           }
         })
         .optional(),
+      // The console's rules (`admin.console.times`), reported as the schema's own issues.
+      times: z
+        .unknown()
+        .superRefine((value, context) => {
+          const checked = checkTimes(value, 'live');
+          if ('rule' in checked) {
+            const path = checked.key === '' ? [] : [checked.key];
+            context.addIssue({ code: 'custom', path, message: checked.rule });
+          }
+        })
+        .optional(),
     })
     .optional(),
   transparency: z
@@ -1654,6 +1676,7 @@ export function createBot(definition: BotDefinition): Bot {
       css: widget.css ?? '',
       theme,
       looks: Object.freeze(looks),
+      times: Object.freeze(resolveTimes(widget.times, 'widget.times', 'live')),
     }),
     transparency: Object.freeze({
       marking: definition.transparency?.marking ?? true,

@@ -2,8 +2,10 @@ import { type ComponentProps, type ReactElement, useEffect, useRef } from 'react
 import type { Translate } from '../chat/reducer';
 import { type ChatNotice, handoffWaits, liveChat } from '../chat/state';
 import { isHandoffLink, isLiveHandoff } from '../protocol/handoff';
+import { shortTime } from '../times/format';
 import { useChatConfig, useChatState, useMessage, useStore, useTexts } from './context';
 import { useMergedRef } from './refs';
+import { useTimes } from './times';
 
 export type HandoffButtonProps = ComponentProps<'button'>;
 
@@ -139,13 +141,14 @@ export type MessageNoticesProps = Omit<ComponentProps<'p'>, 'children'>;
  * What happened in a live chat (ADR-0044) right after this message, each a line of plain text with
  * its time, as chat apps show it: the request reaching the team, a person joining (with their name
  * when the bot shows names), the chat ending or nobody joining. Part `notice`, with `data-state`
- * (`waiting`, `live`, `ended` or `missed`), and `notice-time`. `Messages` announces new ones once,
- * with the replies they come with; they never take focus. Renders nothing for a message without
- * any. Use it inside `MessageList`, after `Message`, so a line runs across the conversation.
+ * (`waiting`, `live`, `ended` or `missed`), and `notice-time`, on the clock of `widget.times`
+ * whatever its `show` is. `Messages` announces new ones once, with the replies they come with,
+ * and they never take focus. Renders nothing for a message without any. Use it inside
+ * `MessageList`, after `Message`, so a line runs across the conversation.
  */
 export function MessageNotices(props: MessageNoticesProps): ReactElement | null {
   const { notices } = useMessage();
-  const { locale } = useChatConfig().widget;
+  const { times, locale } = useTimes();
   const t = useTexts();
   if (!notices) return null;
   return (
@@ -161,7 +164,7 @@ export function MessageNotices(props: MessageNoticesProps): ReactElement | null 
           <span>
             {noticeText(t, notice)}{' '}
             <time data-ask-part="notice-time" dateTime={new Date(notice.at).toISOString()}>
-              {new Date(notice.at).toLocaleTimeString(locale, { timeStyle: 'short' })}
+              {shortTime(notice.at, locale, times.clock)}
             </time>
           </span>
         </p>

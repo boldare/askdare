@@ -8,6 +8,7 @@ import {
   type BotDefinition,
   compactionWarnings,
   createBot,
+  defineBot,
   type LiveWholeConversation,
   widgetTexts,
 } from './define-bot';
@@ -840,5 +841,87 @@ describe("handoff.unavailable.link's scheme is the start of its URL (ADR-0056)",
         url,
       ).toThrow('handoff.unavailable.link.url must be an https:, mailto: or tel: URL');
     }
+  });
+});
+
+describe('widget.times (ADR-0058)', () => {
+  const definition = (times: unknown): BotDefinition =>
+    ({ id: 'support', model: 'm', instructions: 'x', widget: { times } }) as BotDefinition;
+  const resolved = (times: unknown) => createBot(definition(times)).widget.times;
+  const DEFAULTS = {
+    show: 'live',
+    messages: 'group',
+    days: true,
+    groupMinutes: 5,
+    clock: 'auto',
+  } as const;
+
+  it('shows times on a live chat by default, one per group of 5 minutes, with days and the reader’s clock', () => {
+    expect(createBot({ id: 'support', model: 'm', instructions: 'x' }).widget.times).toEqual(
+      DEFAULTS,
+    );
+    expect(resolved(undefined)).toEqual(DEFAULTS);
+    expect(resolved({})).toEqual(DEFAULTS);
+  });
+
+  it('takes true as all, and every other form with the defaults for what it leaves out', () => {
+    expect(resolved(true)).toEqual({ ...DEFAULTS, show: 'all' });
+    expect(resolved('all')).toEqual({ ...DEFAULTS, show: 'all' });
+    expect(resolved('live')).toEqual(DEFAULTS);
+    expect(resolved(false)).toEqual({ ...DEFAULTS, show: false });
+    expect(resolved({ show: true })).toEqual({ ...DEFAULTS, show: 'all' });
+    expect(resolved({ show: false })).toEqual({ ...DEFAULTS, show: false });
+    expect(resolved({ messages: 'each', clock: '24h' })).toEqual({
+      ...DEFAULTS,
+      messages: 'each',
+      clock: '24h',
+    });
+    expect(
+      resolved({ show: 'all', messages: false, days: false, groupMinutes: 60, clock: '12h' }),
+    ).toEqual({ show: 'all', messages: false, days: false, groupMinutes: 60, clock: '12h' });
+    expect(resolved({ messages: 'hover', groupMinutes: 1 })).toEqual({
+      ...DEFAULTS,
+      messages: 'hover',
+      groupMinutes: 1,
+    });
+  });
+
+  const WHOLE = "widget.times must be true, false, 'live', 'all' or an object of options.";
+  const OPTIONS = 'The options are show, messages, days, groupMinutes, clock.';
+  const MINUTES = 'widget.times.groupMinutes must be a whole number from 1 to 60.';
+  it.each([
+    [null, WHOLE],
+    ['each', WHOLE],
+    [5, WHOLE],
+    [[], WHOLE],
+    [{ format: 'short' }, `widget.times.format is not an option. ${OPTIONS}`],
+    [{ show: 'some' }, "widget.times.show must be true, false, 'live' or 'all'."],
+    [{ show: null }, "widget.times.show must be true, false, 'live' or 'all'."],
+    [{ messages: 'every' }, "widget.times.messages must be 'group', 'each', 'hover' or false."],
+    [{ messages: true }, "widget.times.messages must be 'group', 'each', 'hover' or false."],
+    [{ days: 'yes' }, 'widget.times.days must be true or false.'],
+    [{ days: null }, 'widget.times.days must be true or false.'],
+    [{ groupMinutes: 0 }, MINUTES],
+    [{ groupMinutes: 61 }, MINUTES],
+    [{ groupMinutes: 1.5 }, MINUTES],
+    [{ groupMinutes: '5' }, MINUTES],
+    [{ clock: '36h' }, "widget.times.clock must be 'auto', '12h' or '24h'."],
+  ])('refuses %j with a TypeError that names the bot and the option', (times, problem) => {
+    const define = (): unknown => defineBot(definition(times));
+    expect(define).toThrow(TypeError);
+    // The whole message, so it never ends with two periods.
+    expect(define).toThrow(new TypeError(`[askdare] Invalid bot "support": ${problem}`));
+  });
+
+  it('reports a bad times option among the bot’s other problems', () => {
+    const define = () =>
+      createBot({
+        id: 'support',
+        model: 'm',
+        instructions: 'x',
+        widget: { title: '', times: { groupMinutes: 0 } },
+      });
+    expect(define).toThrow(/: widget\.title .+; widget\.times\.groupMinutes must be a whole/);
+    expect(define).toThrow(/from 1 to 60\.$/);
   });
 });

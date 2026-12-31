@@ -1,5 +1,6 @@
 import type { ChatForm } from '../protocol/forms';
 import type { PresetName, ThemeVariants } from '../theme/presets';
+import type { ResolvedTimes } from '../times/options';
 
 /** What a visitor may attach, as the bot allows it. */
 export interface ChatAttachments {
@@ -28,6 +29,11 @@ export interface ChatWidget {
   readonly colorScheme: 'auto' | 'light' | 'dark';
   /** Every text in the visitor's language, overrides applied; plural keys included. */
   readonly texts: Readonly<Record<string, string>>;
+  /**
+   * Where and how the chat shows when messages were written (ADR-0058): the bot's `widget.times`
+   * with every option set. Absent means the defaults, with times on a live chat's messages only.
+   */
+  readonly times?: ResolvedTimes | undefined;
 }
 
 /** Stylesheets of a chat inside a page, served by the chat route (ADR-0011). */
