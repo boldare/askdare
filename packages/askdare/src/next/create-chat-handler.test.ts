@@ -894,3 +894,45 @@ describe('admin.console.live (ADR-0055)', () => {
     expect(warnLog).not.toHaveBeenCalled();
   });
 });
+
+describe('admin.console.times (ADR-0058)', () => {
+  const timesBot = defineBot({ id: 'support', model: 'test-model', instructions: 'Be brief.' });
+
+  it('is checked when the route loads, naming the option and the key', () => {
+    const conversations = memoryConversations();
+    const load = (times: unknown) => () =>
+      createChatHandler({
+        bots: [timesBot],
+        conversations,
+        admin: { console: { times: times as boolean } },
+      });
+    const refused: [unknown, string][] = [
+      [{ format: 'short' }, 'admin.console.times.format is not an option'],
+      [null, 'admin.console.times must be'],
+      [{ groupMinutes: 0 }, 'admin.console.times.groupMinutes'],
+      [{ groupMinutes: 61 }, 'admin.console.times.groupMinutes'],
+      [{ groupMinutes: 2.5 }, 'admin.console.times.groupMinutes'],
+      [{ show: 'some' }, 'admin.console.times.show'],
+      [{ messages: 'every' }, 'admin.console.times.messages'],
+      [{ clock: '36h' }, 'admin.console.times.clock'],
+      [{ days: 'yes' }, 'admin.console.times.days'],
+      [{ days: null }, 'admin.console.times.days'],
+    ];
+    for (const [value, message] of refused) {
+      expect(load(value), message).toThrow(TypeError);
+      expect(load(value), message).toThrow(message);
+    }
+    for (const value of [
+      undefined,
+      true,
+      false,
+      'live',
+      'all',
+      { groupMinutes: 1 },
+      { groupMinutes: 60 },
+      { show: true, messages: 'hover', days: false, clock: '24h' },
+    ]) {
+      expect(load(value), JSON.stringify(value)).not.toThrow();
+    }
+  });
+});

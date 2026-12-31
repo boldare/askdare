@@ -1,6 +1,6 @@
 # ADR-0058: Times on messages
 
-- **Status:** Accepted on 2026-12-30 by the maintainer, who added the same day that a site configures and styles times (decisions 3 and 4). Not built.
+- **Status:** Accepted on 2026-12-30 by the maintainer, who added the same day that a site configures and styles times (decisions 3 and 4). Task r4 built decision 1, decision 2 in the console and `admin.console.times`, as "As built in 0.10-r4" records. Task r5 builds the rest.
 - **Date:** 2026-12-30
 - **Amends:** [ADR-0024](0024-conversation-store.md) (what a history page carries) and [ADR-0055](0055-live-chat-from-the-console.md) (decision 3: what the Live view shows).
 - **Related:** [ADR-0006](0006-support-matrix-and-versioning.md) (protocol), [ADR-0014](0014-runtime-language.md) (languages), [ADR-0049](0049-size-budgets.md).
@@ -75,3 +75,18 @@ widget: {
 - **Relative times** ("5 minutes ago") as a built-in form. They need a timer, change while being read, and say too little a week later. A site can still write them with `Chat.MessageTime`.
 - **A free format string.** It ignores the reader's language, and the function of `Chat.MessageTime` covers what `clock` doesn't.
 - **Off by default for visitors.** Then most live chats would leave a visitor guessing how long they have waited.
+
+## As built in 0.10-r4
+
+Decision 1, decision 2 in the console's Live view and review, and `admin.console.times` (decision 3's console part). Where the code settles what the decisions left open:
+- **Where a time comes from.** Each visible message takes the time of the stored item whose ID it carries: its own message, the call of an answer that is only an approval card, or the handoff note of a missed chat's offer entry. A person's message in `POST /live` takes its stored item's time, as in the history.
+- **Only a positive safe integer** from the store is sent as `at`. A store's 0, fraction, negative number or `NaN` leaves it out, so a custom store can't make a client refuse the page.
+- **The console never makes up a time.** A message without `at` shows none, also one that arrives while a view is open, as on OpenAI's store.
+- **The clock.** In the console, `clock: 'auto'` is English's 12-hour clock, since the console is in English. `clock` also sets the time of the chat's lines.
+- **A group** is one author's messages on one calendar day, each at most `groupMinutes` after the group's first. Each person is an author of their own, by name. A message with notices ends its group, since its lines stand between it and the next message, and so does a message without a time.
+- **`show`** picks the messages that get both times and day separators. With `'live'`, a message is in the live chat when a person wrote it, when the visitor wrote it to a person, or while the latest notice before it is `waiting` or `live`.
+- **A review built from transcript records** gives a turn's visitor message and answer the record's time, and each live entry the time of its history message.
+- **The day label** sits at the top of a message's list item, not in an item of its own, so the thread's items stay its messages.
+- **The full date and time** sit inside the same `<time>` as screen-reader text, and show as a tooltip on hover, on focus or on a tap, so the time takes the focus. No time is part of a live region.
+- **The module** is `packages/askdare/src/times/`: the option's check (`options.ts`), the groups and separators (`place.ts`), the labels and times (`format.ts`) and calendar days (`calendar-day.ts`). It uses only `Intl` and `Date`, for r5 to reuse. The Live chunk gets the formatting through `ui.tsx`, so the page and its chunks keep one shared chunk.
+- **Budgets** stay as they were: the admin console is 31,476 B of 31,744 B, and its Live chunk 5,521 B of 7,168 B.

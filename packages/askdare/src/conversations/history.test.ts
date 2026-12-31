@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HANDOFF, handoffOutput } from '../tools/handoff';
 import { readSuggestedReplies, SUGGEST_REPLIES } from '../tools/suggest-replies';
 import { declinedNote } from './declined-notes';
@@ -11,8 +11,10 @@ import {
   personItems,
   visitorItems,
 } from './handoff-notes';
-import { historyFromItems, historyPageFromItems } from './history';
+import { historyFromItems, historyPageFromItems, itemHistory } from './history';
+import { memoryConversations } from './memory';
 import type { StoredItem } from './port';
+import type { HistoryRequest } from './provider-history';
 
 const user: StoredItem = {
   id: 'itm_u',
@@ -519,5 +521,140 @@ describe('the offer after a missed chat (ADR-0056, decision 4)', () => {
     });
     expect(page.messages.at(-1)).toMatchObject({ id: 'itm_b', handoff: { state: 'waiting' } });
     expect(page.rated).toEqual(['itm_a', 'itm_b']);
+  });
+});
+
+describe('message times (ADR-0058)', () => {
+  const AT = Date.UTC(2026, 11, 30, 10);
+  const MINUTE = 60_000;
+  const TARGET = 'C0123:1700000000.000100';
+  const answer = (id: string, text = 'Answer.'): StoredItem => ({
+    id,
+    type: 'message',
+    role: 'assistant',
+    parts: [{ type: 'text', text }],
+  });
+  const question = (id: string, text = 'Hi'): StoredItem => ({
+    ...user,
+    id,
+    parts: [{ type: 'text', text }],
+  });
+  let clock = AT;
+
+  beforeEach(() => {
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The latest history page of the memory store, each group of items appended a minute apart. */
+  async function timed(
+    groups: readonly (readonly StoredItem[])[],
+    request: Omit<HistoryRequest, 'signal'> = {},
+  ): Promise<[string, number | undefined][]> {
+    const store = memoryConversations();
+    const id = await store.create({ botId: 'support', owner: 'visitor:v' });
+    for (const [index, items] of groups.entries()) {
+      clock = AT + index * MINUTE;
+      await store.append(id, items);
+    }
+    const page = await itemHistory(store)(id, request);
+    return page.messages.map((message) => [message.id, message.at]);
+  }
+
+  it("gives each message its item's time: the visitor's, an answer and a person's", async () => {
+    const toPerson = visitorItems('Are you there?', AT + 2 * MINUTE);
+    const person = personItems('Hello, how can I help?', AT + 3 * MINUTE, 'Anna');
+    expect(
+      await timed(
+        [
+          [user],
+          [answer('itm_a'), liveStateNote('waiting', AT + MINUTE, TARGET)],
+          toPerson,
+          [liveStateNote('live', AT + 3 * MINUTE, TARGET), ...person],
+          [liveStateNote('ended', AT + 4 * MINUTE, TARGET)],
+        ],
+        { names: true },
+      ),
+    ).toEqual([
+      ['itm_u', AT],
+      ['itm_a', AT + MINUTE],
+      [toPerson[1]?.id, AT + 2 * MINUTE],
+      [person[1]?.id, AT + 3 * MINUTE],
+    ]);
+  });
+
+  it('gives an answer that is only an approval card the time of its call', async () => {
+    const call: StoredItem = {
+      id: 'itm_call',
+      type: 'call',
+      callId: 'call_b',
+      name: 'book_call',
+      arguments: '{}',
+    };
+    expect(
+      await timed([[user], [call], [question('itm_u2')]], { approval: () => 'Book a call' }),
+    ).toEqual([
+      ['itm_u', AT],
+      ['itm_call', AT + MINUTE],
+      ['itm_u2', AT + 2 * MINUTE],
+    ]);
+  });
+
+  it("gives a missed chat's offer entry the time of its handoff note", async () => {
+    const CALL = `hm_${'b'.repeat(32)}`;
+    const request = {
+      id: `ho_${'a'.repeat(32)}`,
+      reason: 'cannot_help',
+      trigger: 'model',
+    } as const;
+    const offer = handoffNote('requested', CALL, {}, request);
+    const anyone = visitorItems('Anyone?', AT + MINUTE);
+    const messages = await timed([
+      [user, answer('itm_a'), liveStateNote('waiting', AT, TARGET)],
+      anyone,
+      [liveStateNote('missed', AT + 2 * MINUTE, TARGET)],
+      [offer, formShownNote('note', CALL, 'message', 'en')],
+    ]);
+    expect(messages).toEqual([
+      ['itm_u', AT],
+      ['itm_a', AT],
+      [anyone[1]?.id, AT + MINUTE],
+      [offer.id, AT + 3 * MINUTE],
+    ]);
+  });
+
+  it('leaves the time out of an imported conversation, whose items have none', async () => {
+    const store = memoryConversations();
+    const imported = await store.import?.({
+      id: 'conv_imported',
+      botId: 'support',
+      owner: 'visitor:v',
+      createdAt: AT,
+      updatedAt: AT,
+      items: [user, answer('itm_a')],
+    });
+    expect(imported).toBe(true);
+    const page = await itemHistory(store)('conv_imported', {});
+    expect(page.messages.map((message) => message.id)).toEqual(['itm_u', 'itm_a']);
+    for (const message of page.messages) expect(message).not.toHaveProperty('at');
+  });
+
+  it('sends only a positive whole number of milliseconds from a store', () => {
+    for (const at of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+      const messages = historyFromItems(
+        [
+          { ...user, at },
+          { ...answer('itm_a'), at },
+        ],
+        {},
+      );
+      expect(messages).toHaveLength(2);
+      for (const message of messages) expect(message, String(at)).not.toHaveProperty('at');
+    }
+    const messages = historyFromItems([{ ...user, at: 1 }, answer('itm_a')], {});
+    expect(messages.map((message) => message.at)).toEqual([1, undefined]);
+    expect(messages[1]).not.toHaveProperty('at');
   });
 });

@@ -503,13 +503,44 @@ onEachStore('a live chat', () => {
         citations: [],
         attachments: 0,
         author: 'person',
+        at: expect.any(Number),
       },
     ]);
+    // The same time as in the history (ADR-0058), from the store's own clock.
+    const stored = (await history(handler, visitor)).messages.find(
+      (message) => message.id === next.messages[0]?.id,
+    );
+    expect(stored?.at).toBeGreaterThan(0);
+    expect(stored?.at).toBe(next.messages[0]?.at);
     // Nothing new after its own cursor.
     expect((await read(handler, visitor, { after: next.after ?? '' })).messages).toEqual([]);
     // Without a cursor: the messages of the current chat.
     expect((await read(handler, visitor)).messages).toHaveLength(1);
     expectNoValues(PERSON_TEXT, PERSON_NAME);
+  });
+
+  it("gives a person's message no time when the store doesn't know it", async () => {
+    const memory = conversations;
+    // A store whose items have no time, as OpenAI's.
+    conversations = {
+      ...memory,
+      page: async (id, options) => {
+        const page = await memory.page(id, options);
+        return { ...page, items: page.items.map((item) => ({ ...item, at: 0 })) };
+      },
+    };
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const first = await read(handler, visitor);
+    await inbound(handler, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev1', text: PERSON_TEXT, name: PERSON_NAME },
+    ]);
+    const next = await read(handler, visitor, { after: first.after ?? '' });
+    expect(next.messages).toHaveLength(1);
+    expect(next.messages[0]).not.toHaveProperty('at');
+    expect((await history(handler, visitor)).messages.some((message) => 'at' in message)).toBe(
+      false,
+    );
   });
 
   it("shows the person's name only with names on, cleaned to plain text", async () => {

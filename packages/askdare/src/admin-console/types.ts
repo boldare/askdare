@@ -1,3 +1,5 @@
+import type { ResolvedTimes } from '../times/options';
+
 /** What the console's API answers, as far as the views read it. */
 export type Json = Record<string, unknown>;
 
@@ -41,6 +43,8 @@ export interface SessionView {
   readonly expiresAt: number;
   /** For a user who may answer live chats (ADR-0055). */
   readonly live?: LiveSession | undefined;
+  /** `admin.console.times` (ADR-0058). Without it, no message shows a time. */
+  readonly times?: ResolvedTimes | undefined;
 }
 
 export interface LiveSession {
@@ -75,11 +79,13 @@ export interface LiveNotice {
   readonly name?: string | undefined;
 }
 
-/** One message of an open live chat's thread. Messages carry no time. */
+/** One message of an open live chat's thread. */
 export interface LiveMessage {
   readonly id: string;
   readonly role: 'user' | 'assistant';
   readonly text: string;
+  /** When the store wrote it, in epoch milliseconds on the server's clock. Absent when unknown. */
+  readonly at?: number | undefined;
   /** How many files came with it. */
   readonly attachments: number;
   readonly citations: readonly Citation[];

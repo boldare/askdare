@@ -2150,6 +2150,26 @@ interface ChatHandlerAdminConsoleLiveOptions {
   /** Hears who joined, replied, ended or took a chat off the list, never what was written. */
   readonly onAction?: (action: ChatConsoleAction) => void | Promise<void>;
 }
+/** Where and how message times show (ADR-0058). */
+interface MessageTimes {
+  /**
+   * Which messages get times and day separators: `'live'` for those of a live chat from the request
+   * on, `'all'` or `true` for every message, `false` for none. A live chat's own lines keep theirs.
+   */
+  readonly show?: boolean | "live" | "all";
+  /**
+   * `'group'` for one time under the last message of a group, `'each'` for one under every message,
+   * `'hover'` for every message's time shown only when it is pointed at, focused or tapped, `false`
+   * for none. Default `'group'`.
+   */
+  readonly messages?: "group" | "each" | "hover" | false;
+  /** A separator above each day's first message, unless every message is from today. Default `true`. */
+  readonly days?: boolean;
+  /** How long after its first message a group's messages may come, in minutes, 1 to 60. Default 5. */
+  readonly groupMinutes?: number;
+  /** `'auto'` for the reader's language's clock, or `'12h'` or `'24h'`. Default `'auto'`. */
+  readonly clock?: "auto" | "12h" | "24h";
+}
 /** One rating, as `onFeedback` receives it (ADR-0012). */
 interface ChatFeedbackReport {
   readonly bot: string;
@@ -2448,6 +2468,11 @@ interface ChatHandlerAdminConsoleOptions {
    * out of range or an unknown key stops the route from loading.
    */
   readonly live?: boolean | ChatHandlerAdminConsoleLiveOptions;
+  /**
+   * Where and how the console shows message times (ADR-0058): `show: 'all'` by default, the other
+   * fields as for the chat. A bad value stops the route from loading.
+   */
+  readonly times?: boolean | "live" | "all" | MessageTimes;
 }
 /** One server error, as `onError` receives it. */
 interface ChatErrorReport {
@@ -2579,7 +2604,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatConsoleAction, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleLiveOptions, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFallback, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, ImportOnReturnOptions, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatConsoleAction, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleLiveOptions, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFallback, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, ImportOnReturnOptions, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, MessageTimes, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { ChatAttachments, ChatConfig, ChatForm, ChatFormField, ChatFormOption, ChatHumanCheck, ChatLook, ChatStyles, ChatWidget, FormFieldErrors, FormFieldType, FormPurpose, Link, LinkProps, PresetName, ThemeVariants, ToolRendererProps, ToolRenderers, ToolResults, ToolResultsProps } from "./tool-results.js";

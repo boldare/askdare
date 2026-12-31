@@ -18,6 +18,7 @@ import type { ProtocolEvent } from '../protocol/events';
 import { decodeEvent, SseParser } from '../protocol/sse';
 import { createIdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
+import { resolveTimes } from '../times/options';
 import { defineTool } from '../tools/define-tool';
 import { HANDOFF, handoffOutput } from '../tools/handoff';
 import {
@@ -1360,6 +1361,25 @@ describe('roles and a bot scope (ADR-0034)', () => {
     expect(secret).toMatchObject({ role: 'owner', scoped: false });
   });
 
+  it('says where and how messages show times, all of them by default (ADR-0058)', async () => {
+    const timesOf = async (handler: RequestHandler): Promise<unknown> =>
+      (
+        (await (
+          await handler(post('/admin/api/session', { secret: ADMIN_SECRET }))
+        ).json()) as Record<string, unknown>
+      )['times'];
+    expect(await timesOf(setup().handler)).toEqual({
+      show: 'all',
+      messages: 'group',
+      days: true,
+      groupMinutes: 5,
+      clock: 'auto',
+    });
+    const set = { show: 'live', messages: 'hover', days: false, groupMinutes: 10, clock: '24h' };
+    const times = resolveTimes(set, 'admin.console.times', 'all');
+    expect(await timesOf(setup({ console: { times } }).handler)).toEqual(set);
+  });
+
   it('keeps the 0.7 allow list working, as developers', async () => {
     const { handler } = setup({ console: { allow: ['owner-1'], dashboard } });
     const user = await signInAs(handler, 'owner-1');
@@ -2247,9 +2267,14 @@ describe("a live chat's messages in a review (ADR-0055, decision 3)", () => {
     const { transcript = [] } = await review(handler, id);
     expect(transcript.map((turn) => turn['live'])).toEqual([
       [
-        { author: 'visitor', text: 'Written to the team' },
-        { author: 'person', text: 'Hello, how can I help?', name: 'Anna' },
-        { author: 'visitor', text: 'Thanks!' },
+        { author: 'visitor', text: 'Written to the team', at: expect.any(Number) },
+        {
+          author: 'person',
+          text: 'Hello, how can I help?',
+          name: 'Anna',
+          at: expect.any(Number),
+        },
+        { author: 'visitor', text: 'Thanks!', at: expect.any(Number) },
       ],
       undefined,
     ]);
@@ -2271,5 +2296,36 @@ describe("a live chat's messages in a review (ADR-0055, decision 3)", () => {
     ]);
     expect(messages[1]).toMatchObject({ handoff: 'ended' });
     expect(JSON.stringify(messages)).not.toContain('reason');
+  });
+
+  it('sends the time the store wrote each message, in both reviews (ADR-0058)', async () => {
+    const STORED = AT - 3_600_000;
+    const recorded = setup({ bots: [helpdesk], transcripts: true });
+    const plain = setup({ bots: [helpdesk] });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(STORED);
+    const recordedId = await liveConversation(recorded.conversations);
+    const id = await liveConversation(plain.conversations);
+    clock.mockRestore();
+    const { messages = [] } = await review(plain.handler, id);
+    expect(messages.map((message) => message['at'])).toEqual(messages.map(() => STORED));
+    await recorded.store.recordTranscript({
+      bot: 'helpdesk',
+      conversationId: recordedId,
+      visitor: 'v_1',
+      at: AT,
+      source: 'chat',
+      version: 'default',
+      itemId: 'itm_a1',
+      input: 'I want a person',
+      attachments: 0,
+      answer: 'Someone will join.',
+      citations: [],
+      reason: 'completed',
+    });
+    const { transcript = [] } = await review(recorded.handler, recordedId);
+    // The record keeps its own time, and each live entry has its message's.
+    expect(transcript[0]?.['at']).toBe(AT);
+    const live = (transcript[0]?.['live'] ?? []) as { readonly at?: number }[];
+    expect(live.map((entry) => entry.at)).toEqual([STORED, STORED, STORED]);
   });
 });

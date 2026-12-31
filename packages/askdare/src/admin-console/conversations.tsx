@@ -5,6 +5,7 @@
  * deletes by reference from it (ADR-0034, decision 2).
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ResolvedTimes } from '../times/options';
 import { call } from './api';
 import type { DraftSource } from './draft-dialog';
 import { type Message, Thread } from './thread';
@@ -50,10 +51,10 @@ interface TranscriptTurn extends Markers {
   readonly rated?: 'down' | undefined;
   readonly comment?: string | undefined;
   /** A live chat's messages after this answer: the team's, and the visitor's to them (ADR-0044). */
-  readonly live?: readonly (
+  readonly live?: readonly ((
     | { readonly author: 'person'; readonly text: string; readonly name?: string | undefined }
     | { readonly author: 'visitor'; readonly text: string }
-  )[];
+  ) & { readonly at?: number | undefined })[];
 }
 interface Review {
   /** `console` for the playground's conversations, whose handoffs were never delivered. */
@@ -63,6 +64,7 @@ interface Review {
   readonly messages?: readonly (Markers & {
     readonly role: 'user' | 'assistant';
     readonly text: string;
+    readonly at?: number | undefined;
     readonly attachments?: number;
     readonly citations?: readonly Citation[];
     readonly rated?: 'down' | undefined;
@@ -97,6 +99,8 @@ function threadOf(review: Review): Message[] {
       {
         role: 'assistant',
         text: turn.answer ?? '',
+        // A record has one time for its turn.
+        at: turn.at,
         // Redacted answers too (ADR-0045); a withheld one has no text.
         ai: Boolean(turn.answer),
         model: turn.model,
@@ -113,8 +117,14 @@ function threadOf(review: Review): Message[] {
       ...(turn.live ?? []).map(
         (message): Message =>
           message.author === 'visitor'
-            ? { role: 'user', text: message.text, author: 'visitor' }
-            : { role: 'assistant', text: message.text, author: 'person', name: message.name },
+            ? { role: 'user', text: message.text, author: 'visitor', at: message.at }
+            : {
+                role: 'assistant',
+                text: message.text,
+                author: 'person',
+                name: message.name,
+                at: message.at,
+              },
       ),
     ]);
   }
@@ -202,6 +212,7 @@ function ReviewPane(props: {
   readonly onDeleted?: (() => void) | undefined;
   /** Each bot's language, for drafts: a `reviewer` and up may draft a test case from a 👎. */
   readonly languages?: Readonly<Record<string, string>> | undefined;
+  readonly times?: ResolvedTimes | undefined;
 }) {
   const [review, setReview] = useState<Review>();
   /** The 👎 answer a draft is open for, by its place in the thread. */
@@ -295,6 +306,7 @@ function ReviewPane(props: {
             messages={messages}
             fromConsole={review.source === 'console'}
             onDraft={languages && bot ? setDrafting : undefined}
+            times={props.times}
           />
         ) : (
           <Empty title="Nothing is stored for this conversation" icon="inbox">
@@ -334,6 +346,8 @@ export function Conversations(props: {
   readonly canDelete?: boolean | undefined;
   /** Each bot's language: with it, a 👎 answer offers a draft test case (ADR-0035, decision 2). */
   readonly languages?: Readonly<Record<string, string>> | undefined;
+  /** Where and how a review shows message times (`admin.console.times`). */
+  readonly times?: ResolvedTimes | undefined;
 }) {
   const [filters, setFilters] = useState<Filters>({
     bot: props.scoped ? (props.bots[0] ?? '') : '',
@@ -544,6 +558,7 @@ export function Conversations(props: {
           summary={items?.find((item) => item.reference === open)}
           onClose={() => review(undefined)}
           languages={props.languages}
+          times={props.times}
           onDeleted={
             props.canDelete
               ? () => {

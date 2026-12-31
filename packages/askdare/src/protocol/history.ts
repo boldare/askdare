@@ -63,6 +63,11 @@ export interface HistoryMessage {
    * message, the visitor's, an answer or a person's. The chat shows each as a line of its own.
    */
   readonly notices?: readonly LiveNotice[] | undefined;
+  /**
+   * When the conversation store wrote the message, in epoch milliseconds (ADR-0058). Absent when
+   * the store doesn't know, as with OpenAI Conversations and an imported conversation.
+   */
+  readonly at?: number | undefined;
 }
 
 /**

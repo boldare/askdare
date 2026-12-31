@@ -26,6 +26,7 @@ import type { DoctorCheck, DoctorReport } from '../protocol/doctor';
 import { EVAL_PROTOCOL } from '../protocol/eval';
 import type { HistoryMessage } from '../protocol/history';
 import type { AdminGrant } from '../security/tokens';
+import { type ResolvedTimes, resolveTimes } from '../times/options';
 import { transcriptModels } from './admin-models';
 import type { AdminWriter } from './admin-records';
 import {
@@ -84,6 +85,8 @@ export interface AdminConsoleConfig {
   readonly secret: () => string | undefined;
   /** Imports the generated module, so apps without the console never evaluate it. */
   readonly assets: () => Promise<ConsoleAssets>;
+  /** `admin.console.times` (ADR-0058), checked. Without it, the defaults with `show: 'all'`. */
+  readonly times?: ResolvedTimes | undefined;
 }
 
 export interface AdminHandlerConfig {
@@ -499,6 +502,7 @@ export function createAdminConsole(
 ): (request: Request, path: string, method: string) => Promise<Response> {
   const { config, admin, report, findBot } = dependencies;
   const consoleConfig = dependencies.console;
+  const times = consoleConfig.times ?? resolveTimes(undefined, 'admin.console.times', 'all');
   const writer = admin.writer;
   const dashboard = consoleConfig.dashboard;
   /** `allow` read once, on the console's first request (ADR-0034, decision 4). */
@@ -720,6 +724,13 @@ export function createAdminConsole(
       store: writer ? { name: writer.store.name, transcripts: writer.transcripts } : null,
       retentionDays: admin.retentionDays,
       dashboard: dashboard !== undefined && writer !== undefined,
+      times: {
+        show: times.show,
+        messages: times.messages,
+        days: times.days,
+        groupMinutes: times.groupMinutes,
+        clock: times.clock,
+      },
       ...(live && liveBots.length > 0
         ? {
             live: {
@@ -1143,9 +1154,10 @@ export function createAdminConsole(
       );
       // A live chat's messages, a person's and the visitor's to them, have no record: each goes
       // after the recorded answer before it.
-      type LiveMessage =
+      type LiveMessage = (
         | { readonly author: 'person'; readonly text: string; readonly name?: string }
-        | { readonly author: 'visitor'; readonly text: string };
+        | { readonly author: 'visitor'; readonly text: string }
+      ) & { readonly at?: number };
       const liveAfter = new Map<string, LiveMessage[]>();
       const recorded = new Set(records.flatMap((record) => (record.itemId ? [record.itemId] : [])));
       let after: string | undefined;
@@ -1154,15 +1166,17 @@ export function createAdminConsole(
           after = message.id;
           continue;
         }
+        const at = message.at === undefined ? {} : { at: message.at };
         const entry: LiveMessage | undefined =
           message.author === 'person'
             ? {
                 author: 'person',
                 text: message.text,
                 ...(message.name ? { name: message.name } : {}),
+                ...at,
               }
             : toPerson?.has(message.id)
-              ? { author: 'visitor', text: message.text }
+              ? { author: 'visitor', text: message.text, ...at }
               : undefined;
         if (entry && after !== undefined) {
           const list = liveAfter.get(after) ?? [];
@@ -1213,6 +1227,7 @@ export function createAdminConsole(
         citations: message.citations,
         ...reviewMarkers(message, history.toPerson),
         ...(message.role === 'assistant' && !message.author ? rated.marks.get(message.id) : {}),
+        ...(message.at === undefined ? {} : { at: message.at }),
       })),
       ...(rated.signedIn ? { signedIn: true } : {}),
     });
@@ -1367,6 +1382,7 @@ export function createAdminConsole(
       citations: message.citations,
       ...reviewMarkers(message, page.toPerson),
       ...(message.notices?.length ? { notices: message.notices } : {}),
+      ...(message.at === undefined ? {} : { at: message.at }),
       ...(asked
         ? { asked: { reason: asked.reason, ...(asked.summary ? { summary: asked.summary } : {}) } }
         : {}),

@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import { resolveTimes } from './options';
+
+const OPTION = 'admin.console.times';
+const DEFAULTS = { messages: 'group', days: true, groupMinutes: 5, clock: 'auto' } as const;
+
+describe('resolveTimes', () => {
+  it('gives the defaults with the given show when unset', () => {
+    expect(resolveTimes(undefined, OPTION, 'all')).toEqual({ show: 'all', ...DEFAULTS });
+    expect(resolveTimes(undefined, 'widget.times', 'live')).toEqual({ show: 'live', ...DEFAULTS });
+  });
+
+  it('reads true, false, live and all as where times show', () => {
+    expect(resolveTimes(true, OPTION, 'live')).toEqual({ show: 'all', ...DEFAULTS });
+    expect(resolveTimes('all', OPTION, 'live')).toEqual({ show: 'all', ...DEFAULTS });
+    expect(resolveTimes('live', OPTION, 'all')).toEqual({ show: 'live', ...DEFAULTS });
+    expect(resolveTimes(false, OPTION, 'all')).toEqual({ show: false, ...DEFAULTS });
+  });
+
+  it('overrides the defaults key by key, with show: true as all', () => {
+    expect(resolveTimes({ messages: 'each', clock: '24h' }, OPTION, 'all')).toEqual({
+      ...DEFAULTS,
+      show: 'all',
+      messages: 'each',
+      clock: '24h',
+    });
+    expect(
+      resolveTimes(
+        { show: true, messages: false, days: false, groupMinutes: 60, clock: '12h' },
+        OPTION,
+        'live',
+      ),
+    ).toEqual({ show: 'all', messages: false, days: false, groupMinutes: 60, clock: '12h' });
+    expect(resolveTimes({ show: false, messages: 'hover' }, OPTION, 'all')).toMatchObject({
+      show: false,
+      messages: 'hover',
+    });
+    expect(resolveTimes({ show: 'live', groupMinutes: 1 }, OPTION, 'all')).toMatchObject({
+      show: 'live',
+      groupMinutes: 1,
+    });
+    expect(resolveTimes({ show: undefined }, OPTION, 'live')).toEqual({
+      show: 'live',
+      ...DEFAULTS,
+    });
+  });
+
+  it.each([
+    [null, `[askdare] ${OPTION} must be true, false, 'live', 'all' or an object of options.`],
+    ['each', `[askdare] ${OPTION} must be true, false, 'live', 'all' or an object of options.`],
+    [5, `[askdare] ${OPTION} must be true, false, 'live', 'all' or an object of options.`],
+    [[], `[askdare] ${OPTION} must be true, false, 'live', 'all' or an object of options.`],
+    [
+      { format: 'short' },
+      `[askdare] ${OPTION}.format is not an option. The options are show, messages, days, groupMinutes, clock.`,
+    ],
+    [{ show: 'some' }, `[askdare] ${OPTION}.show must be true, false, 'live' or 'all'.`],
+    [{ show: null }, `[askdare] ${OPTION}.show must be true, false, 'live' or 'all'.`],
+    [{ messages: true }, `[askdare] ${OPTION}.messages must be 'group', 'each', 'hover' or false.`],
+    [{ days: 'yes' }, `[askdare] ${OPTION}.days must be true or false.`],
+    [{ days: null }, `[askdare] ${OPTION}.days must be true or false.`],
+    [{ groupMinutes: 0 }, `[askdare] ${OPTION}.groupMinutes must be a whole number from 1 to 60.`],
+    [{ groupMinutes: 61 }, `[askdare] ${OPTION}.groupMinutes must be a whole number from 1 to 60.`],
+    [
+      { groupMinutes: 2.5 },
+      `[askdare] ${OPTION}.groupMinutes must be a whole number from 1 to 60.`,
+    ],
+    [
+      { groupMinutes: '5' },
+      `[askdare] ${OPTION}.groupMinutes must be a whole number from 1 to 60.`,
+    ],
+    [{ clock: '12' }, `[askdare] ${OPTION}.clock must be 'auto', '12h' or '24h'.`],
+  ])('refuses %j with a TypeError that names the option', (value, message) => {
+    const resolve = (): unknown => resolveTimes(value, OPTION, 'all');
+    expect(resolve).toThrow(TypeError);
+    expect(resolve).toThrow(message);
+  });
+});

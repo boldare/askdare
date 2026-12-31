@@ -2,6 +2,8 @@
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fullTime } from '../times/format';
+import { resolveTimes } from '../times/options';
 import { setToken } from './api';
 import { Live, startLive } from './live';
 import { forgetAll } from './live-memory';
@@ -121,6 +123,7 @@ beforeEach(() => {
                 author: 'person',
                 name: 'Tom',
                 text: String(body['text']),
+                at: serverNow(),
               }),
             ]);
             list = list.map((item) =>
@@ -560,6 +563,147 @@ describe('the Live view: replies', () => {
       expect(text()).not.toContain('already answering');
     }
     expect(sent('live-reply').map((call) => call.body['target'])).toEqual(['b', 'c']);
+  });
+});
+
+describe('the Live view: message times (ADR-0058)', () => {
+  // Local times, so the days and the clock don't depend on the runner's time zone.
+  const at = (day: number, hours: number, minutes: number): number =>
+    new Date(2026, 11, day, hours, minutes).getTime();
+  const withTimes = (): SessionView => ({
+    ...sessionOf(),
+    times: resolveTimes(undefined, 'admin.console.times', 'all'),
+  });
+  const items = (): HTMLLIElement[] => [...root.querySelectorAll<HTMLLIElement>('.ac-thread > li')];
+  /** Each message's day label and visible time, in order. */
+  const shown = (): [string | undefined, string | undefined][] =>
+    items().map((item) => [
+      item.querySelector('.ac-day-label')?.textContent ?? undefined,
+      item.querySelector('.ac-msg-time [aria-hidden]')?.textContent?.replace(/\s/g, ' ') ??
+        undefined,
+    ]);
+
+  beforeEach(() => {
+    vi.setSystemTime(new Date(2026, 11, 31, 14, 30));
+  });
+
+  it('shows a day per separator and one time under each group, with the full date for screen readers', async () => {
+    list = [entry('a', 'waiting')];
+    threads.set('a', [
+      message('m1', { at: at(30, 18, 0) }),
+      message('m2', { role: 'assistant', text: 'An answer.', at: at(30, 18, 1) }),
+      message('m3', { at: at(31, 14, 5) }),
+      message('m4', { at: at(31, 14, 7) }),
+      message('m5', { role: 'assistant', text: 'No time.' }),
+    ]);
+    await show(withTimes());
+    await open('a');
+    expect(items()).toHaveLength(5);
+    expect(shown()).toEqual([
+      ['Yesterday', '6:00 PM'],
+      [undefined, '6:01 PM'],
+      ['Today', undefined],
+      [undefined, '2:07 PM'],
+      [undefined, undefined],
+    ]);
+    // The label is the first part of the day's first message.
+    expect(items()[0]?.firstElementChild?.className).toBe('ac-day');
+    const time = items()[3]?.querySelector('.ac-msg-time time');
+    expect(time?.getAttribute('datetime')).toBe(new Date(at(31, 14, 7)).toISOString());
+    expect(time?.getAttribute('tabindex')).toBe('0');
+    expect(time?.querySelector('.ac-sr')?.textContent).toBe(fullTime(at(31, 14, 7), 'en', 'auto'));
+    expect(time?.querySelector('.ac-sr')?.textContent).toMatch(/^Thursday, December 31, 2026/);
+    // The message without a time has none, and no separator.
+    expect(items()[4]?.querySelector('time, .ac-day')).toBeNull();
+  });
+
+  it('keeps groups and separators right when an older page comes in above', async () => {
+    list = [entry('a', 'waiting')];
+    threads.set('a', [
+      message('m3', { at: at(31, 14, 3) }),
+      message('m4', { role: 'assistant', text: 'An answer.', at: at(31, 14, 4) }),
+    ]);
+    older.set('a', [
+      message('m1', { role: 'assistant', text: 'Hello.', at: at(30, 18, 0) }),
+      message('m2', { at: at(31, 14, 1) }),
+    ]);
+    await show(withTimes());
+    await open('a');
+    // All from today: no separator.
+    expect(shown()).toEqual([
+      [undefined, '2:03 PM'],
+      [undefined, '2:04 PM'],
+    ]);
+    await act(() => button('Load earlier messages')?.click());
+    await settle();
+    // The visitor's m2 and m3 are one group across the two pages, with one time.
+    expect(shown()).toEqual([
+      ['Yesterday', '6:00 PM'],
+      ['Today', undefined],
+      [undefined, '2:03 PM'],
+      [undefined, '2:04 PM'],
+    ]);
+  });
+
+  it('shows the time of a reply that comes in the poll after stored, and announces no time', async () => {
+    list = [entry('a', 'live', { by: 'Tom' })];
+    threads.set('a', [
+      message('m1', { at: at(31, 14, 25) }),
+      message('m2', {
+        role: 'assistant',
+        author: 'person',
+        name: 'Tom',
+        text: 'Hello.',
+        at: at(31, 14, 28),
+      }),
+    ]);
+    await show(withTimes());
+    await open('a');
+    expect(shown()).toEqual([
+      [undefined, '2:25 PM'],
+      [undefined, '2:28 PM'],
+    ]);
+    await type('How can I help?');
+    await press();
+    // Tom's two messages are one group now: only the reply has a time.
+    expect(shown()).toEqual([
+      [undefined, '2:25 PM'],
+      [undefined, undefined],
+      [undefined, '2:30 PM'],
+    ]);
+    const region = root.querySelector('p.ac-sr[role="status"]');
+    expect(region?.textContent).toBe('Tom: How can I help?');
+    expect(root.querySelector('.ac-live-notices')?.textContent).toBe('');
+  });
+
+  it('follows clock and show, and keeps the lines’ times in every mode', async () => {
+    list = [entry('a', 'waiting')];
+    threads.set('a', [
+      message('m1', { role: 'assistant', text: 'An answer.', at: at(31, 14, 0) }),
+      message('m2', {
+        at: at(31, 14, 5),
+        notices: [{ state: 'waiting', at: at(31, 14, 5) }],
+      }),
+      message('m3', { author: 'visitor', text: 'Still there?', at: at(31, 14, 6) }),
+    ]);
+    await show({
+      ...sessionOf(),
+      times: resolveTimes({ show: 'live', clock: '24h' }, 'admin.console.times', 'all'),
+    });
+    await open('a');
+    // Only the live chat's message has a time, on the 24-hour clock, as the line has.
+    expect(shown()).toEqual([
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, '14:06'],
+    ]);
+    expect(root.querySelector('.ac-live-line time')?.textContent).toBe('14:05');
+    poll.stop();
+    render(null, root);
+    await show({ ...sessionOf(), times: resolveTimes(false, 'admin.console.times', 'all') });
+    await open('a');
+    expect(root.querySelector('.ac-msg-time')).toBeNull();
+    expect(root.querySelector('.ac-live-line time')?.textContent).toMatch(/^2:05\sPM$/);
   });
 });
 

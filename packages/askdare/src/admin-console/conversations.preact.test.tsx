@@ -2,6 +2,7 @@
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveTimes } from '../times/options';
 import { Conversations } from './conversations';
 
 // An owner deletes a conversation from its review (0.8-a2, ADR-0034 decision 2), after a
@@ -23,10 +24,13 @@ let root: HTMLElement;
 let calls: { action: string; body: unknown }[];
 let answerDelete: () => Response;
 let transcript: readonly object[];
+/** A review from the conversation store's history, in place of transcript records. */
+let history: readonly object[] | undefined;
 
 beforeEach(() => {
   calls = [];
   transcript = [{ input: 'Delete my data', answer: 'Sure.', at: 1 }];
+  history = undefined;
   answerDelete = () => new Response(null, { status: 204 });
   // happy-dom's dialog may lack the modal methods: enough of them to open and close it.
   const proto = HTMLDialogElement.prototype as { showModal?: () => void; close?: () => void };
@@ -45,7 +49,7 @@ beforeEach(() => {
         return Response.json({ items: [item('ref-a'), item('ref-b')] });
       }
       if (action === 'conversation') {
-        return Response.json({ transcript });
+        return Response.json(history ? { messages: history } : { transcript });
       }
       if (action === 'delete-conversation') return answerDelete();
       return Response.json(
@@ -84,6 +88,81 @@ async function click(element: HTMLElement | undefined): Promise<void> {
   await act(() => element?.click());
   await settle();
 }
+
+describe('message times in the review (ADR-0058)', () => {
+  // Local times, so the days and the clock don't depend on the runner's time zone.
+  const at = (day: number, hours: number, minutes: number): number =>
+    new Date(2026, 11, day, hours, minutes).getTime();
+  const times = resolveTimes(undefined, 'admin.console.times', 'all');
+
+  beforeEach(() => {
+    vi.setSystemTime(new Date(2026, 11, 31, 14, 30));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function review(): Promise<HTMLLIElement[]> {
+    await act(() => {
+      render(
+        <Conversations retentionDays={30} bots={['support']} scoped={false} times={times} />,
+        root,
+      );
+    });
+    await settle();
+    await click(root.querySelectorAll<HTMLButtonElement>('tbody button')[0]);
+    return [...root.querySelectorAll<HTMLLIElement>('section.ac-review .ac-thread > li')];
+  }
+  const shown = (items: readonly HTMLLIElement[]) =>
+    items.map((item) => [
+      item.querySelector('.ac-day-label')?.textContent ?? undefined,
+      item.querySelector('.ac-msg-time time')?.getAttribute('datetime') ?? undefined,
+    ]);
+  const iso = (time: number): string => new Date(time).toISOString();
+
+  it("gives a turn's visitor message and answer the record's time, and each live entry its own", async () => {
+    transcript = [
+      {
+        input: 'I want a person',
+        answer: 'Someone from the team will join.',
+        at: at(30, 18, 0),
+        itemId: 'msg_1',
+        live: [
+          { author: 'visitor', text: 'Written to the team', at: at(31, 14, 1) },
+          { author: 'person', text: 'Hello, how can I help?', name: 'Anna', at: at(31, 14, 2) },
+          { author: 'person', text: 'Still there?', name: 'Anna', at: at(31, 14, 4) },
+        ],
+      },
+    ];
+    const items = await review();
+    expect(items).toHaveLength(5);
+    expect(shown(items)).toEqual([
+      ['Yesterday', iso(at(30, 18, 0))],
+      [undefined, iso(at(30, 18, 0))],
+      ['Today', iso(at(31, 14, 1))],
+      [undefined, undefined],
+      [undefined, iso(at(31, 14, 4))],
+    ]);
+    expect(items[4]?.querySelector('.ac-msg-time .ac-sr')?.textContent).toMatch(
+      /^Thursday, December 31, 2026\D+2:04\sPM$/,
+    );
+  });
+
+  it('shows the times of a review from history, and none for messages without one', async () => {
+    history = [
+      { role: 'user', text: 'Hi', at: at(31, 9, 0) },
+      { role: 'assistant', text: 'Hello.', at: at(31, 9, 1) },
+      { role: 'user', text: 'From an older store' },
+    ];
+    const items = await review();
+    // All from today: no separator.
+    expect(shown(items)).toEqual([
+      [undefined, iso(at(31, 9, 0))],
+      [undefined, iso(at(31, 9, 1))],
+      [undefined, undefined],
+    ]);
+  });
+});
 
 describe('the review of an answer', () => {
   it('says which answers are AI-generated, and names the model when known (ADR-0045)', async () => {
@@ -199,12 +278,13 @@ describe("a live chat's messages in the review (ADR-0055, decision 3)", () => {
       item.querySelector('.ac-meta')?.textContent?.trim(),
       item.querySelector('.ac-bubble')?.textContent?.trim(),
     ]);
+    // The meta line names the author only: times go under messages (ADR-0058).
     expect(thread).toEqual([
-      [expect.stringMatching(/^Visitor · /), 'I want a person'],
+      ['Visitor', 'I want a person'],
       [expect.stringMatching(/^Bot/), 'Someone from the team will join.'],
       ['Visitor', 'Written to the team'],
       ['Team · Anna', 'Hello, how can I help?'],
-      [expect.stringMatching(/^Visitor · /), 'Back to the bot'],
+      ['Visitor', 'Back to the bot'],
       [expect.stringMatching(/^Bot/), 'A wrong answer.'],
     ]);
   });

@@ -1,6 +1,7 @@
 /** @jsxImportSource preact */
 import { render } from 'preact';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type ResolvedTimes, resolveTimes } from '../times/options';
 import { type Message, Thread } from './thread';
 
 // The playground's forms and handoffs (ADR-0032, "As built"): a form shows read-only, since it is
@@ -105,5 +106,77 @@ describe('the playground thread', () => {
     expect(view.querySelector('.ac-event-handoff')?.textContent).toBe(
       'Handoff ready to send (not delivered)',
     );
+  });
+});
+
+describe('message times in a thread (ADR-0058)', () => {
+  // Local times, so the days and the clock don't depend on the runner's time zone.
+  const at = (day: number, hours: number, minutes: number): number =>
+    new Date(2026, 11, day, hours, minutes).getTime();
+  const timed: Message[] = [
+    { role: 'user', text: 'Hi', at: at(29, 9, 0) },
+    { role: 'assistant', text: 'Hello.', at: at(29, 9, 1) },
+    { role: 'error', text: 'The answer failed.', at: at(31, 14, 4) },
+    { role: 'user', text: 'Again', at: at(31, 14, 5) },
+  ];
+  const showTimes = (messages: readonly Message[], times: ResolvedTimes): HTMLElement => {
+    root = document.createElement('div');
+    document.body.append(root);
+    render(<Thread label="Test" messages={messages} times={times} />, root);
+    return root;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 31, 14, 30));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows nothing about times without the option, as in the playground, and no date beside the author', () => {
+    const view = show(timed);
+    expect(view.querySelector('time, .ac-day, .ac-msg-time')).toBeNull();
+    expect([...view.querySelectorAll('.ac-meta')].map((meta) => meta.textContent)).toEqual([
+      'Visitor',
+      'Bot',
+      'Visitor',
+    ]);
+  });
+
+  it('gives an error no time and no separator', () => {
+    const view = showTimes(timed, resolveTimes({ messages: 'each' }, 'times', 'all'));
+    const items = [...view.querySelectorAll('.ac-thread > li')];
+    expect(items).toHaveLength(4);
+    expect(items.map((item) => item.querySelector('.ac-day-label')?.textContent)).toEqual([
+      'December 29, 2026',
+      undefined,
+      undefined,
+      'Today',
+    ]);
+    expect(items.map((item) => item.querySelectorAll('.ac-msg-time').length)).toEqual([1, 1, 0, 1]);
+  });
+
+  it('renders a hover time in its place, under the class that hides it only from the eye', () => {
+    const view = showTimes(timed, resolveTimes({ messages: 'hover' }, 'times', 'all'));
+    const times = [...view.querySelectorAll('.ac-msg-time')];
+    expect(times).toHaveLength(3);
+    for (const time of times) {
+      // console.css gives the class opacity: 0, until the message is pointed at or focused.
+      expect(time.classList.contains('ac-msg-time-hover')).toBe(true);
+      expect(time.querySelector('time .ac-sr')?.textContent).toMatch(/2026/);
+    }
+  });
+
+  it('shows the 24-hour clock with clock: 24h, and none with messages: false', () => {
+    const view = showTimes(timed, resolveTimes({ clock: '24h' }, 'times', 'all'));
+    expect(
+      [...view.querySelectorAll('.ac-msg-time [aria-hidden]')].map((time) => time.textContent),
+    ).toEqual(['09:00', '09:01', '14:05']);
+    render(null, root);
+    root.remove();
+    const none = showTimes(timed, resolveTimes({ messages: false }, 'times', 'all'));
+    expect(none.querySelector('.ac-msg-time')).toBeNull();
+    expect(none.querySelectorAll('.ac-day')).toHaveLength(2);
   });
 });

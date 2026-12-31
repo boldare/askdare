@@ -386,12 +386,14 @@ const HISTORY_MESSAGE = object({
     1,
     MAX_NOTICES,
   ),
+  // When the store wrote the message (ADR-0058).
+  'at?': is((value) => integer(value, 1)),
 });
 
 /**
  * One history message. A person's is an answer with text only, and only it may have a name and a
  * picture: the fields kept are the five every message has, `author`, maybe `name` and `avatar`,
- * and the notices any message may have.
+ * and the notices and time any message may have.
  */
 const historyMessage: Parse = (value) => {
   const message = HISTORY_MESSAGE(value) as HistoryMessage | undefined;
@@ -400,7 +402,7 @@ const historyMessage: Parse = (value) => {
       ? message.role === 'assistant' &&
         message.citations.length + message.attachments === 0 &&
         Object.keys(message).every((key) =>
-          /^(id|role|text|citations|attachments|author|name|avatar|notices)$/.test(key),
+          /^(id|role|text|citations|attachments|author|name|avatar|notices|at)$/.test(key),
         )
       : !('name' in message || 'avatar' in message))
     ? message

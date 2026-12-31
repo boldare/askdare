@@ -644,6 +644,7 @@ describe('the three setups of decision 1', () => {
           attachments: 0,
           author: 'person',
           ...(names ? { name: 'Anna Kowalska' } : {}),
+          at: expect.any(Number),
         },
       ]);
     }

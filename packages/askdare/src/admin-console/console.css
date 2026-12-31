@@ -1177,6 +1177,86 @@ input[aria-invalid="true"] {
   margin-top: 4px;
 }
 
+/*
+ * Message times (ADR-0058), muted as a live chat's lines are. A day's first message spans the
+ * thread, so its label centers across it, and its other parts keep the message's width.
+ */
+.ac-msg-day {
+  justify-self: stretch;
+  max-width: none;
+}
+
+.ac-msg-day > :not(.ac-day) {
+  max-width: min(46rem, 100%);
+}
+
+.ac-msg-user.ac-msg-day > :not(.ac-day) {
+  max-width: min(36rem, 90%);
+}
+
+.ac-day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-self: stretch;
+  margin: 8px 0 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.ac-day::before,
+.ac-day::after {
+  flex: 1;
+  border-top: 1px solid var(--line);
+  content: "";
+}
+
+.ac-msg-time {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+/* One width, wider than "12:59 PM", as the lines' times have, so the layout doesn't follow the clock. */
+.ac-msg-time time {
+  position: relative;
+  display: inline-block;
+  min-inline-size: 5em;
+}
+
+.ac-msg-user .ac-msg-time time {
+  text-align: end;
+}
+
+/* The full date and time: always read by screen readers, shown on hover, focus or a tap. */
+.ac-msg-time time:is(:hover, :focus) .ac-msg-full {
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 1;
+  width: auto;
+  height: auto;
+  padding: 4px 8px;
+  clip-path: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--solid);
+  box-shadow: var(--shadow);
+}
+
+.ac-msg-user .ac-msg-time time:is(:hover, :focus) .ac-msg-full {
+  right: 0;
+  left: auto;
+}
+
+/* `messages: 'hover'`: in its place and read, seen only on hover or focus. */
+.ac-msg-time-hover {
+  opacity: 0;
+}
+
+.ac-msg:is(:hover, :focus-within) .ac-msg-time-hover {
+  opacity: 1;
+}
+
 /* Answers as the chat renders them: Markdown turned into elements, never HTML. */
 .ac-md > :first-child {
   margin-top: 0;
@@ -2213,8 +2293,8 @@ input[aria-invalid="true"] {
 }
 
 /*
- * One width for every time, wider than the widest ("12:59 PM"), so the size of a line, and of a
- * picture's mask over its time, doesn't follow the clock.
+ * One width for every time, wider than the widest ("12:59 PM"), so the size of a line doesn't
+ * follow the clock, also in a picture that hides the time's text.
  */
 .ac-live-line time {
   display: inline-block;

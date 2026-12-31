@@ -667,6 +667,48 @@ describe('a live chat on the wire (ADR-0044)', () => {
   });
 });
 
+describe("a message's time on the wire (ADR-0058)", () => {
+  const PERSON = {
+    id: 'p1',
+    role: 'assistant',
+    text: 'Hi, I am Anna from the team.',
+    citations: [],
+    attachments: 0,
+    author: 'person',
+  };
+  const VISITOR = { id: 'u1', role: 'user', text: 'Hello', citations: [], attachments: 0 };
+  const TIMES = [
+    1,
+    Date.UTC(2026, 11, 31, 14, 5),
+    Number.MAX_SAFE_INTEGER,
+    Number.MAX_SAFE_INTEGER + 1,
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    '1',
+    null,
+    undefined,
+  ];
+
+  it('reads it on every message no more leniently than zod, and keeps it', () => {
+    for (const at of TIMES) {
+      for (const message of [VISITOR, MESSAGE, PERSON]) {
+        const value = { messages: [{ ...message, at }] };
+        expectNoMoreLenient(parseHistory(value), historyResponseSchema.safeParse(value), value);
+      }
+      const live = { state: 'live', messages: [{ ...PERSON, at }] };
+      expectNoMoreLenient(parseLive(live), liveResponseSchema.safeParse(live), live);
+    }
+    const page = { messages: [VISITOR, MESSAGE, PERSON].map((message) => ({ ...message, at: 7 })) };
+    expect(parseHistory(page)).toEqual(historyResponseSchema.parse(page));
+    expect(parseHistory(page)?.messages.map((message) => message.at)).toEqual([7, 7, 7]);
+    const live = { state: 'live', messages: [{ ...PERSON, at: 7 }] };
+    expect(parseLive(live)).toEqual(liveResponseSchema.parse(live));
+  });
+});
+
 describe("the site's words and the offer on the wire (ADR-0056)", () => {
   const link = { url: 'https://example.com/book?when=9', label: 'Book a call' };
   const words = { message: 'We answer on weekdays from 9:00.\nThank you!', link };
