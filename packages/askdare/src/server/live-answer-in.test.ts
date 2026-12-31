@@ -816,6 +816,14 @@ describe("a 'channel' bot in an app with the console (ADR-0057, decision 1)", ()
       // Sent again, it isn't taken for one on its way or stored.
       expect((await ask(handler, token, 'live-reply', body)).status).toBe(404);
       expect((await ask(handler, token, 'live-end', { reference, target })).status).toBe(404);
+      // A made-up console target is refused alike, so no end that never happened is reported.
+      const forged = `console:${'0'.repeat(32)}`;
+      expect((await ask(handler, token, 'live-reply', replyBody(reference, forged))).status).toBe(
+        404,
+      );
+      expect((await ask(handler, token, 'live-end', { reference, target: forged })).status).toBe(
+        404,
+      );
       expect(await ask(handler, token, 'live-done', { reference, target })).toEqual({
         status: 200,
         body: { outcome: 'gone' },
@@ -963,6 +971,20 @@ describe('a chat keeps the place it opened in (ADR-0057, decision 1)', () => {
       status: 200,
       body: { outcome: 'ended' },
     });
+    // The visitor talks to the bot again: the chat is over, not out of reach, and the page says so.
+    const { botId, resumeToken, auth } = visitor;
+    const again = post('/messages', { botId, resumeToken, text: 'Hi again' }, auth);
+    expect((await streamed(await after(again))).at(-1)?.type).not.toBe('error');
+    await settled();
+    for (const [action, body] of [
+      ['live-reply', replyBody(reference, target)],
+      ['live-end', { reference, target }],
+    ] as const) {
+      expect(await ask(after, token, action, body)).toEqual({
+        status: 200,
+        body: { outcome: 'ended' },
+      });
+    }
     expect(channel.calls).toEqual([]);
   });
 

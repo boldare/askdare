@@ -474,11 +474,14 @@ export function createLiveChats(config: LiveConfig): LiveChats {
   const consoleAnswers = (bot: Bot, target: string, record: LiveRecord | undefined): boolean =>
     forConsole(target) || (record ? record.channelOnly !== true : placeOf(bot)?.console === true);
   /**
-   * Whether the console may reply to the chat at `target` or end it. Without a note, only the
-   * request says which chat it is, so a console target is no proof: the bot's place decides.
+   * Whether the console may reply to the chat at `target` or end it. Only the request names the
+   * target, so a console target is no proof against a note that says the channel only, nor for a
+   * chat whose state is out of reach, where the bot's place decides.
    */
-  const consoleActs = (bot: Bot, target: string, record: LiveRecord | undefined): boolean =>
-    record ? consoleAnswers(bot, target, record) : placeOf(bot)?.console === true;
+  const consoleActs = (bot: Bot, target: string, { record, capped }: LiveScan): boolean => {
+    if (record) return record.channelOnly !== true;
+    return capped ? placeOf(bot)?.console === true : consoleAnswers(bot, target, undefined);
+  };
   /** A list write that never delays the visitor: it never rejects. */
   const background = (work: Promise<void> | undefined): void => {
     if (work) config.waitUntil?.(work);
@@ -1286,7 +1289,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             const info = await bounded(signal, conversations.info(conversationId, signal));
             if (!info || info.botId !== bot.id) return { kind: 'deleted', gone: !info };
             const found = await bounded(signal, scan(conversationId, { messages: false, signal }));
-            if (!consoleActs(bot, target, found.record)) return { kind: 'refused' };
+            if (!consoleActs(bot, target, found)) return { kind: 'refused' };
             const { record, expired, unknown } = await bounded(
               signal,
               settle(bot, conversationId, found, { expect: info.version }),
@@ -1405,7 +1408,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             const info = await bounded(signal, conversations.info(conversationId, signal));
             if (!info || info.botId !== bot.id) return { kind: 'deleted', gone: !info };
             const found = await bounded(signal, scan(conversationId, { messages: false, signal }));
-            if (!consoleActs(bot, target, found.record)) return { kind: 'refused' };
+            if (!consoleActs(bot, target, found)) return { kind: 'refused' };
             const { record, expired, unknown } = await bounded(
               signal,
               settle(bot, conversationId, found, { expect: info.version }),
