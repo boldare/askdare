@@ -551,16 +551,18 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         );
       }
       const { notice } = consoleLiveFor(consoleLive, place, config.onHandoff);
+      // With a channel in the app, answering there too is another way out.
+      const orBoth = config.liveChannel ? " Or set handoff.live.answerIn to 'both'." : '';
       // The console can't show contact details: askdare stores no form values (ADR-0031).
       if (bot.handoff?.form && !notice) {
         throw new TypeError(
-          `[askdare] Bot "${bot.id}" asks for contact details in a handoff form, but only the admin console answers its live chats, and nothing would receive them. Pass onHandoff, such as emailHandoff(), and leave admin.console.live.notify unset, or set admin.console.live.notify to a function.`,
+          `[askdare] Bot "${bot.id}" asks for contact details in a handoff form, but only the admin console answers its live chats, and nothing would receive them. Pass onHandoff, such as emailHandoff(), and leave admin.console.live.notify unset, or set admin.console.live.notify to a function.${orBoth}`,
         );
       }
       const message = bot.handoff?.unavailable?.form;
       if (message && !config.onLead && !config.onHandoff && !notice) {
         throw new TypeError(
-          `[askdare] Bot "${bot.id}" takes a message in the form "${message.name}" while nobody is available, but nothing would receive it. Pass onLead or onHandoff, or set admin.console.live.notify.`,
+          `[askdare] Bot "${bot.id}" takes a message in the form "${message.name}" while nobody is available, but nothing would receive it. Pass onLead or onHandoff, or set admin.console.live.notify.${orBoth}`,
         );
       }
     }

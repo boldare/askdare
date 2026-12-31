@@ -520,6 +520,10 @@ describe('the places a handler has set up (ADR-0057, decision 1)', () => {
     expect(() => makeHandler([formal], { channel })).toThrow(
       'Bot "support" asks for contact details in a handoff form, but only the admin console answers its live chats',
     );
+    // Only an app with a channel has the other way out.
+    const way = "Or set handoff.live.answerIn to 'both'.";
+    expect(() => makeHandler([formal], { channel })).toThrow(way);
+    expect(() => makeHandler([formal])).not.toThrow(way);
     expect(() => makeHandler([formal], { channel, onHandoff: async () => {} })).not.toThrow();
     // A bot both places answer keeps the channel's defaults: its thread tells the team.
     expect(() =>
@@ -773,6 +777,29 @@ describe("a 'channel' bot in an app with the console (ADR-0057, decision 1)", ()
     expect(errors).toEqual([]);
   });
 
+  it('keeps a chat that a handoff form opens in the channel, and asks for nobody in the console', async () => {
+    const channel = memoryLiveChannel({ secret: SIGNING });
+    const available = vi.fn(async () => true);
+    const bot = define('channel', { handoff: { form: 'contact', available }, forms: [contact] });
+    const handler = makeHandler([bot], { channel });
+    const visitor = await converse(handler);
+    const shown = await askForPerson(handler, visitor);
+    const asked = available.mock.calls.length;
+    expect(await submit(handler, visitor, shown.form?.handle ?? '', { email: EMAIL })).toEqual({
+      state: 'sent',
+      handoff: 'waiting',
+    });
+    expect(available).toHaveBeenCalledTimes(asked);
+    expect(opens(channel)).toHaveLength(1);
+    expect(await newest(visitor.conversationId)).toMatchObject({
+      state: 'waiting',
+      channelOnly: true,
+    });
+    expect((await live(handler, visitor)).state).toBe('waiting');
+    expect(await entries()).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
   it('answers 404 to a reply and an end from the console, with nothing stored, posted or reported', async () => {
     const channel = memoryLiveChannel({ secret: SIGNING });
     const handler = makeHandler([define('channel')], { channel });
@@ -784,10 +811,19 @@ describe("a 'channel' bot in an app with the console (ADR-0057, decision 1)", ()
     const before = await everything(visitor.conversationId);
     const calls = channel.calls.length;
     for (const state of ['waiting', 'live'] as const) {
-      expect((await ask(handler, token, 'live-reply', replyBody(reference, target))).status).toBe(
+      const body = replyBody(reference, target);
+      expect((await ask(handler, token, 'live-reply', body)).status).toBe(404);
+      // Sent again, it isn't taken for one on its way or stored.
+      expect((await ask(handler, token, 'live-reply', body)).status).toBe(404);
+      expect((await ask(handler, token, 'live-end', { reference, target })).status).toBe(404);
+      // A made-up console target is refused alike, so no end that never happened is reported.
+      const forged = `console:${'0'.repeat(32)}`;
+      expect((await ask(handler, token, 'live-reply', replyBody(reference, forged))).status).toBe(
         404,
       );
-      expect((await ask(handler, token, 'live-end', { reference, target })).status).toBe(404);
+      expect((await ask(handler, token, 'live-end', { reference, target: forged })).status).toBe(
+        404,
+      );
       expect(await ask(handler, token, 'live-done', { reference, target })).toEqual({
         status: 200,
         body: { outcome: 'gone' },
@@ -856,7 +892,12 @@ describe("a 'channel' bot in an app with the console (ADR-0057, decision 1)", ()
     const before = await everything(visitor.conversationId);
     expect((await ask(cold, token, 'live-reply', replyBody(reference, target))).status).toBe(404);
     expect((await ask(cold, token, 'live-end', { reference, target })).status).toBe(404);
+    // A made-up console target opens no way around it.
+    const forged = `console:${'0'.repeat(32)}`;
+    expect((await ask(cold, token, 'live-reply', replyBody(reference, forged))).status).toBe(404);
+    expect((await ask(cold, token, 'live-end', { reference, target: forged })).status).toBe(404);
     expect(await everything(visitor.conversationId)).toEqual(before);
+    expect(await entries()).toEqual([]);
     await fromChannel(cold, channel, target);
     expect(await newest(visitor.conversationId)).toMatchObject({
       state: 'live',
@@ -930,6 +971,20 @@ describe('a chat keeps the place it opened in (ADR-0057, decision 1)', () => {
       status: 200,
       body: { outcome: 'ended' },
     });
+    // The visitor talks to the bot again: the chat is over, not out of reach, and the page says so.
+    const { botId, resumeToken, auth } = visitor;
+    const again = post('/messages', { botId, resumeToken, text: 'Hi again' }, auth);
+    expect((await streamed(await after(again))).at(-1)?.type).not.toBe('error');
+    await settled();
+    for (const [action, body] of [
+      ['live-reply', replyBody(reference, target)],
+      ['live-end', { reference, target }],
+    ] as const) {
+      expect(await ask(after, token, action, body)).toEqual({
+        status: 200,
+        body: { outcome: 'ended' },
+      });
+    }
     expect(channel.calls).toEqual([]);
   });
 

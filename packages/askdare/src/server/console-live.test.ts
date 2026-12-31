@@ -1497,6 +1497,17 @@ describe('doctor and the warnings with handoff.live.answerIn (ADR-0057)', () => 
     expect(await warns([placed('console')])).toBe(false);
   });
 
+  it("runs no checks of a notice that a 'channel' bot never sends", async () => {
+    const diagnose = vi.fn(async () => [{ status: 'ok' as const, title: 'The mailbox works.' }]);
+    const notify: HandoffTransport = Object.assign(async () => {}, { diagnose });
+    const bots = [placed('channel'), placed('both', 'sales')];
+    const options = { channel: memoryLiveChannel(), live: { notify }, development: true };
+    const report = await doctor(makeHandler(bots, options));
+    const mailbox = { status: 'ok', title: 'The mailbox works.' };
+    expect(checksOf(report, 'sales')).toContainEqual(mailbox);
+    expect(checksOf(report)).not.toContainEqual(mailbox);
+  });
+
   it("runs the notice's checks for a 'console' bot in an app with a channel, once per transport", async () => {
     let runs = 0;
     const onHandoff: HandoffTransport = Object.assign(async () => {}, {
