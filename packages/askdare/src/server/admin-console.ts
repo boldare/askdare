@@ -65,6 +65,7 @@ import {
   type ConsoleLiveSettings,
   codeLiveSettings,
   liveSettingProblem,
+  readLiveSettings,
 } from './live-settings';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
 
@@ -1649,14 +1650,17 @@ export function createAdminConsole(
       message: `The admin store could not read or save the live chat settings: ${hookError(error)}.`,
     });
 
-  /** The stored records of `bots`, read from the store, never from this instance's last read. */
+  /**
+   * The stored records of `bots`, read from the store, never from this instance's last read, in
+   * calls of at most 100 bots.
+   */
   const storedSettings = async (
     settings: ConsoleLiveSettings,
     bots: readonly string[],
     request: Request,
   ): Promise<ReadonlyMap<string, AdminLiveSettingsRecord>> => {
     try {
-      const records = await settings.store.get(bots, readSignal(request));
+      const records = await readLiveSettings(settings.store, bots, readSignal(request));
       return new Map(records.map((record) => [record.bot, record]));
     } catch (error) {
       // A page that left is no failure of the store.

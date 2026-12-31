@@ -21,8 +21,24 @@ import { hookError } from './stream-turn';
 
 /** How often an instance reads the settings at most, as ADR-0040's list of bots. */
 export const LIVE_SETTINGS_FRESH_MS = 30_000;
-/** Bots one read asks for, as `AdminLiveSettings.get` takes them. */
+/** Bots one `AdminLiveSettings.get` may ask for. */
 const CHUNK = 100;
+
+/**
+ * The stored records of `bots`, any number of them, in calls of at most 100 bots, since a store
+ * refuses more. Internal.
+ */
+export async function readLiveSettings(
+  store: AdminLiveSettings,
+  bots: readonly string[],
+  signal: AbortSignal,
+): Promise<readonly AdminLiveSettingsRecord[]> {
+  const chunks: string[][] = [];
+  for (let start = 0; start < bots.length; start += CHUNK) {
+    chunks.push(bots.slice(start, start + CHUNK));
+  }
+  return (await Promise.all(chunks.map((chunk) => store.get(chunk, signal)))).flat();
+}
 
 /** A bot's live chat settings as they apply now. Internal. */
 export interface EffectiveLiveSettings {
@@ -190,13 +206,9 @@ export function createLiveSettings(config: {
   const read = async (live: AdminLiveSettings): Promise<void> => {
     const controller = new AbortController();
     const ids = bots.map((bot) => bot.id);
-    const answer = await settleWithin(AVAILABILITY_TIMEOUT_MS, async () => {
-      const chunks: string[][] = [];
-      for (let start = 0; start < ids.length; start += CHUNK) {
-        chunks.push(ids.slice(start, start + CHUNK));
-      }
-      return (await Promise.all(chunks.map((chunk) => live.get(chunk, controller.signal)))).flat();
-    });
+    const answer = await settleWithin(AVAILABILITY_TIMEOUT_MS, () =>
+      readLiveSettings(live, ids, controller.signal),
+    );
     controller.abort();
     const failed = (error: unknown): void => {
       onError(

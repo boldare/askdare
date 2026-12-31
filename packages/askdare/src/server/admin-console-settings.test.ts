@@ -2,7 +2,7 @@ import { SignJWT } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminLiveSettingsRecord, AdminStore } from '../admin/port';
-import { createBot } from '../bot/define-bot';
+import { type Bot, createBot } from '../bot/define-bot';
 import { memoryConversations } from '../conversations/memory';
 import type { ModelGateway } from '../gateway';
 import { createLimits } from '../limits/limits';
@@ -143,6 +143,8 @@ interface Options {
   readonly store?: AdminStore;
   /** A live channel beside the console. */
   readonly channel?: boolean;
+  /** Default: support, sales, billing and docs. */
+  readonly bots?: readonly Bot[];
 }
 
 function makeHandler(options: Options = {}): RequestHandler {
@@ -161,7 +163,7 @@ function makeHandler(options: Options = {}): RequestHandler {
   );
   return createRequestHandler({
     openaiFiles: () => gateway,
-    bots: [support, sales, billing, docs],
+    bots: options.bots ?? [support, sales, billing, docs],
     basePath: '/api/chat',
     assets,
     gateway: () => gateway,
@@ -418,6 +420,62 @@ describe('live-settings: what the console reads', () => {
     const read = await ask(handler, owner, 'live-settings', {});
     expect(read.body.bots[0].version).toBe(1);
     expect(read.body.bots[0].fields.names.value).toBe(false);
+  });
+
+  it('reads more than 100 live bots in calls of at most 100, for the console and doctor', async () => {
+    const many = Array.from({ length: 150 }, (_, n) =>
+      createBot({
+        id: `bot-${n}`,
+        model: 'test-model',
+        instructions: 'Help.',
+        handoff: { live: true },
+      }),
+    );
+    const base = memoryAdminStore();
+    const settings = base.liveSettings;
+    if (!settings) throw new Error('no settings');
+    const asked: number[] = [];
+    // The memory store refuses more than 100 bots, as every store does.
+    const counted: AdminStore = {
+      ...base,
+      liveSettings: {
+        ...settings,
+        get: (bots, signal) => {
+          asked.push(bots.length);
+          return settings.get(bots, signal);
+        },
+      },
+    };
+    await settings.put('bot-120', { waitMinutes: { value: 5, at: clock } }, 0);
+    const handler = makeHandler({ bots: many, store: counted });
+    const secret = (await signInWith(handler, { secret: ADMIN_SECRET })).token;
+    asked.length = 0;
+    const read = await ask(handler, secret, 'live-settings', {});
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body.bots).toHaveLength(150);
+    expect(read.body.bots[120]).toMatchObject({ bot: 'bot-120', version: 1 });
+    expect(read.body.bots[120].fields.waitMinutes.value).toBe(5);
+    expect(asked).toEqual([100, 50]);
+    const saved = await saveAs(handler, secret, {
+      bot: 'bot-149',
+      version: 0,
+      changes: { names: true },
+    });
+    expect(saved.body.outcome).toBe('saved');
+    asked.length = 0;
+    const report = await ask(handler, secret, 'doctor', {});
+    expect(report.status).toBe(200);
+    expect(asked).toEqual([100, 50]);
+    const checksOf = (id: string) => report.body.bots.find((bot: Json) => bot.id === id).checks;
+    expect(checksOf('bot-120')).toContainEqual({
+      status: 'ok',
+      title: 'The admin console overrides these live chat settings of the bot: waitMinutes.',
+    });
+    expect(checksOf('bot-149')).toContainEqual({
+      status: 'ok',
+      title: 'The admin console overrides these live chat settings of the bot: names.',
+    });
+    expect(errors).toEqual([]);
   });
 
   it('answers internal_error when the store fails, reported by class name', async () => {

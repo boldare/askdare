@@ -129,6 +129,7 @@ import {
   createLiveSettings,
   type EffectiveLiveSettings,
   overlayLiveSettings,
+  readLiveSettings,
 } from './live-settings';
 import { publicConfig } from './public-config';
 import { resumeStream } from './resume-stream';
@@ -2133,13 +2134,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       .filter((bot) => bot.handoff?.live && (only?.(bot.id) ?? true))
       .map((bot) => bot.id);
     const controller = new AbortController();
-    const answer = await settleWithin(DOCTOR_STORE_TIMEOUT_MS, async () => {
-      const chunks: string[][] = [];
-      for (let start = 0; start < ids.length; start += 100)
-        chunks.push(ids.slice(start, start + 100));
-      const reads = chunks.map((chunk) => settingsStore.get(chunk, controller.signal));
-      return (await Promise.all(reads)).flat();
-    });
+    const answer = await settleWithin(DOCTOR_STORE_TIMEOUT_MS, () =>
+      readLiveSettings(settingsStore, ids, controller.signal),
+    );
     controller.abort();
     if (!answer.ok) return { records: new Map(), error: hookError(answer.error) };
     return { records: new Map(answer.value.map((record) => [record.bot, record])) };
