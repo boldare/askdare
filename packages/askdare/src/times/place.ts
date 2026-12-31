@@ -29,6 +29,8 @@ const MINUTE = 60_000;
  * Where times and day separators go (ADR-0058, decision 2): one place per message, in order. A
  * group is the messages of one author on one day, each at most `groupMinutes` after its first.
  * A message without a time, one that `show` leaves out, or one with notices ends the group.
+ * With `show: 'live'`, a message with notices still gets its day's separator, so the times of its
+ * lines stand under their day.
  */
 export function placeTimes(
   messages: readonly TimedMessage[],
@@ -37,29 +39,35 @@ export function placeTimes(
 ): TimePlace[] {
   const { timeZone } = clock;
   const days: (number | undefined)[] = [];
+  /** Each message's day for the separators. */
+  const dated: (number | undefined)[] = [];
   let chat = false;
   for (const message of messages) {
     const inChat = message.live === true || chat;
     const latest = message.notices?.at(-1)?.state;
     if (latest !== undefined) chat = latest === 'waiting' || latest === 'live';
-    days.push(
-      message.at !== undefined && (times.show === 'all' || (times.show === 'live' && inChat))
+    const day =
+      message.at !== undefined && times.show !== false
         ? calendarDay(message.at, timeZone)
-        : undefined,
-    );
+        : undefined;
+    const shown = times.show === 'all' || inChat;
+    days.push(shown ? day : undefined);
+    dated.push(shown || latest !== undefined ? day : undefined);
   }
   const today = calendarDay(clock.now, timeZone);
-  const separate = times.days && days.some((day) => day !== undefined && day !== today);
+  const separate = times.days && dated.some((day) => day !== undefined && day !== today);
   const last = new Set<number>();
   let group: { author: string; day: number; start: number } | undefined;
   let previousDay: number | undefined;
   const places = messages.map((message, index): TimePlace => {
     const day = days[index];
     const { at } = message;
+    const separator = separate && dated[index] !== undefined && dated[index] !== previousDay;
+    previousDay = dated[index] ?? previousDay;
     if (day === undefined || at === undefined) {
       if (index > 0) last.add(index - 1);
       group = undefined;
-      return { time: false };
+      return { time: false, ...(separator ? { day: at } : {}) };
     }
     if (
       !group ||
@@ -74,12 +82,10 @@ export function placeTimes(
       last.add(index);
       group = undefined;
     }
-    const place: TimePlace = {
+    return {
       time: times.messages === 'each' || times.messages === 'hover',
-      ...(separate && day !== previousDay ? { day: at } : {}),
+      ...(separator ? { day: at } : {}),
     };
-    previousDay = day;
-    return place;
   });
   if (times.messages !== 'group') return places;
   last.add(messages.length - 1);

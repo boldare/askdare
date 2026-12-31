@@ -127,6 +127,18 @@ describe('placeTimes: show', () => {
       undefined,
     ]);
   });
+
+  it('puts the separator above the message whose lines open a live chat, which gets no time', () => {
+    const live = resolveTimes('live', 'times', 'all');
+    const opening = bot(YESTERDAY, { notices: [{ state: 'waiting' }, { state: 'live' }] });
+    const anna = { author: 'person:Anna', live: true };
+    const chat = [visitor(YESTERDAY), opening, { ...anna, at: YESTERDAY + MINUTE }];
+    expect(days(chat, live)).toEqual([undefined, YESTERDAY, undefined]);
+    expect(times(chat, live)).toEqual([false, false, true]);
+    // A chat that goes on past midnight still names its next day.
+    expect(days([opening, { ...anna, at: T }], live)).toEqual([YESTERDAY, T]);
+    expect(days(chat, resolveTimes(false, 'times', 'all'))).toEqual(chat.map(() => undefined));
+  });
 });
 
 describe('placeTimes: days', () => {
