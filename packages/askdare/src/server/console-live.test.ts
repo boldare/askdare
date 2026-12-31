@@ -1411,3 +1411,109 @@ describe('without admin.console.live', () => {
     }
   });
 });
+
+describe('doctor and the warnings with handoff.live.answerIn (ADR-0057)', () => {
+  const placed = (answerIn: 'both' | 'channel' | 'console', id = 'support'): Bot =>
+    define({ id, handoff: { live: { answerIn } } });
+  /** A handler with limits of its own: doctor runs only three times a minute. */
+  const fresh = (bots: readonly Bot[], setup: Setup = {}): RequestHandler => {
+    limitsStore = memoryStore();
+    return makeHandler(bots, setup);
+  };
+  const titleOf = async (handler: RequestHandler, bot = 'support') =>
+    checksOf(await doctor(handler), bot).find((check) => check.title.startsWith('Live chat is on'))
+      ?.title;
+
+  it('says where each bot is answered, with the titles of both as they were', async () => {
+    const channel = memoryLiveChannel();
+    const both = fresh([placed('both'), placed('channel', 'sales'), placed('console', 'help')], {
+      channel,
+      onHandoff: async () => {},
+      development: true,
+    });
+    expect(await titleOf(both)).toBe(
+      'Live chat is on, answered through the live channel "memory" and the admin console.',
+    );
+    expect(await titleOf(both, 'sales')).toBe(
+      `Live chat is on, through the live channel "memory" only: handoff.live.answerIn is 'channel', so the admin console doesn't list or answer its chats.`,
+    );
+    expect(await titleOf(both, 'help')).toBe(
+      `Live chat is on, answered from the admin console only: handoff.live.answerIn is 'console', so nothing reaches the live channel "memory".`,
+    );
+    expect(await titleOf(fresh([placed('both')], { development: true }))).toBe(
+      'Live chat is on, answered from the admin console.',
+    );
+    expect(await titleOf(fresh([placed('console')], { development: true }))).toBe(
+      'Live chat is on, answered from the admin console.',
+    );
+    for (const answerIn of ['both', 'channel'] as const) {
+      expect(await titleOf(fresh([placed(answerIn)], { channel, live: false }))).toBe(
+        'Live chat is on, through the live channel "memory".',
+      );
+    }
+  });
+
+  it("warns when every bot with live chat is the channel's, at startup and in doctor", async () => {
+    const channel = memoryLiveChannel();
+    const handler = makeHandler([placed('channel'), placed('channel', 'sales')], {
+      channel,
+      development: true,
+    });
+    const warning = /every bot with handoff\.live sets handoff\.live\.answerIn to 'channel'/;
+    expect(logged.filter((line) => warning.test(line))).toHaveLength(1);
+    expect(logged.some((line) => line.includes('no bot has handoff.live'))).toBe(false);
+    expect(checksOf(await doctor(handler))).toContainEqual(
+      expect.objectContaining({ status: 'warn', title: expect.stringMatching(warning) }),
+    );
+    logged = [];
+    makeHandler([placed('channel'), placed('both', 'sales')], { channel });
+    expect(logged.filter((line) => warning.test(line))).toEqual([]);
+  });
+
+  it('counts only the bots the console answers for allow', () => {
+    const channel = memoryLiveChannel();
+    const warning = /no user in admin\.console\.allow has the role of admin\.console\.live\.role/;
+    const warned = (allow: AdminAllow) => {
+      logged = [];
+      makeHandler([placed('channel'), placed('both', 'sales')], { channel, allow });
+      return logged.filter((line) => warning.test(line));
+    };
+    expect(warned({ anna: { role: 'owner', bots: ['support'] } })).toHaveLength(1);
+    expect(warned({ anna: { role: 'reviewer', bots: ['sales'] } })).toEqual([]);
+    expect(warned({ anna: 'reviewer' })).toEqual([]);
+  });
+
+  it('warns of a channel without post() only with a bot both places answer', async () => {
+    const channel = memoryLiveChannel({ post: false });
+    const warns = async (bots: readonly Bot[]) =>
+      checksOf(
+        await doctor(fresh(bots, { channel, onHandoff: async () => {}, development: true })),
+        bots[0]?.id,
+      ).some((check) => check.title.includes("its threads won't show the console's replies"));
+    expect(await warns([placed('both')])).toBe(true);
+    expect(await warns([placed('channel'), placed('both', 'sales')])).toBe(true);
+    expect(await warns([placed('channel'), placed('console', 'sales')])).toBe(false);
+    expect(await warns([placed('console')])).toBe(false);
+  });
+
+  it("runs the notice's checks for a 'console' bot in an app with a channel, once per transport", async () => {
+    let runs = 0;
+    const onHandoff: HandoffTransport = Object.assign(async () => {}, {
+      diagnose: async () => {
+        runs += 1;
+        return [{ status: 'ok' as const, title: 'The mailbox takes the key.' }];
+      },
+    });
+    const handler = makeHandler(
+      [placed('console'), placed('console', 'help'), placed('both', 'sales')],
+      { channel: memoryLiveChannel(), onHandoff, development: true },
+    );
+    const report = await doctor(handler);
+    const mailbox = { status: 'ok', title: 'The mailbox takes the key.' };
+    expect(checksOf(report)).toContainEqual(mailbox);
+    expect(checksOf(report, 'help')).toContainEqual(mailbox);
+    // Both places answer it, so the channel's thread tells the team, and no notice runs.
+    expect(checksOf(report, 'sales')).not.toContainEqual(mailbox);
+    expect(runs).toBe(1);
+  });
+});

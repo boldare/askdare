@@ -39,11 +39,13 @@ export interface ChatHandlerAdminConsoleLiveOptions {
   readonly role?: 'reviewer' | 'developer' | 'owner';
   /**
    * Who hears that a visitor waits in a new live chat, with its report, which carries contact
-   * details: a function such as `emailHandoff()`, or `false` for nobody. Default: `onHandoff`
-   * without a `liveChannel`, and nothing more with one, whose thread tells the team already. With
-   * a `liveChannel`, it runs beside the channel's `open()`, so it also hears of a chat that the
-   * channel then fails to open. It also gets a message left while nobody is available, when the app
-   * has no `onLead`, `onHandoff` or `liveChannel` to take it.
+   * details: a function such as `emailHandoff()`, or `false` for nobody. Default: `onHandoff` for a
+   * bot whose live chats the `liveChannel` doesn't answer: without one, or with
+   * `handoff.live.answerIn: 'console'`. For the other bots nothing more, since the channel's thread
+   * tells the team already. Where the channel answers too, it runs beside the channel's `open()`,
+   * so it also hears of a chat that the channel then fails to open. It also gets a message left
+   * while nobody is available, when nothing else takes it: no `onLead`, no `onHandoff`, and no
+   * `liveChannel` that answers the bot.
    */
   readonly notify?: HandoffTransport | false;
   /**
@@ -55,7 +57,8 @@ export interface ChatHandlerAdminConsoleLiveOptions {
    * `'open'` offers a person only while someone who may answer has the console open and takes
    * chats. `'always'` offers one whenever `handoff.available` does, as long as the admin store
    * answers within two seconds and the bot has fewer than 200 open chats, which `'open'` needs
-   * too. Default `'always'` with a `liveChannel` or a notice, else `'open'`.
+   * too. Default `'always'`, except for a bot whose live chats the `liveChannel` doesn't answer
+   * (without one, or with `handoff.live.answerIn: 'console'`) and that has no notice: `'open'`.
    */
   readonly offer?: 'always' | 'open';
   /** How often an open console looks for chats and messages, in seconds, 3 to 15. Default 5. */
@@ -72,13 +75,87 @@ export interface ChatHandlerAdminConsoleLiveOptions {
 /** `admin.console.live`, checked and with its defaults. Internal. */
 export interface ResolvedConsoleLive {
   readonly role: 'reviewer' | 'developer' | 'owner';
-  /** Who hears of a new live chat: `notify`, else `onHandoff` without a live channel. */
+  /**
+   * Who hears of a new live chat: `notify`, else `onHandoff` without a live channel. For the
+   * app's setup: `consoleLiveFor` gives a bot's own.
+   */
   readonly notice: HandoffTransport | undefined;
   readonly url: string | undefined;
+  /** For the app's setup: `consoleLiveFor` gives a bot's own. */
   readonly offer: 'always' | 'open';
   readonly checkSeconds: number;
   readonly sessionHours: number | false;
   readonly onAction: ((action: ChatConsoleAction) => void | Promise<void>) | undefined;
+  /** `notify` as given. Undefined when unset. */
+  readonly notifyOption?: HandoffTransport | false | undefined;
+  /** `offer` as given. Undefined when unset. */
+  readonly offerOption?: 'always' | 'open' | undefined;
+}
+
+/** Where a bot's new live chats open (ADR-0057, decision 1). Internal. */
+export interface LivePlace {
+  /** A thread in the `liveChannel`. */
+  readonly channel: boolean;
+  /** A chat in the admin console, on its list. */
+  readonly console: boolean;
+  /** The value it follows: `handoff.live.answerIn`, `'both'` when unset. */
+  readonly answerIn: 'both' | 'channel' | 'console';
+}
+
+/** Where a bot's new live chats open. Undefined for a bot without `handoff.live`. Internal. */
+export type LivePlaces = (bot: Bot) => LivePlace | undefined;
+
+/**
+ * The one rule for where a bot's new live chats open (ADR-0057, decision 1). `'both'` opens them
+ * wherever the app has set something up. The handler's startup checks make sure that the place
+ * of `'channel'` or `'console'` exists.
+ */
+export function livePlaces(app: {
+  readonly liveChannel: boolean;
+  readonly consoleLive: boolean;
+}): LivePlaces {
+  const both: LivePlace = Object.freeze({
+    channel: app.liveChannel,
+    console: app.consoleLive,
+    answerIn: 'both',
+  });
+  const inChannel: LivePlace = Object.freeze({
+    channel: true,
+    console: false,
+    answerIn: 'channel',
+  });
+  const inConsole: LivePlace = Object.freeze({
+    channel: false,
+    console: true,
+    answerIn: 'console',
+  });
+  return (bot) => {
+    const live = bot.handoff?.live;
+    if (!live) return undefined;
+    return live.answerIn === 'channel' ? inChannel : live.answerIn === 'console' ? inConsole : both;
+  };
+}
+
+/** The notice and `offer` of `admin.console.live` for one bot. Internal. */
+export interface ConsoleLiveForBot {
+  readonly notice: HandoffTransport | undefined;
+  readonly offer: 'always' | 'open';
+}
+
+/**
+ * The notice and `offer` for a bot answered in `place` (ADR-0057). Where the channel answers, no
+ * notice unless `notify` is a function, and `'always'`, since its thread tells the team. Where it
+ * doesn't, the defaults of an app without a channel: `notify`, else `onHandoff`, and `'always'`
+ * with a notice, else `'open'`. An explicit `notify` or `offer` applies to every bot.
+ */
+export function consoleLiveFor(
+  options: ResolvedConsoleLive,
+  place: LivePlace,
+  onHandoff: HandoffTransport | undefined,
+): ConsoleLiveForBot {
+  const notify = options.notifyOption;
+  const notice = notify === false ? undefined : (notify ?? (place.channel ? undefined : onHandoff));
+  return { notice, offer: options.offerOption ?? (place.channel || notice ? 'always' : 'open') };
 }
 
 const OPTIONS: readonly string[] = [
@@ -175,6 +252,8 @@ export function resolveConsoleLive(
     checkSeconds: checkSeconds as number,
     sessionHours: sessionHours as number | false,
     onAction: onAction as ResolvedConsoleLive['onAction'],
+    notifyOption: notify as ResolvedConsoleLive['notifyOption'],
+    offerOption: offer as ResolvedConsoleLive['offerOption'],
   };
 }
 
@@ -233,7 +312,10 @@ export function liveConsole(
 export interface ConsoleLive {
   readonly options: ResolvedConsoleLive;
   readonly chats: AdminLiveChats;
-  /** The IDs of the bots with `handoff.live`, whose chats the console answers. */
+  /**
+   * The IDs of the bots with `handoff.live`. The chats of a bot with `answerIn: 'channel'` stay off
+   * the list, and `reply` and `end` refuse them (ADR-0057).
+   */
   readonly bots: readonly string[];
   readonly reply: LiveChats['reply'];
   readonly end: LiveChats['endChat'];
@@ -332,23 +414,34 @@ export function overdueChats(dependencies: {
 
 /**
  * The warnings of `admin.console.live` (ADR-0055), for the log at startup and `askdare doctor`: no
- * bot with live chat, or an `allow` with nobody who may answer one. Without `allow`, `ADMIN_SECRET`
- * signs in as an owner, who may. A malformed `allow` stays the console's error on its first
- * request.
+ * bot whose live chats the console answers, or an `allow` with nobody who may answer one. Without
+ * `allow`, `ADMIN_SECRET` signs in as an owner, who may. A malformed `allow` stays the console's
+ * error on its first request.
  */
 export function consoleLiveWarnings(
   bots: readonly Bot[],
   allow: AdminAllow | undefined,
   role: ResolvedConsoleLive['role'],
+  places: LivePlaces,
 ): DoctorCheck[] {
-  const live = bots.filter((bot) => bot.handoff?.live).map((bot) => bot.id);
-  if (live.length === 0) {
+  if (!bots.some((bot) => bot.handoff?.live)) {
     return [
       {
         status: 'warn',
         title:
           'admin.console.live is on, but no bot has handoff.live, so the console has no chat to answer.',
         fix: 'Set handoff.live on the bots whose visitors may talk to your team, or leave admin.console.live out.',
+      },
+    ];
+  }
+  const live = bots.filter((bot) => places(bot)?.console).map((bot) => bot.id);
+  if (live.length === 0) {
+    return [
+      {
+        status: 'warn',
+        title:
+          "admin.console.live is on, but every bot with handoff.live sets handoff.live.answerIn to 'channel', so the console has no chat to answer.",
+        fix: "Set handoff.live.answerIn to 'both' or 'console' on the bots whose chats the console should answer, or leave admin.console.live out.",
       },
     ];
   }
@@ -371,7 +464,7 @@ export function consoleLiveWarnings(
   return [
     {
       status: 'warn',
-      title: `admin.console.live is on, but no user in admin.console.allow has the role of admin.console.live.role ("${role}") or a higher one on a bot with handoff.live.`,
+      title: `admin.console.live is on, but no user in admin.console.allow has the role of admin.console.live.role ("${role}") or a higher one on a bot whose live chats the console answers.`,
       fix: 'Give someone that role on such a bot in admin.console.allow, or lower admin.console.live.role.',
     },
   ];

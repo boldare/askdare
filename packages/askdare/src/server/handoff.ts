@@ -23,7 +23,11 @@ import type { ChatLeadReport } from '../forms/lead-report';
 import { validateForm } from '../forms/validate';
 import type { TurnHandoff } from '../gateway';
 import type { LiveEarlierMessage } from '../handoff/live';
-import { type ChatHandoffReport, HANDOFF_DEADLINE_MS } from '../handoff/report';
+import {
+  type ChatHandoffReport,
+  HANDOFF_DEADLINE_MS,
+  type HandoffTransport,
+} from '../handoff/report';
 import type { Limits } from '../limits/limits';
 import type { FormPurpose } from '../protocol/forms';
 import {
@@ -43,7 +47,13 @@ import {
   createAvailability,
   settleWithin,
 } from './availability';
-import { consoleTarget, type LiveConsole } from './console-live';
+import {
+  consoleLiveFor,
+  consoleTarget,
+  type LiveConsole,
+  type LivePlaces,
+  livePlaces,
+} from './console-live';
 import { earlierConversation, type OpenRead, type TranscriptPage } from './earlier-conversation';
 import { handoffWords } from './handoff-words';
 import { isActive, type LiveChats } from './live';
@@ -87,11 +97,17 @@ export interface HandoffsConfig {
    */
   readonly live?: LiveChats | undefined;
   /**
-   * `admin.console.live` (ADR-0055). A bot with `handoff.live` is then console-served: the report
-   * of a request that opens a chat carries `live`, the notice hears of the chat, a chat opens for
-   * the console when no channel can take it and someone is there, and the list gets its entry.
+   * `admin.console.live` (ADR-0055). A bot whose place has the console is then console-served:
+   * the report of a request that opens a chat carries `live`, the notice hears of the chat, a chat
+   * opens for the console when no channel can take it and someone is there, and the list gets its
+   * entry.
    */
   readonly console?: LiveConsole | undefined;
+  /**
+   * Where each bot's new live chats open (ADR-0057). Default: wherever the app has set something
+   * up, for every bot.
+   */
+  readonly place?: LivePlaces | undefined;
   /**
    * The bot's input checks for a text the visitor sent in a form (ADR-0022, amended): what the
    * model may read instead, or a throw when they blocked it. Reports its own failures.
@@ -187,7 +203,8 @@ function toModelLines(
 /**
  * A live chat opened (ADR-0044): its target and when, for the `waiting` note, and its report with
  * what the report's read kept, for the earlier messages. `email` says whether the request carried
- * an email, for what follows a missed chat (ADR-0056, decision 4).
+ * an email, for what follows a missed chat (ADR-0056, decision 4). `channelOnly` says that it
+ * opened with `handoff.live.answerIn: 'channel'` (ADR-0057).
  */
 interface OpenedChat {
   readonly target: string;
@@ -195,9 +212,13 @@ interface OpenedChat {
   readonly report: ChatHandoffReport;
   readonly read: OpenRead | undefined;
   readonly email: boolean;
+  readonly channelOnly: boolean;
 }
 
-/** With the request's facts for a bot with `handoff.unavailable.afterMissed`, and only then. */
+/**
+ * With the request's facts for a bot with `handoff.unavailable.afterMissed`, and only then. With
+ * the place line only for a chat of `'channel'`, so the notes of other chats stay as they were.
+ */
 const waitingNote = (bot: Bot, chat: OpenedChat): StoredItem =>
   liveStateNote(
     'waiting',
@@ -212,6 +233,7 @@ const waitingNote = (bot: Bot, chat: OpenedChat): StoredItem =>
           email: chat.email,
         }
       : undefined,
+    chat.channelOnly,
   );
 
 /** Whether a sent form holds an email: a field of type `email` that isn't empty. */
@@ -456,44 +478,56 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
 
   const available = config.availability ?? createAvailability({ onError: config.onError });
 
-  /** `admin.console.live` for a bot whose live chats the console answers (ADR-0055). */
+  /** Where each bot's new live chats open (ADR-0057), the same rule as the handler's. */
+  const placeOf: LivePlaces =
+    config.place ??
+    livePlaces({
+      liveChannel: config.live?.channel !== undefined,
+      consoleLive: config.console !== undefined,
+    });
+
+  /** `admin.console.live` for a bot whose new live chats the console answers (ADR-0055). */
   const consoleOf = (bot: Bot): LiveConsole | undefined =>
-    bot.handoff?.live ? config.console : undefined;
+    placeOf(bot)?.console ? config.console : undefined;
+
+  /** Who hears of a console-served bot's new chat: the notice for its place (ADR-0057). */
+  const noticeOf = (bot: Bot, served: LiveConsole): HandoffTransport | undefined => {
+    const place = placeOf(bot);
+    return place ? consoleLiveFor(served.options, place, config.onHandoff).notice : undefined;
+  };
 
   /** The hook's name in `onError`'s report: `onHandoff` is the notice unless `notify` is set. */
-  const noticeName = (served: LiveConsole): string =>
-    served.options.notice === config.onHandoff ? 'onHandoff' : 'admin.console.live.notify';
+  const noticeName = (notice: HandoffTransport): string =>
+    notice === config.onHandoff ? 'onHandoff' : 'admin.console.live.notify';
 
   /**
    * Hands the report to `onHandoff` within its deadline, or without one to the live channel's
    * one-way post: whether it arrived. For a console-served bot, `notify` takes it when neither is
-   * there, and a missing channel is never called.
+   * there. A missing channel is never called, nor one that doesn't answer the bot's live chats.
    */
   const deliver = async (bot: Bot, report: ChatHandoffReport): Promise<boolean> => {
     const live = config.live;
+    const place = placeOf(bot);
     const served = consoleOf(bot);
-    const channel = served ? live?.channel : live;
+    const channel = place ? (place.channel ? live?.channel : undefined) : live;
+    const notice = served ? noticeOf(bot, served) : undefined;
     const hook =
       config.onHandoff ??
       (channel && live ? (each: ChatHandoffReport) => live.post(each) : undefined) ??
-      served?.options.notice;
+      notice;
     if (!hook) return false;
     return within(
       HANDOFF_DEADLINE_MS,
       () => hook(report),
-      (error) =>
-        reportHook(
-          served && hook === served.options.notice ? noticeName(served) : 'onHandoff',
-          error,
-        ),
+      (error) => reportHook(notice && hook === notice ? noticeName(notice) : 'onHandoff', error),
     );
   };
 
   /**
-   * Opens a live chat. For a console-served bot (ADR-0055, decisions 1 and 5): with a channel, its
-   * `open()` with the notice beside it, and the console's target when the channel fails and
-   * someone takes chats. Without one, the notice first, then the console's target, unless the
-   * notice failed and nobody takes chats. Undefined when the chat didn't open.
+   * Opens a live chat. For a console-served bot (ADR-0055, decisions 1 and 5): where the channel
+   * answers too, its `open()` with the notice beside it, and the console's target when the channel
+   * fails and someone takes chats. Otherwise the notice first, then the console's target, unless
+   * the notice failed and nobody takes chats. Undefined when the chat didn't open.
    */
   const openLive = async (
     bot: Bot,
@@ -502,17 +536,17 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
   ): Promise<{ readonly target: string; readonly at: number } | undefined> => {
     const served = consoleOf(bot);
     if (!served) return live.open(bot, report);
-    const notice = served.options.notice;
+    const notice = noticeOf(bot, served);
     const tell = async (): Promise<boolean> =>
       notice
         ? within(
             HANDOFF_DEADLINE_MS,
             () => notice(report),
-            (error) => reportHook(noticeName(served), error),
+            (error) => reportHook(noticeName(notice), error),
           )
         : true;
     const forConsole = () => ({ target: consoleTarget(), at: Date.now() });
-    if (live.channel) {
+    if (live.channel && placeOf(bot)?.channel) {
       const [opened] = await Promise.all([live.open(bot, report), tell()]);
       if (opened) return opened;
       return (await served.attended(bot)) ? forConsole() : undefined;
@@ -710,7 +744,13 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       count(bot, visitor, 'waiting');
       return {
         state: 'waiting',
-        live: { ...opened, report, read, email: email !== undefined && email !== '' },
+        live: {
+          ...opened,
+          report,
+          read,
+          email: email !== undefined && email !== '',
+          channelOnly: placeOf(bot)?.answerIn === 'channel',
+        },
       };
     }
     return finish((await deliver(bot, report)) ? 'sent' : 'failed');
@@ -987,6 +1027,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
               report: liveReport,
               read,
               email: Boolean(reporter.identity?.email) || formEmail(form.fields, checked.values),
+              channelOnly: placeOf(bot)?.answerIn === 'channel',
             };
             state = opened
               ? 'waiting'

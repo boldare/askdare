@@ -49,10 +49,10 @@ export const MAX_OPEN_LIVE_CHATS = 200;
 
 /** Who is at the admin console (ADR-0055, decision 6), for the bots it answers. */
 export interface AvailabilityConsole {
-  /** Whether the console answers the bot's live chats: it has `handoff.live`. */
+  /** Whether the console answers the bot's new live chats (ADR-0057). */
   readonly serves: (bot: Bot) => boolean;
-  /** `'open'`: a person only while someone takes chats in the console. */
-  readonly offer: 'always' | 'open';
+  /** `'open'`: a person only while someone takes chats in the console. One value, or each bot's. */
+  readonly offer: 'always' | 'open' | ((bot: Bot) => 'always' | 'open');
   /** The admin store's `liveChats.desk`. */
   readonly desk: (
     bot: string,
@@ -103,7 +103,8 @@ export function createAvailability(options: {
       );
       return false;
     }
-    return admin.offer === 'always' || answer.value.attended === true;
+    const offer = typeof admin.offer === 'function' ? admin.offer(bot) : admin.offer;
+    return offer === 'always' || answer.value.attended === true;
   };
   return async (bot, visitor) => {
     const admin = options.console;

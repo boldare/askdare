@@ -20,10 +20,11 @@ import type { StoredItem } from './port';
  * available (ADR-0056), which come from its code and never from the model or the visitor. After a
  * live chat nobody joined, the offer's note ends with a line naming that chat's request, and a
  * `waiting` note may end with its request's facts: what the server decided, never what anyone
- * wrote. The next model call reads them as stored, except on a provider that checks that
- * a conversation is append-only: there the model reads the wording of `placedNoteText`, possibly
- * only after the visitor's next message. The history rebuilds the states from the stored notes.
- * Only developer messages count, which only the server writes.
+ * wrote. A live chat's state note may end with a fixed line saying that the chat opened in the
+ * live channel only (ADR-0057). The next model call reads them as stored, except on a provider
+ * that checks that a conversation is append-only: there the model reads the wording of
+ * `placedNoteText`, possibly only after the visitor's next message. The history rebuilds the
+ * states from the stored notes. Only developer messages count, which only the server writes.
  */
 
 export const HANDOFF_SENTENCES: Readonly<Record<HandoffState, string>> = {
@@ -73,6 +74,8 @@ const WORDS_MARKER = '[askdare:handoff-words]';
 const FACTS_MARKER = '[askdare:live-request]';
 /** The marker of a handoff note's line that makes it a missed chat's offer, as JSON. */
 const OFFER_MARKER = '[askdare:missed-offer]';
+/** A live state note's line for a chat opened with `handoff.live.answerIn: 'channel'` (ADR-0057). */
+const PLACE_LINE = '[askdare:live-place] channel';
 
 const HANDOFF_ID = /^ho_[0-9a-f]{32}$/;
 const CALL = /^[A-Za-z0-9_-]{1,128}$/;
@@ -204,13 +207,15 @@ function noteWords(text: string): HandoffWords | undefined {
  * A live chat's state (ADR-0044, decision 3): `at` is when it changed, in epoch milliseconds,
  * which drives the timeouts, since some stores keep no times; `target` is the live channel's.
  * A `waiting` note may end with its request's `facts` (ADR-0056, decision 4), on a line after the
- * sentence, so every reader of the first line reads the note as before.
+ * sentence, so every reader of the first line reads the note as before. With `channelOnly`, the
+ * last line says that the chat opened in the live channel only (ADR-0057).
  */
 export function liveStateNote(
   state: LiveState,
   at: number,
   target: string,
   facts?: LiveRequestFacts,
+  channelOnly?: boolean,
 ): StoredItem {
   const where = LIVE_TARGET.test(target) ? ` ${target}` : '';
   const checked =
@@ -232,8 +237,9 @@ export function liveStateNote(
         email: checked.email,
       })}`
     : '';
+  const place = channelOnly ? `\n${PLACE_LINE}` : '';
   return developer(
-    `${LIVE_MARKER} ${state} ${Math.floor(at)}${where}\n${LIVE_SENTENCES[state]}${line}`,
+    `${LIVE_MARKER} ${state} ${Math.floor(at)}${where}\n${LIVE_SENTENCES[state]}${line}${place}`,
   );
 }
 
@@ -275,6 +281,8 @@ export type LiveNote =
       readonly target?: string | undefined;
       /** A `waiting` note's request, when its facts line passed every check. */
       readonly facts?: LiveRequestFacts | undefined;
+      /** The chat opened with `handoff.live.answerIn: 'channel'` (ADR-0057). Never `false`. */
+      readonly channelOnly?: true | undefined;
     }
   | {
       readonly kind: 'person';
@@ -317,12 +325,14 @@ export function storedLiveNote(item: StoredItem): LiveNote | undefined {
       if (!LIVE_STATES.includes(state)) return undefined;
       if (rest !== undefined && !LIVE_TARGET.test(rest)) return undefined;
       const facts = state === 'waiting' ? factsOf(markedObject(text, FACTS_MARKER)) : undefined;
+      const channelOnly = text.split('\n').slice(1).includes(PLACE_LINE);
       return {
         kind: 'state',
         state,
         at,
         ...(rest === undefined ? {} : { target: rest }),
         ...(facts ? { facts } : {}),
+        ...(channelOnly ? { channelOnly: true as const } : {}),
       };
     }
   }
