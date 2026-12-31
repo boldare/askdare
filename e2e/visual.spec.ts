@@ -190,10 +190,10 @@ test('the admin console views', async ({ page }) => {
 
 // The console's Live view (ADR-0055), on the e2e console route (site/app/api/e2e-console) as the
 // reviewer of its `console-visual` bot: a chat with the visitor's message, a reply and a draft, on
-// a laptop in light and dark and on a phone. Waits and times move with the clock, and a mask is as
-// wide as what it covers. So every <time> is masked, a chat's lines give their times one width, and
-// a row's wait is masked with the rest of its line, whose text moves with it. One sign-in, under
-// the route's limit of 5 a minute.
+// a laptop in light and dark and on a phone. Waits and times move with the clock, so
+// their text is hidden: the console gives every <time> one width, and a row's wait goes with the
+// rest of its line, whose text moves with it. No masks, which would also cover the controls above
+// the thread for a time scrolled out of it. One sign-in, under the route's limit of 5 a minute.
 test('the admin console Live view', async ({ browser, page }) => {
   test.setTimeout(120_000);
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -251,15 +251,21 @@ test('the admin console Live view', async ({ browser, page }) => {
   await expect(page.getByText('In a live chat · Tom')).toBeVisible({ timeout: 20_000 });
   await reply.fill('Your order left our warehouse');
   await visitorContext.close();
+  // The console's CSP blocks a style element, so also `stylePath`, but not a constructed sheet.
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('time, .ac-live-row-meta { visibility: hidden }');
+    document.adoptedStyleSheets.push(sheet);
+  });
+  await expect(thread.locator('time').first()).toBeHidden();
   await page.evaluate(() => document.fonts.ready);
 
-  const mask = [page.locator('time'), page.locator('.ac-live-row-meta')];
-  await expect(page).toHaveScreenshot('admin-console-live.png', { mask });
+  await expect(page).toHaveScreenshot('admin-console-live.png');
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page).toHaveScreenshot('admin-console-live-dark.png', { mask });
+  await expect(page).toHaveScreenshot('admin-console-live-dark.png');
   await page.emulateMedia({ colorScheme: 'light' });
   await page.setViewportSize({ width: 360, height: 780 });
-  await expect(page).toHaveScreenshot('admin-console-live-phone.png', { mask });
+  await expect(page).toHaveScreenshot('admin-console-live-phone.png');
 });
 
 // The public demo console (0.8-e1): signed in from the site as its reviewer, the Bots view and
