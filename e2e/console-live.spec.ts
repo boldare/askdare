@@ -142,6 +142,16 @@ test('a colleague answers a visitor from the Live view, across a renewal, and th
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport({
       ratio: 1,
     });
+    // Escape hides the full date over a time, with the pointer still there (WCAG 1.4.13).
+    const time = thread.locator('.ac-msg-time time').last();
+    const date = () =>
+      time.locator('.ac-msg-full').evaluate((element) => getComputedStyle(element).clipPath);
+    const hidden = await date();
+    await time.hover();
+    await expect.poll(date).toBe('none');
+    await page.keyboard.press('Escape');
+    await expect.poll(date).toBe(hidden);
+    await reply.hover();
     // A taller reply field leaves less room for the thread, which stays at its last message.
     const height = await conversation.evaluate((element) => element.clientHeight);
     await reply.fill('One\nTwo\nThree\nFour');

@@ -219,15 +219,28 @@ describe('message times (ADR-0058)', () => {
     });
   });
 
-  it.each([0, -1, 1.5, '1'])('the schema and the validator refuse an at of %j', (at) => {
-    for (const message of [question, answer, person]) {
-      const page = { messages: [{ ...message, at }] };
-      expect(historyResponseSchema.safeParse(page).success).toBe(false);
-      expect(parseHistory(page)).toBeUndefined();
-    }
-    const live = { state: 'live', messages: [{ ...person, at }] };
-    expect(liveResponseSchema.safeParse(live).success).toBe(false);
-    expect(parseLive(live)).toBeUndefined();
+  it.each([0, -1, 1.5, '1', 8.64e15 + 1])(
+    'the schema and the validator refuse an at of %j',
+    (at) => {
+      for (const message of [question, answer, person]) {
+        const page = { messages: [{ ...message, at }] };
+        expect(historyResponseSchema.safeParse(page).success).toBe(false);
+        expect(parseHistory(page)).toBeUndefined();
+      }
+      const live = { state: 'live', messages: [{ ...person, at }] };
+      expect(liveResponseSchema.safeParse(live).success).toBe(false);
+      expect(parseLive(live)).toBeUndefined();
+    },
+  );
+
+  it('both take the latest instant a Date holds, and no later one in a notice', () => {
+    const notice = (at: number) => ({
+      messages: [{ ...answer, at: 8.64e15, notices: [{ state: 'live', at }] }],
+    });
+    expect(historyResponseSchema.safeParse(notice(8.64e15)).success).toBe(true);
+    expect(parseHistory(notice(8.64e15))).toEqual(notice(8.64e15));
+    expect(historyResponseSchema.safeParse(notice(8.64e15 + 1)).success).toBe(false);
+    expect(parseHistory(notice(8.64e15 + 1))).toBeUndefined();
   });
 
   it('today’s client reads a 0.9 server’s messages, which have no time, as before', () => {

@@ -297,7 +297,7 @@ Copies the source of the chat's default look into your app, for the chat inside 
 
 ### What it writes
 
-About a dozen files in one folder: the components (`chat.tsx` with `DefaultChat`, `panel.tsx`, `header.tsx`, `welcome.tsx`, `message.tsx`, `feedback.tsx`, `footer.tsx`, `confirm.tsx`, `avatar.tsx`, `icons.tsx`, `context.ts`), their stylesheet `askdare.css`, and `index.ts`. Each starts with the version it was copied from.
+About a dozen files in one folder: the components (`chat.tsx` with `DefaultChat`, `panel.tsx`, `header.tsx`, `welcome.tsx`, `message.tsx`, `feedback.tsx`, `footer.tsx`, `confirm.tsx`, `dismiss.ts`, `avatar.tsx`, `icons.tsx`, `context.ts`), their stylesheet `askdare.css`, and `index.ts`. Each starts with the version it was copied from.
 
 - The components import only `@boldare/askdare/react` and each other. Streaming, limits and security stay in the library.
 - `chat.tsx` imports `askdare.css`, so your bundler ships the stylesheet. The theme's tokens and fonts still come from the chat route.

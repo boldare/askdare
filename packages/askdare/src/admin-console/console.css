@@ -1228,9 +1228,10 @@ input[aria-invalid="true"] {
   text-align: end;
 }
 
-/* The full date and time: always read by screen readers, shown on hover, focus or a tap. */
-.ac-msg-time time:is(:hover, :focus) .ac-msg-full {
-  bottom: calc(100% + 4px);
+/* The full date and time: always read by screen readers, shown on hover, focus or a tap,
+   until Escape hides it. No gap below it, so the pointer can move onto it. */
+.ac-msg-time time:is(:hover, :focus):not([data-dismissed]) .ac-msg-full {
+  bottom: 100%;
   left: 0;
   z-index: 1;
   width: auto;
@@ -1243,7 +1244,7 @@ input[aria-invalid="true"] {
   box-shadow: var(--shadow);
 }
 
-.ac-msg-user .ac-msg-time time:is(:hover, :focus) .ac-msg-full {
+.ac-msg-user .ac-msg-time time:is(:hover, :focus):not([data-dismissed]) .ac-msg-full {
   right: 0;
   left: auto;
 }

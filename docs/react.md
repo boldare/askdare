@@ -245,7 +245,7 @@ Primitives that have nothing to show render nothing, so you can place them witho
 `MessageTime` and `Day` show times where the bot's `widget.times` puts them ([Configuration](configuration.md#widget)), by default on a live chat's messages only. Each takes a function of the message's time, in epoch milliseconds, for its content. A function child of `MessageTime` replaces only what the eye sees: the full date stays inside the `time` for screen readers. Nothing about times is announced.
 
 ```tsx
-const ago = (at: number) => `${Math.max(1, Math.round((Date.now() - at) / 60_000))} minutes ago`;
+const ago = (at: number) => `${Math.round((Date.now() - at) / 60_000)} min ago`;
 
 <Chat.MessageTime>{ago}</Chat.MessageTime>
 ```

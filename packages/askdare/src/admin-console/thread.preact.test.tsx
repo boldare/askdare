@@ -168,6 +168,23 @@ describe('message times in a thread (ADR-0058)', () => {
     }
   });
 
+  it('hides a full date on Escape, until the focus leaves its time', async () => {
+    const view = showTimes(timed, resolveTimes(true, 'times', 'all'));
+    // The listener is an effect, after the first paint.
+    await vi.advanceTimersByTimeAsync(100);
+    const time = view.querySelector<HTMLElement>('.ac-msg-time time');
+    const pressEscape = (): boolean =>
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    // Nothing to hide: the key is anyone's.
+    expect(pressEscape()).toBe(true);
+    time?.focus();
+    expect(pressEscape()).toBe(false);
+    expect(time?.hasAttribute('data-dismissed')).toBe(true);
+    expect(pressEscape()).toBe(true);
+    time?.blur();
+    expect(time?.hasAttribute('data-dismissed')).toBe(false);
+  });
+
   it('shows the 24-hour clock with clock: 24h, and none with messages: false', () => {
     const view = showTimes(timed, resolveTimes({ clock: '24h' }, 'times', 'all'));
     expect(

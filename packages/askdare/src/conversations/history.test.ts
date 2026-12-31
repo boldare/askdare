@@ -642,7 +642,7 @@ describe('message times (ADR-0058)', () => {
   });
 
   it('sends only a positive whole number of milliseconds from a store', () => {
-    for (const at of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+    for (const at of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, 8.64e15 + 1]) {
       const messages = historyFromItems(
         [
           { ...user, at },

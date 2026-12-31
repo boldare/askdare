@@ -4,7 +4,8 @@
  * text; answers go through the chat's sanitized Markdown renderer; sources, tools, handoffs and forms are text.
  */
 import type { ComponentChildren } from 'preact';
-import { useId } from 'preact/hooks';
+import { useEffect, useId, useRef } from 'preact/hooks';
+import { dismissFullTimes } from '../react/skin/dismiss';
 import { dayLabel, fullTime } from '../times/format';
 import type { ResolvedTimes } from '../times/options';
 import { placeTimes, type TimePlace } from '../times/place';
@@ -203,7 +204,7 @@ function Events(props: { readonly message: Message; readonly playground: boolean
 
 /**
  * A message's time: the short time for the eye, and the full date and time inside the same
- * `<time>` for screen readers, which shows on hover, focus or a tap.
+ * `<time>` for screen readers, which shows on hover, focus or a tap, until Escape.
  */
 function MessageTime(props: { readonly at: number; readonly times: ResolvedTimes }) {
   const { at, times } = props;
@@ -259,8 +260,18 @@ export function Thread(props: {
   const { playground, times } = props;
   const now = Date.now();
   const places = times && placesOf(props.messages, times, now);
+  const thread = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && dismissFullTimes(thread.current, '.ac-msg-time time')) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   return (
-    <ol class="ac-thread" aria-label={props.label}>
+    <ol ref={thread} class="ac-thread" aria-label={props.label}>
       {/* A thread without IDs, as the playground's and a review's, only grows or is replaced. */}
       {props.messages.map((message, index) => {
         if (message.role === 'error') {

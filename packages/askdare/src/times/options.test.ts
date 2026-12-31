@@ -99,6 +99,18 @@ describe('checkTimes', () => {
   });
 });
 
+describe("messages: 'hover' in the chat", () => {
+  it('hides a time only from the eye, in its place', async () => {
+    const css = await readFile(join(import.meta.dirname, '../react/skin/askdare.css'), 'utf8');
+    const time = '[data-ask-part="message-time"][data-hover]:where([data-ask-skin] *)';
+    const flat = css.replace(/\s+/g, ' ');
+    expect(flat).toContain(` ${time} { opacity: 0; } `);
+    expect(flat).toContain(
+      ` [data-ask-part="message"]:is(:hover, :focus-within) ${time} { opacity: 1; } `,
+    );
+  });
+});
+
 describe("messages: 'hover' in the admin console", () => {
   it('hides a time only from the eye, in its place', async () => {
     // Any other way to hide it would take it from screen readers or move the thread.

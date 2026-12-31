@@ -92,6 +92,8 @@ The launcher's short variables on your page (`--a`, `--o` and the like) are inte
 | `avatar` | `data-kind` | `orb`, `icon`, `initials`, `image` |
 | `avatar` | `data-author` | `person` next to a person's message in a live chat: their picture, their initials on a tint of `--ask-color-accent`, or a person icon; absent on the assistant's |
 | `notice` | `data-state` | `waiting`, `live`, `ended`, `missed` |
+| `message-time` | `data-full` | The full date and time, as the default look shows it on hover and focus |
+| `message-time` | `data-dismissed` | In the default look, after Escape hid the full date, until the pointer and the focus leave the time |
 | `message-time` | `data-hover` | Present with `times: { messages: 'hover' }`: the default look shows the time only while its message is pointed at or focused |
 | `disclosure` | `data-state` | `live` while a person writes in a live chat, when it says `handoff.live` with a green dot |
 | `avatar` | `data-size` | `small` in the header, next to the assistant's messages and in the `intro` welcome; `large` in the `hero` and `persona` welcome |
@@ -121,7 +123,7 @@ On a phone, a labelled launcher can cover the page's text. To show only the orb 
 
 ### Message times
 
-Times ([ADR-0058](adr/0058-message-times.md)) are small text in `--ask-color-muted` under a message, on its side, and a day's separator is its label between hairlines of `--ask-color-border`. "Today" and "Yesterday" come from the browser, in the visitor's language. A time holds the full date and time for screen readers, and the default look shows it on hover, focus or a tap. Nothing about times is announced. Three recipes on the public parts and tokens:
+Times ([ADR-0058](adr/0058-message-times.md)) are small text in `--ask-color-muted` under a message, on its side, and a day's separator is its label between hairlines of `--ask-color-border`. "Today" and "Yesterday" come from the browser, in the visitor's language. A time holds the full date and time for screen readers, and the default look shows it on hover, focus or a tap, until Escape. Nothing about times is announced. Three recipes on the public parts and tokens:
 
 ```ts
 // Times inside the bubble, in its bottom corner, under every message.

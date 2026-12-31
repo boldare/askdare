@@ -146,6 +146,20 @@ test('in the widget: a person joins, writes, the badge counts a reply, and the c
     PLACEHOLDER,
   );
 
+  // The full date over a time hides on Escape, with the pointer still there, before the chat
+  // closes; it shows again once the pointer comes back.
+  const time = replies(chat).locator('[data-ask-part="message-time"]');
+  const date = () => time.evaluate((element) => getComputedStyle(element, '::after').content);
+  await time.hover();
+  await expect.poll(date).toContain('20');
+  await page.keyboard.press('Escape');
+  await expect.poll(date).toBe('none');
+  await expect(footer).toBeVisible();
+  await footer.hover();
+  await time.hover();
+  await expect.poll(date).toContain('20');
+  await footer.hover();
+
   // With the panel closed, the next reply counts on the launcher's badge. Closed from inside: on a
   // phone the panel covers the launcher.
   await chat.getByRole('button', { name: 'Close chat' }).click();

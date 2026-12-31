@@ -82,7 +82,7 @@ afterEach(() => {
 });
 
 /** The iframe's app on a store whose messages the test changes, as a live chat's reads do. */
-async function open(messages: readonly ChatMessage[], config: ChatConfig) {
+async function open(messages: readonly ChatMessage[], config: ChatConfig, close?: () => void) {
   const base = createFixtureStore(config, { messages });
   let state: ChatState = base.getSnapshot();
   const listeners = new Set<() => void>();
@@ -97,7 +97,14 @@ async function open(messages: readonly ChatMessage[], config: ChatConfig) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  root.render(<App store={store} bridge={bridge} inline />);
+  // Floating, with a way to close it, only for `close`: a floating chat takes the focus.
+  root.render(
+    close ? (
+      <App store={store} bridge={{ ...bridge, close }} />
+    ) : (
+      <App store={store} bridge={bridge} inline />
+    ),
+  );
   cleanups.push(() => {
     root.unmount();
     container.remove();
@@ -155,6 +162,26 @@ describe('message times in the iframe’s panel', () => {
         .querySelector('[data-ask-part="day"]')
         ?.nextElementSibling?.getAttribute('data-ask-part'),
     ).toBe('message');
+  });
+
+  it('hides a full date on Escape before the chat closes, until the focus leaves its time', async () => {
+    const close = vi.fn();
+    const { container } = await open(REPLIED, timed(), close);
+    const time = container.querySelector<HTMLElement>('[data-ask-part="message-time"]');
+    const pressEscape = (): void => {
+      const init = { key: 'Escape', bubbles: true, cancelable: true };
+      (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', init));
+    };
+    time?.focus();
+    pressEscape();
+    expect(time?.hasAttribute('data-dismissed')).toBe(true);
+    expect(close).not.toHaveBeenCalled();
+    // The focus stayed, and the next Escape is the chat's.
+    expect(document.activeElement).toBe(time);
+    pressEscape();
+    expect(close).toHaveBeenCalledTimes(1);
+    time?.blur();
+    expect(time?.hasAttribute('data-dismissed')).toBe(false);
   });
 
   it("marks every time with data-hover for messages: 'hover'", async () => {
