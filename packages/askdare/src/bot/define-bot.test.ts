@@ -550,6 +550,34 @@ describe('createBot', () => {
   });
 });
 
+describe('handoff.live.answerIn (ADR-0057, decision 1)', () => {
+  const base = { id: 'a', model: 'm', instructions: 'x' };
+  const live = (answerIn: unknown) =>
+    createBot({
+      ...base,
+      handoff: { live: { answerIn } as { answerIn?: 'both' | 'channel' | 'console' } },
+    }).handoff?.live;
+
+  it("accepts 'both', 'channel' and 'console', and resolves 'both' and unset to no answerIn", () => {
+    expect(live('channel')?.answerIn).toBe('channel');
+    expect(live('console')?.answerIn).toBe('console');
+    expect(live('both')).not.toHaveProperty('answerIn');
+    expect(live(undefined)).not.toHaveProperty('answerIn');
+    expect(createBot({ ...base, handoff: { live: true } }).handoff?.live).not.toHaveProperty(
+      'answerIn',
+    );
+  });
+
+  it('refuses any other value with a TypeError that names the option', () => {
+    for (const value of ['slack', 3, null, 'Both', '']) {
+      expect(() => live(value), String(value)).toThrow(TypeError);
+      expect(() => live(value), String(value)).toThrow(
+        "handoff.live.answerIn must be 'both', 'channel' or 'console'",
+      );
+    }
+  });
+});
+
 describe('handoff.unavailable (ADR-0056)', () => {
   const contact = defineForm({
     name: 'contact',

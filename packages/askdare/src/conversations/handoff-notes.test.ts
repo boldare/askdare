@@ -451,6 +451,90 @@ describe("a waiting note's request facts (ADR-0056, decision 4)", () => {
   });
 });
 
+describe("a live state note's place line (ADR-0057, decision 1)", () => {
+  const TARGET = 'C0123:1700000000.000100';
+  const PLACE = '[askdare:live-place] channel';
+  const facts = {
+    id: `ho_${'0123456789abcdef'.repeat(2)}`,
+    locale: 'en',
+    reason: 'visitor_asked',
+    trigger: 'visitor',
+    email: false,
+  } as const;
+  /** A state note whose lines after the first are `rest`. */
+  const noted = (first: string, ...rest: string[]): StoredItem => ({
+    id: 'itm_p',
+    type: 'message',
+    role: 'developer',
+    parts: [{ type: 'text', text: [first, ...rest].join('\n') }],
+  });
+
+  it('is written only when asked, last, and leaves the first line and the sentence as they were', () => {
+    for (const state of ['waiting', 'live', 'ended', 'missed'] as const) {
+      const plain = textOf(liveStateNote(state, AT, TARGET)).split('\n');
+      const placed = textOf(liveStateNote(state, AT, TARGET, undefined, true)).split('\n');
+      expect(placed, state).toEqual([...plain, PLACE]);
+      expect(storedLiveNote(liveStateNote(state, AT, TARGET, undefined, true))).toEqual({
+        kind: 'state',
+        state,
+        at: AT,
+        target: TARGET,
+        channelOnly: true,
+      });
+      expect(textOf(liveStateNote(state, AT, TARGET, undefined, false))).toBe(plain.join('\n'));
+      expect(storedLiveNote(liveStateNote(state, AT, TARGET))).not.toHaveProperty('channelOnly');
+    }
+  });
+
+  it('follows the facts line on a waiting note', () => {
+    const lines = textOf(liveStateNote('waiting', AT, TARGET, facts, true)).split('\n');
+    expect(lines).toHaveLength(4);
+    expect(lines.slice(0, 3)).toEqual(
+      textOf(liveStateNote('waiting', AT, TARGET, facts)).split('\n'),
+    );
+    expect(lines[3]).toBe(PLACE);
+    expect(storedLiveNote(liveStateNote('waiting', AT, TARGET, facts, true))).toEqual({
+      kind: 'state',
+      state: 'waiting',
+      at: AT,
+      target: TARGET,
+      facts,
+      channelOnly: true,
+    });
+  });
+
+  it('is read back only from a line after the first that is exactly the line', () => {
+    const first = `[askdare:live] live ${AT} ${TARGET}`;
+    expect(storedLiveNote(noted(first, 'Sentence.', PLACE))).toHaveProperty('channelOnly', true);
+    expect(storedLiveNote(noted(first, PLACE, 'Sentence.'))).toHaveProperty('channelOnly', true);
+    for (const near of [
+      '[askdare:live-place] console',
+      '[askdare:live-place] both',
+      '[askdare:live-place] channel ',
+      ' [askdare:live-place] channel',
+      '[askdare:live-place]  channel',
+      '[askdare:live-place]channel',
+      '[askdare:live-place] Channel',
+      '[askdare:live-place] channel extra',
+      '[askdare:live-place]',
+    ]) {
+      const read = storedLiveNote(noted(first, 'Sentence.', near));
+      expect(read, JSON.stringify(near)).toMatchObject({ kind: 'state', state: 'live' });
+      expect(read, JSON.stringify(near)).not.toHaveProperty('channelOnly');
+    }
+    // The line first is no live note at all, and after a valid first line's target it isn't one.
+    expect(storedLiveNote(noted(PLACE, first, 'Sentence.'))).toBeUndefined();
+    expect(storedLiveNote(noted(`${first} ${PLACE}`, 'Sentence.'))).toBeUndefined();
+  });
+
+  it('never makes a note of another kind say anything', () => {
+    const person = personItems('Hello', AT, 'Anna')[0];
+    expect(storedLiveNote(person ?? noted(''))).toEqual({ kind: 'person', at: AT, name: 'Anna' });
+    const visitor = noted(`[askdare:live] visitor ${AT}`, 'Sentence.', PLACE);
+    expect(storedLiveNote(visitor)).toEqual({ kind: 'visitor', at: AT });
+  });
+});
+
 describe("a missed chat's offer note (ADR-0056, decision 4)", () => {
   const ID = `ho_${'fedcba9876543210'.repeat(2)}`;
   const request = { id: ID, reason: 'visitor_asked', trigger: 'visitor' } as const;

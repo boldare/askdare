@@ -247,8 +247,8 @@ export interface LiveChatLimits {
 
 /**
  * Live chat after a handoff (ADR-0044): the request opens a chat in `createChatHandler`'s
- * `liveChannel`, or one the admin console answers with `admin.console.live` (ADR-0055), and the
- * bot is silent while a person is asked or writing.
+ * `liveChannel`, one the admin console answers with `admin.console.live` (ADR-0055), or both, as
+ * `answerIn` says. The bot is silent while a person is asked or writing.
  */
 export interface LiveChatConfig {
   /** Minutes a request waits for a person, 1 to 120; then it is `missed`. Default 10. */
@@ -265,6 +265,13 @@ export interface LiveChatConfig {
    * Default `false`.
    */
   readonly wholeConversation?: boolean | LiveWholeConversation;
+  /**
+   * Where a new chat opens (ADR-0057). `'both'`, the default, changes nothing: wherever
+   * `createChatHandler` has set something up. `'channel'` opens it in the `liveChannel` only, and
+   * `'console'` in the admin console only (`admin.console.live`). A place the handler hasn't set
+   * up stops the route from loading. A chat keeps the place it opened in.
+   */
+  readonly answerIn?: 'both' | 'channel' | 'console';
 }
 
 /**
@@ -289,12 +296,15 @@ export interface ResolvedLiveChat {
   readonly wholeConversation:
     | { readonly maxMessages: number; readonly maxCharacters: number }
     | undefined;
+  /** Absent for `'both'`. */
+  readonly answerIn?: 'channel' | 'console' | undefined;
 }
 
 /**
  * Handoff to a person (ADR-0030): the model may call the `handoff` tool and the chat shows a "Talk
  * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, or its `liveChannel`,
- * and one of them is then required. A bot with `live` can have `admin.console.live` instead.
+ * and one of them is then required. A bot with `live` can have `admin.console.live` instead, and
+ * `live.answerIn` picks between them.
  */
 export interface HandoffConfig {
   /** The model may call the reserved `handoff` tool. Default `true`. */
@@ -320,8 +330,8 @@ export interface HandoffConfig {
   readonly limits?: HandoffLimits;
   /**
    * Live chat after the handoff (ADR-0044). `true` takes the defaults. Needs `liveChannel` or
-   * `admin.console.live` in `createChatHandler`. Off when absent: the request goes one way, as in
-   * ADR-0030.
+   * `admin.console.live` in `createChatHandler`, as `answerIn` names. Off when absent: the request
+   * goes one way, as in ADR-0030.
    */
   readonly live?: boolean | LiveChatConfig;
   /**
@@ -989,6 +999,8 @@ const definitionShape = z.object({
                         .strict(),
                     ])
                     .optional(),
+                  // Checked in `definitionSchema`: a failed enum inside these unions loses its path.
+                  answerIn: z.unknown().optional(),
                 })
                 .strict(),
             ])
@@ -1207,6 +1219,12 @@ function checkVersions(
   }
 }
 
+const ANSWER_IN: readonly NonNullable<LiveChatConfig['answerIn']>[] = [
+  'both',
+  'channel',
+  'console',
+];
+
 const definitionSchema = definitionShape.superRefine((definition, context) => {
   checkVersions(definition, context);
   const { handoff } = definition;
@@ -1226,6 +1244,14 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
       code: 'custom',
       path: ['handoff', 'live', 'wholeConversation'],
       message: `needs handoff.content 'transcript', got '${content}'`,
+    });
+  }
+  const answerIn = typeof live === 'object' ? live.answerIn : undefined;
+  if (answerIn !== undefined && !ANSWER_IN.some((place) => place === answerIn)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['handoff', 'live', 'answerIn'],
+      message: "must be 'both', 'channel' or 'console'",
     });
   }
   if (typeof handoff === 'object' && handoff.unavailable) {
@@ -1402,6 +1428,9 @@ function resolveLive(live: HandoffConfig['live']): ResolvedLiveChat | undefined 
     names: options.names ?? false,
     limits: Object.freeze({ ...DEFAULT_LIVE_LIMITS, ...options.limits }),
     wholeConversation: resolveWholeConversation(options.wholeConversation),
+    ...(options.answerIn === 'channel' || options.answerIn === 'console'
+      ? { answerIn: options.answerIn }
+      : {}),
   });
 }
 

@@ -37,7 +37,12 @@ import type { Limits } from '../limits/limits';
 import type { HistoryMessage } from '../protocol/history';
 import { MAX_LIVE_TEXT } from '../protocol/live';
 import type { TokenService } from '../security/tokens';
-import { CONSOLE_TARGET_PREFIX, type LiveConsole } from './console-live';
+import {
+  CONSOLE_TARGET_PREFIX,
+  type LiveConsole,
+  type LivePlaces,
+  livePlaces,
+} from './console-live';
 import type { EarlierMessages } from './earlier-conversation';
 import { readBytes } from './http';
 import { missedOfferItems } from './missed-offer';
@@ -129,6 +134,11 @@ export interface LiveRecord {
    * decision 4). Absent for a chat opened before the option was on: then nothing is offered.
    */
   readonly facts?: LiveRequestFacts | undefined;
+  /**
+   * The chat opened with `handoff.live.answerIn: 'channel'` (ADR-0057): the console's list never
+   * holds it, and the console can't reply to it or end it. Every later state note keeps it.
+   */
+  readonly channelOnly?: true | undefined;
 }
 
 /** What one read of the conversation's newest items found. */
@@ -181,6 +191,11 @@ export interface LiveConfig {
    * channel hears of it, and the list of live chats is kept up to date.
    */
   readonly console?: LiveConsole | undefined;
+  /**
+   * Where each bot's new live chats open (ADR-0057), for a chat whose notes don't say. Default:
+   * wherever the app has set something up, for every bot.
+   */
+  readonly place?: LivePlaces | undefined;
   readonly conversations: ConversationStore;
   readonly limits: Limits;
   readonly tokens: () => Promise<TokenService>;
@@ -291,7 +306,8 @@ export interface LiveChats {
    * append against the version read, retried for 10 seconds, the text counted. Then the list's
    * entry, and the channel's `post` in the background. Throws `bot_unavailable` while the kill
    * switch is on, `invalid_input` for a malformed reply, `not_found` for a bot without live chat
-   * and `rate_limited` past 60 replies a minute from one subject.
+   * or a chat the console doesn't answer (ADR-0057), and `rate_limited` past 60 replies a minute
+   * from one subject.
    */
   reply(
     bot: Bot,
@@ -311,7 +327,8 @@ export interface LiveChats {
   /**
    * Ends the chat at `target` from the admin console, within 10 seconds: the `ended` note, the
    * channel's `close(target, 'person')` for a target that isn't the console's, and the entry off
-   * the list. Throws `bot_unavailable` while the kill switch is on.
+   * the list. Throws `bot_unavailable` while the kill switch is on, and `not_found` for a chat the
+   * console doesn't answer (ADR-0057).
    */
   endChat(
     bot: Bot,
@@ -444,40 +461,62 @@ export function createLiveChats(config: LiveConfig): LiveChats {
   /** The channel that takes a chat's posts: none for the console's chats, or without a channel. */
   const channelOf = (target: string): LiveChannel | undefined =>
     forConsole(target) ? undefined : channel;
+  /** Where each bot's new live chats open (ADR-0057), the same rule as the handler's. */
+  const placeOf: LivePlaces =
+    config.place ??
+    livePlaces({ liveChannel: channel !== undefined, consoleLive: admin !== undefined });
+  /**
+   * Whether the console may list the chat at `target`, reply to it and end it (ADR-0057): always
+   * for a console target, never for a chat whose notes say it opened in the channel only, and
+   * without a note, as the bot's place says now.
+   */
+  const consoleAnswers = (bot: Bot, target: string, record: LiveRecord | undefined): boolean =>
+    forConsole(target) || (record ? record.channelOnly !== true : placeOf(bot)?.console === true);
   /** A list write that never delays the visitor: it never rejects. */
   const background = (work: Promise<void> | undefined): void => {
     if (work) config.waitUntil?.(work);
   };
   const whole = (time: number): number => Math.max(0, Math.floor(time));
-  /** A chat's entry while it goes on: the visitor's activity, or who answered and when. */
+  /**
+   * A chat's entry while it goes on: the visitor's activity, or who answered and when. `record` is
+   * the chat's, undefined when out of reach.
+   */
   const listActive = (
     bot: Bot,
     conversationId: string,
     target: string,
+    record: LiveRecord | undefined,
     state: 'waiting' | 'live',
     openedAt: number,
     activityAt: number,
     by?: string,
   ): Promise<void> | undefined =>
-    admin?.list.putLiveChat({
-      bot: bot.id,
-      conversationId,
-      target,
-      state,
-      openedAt: whole(openedAt),
-      activityAt: whole(activityAt),
-      ...(by ? { by } : {}),
-    });
-  /** A chat that is over: off the list once it ended, `missed` when nobody joined. */
+    consoleAnswers(bot, target, record)
+      ? admin?.list.putLiveChat({
+          bot: bot.id,
+          conversationId,
+          target,
+          state,
+          openedAt: whole(openedAt),
+          activityAt: whole(activityAt),
+          ...(by ? { by } : {}),
+        })
+      : undefined;
+  /**
+   * A chat that is over: off the list once it ended, `missed` when nobody joined, for a chat the
+   * console answers. `record` is the chat's.
+   */
   const listOver = (
     bot: Bot,
     conversationId: string,
     target: string,
     state: 'ended' | 'missed',
     openedAt: number,
+    record?: LiveRecord,
   ): Promise<void> | undefined => {
     if (!admin) return undefined;
     if (state === 'ended') return admin.list.removeLiveChat(conversationId, target);
+    if (!consoleAnswers(bot, target, record)) return undefined;
     return admin.list.putLiveChat({
       bot: bot.id,
       conversationId,
@@ -495,7 +534,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     record: LiveRecord | undefined,
   ): Promise<void> | undefined =>
     record?.state === 'missed' && record.target === target
-      ? listOver(bot, conversationId, target, 'missed', record.at)
+      ? listOver(bot, conversationId, target, 'missed', record.at, record)
       : listOver(bot, conversationId, target, 'ended', 0);
 
   /**
@@ -592,6 +631,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
               at: note.at,
               target: note.target,
               ...(note.facts ? { facts: note.facts } : {}),
+              ...(note.channelOnly ? { channelOnly: note.channelOnly } : {}),
             };
             depth = considered - 1;
             // Without a cursor, the person's messages of this chat are the ones after its state.
@@ -726,7 +766,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
           : [];
       await conversations.append(
         conversationId,
-        [liveStateNote(state, now(), target ?? ''), ...offer],
+        [liveStateNote(state, now(), target ?? '', undefined, record.channelOnly), ...offer],
         options.expect === undefined ? {} : { expect: options.expect },
       );
     } catch (error) {
@@ -735,7 +775,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     }
     if (target) await close(target, reason);
     if (target && options.list !== false) {
-      background(listOver(bot, conversationId, target, state, record.at));
+      background(listOver(bot, conversationId, target, state, record.at, record));
     }
     return true;
   };
@@ -783,7 +823,15 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       if (oldest !== undefined) repaired.delete(oldest);
     }
     background(
-      listActive(bot, conversationId, record.target, record.state, record.at, found.activity),
+      listActive(
+        bot,
+        conversationId,
+        record.target,
+        record,
+        record.state,
+        record.at,
+        found.activity,
+      ),
     );
   };
 
@@ -827,7 +875,12 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       const current = record && isActive(record.state) && record.target === target;
       await conversations.append(
         conversationId,
-        current ? [liveStateNote(record.state, record.at, target, record.facts), ...items] : items,
+        current
+          ? [
+              liveStateNote(record.state, record.at, target, record.facts, record.channelOnly),
+              ...items,
+            ]
+          : items,
         { expect: info?.version },
       );
     };
@@ -886,11 +939,14 @@ export function createLiveChats(config: LiveConfig): LiveChats {
           const time = now();
           if (unknown) {
             // A long chat whose state is out of reach: the sealed reference is this
-            // conversation's, so the person's event notes the chat again, with its target.
+            // conversation's, so the person's event notes the chat again, with its target. The
+            // note that held its place is out of reach too, so the bot's place now decides it.
             const restated = liveStateNote(
               event.kind === 'end' ? 'ended' : 'live',
               time,
               event.target,
+              undefined,
+              placeOf(bot)?.console !== true,
             );
             const items =
               event.kind === 'end'
@@ -904,7 +960,16 @@ export function createLiveChats(config: LiveConfig): LiveChats {
               await count(conversationId, items);
               // `by` keeps the colleague's name for the team, whatever `names` says.
               background(
-                listActive(bot, conversationId, event.target, 'live', time, time, event.name),
+                listActive(
+                  bot,
+                  conversationId,
+                  event.target,
+                  undefined,
+                  'live',
+                  time,
+                  time,
+                  event.name,
+                ),
               );
             }
             return;
@@ -931,16 +996,33 @@ export function createLiveChats(config: LiveConfig): LiveChats {
           // long chat, the state note comes forward with it, so it stays within a scan's reach.
           const items = [
             ...(record.state === 'waiting'
-              ? [liveStateNote('live', time, event.target)]
+              ? [liveStateNote('live', time, event.target, undefined, record.channelOnly)]
               : found.depth >= REFRESH_DEPTH
-                ? [liveStateNote(record.state, record.at, event.target)]
+                ? [
+                    liveStateNote(
+                      record.state,
+                      record.at,
+                      event.target,
+                      undefined,
+                      record.channelOnly,
+                    ),
+                  ]
                 : []),
             ...personItems(event.text, time, ...identity(event)),
           ];
           await conversations.append(conversationId, items, { expect: info.version });
           await count(conversationId, items);
           background(
-            listActive(bot, conversationId, event.target, 'live', record.at, time, event.name),
+            listActive(
+              bot,
+              conversationId,
+              event.target,
+              record,
+              'live',
+              record.at,
+              time,
+              event.name,
+            ),
           );
         },
         deadline,
@@ -1095,6 +1177,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
           bot,
           conversationId,
           target,
+          record,
           state === 'live' ? 'live' : 'waiting',
           record.at,
           at,
@@ -1176,10 +1259,13 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             readonly items: readonly StoredItem[];
             readonly at: number;
             readonly openedAt: number;
+            readonly record: LiveRecord | undefined;
           }
         | { readonly kind: 'ended'; readonly record: LiveRecord | undefined }
         /** `gone`: the store has no such conversation. Otherwise it is another bot's. */
-        | { readonly kind: 'deleted'; readonly gone: boolean };
+        | { readonly kind: 'deleted'; readonly gone: boolean }
+        /** A chat the console doesn't answer (ADR-0057). */
+        | { readonly kind: 'refused' };
       const controller = new AbortController();
       const { signal } = controller;
       const timer = setTimeout(
@@ -1193,6 +1279,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             const info = await bounded(signal, conversations.info(conversationId, signal));
             if (!info || info.botId !== bot.id) return { kind: 'deleted', gone: !info };
             const found = await bounded(signal, scan(conversationId, { messages: false, signal }));
+            if (!consoleAnswers(bot, target, found.record)) return { kind: 'refused' };
             const { record, expired, unknown } = await bounded(
               signal,
               settle(bot, conversationId, found, { expect: info.version }),
@@ -1220,7 +1307,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
               signal,
               conversations.append(conversationId, items, { expect: info.version, signal }),
             );
-            return { kind: 'stored', items, at: time, openedAt: record?.at ?? time };
+            return { kind: 'stored', items, at: time, openedAt: record?.at ?? time, record };
           },
           now() + HANDOFF_DEADLINE_MS,
           now,
@@ -1237,6 +1324,10 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         throw new AskdareError('internal_error', { message: 'The reply could not be stored.' });
       } finally {
         clearTimeout(timer);
+      }
+      if (result.kind === 'refused') {
+        await claim.release().catch(() => undefined);
+        throw new AskdareError('not_found');
       }
       if (result.kind !== 'stored') {
         await claim.release().catch(() => undefined);
@@ -1258,7 +1349,16 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         );
       });
       await count(conversationId, result.items);
-      await listActive(bot, conversationId, target, 'live', result.openedAt, at, name);
+      await listActive(
+        bot,
+        conversationId,
+        target,
+        result.record,
+        'live',
+        result.openedAt,
+        at,
+        name,
+      );
       const to = channelOf(target);
       const post = to?.post;
       if (to && post) {
@@ -1282,7 +1382,9 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         | { readonly kind: 'ended' }
         | { readonly kind: 'over'; readonly record: LiveRecord | undefined }
         /** `gone`: the store has no such conversation. Otherwise it is another bot's. */
-        | { readonly kind: 'deleted'; readonly gone: boolean };
+        | { readonly kind: 'deleted'; readonly gone: boolean }
+        /** A chat the console doesn't answer (ADR-0057). */
+        | { readonly kind: 'refused' };
       const controller = new AbortController();
       const { signal } = controller;
       const timer = setTimeout(
@@ -1296,6 +1398,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
             const info = await bounded(signal, conversations.info(conversationId, signal));
             if (!info || info.botId !== bot.id) return { kind: 'deleted', gone: !info };
             const found = await bounded(signal, scan(conversationId, { messages: false, signal }));
+            if (!consoleAnswers(bot, target, found.record)) return { kind: 'refused' };
             const { record, expired, unknown } = await bounded(
               signal,
               settle(bot, conversationId, found, { expect: info.version }),
@@ -1341,6 +1444,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       } finally {
         clearTimeout(timer);
       }
+      if (result.kind === 'refused') throw new AskdareError('not_found');
       if (result.kind === 'over') {
         await listFound(bot, conversationId, target, result.record);
         return 'ended';
