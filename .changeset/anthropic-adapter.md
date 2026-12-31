@@ -23,7 +23,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **Errors.** A bad key, an unknown model, no credits or a spend limit answer `bot_unavailable`. A conversation too long for the model answers `error.conversationTooLong`. Rate limits, overload and server errors answer `upstream_error` with `Retry-After`.
 - **Keys.** It reads `ANTHROPIC_API_KEY` only when no `apiKey` is given, and honours none of the SDK's other variables: not its base URL, custom headers, log level, tracing or other credentials. Only known headers go out, the key's last. Redirects aren't followed, and errors are logged without their message.
 - **`askdare doctor`** checks the key and each bot's model with the free models endpoint. Then one free token count with a system message finds an account without credits and a model that refuses such messages.
-- **Refused at startup:** no conversation store of your own, `knowledge.vectorStoreId`, `webSearch`, `moderation` and `voice` unless `services` names them, `attachments`, `limits.compactAt`, `eval.serviceTier`, `model.verbosity`, and an effort Claude doesn't take.
+- **Refused at startup:** no conversation store of your own, `knowledge.vectorStoreId`, `webSearch`, `moderation` and `voice` unless `services` names them, `attachments` without `files`, `limits.compactAt`, `eval.serviceTier`, `model.verbosity`, and an effort Claude doesn't take.
 - **No charged cost.** Anthropic returns tokens, not a price. Set `prices`, with `cacheWrite`, in the admin dashboard.
 
 In `@boldare/askdare`, for model adapters (experimental):

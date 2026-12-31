@@ -2,7 +2,7 @@
 '@boldare/askdare': minor
 ---
 
-The admin console's API answers live chats (ADR-0055). Its Live view follows in its own change. Without `admin.console.live`, the console behaves as before.
+The admin console's API answers live chats (ADR-0055). Without `admin.console.live`, the console behaves as before.
 
 - With `admin.console.live`, a user with its `role` (`reviewer` by default) and a bot with `handoff.live` in their scope can list the live chats, read one from its first message, reply, end it, take a missed chat off the list and say that they take chats. Every request checks the role, and the bot of the conversation itself.
 - Such a user's session is renewed while the console is open, up to `sessionHours` (8 by default) from the sign-in. Removing the user, changing their role or bots, or rotating `ADMIN_SECRET` still ends it at the next request. Renewals don't count against the sign-in limits.

@@ -9,4 +9,4 @@ Once a request has waited `waitMinutes` and nobody joined, the server stores the
 
 The message goes where a message left while nobody is available goes. With `onLead`, its source has `why: 'missed'` and `missedId`, the `id` of the request nobody joined. Without `onLead`, `onHandoff` gets it with `available: false`, an `id` of its own and `missedId`. It doesn't count as another handoff. The email and Slack texts of such a report name the missed chat's handoff ID.
 
-New: `afterMissed` on `HandoffUnavailable`, `missedId` and `why: 'missed'` on `ChatLeadReport`, `missedId` on `ChatHandoffReport`, and `afterMissed` in `ChatConfig.handoffUnavailable`, which a bot with the option now gets also without the button.
+New: `afterMissed` on `HandoffUnavailable`, `missedId` and `why: 'missed'` on `ChatLeadReport`, `missedId` on `ChatHandoffReport`, and `afterMissed` in `ChatConfig.handoffUnavailable`, which a bot with the option now gets also without the button. Code that switches over every value of `why` needs a case for `'missed'`.
