@@ -561,9 +561,10 @@ describe('Settings: what the server decides', () => {
 
   it('shows each field in the order of the bot’s fields, each help line tied to its control', async () => {
     await open();
-    expect([...root.querySelectorAll('[data-field]')].map((row) => row.dataset['field'])).toEqual(
-      NAMES,
+    const order = [...root.querySelectorAll<HTMLElement>('[data-field]')].map(
+      (row) => row.dataset['field'],
     );
+    expect(order).toEqual(NAMES);
     expect(described(control('Live chat on'))).toEqual([
       'Off, a visitor who asks for a person gets what they get while nobody is available. Open chats go on.',
     ]);

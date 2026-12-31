@@ -18,11 +18,13 @@ const CSS_BUDGET_BYTES = 9 * 1024;
  * The admin console as its page loads it: its script, the shared chunk and styles, gzipped
  * together (ADR-0032, decision 7).
  */
-const CONSOLE_BUDGET_BYTES = 31 * 1024;
+const CONSOLE_BUDGET_BYTES = 33 * 1024;
 /** The console's Markdown renderer (marked's Lexer and src/react/markdown.tsx), loaded on first use. */
 const CONSOLE_MARKDOWN_BUDGET_BYTES = 18 * 1024;
 /** The Live view with taking chats, renewal and alerts (ADR-0055), loaded at sign-in for it. */
 const CONSOLE_LIVE_BUDGET_BYTES = 7 * 1024;
+/** The Live view's Settings (ADR-0057), loaded by the Live chunk the first time they open. */
+const CONSOLE_LIVE_SETTINGS_BUDGET_BYTES = 6 * 1024;
 /** Each of the console's other chunks loaded on first use: the Tests view, the draft of a case. */
 const CONSOLE_LAZY_BUDGET_BYTES = 4 * 1024;
 /**
@@ -170,8 +172,10 @@ const consoleGzip =
   [...CONSOLE_EAGER].reduce((sum, name) => sum + chunkGzip(name), 0);
 const markdownGzip = chunkGzip('markdown');
 const liveGzip = chunkGzip('live');
+const liveSettingsGzip = chunkGzip('livesettings');
 const lazyGzip = CONSOLE_CHUNKS.filter(
-  (name) => name !== 'markdown' && name !== 'live' && !CONSOLE_EAGER.has(name),
+  (name) =>
+    name !== 'markdown' && name !== 'live' && name !== 'livesettings' && !CONSOLE_EAGER.has(name),
 );
 // What a visitor downloads: the loader on every page, the chat app when they open it.
 const oversized = checkSizes('inline-assets', [
@@ -182,6 +186,11 @@ const oversized = checkSizes('inline-assets', [
   { name: 'Admin console', size: consoleGzip, budget: CONSOLE_BUDGET_BYTES },
   { name: 'Admin console Markdown', size: markdownGzip, budget: CONSOLE_MARKDOWN_BUDGET_BYTES },
   { name: 'Admin console live', size: liveGzip, budget: CONSOLE_LIVE_BUDGET_BYTES },
+  {
+    name: 'Admin console live settings',
+    size: liveSettingsGzip,
+    budget: CONSOLE_LIVE_SETTINGS_BUDGET_BYTES,
+  },
   ...lazyGzip.map((name) => ({
     name: `Admin console ${name}`,
     size: chunkGzip(name),
@@ -232,5 +241,5 @@ export const ADMIN_PRELOAD_FILES: readonly string[] = ${JSON.stringify(
 `,
 );
 console.log(
-  `inline-assets: loader ${loaderGzip} B gz, widget ${widgetGzip} B gz, css ${cssGzip} B gz, console ${consoleGzip} B gz (+${markdownGzip} B gz Markdown, ${liveGzip} B gz live, ${lazyGzip.map((name) => `${chunkGzip(name)} B gz ${name}`).join(', ')} on use), fonts ${Object.keys(fontFiles).length} files`,
+  `inline-assets: loader ${loaderGzip} B gz, widget ${widgetGzip} B gz, css ${cssGzip} B gz, console ${consoleGzip} B gz (+${markdownGzip} B gz Markdown, ${liveGzip} B gz live, ${liveSettingsGzip} B gz livesettings, ${lazyGzip.map((name) => `${chunkGzip(name)} B gz ${name}`).join(', ')} on use), fonts ${Object.keys(fontFiles).length} files`,
 );

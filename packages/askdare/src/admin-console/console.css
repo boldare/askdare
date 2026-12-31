@@ -2435,8 +2435,9 @@ input[aria-invalid="true"] {
   font-weight: 600;
 }
 
+/* Floated, a legend is laid out as the first row instead of sitting on the fieldset's border. */
 .ac-ls legend {
-  margin-bottom: 6px;
+  float: left;
 }
 
 .ac-ls-check {
