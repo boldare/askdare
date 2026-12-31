@@ -254,7 +254,8 @@ input[aria-invalid="true"] {
   background: var(--card);
 }
 
-.ac-ghost:hover:not(:disabled) {
+.ac-ghost:hover:not(:disabled),
+.ac-ghost[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 50%, var(--line-strong));
   background: var(--accent-soft);
 }
