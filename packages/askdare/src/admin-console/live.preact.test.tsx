@@ -304,6 +304,9 @@ describe('the Live view: the list', () => {
 
 describe('the Live view: the open chat', () => {
   it('shows the whole thread, its lines with their time, and why the bot asked for a person', async () => {
+    const asked = Date.UTC(2026, 11, 30, 9, 41);
+    // Some time zones are half an hour off.
+    const minutes = String(new Date(asked).getMinutes()).padStart(2, '0');
     list = [entry('a', 'waiting')];
     threads.set('a', [
       message('m1', { text: 'I want a refund' }),
@@ -312,7 +315,7 @@ describe('the Live view: the open chat', () => {
         text: 'Let me get someone.',
         handoff: 'waiting',
         asked: { reason: 'complaint', summary: 'Wants a refund for order 42.' },
-        notices: [{ state: 'waiting', at: Date.UTC(2026, 11, 30, 9, 41) }],
+        notices: [{ state: 'waiting', at: asked }],
       }),
     ]);
     await show();
@@ -325,7 +328,9 @@ describe('the Live view: the open chat', () => {
       'Why the bot asked for a person: a complaintWants a refund for order 42.',
     );
     const line = items[1]?.querySelector('.ac-live-line');
-    expect(line?.textContent).toMatch(/^The visitor asked for a person\. \d{1,2}:41\s[AP]M$/);
+    expect(line?.textContent).toMatch(
+      new RegExp(`^The visitor asked for a person\\. \\d{1,2}:${minutes}\\s[AP]M$`),
+    );
     expect(line?.querySelector('time')?.getAttribute('datetime')).toBe('2026-12-30T09:41:00.000Z');
   });
 

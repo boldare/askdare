@@ -519,14 +519,16 @@ onEachStore('a live chat', () => {
     expectNoValues(PERSON_TEXT, PERSON_NAME);
   });
 
-  it("gives a person's message no time when the store doesn't know it", async () => {
+  it.each([
+    ["has none, as OpenAI's", 0],
+    ['is not a whole number', 1.5],
+  ])("gives a person's message no time when the store's %s", async (_, at) => {
     const memory = conversations;
-    // A store whose items have no time, as OpenAI's.
     conversations = {
       ...memory,
       page: async (id, options) => {
         const page = await memory.page(id, options);
-        return { ...page, items: page.items.map((item) => ({ ...item, at: 0 })) };
+        return { ...page, items: page.items.map((item) => ({ ...item, at })) };
       },
     };
     const handler = makeHandler([define()]);

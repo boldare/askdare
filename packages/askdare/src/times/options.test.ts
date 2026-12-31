@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveTimes } from './options';
 
@@ -74,5 +76,16 @@ describe('resolveTimes', () => {
     const resolve = (): unknown => resolveTimes(value, OPTION, 'all');
     expect(resolve).toThrow(TypeError);
     expect(resolve).toThrow(message);
+  });
+});
+
+describe("messages: 'hover' in the admin console", () => {
+  it('hides a time only from the eye, in its place', async () => {
+    // Any other way to hide it would take it from screen readers or move the thread.
+    const css = await readFile(join(import.meta.dirname, '../admin-console/console.css'), 'utf8');
+    expect(css).toMatch(/\n\.ac-msg-time-hover \{\s*opacity: 0;\s*\}/);
+    expect(css).toMatch(
+      /\n\.ac-msg:is\(:hover, :focus-within\) \.ac-msg-time-hover \{\s*opacity: 1;\s*\}/,
+    );
   });
 });

@@ -13,7 +13,8 @@ import type { ProtocolEvent } from '../protocol/events';
 import { decodeEvent, SseParser } from '../protocol/sse';
 import { memoryTurnLog } from '../resume/memory-turn-log';
 import { TROUBLESHOOTING } from '../server/explain';
-import type { ChatErrorReport } from './create-chat-handler';
+import { resolveTimes } from '../times/options';
+import type { ChatErrorReport, ChatHandlerAdminConsoleOptions } from './create-chat-handler';
 import { createChatHandler } from './create-chat-handler';
 
 const mocks = vi.hoisted(() => ({
@@ -933,6 +934,34 @@ describe('admin.console.times (ADR-0058)', () => {
       { show: true, messages: 'hover', days: false, clock: '24h' },
     ]) {
       expect(load(value), JSON.stringify(value)).not.toThrow();
+    }
+  });
+
+  it('reaches the page with the sign-in answer, every key resolved', async () => {
+    const secret = 'YWRtaW4tc2VjcmV0LWZvci1jcmVhdGUtY2hhdC1oYW5kbGVy';
+    vi.stubEnv('ADMIN_SECRET', secret);
+    const answered = async (console: ChatHandlerAdminConsoleOptions): Promise<unknown> => {
+      const handlers = createChatHandler({
+        bots: [timesBot],
+        conversations: memoryConversations(),
+        admin: { console },
+      });
+      const headers = { 'content-type': 'application/json', origin: APP, host: 'app.example.com' };
+      const response = await handlers.POST(
+        new Request(`${BASE}/admin/api/session`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ secret }),
+        }),
+      );
+      return ((await response.json()) as { times?: unknown }).times;
+    };
+    expect(await answered({})).toEqual(resolveTimes(undefined, 'admin.console.times', 'all'));
+    for (const times of [
+      false,
+      { show: 'live', messages: 'hover', days: false, clock: '24h', groupMinutes: 9 },
+    ] as const) {
+      expect(await answered({ times })).toEqual(resolveTimes(times, 'admin.console.times', 'all'));
     }
   });
 });
