@@ -23,4 +23,4 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **`openai({ apiKey, baseURL })`** keeps vector stores, moderation, voice and web search, on that key. It needs a store that keeps items, and `files` for attachments. With `apiKey`, it takes no organization, project, base URL or custom headers from the environment. It never follows a redirect.
 - **A given key never falls back.** `openai({ apiKey })` or `openRouter({ apiKey })` with an empty or undefined key answers `bot_unavailable` instead of using `OPENAI_API_KEY` or `OPENROUTER_API_KEY`.
 
-Nothing changes without the new options.
+**Upgrading:** `openRouter({ apiKey })` used `OPENROUTER_API_KEY` when the key you gave was `undefined`. It no longer does, so the bot answers `bot_unavailable`. Leave `apiKey` out to use the variable. Nothing else changes without the new options.

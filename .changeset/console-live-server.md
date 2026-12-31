@@ -2,7 +2,7 @@
 '@boldare/askdare': minor
 ---
 
-The handler can run a live chat that the admin console answers (ADR-0055). The console's API and its Live view follow in their own changes. Without `admin.console.live`, nothing changes.
+The handler can run a live chat that the admin console answers (ADR-0055). Without `admin.console.live`, nothing changes.
 
 - `admin.console.live` in `createChatHandler`: `true`, or an object with `role` (`'reviewer'` by default, `'developer'` or `'owner'`), `notify` (by default the app's `onHandoff` when there is no `liveChannel`, a function such as `emailHandoff()`, or `false`), `url`, `offer` (`'always'` or `'open'`), `checkSeconds` (3 to 15, default 5), `sessionHours` (1 to 24 or `false`, default 8) and `onAction`. It needs `admin.store` with `liveChats`. A value out of range or an unknown key stops the route from loading.
 - A bot with `handoff.live` needs a `liveChannel` or `admin.console.live`. With the console alone, a request opens a chat that only the console can answer, and the notice hears of it first. A bot with a handoff form then needs a notice, since askdare stores no form values. `handoff.live.wholeConversation` still needs a `liveChannel`.
