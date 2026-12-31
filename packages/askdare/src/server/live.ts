@@ -166,6 +166,8 @@ export interface PersonMessage {
   readonly name?: string | undefined;
   /** The person's picture, an `https:` URL from the live channel's `avatarOrigins`. */
   readonly avatar?: string | undefined;
+  /** When the store wrote it, as in the history (ADR-0058). */
+  readonly at?: number | undefined;
 }
 
 /** Where the live chat stands once its timeouts were applied. */
@@ -604,6 +606,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
               text,
               ...(note.name ? { name: note.name } : {}),
               ...(note.avatar ? { avatar: note.avatar } : {}),
+              ...(Number.isSafeInteger(owner.at) && owner.at > 0 ? { at: owner.at } : {}),
             });
           }
         }
@@ -1473,5 +1476,6 @@ export function personMessage(message: PersonMessage, names: boolean): HistoryMe
     author: 'person',
     ...(names && message.name ? { name: message.name } : {}),
     ...(names && message.avatar ? { avatar: message.avatar } : {}),
+    ...(message.at === undefined ? {} : { at: message.at }),
   };
 }

@@ -228,7 +228,12 @@ export function LiveChat(props: {
         {!chat.loaded ? (
           <Spinner label="Loading the chat…" />
         ) : chat.messages.length > 0 ? (
-          <LiveThread Thread={props.Thread} messages={chat.messages} label="Messages" />
+          <LiveThread
+            Thread={props.Thread}
+            messages={chat.messages}
+            label="Messages"
+            times={props.session.times}
+          />
         ) : (
           <p class="ac-muted">No messages to show.</p>
         )}

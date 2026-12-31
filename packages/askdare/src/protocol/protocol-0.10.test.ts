@@ -24,7 +24,8 @@ import { parseEvent, parseHandoffResponse, parseHistory, parseLive } from './val
  * `link` beside a handoff's state (in the `handoff` event, the history and the answers of
  * `POST /handoff` and `POST /live`), and an optional `locale` in `POST /handoff`'s body. A 0.9
  * client, whose validator ./fixtures/0.9 keeps as released, skips the event and drops the fields,
- * and keeps the rest of each value. Today's client reads a 0.9 server's answers as before.
+ * and keeps the rest of each value. Today's client reads a 0.9 server's answers as before. So it
+ * is with each history message's `at` (ADR-0058), in `POST /history` and `POST /live`.
  */
 
 const WORDS = {
@@ -172,6 +173,68 @@ describe('a 0.9 client', () => {
       messages: [],
       after: 'c1',
     });
+  });
+});
+
+describe('message times (ADR-0058)', () => {
+  const AT = Date.UTC(2026, 11, 31, 14, 5);
+  const question = {
+    id: 'u1',
+    role: 'user',
+    text: 'A person, please.',
+    citations: [],
+    attachments: 0,
+    at: AT,
+  } as const;
+  const answer = { ...ANSWER, at: AT + 1000 } as const;
+  const person = {
+    id: 'p1',
+    role: 'assistant',
+    text: 'Anna here. How can I help?',
+    citations: [],
+    attachments: 0,
+    author: 'person',
+    name: 'Anna',
+    at: AT + 60_000,
+  } as const;
+  const timeless = <T extends { readonly at: number }>({ at: _at, ...message }: T) => message;
+
+  it('today’s client keeps at on a visitor’s message, an answer and a person’s message', () => {
+    const page = { messages: [question, answer, person] };
+    expect(historyResponseSchema.parse(page)).toEqual(page);
+    expect(parseHistory(page)).toEqual(page);
+    const live = { state: 'live', messages: [person], after: 'c1' };
+    expect(liveResponseSchema.parse(live)).toEqual(live);
+    expect(parseLive(live)).toEqual(live);
+  });
+
+  it('a 0.9 client drops only at', () => {
+    expect(parseHistory09({ messages: [question, answer, person] })).toEqual({
+      messages: [timeless(question), timeless(answer), timeless(person)],
+    });
+    expect(parseLive09({ state: 'live', messages: [person], after: 'c1' })).toEqual({
+      state: 'live',
+      messages: [timeless(person)],
+      after: 'c1',
+    });
+  });
+
+  it.each([0, -1, 1.5, '1'])('the schema and the validator refuse an at of %j', (at) => {
+    for (const message of [question, answer, person]) {
+      const page = { messages: [{ ...message, at }] };
+      expect(historyResponseSchema.safeParse(page).success).toBe(false);
+      expect(parseHistory(page)).toBeUndefined();
+    }
+    const live = { state: 'live', messages: [{ ...person, at }] };
+    expect(liveResponseSchema.safeParse(live).success).toBe(false);
+    expect(parseLive(live)).toBeUndefined();
+  });
+
+  it('today’s client reads a 0.9 server’s messages, which have no time, as before', () => {
+    const page = { messages: [timeless(question), timeless(answer), timeless(person)] };
+    expect(parseHistory(page)).toEqual(page);
+    const live = { state: 'live', messages: [timeless(person)] };
+    expect(parseLive(live)).toEqual(live);
   });
 });
 

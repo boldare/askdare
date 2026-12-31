@@ -428,6 +428,7 @@ describe('without admin.console.live', () => {
         'store',
         'retentionDays',
         'dashboard',
+        'times',
       ]);
       expect(await tokens.verifyAdmin(token)).not.toHaveProperty('name');
       const reference = await referenceOf(token, id);
@@ -676,8 +677,14 @@ describe('the poll', () => {
     const last = first.messages.at(-1);
     expect(last).toMatchObject({ role: 'assistant', text: 'A59', notices: [{ state: 'waiting' }] });
     expect(await open(last.id)).toEqual({ state: 'waiting', messages: [last] });
+    // Each message has the time the store wrote it (ADR-0058).
+    const stored = clock;
+    expect(first.messages.map((message: { at?: number }) => message.at)).toEqual(
+      first.messages.map(() => stored),
+    );
 
     // A person joins: the notice goes on the message before, which comes again with the reply.
+    clock += 60_000;
     expect((await ask(handler, token, 'live-reply', replyBody(reference, target))).body).toEqual({
       outcome: 'stored',
     });
@@ -693,6 +700,7 @@ describe('the poll', () => {
       'live',
     ]);
     expect(joined.messages[1]).toMatchObject({ role: 'assistant', author: 'person' });
+    expect(joined.messages.map((message: { at?: number }) => message.at)).toEqual([stored, clock]);
     expect(await open('itm_unknown')).toMatchObject({
       state: 'live',
       reset: true,
@@ -706,6 +714,9 @@ describe('the poll', () => {
     expect(page.body.messages.length).toBeGreaterThan(0);
     expect(page.body.messages.some((message: { id: string }) => shown.has(message.id))).toBe(false);
     expect(page.body.messages[0].text).toBe('Hi');
+    expect(page.body.messages.map((message: { at?: number }) => message.at)).toEqual(
+      page.body.messages.map(() => stored),
+    );
 
     // Another conversation's cursor names a place in that one only.
     const foreign = await tokens.issueHistoryCursor('support', {

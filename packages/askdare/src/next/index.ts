@@ -56,6 +56,7 @@ export type {
   ChatToolCallReport,
   ChatUsageReport,
 } from '../server/usage-report';
+export type { MessageTimes } from '../times/options';
 export type {
   ChatErrorReport,
   ChatHandlerAdminConsoleOptions,

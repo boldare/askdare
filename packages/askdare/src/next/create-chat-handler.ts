@@ -56,6 +56,7 @@ import { hookError } from '../server/stream-turn';
 import { type ChatSweepOptions, type ChatSweepResult, createSweep } from '../server/sweep';
 import type { ChatTranscriptReport } from '../server/transcript-report';
 import type { ChatUsageReport } from '../server/usage-report';
+import { type MessageTimes, resolveTimes } from '../times/options';
 import { botGateways } from './bot-gateways';
 import { checkServices } from './services';
 
@@ -289,6 +290,11 @@ export interface ChatHandlerAdminConsoleOptions {
    * out of range or an unknown key stops the route from loading.
    */
   readonly live?: boolean | ChatHandlerAdminConsoleLiveOptions;
+  /**
+   * Where and how the console shows message times (ADR-0058): `show: 'all'` by default, the other
+   * fields as for the chat. A bad value stops the route from loading.
+   */
+  readonly times?: boolean | 'live' | 'all' | MessageTimes;
 }
 
 /** One server error, as `onError` receives it. */
@@ -562,6 +568,9 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     onHandoff: options.onHandoff,
     liveChannel: options.liveChannel !== undefined,
   });
+  const consoleTimes = consoleOptions
+    ? resolveTimes(consoleOptions.times, 'admin.console.times', 'all')
+    : undefined;
   // Whether ADMIN_SECRET or `allow` is set, and `allow` itself, are checked by the console on its
   // first request, like the other secrets, so `next build` never needs them.
   const trustProxy = options.limits?.trustProxy ?? 'auto';
@@ -670,6 +679,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
                 secret: adminSecret,
                 // Only when the console is on, so other apps never evaluate its assets.
                 assets: () => import('../generated/admin-console'),
+                times: consoleTimes,
               }
             : undefined,
         }

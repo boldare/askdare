@@ -5,6 +5,8 @@
  */
 import { type ComponentChildren, type FunctionComponent, h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { shortTime } from '../times/format';
+import type { ResolvedTimes } from '../times/options';
 import { ConsoleError } from './api';
 
 type MarkdownView = FunctionComponent<{ readonly text: string }>;
@@ -258,6 +260,12 @@ const NUMBER = new Intl.NumberFormat('en');
 
 export const formatDate = (at: number): string => DATE.format(at);
 export const formatNumber = (value: number): string => NUMBER.format(value);
+/**
+ * A time of day on the clock `admin.console.times` sets, under messages and on a live chat's lines.
+ * The Live chunk takes it from here, so the page and its chunks keep one shared chunk.
+ */
+export const formatClock = (at: number, clock: ResolvedTimes['clock'] = 'auto'): string =>
+  shortTime(at, 'en', clock);
 
 /** `maxOutputTokens` → "Max output tokens"; keys that aren't camelCase stay as they are. */
 export function humanize(key: string): string {

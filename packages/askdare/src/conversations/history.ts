@@ -131,6 +131,16 @@ export const leadsToPerson = (item: StoredItem): boolean =>
 
 type StoredMessage = Extract<StoredItem, { type: 'message' }>;
 
+/** A stored item, maybe with the time a store's `page()` gives it (`PositionedItem.at`). */
+type TimedItem = StoredItem & { readonly at?: number | undefined };
+
+/**
+ * A store's time, when it is one (ADR-0058). A custom store's 0, fraction, negative number or
+ * `NaN` is left out, so it can't make a client refuse the page.
+ */
+const storedTime = (at: number | undefined): number | undefined =>
+  at !== undefined && Number.isSafeInteger(at) && at > 0 ? at : undefined;
+
 /**
  * Maps one stored message to a visible message: visitors' and assistants' messages only, without
  * the page's description, with the citations stored on its text (ADR-0024, decision 8). An
@@ -674,7 +684,7 @@ function turnUi(reader: UiReader, calls: readonly StoredCall[]): readonly ToolUi
  * stored items of any store, OpenAI's mapped through `fromConversationItem`.
  */
 export function historyFromItems(
-  oldestFirst: readonly StoredItem[],
+  oldestFirst: readonly TimedItem[],
   request: Omit<HistoryRequest, 'signal'>,
 ): HistoryMessage[] {
   return historyPageFromItems(oldestFirst, request).messages;
@@ -687,7 +697,7 @@ export function historyFromItems(
  * redacted one included (ADR-0045).
  */
 export function historyPageFromItems(
-  oldestFirst: readonly StoredItem[],
+  oldestFirst: readonly TimedItem[],
   {
     replies,
     ui,
@@ -793,6 +803,16 @@ export function historyPageFromItems(
     const offered = items && normalizeReplies(items);
     if (offered) messages[messages.length - 1] = { ...latest, replies: offered };
   }
+  // Each message has the time of the item whose ID it carries (ADR-0058).
+  const times = new Map<string, number>();
+  for (const item of oldestFirst) {
+    const at = storedTime(item.at);
+    if (at !== undefined) times.set(item.id, at);
+  }
+  messages.forEach((message, index) => {
+    const at = times.get(message.id);
+    if (at !== undefined) messages[index] = { ...message, at };
+  });
   return {
     messages,
     rated,

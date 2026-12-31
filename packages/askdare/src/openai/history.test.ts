@@ -121,6 +121,8 @@ describe('listMessages', () => {
         attachments: 0,
       },
     ]);
+    // The store doesn't know when OpenAI wrote them (ADR-0058).
+    for (const message of messages) expect(message).not.toHaveProperty('at');
   });
 
   it('shows commentary as the answer when no answer followed it, as before reply options', async () => {
@@ -602,5 +604,8 @@ describe('the internal fields of a history page of OpenAI items (ADR-0055)', () 
     const page = await read?.('conv_live', { names: true });
     expect(page?.asked?.get('msg_a')).toEqual({ reason: 'complaint', summary: 'Wants a refund.' });
     expect(page?.toPerson).toEqual(new Set(['msg_v']));
+    // OpenAI's items have no time, and none is made up (ADR-0058).
+    expect(page?.messages.length).toBeGreaterThan(0);
+    for (const message of page?.messages ?? []) expect(message).not.toHaveProperty('at');
   });
 });

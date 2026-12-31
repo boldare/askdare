@@ -330,6 +330,8 @@ const historyMessageSchema: z.ZodType<HistoryMessage> = z
       .min(1)
       .max(MAX_NOTICES)
       .optional(),
+    // When the store wrote the message (ADR-0058).
+    at: z.number().int().min(1).optional(),
   })
   .refine(
     (message) =>

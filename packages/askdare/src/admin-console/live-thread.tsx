@@ -4,9 +4,10 @@
  * text and the bot's and the team's through the chat's sanitized Markdown (ADR-0044, decision 7),
  * with the chat's lines and the bot's reason for a person under their messages.
  */
-import { formatTime } from './live-clock';
+import type { ResolvedTimes } from '../times/options';
 import type { Thread } from './thread';
 import type { LiveMessage, LiveNotice } from './types';
+import { formatClock } from './ui';
 
 /** Why the model asked for a person (ADR-0030). */
 const REASON: Readonly<Record<string, string>> = {
@@ -30,7 +31,7 @@ function line(notice: LiveNotice): string {
   }
 }
 
-function Under(props: { readonly message: LiveMessage }) {
+function Under(props: { readonly message: LiveMessage; readonly clock: ResolvedTimes['clock'] }) {
   const { asked, notices } = props.message;
   return (
     <>
@@ -45,7 +46,9 @@ function Under(props: { readonly message: LiveMessage }) {
       {notices?.map((notice) => (
         <p key={`${notice.state} ${notice.at}`} class="ac-live-line">
           {line(notice)}{' '}
-          <time dateTime={new Date(notice.at).toISOString()}>{formatTime(notice.at)}</time>
+          <time dateTime={new Date(notice.at).toISOString()}>
+            {formatClock(notice.at, props.clock)}
+          </time>
         </p>
       ))}
     </>
@@ -56,6 +59,8 @@ export function LiveThread(props: {
   readonly Thread: typeof Thread;
   readonly messages: readonly LiveMessage[];
   readonly label: string;
+  /** Message times, as `Thread` takes them. The chat's lines keep their times either way. */
+  readonly times?: ResolvedTimes | undefined;
 }) {
   const { Thread: View, messages } = props;
   const byId = new Map(messages.map((message) => [message.id, message]));
@@ -63,9 +68,12 @@ export function LiveThread(props: {
     <View
       label={props.label}
       messages={messages}
+      times={props.times}
       after={(message) => {
         const live = message.id === undefined ? undefined : byId.get(message.id);
-        return live && (live.asked || live.notices?.length) ? <Under message={live} /> : null;
+        return live && (live.asked || live.notices?.length) ? (
+          <Under message={live} clock={props.times?.clock ?? 'auto'} />
+        ) : null;
       }}
     />
   );

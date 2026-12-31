@@ -146,7 +146,11 @@ describe('itemHistory: pages of whole turns (ADR-0024, decision 7)', () => {
     const id = await store.create({ botId: 'support', owner: 'visitor:v' });
     await store.append(id, stored);
     expect(stored.length).toBeGreaterThan(3 * HISTORY_ITEMS);
-    await expectWholeTurnPages(itemHistory(store), id, stored);
+    // The store's own items, with the times every message of a page takes (ADR-0058).
+    const { items } = await store.page(id, { limit: stored.length });
+    expect(items.map(({ seq: _seq, at: _at, ...item }) => item)).toEqual(stored);
+    expect(items.every((item) => item.at > 0)).toBe(true);
+    await expectWholeTurnPages(itemHistory(store), id, items);
   });
 
   it('shows settled answers only, with their replacements, under output checks', async () => {

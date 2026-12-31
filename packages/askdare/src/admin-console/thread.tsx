@@ -5,15 +5,21 @@
  */
 import type { ComponentChildren } from 'preact';
 import { useId } from 'preact/hooks';
-import type { Citation, FormSpec, HandoffPreview, Markers } from './types';
-import { formatDate, Icon, Markdown, SourceLink } from './ui';
+import { dayLabel, fullTime } from '../times/format';
+import type { ResolvedTimes } from '../times/options';
+import { placeTimes, type TimePlace } from '../times/place';
+import type { Citation, FormSpec, HandoffPreview, LiveNotice, Markers } from './types';
+import { formatClock, Icon, Markdown, SourceLink } from './ui';
 
 export interface Message extends Markers {
   /** The stored message's ID, where the thread can grow at both ends (the Live view). */
   readonly id?: string | undefined;
   readonly role: 'user' | 'assistant' | 'error';
   readonly text: string;
+  /** When the store wrote it, in epoch milliseconds (ADR-0058). */
   readonly at?: number | undefined;
+  /** What happened in a live chat right after it: its lines end a group of times. */
+  readonly notices?: readonly LiveNotice[] | undefined;
   /** A review's answer that the model wrote (ADR-0045), with the model when it is known. */
   readonly ai?: boolean | undefined;
   readonly model?: string | undefined;
@@ -195,9 +201,50 @@ function Events(props: { readonly message: Message; readonly playground: boolean
   );
 }
 
+/**
+ * A message's time: the short time for the eye, and the full date and time inside the same
+ * `<time>` for screen readers, which shows on hover, focus or a tap.
+ */
+function MessageTime(props: { readonly at: number; readonly times: ResolvedTimes }) {
+  const { at, times } = props;
+  return (
+    <p class={times.messages === 'hover' ? 'ac-msg-time ac-msg-time-hover' : 'ac-msg-time'}>
+      <time
+        dateTime={new Date(at).toISOString()}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: focus and a tap show the full date and time
+        tabIndex={0}
+      >
+        <span aria-hidden="true">{formatClock(at, times.clock)}</span>
+        <span class="ac-sr ac-msg-full">{fullTime(at, 'en', times.clock)}</span>
+      </time>
+    </p>
+  );
+}
+
+/** Where times go: by author, with a person's and the visitor's messages in the live chat. */
+function placesOf(messages: readonly Message[], times: ResolvedTimes, now: number): TimePlace[] {
+  return placeTimes(
+    messages.map((message) => ({
+      at: message.role === 'error' ? undefined : message.at,
+      author:
+        message.role === 'user'
+          ? 'visitor'
+          : message.author === 'person'
+            ? `person:${message.name ?? ''}`
+            : 'bot',
+      live: message.author === 'person' || message.author === 'visitor',
+      notices: message.notices,
+    })),
+    times,
+    { now },
+  );
+}
+
 export function Thread(props: {
   readonly messages: readonly Message[];
   readonly label: string;
+  /** Where and how message times show (`admin.console.times`). Without it, none do. */
+  readonly times?: ResolvedTimes | undefined;
   /** Lets a suggested reply be sent with a click (the playground). */
   readonly onReply?: ((text: string) => void) | undefined;
   /** The playground's bot: its forms show read-only, and a handoff as what would be sent. */
@@ -209,7 +256,9 @@ export function Thread(props: {
   /** What shows under a message, after everything the thread shows of it. */
   readonly after?: ((message: Message) => ComponentChildren) | undefined;
 }) {
-  const { playground } = props;
+  const { playground, times } = props;
+  const now = Date.now();
+  const places = times && placesOf(props.messages, times, now);
   return (
     <ol class="ac-thread" aria-label={props.label}>
       {/* A thread without IDs, as the playground's and a review's, only grows or is replaced. */}
@@ -223,8 +272,18 @@ export function Thread(props: {
           );
         }
         const user = message.role === 'user';
+        const place = places?.[index];
+        const day = place?.day;
         return (
-          <li key={message.id ?? index} class={`ac-msg ac-msg-${message.role}`}>
+          <li
+            key={message.id ?? index}
+            class={`ac-msg ac-msg-${message.role}${day === undefined ? '' : ' ac-msg-day'}`}
+          >
+            {day !== undefined && (
+              <p class="ac-day">
+                <span class="ac-day-label">{dayLabel(day, now, 'en')}</span>
+              </p>
+            )}
             <p class="ac-meta">
               {user
                 ? 'Visitor'
@@ -233,7 +292,6 @@ export function Thread(props: {
                   : 'Bot'}
               {message.ai && ' · AI-generated'}
               {message.model && ` · ${message.model}`}
-              {message.at !== undefined && <time> · {formatDate(message.at)}</time>}
             </p>
             {user ? (
               <div class="ac-bubble">{message.text}</div>
@@ -257,6 +315,9 @@ export function Thread(props: {
                 {message.attachments} file{message.attachments === 1 ? '' : 's'} attached
               </p>
             ) : null}
+            {times && place?.time && message.at !== undefined && (
+              <MessageTime at={message.at} times={times} />
+            )}
             <Events
               message={message}
               playground={playground !== undefined || props.fromConsole === true}

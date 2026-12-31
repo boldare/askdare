@@ -250,6 +250,7 @@ function Console(props: { readonly session: SessionView; readonly onSignOut: () 
             reviewing={reviewing}
             canDelete={can(role, 'owner')}
             languages={languagesOf(config)}
+            times={session.times}
           />
         )}
         {view === 'Dashboard' && dashboardScript && dashboardStyle && (
