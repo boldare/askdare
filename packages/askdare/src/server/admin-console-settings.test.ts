@@ -795,7 +795,7 @@ describe('onAction, onError and doctor see names, never values', () => {
     const titlesOf = (id: string) =>
       report.body.bots.find((bot: Json) => bot.id === id).checks.map((check: Json) => check.title);
     expect(titlesOf('support')).toContain(
-      `Live chat is on, answered from the admin console only: handoff.live.answerIn is 'console', so nothing reaches the live channel "memory".`,
+      `Live chat is on, answered from the admin console only: the setting "answerIn" saved in the admin console is 'console', so nothing reaches the live channel "memory".`,
     );
     expect(titlesOf('sales')).toContain(
       'Live chat is on, answered through the live channel "memory" and the admin console.',

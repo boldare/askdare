@@ -126,6 +126,7 @@ import {
   personMessage,
 } from './live';
 import {
+  codeLiveSettings,
   createLiveSettings,
   type EffectiveLiveSettings,
   overlayLiveSettings,
@@ -2277,16 +2278,21 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       const liveTitle = (bot: Bot): string => {
         const place = placesNow(bot);
         const channel = config.liveChannel?.name;
+        // Where to change it: the console's saved value wins over the code's (ADR-0057).
+        const saved = settingsNow(bot).answerIn !== codeLiveSettings(bot).answerIn;
+        const option = saved
+          ? 'the setting "answerIn" saved in the admin console'
+          : 'handoff.live.answerIn';
         if (place?.channel && place.console) {
           return `Live chat is on, answered through the live channel "${channel}" and the admin console.`;
         }
         if (place?.console) {
           return config.liveChannel
-            ? `Live chat is on, answered from the admin console only: handoff.live.answerIn is 'console', so nothing reaches the live channel "${channel}".`
+            ? `Live chat is on, answered from the admin console only: ${option} is 'console', so nothing reaches the live channel "${channel}".`
             : 'Live chat is on, answered from the admin console.';
         }
         return consoleLive
-          ? `Live chat is on, through the live channel "${channel}" only: handoff.live.answerIn is 'channel', so the admin console doesn't list or answer its chats.`
+          ? `Live chat is on, through the live channel "${channel}" only: ${option} is 'channel', so the admin console doesn't list or answer its chats.`
           : `Live chat is on, through the live channel "${channel}".`;
       };
       const bots: DoctorReport['bots'][number][] = [];
