@@ -6,7 +6,7 @@ import {
 } from '@boldare/askdare';
 import { type ChatHandlers, createChatHandler } from '@boldare/askdare/next';
 
-// Must be a literal in this file; keep it above the bot's turn timeout.
+// Must be a literal in this file. Keep it above the bot's turn timeout.
 export const maxDuration = 300;
 
 /**
