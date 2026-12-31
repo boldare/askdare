@@ -34,6 +34,7 @@ import {
 import type { EmbedAssets } from './embed-page';
 import { createRequestHandler, type RequestHandler } from './handler';
 import { createLiveChats, type LiveChats } from './live';
+import { codeLiveSettings, type EffectiveLiveSettings } from './live-settings';
 
 // The admin console's `reply` and `endChat` (ADR-0055, decision 1) and the upkeep of the list of
 // live chats (decision 2). The visitor's side goes through the handler. The console's goes through
@@ -181,6 +182,7 @@ function consoleSide(
   setup: Setup & {
     readonly now?: (() => number) | undefined;
     readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+    readonly settings?: ((bot: Bot) => EffectiveLiveSettings) | undefined;
   } = {},
 ): LiveChats {
   const chats = (setup.store ?? store).liveChats;
@@ -195,6 +197,7 @@ function consoleSide(
     onError,
     waitUntil: (work) => pending.push(work),
     now: setup.now,
+    settings: setup.settings,
     sleep: setup.sleep ?? (async () => {}),
   });
 }
@@ -761,6 +764,22 @@ describe('reply', () => {
     expect(channel.calls.filter((call) => call.kind === 'post')).toEqual([
       expect.objectContaining({ name: cleaned }),
     ]);
+  });
+
+  it('stores no name for the visitor once the console turned names off (ADR-0057)', async () => {
+    const bot = define({ handoff: { live: { names: true } } });
+    const handler = makeHandler([bot]);
+    const visitor = await waiting(handler);
+    const side = consoleSide([bot], {
+      settings: (each) => ({ ...codeLiveSettings(each), names: false }),
+    });
+    expect(await side.reply(bot, visitor.conversationId, replyOf(visitor.target))).toBe('stored');
+    // Read with the code's names, which would show a stored one.
+    const [shown] = (await liveRequest(handler, visitor)).messages;
+    expect(shown?.text).toBe(REPLY_TEXT);
+    expect(shown?.name).toBeUndefined();
+    // The team's list still says who answered.
+    expect((await entries())[0]?.by).toBe(COLLEAGUE);
   });
 
   it('answers bot_unavailable while the kill switch is on', async () => {

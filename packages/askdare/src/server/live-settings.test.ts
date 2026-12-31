@@ -729,6 +729,10 @@ describe('a saved value on another instance (ADR-0057, decision 2)', () => {
     read = clock;
     clock = read + SECOND;
     await save(saver, { answerIn: 'channel' });
+    clock = read + 29 * SECOND;
+    const stillInConsole = await converse(other);
+    await press(other, stillInConsole);
+    expect((await newest(stillInConsole.conversationId))?.target).toMatch(/^console:/);
     clock = read + 30 * SECOND;
     const inChannel = await converse(other);
     expect((await press(other, inChannel)).state).toBe('waiting');
@@ -796,6 +800,66 @@ describe('a saved value on another instance (ADR-0057, decision 2)', () => {
     expect(named(await live(other, visitor))).toBe(false);
   });
 
+  it('names: POST /history and the embed page follow the new value', async () => {
+    const pictures = 'https://avatars.example.com';
+    const channel = memoryLiveChannel({ avatarOrigins: [pictures] });
+    const bot = define({ live: { names: true } });
+    const handler = makeHandler([bot], { channel });
+    const visitor = await converse(handler);
+    await press(handler, visitor);
+    const target = (await newest(visitor.conversationId))?.target ?? '';
+    await fromChannel(handler, channel, target);
+    const names = async (): Promise<unknown[]> => {
+      const body = { botId: 'support', resumeToken: visitor.resumeToken };
+      const page = (await (await handler(post('/history', body, visitor.auth))).json()) as Json;
+      return page.messages
+        .filter((message: Json) => message.author === 'person')
+        .map((message: Json) => message.name);
+    };
+    const policy = async (): Promise<string> => {
+      const page = await handler(new Request(`${BASE}/embed/support`));
+      return page.headers.get('content-security-policy') ?? '';
+    };
+    expect(await names()).toEqual([COLLEAGUE]);
+    expect(await policy()).toContain(pictures);
+
+    await save(handler, { names: false });
+    expect(await names()).toEqual([undefined]);
+    expect(await policy()).not.toContain(pictures);
+  });
+
+  it("waitMinutes: the console's list marks an overdue chat missed by the new value", async () => {
+    const channel = memoryLiveChannel();
+    const handler = makeHandler([define({ live: { waitMinutes: 10 } })], { channel });
+    const visitor = await converse(handler);
+    await press(handler, visitor);
+    const states = async (): Promise<string[]> =>
+      (await ask(handler, await signIn(handler), 'live', {})).body.chats.map(
+        (chat: Json) => chat.state,
+      );
+    clock += 2 * 60 * SECOND;
+    expect(await states()).toEqual(['waiting']);
+    await save(handler, { waitMinutes: 1 });
+    expect(await states()).toEqual(['missed']);
+  });
+
+  it('message: the words of the offer after a missed chat', async () => {
+    const bot = define({
+      live: { waitMinutes: 1 },
+      available: () => true,
+      unavailable: { message: 'Code words.', form: false, afterMissed: true },
+    });
+    const handler = makeHandler([bot], { channel: memoryLiveChannel() });
+    const visitor = await converse(handler);
+    await press(handler, visitor);
+    await save(handler, { message: CONSOLE_WORDS });
+    clock += 61 * SECOND;
+    expect((await live(handler, visitor)).state).toBe('missed');
+    const { items } = await conversations.page(visitor.conversationId, { limit: 100 });
+    expect(JSON.stringify(items)).toContain(CONSOLE_WORDS);
+    expect(JSON.stringify(items)).not.toContain('Code words.');
+  });
+
   it('message: the words of the handoff answer and its note', async () => {
     const channel = memoryLiveChannel();
     const bot = define({
@@ -853,6 +917,19 @@ describe('a store that is down (ADR-0057, decision 3)', () => {
     for (const line of [...logged, ...errors]) expect(line).not.toContain(CONSOLE_WORDS);
   });
 
+  it("serves a turn, a press and POST /live with the code's values when the first read hangs", async () => {
+    const reads = vi.fn(() => new Promise<never>(() => {}));
+    const handler = makeHandler([define({ live: { names: true } })], {
+      channel: memoryLiveChannel(),
+      store: failing(reads),
+    });
+    const visitor = await converse(handler);
+    expect((await press(handler, visitor)).state).toBe('waiting');
+    expect((await live(handler, visitor, 'Hello?')).state).toBe('waiting');
+    // Only the first request waited: the read counts toward the 30 seconds.
+    expect(reads).toHaveBeenCalledTimes(1);
+  }, 10_000);
+
   it('keeps the values read before when the store later hangs past two seconds', async () => {
     const channel = memoryLiveChannel();
     const bot = define({ live: { names: false } });
@@ -879,6 +956,25 @@ describe('a store that is down (ADR-0057, decision 3)', () => {
       'internal_error: The admin store could not read the live chat settings: HandoffTimeoutError.',
     );
   }, 10_000);
+});
+
+describe("the widget's files", () => {
+  it('never wait for the settings', async () => {
+    const base = memoryAdminStore();
+    const get = vi.fn(async () => [] as AdminLiveSettingsRecord[]);
+    const settings = base.liveSettings;
+    if (!settings) throw new Error('no settings');
+    const handler = makeHandler([define({ live: true })], {
+      channel: memoryLiveChannel(),
+      store: { ...base, liveSettings: { ...settings, get } },
+    });
+    for (const path of ['/widget.js', '/assets/widget.a.js', '/theme/support.css']) {
+      await handler(new Request(`${BASE}${path}`));
+    }
+    expect(get).not.toHaveBeenCalled();
+    await readNow(handler);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('an app without admin.console.live.settings', () => {
