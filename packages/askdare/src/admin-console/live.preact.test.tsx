@@ -151,6 +151,12 @@ beforeEach(() => {
             token: 'token-1',
             expiresAt: Math.floor(serverNow() / 1000) + 900,
           });
+        case 'live-settings':
+          return Response.json({
+            fields: ['waitMinutes'],
+            canEdit: true,
+            bots: [{ bot: 'support', version: 0, fields: { waitMinutes: { code: 10 } } }],
+          });
         default:
           return Response.json({});
       }
@@ -832,5 +838,83 @@ describe('the Live view: drafts, renewal and the session’s end', () => {
     await settle(60 * MINUTE);
     expect(text()).not.toContain('Your session ends');
     expect(sent('renew')).toEqual([]);
+  });
+});
+
+describe('the Live view: Settings (ADR-0057)', () => {
+  const toggle = (): HTMLButtonElement | undefined => button('Settings');
+
+  async function flip(): Promise<void> {
+    await act(() => toggle()?.click());
+    await settle();
+  }
+
+  beforeEach(async () => {
+    // Loaded once, so the chunk's import resolves at once under fake timers.
+    await import('./live-settings');
+  });
+
+  it('shows the toggle only with session.live.settings, and reads nothing before Settings open', async () => {
+    await show();
+    expect(toggle()).toBeUndefined();
+    await act(() => render(null, root));
+    poll.stop();
+    await show(sessionOf({ settings: true }));
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle()?.closest('.ac-live-tools')).not.toBeNull();
+    await settle(60_000);
+    expect(sent('live-settings')).toEqual([]);
+    await flip();
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('true');
+    expect(sent('live-settings')).toHaveLength(1);
+    expect(root.querySelector('h2')?.textContent).toBe('Live chat settings');
+  });
+
+  it('focuses the part’s heading on open, and the toggle on close', async () => {
+    await show(sessionOf({ settings: true }));
+    toggle()?.focus();
+    await flip();
+    expect(document.activeElement).toBe(root.querySelector('h2'));
+    await flip();
+    expect(root.querySelector('h2')).toBeNull();
+    expect(document.activeElement).toBe(toggle());
+  });
+
+  it('takes the place of the list and the open chat, which come back with the draft, while the poll goes on', async () => {
+    list = [entry('a', 'waiting'), entry('b', 'waiting')];
+    await show(sessionOf({ settings: true }));
+    await open('a');
+    await type('Draft for a');
+    await flip();
+    expect(root.querySelector('.ac-live')).toBeNull();
+    expect(rows()).toHaveLength(0);
+    expect(field()).toBeNull();
+    expect(root.querySelector('.ac-live-tools')).not.toBeNull();
+    const before = sent('live').length;
+    await settle(10_000);
+    expect(sent('live').length).toBeGreaterThan(before);
+    expect(sent('live').at(-1)?.body['chat']).toMatchObject({ target: 'a' });
+    expect(document.title).toBe('(2) askdare console');
+    await flip();
+    expect(root.querySelector('.ac-live.ac-live-open')).not.toBeNull();
+    expect(root.querySelector('.ac-live-chat h2')?.textContent).toBe('Chat on support');
+    expect(field()?.value).toBe('Draft for a');
+    expect(document.activeElement).toBe(toggle());
+  });
+
+  it('drops the unsaved edits when it closes', async () => {
+    await show(sessionOf({ settings: true }));
+    await flip();
+    const minutes = root.querySelector<HTMLInputElement>('input[type="number"]');
+    await act(() => {
+      if (!minutes) return;
+      minutes.value = '7';
+      minutes.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await flip();
+    await flip();
+    expect(root.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('10');
+    expect(sent('live-settings')).toHaveLength(2);
+    expect(sent('live-settings-save')).toEqual([]);
   });
 });

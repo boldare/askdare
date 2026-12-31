@@ -56,6 +56,55 @@ export interface LiveSession {
   readonly endsAt?: number | undefined;
   /** The user's name, as colleagues and maybe the visitor see it. Absent with ADMIN_SECRET. */
   readonly name?: string | undefined;
+  /** `admin.console.live.settings` is on, so the Live view has Settings (ADR-0057). */
+  readonly settings?: true | undefined;
+}
+
+/** A live chat setting the console can show (ADR-0057, decision 2). */
+export type LiveSettingName =
+  'enabled' | 'answerIn' | 'waitMinutes' | 'idleMinutes' | 'names' | 'message';
+
+/** Where a bot's new live chats are answered (ADR-0057, decision 1). */
+export type LivePlace = 'both' | 'channel' | 'console';
+
+/** One field of a bot's live chat settings, as the server shows it. */
+export interface LiveSettingEntry {
+  /** The code's value, `null` when the code sets none. Absent for a function. */
+  readonly code?: unknown;
+  /** The code sets a function, which is never called. */
+  readonly codeFunction?: true | undefined;
+  /** The stored value, only while one is stored. */
+  readonly value?: unknown;
+  /** The stored value no longer passes its check, so the code's applies. */
+  readonly ignored?: boolean | undefined;
+  /** Who saved the field last. Absent for a sign-in with ADMIN_SECRET. */
+  readonly by?: string | undefined;
+  /** When the field was last saved, in epoch milliseconds. A reset keeps it. */
+  readonly at?: number | undefined;
+  /** On `answerIn` only: the places the code set up. */
+  readonly allowed?: readonly LivePlace[] | undefined;
+}
+
+/** One bot's live chat settings, with the version a save names. */
+export interface LiveBotSettings {
+  readonly bot: string;
+  readonly version: number;
+  /** In the order the view shows them. `message` only for a bot with `handoff.unavailable`. */
+  readonly fields: Readonly<Partial<Record<LiveSettingName, LiveSettingEntry>>>;
+}
+
+/** What `live-settings` answers: every live bot in the session's scope. */
+export interface LiveSettingsAnswer {
+  /** The fields the console may change. The others are set in code, whatever is stored. */
+  readonly fields: readonly LiveSettingName[];
+  readonly canEdit: boolean;
+  readonly bots: readonly LiveBotSettings[];
+}
+
+/** What `live-settings-save` answers. A conflict wrote nothing. */
+export interface LiveSettingsSaveAnswer {
+  readonly outcome: 'saved' | 'conflict';
+  readonly settings: LiveBotSettings;
 }
 
 /** A live chat on the poll's list. References are sealed anew on every poll: key by `target`. */

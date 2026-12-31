@@ -26,7 +26,8 @@ export default defineConfig({
     target: 'es2022',
     minify: true,
     // Chunks loaded on first use: the Markdown renderer, the Live view (at sign-in, for a user who
-    // may answer live chats), the Tests view and the draft of a test case. What they share with
+    // may answer live chats), its Settings (`livesettings`, loaded by the Live chunk the first time
+    // they open), the Tests view and the draft of a test case. What they share with
     // the page is split out: Preact (`shared`) and the console's own API client and small parts
     // (`common`). scripts/inline-assets.mjs names each file by its content, points each at the
     // others, and refuses any other set of files.

@@ -59,11 +59,11 @@ export default defineConfig({
     },
     {
       // A phone (touch, a narrow viewport, the full-screen panel): the embedding, accessibility, the
-      // chat inside a page, forms, handoff, live chat, its Live view in the console and approving a
-      // call. Part of `pnpm e2e`.
+      // chat inside a page, forms, handoff, live chat, its Live view in the console, the live chat
+      // settings there and approving a call. Part of `pnpm e2e`.
       name: 'mobile',
       testMatch:
-        /(embed|a11y|inline|replies|space|forms|handoff|live-chat|console-live|approval)\.spec\.ts/,
+        /(embed|a11y|inline|replies|space|forms|handoff|live-chat|console-live|console-settings|approval)\.spec\.ts/,
       use: {
         ...devices['Pixel 7'],
         // The fake microphone of the chromium project, for dictation.
@@ -208,7 +208,9 @@ export default defineConfig({
         // for e2e/nobody-available.spec.ts.
         ASKDARE_E2E_UNAVAILABLE: '1',
         // Turns on the console with live chat (site/app/api/e2e-console) for
-        // e2e/console-live.spec.ts and the Live view in e2e/visual.spec.ts.
+        // e2e/console-live.spec.ts and the Live view in e2e/visual.spec.ts, and the one with live
+        // chat settings (site/app/api/e2e-settings) for e2e/console-settings.spec.ts and the
+        // settings in e2e/visual.spec.ts.
         ASKDARE_E2E_CONSOLE: '1',
         // Handoffs go to the test webhook (e2e/servers/webhook.mjs), over HTTPS it trusts.
         HANDOFF_WEBHOOK_URL: WEBHOOK_URL,

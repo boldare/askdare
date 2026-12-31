@@ -1,9 +1,10 @@
 /** @jsxImportSource preact */
 /**
  * The Live view (ADR-0055, decisions 3 to 7), a chunk the page loads at sign-in for a user who may
- * answer: the list of live chats and the open chat. `startLive` runs taking chats, renewal and
- * alerts beside it, whatever view shows. Of the page's modules it imports only `api` and `ui`, which
- * the other chunks share. The poll and `Thread` come through its props.
+ * answer: the list of live chats and the open chat, or Settings in their place (ADR-0057).
+ * `startLive` runs taking chats, renewal and alerts beside it, whatever view shows. Of the page's
+ * modules it imports only `api` and `ui`, which the other chunks share. The poll and `Thread` come
+ * through its props.
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { alertsState, startAlerts, turnOnAlerts, whenAlerts } from './live-alerts';
@@ -15,7 +16,12 @@ import type { LivePoll } from './live-poll';
 import { startRenewal } from './live-renewal';
 import type { Thread } from './thread';
 import type { LiveEntry, SessionView } from './types';
-import { Empty, Spinner } from './ui';
+import { Empty, Icon, Lazy, lazyView, Spinner } from './ui';
+
+/** Settings (ADR-0057, decision 2), from a chunk of its own loaded the first time they open. */
+const settingsPart = lazyView<Record<string, never>>(() =>
+  import('./live-settings').then((module) => module.LiveSettings),
+);
 
 export interface LiveStart {
   readonly poll: LivePoll;
@@ -84,6 +90,16 @@ export function Live(props: LiveProps) {
   const list = useRef<HTMLUListElement>(null);
   /** The chat that was open, so that its row gets the focus back. */
   const closed = useRef<string | undefined>(undefined);
+  // Settings take the place of the list and the open chat, which come back as they were when
+  // Settings close. Their unsaved edits are dropped (ADR-0057: no drafts).
+  const [settings, setSettings] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const shown = useRef(false);
+  useEffect(() => {
+    // After the open chat's own focus on its heading, which runs first.
+    if (shown.current && !settings) toggle.current?.focus();
+    shown.current = settings;
+  }, [settings]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per showing
   useEffect(() => {
     poll.show(true);
@@ -140,6 +156,18 @@ export function Live(props: LiveProps) {
               ? 'Alerts on'
               : 'Alerts on, notifications blocked'}
         </button>
+        {session.live?.settings && (
+          <button
+            ref={toggle}
+            type="button"
+            class="ac-btn ac-ghost ac-small"
+            aria-pressed={settings}
+            onClick={() => setSettings(!settings)}
+          >
+            <Icon name="sliders" />
+            Settings
+          </button>
+        )}
       </div>
       <p class="ac-hint ac-live-hint">
         Taking chats tells askdare that you’re here to answer. It lapses three minutes after this
@@ -176,62 +204,69 @@ export function Live(props: LiveProps) {
           </p>
         )}
       </div>
-      <div class={`ac-live${open ? ' ac-live-open' : ''}`}>
-        <div class="ac-live-side">
-          {!chats ? (
-            <Spinner label="Loading live chats…" />
-          ) : chats.length === 0 ? (
-            <Empty title="Nobody is waiting" icon="person">
-              <p class="ac-muted">
-                A chat shows here when a visitor of {session.live?.bots.join(', ')} asks for a
-                person.
-              </p>
-            </Empty>
-          ) : (
-            <ul ref={list} class="ac-live-list" aria-label="Live chats">
-              {chats.map((chat) => (
-                <li key={chat.target}>
-                  <button
-                    type="button"
-                    class="ac-live-row"
-                    data-target={chat.target}
-                    aria-current={chat.target === open?.target ? 'true' : undefined}
-                    onClick={() => {
-                      setSaid(undefined);
-                      if (chat.target !== open?.target) poll.open(chat.target);
-                    }}
-                  >
-                    <span class="ac-live-row-top">
-                      <span class="ac-chip">{chat.bot}</span>
-                      <span class={`ac-live-state ac-live-${chat.state}`}>{STATE[chat.state]}</span>
-                    </span>
-                    <span class="ac-live-row-meta">
-                      Asked <Asked at={chat.openedAt} offset={offset} now={now} /> ·{' '}
-                      {chat.by ?? 'Nobody yet'}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+      {settings ? (
+        // No `.ac-live` meanwhile: the open chat's layout would hide the tools on a phone.
+        <Lazy view={settingsPart} props={{}} />
+      ) : (
+        <div class={`ac-live${open ? ' ac-live-open' : ''}`}>
+          <div class="ac-live-side">
+            {!chats ? (
+              <Spinner label="Loading live chats…" />
+            ) : chats.length === 0 ? (
+              <Empty title="Nobody is waiting" icon="person">
+                <p class="ac-muted">
+                  A chat shows here when a visitor of {session.live?.bots.join(', ')} asks for a
+                  person.
+                </p>
+              </Empty>
+            ) : (
+              <ul ref={list} class="ac-live-list" aria-label="Live chats">
+                {chats.map((chat) => (
+                  <li key={chat.target}>
+                    <button
+                      type="button"
+                      class="ac-live-row"
+                      data-target={chat.target}
+                      aria-current={chat.target === open?.target ? 'true' : undefined}
+                      onClick={() => {
+                        setSaid(undefined);
+                        if (chat.target !== open?.target) poll.open(chat.target);
+                      }}
+                    >
+                      <span class="ac-live-row-top">
+                        <span class="ac-chip">{chat.bot}</span>
+                        <span class={`ac-live-state ac-live-${chat.state}`}>
+                          {STATE[chat.state]}
+                        </span>
+                      </span>
+                      <span class="ac-live-row-meta">
+                        Asked <Asked at={chat.openedAt} offset={offset} now={now} /> ·{' '}
+                        {chat.by ?? 'Nobody yet'}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {open && (
+            <LiveChat
+              key={open.target}
+              poll={poll}
+              chat={open}
+              entry={entry}
+              session={session}
+              Thread={props.Thread}
+              onClose={close}
+              onDrop={(text) => {
+                if (entry) dropped.add(dropKey(entry));
+                poll.open(undefined);
+                setSaid(text);
+              }}
+            />
           )}
         </div>
-        {open && (
-          <LiveChat
-            key={open.target}
-            poll={poll}
-            chat={open}
-            entry={entry}
-            session={session}
-            Thread={props.Thread}
-            onClose={close}
-            onDrop={(text) => {
-              if (entry) dropped.add(dropKey(entry));
-              poll.open(undefined);
-              setSaid(text);
-            }}
-          />
-        )}
-      </div>
+      )}
     </div>
   );
 }

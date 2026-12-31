@@ -269,6 +269,61 @@ test('the admin console Live view', async ({ browser, page }) => {
   await expect(page).toHaveScreenshot('admin-console-live-phone.png');
 });
 
+// The Live view's Settings (ADR-0057), on the e2e settings route (site/app/api/e2e-settings) as the
+// owner of its `settings-visual` bot, with two saved values: on a laptop in light and dark and on a
+// phone. A retry finds them saved and Save changes nothing, so Settings close and open again before
+// the pictures, which then show the stored state with no status line. The times of the changes are
+// hidden: the console gives each of them one width. One sign-in, under the route's limit of 5 a
+// minute.
+test('the admin console live chat settings', async ({ page }) => {
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    sub: 'e2e-settings-visual',
+    name: 'Tom',
+    aud: 'askdare:admin',
+    iat: now,
+    exp: now + 300,
+  };
+  const unsigned = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}`;
+  const identity = `${unsigned}.${createHmac('sha256', IDENTITY_SECRET).update(unsigned).digest('base64url')}`;
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`http://localhost:3100/api/e2e-settings/admin#identity=${identity}`);
+
+  const toggle = page.getByRole('button', { name: 'Settings', exact: true });
+  const form = page.locator('.ac-ls form');
+  await toggle.click();
+  await expect(form).toBeVisible();
+  await page.getByLabel('Minutes a visitor waits').fill('5');
+  await page.getByRole('checkbox', { name: 'Show colleagues’ names to visitors' }).uncheck();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(form.getByRole('status')).toHaveText(
+    /^(Saved\. New requests use it within 30 seconds\.|Nothing has changed\.)$/,
+  );
+  await toggle.click();
+  await expect(page.getByText('Nobody is waiting')).toBeVisible({ timeout: 20_000 });
+  await toggle.click();
+  await expect(form).toBeVisible();
+  await expect(page.locator('[data-field="waitMinutes"]')).toContainText(
+    'Saved in the console: 5.',
+  );
+  // The console's CSP blocks a style element, so also `stylePath`, but not a constructed sheet.
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('time { visibility: hidden }');
+    document.adoptedStyleSheets.push(sheet);
+  });
+  await expect(form.locator('time').first()).toBeHidden();
+  await page.evaluate(() => document.fonts.ready);
+
+  await expect(page).toHaveScreenshot('admin-console-live-settings.png');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page).toHaveScreenshot('admin-console-live-settings-dark.png');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(page).toHaveScreenshot('admin-console-live-settings-phone.png');
+});
+
 // The public demo console (0.8-e1): signed in from the site as its reviewer, the Bots view and
 // the dashboard on the made-up records (site/demo-console/seed.ts), which are the same every day.
 // Only the dates in the table by day move with the date, so they are masked.

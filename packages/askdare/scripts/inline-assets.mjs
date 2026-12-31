@@ -31,11 +31,21 @@ const CONSOLE_LAZY_BUDGET_BYTES = 4 * 1024;
  * - `shared`: Preact, imports nothing;
  * - `markdown`: the Markdown renderer, loaded on first use;
  * - `common`: the console's API client and small parts, which the script and later chunks share;
+ * - `livesettings`: the Live view's Settings (ADR-0057), which the Live chunk loads the first time
+ *   they open;
  * - `live`: the Live view, with taking chats, renewal and alerts, loaded at sign-in for a user who
  *   may answer live chats;
  * - `tests` and `draftdialog`: the Tests view and the draft of a test case, loaded on first use.
  */
-const CONSOLE_CHUNKS = ['shared', 'markdown', 'common', 'live', 'tests', 'draftdialog'];
+const CONSOLE_CHUNKS = [
+  'shared',
+  'markdown',
+  'common',
+  'livesettings',
+  'live',
+  'tests',
+  'draftdialog',
+];
 /** Chunks the page imports at once, preloaded beside its script. */
 const CONSOLE_EAGER = new Set(['shared', 'common']);
 /** Fonts a preset downloads (Latin and Latin Extended), at most (ADR-0008). */
