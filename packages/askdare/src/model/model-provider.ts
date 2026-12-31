@@ -35,6 +35,7 @@ export interface CheckedAdapter {
   readonly modelSettings: readonly ModelSettingName[];
   /** The efforts the adapter sends, without repeats. Undefined: every effort. */
   readonly reasoningEfforts: readonly ReasoningEffort[] | undefined;
+  /** What a call may write when the bot sets no `limits.maxOutputTokens`. The budget holds it. */
   readonly defaultMaxOutputTokens: number;
   /** The capabilities object as checked: `model` is called on it. */
   readonly capabilities: ModelCapabilities;

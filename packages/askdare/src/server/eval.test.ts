@@ -444,6 +444,35 @@ describe('POST /eval: a run', () => {
     expect(begun).toEqual([4_096, 4_096]);
   });
 
+  it('holds each later call at what the turn asks for', async () => {
+    const limits = createLimits({ store: memoryStore() });
+    const extended: (number | undefined)[] = [];
+    const handler = makeHandler([define()], {
+      gateway: () => ({
+        ...gateway,
+        runTurn: async (request) => {
+          await request.reserveCall?.(1_536);
+          return gateway.runTurn(request);
+        },
+      }),
+      limits: {
+        ...limits,
+        beginEvalTurn: async (target, keys) => {
+          const reservation = await limits.beginEvalTurn(target, keys);
+          return {
+            ...reservation,
+            extend: (tokens) => {
+              extended.push(tokens);
+              return reservation.extend(tokens);
+            },
+          };
+        },
+      },
+    });
+    await result(await runCase(handler));
+    expect(extended).toEqual([1_536]);
+  });
+
   it('includes the answer only when asked', async () => {
     const run = await result(await runCase(makeHandler([define()]), testCase(), { answer: true }));
     expect(run.answer).toBe('The Team plan costs 8,00 € per user [1].');

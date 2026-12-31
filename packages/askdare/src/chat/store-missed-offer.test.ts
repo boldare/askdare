@@ -209,7 +209,17 @@ describe('the offer after a missed chat', () => {
     const pages: [string, () => HistoryResponse | Response][] = [
       ['failed', () => new Response('{}', { status: 500 })],
       ['without', () => missedPage()],
-      ['a person', () => missedPage(said('p1', 'assistant', { author: 'person', text: '' }))],
+      [
+        'a person',
+        () =>
+          missedPage(
+            said('p1', 'assistant', {
+              author: 'person',
+              text: '',
+              handoff: { state: 'unavailable' },
+            }),
+          ),
+      ],
       [
         'with text',
         () => missedPage(said('a3', 'assistant', { handoff: { state: 'unavailable' } })),

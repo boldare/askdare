@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { ChatConfig } from '../chat/config';
 import { createFixtureStore } from '../chat/fixture-store';
 import type { ChatMessage, ChatNotice, ChatState } from '../chat/state';
 import type { ChatStore } from '../chat/store';
@@ -50,6 +51,8 @@ const asked = (handoff: 'waiting' | 'missed', notices: readonly ChatNotice[]): C
   handoff,
   notices,
 });
+/** A bot with the option on. */
+const AFTER_MISSED = { handoffUnavailable: { hidesButton: false, afterMissed: true } } as const;
 const waited = [visitor, asked('waiting', [notice('waiting', 1)])];
 const missed = [visitor, asked('missed', [notice('waiting', 1), notice('missed', 11)])];
 const offer = (extra: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -65,8 +68,8 @@ const offer = (extra: Partial<ChatMessage> = {}): ChatMessage => ({
   ...extra,
 });
 
-function chat(messages: readonly ChatMessage[]) {
-  const base: ChatStore = createFixtureStore(testConfig(), { messages });
+function chat(messages: readonly ChatMessage[], config: Partial<ChatConfig> = AFTER_MISSED) {
+  const base: ChatStore = createFixtureStore(testConfig(config), { messages });
   let state: ChatState = base.getSnapshot();
   const listeners = new Set<() => void>();
   const store: ChatStore = {
@@ -140,6 +143,13 @@ describe('the offer after a missed chat', () => {
     await waitFor(() =>
       expect(announcement()).toBe('Nobody is available right now. Please try again later.'),
     );
+  });
+
+  it('reads no answer without text as an offer for a bot without `afterMissed`', async () => {
+    const show = chat(missed, { handoffUnavailable: { hidesButton: false } });
+    show([...missed, offer()]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(announcement()).not.toBe(WORDS);
   });
 
   it('reads nothing on a reload, nor for older messages loaded above', async () => {

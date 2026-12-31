@@ -3,7 +3,7 @@ import { send, setToken } from './api';
 import { startRenewal } from './live-renewal';
 
 // Renewal (ADR-0055, decision 4): 12 minutes after each token arrived, on the page's own timer,
-// whatever the server's clock says; never past the session's end; retried on a network error.
+// whatever the server's clock says. Never past the session's end, and retried on a network error.
 
 let calls: { action: string; token: string | undefined }[];
 /** What `renew` answers: a token lasting 15 minutes, or an error. */

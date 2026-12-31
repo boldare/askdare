@@ -3,7 +3,7 @@ import { alertsState, startAlerts, turnOnAlerts } from './live-alerts';
 import { createLivePoll, type LivePoll } from './live-poll';
 import type { LiveEntry } from './types';
 
-// Alerts (ADR-0055, decision 5): nothing before the click; then a tone for each new waiting chat
+// Alerts (ADR-0055, decision 5): nothing before the click, then a tone for each new waiting chat
 // and, while the tab is hidden, a notification that names the bot only.
 
 let chats: LiveEntry[];

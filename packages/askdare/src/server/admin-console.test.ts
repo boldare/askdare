@@ -602,6 +602,38 @@ describe('the playground', () => {
     expect(begun).toEqual([4_096]);
   });
 
+  it('holds each later call at what the turn asks for', async () => {
+    const limits = createLimits({ store: memoryStore() });
+    const extended: (number | undefined)[] = [];
+    const { handler } = setup({
+      gateway: {
+        ...gateway,
+        runTurn: async (request) => {
+          await request.reserveCall?.(1_536);
+          return gateway.runTurn(request);
+        },
+      },
+      limits: {
+        ...limits,
+        beginTurn: async (target, keys) => {
+          const reservation = await limits.beginTurn(target, keys);
+          return {
+            ...reservation,
+            extend: (tokens) => {
+              extended.push(tokens);
+              return reservation.extend(tokens);
+            },
+          };
+        },
+      },
+    });
+    const { token } = await signIn(handler);
+    await events(
+      await handler(post('/admin/api/message', { botId: 'support', text: 'Hi' }, bearer(token))),
+    );
+    expect(extended).toEqual([1_536]);
+  });
+
   it('runs real turns marked console, owned by the admin, with sealed references', async () => {
     const { handler, store, conversations, usage, settled } = setup();
     const { token } = await signIn(handler);

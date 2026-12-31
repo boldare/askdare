@@ -953,7 +953,8 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
             return { kind: 'sent', handoff: current };
           }
           // A console-served bot asks again, since the form can come long after it was shown:
-          // with nobody there now, it is kept as a message (ADR-0055, decision 6).
+          // with nobody there now, it is kept as a message (ADR-0055, decision 6). The form after a
+          // missed chat is always kept, and nobody is asked again (ADR-0056, decision 4).
           const unavailable =
             missed !== undefined ||
             grant.purpose === 'message' ||

@@ -169,6 +169,17 @@ describe('the console with live chat', () => {
     expect(calls).toHaveLength(before);
   });
 
+  it('forgets the drafts and what it knew of the chats on sign-out', async () => {
+    await boot();
+    const { drafts, dropped, joined } = await import('./live-memory');
+    drafts.set('a', { text: 'Half a reply' });
+    joined.add('a');
+    dropped.add('1 a');
+    await act(() => button('Sign out')?.click());
+    await settle();
+    expect([drafts.size, joined.size, dropped.size]).toEqual([0, 0, 0]);
+  });
+
   it('stops without a request when the session ends on its own', async () => {
     chats = [waiting('a')];
     await boot();
