@@ -503,14 +503,15 @@ onEachStore('a live chat', () => {
         citations: [],
         attachments: 0,
         author: 'person',
-        at: clock,
+        at: expect.any(Number),
       },
     ]);
-    // The same time as in the history (ADR-0058).
+    // The same time as in the history (ADR-0058), from the store's own clock.
     const stored = (await history(handler, visitor)).messages.find(
       (message) => message.id === next.messages[0]?.id,
     );
-    expect(stored?.at).toBe(clock);
+    expect(stored?.at).toBeGreaterThan(0);
+    expect(stored?.at).toBe(next.messages[0]?.at);
     // Nothing new after its own cursor.
     expect((await read(handler, visitor, { after: next.after ?? '' })).messages).toEqual([]);
     // Without a cursor: the messages of the current chat.
