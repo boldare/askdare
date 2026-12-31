@@ -565,6 +565,63 @@ describe('live-settings-save: what the server refuses', () => {
     expect(JSON.stringify([errors, logged])).not.toContain(MARKED);
   });
 
+  it("refuses a body outside the schema's bounds before any field check, and writes nothing", async () => {
+    const handler = makeHandler();
+    const owner = await signInAs(handler, 'owner');
+    // The schema's own refusal: a field check would name the field instead.
+    const refused = {
+      code: 'invalid_input',
+      message: 'The request was invalid.',
+      key: 'error.invalid_input',
+    };
+    const languages = ['en', 'pl', 'de', 'fr', 'es', 'it', 'nl', 'pt', 'sv', 'da', 'fi'];
+    const more = ['nb', 'cs', 'sk', 'hu', 'ro', 'bg', 'el', 'tr', 'uk', 'ja'];
+    const bodies: readonly [string, Json][] = [
+      // The field's check measures the trimmed text, so only the schema bounds what is stored.
+      ['a message over 4,000 characters', { changes: { message: `a${' '.repeat(4_000)}` } }],
+      [
+        'a language over 4,000 characters',
+        { changes: { message: { pl: `a${' '.repeat(4_000)}` } } },
+      ],
+      [
+        'more than 20 languages',
+        {
+          changes: {
+            message: Object.fromEntries([...languages, ...more].map((tag) => [tag, 'Hi.'])),
+          },
+        },
+      ],
+      ['a language tag over 64 characters', { changes: { message: { ['x'.repeat(65)]: 'Hi.' } } }],
+      ['a value of another type', { changes: { names: [true] } }],
+      [
+        'more than 16 changes',
+        {
+          changes: Object.fromEntries(
+            Array.from({ length: 17 }, (_, n) => [`field${'abcdefghijklmnopq'[n]}`, true]),
+          ),
+        },
+      ],
+      ['a field name that is not letters', { changes: { 'wait-minutes': 5 } }],
+      ['a field name over 32 letters', { changes: { [`names${'x'.repeat(28)}`]: true } }],
+      ['an extra key', { changes: { names: false }, extra: true }],
+      ['version -1', { version: -1, changes: { names: false } }],
+      ['a fractional version', { version: 1.5, changes: { names: false } }],
+      ['a version past the safe integers', { version: 2 ** 53, changes: { names: false } }],
+      ['a bot over 64 characters', { bot: 'b'.repeat(65), changes: { names: false } }],
+    ];
+    for (const [name, body] of bodies) {
+      const save = await saveAs(handler, owner, { bot: 'support', version: 0, ...body });
+      expect(save.status, name).toBe(400);
+      expect(save.body.error, name).toEqual(refused);
+    }
+    // The read takes an empty body, and nothing else.
+    const read = await ask(handler, owner, 'live-settings', { bot: 'support' });
+    expect(read.status).toBe(400);
+    expect(read.body.error).toEqual(refused);
+    expect(await stored()).toBeUndefined();
+    expect(heard).toEqual([]);
+  });
+
   it('answers a stale version with a conflict and the settings as they are now', async () => {
     const handler = makeHandler();
     const owner = await signInAs(handler, 'owner');

@@ -205,7 +205,8 @@ const liveSettingValue = z.union([
 const liveSettingsSaveBody = z
   .object({
     bot: z.string().min(1).max(64),
-    version: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    // Zod's `int()` takes safe integers only, so a version past them is refused too.
+    version: z.number().int().min(0),
     changes: z.record(z.string().regex(/^[A-Za-z]{1,32}$/), liveSettingValue).refine((changes) => {
       const count = Object.keys(changes).length;
       return count >= 1 && count <= 16;
