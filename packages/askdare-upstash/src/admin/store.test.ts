@@ -1,9 +1,9 @@
 import type { AdminLiveChat } from '@boldare/askdare';
 import { adminStoreContract } from '@boldare/askdare/testing';
 import { Redis } from '@upstash/redis';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import type { RedisEval } from '../index';
-import { DAYS_SCRIPT } from './scripts';
+import { DAYS_SCRIPT, LIVE_SETTINGS_GET_SCRIPT, LIVE_SETTINGS_PUT_SCRIPT } from './scripts';
 import { upstashAdminStore } from './store';
 
 /** A client that fails the test if the store reaches Redis. */
@@ -88,6 +88,46 @@ describe('upstashAdminStore', () => {
 
   it('has the list of live chats', () => {
     expect(upstashAdminStore({ redis: unreachable }).liveChats).toBeDefined();
+  });
+
+  it('refuses bad live chat settings before reaching Redis', async () => {
+    const settings = upstashAdminStore({ redis: unreachable }).liveSettings;
+    if (!settings) throw new Error('The store has no liveSettings.');
+    const fields = { enabled: { value: false, at: 1 } };
+    for (const work of [
+      settings.get(Array.from({ length: 101 }, (_, n) => `bot-${n}`)),
+      settings.put('', fields, 0),
+      settings.put('support', fields, -1),
+      settings.put('support', fields, 1.5),
+      settings.put('support', [] as unknown as typeof fields, 0),
+      settings.put('support', { enabled: { value: false, at: -1 } }, 0),
+      settings.put('support', { enabled: { value: false, at: 1.5 } }, 0),
+    ]) {
+      expect(await failure(work)).toBeInstanceOf(RangeError);
+    }
+    expect(await settings.get([])).toEqual([]);
+  });
+
+  it('keeps live chat settings in one hash, with no bot or value in a key name and no expiry', async () => {
+    const redis = calls();
+    const store = upstashAdminStore({ redis, prefix: 'app1:' });
+    const value = { message: { value: { pl: 'secret-words' }, by: 'secret-name', at: 1 } };
+    await store.liveSettings?.get(['secret-bot', 'other bot']);
+    await store.liveSettings?.put('secret-bot', value, 0);
+    const [get, put] = redis.args.map((args) => args.map(String));
+    // The prefix, the time and no time to live, then the fields: bots URI-encoded, the value as JSON.
+    expect(get).toEqual(['app1:admin:', get?.[1], '0', 'secret-bot', 'other%20bot']);
+    expect(put).toEqual(['app1:admin:', put?.[1], '0', 'secret-bot', '0', JSON.stringify(value)]);
+    for (const script of [LIVE_SETTINGS_GET_SCRIPT, LIVE_SETTINGS_PUT_SCRIPT]) {
+      expect(script).toContain("ARGV[1] .. 'live:settings'");
+      // Every command names the one hash, so no argument becomes a key.
+      const keys = [...script.matchAll(/redis\.call\('[A-Z]+', ([^,)]+)/g)].map(
+        (match) => match[1],
+      );
+      expect(keys.length).toBeGreaterThan(0);
+      expect(keys.every((key) => key === 'SETTINGS')).toBe(true);
+      expect(/EXPIRE|PERSIST|'PX'|'EX'|extend\(/i.test(script)).toBe(false);
+    }
   });
 
   it('refuses a retention that is not positive', async () => {
@@ -446,6 +486,11 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
     expect,
     epoch,
     timeoutMs: 60_000,
+  });
+
+  // Nothing deletes live chat settings, so the contract's stay in their hash until here.
+  afterAll(async () => {
+    await Redis.fromEnv().del(`${prefix}admin:live:settings`);
   });
 
   describe('upstashAdminStore on Upstash', () => {

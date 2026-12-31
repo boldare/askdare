@@ -7,6 +7,8 @@ import type {
   AdminHandoffState,
   AdminLiveChat,
   AdminLiveChats,
+  AdminLiveSettings,
+  AdminLiveSettingsRecord,
   AdminPage,
   AdminRange,
   AdminRecordKey,
@@ -30,6 +32,8 @@ import {
   LIVE_LIST_SCRIPT,
   LIVE_PUT_SCRIPT,
   LIVE_REMOVE_SCRIPT,
+  LIVE_SETTINGS_GET_SCRIPT,
+  LIVE_SETTINGS_PUT_SCRIPT,
   OLDEST_SCRIPT,
   RATING_SCRIPT,
   SWEEP_SCRIPT,
@@ -138,6 +142,40 @@ function checkLiveChat(chat: AdminLiveChat): void {
       throw invalid('A live chat needs a bot, a conversation ID and a target.');
     }
   }
+}
+
+/** The most bots one read of live chat settings may ask for. */
+const MAX_SETTINGS_BOTS = 100;
+
+const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+function checkLiveSettingsPut(bot: string, value: unknown, expectedVersion: number): void {
+  if (typeof bot !== 'string' || bot === '') throw invalid('Live chat settings need a bot.');
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+    throw invalid('An expected version must be a whole number from 0.');
+  }
+  if (!isPlain(value)) throw invalid('Live chat settings must be an object of fields.');
+  for (const entry of Object.values(value)) {
+    const at = isPlain(entry) ? entry['at'] : undefined;
+    if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) {
+      throw invalid('Each live chat setting needs a time in whole epoch milliseconds.');
+    }
+  }
+}
+
+/** A bot's live chat settings as `LIVE_SETTINGS_PUT_SCRIPT` stores them (see scripts.ts). */
+function liveSettingsOf(bot: string, value: string): AdminLiveSettingsRecord {
+  const at = value.indexOf(SEP);
+  if (at < 1) throw new Error('[askdare-upstash] Unexpected live chat settings in Redis.');
+  return {
+    bot,
+    version: Number(value.slice(0, at)),
+    fields: JSON.parse(value.slice(at + 1)) as AdminLiveSettingsRecord['fields'],
+  };
 }
 
 /** A live chat as `LIVE_PUT_SCRIPT` stores it (see scripts.ts). */
@@ -443,9 +481,42 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
     },
   };
 
+  // One hash, `<p>live:settings`, with no expiry: configuration, which delete and sweep leave.
+  const liveSettings: AdminLiveSettings = {
+    async get(bots, signal) {
+      if (!Array.isArray(bots) || bots.length > MAX_SETTINGS_BOTS) {
+        throw invalid(`A read of live chat settings asks for at most ${MAX_SETTINGS_BOTS} bots.`);
+      }
+      const unique = [...new Set(bots)];
+      if (unique.length === 0) {
+        signal?.throwIfAborted();
+        return [];
+      }
+      const reply = await run<unknown>(LIVE_SETTINGS_GET_SCRIPT, unique.map(botKey), signal);
+      const values = Array.isArray(reply) ? reply : [];
+      return unique.flatMap((bot, i) => {
+        const value: unknown = values[i];
+        return typeof value === 'string' ? [liveSettingsOf(bot, text(value))] : [];
+      });
+    },
+
+    async put(bot, value, expectedVersion, signal) {
+      checkLiveSettingsPut(bot, value, expectedVersion);
+      const reply = await run<unknown>(
+        LIVE_SETTINGS_PUT_SCRIPT,
+        [botKey(bot), expectedVersion, JSON.stringify(value)],
+        signal,
+      );
+      const [written, stored] = Array.isArray(reply) ? reply : [];
+      const record = typeof stored === 'string' ? liveSettingsOf(bot, text(stored)) : undefined;
+      return num(written) === 1 && record ? { written: true, record } : { written: false, record };
+    },
+  };
+
   return {
     name: 'upstash',
     liveChats,
+    liveSettings,
 
     async recordTurn(record, options) {
       const at = checkAt(record.at);

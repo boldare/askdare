@@ -15,6 +15,16 @@ adminStoreContract(
   { describe, it, expect },
 );
 
+// A store written before 0.10, or outside this repo, may keep no live chat settings.
+adminStoreContract(
+  'memoryAdminStore without liveSettings',
+  () => {
+    const { liveSettings: _liveSettings, ...store } = memoryAdminStore();
+    return store;
+  },
+  { describe, it, expect },
+);
+
 const turn: AdminTurnRecord = {
   bot: 'support',
   version: 'default',

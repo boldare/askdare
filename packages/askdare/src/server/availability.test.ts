@@ -88,6 +88,29 @@ describe('watchAvailability', () => {
   });
 });
 
+describe('a bot whose live chat the console paused (ADR-0057)', () => {
+  it('has nobody at once, and asks neither handoff.available nor the desk', async () => {
+    const errors: string[] = [];
+    const check = vi.fn(() => true);
+    const desk = vi.fn(async () => ({ attended: true, open: 0 }));
+    const paused = new Set(['support']);
+    const available = createAvailability({
+      onError: (error: AskdareError) => errors.push(error.message),
+      console: { serves: () => true, offer: 'always', desk },
+      off: (bot) => paused.has(bot.id),
+    });
+    const live = bot({ live: true, available: check });
+    expect(await available(live, { locale: 'en' })).toBe(false);
+    expect(check).not.toHaveBeenCalled();
+    expect(desk).not.toHaveBeenCalled();
+    paused.clear();
+    expect(await available(live, { locale: 'en' })).toBe(true);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(desk).toHaveBeenCalledTimes(1);
+    expect(errors).toEqual([]);
+  });
+});
+
 describe('settleWithin', () => {
   it('lets a function that answers at once win even with no time left', async () => {
     expect(await settleWithin(0, () => 'now')).toEqual({ ok: true, value: 'now' });

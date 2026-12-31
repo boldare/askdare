@@ -57,6 +57,7 @@ import {
 import { earlierConversation, type OpenRead, type TranscriptPage } from './earlier-conversation';
 import { handoffWords } from './handoff-words';
 import { isActive, type LiveChats } from './live';
+import { codeLiveSettings, type EffectiveLiveSettings } from './live-settings';
 import { hookError } from './stream-turn';
 
 /** What a transcript in a handoff report holds at most (ADR-0030, decision 4). */
@@ -108,6 +109,11 @@ export interface HandoffsConfig {
    * up, for every bot.
    */
   readonly place?: LivePlaces | undefined;
+  /**
+   * A bot's effective live chat settings (ADR-0057): the words while nobody is available, and
+   * whether its live chat is on. Default: the code's.
+   */
+  readonly settings?: ((bot: Bot) => EffectiveLiveSettings) | undefined;
   /**
    * The bot's input checks for a text the visitor sent in a form (ADR-0022, amended): what the
    * model may read instead, or a throw when they blocked it. Reports its own failures.
@@ -477,6 +483,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
   };
 
   const available = config.availability ?? createAvailability({ onError: config.onError });
+  const settingsOf = config.settings ?? codeLiveSettings;
 
   /** Where each bot's new live chats open (ADR-0057), the same rule as the handler's. */
   const placeOf: LivePlaces =
@@ -694,7 +701,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     const words =
       !open && handoff.unavailable
         ? await handoffWords(
-            handoff.unavailable,
+            { ...handoff.unavailable, message: settingsOf(bot).message },
             { bot: bot.id, locale: visitor.locale, identity: visitor.identity },
             asked + AVAILABILITY_TIMEOUT_MS - Date.now(),
             config.onError,
@@ -994,10 +1001,12 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           }
           // A console-served bot asks again, since the form can come long after it was shown:
           // with nobody there now, it is kept as a message (ADR-0055, decision 6). The form after a
-          // missed chat is always kept, and nobody is asked again (ADR-0056, decision 4).
+          // missed chat is always kept, and nobody is asked again (ADR-0056, decision 4). While the
+          // console has paused the bot's live chat, the form is kept as a message too (ADR-0057).
           const unavailable =
             missed !== undefined ||
             grant.purpose === 'message' ||
+            !settingsOf(bot).enabled ||
             (served !== undefined && !(await available(bot, reporter)));
           const saved = async (why: 'unavailable' | 'failed' | 'missed'): Promise<boolean> =>
             lead(

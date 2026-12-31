@@ -17,20 +17,47 @@ import { AVAILABILITY_TIMEOUT_MS, settleWithin } from './availability';
 import type { LiveChats } from './live';
 import { hookError } from './stream-turn';
 
-/** What `onAction` hears of an action on a live chat in the console: metadata, never content. */
-export interface ChatConsoleAction {
-  /**
-   * `join` (someone joined a chat), `reply`, `end` (a chat ended from the console) or `done` (a
-   * missed chat was taken off the list).
-   */
-  readonly action: 'join' | 'reply' | 'end' | 'done';
-  /** The `sub` of the user's identity token. Absent for a sign-in with `ADMIN_SECRET`. */
-  readonly subject?: string | undefined;
-  readonly bot: string;
-  /** The conversation in your conversation store, as `onFeedback` gets it. */
-  readonly conversationId: string;
-  /** When it happened, in epoch milliseconds. */
-  readonly at: number;
+/** A live chat setting the console can change (ADR-0057). */
+export type ChatConsoleLiveSetting =
+  'enabled' | 'answerIn' | 'waitMinutes' | 'idleMinutes' | 'names' | 'message';
+
+/**
+ * What `onAction` hears of an action in the console's Live view: metadata, never content. A live
+ * chat's action names its conversation, a change of settings the fields' names, never their values.
+ */
+export type ChatConsoleAction =
+  | {
+      /**
+       * `join` (someone joined a chat), `reply`, `end` (a chat ended from the console) or `done`
+       * (a missed chat was taken off the list).
+       */
+      readonly action: 'join' | 'reply' | 'end' | 'done';
+      /** The `sub` of the user's identity token. Absent for a sign-in with `ADMIN_SECRET`. */
+      readonly subject?: string | undefined;
+      readonly bot: string;
+      /** The conversation in your conversation store, as `onFeedback` gets it. */
+      readonly conversationId: string;
+      /** When it happened, in epoch milliseconds. */
+      readonly at: number;
+    }
+  | {
+      /** Someone saved the bot's live chat settings (`admin.console.live.settings`). */
+      readonly action: 'settings';
+      /** The `sub` of the user's identity token. Absent for a sign-in with `ADMIN_SECRET`. */
+      readonly subject?: string | undefined;
+      readonly bot: string;
+      /** The fields changed or reset to the code's value: their names only. */
+      readonly fields: readonly ChatConsoleLiveSetting[];
+      /** When it happened, in epoch milliseconds. */
+      readonly at: number;
+    };
+
+/** `admin.console.live.settings` as an object (ADR-0057). Each option has a default. */
+export interface ChatHandlerAdminConsoleLiveSettingsOptions {
+  /** The least role that may change them. Default 'owner'. Others who may answer read them. */
+  readonly role?: 'reviewer' | 'developer' | 'owner';
+  /** Which fields can be changed. Default: all six. The rest follow the code. */
+  readonly fields?: readonly ChatConsoleLiveSetting[];
 }
 
 /** `admin.console.live` as an object (ADR-0055). Each option has a default. */
@@ -68,8 +95,23 @@ export interface ChatHandlerAdminConsoleLiveOptions {
    * or `false` for the usual 15 minutes. Default 8.
    */
   readonly sessionHours?: number | false;
-  /** Hears who joined, replied, ended or took a chat off the list, never what was written. */
+  /**
+   * Hears who joined, replied, ended or took a chat off the list, never what was written, and who
+   * saved which live chat settings of a bot, never their values.
+   */
   readonly onAction?: (action: ChatConsoleAction) => void | Promise<void>;
+  /**
+   * Each bot's live chat settings in the console, kept by the admin store (ADR-0057): `true`, or
+   * `{ role, fields }`. The code gives each value, and a saved one replaces it on every instance
+   * within 30 seconds. Off by default, and then the store is never read for them.
+   */
+  readonly settings?: boolean | ChatHandlerAdminConsoleLiveSettingsOptions;
+}
+
+/** `admin.console.live.settings`, checked and with its defaults. Internal. */
+export interface ResolvedConsoleLiveSettings {
+  readonly role: 'reviewer' | 'developer' | 'owner';
+  readonly fields: readonly ChatConsoleLiveSetting[];
 }
 
 /** `admin.console.live`, checked and with its defaults. Internal. */
@@ -90,6 +132,8 @@ export interface ResolvedConsoleLive {
   readonly notifyOption?: HandoffTransport | false | undefined;
   /** `offer` as given. Undefined when unset. */
   readonly offerOption?: 'always' | 'open' | undefined;
+  /** Undefined while the console doesn't keep live chat settings. */
+  readonly settings?: ResolvedConsoleLiveSettings | undefined;
 }
 
 /** Where a bot's new live chats open (ADR-0057, decision 1). Internal. */
@@ -98,7 +142,10 @@ export interface LivePlace {
   readonly channel: boolean;
   /** A chat in the admin console, on its list. */
   readonly console: boolean;
-  /** The value it follows: `handoff.live.answerIn`, `'both'` when unset. */
+  /**
+   * The value it follows: the console's stored value where it applies (ADR-0057, decision 2),
+   * else `handoff.live.answerIn`, `'both'` when unset.
+   */
   readonly answerIn: 'both' | 'channel' | 'console';
 }
 
@@ -108,12 +155,13 @@ export type LivePlaces = (bot: Bot) => LivePlace | undefined;
 /**
  * The one rule for where a bot's new live chats open (ADR-0057, decision 1). `'both'` opens them
  * wherever the app has set something up. The handler's startup checks make sure that the place
- * of `'channel'` or `'console'` exists.
+ * of `'channel'` or `'console'` exists, and `placeProblem` that the console's stored value names
+ * one too. `answerIn` gives a bot's effective value: the code's without it.
  */
-export function livePlaces(app: {
-  readonly liveChannel: boolean;
-  readonly consoleLive: boolean;
-}): LivePlaces {
+export function livePlaces(
+  app: { readonly liveChannel: boolean; readonly consoleLive: boolean },
+  answerIn?: (bot: Bot) => LivePlace['answerIn'],
+): LivePlaces {
   const both: LivePlace = Object.freeze({
     channel: app.liveChannel,
     console: app.consoleLive,
@@ -132,8 +180,63 @@ export function livePlaces(app: {
   return (bot) => {
     const live = bot.handoff?.live;
     if (!live) return undefined;
-    return live.answerIn === 'channel' ? inChannel : live.answerIn === 'console' ? inConsole : both;
+    const value = answerIn ? answerIn(bot) : live.answerIn;
+    return value === 'channel' ? inChannel : value === 'console' ? inConsole : both;
   };
+}
+
+/** What `placeProblem` needs of the app's setup. Internal. */
+export interface PlaceSetup {
+  readonly liveChannel: boolean;
+  readonly consoleLive: ResolvedConsoleLive | undefined;
+  readonly onHandoff: HandoffTransport | undefined;
+  readonly onLead: boolean;
+}
+
+/**
+ * Why a bot's live chats can't open in `answerIn` (ADR-0057), as the message of the route's
+ * startup refusal, or undefined. For a bot with `handoff.live`: the startup checks run it on the
+ * code's value, and the console's settings on a stored one. The checks run in this order:
+ * `'channel'` without a `liveChannel`, `'console'` without `admin.console.live`, then, where only
+ * the console answers, `wholeConversation`, a handoff form without a notice, and a form for a
+ * message with nothing to receive it.
+ */
+export function placeProblem(
+  bot: Bot,
+  answerIn: LivePlace['answerIn'],
+  app: PlaceSetup,
+): string | undefined {
+  const liveChat = bot.handoff?.live;
+  if (answerIn === 'channel' && !app.liveChannel) {
+    return `[askdare] Bot "${bot.id}" sets handoff.live.answerIn to 'channel', but createChatHandler has no liveChannel. Pass a liveChannel, such as slackLiveChannel(), or set handoff.live.answerIn to 'console' or 'both'.`;
+  }
+  const consoleLive = app.consoleLive;
+  if (answerIn === 'console' && !consoleLive) {
+    return `[askdare] Bot "${bot.id}" sets handoff.live.answerIn to 'console', but admin.console.live is off. Set admin.console.live, or set handoff.live.answerIn to 'channel' or 'both'.`;
+  }
+  const placed = livePlaces(
+    { liveChannel: app.liveChannel, consoleLive: consoleLive !== undefined },
+    () => answerIn,
+  )(bot);
+  if (!liveChat || !placed || !consoleLive || placed.channel) return undefined;
+  // Only the console answers: ADR-0055, decision 9, and ADR-0057 for `answerIn: 'console'`.
+  if (liveChat.wholeConversation) {
+    return app.liveChannel
+      ? `[askdare] Bot "${bot.id}" turns handoff.live.wholeConversation on, which needs the liveChannel, but handoff.live.answerIn is 'console'. The admin console reads the whole conversation itself.`
+      : `[askdare] Bot "${bot.id}" turns handoff.live.wholeConversation on, which needs a liveChannel. The admin console reads the whole conversation itself.`;
+  }
+  const { notice } = consoleLiveFor(consoleLive, placed, app.onHandoff);
+  // With a channel in the app, answering there too is another way out.
+  const orBoth = app.liveChannel ? " Or set handoff.live.answerIn to 'both'." : '';
+  // The console can't show contact details: askdare stores no form values (ADR-0031).
+  if (bot.handoff?.form && !notice) {
+    return `[askdare] Bot "${bot.id}" asks for contact details in a handoff form, but only the admin console answers its live chats, and nothing would receive them. Pass onHandoff, such as emailHandoff(), and leave admin.console.live.notify unset, or set admin.console.live.notify to a function.${orBoth}`;
+  }
+  const message = bot.handoff?.unavailable?.form;
+  if (message && !app.onLead && !app.onHandoff && !notice) {
+    return `[askdare] Bot "${bot.id}" takes a message in the form "${message.name}" while nobody is available, but nothing would receive it. Pass onLead or onHandoff, or set admin.console.live.notify.${orBoth}`;
+  }
+  return undefined;
 }
 
 /** The notice and `offer` of `admin.console.live` for one bot. Internal. */
@@ -166,8 +269,57 @@ const OPTIONS: readonly string[] = [
   'checkSeconds',
   'sessionHours',
   'onAction',
+  'settings',
 ];
 const ROLES: readonly ResolvedConsoleLive['role'][] = ['reviewer', 'developer', 'owner'];
+/** Every live chat setting the console can change, in the order the console shows them. */
+export const LIVE_SETTINGS: readonly ChatConsoleLiveSetting[] = [
+  'enabled',
+  'answerIn',
+  'waitMinutes',
+  'idleMinutes',
+  'names',
+  'message',
+];
+const SETTINGS_OPTIONS: readonly string[] = ['role', 'fields'];
+
+/** Checks `admin.console.live.settings` and gives it its defaults. */
+function resolveSettings(
+  value: unknown,
+  fail: (option: string, rule: string) => never,
+): ResolvedConsoleLiveSettings | undefined {
+  if (value === undefined || value === false) return undefined;
+  if (value !== true && (typeof value !== 'object' || value === null || Array.isArray(value))) {
+    fail('settings', 'must be true, false or an object of options.');
+  }
+  const given = (value === true ? {} : value) as Readonly<Record<string, unknown>>;
+  for (const key of Object.keys(given)) {
+    if (!SETTINGS_OPTIONS.includes(key)) {
+      fail(`settings.${key}`, `is not an option. The options are ${SETTINGS_OPTIONS.join(', ')}.`);
+    }
+  }
+  // Only `undefined` means unset, as for the options above.
+  const role = given['role'] === undefined ? 'owner' : given['role'];
+  if (!ROLES.includes(role as ResolvedConsoleLiveSettings['role'])) {
+    fail('settings.role', "must be 'reviewer', 'developer' or 'owner'.");
+  }
+  const fields = given['fields'] === undefined ? LIVE_SETTINGS : given['fields'];
+  if (
+    !Array.isArray(fields) ||
+    fields.length === 0 ||
+    fields.some((field) => !LIVE_SETTINGS.includes(field)) ||
+    new Set(fields).size !== fields.length
+  ) {
+    fail(
+      'settings.fields',
+      `must be a non-empty list of ${LIVE_SETTINGS.join(', ')}, each at most once.`,
+    );
+  }
+  return {
+    role: role as ResolvedConsoleLiveSettings['role'],
+    fields: Object.freeze([...(fields as ChatConsoleLiveSetting[])]),
+  };
+}
 const MINUTE = 60_000;
 /** Entries one call of `overdue` reads again at most. */
 const MAX_OVERDUE = 5;
@@ -233,6 +385,7 @@ export function resolveConsoleLive(
   if (onAction !== undefined && typeof onAction !== 'function') {
     fail('onAction', 'must be a function.');
   }
+  const settings = resolveSettings(pick('settings'), fail);
   const notice =
     notify === false
       ? undefined
@@ -254,6 +407,7 @@ export function resolveConsoleLive(
     onAction: onAction as ResolvedConsoleLive['onAction'],
     notifyOption: notify as ResolvedConsoleLive['notifyOption'],
     offerOption: offer as ResolvedConsoleLive['offerOption'],
+    settings,
   };
 }
 
@@ -338,11 +492,17 @@ export function overdueChats(dependencies: {
   readonly bots: ReadonlyMap<string, Bot>;
   readonly list: LiveConsole['list'];
   readonly onError: (error: AskdareError) => void;
+  /** A bot's effective timeouts (ADR-0057), read on every call. Default: the code's. */
+  readonly timeouts?:
+    | ((bot: Bot) => { readonly waitMinutes: number; readonly idleMinutes: number })
+    | undefined;
   /** Clock in ms, for tests. */
   readonly now?: (() => number) | undefined;
 }): ConsoleLive['overdue'] {
   const { live, conversations, bots, list } = dependencies;
   const now = dependencies.now ?? Date.now;
+  const timeoutsOf = (bot: Bot) =>
+    dependencies.timeouts && bot.handoff?.live ? dependencies.timeouts(bot) : bot.handoff?.live;
 
   /** The entry as the conversation's notes have it now. Undefined once it is off the list. */
   const correct = async (
@@ -380,7 +540,8 @@ export function overdueChats(dependencies: {
     const time = now();
     const due = entries
       .filter((entry) => {
-        const settings = bots.get(entry.bot)?.handoff?.live;
+        const bot = bots.get(entry.bot);
+        const settings = bot && timeoutsOf(bot);
         if (!settings) return false;
         if (entry.state === 'waiting') {
           return time - entry.openedAt >= settings.waitMinutes * MINUTE;

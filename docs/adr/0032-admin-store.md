@@ -1,6 +1,7 @@
 # ADR-0032: The admin console and the `AdminStore` port
 
 - **Status:** Accepted on 2026-11-27 (task z1), as built by tasks p2, a1, a2, c5 and a3. Decisions 2, 7, 8 and 9 are amended below ("As built in 0.7"), decisions 2 and 9 again for web search fees ("As built in 0.9-w1"), decision 9 for cache writes ("As built in 0.10-p1"), decisions 2 and 3 for turns that ran on more than one model ("As built in 0.10-g9"), and decision 2 for turns that moved to a fallback model ("As built in 0.10-g8").
+- **Amended by:** [ADR-0057](0057-live-chat-settings-in-the-console.md) (2026-12-30): the admin store also keeps each bot's live chat settings (decision 3).
 - **Date:** 2026-11-26
 - **Extended by:** [ADR-0046](0046-studio-clients.md) (2026-12-25): `sweep()` for named bots.
 - **Extends:** [ADR-0016](0016-admin.md), which stays accepted. This ADR fixes what building it needs: the `AdminStore` port, how a deleted or swept conversation reaches it, how the stage 1 console is served and signed into, and what `@boldare/askdare-admin` contains. Where it refines ADR-0016, it says so (decision 3).

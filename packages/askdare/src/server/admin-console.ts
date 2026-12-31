@@ -6,7 +6,14 @@
 import { z } from 'zod';
 import { dayOf } from '../admin/bounds';
 import type { AdminDashboard } from '../admin/dashboard';
-import type { AdminConversationSummary, AdminLiveChat, AdminStore } from '../admin/port';
+import type {
+  AdminConversationSummary,
+  AdminLiveChat,
+  AdminLiveSettingsChange,
+  AdminLiveSettingsPut,
+  AdminLiveSettingsRecord,
+  AdminStore,
+} from '../admin/port';
 import { type Bot, offersForms } from '../bot/define-bot';
 import { checksOutput } from '../bot/guardrails';
 import { hasVersion, instructionsFor, versionNames } from '../bot/versions';
@@ -37,16 +44,29 @@ import {
   hasRole,
   inScope,
   LIVE_ACTIONS,
+  LIVE_SETTINGS_ACTIONS,
   readAllow,
   SECRET_ACCESS,
   scopedReads,
 } from './admin-roles';
-import type { ChatConsoleAction, ConsoleLive } from './console-live';
+import {
+  type ChatConsoleAction,
+  type ChatConsoleLiveSetting,
+  type ConsoleLive,
+  LIVE_SETTINGS,
+} from './console-live';
 import { createEvalRoute, type EvalRoute, resolveEvalOptions } from './eval';
 import { explain } from './explain';
 import type { HandlerConfig } from './handler';
 import type { Handoffs, HandoffVisitor } from './handoff';
 import { assertSameOrigin, bearerToken, errorResponse, jsonResponse, readJson } from './http';
+import {
+  allowedPlaces,
+  type ConsoleLiveSettings,
+  codeLiveSettings,
+  liveSettingProblem,
+  readLiveSettings,
+} from './live-settings';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
 
 /** The handle of a playground's approval card, which only the chat can answer (ADR-0038). */
@@ -170,6 +190,29 @@ const liveReplyBody = liveChatBody.extend({
 });
 const liveAttendBody = z.object({ taking: z.boolean() });
 const renewBody = z.object({});
+const liveSettingsBody = z.object({}).strict();
+/** A setting's new value, before the field's own check, or `null` for the code's value. */
+const liveSettingValue = z.union([
+  z.null(),
+  z.boolean(),
+  z.number(),
+  z.string().max(4_000),
+  // A message per language, as `handoff.unavailable.message` takes it: up to 20 languages.
+  z
+    .record(z.string().min(1).max(64), z.string().max(4_000))
+    .refine((languages) => Object.keys(languages).length <= 20),
+]);
+const liveSettingsSaveBody = z
+  .object({
+    bot: z.string().min(1).max(64),
+    // Zod's `int()` takes safe integers only, so a version past them is refused too.
+    version: z.number().int().min(0),
+    changes: z.record(z.string().regex(/^[A-Za-z]{1,32}$/), liveSettingValue).refine((changes) => {
+      const count = Object.keys(changes).length;
+      return count >= 1 && count <= 16;
+    }),
+  })
+  .strict();
 /** A poll's reads, and each write of a live action, end after this. */
 const LIVE_DEADLINE_MS = 10_000;
 /** `overdue` reads again what is past its timeout within this, so a poll still answers in time. */
@@ -478,6 +521,8 @@ export interface AdminConsoleDependencies {
   readonly playgroundHandoffs: (preview: (report: ChatHandoffReport) => void) => Handoffs;
   /** Live chat answered from the console (ADR-0055), only with `admin.console.live`. */
   readonly live?: ConsoleLive | undefined;
+  /** Each bot's live chat settings (ADR-0057), only with `admin.console.live.settings`. */
+  readonly liveSettings?: ConsoleLiveSettings | undefined;
 }
 
 type Session = AdminGrant & { readonly expiresAt: number };
@@ -619,6 +664,7 @@ export function createAdminConsole(
     a.role === b.role && JSON.stringify(a.bots ?? null) === JSON.stringify(b.bots ?? null);
 
   const live = dependencies.live;
+  const liveSettings = live ? dependencies.liveSettings : undefined;
 
   /**
    * The bots whose live chats a session may answer (ADR-0055, decision 4): those of its scope with
@@ -738,6 +784,7 @@ export function createAdminConsole(
               checkSeconds: live.options.checkSeconds,
               ...(live.options.sessionHours === false ? {} : { endsAt: sessionEnd(session) }),
               ...(name === undefined ? {} : { name }),
+              ...(liveSettings ? { settings: true } : {}),
             },
           }
         : {}),
@@ -1339,22 +1386,22 @@ export function createAdminConsole(
    * answer: neither a throw nor a rejection reaches it, and `report` hears the error's class name.
    */
   const announce = (
-    action: ChatConsoleAction['action'],
+    action: 'join' | 'reply' | 'end' | 'done',
     session: Session,
     bot: string,
     conversationId: string,
   ): void => {
+    tell({ action, ...subjectOf(session), bot, conversationId, at: Date.now() });
+  };
+
+  /** The user's `sub` for `onAction`: none for a sign-in with `ADMIN_SECRET`. */
+  const subjectOf = (session: Session): { readonly subject?: string } =>
+    session.subject.startsWith('user:') ? { subject: session.subject.slice('user:'.length) } : {};
+
+  /** Sends `onAction` an event as `announce` does: never awaited, never with a value. */
+  const tell = (event: ChatConsoleAction): void => {
     const onAction = live?.options.onAction;
     if (!onAction) return;
-    const event: ChatConsoleAction = {
-      action,
-      ...(session.subject.startsWith('user:')
-        ? { subject: session.subject.slice('user:'.length) }
-        : {}),
-      bot,
-      conversationId,
-      at: Date.now(),
-    };
     const work = Promise.resolve()
       .then(() => onAction(event))
       .catch((error: unknown) => {
@@ -1589,6 +1636,148 @@ export function createAdminConsole(
     return json({ token: issued.token, expiresAt: issued.expiresAt });
   };
 
+  /** Live chat settings for a session that may answer, with its live bots. Anyone else gets `404`. */
+  const settingsAccess = (
+    session: Session,
+  ): { readonly settings: ConsoleLiveSettings; readonly bots: readonly string[] } => {
+    const bots = liveBotsOf(session);
+    if (!liveSettings || bots.length === 0) throw new AskdareError('not_found');
+    return { settings: liveSettings, bots };
+  };
+
+  /** A store failure of the settings, by the error's class name only. */
+  const settingsFailure = (error: unknown): AskdareError =>
+    new AskdareError('internal_error', {
+      message: `The admin store could not read or save the live chat settings: ${hookError(error)}.`,
+    });
+
+  /**
+   * The stored records of `bots`, read from the store, never from this instance's last read, in
+   * calls of at most 100 bots.
+   */
+  const storedSettings = async (
+    settings: ConsoleLiveSettings,
+    bots: readonly string[],
+    request: Request,
+  ): Promise<ReadonlyMap<string, AdminLiveSettingsRecord>> => {
+    try {
+      const records = await readLiveSettings(settings.store, bots, readSignal(request));
+      return new Map(records.map((record) => [record.bot, record]));
+    } catch (error) {
+      // A page that left is no failure of the store.
+      if (clientLeft(request, error)) throw error;
+      throw settingsFailure(error);
+    }
+  };
+
+  /**
+   * A bot's live chat settings as the console shows them (ADR-0057): per field the code's value,
+   * the stored one, whether it is ignored because it no longer passes its check, and who changed
+   * it last and when. `message` only for a bot with `handoff.unavailable`, and a function in the
+   * code is flagged, never called.
+   */
+  const settingsView = (
+    bot: Bot,
+    record: AdminLiveSettingsRecord | undefined,
+    settings: ConsoleLiveSettings,
+  ): Record<string, unknown> => {
+    const code = codeLiveSettings(bot);
+    const fields: Record<string, unknown> = {};
+    for (const field of LIVE_SETTINGS) {
+      if (field === 'message' && !bot.handoff?.unavailable) continue;
+      const entry =
+        record && Object.hasOwn(record.fields, field) ? record.fields[field] : undefined;
+      const codeValue = code[field];
+      fields[field] = {
+        ...(typeof codeValue === 'function' ? { codeFunction: true } : { code: codeValue ?? null }),
+        ...(entry && Object.hasOwn(entry, 'value')
+          ? {
+              value: entry.value,
+              ignored: liveSettingProblem(bot, field, entry.value, settings.setup) !== undefined,
+            }
+          : {}),
+        ...(entry?.by ? { by: entry.by } : {}),
+        ...(entry ? { at: entry.at } : {}),
+        ...(field === 'answerIn' ? { allowed: allowedPlaces(bot, settings.setup) } : {}),
+      };
+    }
+    return { bot: bot.id, version: record?.version ?? 0, fields };
+  };
+
+  /** Whether the session may save: the higher of the two roles (ADR-0057). */
+  const mayEdit = (session: Session): boolean => {
+    const least = actionRole('live-settings-save', live?.options.role, liveSettings?.options.role);
+    return least !== undefined && hasRole(session.role, least);
+  };
+
+  /** Each live bot's settings in the session's scope, read from the store within 10 seconds. */
+  const readSettings = async (request: Request, session: Session): Promise<Response> => {
+    const { settings, bots } = settingsAccess(session);
+    await readJson(request, liveSettingsBody);
+    const records = await storedSettings(settings, bots, request);
+    return json({
+      fields: settings.options.fields,
+      canEdit: mayEdit(session),
+      bots: bots.map((id) => settingsView(findBot(id), records.get(id), settings)),
+    });
+  };
+
+  /**
+   * Saves changes to one bot's settings, over the version the page read. Every name, value, role
+   * and the scope are checked here, and nothing is written when one fails. A save since the read
+   * is a conflict, answered with the bot's settings as they are now.
+   */
+  const saveSettings = async (request: Request, session: Session): Promise<Response> => {
+    const { settings, bots } = settingsAccess(session);
+    const body = await readJson(request, liveSettingsSaveBody);
+    if (!bots.includes(body.bot)) throw new AskdareError('not_found');
+    const bot = findBot(body.bot);
+    const changes = Object.entries(body.changes);
+    const names: ChatConsoleLiveSetting[] = [];
+    for (const [name] of changes) {
+      const field = settings.options.fields.find((each) => each === name);
+      if (!field) {
+        throw new AskdareError('invalid_input', {
+          message: `${name} is not a live chat setting the console may change.`,
+        });
+      }
+      names.push(field);
+    }
+    for (const [index, [, value]] of changes.entries()) {
+      const field = names[index];
+      if (field === undefined || value === null) continue;
+      const problem = liveSettingProblem(bot, field, value, settings.setup);
+      if (problem !== undefined) {
+        throw new AskdareError('invalid_input', { message: `${field} ${problem}.` });
+      }
+    }
+    const current = (await storedSettings(settings, [bot.id], request)).get(bot.id);
+    if ((current?.version ?? 0) !== body.version) {
+      return json({ outcome: 'conflict', settings: settingsView(bot, current, settings) });
+    }
+    const at = Date.now();
+    const by = session.name === undefined ? {} : { by: session.name };
+    // Unknown fields, from a newer version, stay as stored.
+    const fields: Record<string, AdminLiveSettingsChange> = { ...current?.fields };
+    for (const [index, [, value]] of changes.entries()) {
+      const field = names[index];
+      if (field === undefined) continue;
+      fields[field] = value === null ? { ...by, at } : { value, ...by, at };
+    }
+    let put: AdminLiveSettingsPut;
+    try {
+      put = await settings.store.put(bot.id, fields, body.version, writeSignal());
+    } catch (error) {
+      throw settingsFailure(error);
+    }
+    if (!put.written) {
+      return json({ outcome: 'conflict', settings: settingsView(bot, put.record, settings) });
+    }
+    settings.apply(put.record);
+    tell({ action: 'settings', ...subjectOf(session), bot: bot.id, fields: names, at });
+    return json({ outcome: 'saved', settings: settingsView(bot, put.record, settings) });
+  };
+
   /**
    * Doctor from the page. With `stream`, an SSE stream of each finished part (`stores`, then a
    * `bot` per bot), then `done`, or an `error`: seven bots take about 40 seconds, one at a time.
@@ -1744,13 +1933,22 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
     'live-done': doneLive,
     'live-attend': attendLive,
     renew: renewSession,
+    'live-settings': readSettings,
+    'live-settings-save': saveSettings,
   };
 
-  /** A live action needs a live bot in the scope, and `renew` a `sessionHours` too. */
-  const mayRun = (action: string, session: Session): boolean =>
-    !LIVE_ACTIONS.includes(action) ||
-    (liveBotsOf(session).length > 0 &&
-      (action !== 'renew' || live?.options.sessionHours !== false));
+  /**
+   * A live action, or one of live chat settings, needs a live bot in the scope, and `renew` a
+   * `sessionHours` too.
+   */
+  const mayRun = (action: string, session: Session): boolean => {
+    if (LIVE_SETTINGS_ACTIONS.includes(action)) return liveBotsOf(session).length > 0;
+    return (
+      !LIVE_ACTIONS.includes(action) ||
+      (liveBotsOf(session).length > 0 &&
+        (action !== 'renew' || live?.options.sessionHours !== false))
+    );
+  };
 
   const route = async (request: Request, path: string, method: string): Promise<Response> => {
     const allow = checkSetup();
@@ -1775,7 +1973,7 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
             return runDashboard(request, session, sub);
           }
         } else if (Object.hasOwn(actions, action)) {
-          const least = actionRole(action, live?.options.role);
+          const least = actionRole(action, live?.options.role, liveSettings?.options.role);
           const run = actions[action];
           if (least && run && hasRole(session.role, least) && mayRun(action, session)) {
             return run(request, session);

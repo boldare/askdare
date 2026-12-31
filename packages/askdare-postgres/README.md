@@ -63,6 +63,8 @@ Version 5 of `admin` (askdare 0.10) adds the tables of the list of live chats fo
 
 Version 6 of `admin` (askdare 0.10) counts the turns that moved to a [fallback model](https://askdare.vercel.app/docs/providers#a-fallback-model): a `fallback_turns` column on the daily turn table, with a default of 0. It rewrites no table and needs no backfill: the days before read as no such turns. Migrate before you deploy: until then, this version can't write turns to the admin store, though the chat itself goes on. Instances still on the previous version keep writing while it runs.
 
+Version 7 of `admin` (askdare 0.10) adds the table of each bot's live chat settings from the admin console: `askdare_admin_live_settings`. It holds the values saved in the console and the name of the colleague who changed each field last, and no visitor's data. It changes no existing table. Run it before you deploy. Until then, the settings can't be read or saved, so the code's values apply, and `askdare doctor` reports the schema as behind. Records are still written.
+
 Version 2 of `knowledge` (askdare 0.9) adds the index's revision for `askdare eval`: a `revision` column on `askdare_knowledge_indexes`, empty until each index's next sync. It rewrites no table ([Knowledge index](#knowledge-index)).
 
 The database user that migrates needs the right to create tables, and for the `knowledge` part the right to create the `vector` extension (pgvector is a trusted extension, so a database owner may). The app's own user then only needs `select`, `insert`, `update` and `delete` on them.
@@ -179,7 +181,7 @@ try {
 
 ## Admin store
 
-`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage and web searches per turn, ratings with their comments, daily counters per bot, [prompt version](https://askdare.vercel.app/docs/prompt-versions) and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. It also keeps the list of live chats for the admin console, which holds no message text. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
+`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage and web searches per turn, ratings with their comments, daily counters per bot, [prompt version](https://askdare.vercel.app/docs/prompt-versions) and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. It also keeps the list of live chats for the admin console, which holds no message text, and each bot's live chat settings from the console. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
 
 ```ts
 import { postgresAdminStore, postgresConversations } from '@boldare/askdare-postgres';

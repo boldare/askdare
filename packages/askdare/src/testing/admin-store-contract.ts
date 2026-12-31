@@ -11,6 +11,7 @@ import type {
   AdminTurnRecord,
 } from '../admin/port';
 import { liveChatsContract } from './admin-live-chats-contract';
+import { liveSettingsContract } from './admin-live-settings-contract';
 import type { ContractRunner } from './runner';
 
 export interface AdminStoreContractOptions extends ContractRunner {
@@ -77,6 +78,8 @@ async function all<T>(read: (cursor?: string) => Promise<AdminPage<T>>): Promise
  *
  * A store with `liveChats` is checked against the rules of the list of live chats too (ADR-0055).
  * Their entries go with their conversations. The marks those deletes leave expire within an hour.
+ * A store with `liveSettings` is checked against their rules too (ADR-0057). Nothing deletes
+ * settings, so each test writes them under bots of its own, and they stay.
  */
 export function adminStoreContract(
   name: string,
@@ -1275,5 +1278,6 @@ export function adminStoreContract(
     });
 
     liveChatsContract({ describe, expect, test, at, day });
+    liveSettingsContract({ describe, expect, test, at, day });
   });
 }

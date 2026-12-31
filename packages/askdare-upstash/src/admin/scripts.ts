@@ -31,6 +31,9 @@
  *   empty for every bot, else `=` and their `bk` joined by `,`.
  * - `<p>live:m:<h>`: a deleted conversation's mark, and `<p>live:m:<h>:<k>` a removed chat's, with
  *   `<k>` the SHA-1 of `[conversationId, target]` as JSON. Each keeps a late write out for an hour.
+ * - `<p>live:settings`: each bot's live chat settings (ADR-0057), a hash with one field per bot,
+ *   `<bk>` → `version␟json`. Configuration, not records: it never expires, and delete and sweep
+ *   leave it. No visitor's data.
  *
  * The per-version indexes hold records written from 0.8 on: a conversation recorded before has no
  * version until a later record refreshes it, and a rating before 0.8 has none.
@@ -448,6 +451,46 @@ for i = 1, #attends, 2 do
   end
 end
 return { attended, open }
+`;
+
+/**
+ * The settings' scripts take the same first three ARGV but share none of the records' helpers, so
+ * none of them can set an expiry on the hash.
+ */
+const SETTINGS_PRELUDE = `
+local SETTINGS, SEP = ARGV[1] .. 'live:settings', '\\31'
+`;
+
+/** ARGV: the bots' bk. Resolves to each bot's stored value, or 0 for a bot never written. */
+export const LIVE_SETTINGS_GET_SCRIPT: string = `${SETTINGS_PRELUDE}
+local out = {}
+if #ARGV < 4 then return out end
+local values = redis.call('HMGET', SETTINGS, unpack(ARGV, 4))
+for i = 1, #ARGV - 3 do
+  if values[i] then out[i] = '~' .. values[i] else out[i] = 0 end
+end
+return out
+`;
+
+/**
+ * ARGV: bk, the expected version, the fields as JSON. Writes `version␟json` with the next version
+ * when the stored version is the expected one, 0 for a bot never written. Resolves to
+ * `[1, value]` when it wrote, else `[0, value]` with the stored value, or `[0]` without one.
+ */
+export const LIVE_SETTINGS_PUT_SCRIPT: string = `${SETTINGS_PRELUDE}
+local old = redis.call('HGET', SETTINGS, ARGV[4])
+local current = 0
+if old then
+  local i = string.find(old, SEP, 1, true)
+  current = i and tonumber(string.sub(old, 1, i - 1)) or -1
+end
+if current ~= tonumber(ARGV[5]) then
+  if old then return { 0, '~' .. old } end
+  return { 0 }
+end
+local value = string.format('%d', current + 1) .. SEP .. ARGV[6]
+redis.call('HSET', SETTINGS, ARGV[4], value)
+return { 1, '~' .. value }
 `;
 
 /** ARGV: records before (ms), days before (day number), limit. Resolves to how many it deleted. */

@@ -11,6 +11,8 @@
  * port. The one exception is the list of live chats (`liveChats`, ADR-0055): which conversation waits
  * for a person, the colleague who answers and who is taking chats. It never holds message text. Its
  * `list` has a limit but no day range, and its `desk` counts one bot's open chats without a limit.
+ * The store also keeps each bot's live chat settings as the console saved them (`liveSettings`,
+ * ADR-0057): configuration, not records, with no visitor's data. Delete and sweep never touch them.
  */
 import type { ConversationStoreCheck } from '../conversations/port';
 import type { ErrorCode, MessageEndReason } from '../protocol/events';
@@ -394,6 +396,62 @@ export interface AdminLiveChats {
   ): Promise<{ readonly attended: boolean; readonly open: number }>;
 }
 
+/** One field of a bot's live chat settings as the console saved it (ADR-0057). */
+export interface AdminLiveSettingsChange {
+  /** The console's value, as JSON. Absent after "Use the code's value". */
+  readonly value?: unknown;
+  /** Who changed it last: a colleague's name, as `AdminLiveChat.by`. Absent without one. */
+  readonly by?: string | undefined;
+  /** When, in whole epoch milliseconds. */
+  readonly at: number;
+}
+
+/** A bot's live chat settings as the console saved them (ADR-0057). */
+export interface AdminLiveSettingsRecord {
+  readonly bot: string;
+  /** 1 after the first write, then one more per write. */
+  readonly version: number;
+  /** By field name. Core checks every value it reads, so a store keeps them as given. */
+  readonly fields: Readonly<Record<string, AdminLiveSettingsChange>>;
+}
+
+/**
+ * What `AdminLiveSettings.put` came to: the record it wrote, or the stored one it left, which is
+ * `undefined` for a bot never written.
+ */
+export type AdminLiveSettingsPut =
+  | { readonly written: true; readonly record: AdminLiveSettingsRecord }
+  | { readonly written: false; readonly record: AdminLiveSettingsRecord | undefined };
+
+/**
+ * Each bot's live chat settings (ADR-0057, decision 3): configuration, not records. Delete and
+ * sweep never touch them, nothing expires them, and they hold no visitor's data. Values come back
+ * as written, with an object's keys in the same order, since a message's first language is its
+ * last fallback. Every method stops before it writes when its signal is aborted, and nothing it
+ * holds is logged.
+ */
+export interface AdminLiveSettings {
+  /**
+   * The records of the bots asked, in any order, without bots never written. `[]` gives `[]`.
+   * More than 100 bots is refused.
+   */
+  get(bots: readonly string[], signal?: AbortSignal): Promise<readonly AdminLiveSettingsRecord[]>;
+  /**
+   * One atomic compare-and-set. When the stored version is `expectedVersion` (0 for a bot never
+   * written), it replaces the fields with `value` and stores `expectedVersion + 1`. Otherwise it
+   * writes nothing and resolves to the stored record. Of two puts with the same expected version,
+   * exactly one is written. Refused before anything is written: an empty `bot`, an
+   * `expectedVersion` that isn't a whole number from 0, and a `value` that isn't a plain object of
+   * entries, each with a whole non-negative `at`.
+   */
+  put(
+    bot: string,
+    value: AdminLiveSettingsRecord['fields'],
+    expectedVersion: number,
+    signal?: AbortSignal,
+  ): Promise<AdminLiveSettingsPut>;
+}
+
 /**
  * Where admin records live (ADR-0032). Every method takes an optional `signal` (the record writes in
  * their `AdminWriteOptions`); an aborted one
@@ -460,4 +518,7 @@ export interface AdminStore {
 
   /** The list of live chats for the admin console (ADR-0055). */
   readonly liveChats?: AdminLiveChats | undefined;
+
+  /** Each bot's live chat settings as the admin console saved them (ADR-0057). */
+  readonly liveSettings?: AdminLiveSettings | undefined;
 }

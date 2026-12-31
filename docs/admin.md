@@ -145,6 +145,7 @@ Run the app, open `http://localhost:3000/api/chat/admin`, type the secret and pr
 - **Without `ADMIN_SECRET` and without `allow`,** the console answers an error, and in development the server log says which is missing. The secret is read on the first request, so `next build` doesn't need it.
 - **Keep the console out of your `proxy.ts` matcher,** like the rest of the chat route. It sets its own headers.
 - **`admin.console.times`** sets where and how messages show their time ([ADR-0058](adr/0058-message-times.md)): `true`, `false`, `'live'`, `'all'` or `{ show, messages, days, groupMinutes, clock }`. The defaults are `show: 'all'` in the console, `messages: 'group'` (`'each'`, `'hover'` or `false`), `days: true`, `groupMinutes: 5` (1 to 60) and `clock: 'auto'` (`'12h'` or `'24h'`), which is the 12-hour clock of the console's English.
+- **`admin.console.live.settings`** lets the people who answer change each bot's live chat settings without a deploy ([ADR-0057](adr/0057-live-chat-settings-in-the-console.md)): `true`, or `{ role, fields }`. `fields` lists which of `enabled`, `answerIn`, `waitMinutes`, `idleMinutes`, `names` and `message` can change, all by default. The code gives each value, and a saved one applies on every instance within 30 seconds. It needs an admin store with `liveSettings`, which the three stores have. Off by default.
 
 The conversation store is the one the chat uses: the default (OpenAI's Conversations API) works too, but only your own store can be [swept](#5-sweep-on-a-schedule).
 
@@ -240,6 +241,7 @@ admin: {
 - **An unknown role, `bots: []` or an unknown key** in a user (such as `bot` for `bots`) is a setup error: the console answers an error until it is fixed, rather than guess. It is checked on the console's first request, so `next build` passes.
 - **A change takes effect at the user's next request:** changing a user's role or bots ends their sessions, and they sign in again to get the new ones.
 - **What a role can't use is hidden, and refused:** askdare checks the role and the bots on every request, whatever the page shows. A refused request answers `404`, as an action or a conversation that doesn't exist.
+- **With `admin.console.live.settings`,** its `role` (`'owner'` by default) may change live chat settings for the bots in scope. A user who may answer live chats but has a lower role reads them only.
 - **Users and roles stay in your app.** askdare has no user list, invitations or role editing: you grant access by editing `allow` and deploying. There is no role claim in the identity token: the map is the one place that says who may do what, and it shows every grant in code review.
 
 ## Tests
@@ -343,6 +345,7 @@ That goes in `vercel.json`; on Heroku, call `chat.sweep()` from [Heroku Schedule
 | Ratings | 👍 or 👎 per answer, and the comment the visitor wrote | When a visitor rates an answer | The same |
 | Transcripts | The visitor's message after `onInput`, the number of files, the answer they saw after output checks, its sources | Only with `admin.transcripts: true` | The same |
 | Daily totals | Per bot, prompt version, day and model: turns, failures, unanswered, tokens; per bot, prompt version and day: conversations, ratings, leads, handoffs by outcome. No conversation, visitor or text | Every turn, rating, lead and handoff | After 400 days; not when a conversation is deleted |
+| Live chat settings | Per bot, the values saved in the console's live chat settings, and the colleague's name and time of each field's last change. No visitor's data | Only with `admin.console.live.settings`, when someone saves | Never by a sweep or a deleted conversation: a field changes when someone saves it again |
 
 Every record carries the [prompt version](prompt-versions.md) that answered, `default` unless the bot names its own. Every record but the daily totals carries the bot, the conversation's ID in your conversation store, the visitor's pseudonym (the HMAC `onUsage` reports, never a raw ID or IP address), the time and whether it came from the chat or the console.
 

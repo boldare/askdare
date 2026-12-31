@@ -45,6 +45,7 @@ import {
 } from './console-live';
 import type { EarlierMessages } from './earlier-conversation';
 import { readBytes } from './http';
+import { codeLiveSettings, type EffectiveLiveSettings } from './live-settings';
 import { missedOfferItems } from './missed-offer';
 import { hookError } from './stream-turn';
 
@@ -198,6 +199,11 @@ export interface LiveConfig {
    * wherever the app has set something up, for every bot.
    */
   readonly place?: LivePlaces | undefined;
+  /**
+   * A bot's effective live chat settings (ADR-0057), read when a timeout, a name or the words of a
+   * missed chat are needed. Default: the code's.
+   */
+  readonly settings?: ((bot: Bot) => EffectiveLiveSettings) | undefined;
   readonly conversations: ConversationStore;
   readonly limits: Limits;
   readonly tokens: () => Promise<TokenService>;
@@ -431,6 +437,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
   const now = config.now ?? Date.now;
   const sleep =
     config.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const settingsOf = config.settings ?? codeLiveSettings;
   const liveBots = [...config.bots.values()].filter((bot) => bot.handoff?.live).map((b) => b.id);
   const avatarOrigins = channel?.avatarOrigins ?? [];
   for (const bot of config.bots.values()) {
@@ -775,6 +782,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
               { conversationId, target: target ?? '', at: record.at, facts: record.facts },
               tokens,
               config.onError,
+              settingsOf(bot).message,
             )
           : [];
       await conversations.append(
@@ -804,19 +812,21 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       depth,
     });
     const time = now();
+    // The values in effect now, so an open chat follows the console's new ones (ADR-0057).
+    const { waitMinutes, idleMinutes } = settingsOf(bot);
     if (unknown) {
       // No state within reach, so no target to tell: quiet for `idleMinutes`, it is over.
-      if (time - found.activity < live.idleMinutes * 60_000) return as(undefined, false);
+      if (time - found.activity < idleMinutes * 60_000) return as(undefined, false);
       const lost: LiveRecord = { state: 'live', at: found.activity };
       await end(bot, conversationId, lost, 'ended', 'idle', options);
       return as({ state: 'ended', at: time }, true);
     }
     if (!record || !live || !isActive(record.state)) return as(record, false);
-    if (record.state === 'waiting' && time - record.at >= live.waitMinutes * 60_000) {
+    if (record.state === 'waiting' && time - record.at >= waitMinutes * 60_000) {
       await end(bot, conversationId, record, 'missed', 'missed', options);
       return as({ ...record, state: 'missed', at: time }, true);
     }
-    if (record.state === 'live' && time - found.activity >= live.idleMinutes * 60_000) {
+    if (record.state === 'live' && time - found.activity >= idleMinutes * 60_000) {
       await end(bot, conversationId, record, 'ended', 'idle', options);
       return as({ ...record, state: 'ended', at: time }, true);
     }
@@ -930,10 +940,10 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       await gone(event.target);
       return;
     }
-    const live = bot.handoff.live;
     // Who the person is, name and picture, is kept only for a bot that shows it.
+    const { names } = settingsOf(bot);
     const identity = (event: LiveEvent): [name: string | undefined, avatar: string | undefined] =>
-      live.names && event.kind === 'message' ? [event.name, event.avatar] : [undefined, undefined];
+      names && event.kind === 'message' ? [event.name, event.avatar] : [undefined, undefined];
     const { conversationId } = reference;
     // A reply to a chat the model opened can arrive before its turn ends and notes the chat; the
     // turn may run up to `turnTimeoutMs`, so the event waits that long (`young` below).
@@ -1265,7 +1275,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         throw error;
       }
       // The visitor sees a name only with `names`, whichever place answers.
-      const shown = live.names ? name : undefined;
+      const shown = settingsOf(bot).names ? name : undefined;
       type Attempt =
         | {
             readonly kind: 'stored';
