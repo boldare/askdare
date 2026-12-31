@@ -1249,8 +1249,8 @@ export interface LiveChatLimits {
 }
 /**
  * Live chat after a handoff (ADR-0044): the request opens a chat in `createChatHandler`'s
- * `liveChannel`, or one the admin console answers with `admin.console.live` (ADR-0055), and the
- * bot is silent while a person is asked or writing.
+ * `liveChannel`, one the admin console answers with `admin.console.live` (ADR-0055), or both, as
+ * `answerIn` says. The bot is silent while a person is asked or writing.
  */
 export interface LiveChatConfig {
   /** Minutes a request waits for a person, 1 to 120; then it is `missed`. Default 10. */
@@ -1267,6 +1267,13 @@ export interface LiveChatConfig {
    * Default `false`.
    */
   readonly wholeConversation?: boolean | LiveWholeConversation;
+  /**
+   * Where a new chat opens (ADR-0057). `'both'`, the default, changes nothing: wherever
+   * `createChatHandler` has set something up. `'channel'` opens it in the `liveChannel` only, and
+   * `'console'` in the admin console only (`admin.console.live`). A place the handler hasn't set
+   * up stops the route from loading. A chat keeps the place it opened in.
+   */
+  readonly answerIn?: "both" | "channel" | "console";
 }
 /**
  * How much of the conversation the person gets with `handoff.live.wholeConversation`. Both limits
@@ -1282,7 +1289,8 @@ export interface LiveWholeConversation {
 /**
  * Handoff to a person (ADR-0030): the model may call the `handoff` tool and the chat shows a "Talk
  * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, or its `liveChannel`,
- * and one of them is then required. A bot with `live` can have `admin.console.live` instead.
+ * and one of them is then required. A bot with `live` can have `admin.console.live` instead, and
+ * `live.answerIn` picks between them.
  */
 export interface HandoffConfig {
   /** The model may call the reserved `handoff` tool. Default `true`. */
@@ -1308,8 +1316,8 @@ export interface HandoffConfig {
   readonly limits?: HandoffLimits;
   /**
    * Live chat after the handoff (ADR-0044). `true` takes the defaults. Needs `liveChannel` or
-   * `admin.console.live` in `createChatHandler`. Off when absent: the request goes one way, as in
-   * ADR-0030.
+   * `admin.console.live` in `createChatHandler`, as `answerIn` names. Off when absent: the request
+   * goes one way, as in ADR-0030.
    */
   readonly live?: boolean | LiveChatConfig;
   /**
@@ -2110,11 +2118,13 @@ interface ChatHandlerAdminConsoleLiveOptions {
   readonly role?: "reviewer" | "developer" | "owner";
   /**
    * Who hears that a visitor waits in a new live chat, with its report, which carries contact
-   * details: a function such as `emailHandoff()`, or `false` for nobody. Default: `onHandoff`
-   * without a `liveChannel`, and nothing more with one, whose thread tells the team already. With
-   * a `liveChannel`, it runs beside the channel's `open()`, so it also hears of a chat that the
-   * channel then fails to open. It also gets a message left while nobody is available, when the app
-   * has no `onLead`, `onHandoff` or `liveChannel` to take it.
+   * details: a function such as `emailHandoff()`, or `false` for nobody. Default: `onHandoff` for a
+   * bot whose live chats the `liveChannel` doesn't answer: without one, or with
+   * `handoff.live.answerIn: 'console'`. For the other bots nothing more, since the channel's thread
+   * tells the team already. Where the channel answers too, it runs beside the channel's `open()`,
+   * so it also hears of a chat that the channel then fails to open. It also gets a message left
+   * while nobody is available, when nothing else takes it: no `onLead`, no `onHandoff`, and no
+   * `liveChannel` that answers the bot.
    */
   readonly notify?: HandoffTransport | false;
   /**
@@ -2126,7 +2136,8 @@ interface ChatHandlerAdminConsoleLiveOptions {
    * `'open'` offers a person only while someone who may answer has the console open and takes
    * chats. `'always'` offers one whenever `handoff.available` does, as long as the admin store
    * answers within two seconds and the bot has fewer than 200 open chats, which `'open'` needs
-   * too. Default `'always'` with a `liveChannel` or a notice, else `'open'`.
+   * too. Default `'always'`, except for a bot whose live chats the `liveChannel` doesn't answer
+   * (without one, or with `handoff.live.answerIn: 'console'`) and that has no notice: `'open'`.
    */
   readonly offer?: "always" | "open";
   /** How often an open console looks for chats and messages, in seconds, 3 to 15. Default 5. */
@@ -2320,17 +2331,19 @@ interface ChatHandlerOptions {
    * Awaited, with a 10-second deadline: what it does decides what the visitor sees, and a throw or
    * the deadline means the request failed (`onError` gets the error's name only). Required when a
    * bot turns `handoff` on, unless `liveChannel` takes its requests, or `admin.console.live`
-   * answers a bot with `handoff.live`. Without `liveChannel`, it is also the notice of
-   * `admin.console.live` unless `notify` says otherwise. As that notice, a throw or the deadline
-   * fails the request only while nobody takes chats in the console, and the chat opens otherwise.
-   * The report carries contact details: treat it as personal data.
+   * answers a bot with `handoff.live`. It is also the notice of `admin.console.live`, unless
+   * `notify` says otherwise, for a bot whose live chats the `liveChannel` doesn't answer: without
+   * one, or with `handoff.live.answerIn: 'console'`. As that notice, a throw or the deadline fails
+   * the request only while nobody takes chats in the console, and the chat opens otherwise. The
+   * report carries contact details: treat it as personal data.
    */
   readonly onHandoff?: HandoffTransport;
   /**
    * Where live chats happen (ADR-0044), such as `slackLiveChannel()` from `@boldare/askdare-slack`.
-   * A bot with `handoff.live` needs it or `admin.console.live`. Its vendor calls
-   * `POST <basePath>/handoff/<name>`, which only the channel's `receive` authenticates. Bots without
-   * `live` use `onHandoff` when it is set, and this channel's one-way post otherwise.
+   * A bot with `handoff.live` needs it or `admin.console.live`, and a bot with
+   * `handoff.live.answerIn: 'channel'` needs it. Its vendor calls `POST <basePath>/handoff/<name>`,
+   * which only the channel's `receive` authenticates. Bots without `live` use `onHandoff` when it
+   * is set, and this channel's one-way post otherwise.
    */
   readonly liveChannel?: LiveChannel;
   /**
@@ -2431,8 +2444,8 @@ interface ChatHandlerAdminConsoleOptions {
   /**
    * Live chat answered from the console (ADR-0055), off unless set: `true` for every default, or
    * an object of options. It lets console users write to visitors, for the bots with
-   * `handoff.live`. Needs `store` with `liveChats`. A value out of range or an unknown key stops
-   * the route from loading.
+   * `handoff.live` unless their `answerIn` is `'channel'`. Needs `store` with `liveChats`. A value
+   * out of range or an unknown key stops the route from loading.
    */
   readonly live?: boolean | ChatHandlerAdminConsoleLiveOptions;
 }

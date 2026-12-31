@@ -802,6 +802,12 @@ describe("a 'channel' bot in an app with the console (ADR-0057, decision 1)", ()
     expect(channel.calls.filter((call) => call.kind === 'post' || call.kind === 'close')).toEqual(
       [],
     );
+    // The poll still reads it, as the Conversations review does, and with no entry it is over.
+    const polled = await ask(handler, token, 'live', { chat: { reference, target } });
+    expect(polled.status).toBe(200);
+    expect(polled.body.chats).toEqual([]);
+    expect(polled.body.chat.state).toBe('ended');
+    expect(polled.body.chat.messages.length).toBeGreaterThan(0);
     expect(await entries()).toEqual([]);
     expect(heard).toEqual([]);
     expect(errors).toEqual([]);
