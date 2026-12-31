@@ -261,10 +261,8 @@ test('on a phone, an owner saves by keyboard, nothing scrolls sideways, and a re
       await saveButton.scrollIntoViewIfNeeded();
       await expect(saveButton).toBeInViewport();
     }
-    await page
-      .getByRole('button', { name: /^Remove/ })
-      .first()
-      .click();
+    await page.getByRole('button', { name: 'Remove the language in row 2' }).click();
+    await expect(page.getByRole('button', { name: /^Remove/ })).toHaveCount(0);
     await page.setViewportSize({ width: 412, height: 839 });
   });
 
