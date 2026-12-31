@@ -1217,7 +1217,7 @@ input[aria-invalid="true"] {
   font-size: 0.75rem;
 }
 
-/* One width, wider than "12:59 PM", as the lines' times have, so a picture's mask keeps its size. */
+/* One width, wider than "12:59 PM", as the lines' times have, so the layout doesn't follow the clock. */
 .ac-msg-time time {
   position: relative;
   display: inline-block;
@@ -2293,8 +2293,8 @@ input[aria-invalid="true"] {
 }
 
 /*
- * One width for every time, wider than the widest ("12:59 PM"), so the size of a line, and of a
- * picture's mask over its time, doesn't follow the clock.
+ * One width for every time, wider than the widest ("12:59 PM"), so the size of a line doesn't
+ * follow the clock, also in a picture that hides the time's text.
  */
 .ac-live-line time {
   display: inline-block;
