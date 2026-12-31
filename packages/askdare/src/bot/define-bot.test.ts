@@ -9,6 +9,7 @@ import {
   compactionWarnings,
   createBot,
   defineBot,
+  type LiveJoin,
   type LiveWholeConversation,
   widgetTexts,
 } from './define-bot';
@@ -576,6 +577,45 @@ describe('handoff.live.answerIn (ADR-0057, decision 1)', () => {
         "handoff.live.answerIn must be 'both', 'channel' or 'console'",
       );
     }
+  });
+});
+
+describe('handoff.live.join (ADR-0055, decision 8)', () => {
+  const base = { id: 'a', model: 'm', instructions: 'x' };
+  const join = (value: unknown) =>
+    createBot({ ...base, handoff: { live: { join: value as boolean | LiveJoin } } }).handoff?.live
+      ?.join;
+
+  it('is off when absent or false', () => {
+    expect(createBot({ ...base, handoff: { live: true } }).handoff?.live?.join).toBeUndefined();
+    expect(join(undefined)).toBeUndefined();
+    expect(join(false)).toBeUndefined();
+  });
+
+  it('resolves true and {} to 15 seconds with the notice, and keeps set values', () => {
+    expect(join(true)).toEqual({ checkSeconds: 15, notice: true });
+    expect(join({})).toEqual({ checkSeconds: 15, notice: true });
+    expect(join({ checkSeconds: 5 })).toEqual({ checkSeconds: 5, notice: true });
+    expect(join({ checkSeconds: 60, notice: false })).toEqual({ checkSeconds: 60, notice: false });
+    expect(join({ checkSeconds: false })).toEqual({ checkSeconds: false, notice: true });
+    expect(join({ notice: false })).toEqual({ checkSeconds: 15, notice: false });
+  });
+
+  it('refuses checkSeconds out of range or not whole, with a TypeError that names the option', () => {
+    for (const checkSeconds of [4, 61, 7.5, 0, true, '15', null]) {
+      const refused = () => join({ checkSeconds });
+      expect(refused, String(checkSeconds)).toThrow(TypeError);
+      expect(refused, String(checkSeconds)).toThrow(
+        'handoff.live.join.checkSeconds must be a whole number from 5 to 60, or false',
+      );
+    }
+    expect(() => join({ notice: 'yes' })).toThrow('handoff.live.join.notice must be true or false');
+  });
+
+  it('refuses an unknown key with the option’s path, and a value of the wrong type', () => {
+    expect(() => join({ checkSecond: 15 })).toThrow(TypeError);
+    expect(() => join({ checkSecond: 15 })).toThrow(/handoff\.live\.join.*Unrecognized key/);
+    expect(() => join('yes')).toThrow(TypeError);
   });
 });
 

@@ -59,6 +59,8 @@ export const FR: Dictionary = {
   'handoff.missed':
     'Personne n’a pu se joindre à la discussion pour le moment. L’équipe a votre demande et vous recontactera si vous avez laissé un moyen de vous joindre.',
   'handoff.person': 'Équipe',
+  'handoff.joinNotice':
+    'Des personnes de notre équipe peuvent lire cette discussion et la rejoindre.',
   'form.submit': 'Envoyer',
   'form.done': 'Merci ! Nous avons bien reçu vos informations.',
   'form.optional': '(facultatif)',

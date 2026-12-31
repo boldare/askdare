@@ -526,6 +526,106 @@ describe('when messages were written (ADR-0058)', () => {
   });
 });
 
+describe('a person who joined though nobody asked (ADR-0055, decision 8)', () => {
+  const NOW = Date.UTC(2026, 11, 31, 10);
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const message = (id: string, change: Partial<ChatMessage> = {}): ChatMessage => ({
+    id,
+    role: 'assistant',
+    text: id,
+    citations: [],
+    attachments: 0,
+    status: 'done',
+    ...change,
+  });
+  const person = (id: string, name?: string): HistoryMessage => ({
+    id,
+    role: 'assistant',
+    text: `From ${id}`,
+    citations: [],
+    attachments: 0,
+    author: 'person',
+    ...(name ? { name } : {}),
+  });
+  const watching = { watching: true };
+  const lines = (messages: readonly ChatMessage[]) =>
+    messages.flatMap(({ id, notices }) =>
+      (notices ?? []).map(({ state, name }) => `${id}:${state}${name ? `:${name}` : ''}`),
+    );
+
+  it('puts live on the latest answer, with the line after it and before the replies', () => {
+    const visited = [message('u1', { role: 'user' }), message('a1')];
+    const after = applyLive(visited, { state: 'live', messages: [person('p1', 'Tom')] }, watching);
+    expect(after.map(({ id, handoff }) => [id, handoff])).toEqual([
+      ['u1', undefined],
+      ['a1', 'live'],
+      ['p1', undefined],
+    ]);
+    expect(after[1]?.notices).toEqual([{ state: 'live', at: NOW, name: 'Tom' }]);
+    expect(liveChat(after)).toBe('live');
+  });
+
+  it("never on the visitor's own message, also when it is the latest", () => {
+    const sent = [message('a0'), message('u1', { role: 'user' })];
+    const after = applyLive(sent, { state: 'live', messages: [person('p1', 'Tom')] }, watching);
+    expect(after.map(({ id, handoff }) => [id, handoff])).toEqual([
+      ['a0', 'live'],
+      ['u1', undefined],
+      ['p1', undefined],
+    ]);
+    expect(lines(after)).toEqual(['a0:live:Tom']);
+    // With no answer at all, the reply takes the state, and the line follows the visitor.
+    const alone = applyLive(
+      [message('u1', { role: 'user' })],
+      { state: 'live', messages: [person('p1')] },
+      watching,
+    );
+    expect(alone.map(({ id, handoff }) => [id, handoff])).toEqual([
+      ['u1', undefined],
+      ['p1', 'live'],
+    ]);
+    expect(lines(alone)).toEqual(['u1:live']);
+  });
+
+  it('puts waiting on the latest answer with no line', () => {
+    const visited = [message('u1', { role: 'user' }), message('a1')];
+    const after = applyLive(visited, { state: 'waiting', messages: [] }, watching);
+    expect(after[1]?.handoff).toBe('waiting');
+    expect(lines(after)).toEqual([]);
+  });
+
+  it('changes no state for a chat that is over: a one-way state stays', () => {
+    const sent = [message('u1', { role: 'user' }), message('a1', { handoff: 'sent' })];
+    for (const state of ['ended', 'missed'] as const) {
+      const after = applyLive(sent, { state, messages: [] }, watching);
+      expect(
+        after.map(({ handoff }) => handoff),
+        state,
+      ).toEqual([undefined, 'sent']);
+      expect(lines(after), state).toEqual([]);
+      expect(after[1]).toBe(sent[1]);
+    }
+    // Without the option, today's rule: the read's state goes on the known handoff.
+    expect(applyLive(sent, { state: 'ended', messages: [] })[1]?.handoff).toBe('ended');
+  });
+
+  it('starts a second chat after an end, after the first chat’s last message', () => {
+    const over = [
+      message('u1', { role: 'user' }),
+      message('a1', { handoff: 'ended' }),
+      fromHistory(person('p1', 'Tom')),
+    ];
+    const after = applyLive(over, { state: 'live', messages: [person('p2', 'Eva')] }, watching);
+    expect(lines(after)).toEqual(['p1:live:Eva']);
+    expect(liveChat(after)).toBe('live');
+  });
+});
+
 describe('activityFor', () => {
   it('says what the assistant does while no text streams', () => {
     expect(activityFor({ type: 'reasoning', messageId: 'm', state: 'started' }, t)).toBe(

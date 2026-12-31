@@ -37,8 +37,11 @@ export interface LivePoll {
   subscribe(listener: () => void): () => void;
   /** Hears each chat that waits now and wasn't on the previous list. The first list tells none. */
   whenWaiting(hook: (chat: LiveEntry) => void): () => void;
-  /** Opens the chat of a target on the list, or closes the open one. */
-  open(target: string | undefined): void;
+  /**
+   * Opens the chat of a target on the list, or closes the open one. `entry` opens a chat that the
+   * list doesn't hold yet, such as one just joined from a review.
+   */
+  open(target: string | undefined, entry?: LiveEntry): void;
   /** Whether the Live view shows. The poll asks for a chat only then. */
   show(showing: boolean): void;
   /** The open chat ended or was deleted, as an action's outcome said. The poll stops asking for it. */
@@ -199,10 +202,10 @@ export function createLivePoll(checkSeconds: number): LivePoll {
       hooks.add(hook);
       return () => hooks.delete(hook);
     },
-    open(target) {
+    open(target, given) {
       opened += 1;
       const entry =
-        target === undefined ? undefined : chats?.find((item) => item.target === target);
+        target === undefined ? undefined : (chats?.find((item) => item.target === target) ?? given);
       chat = entry && {
         target: entry.target,
         bot: entry.bot,

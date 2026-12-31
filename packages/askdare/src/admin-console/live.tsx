@@ -11,7 +11,7 @@ import { alertsState, startAlerts, turnOnAlerts, whenAlerts } from './live-alert
 import { LiveChat } from './live-chat';
 import { clockOffset, formatMinutes, formatTime, since } from './live-clock';
 import { deskState, dismissAway, setTaking, startDesk, whenDesk } from './live-desk';
-import { dropKey, dropped, forgetAll } from './live-memory';
+import { dropKey, dropped, forgetAll, next } from './live-memory';
 import type { LivePoll } from './live-poll';
 import { startRenewal } from './live-renewal';
 import type { Thread } from './thread';
@@ -22,6 +22,9 @@ import { Empty, Icon, Lazy, lazyView, Spinner } from './ui';
 const settingsPart = lazyView<Record<string, never>>(() =>
   import('./live-settings').then((module) => module.LiveSettings),
 );
+
+// The review loads Join chat from this chunk (ADR-0055, decision 8).
+export { LiveJoin, type LiveJoinProps } from './live-join';
 
 export interface LiveStart {
   readonly poll: LivePoll;
@@ -103,6 +106,9 @@ export function Live(props: LiveProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per showing
   useEffect(() => {
     poll.show(true);
+    // Said once the view is there, so that its live region reads it.
+    if (next.said) setSaid(next.said);
+    next.said = undefined;
     return () => poll.show(false);
   }, []);
   useEffect(() => {

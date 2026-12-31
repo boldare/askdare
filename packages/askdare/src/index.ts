@@ -53,6 +53,7 @@ export type {
   KnowledgeConfig,
   LiveChatConfig,
   LiveChatLimits,
+  LiveJoin,
   LiveWholeConversation,
   RemoteCallLimits,
   VoiceConfig,

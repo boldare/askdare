@@ -94,6 +94,13 @@ export interface ChatConfig {
    */
   readonly handoffUnavailable?: { readonly hidesButton: boolean; readonly afterMissed?: true };
   /**
+   * Present for a bot whose conversations a person from the team may join though nobody asked
+   * (`handoff.live.join`, ADR-0055 decision 8). With `checkSeconds`, the chat looks for a person who
+   * joined that often while it is visible, for 10 minutes after the last message. Without it, the
+   * chat learns of them with the visitor's next message or a reload.
+   */
+  readonly liveJoin?: { readonly checkSeconds?: number };
+  /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
    * with one look.
    */

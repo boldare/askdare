@@ -57,6 +57,7 @@ export const CS: Dictionary = {
   'handoff.missed':
     'Teď se nikdo nemohl připojit. Tým má vaši žádost a ozve se vám, pokud jste nechali kontakt.',
   'handoff.person': 'Tým',
+  'handoff.joinNotice': 'Lidé z našeho týmu mohou tento chat číst a připojit se k němu.',
   'form.submit': 'Odeslat',
   'form.done': 'Děkujeme! Vaše údaje jsme obdrželi.',
   'form.optional': '(nepovinné)',

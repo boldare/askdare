@@ -163,6 +163,8 @@ type ChatNoticed = { readonly notices?: readonly Pick<LiveNotice, 'state'>[] | u
 
 /** How long a focus request waits for its element to appear, such as the field after a dictation. */
 const FOCUS_WAIT_MS = 2_000;
+/** How long after the last message the chat looks for a person who joined (ADR-0055, decision 8). */
+const WATCH_MS = 10 * 60_000;
 
 /**
  * Focuses its element and says whether it handled the request; false when the element is gone.
@@ -325,6 +327,13 @@ export function createChatStore(
   let reading = false;
   /** Reads in a row that brought nothing. */
   let quiet = 0;
+  /*
+   * Before any chat, for a bot whose conversations a person may join though nobody asked
+   * (`liveJoin`, ADR-0055 decision 8), `POST /live` is read every `checkSeconds` while the page is
+   * visible and no answer streams, for 10 minutes after the last message.
+   */
+  /** When the page last loaded the conversation, sent a message or received one. */
+  let seen = 0;
   /** The server's cursor: the newest item the last read saw. Opaque, never in the state. */
   let cursor: string | undefined;
   /** Aborted, and replaced, when the chat stops or shows another conversation. */
@@ -417,14 +426,19 @@ export function createChatStore(
       return { kind: 'failed', error: error ?? t('error.connection') };
     }
     const shown = (id: string): boolean => state.messages.some((message) => message.id === id);
+    // A person may have joined though nobody asked: the chat knows of no live chat yet.
+    const watching =
+      config.liveJoin !== undefined && !loaded && liveChat(state.messages) === undefined;
     const messages = applyLive(
       state.messages,
       loaded && !reply.messages.some((message) => shown(message.id))
         ? { ...reply, messages: [] }
         : reply,
+      { watching },
     );
     const fresh = messages.length - state.messages.length;
     quiet = fresh > 0 || text !== undefined ? 0 : quiet + 1;
+    if (fresh > 0) seen = Date.now();
     cursor = reply.after ?? cursor;
     // Read where it is set, so two reads that both learn of it read the offer once.
     const missed = liveChat(state.messages) === 'waiting' && reply.state === 'missed';
@@ -472,8 +486,26 @@ export function createChatStore(
       messages: [...messages.slice(0, at + 1), fromHistory(entry), ...messages.slice(at + 1)],
     });
   };
-  const poll = async (): Promise<void> => {
+  /** The last message the page knows: the newest time shown, or when it was last `seen`. */
+  const lastMessage = (): number =>
+    state.messages.reduce((latest, message) => Math.max(latest, message.at ?? 0), seen);
+  /** Whether the chat looks for a person who joined though nobody asked, the ten minutes aside. */
+  const looking = (): boolean =>
+    config.liveJoin?.checkSeconds !== undefined &&
+    run !== undefined &&
+    loaded &&
+    !state.busy &&
+    liveChat(state.messages) === undefined &&
+    client.hasConversation() &&
+    !document.hidden;
+  /** `shown`: the page showed again, which reads once before a chat, also after the ten minutes. */
+  const poll = async (shown = false): Promise<void> => {
     reader = undefined;
+    const late = Date.now() - lastMessage() >= WATCH_MS;
+    if (liveChat(state.messages) === undefined && late && !shown) {
+      sync();
+      return;
+    }
     reading = true;
     await talk();
     reading = false;
@@ -483,20 +515,28 @@ export function createChatStore(
     sync();
   };
   /**
-   * Starts or stops the reads as the chat changes, one at a time. `now` reads at once, for a page
-   * that shows again.
+   * Starts or stops the reads as the chat changes, one at a time. `now` reads at once, and
+   * `shown` says it is for a page that shows again.
    */
-  function sync(now = false): void {
-    const on = run !== undefined && liveChat(state.messages) !== undefined && !document.hidden;
+  function sync(now = false, shown = false): void {
+    const known = run !== undefined && liveChat(state.messages) !== undefined && !document.hidden;
+    const before = !known && looking() && (shown || Date.now() - lastMessage() < WATCH_MS);
+    const on = known || before;
     if (!on || now) {
       clearTimeout(reader);
       reader = undefined;
     }
-    if (!on) {
-      quiet = 0;
-      return;
-    }
-    if (!reading) reader ??= setTimeout(poll, now ? 0 : quiet < 20 ? 3_000 : 15_000);
+    // Reads before a chat never slow down the reads of a chat once it is known.
+    if (!known) quiet = 0;
+    if (!on) return;
+    const wait = now
+      ? 0
+      : known
+        ? quiet < 20
+          ? 3_000
+          : 15_000
+        : (config.liveJoin?.checkSeconds ?? 0) * 1_000;
+    if (!reading) reader ??= setTimeout(() => void poll(now && shown), wait);
   }
   /** Another conversation shows: its older pages, and its live chat's cursor, are not this one's. */
   const forgetEarlier = (): void => {
@@ -557,6 +597,7 @@ export function createChatStore(
       .then((page) => {
         if (controller.signal.aborted) return;
         loaded = true;
+        seen = Date.now();
         before = page.before;
         set({
           messages: page.messages.map(fromHistory),
@@ -628,7 +669,7 @@ export function createChatStore(
     // Never keep the microphone on in a chat the visitor can't see.
     if (document.visibilityState === 'hidden') discardRecording();
     // A live chat isn't read while the page is hidden, and is read at once when it shows again.
-    sync(true);
+    sync(true, true);
   };
 
   const cancelUploads = (keys: Iterable<string>): void => {
@@ -747,6 +788,7 @@ export function createChatStore(
     // The answer couldn't be resumed: the history has it once it is done.
     if (lost && !(await recover(controller.signal)) && !controller.signal.aborted) fail(lost);
     if (turn === controller) turn = undefined;
+    seen = Date.now();
     end(failed ? 'failed' : controller.signal.aborted ? 'stopped' : 'completed');
     if (controller.signal.aborted) {
       // The chat stopped mid-answer: nothing streams into it any more.
@@ -835,6 +877,7 @@ export function createChatStore(
       const mine = conversation;
       const author = present();
       const { place } = client;
+      seen = Date.now();
       if (picked === undefined) returned = '';
       set({
         ...(picked === undefined ? { draft: '', ...(toTeam ? {} : { files: [] }) } : {}),
