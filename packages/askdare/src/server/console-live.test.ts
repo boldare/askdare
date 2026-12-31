@@ -26,7 +26,10 @@ import type { AdminAllow } from './admin-roles';
 import { createAvailability } from './availability';
 import {
   type ChatHandlerAdminConsoleLiveOptions,
+  LIVE_SETTINGS,
   liveConsole,
+  livePlaces,
+  placeProblem,
   resolveConsoleLive,
 } from './console-live';
 import type { EmbedAssets } from './embed-page';
@@ -1527,5 +1530,115 @@ describe('doctor and the warnings with handoff.live.answerIn (ADR-0057)', () => 
     // Both places answer it, so the channel's thread tells the team, and no notice runs.
     expect(checksOf(report, 'sales')).not.toContainEqual(mailbox);
     expect(runs).toBe(1);
+  });
+});
+
+describe('admin.console.live.settings, the option (ADR-0057)', () => {
+  const app = { liveChannel: false };
+
+  it("takes 'owner' and every field with true, and is off with false or nothing", () => {
+    expect(resolveConsoleLive(true, app)?.settings).toBeUndefined();
+    expect(resolveConsoleLive({ settings: false }, app)?.settings).toBeUndefined();
+    expect(resolveConsoleLive({ settings: true }, app)?.settings).toEqual({
+      role: 'owner',
+      fields: ['enabled', 'answerIn', 'waitMinutes', 'idleMinutes', 'names', 'message'],
+    });
+    expect(LIVE_SETTINGS).toEqual([
+      'enabled',
+      'answerIn',
+      'waitMinutes',
+      'idleMinutes',
+      'names',
+      'message',
+    ]);
+    expect(
+      resolveConsoleLive(
+        { settings: { role: 'developer', fields: ['waitMinutes', 'enabled'] } },
+        app,
+      )?.settings,
+    ).toEqual({ role: 'developer', fields: ['waitMinutes', 'enabled'] });
+    expect(resolveConsoleLive({ settings: { fields: ['names'] } }, app)?.settings?.role).toBe(
+      'owner',
+    );
+  });
+
+  it.each([
+    ['a value of the wrong type', 'yes', 'admin.console.live.settings must be true, false'],
+    ['a list', ['enabled'], 'admin.console.live.settings must be true, false'],
+    ['null', null, 'admin.console.live.settings must be true, false'],
+    ['an unknown key', { roles: 'owner' }, 'admin.console.live.settings.roles is not an option'],
+    ['a bad role', { role: 'admin' }, 'admin.console.live.settings.role must be'],
+    ['a null role', { role: null }, 'admin.console.live.settings.role must be'],
+    ['no fields', { fields: [] }, 'admin.console.live.settings.fields must be a non-empty list'],
+    ['an unknown field', { fields: ['mirror'] }, 'admin.console.live.settings.fields must be'],
+    ['a field twice', { fields: ['names', 'names'] }, 'admin.console.live.settings.fields must be'],
+    ['fields not in a list', { fields: 'names' }, 'admin.console.live.settings.fields must be'],
+  ])('refuses %s with a TypeError that names the option', (_name, settings, message) => {
+    expect(() => resolveConsoleLive({ settings }, app)).toThrow(TypeError);
+    expect(() => resolveConsoleLive({ settings }, app)).toThrow(message);
+  });
+});
+
+describe('placeProblem, the one check of a place (ADR-0057)', () => {
+  const live = (answerIn?: 'both' | 'channel' | 'console', more: Partial<BotDefinition> = {}) =>
+    createBot({
+      id: 'support',
+      model: 'test-model',
+      instructions: 'Help.',
+      handoff: { live: answerIn ? { answerIn } : true },
+      ...more,
+    });
+  const consoleLive = resolveConsoleLive(true, { liveChannel: true });
+  const setup = {
+    liveChannel: true,
+    consoleLive,
+    onHandoff: undefined,
+    onLead: false,
+  };
+
+  it('finds nothing wrong with a place the app sets up', () => {
+    for (const place of ['both', 'channel', 'console'] as const) {
+      expect(placeProblem(live(), place, setup)).toBeUndefined();
+    }
+  });
+
+  it("refuses 'channel' without a liveChannel and 'console' without the console, as at startup", () => {
+    expect(placeProblem(live(), 'channel', { ...setup, liveChannel: false })).toBe(
+      `[askdare] Bot "support" sets handoff.live.answerIn to 'channel', but createChatHandler has no liveChannel. Pass a liveChannel, such as slackLiveChannel(), or set handoff.live.answerIn to 'console' or 'both'.`,
+    );
+    expect(placeProblem(live(), 'console', { ...setup, consoleLive: undefined })).toBe(
+      `[askdare] Bot "support" sets handoff.live.answerIn to 'console', but admin.console.live is off. Set admin.console.live, or set handoff.live.answerIn to 'channel' or 'both'.`,
+    );
+  });
+
+  it('refuses a place where only the console answers a bot it can’t serve', () => {
+    const formal = live(undefined, { handoff: { live: true, form: 'contact' }, forms: [contact] });
+    expect(placeProblem(formal, 'console', setup)).toMatch(
+      /asks for contact details in a handoff form, but only the admin console answers/,
+    );
+    expect(placeProblem(formal, 'both', setup)).toBeUndefined();
+    expect(placeProblem(formal, 'channel', setup)).toBeUndefined();
+  });
+
+  it("gives livePlaces a bot's effective value, and the code's without one", () => {
+    const bot = live('channel');
+    const app = { liveChannel: true, consoleLive: true };
+    expect(livePlaces(app)(bot)).toEqual({ channel: true, console: false, answerIn: 'channel' });
+    expect(livePlaces(app, () => 'console')(bot)).toEqual({
+      channel: false,
+      console: true,
+      answerIn: 'console',
+    });
+    expect(livePlaces(app, () => 'both')(bot)).toEqual({
+      channel: true,
+      console: true,
+      answerIn: 'both',
+    });
+    expect(
+      livePlaces(
+        app,
+        () => 'console',
+      )(createBot({ id: 'docs', model: 'm', instructions: 'Read.' })),
+    ).toBe(undefined);
   });
 });

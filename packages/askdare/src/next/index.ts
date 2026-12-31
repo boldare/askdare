@@ -42,7 +42,9 @@ export type {
 export { openRouter } from '../openai/profiles/open-router';
 export type {
   ChatConsoleAction,
+  ChatConsoleLiveSetting,
   ChatHandlerAdminConsoleLiveOptions,
+  ChatHandlerAdminConsoleLiveSettingsOptions,
 } from '../server/console-live';
 export type { EvalOptions } from '../server/eval';
 export type { ChatFeedbackReport } from '../server/feedback-report';

@@ -7,6 +7,7 @@ import {
   actionRole,
   hasRole,
   LIVE_ACTIONS,
+  LIVE_SETTINGS_ACTIONS,
   readAllow,
   scopedReads,
 } from './admin-roles';
@@ -267,5 +268,30 @@ describe('scopedReads', () => {
     const reads = scopedReads(await seeded(), { role: 'reviewer', bots: ['support'] });
     expect(await reads.transcript('c_support')).toHaveLength(1);
     expect(await reads.transcript('c_sales')).toEqual([]);
+  });
+});
+
+describe('actionRole for live chat settings (ADR-0057)', () => {
+  it('keeps the settings actions out of the table and the live actions', () => {
+    expect(LIVE_SETTINGS_ACTIONS).toEqual(['live-settings', 'live-settings-save']);
+    for (const action of LIVE_SETTINGS_ACTIONS) {
+      expect(Object.hasOwn(ACTION_ROLES, action)).toBe(false);
+      expect(LIVE_ACTIONS.includes(action)).toBe(false);
+    }
+  });
+
+  it("needs live chat's role to read, and the higher of both roles to save", () => {
+    expect(actionRole('live-settings', 'reviewer', 'owner')).toBe('reviewer');
+    expect(actionRole('live-settings-save', 'reviewer', 'owner')).toBe('owner');
+    expect(actionRole('live-settings-save', 'developer', 'reviewer')).toBe('developer');
+    expect(actionRole('live-settings-save', 'owner', 'developer')).toBe('owner');
+  });
+
+  it('gives no role without settings, or without live chat', () => {
+    for (const action of LIVE_SETTINGS_ACTIONS) {
+      expect(actionRole(action, 'reviewer')).toBeUndefined();
+      expect(actionRole(action, 'reviewer', undefined)).toBeUndefined();
+      expect(actionRole(action, undefined, 'owner')).toBeUndefined();
+    }
   });
 });

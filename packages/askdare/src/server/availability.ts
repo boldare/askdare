@@ -64,6 +64,11 @@ export function createAvailability(options: {
   readonly onError: (error: AskdareError) => void;
   /** With `admin.console.live`: the bots it answers also ask its desk. */
   readonly console?: AvailabilityConsole | undefined;
+  /**
+   * Whether the console has paused the bot's live chat (ADR-0057). Then nobody is available, at
+   * once, and neither `handoff.available` nor the desk is asked.
+   */
+  readonly off?: ((bot: Bot) => boolean) | undefined;
 }): Availability {
   const own = async (bot: Bot, visitor: AvailabilityVisitor): Promise<boolean> => {
     const check = bot.handoff?.available;
@@ -107,6 +112,7 @@ export function createAvailability(options: {
     return offer === 'always' || answer.value.attended === true;
   };
   return async (bot, visitor) => {
+    if (options.off?.(bot)) return false;
     const admin = options.console;
     if (!admin?.serves(bot)) return own(bot, visitor);
     // Side by side, so both answer within the same two seconds.

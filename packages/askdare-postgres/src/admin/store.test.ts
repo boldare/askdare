@@ -10,6 +10,7 @@ import {
   ADMIN_PART,
   BOT_DAYS_TABLE,
   LIVE_MARKS_TABLE,
+  LIVE_SETTINGS_TABLE,
   RATINGS_TABLE,
   SUMMARIES_TABLE,
   SUMMARIES_VERSION_INDEX,
@@ -337,6 +338,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.6 database', () => {
       { part: 'admin', version: 4, name: 'add provider costs' },
       { part: 'admin', version: 5, name: 'add live chats' },
       { part: 'admin', version: 6, name: 'add fallback turns' },
+      { part: 'admin', version: 7, name: 'add live chat settings' },
     ]);
     expect((await conversations.info(conversationId))?.botId).toBe('support');
     const rows = await schema.pool.query(`select 1 from ${CONVERSATIONS_TABLE}`);
@@ -394,6 +396,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.7 database', () => {
       { part: 'admin', version: 4, name: 'add provider costs' },
       { part: 'admin', version: 5, name: 'add live chats' },
       { part: 'admin', version: 6, name: 'add fallback turns' },
+      { part: 'admin', version: 7, name: 'add live chat settings' },
     ]);
     for (const table of [
       TURNS_TABLE,
@@ -486,6 +489,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part on a 0.8 database', () => {
       { part: 'admin', version: 4, name: 'add provider costs' },
       { part: 'admin', version: 5, name: 'add live chats' },
       { part: 'admin', version: 6, name: 'add fallback turns' },
+      { part: 'admin', version: 7, name: 'add live chat settings' },
     ]);
 
     const admin = postgresAdminStore({ pool: schema.pool });
@@ -529,6 +533,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before provider costs', () =
       { part: 'admin', version: 4, name: 'add provider costs' },
       { part: 'admin', version: 5, name: 'add live chats' },
       { part: 'admin', version: 6, name: 'add fallback turns' },
+      { part: 'admin', version: 7, name: 'add live chat settings' },
     ]);
 
     const admin = postgresAdminStore({ pool: schema.pool });
@@ -573,7 +578,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before live chats', () => {
       {
         status: 'fail',
         title:
-          'Postgres admin store: the schema is at version 4; this version of @boldare/askdare-postgres needs 6.',
+          'Postgres admin store: the schema is at version 4; this version of @boldare/askdare-postgres needs 7.',
         fix: 'Run `npx askdare-postgres migrate` before this code serves requests.',
       },
     ]);
@@ -587,6 +592,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before live chats', () => {
     expect(report.applied).toEqual([
       { part: 'admin', version: 5, name: 'add live chats' },
       { part: 'admin', version: 6, name: 'add fallback turns' },
+      { part: 'admin', version: 7, name: 'add live chat settings' },
     ]);
     await admin.recordTurn(turn({ conversationId: 'a', newConversation: true }));
     const { turns } = await admin.days({ from: day(NOW), to: day(NOW) });
@@ -627,11 +633,14 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before fallback turns', () =
     const moved = turn({ conversationId: 'a', at: AT + 1, model: 'model-b', fallback: true });
     await expect(admin.recordTurn(moved)).rejects.toThrow();
     expect((await admin.diagnose())[0]?.title).toBe(
-      'Postgres admin store: the schema is at version 5; this version of @boldare/askdare-postgres needs 6.',
+      'Postgres admin store: the schema is at version 5; this version of @boldare/askdare-postgres needs 7.',
     );
 
     const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
-    expect(report.applied).toEqual([{ part: 'admin', version: 6, name: 'add fallback turns' }]);
+    expect(report.applied).toEqual([
+      { part: 'admin', version: 6, name: 'add fallback turns' },
+      { part: 'admin', version: 7, name: 'add live chat settings' },
+    ]);
     const range = { from: day(AT), to: day(AT), bot: 'support' };
     const before = await admin.days(range);
     expect(before.turns.map((row) => [row.turns, row.fallbackTurns])).toEqual([[2, 0]]);
@@ -644,5 +653,85 @@ describe.skipIf(!TEST_DATABASE_URL)('the admin part before fallback turns', () =
       `select detail from ${TURNS_TABLE} order by conversation_id`,
     );
     expect(stored.rows.map((row) => row.detail.fallback)).toEqual([true, undefined]);
+  });
+});
+
+describe('postgresAdminStore live chat settings without a database', () => {
+  it('has them, and refuses their bad input before asking the database', async () => {
+    const asked = (): never => {
+      throw new Error('The database was asked.');
+    };
+    const store = postgresAdminStore({ pool: { query: asked, connect: asked } });
+    const settings = store.liveSettings;
+    expect(settings).toBeDefined();
+    if (!settings) return;
+    const fields = { enabled: { value: false, at: NOW } };
+    for (const work of [
+      settings.get(Array.from({ length: 101 }, (_, n) => `bot-${n}`)),
+      settings.put('', fields, 0),
+      settings.put('support', fields, -1),
+      settings.put('support', fields, 1.5),
+      settings.put('support', [] as unknown as typeof fields, 0),
+      settings.put('support', { enabled: { value: false, at: -1 } }, 0),
+      settings.put('support', { enabled: { value: false, at: 1.5 } }, 0),
+    ]) {
+      await expect(work).rejects.toThrow('[askdare-postgres]');
+    }
+    await expect(settings.put('support', fields, 0, AbortSignal.abort())).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(await settings.get([])).toEqual([]);
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)('the admin part before live chat settings', () => {
+  let schema: TestSchema;
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const AT = NOW - DAY_MS;
+
+  beforeAll(async () => {
+    schema = await createTestSchema();
+    // The admin part before ADR-0057.
+    const released = { ...ADMIN_PART, migrations: ADMIN_PART.migrations.slice(0, 6) };
+    await migrateParts(schema.pool, [CONVERSATIONS_PART, released]);
+  });
+
+  afterAll(async () => {
+    await schema.drop();
+  });
+
+  it('reports the schema as behind and reads no settings, writes turns, then adds version 7 only', async () => {
+    const admin = postgresAdminStore({ pool: schema.pool });
+    expect(await admin.diagnose()).toEqual([
+      {
+        status: 'fail',
+        title:
+          'Postgres admin store: the schema is at version 6; this version of @boldare/askdare-postgres needs 7.',
+        fix: 'Run `npx askdare-postgres migrate` before this code serves requests.',
+      },
+    ]);
+    await expect(admin.liveSettings?.get(['support'])).rejects.toThrow();
+    await admin.recordTurn(turn({ conversationId: 'a', at: AT, newConversation: true }));
+    const { turns } = await admin.days({ from: day(AT), to: day(AT) });
+    expect(turns.map((row) => row.turns)).toEqual([1]);
+
+    const report = await migrate({ pool: schema.pool, parts: ['conversations', 'admin'] });
+    expect(report.applied).toEqual([{ part: 'admin', version: 7, name: 'add live chat settings' }]);
+    const settings = admin.liveSettings;
+    if (!settings) throw new Error('The store has no liveSettings.');
+    const fields = {
+      message: { value: { pl: 'Wrócimy jutro.', de: 'Morgen wieder da.' }, by: 'Anna', at: NOW },
+    };
+    const record = { bot: 'support', version: 1, fields };
+    expect(await settings.put('support', fields, 0)).toEqual({ written: true, record });
+    expect(await settings.put('support', fields, 0)).toEqual({ written: false, record });
+    // A version for a bot never written creates no row.
+    expect(await settings.put('sales', fields, 1)).toEqual({ written: false, record: undefined });
+    const [stored] = await settings.get(['support', 'sales']);
+    expect(stored).toEqual(record);
+    expect(Object.keys(stored?.fields['message']?.value as object)).toEqual(['pl', 'de']);
+    const rows = await schema.pool.query(`select bot from ${LIVE_SETTINGS_TABLE}`);
+    expect(rows.rows).toEqual([{ bot: 'support' }]);
+    expect((await admin.diagnose())[0]?.status).toBe('ok');
   });
 });

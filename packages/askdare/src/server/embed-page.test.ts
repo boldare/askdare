@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createBot } from '../bot/define-bot';
 import { defineTool } from '../tools/define-tool';
-import { type EmbedAssets, embedConfig, renderEmbedPage } from './embed-page';
+import {
+  type EmbedAssets,
+  embedConfig,
+  embedContentSecurityPolicy,
+  renderEmbedPage,
+} from './embed-page';
 
 describe('embedConfig', () => {
   it('sends the browser only the public part of a bot (ADR-0008)', () => {
@@ -73,6 +78,35 @@ describe('renderEmbedPage', () => {
     // A set for another language doesn't translate this one.
     expect(page({ locale: 'nl', texts: { pl: { 'header.title': 'Asystent' } } })).toContain(
       'lang="en"',
+    );
+  });
+});
+
+describe('embedContentSecurityPolicy, with names the console may change (ADR-0057)', () => {
+  const origins = ['https://avatars.example.com'];
+  const imgSrc = (policy: string) => policy.split('; ').find((part) => part.startsWith('img-src'));
+  const withNames = (names: boolean) =>
+    createBot({ id: 'support', model: 'm', instructions: 'Help.', handoff: { live: { names } } });
+
+  it("follows the bot's names without a value, and the effective value with one", () => {
+    expect(imgSrc(embedContentSecurityPolicy(withNames(true), origins))).toBe(
+      "img-src 'self' data: blob: https://avatars.example.com",
+    );
+    expect(imgSrc(embedContentSecurityPolicy(withNames(false), origins))).toBe(
+      "img-src 'self' data: blob:",
+    );
+    expect(imgSrc(embedContentSecurityPolicy(withNames(false), origins, true))).toBe(
+      "img-src 'self' data: blob: https://avatars.example.com",
+    );
+    expect(imgSrc(embedContentSecurityPolicy(withNames(true), origins, false))).toBe(
+      "img-src 'self' data: blob:",
+    );
+  });
+
+  it('allows no picture for a bot without live chat, whatever the value', () => {
+    const plain = createBot({ id: 'docs', model: 'm', instructions: 'Read.' });
+    expect(imgSrc(embedContentSecurityPolicy(plain, origins, true))).toBe(
+      "img-src 'self' data: blob:",
     );
   });
 });

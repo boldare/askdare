@@ -1,4 +1,4 @@
-import type { Bot } from '../bot/define-bot';
+import type { Bot, HandoffUnavailable } from '../bot/define-bot';
 import { formShownNote, handoffNote, type LiveRequestFacts } from '../conversations/handoff-notes';
 import type { StoredItem } from '../conversations/port';
 import type { AskdareError } from '../errors';
@@ -12,7 +12,9 @@ import { handoffWords } from './handoff-words';
  * the request, and the form for a message, noted as shown. Empty when there is nothing to offer.
  * A request that carried an email gets no form. The words get the request's language and no
  * identity, since a chat can turn missed without any request from the visitor, and `available` is
- * never asked. The caller holds the chat's end claim, so the site's functions run once.
+ * never asked. The caller holds the chat's end claim, so the site's functions run once. `message`
+ * is the bot's effective one (ADR-0057): `handoff.unavailable.message` unless the console saved
+ * its own.
  */
 export async function missedOfferItems(
   bot: Bot,
@@ -24,12 +26,13 @@ export async function missedOfferItems(
   },
   tokens: TokenService,
   onError: (error: AskdareError) => void,
+  message: HandoffUnavailable['message'] = bot.handoff?.unavailable?.message,
 ): Promise<StoredItem[]> {
   const unavailable = bot.handoff?.unavailable;
   if (!unavailable?.afterMissed) return [];
   const { facts } = chat;
   const words = await handoffWords(
-    unavailable,
+    { ...unavailable, message },
     { bot: bot.id, locale: facts.locale },
     AVAILABILITY_TIMEOUT_MS,
     onError,

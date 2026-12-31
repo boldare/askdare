@@ -2,6 +2,7 @@ import { AskdareError } from '../errors';
 import type { ChatTokenUsage } from '../server/usage-report';
 import { checkLimit, checkRange, dayOf, parseDay, versionOf } from './bounds';
 import { memoryLiveChats } from './memory-live-chats';
+import { memoryLiveSettings } from './memory-live-settings';
 import type {
   AdminBotDayRow,
   AdminConversationSummary,
@@ -196,6 +197,7 @@ export function memoryAdminStore(): AdminStore {
   const store: AdminStore = {
     name: 'memory',
     liveChats: live.liveChats,
+    liveSettings: memoryLiveSettings(),
 
     async diagnose() {
       return process.env['NODE_ENV'] === 'development'

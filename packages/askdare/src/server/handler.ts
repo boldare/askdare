@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AdminLiveSettingsRecord } from '../admin/port';
 import {
   attachmentName,
   countPdfPages,
@@ -74,15 +75,18 @@ import {
   storedCall,
   withApprovalHandles,
 } from './approvals';
-import { createAvailability, hidesOffer, watchAvailability } from './availability';
+import { createAvailability, hidesOffer, settleWithin, watchAvailability } from './availability';
 import {
   type ConsoleLive,
   consoleLiveFor,
   consoleLiveWarnings,
   type LiveConsole,
+  type LivePlaces,
   liveConsole,
   livePlaces,
   overdueChats,
+  type PlaceSetup,
+  placeProblem,
   type ResolvedConsoleLive,
 } from './console-live';
 import {
@@ -121,6 +125,11 @@ import {
   liveChatEnded,
   personMessage,
 } from './live';
+import {
+  createLiveSettings,
+  type EffectiveLiveSettings,
+  overlayLiveSettings,
+} from './live-settings';
 import { publicConfig } from './public-config';
 import { resumeStream } from './resume-stream';
 import { hookError, STREAM_HEADERS, streamTurn } from './stream-turn';
@@ -246,6 +255,8 @@ const DELETE_TIMEOUT_MS = 60_000;
 const FORM_CHECK_TIMEOUT_MS = 5_000;
 /** Bounds the conversation store's own checks in `askdare doctor`. */
 const DOCTOR_STORE_TIMEOUT_MS = 10_000;
+/** The loader, the chat's files and its themes: what the route serves without the settings. */
+const STATIC_PATH = /^\/(?:widget\.js$|assets\/|theme\/)/;
 /** What the doctor reports for a gateway that failed without saying why. */
 const MISSING_OPENAI_KEY: DoctorCheck = {
   status: 'fail',
@@ -516,55 +527,36 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         '[askdare] liveChannel.name can\'t be "console" with admin.console.live: the targets of the chats only the console answers start with console:.',
       );
     }
+    // Each bot's live chat settings live in the admin store too (ADR-0057, decision 3).
+    if (consoleLive.settings && !adminStore.liveSettings) {
+      throw new TypeError(
+        `[askdare] admin.console.live.settings needs an admin store with liveSettings, and the admin store "${adminStore.name}" has none. Update its package, or use one that has it, such as postgresAdminStore().`,
+      );
+    }
   }
-  // Where each bot's new live chats open (ADR-0057, decision 1): every caller below asks this.
-  const places = livePlaces({
+  // What a bot's place needs of the app: the startup checks below, and the console's settings.
+  const placeSetup: PlaceSetup = {
+    liveChannel: config.liveChannel !== undefined,
+    consoleLive,
+    onHandoff: config.onHandoff,
+    onLead: config.onLead !== undefined,
+  };
+  // The code's places, which the startup checks and the warnings follow.
+  const codePlaces = livePlaces({
     liveChannel: config.liveChannel !== undefined,
     consoleLive: consoleLive !== undefined,
   });
   for (const bot of config.bots) {
     const liveChat = bot.handoff?.live;
-    const place = places(bot);
-    if (place?.answerIn === 'channel' && !config.liveChannel) {
-      throw new TypeError(
-        `[askdare] Bot "${bot.id}" sets handoff.live.answerIn to 'channel', but createChatHandler has no liveChannel. Pass a liveChannel, such as slackLiveChannel(), or set handoff.live.answerIn to 'console' or 'both'.`,
-      );
-    }
-    if (place?.answerIn === 'console' && !consoleLive) {
-      throw new TypeError(
-        `[askdare] Bot "${bot.id}" sets handoff.live.answerIn to 'console', but admin.console.live is off. Set admin.console.live, or set handoff.live.answerIn to 'channel' or 'both'.`,
-      );
-    }
+    const problem = liveChat
+      ? placeProblem(bot, liveChat.answerIn ?? 'both', placeSetup)
+      : undefined;
+    if (problem) throw new TypeError(problem);
     // A live chat nobody can join would leave the bot silent until it is missed (ADR-0044).
     if (liveChat && !config.liveChannel && !consoleLive) {
       throw new TypeError(
         `[askdare] Bot "${bot.id}" turns live chat on (handoff.live), but createChatHandler has neither a liveChannel nor admin.console.live. Pass a liveChannel, such as slackLiveChannel(), or set admin.console.live.`,
       );
-    }
-    if (liveChat && place && consoleLive && !place.channel) {
-      // Only the console answers: ADR-0055, decision 9, and ADR-0057 for `answerIn: 'console'`.
-      if (liveChat.wholeConversation) {
-        throw new TypeError(
-          config.liveChannel
-            ? `[askdare] Bot "${bot.id}" turns handoff.live.wholeConversation on, which needs the liveChannel, but handoff.live.answerIn is 'console'. The admin console reads the whole conversation itself.`
-            : `[askdare] Bot "${bot.id}" turns handoff.live.wholeConversation on, which needs a liveChannel. The admin console reads the whole conversation itself.`,
-        );
-      }
-      const { notice } = consoleLiveFor(consoleLive, place, config.onHandoff);
-      // With a channel in the app, answering there too is another way out.
-      const orBoth = config.liveChannel ? " Or set handoff.live.answerIn to 'both'." : '';
-      // The console can't show contact details: askdare stores no form values (ADR-0031).
-      if (bot.handoff?.form && !notice) {
-        throw new TypeError(
-          `[askdare] Bot "${bot.id}" asks for contact details in a handoff form, but only the admin console answers its live chats, and nothing would receive them. Pass onHandoff, such as emailHandoff(), and leave admin.console.live.notify unset, or set admin.console.live.notify to a function.${orBoth}`,
-        );
-      }
-      const message = bot.handoff?.unavailable?.form;
-      if (message && !config.onLead && !config.onHandoff && !notice) {
-        throw new TypeError(
-          `[askdare] Bot "${bot.id}" takes a message in the form "${message.name}" while nobody is available, but nothing would receive it. Pass onLead or onHandoff, or set admin.console.live.notify.${orBoth}`,
-        );
-      }
     }
     // A request nobody receives would tell the visitor it was sent (ADR-0030, ADR-0031).
     if (bot.handoff && !config.onHandoff && !config.liveChannel && !(liveChat && consoleLive)) {
@@ -581,6 +573,22 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   const report =
     config.onError ??
     ((error: AskdareError) => console.error(`[askdare] ${error.code}`, forLog(error.cause)));
+  // Each bot's live chat settings, the console's laid over the code's (ADR-0057). Without
+  // `admin.console.live.settings`, the code's, and the store is never read for them.
+  const settingsOptions = consoleLive?.settings;
+  const liveSettings = createLiveSettings({
+    bots: config.bots,
+    store: settingsOptions ? adminStore?.liveSettings : undefined,
+    options: settingsOptions,
+    setup: placeSetup,
+    onError: report,
+  });
+  const settingsOf = (bot: Bot): EffectiveLiveSettings => liveSettings.of(bot);
+  // Where each bot's new live chats open (ADR-0057): every caller below asks this.
+  const places = livePlaces(
+    { liveChannel: config.liveChannel !== undefined, consoleLive: consoleLive !== undefined },
+    (bot) => settingsOf(bot).answerIn,
+  );
   if (config.liveChannel && !LIVE_CHANNEL_NAME.test(config.liveChannel.name)) {
     throw new TypeError(
       `[askdare] liveChannel.name must match [a-z0-9-]{1,32}: it is the route segment of ${config.basePath}/handoff/<name>.`,
@@ -601,7 +609,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       : undefined;
   // Said once here, and by `askdare doctor` on every run.
   const consoleWarnings = consoleLive
-    ? consoleLiveWarnings(config.bots, config.admin?.console?.allow, consoleLive.role, places)
+    ? consoleLiveWarnings(config.bots, config.admin?.console?.allow, consoleLive.role, codePlaces)
     : [];
   for (const warning of consoleWarnings) {
     console.warn(`[askdare] ${warning.title} ${warning.fix ?? ''}`.trimEnd());
@@ -612,6 +620,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           channel: config.liveChannel,
           console: seat,
           place: places,
+          settings: settingsOf,
           conversations: config.conversations,
           limits: config.limits,
           tokens: config.tokens,
@@ -826,6 +835,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         'Content-Security-Policy': embedContentSecurityPolicy(
           bot,
           config.liveChannel?.avatarOrigins,
+          settingsOf(bot).names,
         ),
         'Permissions-Policy': embedPermissionsPolicy(bot),
         'Referrer-Policy': 'strict-origin',
@@ -931,13 +941,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     checked: checksOutput(bot.guardrails),
     knowledge: bot.knowledge?.index,
     approval: approvalReader(bot),
-    names: bot.handoff?.live?.names === true,
+    names: settingsOf(bot).names,
   });
 
   // The one function that asks `handoff.available` (ADR-0056), for every path that needs it, and
   // the console's desk for the bots it answers (ADR-0055, decision 6), each with its own `offer`.
+  // A bot whose live chat the console paused has nobody, and asks neither (ADR-0057).
   const availability = createAvailability({
     onError: report,
+    off: (bot) => !settingsOf(bot).enabled,
     console:
       seat && consoleChats
         ? {
@@ -960,6 +972,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     live,
     console: seat,
     place: places,
+    settings: settingsOf,
     onLead: config.onLead,
     onError: report,
     waitUntil: config.waitUntil,
@@ -1859,7 +1872,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     if (!live) throw new AskdareError('not_found');
     const info = await config.conversations.info(conversationId, signal);
     if (!ownsConversation(info, bot.id, grant)) throw conversationGone();
-    const names = bot.handoff?.live?.names === true;
+    const names = settingsOf(bot).names;
     if (body.text !== undefined) {
       const current = await live.status(bot, conversationId, signal);
       const { record } = current;
@@ -2064,11 +2077,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   let doctorRunning = false;
 
   /** `askdare doctor`'s checks of `admin.console.live` (ADR-0055), shown with every bot's. */
-  const consoleChecks = (): DoctorCheck[] => {
+  const consoleChecks = (placesNow: LivePlaces): DoctorCheck[] => {
     const channel = config.liveChannel;
     // Only a chat both places answer has a thread for the console's replies.
     const both = config.bots.some((bot) => {
-      const place = places(bot);
+      const place = placesNow(bot);
       return place?.channel === true && place.console;
     });
     return [
@@ -2099,6 +2112,69 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   const runDoctor = async (request: Request): Promise<Response> => {
     await (await config.tokens()).verifyDoctor(bearerToken(request));
     return jsonResponse(await doctorReport(), 200, NO_STORE);
+  };
+
+  const settingsStore = settingsOptions ? adminStore?.liveSettings : undefined;
+  /**
+   * `askdare doctor`'s own read of the console's settings (ADR-0057), once per run, for the bots
+   * it checks: the records, or the class name of the error that stopped the read.
+   */
+  const doctorSettings = async (
+    only: ((botId: string) => boolean) | undefined,
+  ): Promise<
+    | {
+        readonly records: ReadonlyMap<string, AdminLiveSettingsRecord>;
+        readonly error?: string;
+      }
+    | undefined
+  > => {
+    if (!settingsStore) return undefined;
+    const ids = config.bots
+      .filter((bot) => bot.handoff?.live && (only?.(bot.id) ?? true))
+      .map((bot) => bot.id);
+    const controller = new AbortController();
+    const answer = await settleWithin(DOCTOR_STORE_TIMEOUT_MS, async () => {
+      const chunks: string[][] = [];
+      for (let start = 0; start < ids.length; start += 100)
+        chunks.push(ids.slice(start, start + 100));
+      const reads = chunks.map((chunk) => settingsStore.get(chunk, controller.signal));
+      return (await Promise.all(reads)).flat();
+    });
+    controller.abort();
+    if (!answer.ok) return { records: new Map(), error: hookError(answer.error) };
+    return { records: new Map(answer.value.map((record) => [record.bot, record])) };
+  };
+
+  /** Doctor's checks of a bot's live chat settings in the console (ADR-0057): names only. */
+  const settingsChecks = (bot: Bot, record: AdminLiveSettingsRecord | undefined): DoctorCheck[] => {
+    if (!settingsOptions || !bot.handoff?.live) return [];
+    const invalid: string[] = [];
+    overlayLiveSettings(bot, record, settingsOptions.fields, placeSetup, (field) =>
+      invalid.push(field),
+    );
+    const overridden = settingsOptions.fields.filter(
+      (field) =>
+        record !== undefined &&
+        Object.hasOwn(record.fields, field) &&
+        Object.hasOwn(record.fields[field] ?? {}, 'value') &&
+        !invalid.includes(field),
+    );
+    return [
+      {
+        status: 'ok',
+        title:
+          overridden.length > 0
+            ? `The admin console overrides these live chat settings of the bot: ${overridden.join(', ')}.`
+            : "The admin console overrides none of the bot's live chat settings.",
+      },
+      ...invalid.map(
+        (field): DoctorCheck => ({
+          status: 'warn',
+          title: `The live chat setting "${field}" that the admin console saved for the bot no longer passes its check, so the code's value applies.`,
+          fix: `Save a new value for "${field}" in the admin console, or use the code's value there.`,
+        }),
+      ),
+    ];
   };
 
   /**
@@ -2138,8 +2214,26 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           )),
         );
       }
+      // The console's live chat settings, read once for this run (ADR-0057). Without a read, the
+      // values this instance has.
+      const stored = await doctorSettings(only);
+      if (stored?.error !== undefined) {
+        storeChecks.push({
+          status: 'warn',
+          title: `The admin store could not read the live chat settings of the console (${stored.error}), so the bots follow the values read before, or the code's.`,
+          fix: 'Check the admin store, and that its schema is up to date.',
+        });
+      }
+      const settingsNow = (bot: Bot): EffectiveLiveSettings =>
+        stored && stored.error === undefined && settingsOptions
+          ? overlayLiveSettings(bot, stored.records.get(bot.id), settingsOptions.fields, placeSetup)
+          : settingsOf(bot);
+      const placesNow = livePlaces(
+        { liveChannel: config.liveChannel !== undefined, consoleLive: consoleLive !== undefined },
+        (bot) => settingsNow(bot).answerIn,
+      );
       // And what live chat from the admin console needs of them (ADR-0055).
-      if (consoleLive) storeChecks.push(...consoleChecks());
+      if (consoleLive) storeChecks.push(...consoleChecks(placesNow));
       // And the file store: its checks, and no test upload to OpenAI (ADR-0037, decision 9).
       if (config.files) storeChecks.push(...(await fileStoreChecks(config.files)));
       // Every bot can resume, so the turn log's warning goes with the stores' (ADR-0027).
@@ -2160,9 +2254,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       // So is the notice of the bots the console answers, often the same transport: each bot's
       // notice follows its place (ADR-0057), and each transport is checked once.
       const servedByConsole = (bot: Bot): boolean =>
-        consoleLive !== undefined && places(bot)?.console === true && (only?.(bot.id) ?? true);
+        consoleLive !== undefined && placesNow(bot)?.console === true && (only?.(bot.id) ?? true);
       const noticeOf = (bot: Bot): HandoffTransport | undefined => {
-        const place = places(bot);
+        const place = placesNow(bot);
         return consoleLive && place
           ? consoleLiveFor(consoleLive, place, config.onHandoff).notice
           : undefined;
@@ -2184,7 +2278,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       };
       /** Where the bot's live chats are answered, as `doctor` says it. */
       const liveTitle = (bot: Bot): string => {
-        const place = places(bot);
+        const place = placesNow(bot);
         const channel = config.liveChannel?.name;
         if (place?.channel && place.console) {
           return `Live chat is on, answered through the live channel "${channel}" and the admin console.`;
@@ -2242,6 +2336,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                       : `Handoff is on, and the live channel "${config.liveChannel?.name}" receives the requests.`,
                 },
               ]
+            : []),
+          ...(stored && stored.error === undefined
+            ? settingsChecks(bot, stored.records.get(bot.id))
             : []),
           ...messageFormChecks(bot),
           ...(usesTransport(bot) ? transportChecks : []),
@@ -2316,6 +2413,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
             bots,
             list: seat.list,
             onError: report,
+            timeouts: settingsOf,
           }),
         }
       : undefined;
@@ -2335,6 +2433,15 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           doctor: doctorReport,
           deleteConversation: deleteOwned,
           live: consoleLiveApi,
+          liveSettings:
+            consoleLiveApi && settingsOptions && settingsStore
+              ? {
+                  options: settingsOptions,
+                  store: settingsStore,
+                  setup: placeSetup,
+                  apply: (record) => liveSettings.apply(record),
+                }
+              : undefined,
           // The playground's handoffs reach a preview instead of the app's hooks, and count as
           // the console's (ADR-0032, "As built").
           playgroundHandoffs: (preview) =>
@@ -2345,6 +2452,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 config.onHandoff || config.liveChannel || consoleLive ? preview : undefined,
               live: undefined,
               console: undefined,
+              // The code's words and availability: the console's live chat settings don't apply.
+              settings: undefined,
               availability: playgroundAvailability,
               onLead: undefined,
               source: 'console',
@@ -2362,6 +2471,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     if (!pathname.startsWith(`${config.basePath}/`)) throw new AskdareError('not_found');
     const path = pathname.slice(config.basePath.length);
     const method = request.method.toUpperCase();
+    // The console's settings, at most 30 seconds old (ADR-0057). Files read none of them.
+    if (!(method === 'GET' && STATIC_PATH.test(path))) await liveSettings.refresh();
     if (adminConsole && (path === '/admin' || path.startsWith('/admin/'))) {
       return adminConsole(request, path.slice('/admin'.length), method);
     }

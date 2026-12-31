@@ -102,6 +102,37 @@ export function checkLiveChat(chat: AdminLiveChat): void {
   }
 }
 
+const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+/** The most bots one read of live chat settings may ask for. */
+const MAX_SETTINGS_BOTS = 100;
+
+/** Checks a read of live chat settings (ADR-0057), or throws. */
+export function checkLiveSettingsBots(bots: readonly string[]): void {
+  if (!Array.isArray(bots) || bots.length > MAX_SETTINGS_BOTS) {
+    throw invalid(`A read of live chat settings asks for at most ${MAX_SETTINGS_BOTS} bots.`);
+  }
+}
+
+/** Checks a write of live chat settings before anything is written (ADR-0057), or throws. */
+export function checkLiveSettingsPut(bot: string, value: unknown, expectedVersion: number): void {
+  if (!isFilled(bot)) throw invalid('Live chat settings need a bot.');
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+    throw invalid('An expected version must be a whole number from 0.');
+  }
+  if (!isPlain(value)) throw invalid('Live chat settings must be an object of fields.');
+  for (const entry of Object.values(value)) {
+    const at = isPlain(entry) ? entry['at'] : undefined;
+    if (typeof at !== 'number' || !isTime(at)) {
+      throw invalid('Each live chat setting needs a time in whole epoch milliseconds.');
+    }
+  }
+}
+
 /** The end of an attend as a `bigint` holds it, or throws for one that isn't finite. */
 export function checkUntil(until: number): number {
   if (!Number.isFinite(until)) throw invalid('An attend must end at a finite time.');

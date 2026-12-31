@@ -6,6 +6,8 @@ import type {
   AdminHandoffState,
   AdminLiveChat,
   AdminLiveChats,
+  AdminLiveSettings,
+  AdminLiveSettingsRecord,
   AdminRecordKey,
   AdminStore,
   AdminStoredRating,
@@ -25,6 +27,8 @@ import {
   checkAt,
   checkLimit,
   checkLiveChat,
+  checkLiveSettingsBots,
+  checkLiveSettingsPut,
   checkRange,
   checkUntil,
   DAY_MS,
@@ -40,6 +44,7 @@ import {
   LIVE_ATTENDS_TABLE,
   LIVE_CHATS_TABLE,
   LIVE_MARKS_TABLE,
+  LIVE_SETTINGS_TABLE,
   RATINGS_TABLE,
   SUMMARIES_TABLE,
   TRANSCRIPTS_TABLE,
@@ -236,6 +241,29 @@ const liveChatOf = (row: LiveChatRow): AdminLiveChat => ({
   activityAt: Number(row.activity_at),
   ...(row.by_name === null ? {} : { by: row.by_name }),
 });
+
+/** A bot's live chat settings as stored (ADR-0057): `fields` is JSON text, keys in their order. */
+interface LiveSettingsRow {
+  readonly bot: string;
+  readonly version: number;
+  readonly fields: string;
+}
+const liveSettingsOf = (row: LiveSettingsRow): AdminLiveSettingsRecord => ({
+  bot: row.bot,
+  version: Number(row.version),
+  fields: JSON.parse(row.fields) as AdminLiveSettingsRecord['fields'],
+});
+const LIVE_SETTINGS_COLUMNS = 'bot, version::float8 as version, fields';
+/** The first write of a bot's settings: nothing when another write came first. */
+const INSERT_LIVE_SETTINGS = `
+insert into ${LIVE_SETTINGS_TABLE} (bot, version, fields) values ($1, 1, $2)
+on conflict (bot) do nothing
+returning ${LIVE_SETTINGS_COLUMNS}`;
+/** A later write, only over the version read. Never an upsert, which would create a bot. */
+const UPDATE_LIVE_SETTINGS = `
+update ${LIVE_SETTINGS_TABLE} set version = $3::bigint + 1, fields = $2
+where bot = $1 and version = $3::bigint
+returning ${LIVE_SETTINGS_COLUMNS}`;
 
 /** U+FFFD, the replacement character. */
 const REPLACEMENT = String.fromCodePoint(0xfffd);
@@ -604,9 +632,47 @@ export function postgresAdminStore(
     },
   };
 
+  // One statement each, so a put is one compare-and-set: of two with the same version, the second
+  // waits for the first's row and then matches nothing.
+  const liveSettings: AdminLiveSettings = {
+    async get(bots, signal) {
+      signal?.throwIfAborted();
+      checkLiveSettingsBots(bots);
+      if (bots.length === 0) return [];
+      const rows = await queryRows<LiveSettingsRow>(
+        db(),
+        `select ${LIVE_SETTINGS_COLUMNS} from ${LIVE_SETTINGS_TABLE} where bot = any($1::text[])`,
+        [[...bots]],
+      );
+      return rows.map(liveSettingsOf);
+    },
+
+    async put(bot, value, expectedVersion, signal) {
+      signal?.throwIfAborted();
+      checkLiveSettingsPut(bot, value, expectedVersion);
+      const fields = storableJson(value);
+      const [written] =
+        expectedVersion === 0
+          ? await queryRows<LiveSettingsRow>(db(), INSERT_LIVE_SETTINGS, [bot, fields])
+          : await queryRows<LiveSettingsRow>(db(), UPDATE_LIVE_SETTINGS, [
+              bot,
+              fields,
+              expectedVersion,
+            ]);
+      if (written) return { written: true, record: liveSettingsOf(written) };
+      const [stored] = await queryRows<LiveSettingsRow>(
+        db(),
+        `select ${LIVE_SETTINGS_COLUMNS} from ${LIVE_SETTINGS_TABLE} where bot = $1`,
+        [bot],
+      );
+      return { written: false, record: stored && liveSettingsOf(stored) };
+    },
+  };
+
   return {
     name: 'postgres',
     liveChats,
+    liveSettings,
 
     async recordTurn(record, options) {
       // Records are kept until `sweep()`: no expiry of their own, so `retentionDays` isn't needed.

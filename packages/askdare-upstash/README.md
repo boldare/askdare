@@ -100,6 +100,8 @@ It takes the same `url`, `token`, `redis` and `prefix` options as above; keys go
 
 Every dashboard query is answered from counters, sorted sets and summaries kept when a record is written, so no read scans the database; each write and read is one atomic script. Key names hold a hash of the conversation ID, never the ID, a visitor or any content: besides the hash, only your bot names and [prompt version](https://askdare.vercel.app/docs/prompt-versions) names, day numbers and fixed words.
 
+Each bot's live chat settings from the admin console (`admin.console.live.settings`) live in one hash, `<prefix>admin:live:settings`, with a field per bot, no expiry and no visitor's data.
+
 Daily totals are kept per bot, prompt version and model, and the conversation and rating lists have a per-version index beside the per-bot one, so the dashboard filters every view by version.
 
 **Upgrading from 0.3** (askdare 0.7): there is nothing to run. Daily totals recorded before read as the `default` version. The lists filter by version from the upgrade on: conversations and ratings recorded before show without a version filter, and a conversation recorded before joins its version's list at its next record.

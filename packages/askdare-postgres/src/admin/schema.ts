@@ -23,6 +23,8 @@ export const LIVE_CHATS_TABLE = 'askdare_admin_live_chats';
 export const LIVE_MARKS_TABLE = 'askdare_admin_live_marks';
 /** Who takes chats, by the pseudonym the console picks, and until when. */
 export const LIVE_ATTENDS_TABLE = 'askdare_admin_live_attends';
+/** Each bot's live chat settings as the console saved them (ADR-0057): configuration, not records. */
+export const LIVE_SETTINGS_TABLE = 'askdare_admin_live_settings';
 
 /**
  * The admin store's schema (ADR-0032). Text columns that queries sort or page on use the `C`
@@ -242,6 +244,19 @@ create index ${LIVE_ATTENDS_TABLE}_until_at on ${LIVE_ATTENDS_TABLE} (until_at)`
       // `detail`, which needs no migration.
       sql: `
 alter table ${TURN_DAYS_TABLE} add column fallback_turns bigint not null default 0`,
+    },
+    {
+      version: 7,
+      name: 'add live chat settings',
+      // ADR-0057, decision 3. A new table only: no existing table changes, so records are still
+      // written while it runs. The fields are JSON in `text`, never `jsonb`, which would reorder
+      // an object's keys, and a message's first language is its last fallback.
+      sql: `
+create table ${LIVE_SETTINGS_TABLE} (
+  bot      text collate "C" primary key,
+  version  bigint not null,
+  fields   text not null
+)`,
     },
   ],
 };

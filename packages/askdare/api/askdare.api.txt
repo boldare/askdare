@@ -21,7 +21,7 @@ export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
 import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HandoffLink, HandoffUnavailable, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LiveWholeConversation, LoadedTool, ModelProvider, ModerationConfig, PresetName, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider } from "./model-provider.js";
-import { AdapterDiagnoseRequest, AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminLiveChat, AdminLiveChats, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, BotModel, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, ImportedConversation, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, ModelAdapter, ModelCall, ModelCapabilities, ModelEvent, ModelFailure, Passage, PositionedItem, RateLimitStore, ReasoningEffort, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, Verbosity, VersionConflictError, VisitorIdentity } from "./turn-log.js";
+import { AdapterDiagnoseRequest, AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminLiveChat, AdminLiveChats, AdminLiveSettings, AdminLiveSettingsChange, AdminLiveSettingsPut, AdminLiveSettingsRecord, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, BotModel, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, ImportedConversation, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, ModelAdapter, ModelCall, ModelCapabilities, ModelEvent, ModelFailure, Passage, PositionedItem, RateLimitStore, ReasoningEffort, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, Verbosity, VersionConflictError, VisitorIdentity } from "./turn-log.js";
 import { z } from "zod";
 /**
  * Admin records in this process's memory, for tests and local development. Every instance has its
@@ -210,7 +210,7 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
  * counts against `limits.remoteCalls`.
  */
 export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
-export { type AdapterDiagnoseRequest, type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HandoffLink, type HandoffUnavailable, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type ImportedConversation, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LiveWholeConversation, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModelAdapter, type ModelCall, type ModelCapabilities, type ModelEvent, type ModelFailure, type ModelProvider, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider };
+export { type AdapterDiagnoseRequest, type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminLiveSettings, type AdminLiveSettingsChange, type AdminLiveSettingsPut, type AdminLiveSettingsRecord, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HandoffLink, type HandoffUnavailable, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type ImportedConversation, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LiveWholeConversation, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type ModelAdapter, type ModelCall, type ModelCapabilities, type ModelEvent, type ModelFailure, type ModelProvider, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider };
 
 // ==== live.d.ts ====
 import { VisitorIdentity } from "./turn-log.js";
@@ -2141,11 +2141,16 @@ interface ChatTranscriptReport {
   /** Why the answer ended. */
   readonly reason: MessageEndReason;
 }
-/** What `onAction` hears of an action on a live chat in the console: metadata, never content. */
-interface ChatConsoleAction {
+/** A live chat setting the console can change (ADR-0057). */
+type ChatConsoleLiveSetting = "enabled" | "answerIn" | "waitMinutes" | "idleMinutes" | "names" | "message";
+/**
+ * What `onAction` hears of an action in the console's Live view: metadata, never content. A live
+ * chat's action names its conversation, a change of settings the fields' names, never their values.
+ */
+type ChatConsoleAction = {
   /**
-   * `join` (someone joined a chat), `reply`, `end` (a chat ended from the console) or `done` (a
-   * missed chat was taken off the list).
+   * `join` (someone joined a chat), `reply`, `end` (a chat ended from the console) or `done`
+   * (a missed chat was taken off the list).
    */
   readonly action: "join" | "reply" | "end" | "done";
   /** The `sub` of the user's identity token. Absent for a sign-in with `ADMIN_SECRET`. */
@@ -2155,6 +2160,23 @@ interface ChatConsoleAction {
   readonly conversationId: string;
   /** When it happened, in epoch milliseconds. */
   readonly at: number;
+} | {
+  /** Someone saved the bot's live chat settings (`admin.console.live.settings`). */
+  readonly action: "settings";
+  /** The `sub` of the user's identity token. Absent for a sign-in with `ADMIN_SECRET`. */
+  readonly subject?: string | undefined;
+  readonly bot: string;
+  /** The fields changed or reset to the code's value: their names only. */
+  readonly fields: readonly ChatConsoleLiveSetting[];
+  /** When it happened, in epoch milliseconds. */
+  readonly at: number;
+};
+/** `admin.console.live.settings` as an object (ADR-0057). Each option has a default. */
+interface ChatHandlerAdminConsoleLiveSettingsOptions {
+  /** The least role that may change them. Default 'owner'. Others who may answer read them. */
+  readonly role?: "reviewer" | "developer" | "owner";
+  /** Which fields can be changed. Default: all six. The rest follow the code. */
+  readonly fields?: readonly ChatConsoleLiveSetting[];
 }
 /** `admin.console.live` as an object (ADR-0055). Each option has a default. */
 interface ChatHandlerAdminConsoleLiveOptions {
@@ -2191,8 +2213,17 @@ interface ChatHandlerAdminConsoleLiveOptions {
    * or `false` for the usual 15 minutes. Default 8.
    */
   readonly sessionHours?: number | false;
-  /** Hears who joined, replied, ended or took a chat off the list, never what was written. */
+  /**
+   * Hears who joined, replied, ended or took a chat off the list, never what was written, and who
+   * saved which live chat settings of a bot, never their values.
+   */
   readonly onAction?: (action: ChatConsoleAction) => void | Promise<void>;
+  /**
+   * Each bot's live chat settings in the console, kept by the admin store (ADR-0057): `true`, or
+   * `{ role, fields }`. The code gives each value, and a saved one replaces it on every instance
+   * within 30 seconds. Off by default, and then the store is never read for them.
+   */
+  readonly settings?: boolean | ChatHandlerAdminConsoleLiveSettingsOptions;
 }
 /** One rating, as `onFeedback` receives it (ADR-0012). */
 interface ChatFeedbackReport {
@@ -2628,7 +2659,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatConsoleAction, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleLiveOptions, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFallback, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, ImportOnReturnOptions, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, MessageTimes, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatConsoleAction, ChatConsoleLiveSetting, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleLiveOptions, ChatHandlerAdminConsoleLiveSettingsOptions, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFallback, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, ImportOnReturnOptions, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, MessageTimes, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { ChatAttachments, ChatConfig, ChatForm, ChatFormField, ChatFormOption, ChatHumanCheck, ChatLook, ChatStyles, ChatWidget, FormFieldErrors, FormFieldType, FormPurpose, Link, LinkProps, PresetName, ThemeVariants, ToolRendererProps, ToolRenderers, ToolResults, ToolResultsProps } from "./tool-results.js";
@@ -3624,6 +3655,8 @@ interface AdminStoreContractOptions extends ContractRunner {
  *
  * A store with `liveChats` is checked against the rules of the list of live chats too (ADR-0055).
  * Their entries go with their conversations. The marks those deletes leave expire within an hour.
+ * A store with `liveSettings` is checked against their rules too (ADR-0057). Nothing deletes
+ * settings, so each test writes them under bots of its own, and they stay.
  */
 export declare function adminStoreContract(name: string, createStore: () => AdminStore, options: AdminStoreContractOptions): void;
 interface ConversationStoreContractOptions extends ContractRunner {
@@ -5002,6 +5035,57 @@ export interface AdminLiveChats {
     readonly open: number;
   }>;
 }
+/** One field of a bot's live chat settings as the console saved it (ADR-0057). */
+export interface AdminLiveSettingsChange {
+  /** The console's value, as JSON. Absent after "Use the code's value". */
+  readonly value?: unknown;
+  /** Who changed it last: a colleague's name, as `AdminLiveChat.by`. Absent without one. */
+  readonly by?: string | undefined;
+  /** When, in whole epoch milliseconds. */
+  readonly at: number;
+}
+/** A bot's live chat settings as the console saved them (ADR-0057). */
+export interface AdminLiveSettingsRecord {
+  readonly bot: string;
+  /** 1 after the first write, then one more per write. */
+  readonly version: number;
+  /** By field name. Core checks every value it reads, so a store keeps them as given. */
+  readonly fields: Readonly<Record<string, AdminLiveSettingsChange>>;
+}
+/**
+ * What `AdminLiveSettings.put` came to: the record it wrote, or the stored one it left, which is
+ * `undefined` for a bot never written.
+ */
+export type AdminLiveSettingsPut = {
+  readonly written: true;
+  readonly record: AdminLiveSettingsRecord;
+} | {
+  readonly written: false;
+  readonly record: AdminLiveSettingsRecord | undefined;
+};
+/**
+ * Each bot's live chat settings (ADR-0057, decision 3): configuration, not records. Delete and
+ * sweep never touch them, nothing expires them, and they hold no visitor's data. Values come back
+ * as written, with an object's keys in the same order, since a message's first language is its
+ * last fallback. Every method stops before it writes when its signal is aborted, and nothing it
+ * holds is logged.
+ */
+export interface AdminLiveSettings {
+  /**
+   * The records of the bots asked, in any order, without bots never written. `[]` gives `[]`.
+   * More than 100 bots is refused.
+   */
+  get(bots: readonly string[], signal?: AbortSignal): Promise<readonly AdminLiveSettingsRecord[]>;
+  /**
+   * One atomic compare-and-set. When the stored version is `expectedVersion` (0 for a bot never
+   * written), it replaces the fields with `value` and stores `expectedVersion + 1`. Otherwise it
+   * writes nothing and resolves to the stored record. Of two puts with the same expected version,
+   * exactly one is written. Refused before anything is written: an empty `bot`, an
+   * `expectedVersion` that isn't a whole number from 0, and a `value` that isn't a plain object of
+   * entries, each with a whole non-negative `at`.
+   */
+  put(bot: string, value: AdminLiveSettingsRecord["fields"], expectedVersion: number, signal?: AbortSignal): Promise<AdminLiveSettingsPut>;
+}
 /**
  * Where admin records live (ADR-0032). Every method takes an optional `signal` (the record writes in
  * their `AdminWriteOptions`); an aborted one
@@ -5057,6 +5141,8 @@ export interface AdminStore {
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
   /** The list of live chats for the admin console (ADR-0055). */
   readonly liveChats?: AdminLiveChats | undefined;
+  /** Each bot's live chat settings as the admin console saved them (ADR-0057). */
+  readonly liveSettings?: AdminLiveSettings | undefined;
 }
 /**
  * The retrieval port of ADR-0025: what a bot's own knowledge index is, with no OpenAI or database

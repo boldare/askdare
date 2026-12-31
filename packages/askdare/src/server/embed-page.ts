@@ -134,11 +134,13 @@ export function embedPermissionsPolicy(bot: Bot): string {
  * and `frame-ancestors` limited to the app itself plus the bot's allowlist (ADR-0005). A bot with
  * a human check also allows its provider's script and frame, and only that (ADR-0019). A bot that
  * shows who writes in a live chat (`handoff.live.names`) also allows the pictures of the live
- * channel's `avatarOrigins`, and only those (ADR-0044).
+ * channel's `avatarOrigins`, and only those (ADR-0044). `names` is the bot's effective value: the
+ * console may change it (ADR-0057).
  */
 export function embedContentSecurityPolicy(
   bot: Bot,
   avatarOrigins: readonly string[] = [],
+  names: boolean = bot.handoff?.live?.names === true,
 ): string {
   const verifier = bot.security.humanVerifier;
   const challenge = verifier ? CHALLENGE_ORIGINS[verifier.challenge.provider] : undefined;
@@ -149,7 +151,7 @@ export function embedContentSecurityPolicy(
     "style-src 'self'",
     "connect-src 'self'",
     // blob: previews the visitor's own files before they are sent.
-    ["img-src 'self' data: blob:", ...(bot.handoff?.live?.names ? avatarOrigins : [])].join(' '),
+    ["img-src 'self' data: blob:", ...(names && bot.handoff?.live ? avatarOrigins : [])].join(' '),
     "font-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
