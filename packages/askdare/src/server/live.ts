@@ -34,7 +34,7 @@ import {
 } from '../handoff/live';
 import { type ChatHandoffReport, HANDOFF_DEADLINE_MS } from '../handoff/report';
 import type { Limits } from '../limits/limits';
-import type { HistoryMessage } from '../protocol/history';
+import { type HistoryMessage, isInstant } from '../protocol/history';
 import { MAX_LIVE_TEXT } from '../protocol/live';
 import type { TokenService } from '../security/tokens';
 import {
@@ -616,7 +616,7 @@ export function createLiveChats(config: LiveConfig): LiveChats {
               text,
               ...(note.name ? { name: note.name } : {}),
               ...(note.avatar ? { avatar: note.avatar } : {}),
-              ...(Number.isSafeInteger(owner.at) && owner.at > 0 ? { at: owner.at } : {}),
+              ...(isInstant(owner.at) ? { at: owner.at } : {}),
             });
           }
         }

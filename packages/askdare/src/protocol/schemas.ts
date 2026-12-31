@@ -45,6 +45,7 @@ import {
   HISTORY_CURSOR_MAX,
   type HistoryMessage,
   type HistoryResponse,
+  MAX_INSTANT,
   MAX_NOTICES,
 } from './history';
 import {
@@ -323,7 +324,7 @@ const historyMessageSchema: z.ZodType<HistoryMessage> = z
       .array(
         z.object({
           state: z.enum(['waiting', 'live', 'ended', 'missed']),
-          at: z.number().int().min(0),
+          at: z.number().int().min(0).max(MAX_INSTANT),
           name: personName.optional(),
         }),
       )
@@ -331,7 +332,7 @@ const historyMessageSchema: z.ZodType<HistoryMessage> = z
       .max(MAX_NOTICES)
       .optional(),
     // When the store wrote the message (ADR-0058).
-    at: z.number().int().min(1).optional(),
+    at: z.number().int().min(1).max(MAX_INSTANT).optional(),
   })
   .refine(
     (message) =>

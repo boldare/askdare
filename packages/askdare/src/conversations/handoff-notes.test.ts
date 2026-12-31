@@ -68,6 +68,8 @@ describe("a live chat's notes (ADR-0044, decision 3)", () => {
     expect(storedLiveNote(developer('[askdare:live] waiting soon'))).toBeUndefined();
     expect(storedLiveNote(developer('[askdare:live] visitor 1 extra'))).toBeUndefined();
     expect(storedLiveNote(developer('[askdare:live] person 1 <b>'))).toBeUndefined();
+    // A time no Date holds would stop the page that shows it.
+    expect(storedLiveNote(developer('[askdare:live] visitor 8640000000000001'))).toBeUndefined();
   });
 
   it("keeps a person's picture before their name, and reads notes written without one", () => {

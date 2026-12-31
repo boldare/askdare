@@ -88,6 +88,13 @@ export interface LiveNotice {
 /** The most notices one history message carries. */
 export const MAX_NOTICES = 8;
 
+/** The latest instant a `Date` holds. With a later one, `Date` and `Intl` throw. */
+export const MAX_INSTANT = 8.64e15;
+
+/** Whether a store's time is one to send: whole milliseconds after the epoch that a `Date` holds. */
+export const isInstant = (at: number): boolean =>
+  Number.isSafeInteger(at) && at > 0 && at <= MAX_INSTANT;
+
 export interface HistoryCitation {
   readonly index: number;
   readonly title: string;

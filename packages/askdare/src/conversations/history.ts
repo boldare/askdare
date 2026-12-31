@@ -8,6 +8,7 @@ import type { HandoffState, HandoffWords } from '../protocol/handoff';
 import {
   type HistoryCitation,
   type HistoryMessage,
+  isInstant,
   type LiveNotice,
   MAX_NOTICES,
 } from '../protocol/history';
@@ -135,11 +136,11 @@ type StoredMessage = Extract<StoredItem, { type: 'message' }>;
 type TimedItem = StoredItem & { readonly at?: number | undefined };
 
 /**
- * A store's time, when it is one (ADR-0058). A custom store's 0, fraction, negative number or
- * `NaN` is left out, so it can't make a client refuse the page.
+ * A store's time, when it is one (ADR-0058). A custom store's 0, fraction, negative number,
+ * `NaN` or instant no `Date` holds is left out, so it can't make a client refuse the page.
  */
 const storedTime = (at: number | undefined): number | undefined =>
-  at !== undefined && Number.isSafeInteger(at) && at > 0 ? at : undefined;
+  at !== undefined && isInstant(at) ? at : undefined;
 
 /**
  * Maps one stored message to a visible message: visitors' and assistants' messages only, without

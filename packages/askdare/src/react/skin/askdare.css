@@ -897,12 +897,15 @@
   }
 
   /*
-   * The full date and time on hover, focus or a tap, from the time's `data-full`. Its alternative
-   * text is empty, so screen readers read only the copy inside the time, once.
+   * The full date and time on hover, focus or a tap, from the time's `data-full`, until Escape hides
+   * it (`data-dismissed`). No gap below it, so the pointer can move onto it. Its alternative text is
+   * empty, so screen readers read only the copy inside the time, once.
    */
-  [data-ask-part="message-time"]:is(:hover, :focus):where([data-ask-skin] *)::after {
+  [data-ask-part="message-time"]:is(:hover, :focus):not([data-dismissed]):where(
+    [data-ask-skin] *
+  )::after {
     position: absolute;
-    bottom: calc(100% + 4px);
+    bottom: 100%;
     left: 0;
     z-index: 1;
     width: max-content;
@@ -919,7 +922,9 @@
   }
 
   [data-ask-part="message"][data-role="user"]
-    [data-ask-part="message-time"]:is(:hover, :focus):where([data-ask-skin] *)::after {
+    [data-ask-part="message-time"]:is(:hover, :focus):not([data-dismissed]):where(
+      [data-ask-skin] *
+    )::after {
     right: 0;
     left: auto;
   }

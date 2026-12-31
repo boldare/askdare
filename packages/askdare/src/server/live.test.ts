@@ -522,6 +522,7 @@ onEachStore('a live chat', () => {
   it.each([
     ["has none, as OpenAI's", 0],
     ['is not a whole number', 1.5],
+    ['is later than a Date holds', 8.64e15 + 1],
   ])("gives a person's message no time when the store's %s", async (_, at) => {
     const memory = conversations;
     conversations = {

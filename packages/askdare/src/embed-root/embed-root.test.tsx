@@ -408,7 +408,8 @@ describe('EmbedRoot', () => {
 
   it("shows a live chat's times with DefaultChat, from the stored conversation (ADR-0058)", async () => {
     localStorage.setItem('askdare:support:resume', 'resume-1');
-    const minutesAgo = (minutes: number): number => Date.now() - minutes * 60_000;
+    const now = Date.now();
+    const minutesAgo = (minutes: number): number => now - minutes * 60_000;
     const said = (id: string, role: 'user' | 'assistant', text: string, minutes: number) => ({
       id,
       role,

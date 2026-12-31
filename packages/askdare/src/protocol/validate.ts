@@ -34,6 +34,7 @@ import {
   HISTORY_CURSOR_MAX,
   type HistoryMessage,
   type HistoryResponse,
+  MAX_INSTANT,
   MAX_NOTICES,
 } from './history';
 import {
@@ -59,8 +60,11 @@ const record = (value: unknown): value is Fields =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown, min = 0, max = Number.POSITIVE_INFINITY): value is string =>
   typeof value === 'string' && value.length >= min && value.length <= max;
-const integer = (value: unknown, min: number): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
+const integer = (value: unknown, min: number, max?: number): value is number =>
+  typeof value === 'number' &&
+  Number.isSafeInteger(value) &&
+  value >= min &&
+  !(max !== undefined && value > max);
 const oneOf = <T extends string>(value: unknown, options: readonly T[]): value is T =>
   options.includes(value as T);
 const handoffState = (value: unknown): value is HandoffState => oneOf(value, HANDOFF_STATES);
@@ -380,14 +384,14 @@ const HISTORY_MESSAGE = object({
   'notices?': list(
     object({
       state: among(['waiting', 'live', 'ended', 'missed']),
-      at: is((value) => integer(value, 0)),
+      at: is((value) => integer(value, 0, MAX_INSTANT)),
       'name?': is(isPersonName),
     }),
     1,
     MAX_NOTICES,
   ),
   // When the store wrote the message (ADR-0058).
-  'at?': is((value) => integer(value, 1)),
+  'at?': is((value) => integer(value, 1, MAX_INSTANT)),
 });
 
 /**

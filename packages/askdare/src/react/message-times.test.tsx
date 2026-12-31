@@ -387,6 +387,36 @@ describe('where times go', () => {
     );
   });
 
+  it("times a person's message whose chat began on an older page, with show: 'live'", () => {
+    // No line before it: the notices are on the page not loaded yet.
+    const shown = [person('p1', at(31, 14, 6)), visitor('v1', at(31, 14, 7))];
+    render(<Chat store={liveStore(shown, timed()).store} />);
+    expect(timeline()).toEqual(expected(shown, ['p1']));
+  });
+
+  it("places times again when only a message's lines change", () => {
+    const pair = [visitor('v1', at(31, 14, 0)), visitor('v2', at(31, 14, 1))];
+    const chat = liveStore(pair, timed('all'));
+    render(<Chat store={chat.store} />);
+    expect(timeline()).toEqual(expected(pair, ['v2']));
+    const lined = [{ ...pair[0], notices: [notice('waiting', at(31, 14, 1))] }, pair[1]];
+    chat.show(lined as readonly ChatMessage[]);
+    // The line now stands between them, so each is a group.
+    expect(timeline()).toEqual(expected(lined as readonly ChatMessage[], ['v1', 'v2']));
+  });
+
+  it('names the day again on the first render after midnight', () => {
+    const shown = [visitor('v1', at(30, 10, 0)), visitor('v2', at(31, 14, 0))];
+    const chat = liveStore(shown, timed('all'));
+    render(<Chat store={chat.store} />);
+    const labels = () =>
+      [...document.querySelectorAll('[data-ask-part="day-label"]')].map((day) => day.textContent);
+    expect(labels()).toEqual(['Yesterday', 'Today']);
+    vi.setSystemTime(new Date(2027, 0, 1, 0, 1));
+    chat.show([...shown]);
+    expect(labels()).toEqual([date(at(30, 10, 0)), 'Yesterday']);
+  });
+
   it('starts showing times on the live chat as its lines arrive', () => {
     const chat = liveStore(BEFORE, timed());
     render(<Chat store={chat.store} />);
