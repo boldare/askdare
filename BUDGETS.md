@@ -11,7 +11,7 @@ The checks print each bundle's size, budget, room and the value a reset would se
 | Bundle | Check | Kind | Budget (B, gzipped) |
 | --- | --- | --- | --: |
 | Loader | `packages/askdare/scripts/inline-assets.mjs` | hard | 5,632 |
-| Chat app (iframe) | the same | headroom | 54,272 |
+| Chat app (iframe) | the same | headroom | 57,344 |
 | Chat styles, skin styles | the same | headroom | 9,216 each |
 | Admin console | the same | headroom | 31,744 |
 | Admin console Markdown | the same | headroom | 18,432 |
@@ -28,6 +28,7 @@ The checks print each bundle's size, budget, room and the value a reset would se
 
 Newest first. One line per change: the date, the task or pull request, the bundle, its budget before and after, and what the bytes buy.
 
+- **2026-12-31, times on the messages visitors see (0.10-r5, `feat/message-times-chat`):** the chat app 54,272 → 57,344 (54,833 B now, 53,064 B before), about 1.8 KB. The React entry grows by 1,395 B, from 41,823 to 43,218 B, inside its budget of 44,032. That is more than 1 KiB, and the maintainer said yes to it on 2026-12-31, as ADR-0049 decision 3 asks. The bytes buy ADR-0058 in the chat: r4's shared module for times (the groups and day separators, "Today", "Yesterday" and the dates from `Intl`, the short and full times), about 1 KB of it, and `MessageTime`, `Day` and the placement over the messages shown, which keeps a streaming answer from rendering earlier messages again. The chat app also holds the gallery's fixed times and its `times` state. The headless case grows by 21 B and the embed case by 26 B, for the page's clock on new messages. The chat and skin styles grow by about 210 B each, still inside 9,216.
 - **2026-12-30, the Live view in the console (0.10-j4, `feat/console-live-view`):** the admin console 29,696 → 31,744 (30,148 B now), about 2 KB. They buy the poll of live chats and the count of waiting ones on the Live tab and in the title, which the page's own script holds, and the Live view's styles, which count with the page since the console's CSS isn't split. The Live view's chunk gets a budget of its own, `Admin console live`, at 7,168 (5,445 B now): the view, taking chats, renewal and alerts, loaded at sign-in only for a user who may answer live chats. The budget of the other chunks on use stays at 4,096.
 
 - **2026-12-28, marked 18.4.4 (`build/dependencies-0.10`):** about 2.4 KB in every bundle that renders Markdown, all of it marked's own growth since 18.4.2. The React entry 39,936 → 44,032 (40,969 B now), the chat app 52,224 → 54,272 (51,795 B) and the console's Markdown 16,384 → 18,432 (17,309 B). They buy fixes for text that took quadratic time to parse and froze the page (a list item of 80,000 characters: 1,069 ms before, 12 ms now), and for tables, emphasis, autolinks and code in lists that parsed wrong.

@@ -1,6 +1,6 @@
 # ADR-0058: Times on messages
 
-- **Status:** Accepted on 2026-12-30 by the maintainer, who added the same day that a site configures and styles times (decisions 3 and 4). Task r4 built decision 1, decision 2 in the console and `admin.console.times`, as "As built in 0.10-r4" records. Task r5 builds the rest.
+- **Status:** Accepted on 2026-12-30 by the maintainer, who added the same day that a site configures and styles times (decisions 3 and 4). Task r4 built decision 1, decision 2 in the console and `admin.console.times`, as "As built in 0.10-r4" records. Task r5 built the rest in the visitor's chat, as "As built in 0.10-r5" records.
 - **Date:** 2026-12-30
 - **Amends:** [ADR-0024](0024-conversation-store.md) (what a history page carries) and [ADR-0055](0055-live-chat-from-the-console.md) (decision 3: what the Live view shows).
 - **Related:** [ADR-0006](0006-support-matrix-and-versioning.md) (protocol), [ADR-0014](0014-runtime-language.md) (languages), [ADR-0049](0049-size-budgets.md).
@@ -90,3 +90,17 @@ Decision 1, decision 2 in the console's Live view and review, and `admin.console
 - **The full date and time** sit inside the same `<time>` as screen-reader text, and show as a tooltip on hover, on focus or on a tap, so the time takes the focus. No time is part of a live region.
 - **The module** is `packages/askdare/src/times/`: the option's check (`options.ts`), the groups and separators (`place.ts`), the labels and times (`format.ts`) and calendar days (`calendar-day.ts`). It uses only `Intl` and `Date`, for r5 to reuse. The Live chunk gets the formatting through `ui.tsx`, so the page and its chunks keep one shared chunk.
 - **Budgets** stay as they were: the admin console is 31,476 B of 31,744 B, and its Live chunk 5,521 B of 7,168 B.
+
+## As built in 0.10-r5
+
+Decisions 3 and 4, and the chat's part of decisions 1 and 2, in the widget, inside a page, on a bot's embed page and with the headless parts. Where the code settles what the decisions left open:
+- **`widget.times`** is checked by `defineBot` with the console's rules (`checkTimes` in `options.ts`). A bad value stops it with the bot's ID and the option's path, such as `widget.times.groupMinutes`, in the format of the bot's other problems.
+- **`ChatWidget.times`** is resolved on the server, with every option set, and travels in the public configuration. It is optional: a config without it, built by hand or cached by an older version, means the defaults (`CHAT_TIMES`). Browser code reads that constant, never the check.
+- **The page's clock.** The visitor's message takes it when sent, an answer at `message.start`, and a person's message from `POST /live` when it arrives without the store's time. Every history read (a load, an older page, the recovery of a lost answer, the offer after a missed chat) brings the store's time or none. So a reload replaces the page's times, and on OpenAI's store leaves none.
+- **`clock`** also sets the time of a live chat's lines, whatever `show` is. With `'auto'` their text is what it was.
+- **The placement** runs in `MessageList` over the messages it shows, at the reader's clock and in their time zone. It runs again only when what it reads changes (a message's time, author or notices, the option or the calendar day), and a message whose place stays keeps the same value, so a streaming answer renders no earlier message again. There is no timer. `src/times/` stays out of `Root`, `useChat` and the store.
+- **The parts.** `MessageTime` is a `<time>` that holds the short time, hidden from screen readers, and the full date and time, hidden from the eye by an inline style, so markup without a stylesheet never shows it. A function child replaces only the short time, and the full date stays. `Day` is a `p` around its `day-label`. Neither is ever inside the bubble, whose text the announcement reads.
+- **The tooltip** of the default look is generated content: an `::after` with `content: attr(data-full) / ""`, from the time's `data-full`, on hover and focus. Its alternative text is empty, so a screen reader reads the full date once, from the time's own text. A browser without that syntax drops the rule and shows no tooltip, and still reads the date.
+- **The default look's places.** `Day` comes before the message and runs across the conversation, as a notice does. `MessageTime` goes in the message's body after the sources and before the forms: under what the message says, on its side. Times are muted text at full opacity, with tabular figures and a minimum width wider than "12:59 PM". With `messages: 'hover'` a time is hidden by its opacity only, so it keeps its place.
+- **A known limit.** The chat knows a visitor's message is in a live chat from the notices before it. When those notices are on an older page not loaded yet, the message gets its time once that page loads. A person's messages always have theirs.
+- **Budgets.** The React entry grows by 1,395 B, from 41,823 to 43,218 B, inside its budget of 44,032. The maintainer said yes to that on 2026-12-31 (ADR-0049 decision 3). The chat app's budget goes from 54,272 to 57,344 B (54,833 B now). The headless and embed cases grow by 21 B and 26 B.

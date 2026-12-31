@@ -136,9 +136,9 @@ export type MessageTimeProps = Omit<ComponentProps<'time'>, 'children'> & {
  * When the message was written (ADR-0058), where `widget.times` puts a time: a `<time>`, part
  * `message-time`, with `data-hover` for `messages: 'hover'`. It shows the short time in the
  * visitor's language and clock, and holds the full date and time for screen readers, hidden from
- * the eye by an inline style. It takes the focus, so the default look shows the full date on
- * hover, focus or a tap. Never announced. Renders nothing elsewhere. Use it inside `MessageList`,
- * outside the bubble.
+ * the eye by an inline style, and in `data-full` for a tooltip. It takes the focus, so the default
+ * look shows the full date on hover, focus or a tap. Never announced. Renders nothing elsewhere.
+ * Use it inside `MessageList`, outside the bubble.
  */
 export function MessageTime({ children, ...props }: MessageTimeProps): ReactElement | null {
   const { at } = useMessage();

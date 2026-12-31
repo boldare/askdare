@@ -2,6 +2,7 @@ import type { Fixture } from '../chat/fixture-store';
 import type { ChatMessage, MessageForm } from '../chat/state';
 import type { ChatForm } from '../protocol/forms';
 import type { GalleryState } from '../server/embed-page';
+import { CHAT_TIMES } from '../times/options';
 
 /** A small landscape, as a stand-in for a visitor's photo (an <img> never runs SVG scripts). */
 const PHOTO = `data:image/svg+xml,${encodeURIComponent(
@@ -47,10 +48,35 @@ const conversation: readonly ChatMessage[] = [
   ),
 ];
 
-/** The conversation after the visitor asked for a person, who is now asked or writing. */
 /** When the gallery's live chat changed, fixed, so the times shown don't move. */
 const at = (minute: number): number => Date.UTC(2026, 11, 21, 10, minute);
 
+/** When each message of the live chat's states was written, in minutes after 10:00. */
+const WRITTEN: Readonly<Record<string, number>> = {
+  u1: 2,
+  a1: 2,
+  u2: 24,
+  a2: 24,
+  u3: 29,
+  a3: 29,
+  p1: 33,
+  u4: 35,
+  p2: 38,
+  u5: 44,
+  a5: 44,
+};
+
+/** The messages at their fixed times, so a picture never depends on the clock. */
+const written = (messages: readonly ChatMessage[]): readonly ChatMessage[] =>
+  messages.map((item) => {
+    const minute = WRITTEN[item.id];
+    return minute === undefined ? item : { ...item, at: at(minute) };
+  });
+
+/** Midday on a day of December 2026 (UTC), and some minutes, for the `times` state. */
+const midday = (day: number, minute = 0): number => Date.UTC(2026, 11, day, 12, minute);
+
+/** The conversation after the visitor asked for a person, who is now asked or writing. */
 const asked = (
   handoff: 'waiting' | 'live' | 'ended' | 'missed',
   notices: ChatMessage['notices'] = [{ state: 'waiting', at: at(30) }],
@@ -250,10 +276,11 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
     messages: asked('waiting'),
     config: { handoff: true },
   },
-  live: { messages: chatted('live'), config: { handoff: true } },
-  // The person left: a line says so where it happened, and the bot answers again.
+  // With the default times (ADR-0058): the live chat's messages, under a separator for their day.
+  live: { messages: written(chatted('live')), config: { handoff: true } },
+  // The person left: a line says so where it happened, and the bot answers again, with no time.
   'live-ended': {
-    messages: [
+    messages: written([
       ...chatted('ended'),
       message('u5', 'user', 'Great. Does the offer include onboarding?'),
       message(
@@ -261,8 +288,35 @@ export const FIXTURES: Readonly<Record<GalleryState, Fixture>> = {
         'assistant',
         'Yes. Every Team plan of 25 seats or more comes with a **free onboarding session**.',
       ),
+    ]),
+    config: { handoff: true },
+  },
+  // Times on every message (ADR-0058): a separator per day, the visitor's two messages within five
+  // minutes under one time, an answer, and a person's reply after the line that they joined.
+  times: {
+    messages: [
+      message('u1', 'user', 'Do you ship to Norway?', { at: midday(20) }),
+      message('a1', 'assistant', 'Yes. Orders to Norway arrive in **3 to 5 business days**.', {
+        at: midday(20),
+      }),
+      message('u2', 'user', 'My order hasn’t arrived yet.', { at: midday(21, 1) }),
+      message('u3', 'user', 'It’s order 4417.', { at: midday(21, 3) }),
+      message('a3', 'assistant', 'I’m sorry about that. I’ve asked our team to join this chat.', {
+        at: midday(21, 3),
+        handoff: 'live',
+        notices: [
+          { state: 'waiting', at: midday(21, 4) },
+          { state: 'live', at: midday(21, 6), name: 'Anna Nowak' },
+        ],
+      }),
+      message('p1', 'assistant', 'Hi, I’m **Anna**. I’m checking order 4417 now.', {
+        at: midday(21, 7),
+        author: 'person',
+        name: 'Anna Nowak',
+      }),
     ],
     config: { handoff: true },
+    times: { ...CHAT_TIMES, show: 'all' },
   },
   // Nobody is available (ADR-0056): the site's words in place of the default text, with a link.
   'handoff-message': {

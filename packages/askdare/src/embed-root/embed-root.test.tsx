@@ -405,4 +405,54 @@ describe('EmbedRoot', () => {
       /basePath must be a path on this app/,
     );
   });
+
+  it("shows a live chat's times with DefaultChat, from the stored conversation (ADR-0058)", async () => {
+    localStorage.setItem('askdare:support:resume', 'resume-1');
+    const minutesAgo = (minutes: number): number => Date.now() - minutes * 60_000;
+    const said = (id: string, role: 'user' | 'assistant', text: string, minutes: number) => ({
+      id,
+      role,
+      text,
+      citations: [],
+      attachments: 0,
+      at: minutesAgo(minutes),
+    });
+    const asked = { state: 'waiting' as const, at: minutesAgo(9) };
+    const joined = { state: 'live' as const, at: minutesAgo(7), name: 'Anna' };
+    const history = [
+      said('h1', 'user', 'A person, please', 10),
+      {
+        ...said('h2', 'assistant', 'I asked our team.', 10),
+        handoff: { state: 'live' as const },
+        notices: [asked],
+      },
+      { ...said('h3', 'user', 'My order is late.', 8), notices: [joined] },
+      {
+        ...said('h4', 'assistant', 'Let me check it.', 6),
+        author: 'person' as const,
+        name: 'Anna',
+      },
+    ];
+    const server = fakeServer({ history, live: () => ({ state: 'live', messages: [] }) });
+    vi.stubGlobal('fetch', server.fetch);
+    const { EmbedRoot, DefaultChat } = await load();
+    render(
+      <EmbedRoot config={config({ handoff: true })}>
+        <DefaultChat />
+      </EmbedRoot>,
+    );
+    await screen.findByText('Let me check it.');
+    const short = (minutes: number) =>
+      new Intl.DateTimeFormat('en', { timeStyle: 'short' }).format(minutesAgo(minutes));
+    const times = [...document.querySelectorAll('[data-ask-part="message-time"]')];
+    // The visitor's message to the team ends its group with the lines, and Anna's reply has its own.
+    expect(times.map((time) => time.querySelector('[aria-hidden="true"]')?.textContent)).toEqual([
+      short(8),
+      short(6),
+    ]);
+    expect(times.map((time) => time.getAttribute('datetime'))).toEqual([
+      new Date(history[2]?.at as number).toISOString(),
+      new Date(history[3]?.at as number).toISOString(),
+    ]);
+  });
 });
