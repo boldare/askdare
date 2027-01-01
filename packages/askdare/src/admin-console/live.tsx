@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { alertsState, startAlerts, turnOnAlerts, whenAlerts } from './live-alerts';
-import { LiveChat } from './live-chat';
+import { answerer, LiveChat } from './live-chat';
 import { clockOffset, formatMinutes, formatTime, since } from './live-clock';
 import { deskState, dismissAway, setTaking, startDesk, whenDesk } from './live-desk';
 import { dropKey, dropped, forgetAll, next } from './live-memory';
@@ -247,7 +247,7 @@ export function Live(props: LiveProps) {
                       </span>
                       <span class="ac-live-row-meta">
                         Asked <Asked at={chat.openedAt} offset={offset} now={now} /> ·{' '}
-                        {chat.by ?? 'Nobody yet'}
+                        {answerer(chat.by, chat.state)}
                       </span>
                     </button>
                   </li>

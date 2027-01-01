@@ -90,7 +90,7 @@ Only a bot with `locale: 'auto'` switches. A bot with a fixed locale keeps its l
 ```js
 // Your language menu, or your i18n library, changes the attribute:
 document.documentElement.lang = 'pl';
-// The launcher turns Polish at once, and the chat reloads in Polish.
+// The launcher turns Polish at once, and the chat switches to Polish.
 ```
 
 Setting the same language again does nothing.
@@ -189,12 +189,12 @@ The library has dictionaries for English, Czech, German, Spanish, French, Italia
 defineBot({
   // …
   widget: {
-    locale: 'de',
+    locale: 'nl',
     texts: {
       'header.title': 'Assistent',
-      'composer.placeholder': 'Nachricht eingeben…',
-      'message.attachments.one': '{count} Anhang',
-      'message.attachments.other': '{count} Anhänge',
+      'composer.placeholder': 'Typ je bericht…',
+      'message.attachments.one': '{count} bijlage',
+      'message.attachments.other': '{count} bijlagen',
       // … and every other key
     },
   },
@@ -203,7 +203,7 @@ defineBot({
 
 - Keys you leave out show English.
 - Plurals follow the rules of the tag you set, so translate each category the language uses.
-- With `'auto'`, put the translation in its own set (`texts: { de: { … } }`, see [texts per language](#texts-per-language)). Flat texts would show to every visitor, whatever their language.
+- With `'auto'`, put the translation in its own set (`texts: { nl: { … } }`, see [texts per language](#texts-per-language)). Flat texts would show to every visitor, whatever their language.
 - The chat document's `lang` attribute is the visitor's language when a set of yours exists for it, or your fixed `locale` as soon as flat `widget.texts` has any key, so screen readers read your translation in the right language. Without your texts, a language without a built-in dictionary shows English, and `lang` says `en`.
 
 ## All texts

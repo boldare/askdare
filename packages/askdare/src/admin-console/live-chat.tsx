@@ -21,6 +21,9 @@ const STATE: Readonly<Record<LiveChatState, string>> = {
   ended: 'Ended',
   deleted: 'Deleted',
 };
+/** Who answers a chat: someone without a name, as with the admin secret, isn't "nobody". */
+export const answerer = (by: string | undefined, state: LiveChatState): string =>
+  by ?? (state === 'live' ? 'Someone from the team' : 'Nobody yet');
 /** How close to its end, in pixels, the thread counts as read to the end. */
 const END_PX = 40;
 
@@ -173,7 +176,7 @@ export function LiveChat(props: {
         </h2>
         <p class="ac-muted">
           {STATE[state]}
-          {entry && ` · ${entry.by ?? 'Nobody yet'}`}
+          {entry && ` · ${answerer(entry.by, state)}`}
         </p>
       </div>
       <div role="status" class="ac-live-notices">

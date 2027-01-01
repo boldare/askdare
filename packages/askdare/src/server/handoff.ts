@@ -926,6 +926,14 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
                 ]
               : [handoffNote(result.state, undefined, words)],
           );
+          // Nobody was asked, so the press counts toward no handoff limit, but the next turn's model
+          // reads the words of each one.
+          const chars = (words.message?.length ?? 0) + JSON.stringify(words.link ?? '').length;
+          if (words.message !== undefined || words.link !== undefined) {
+            await config.limits
+              .countLiveText(conversationId, chars)
+              .catch((error: unknown) => reportHook('handoff', error));
+          }
         }
         return {
           state: result.state,

@@ -9,6 +9,7 @@ import type { AdminConversationQuery, AdminConversationSummary, AdminPage } from
 import { type ConversationExporter, conversationExporter } from '../conversations/export';
 import { IMPORT_TIMEOUT_MS } from '../conversations/import-on-return';
 import type { ConversationStore, ConversationStoreCheck } from '../conversations/port';
+import { removeCopy } from '../conversations/remove-copy';
 import { AskdareError } from '../errors';
 import type { Embedder, KnowledgeIndex } from '../knowledge/port';
 import { OPENAI_BASE_URL } from '../openai/client';
@@ -422,7 +423,7 @@ export async function migrateConversations(
   /** Whether the original is gone. Unknown counts as there, so a copy is never removed on a guess. */
   const sourceGone = async (id: string): Promise<boolean> => {
     try {
-      return (await source.info(id, signal)) === undefined;
+      return (await retrying(() => source.info(id, signal))) === undefined;
     } catch {
       return false;
     }
@@ -451,7 +452,7 @@ export async function migrateConversations(
         // As in importOnReturn: a visitor's delete that ran during the export deleted the original
         // and found no copy to delete.
         if (await sourceGone(id)) {
-          await target.delete(id, signal);
+          await removeCopy(target, id, signal);
           return { id, outcome: 'not_found' };
         }
         return { id, outcome: 'imported', leftOut };

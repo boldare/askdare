@@ -386,7 +386,7 @@ There is no previous-secret setting for `IDENTITY_SECRET`. When you change it:
 
 - [ ] Name OpenAI, and Upstash and Cloudflare if you use them, as processors, and your hosting provider. With `provider: openRouter()`, name OpenRouter and the providers it may pass messages to. With `anthropic()`, name Anthropic, with the retention of each bot's model, and say that it has no EU region.
 - [ ] If you turn on `moderation`, say that messages or answers are also checked by OpenAI's moderation.
-- [ ] Say that conversations, including what visitors type and attach, are stored by OpenAI until deleted, and how visitors delete them.
+- [ ] Say where conversations, including what visitors type and attach, are stored: at OpenAI by default, or in your own database. Say how long, and how visitors delete them. At OpenAI, deleting a conversation doesn't erase its messages ([What deleting does at OpenAI](#what-deleting-does-at-openai)).
 - [ ] If you moved conversations from OpenAI to your own store, say that copies were made, that the originals stay at OpenAI until you delete them there, and that deleting them there doesn't erase their messages.
 - [ ] Describe the `localStorage` entries and their purpose: the conversation, and the ratings if you use `onFeedback`.
 - [ ] With `widget.launcherGreeting`, describe the `sessionStorage` entry on your site that keeps the greeting away once dismissed.

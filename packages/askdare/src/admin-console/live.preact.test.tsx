@@ -266,12 +266,15 @@ describe('the Live view: the list', () => {
       entry('a', 'waiting', { openedAt: serverNow() - 4 * MINUTE }),
       entry('b', 'live', { by: 'Anna', openedAt: serverNow() - 75 * MINUTE }),
       entry('c', 'missed', { bot: 'sales', openedAt: serverNow() - 30_000 }),
+      // Answered with the admin secret, which has no name.
+      entry('d', 'live', { openedAt: serverNow() - 30_000 }),
     ];
     await show();
     expect(rows().map((row) => row.textContent)).toEqual([
       'supportWaitingAsked 4 min ago · Nobody yet',
       'supportLiveAsked 1 h 15 min ago · Anna',
       'salesMissedAsked just now · Nobody yet',
+      'supportLiveAsked just now · Someone from the team',
     ]);
     expect(rows()[0]?.querySelector('time')?.getAttribute('datetime')).toBe('PT4M');
   });

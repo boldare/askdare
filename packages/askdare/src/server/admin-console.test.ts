@@ -423,6 +423,21 @@ describe('the admin console route', () => {
     expect((await signIn(handler)).response.status).toBe(200);
   });
 
+  it('lets a right credential in, however many wrong ones came first', async () => {
+    const { handler } = setup();
+    const attempt = async (body: unknown, ip: string) =>
+      (await handler(post('/admin/api/session', body, { 'x-test-ip': ip }))).status;
+    const statuses: number[] = [];
+    for (let index = 0; index < 24; index += 1) {
+      // A body without a credential counts toward its address only.
+      expect(await attempt({}, `10.1.0.${index}`)).toBe(400);
+      statuses.push(await attempt({ secret: 'wrong' }, `10.2.0.${index}`));
+    }
+    expect(statuses).toEqual([...Array(20).fill(401), ...Array(4).fill(429)]);
+    expect(await attempt({ secret: ADMIN_SECRET }, '10.3.0.1')).toBe(200);
+    expect(await attempt({ identity: await identityToken('owner-1') }, '10.3.0.2')).toBe(200);
+  });
+
   it('answers a setup error on first use while nobody could sign in', async () => {
     const { handler } = setup({ secret: () => undefined, console: { allow: [] } });
     expect((await handler(new Request(`${BASE}/admin`))).status).toBe(503);

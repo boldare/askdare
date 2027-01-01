@@ -430,16 +430,30 @@ describe('askdare doctor', () => {
     expect(text).toContain('→ Run npm install.');
   });
 
-  it('takes an OpenRouter key in place of the OpenAI one, and guards it the same', async () => {
+  it.each([
+    ['OPENROUTER_API_KEY', 'openRouter()'],
+    ['ANTHROPIC_API_KEY', 'anthropic()'],
+  ])('takes %s in place of the OpenAI key, and guards it the same', async (key, provider) => {
     await writeFile(join(root, '.gitignore'), 'node_modules\n');
-    await writeFile(
-      join(root, '.env.local'),
-      `OPENROUTER_API_KEY=sk-or-test\nCHAT_SECRET=${SECRET}\n`,
-    );
+    await writeFile(join(root, '.env.local'), `${key}=sk-test\n`);
     const { text } = await run(app());
-    expect(text).toContain('! OPENAI_API_KEY is not set, but OPENROUTER_API_KEY is.');
+    expect(text).toContain(`! OPENAI_API_KEY is not set, but ${key} is.`);
+    expect(text).toContain(`provider: ${provider}`);
     expect(text).not.toContain('✗ OPENAI_API_KEY');
     expect(text).toContain('✗ .env.local holds secrets but is not in .gitignore.');
+  });
+
+  it.each([
+    "export { DELETE, GET, POST } from '../../../../lib/chat';",
+    "import { chat } from '../../../../lib/chat';\nexport const { GET, POST, DELETE } = chat;",
+  ])('takes a route whose handlers come from another module: %s', async (source) => {
+    const route = join(root, 'app/api/chat/[...path]/route.ts');
+    await writeFile(route, `export const maxDuration = 300;\n${source}\n`);
+    expect((await run(app())).text).toContain(
+      '✓ app/api/chat/[...path]/route.ts (maxDuration 300 s)',
+    );
+    await writeFile(route, 'export const maxDuration = 300;\n');
+    expect((await run(app())).text).toContain("route.ts doesn't export askdare's handlers.");
   });
 
   it('checks the local files and environment without the app', async () => {

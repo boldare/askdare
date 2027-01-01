@@ -755,7 +755,10 @@ export function createAdminConsole(
       }
     }
     const current = subject === undefined ? undefined : await currentAccess(allow, subject);
-    if (subject === undefined || current === undefined) throw new AskdareError('unauthorized');
+    if (subject === undefined || current === undefined) {
+      await config.limits.countFailedAdminSignIn();
+      throw new AskdareError('unauthorized');
+    }
     const { access } = current;
     const issued = await tokens.issueAdmin({
       subject,

@@ -76,13 +76,15 @@ The database user that migrates needs the right to create tables, and for the `k
 `postgresConversations()` keeps every conversation in your database instead of at OpenAI. Turns then replay the stored items with `store: false`, so nothing of a conversation it created stays at OpenAI beyond its 30-day abuse monitoring of requests: zero-data-retention organisations can use askdare, and conversations stay in your database's region. OpenAI still processes every request, and attachments stay in OpenAI Files ([what stays at OpenAI](https://askdare.vercel.app/docs/own-your-data#what-stays-at-openai)).
 
 ```ts
-// app/api/chat/[...askdare]/route.ts
+// app/api/chat/[...path]/route.ts
 import { createChatHandler } from '@boldare/askdare/next';
 import { postgresConversations } from '@boldare/askdare-postgres';
-import { supportBot } from '@/bots/support';
+import { bots } from '../../../../askdare.config';
+
+export const maxDuration = 300;
 
 export const { GET, POST, DELETE } = createChatHandler({
-  bots: [supportBot],
+  bots,
   conversations: postgresConversations(), // DATABASE_URL; or { url } or { pool }
 });
 ```

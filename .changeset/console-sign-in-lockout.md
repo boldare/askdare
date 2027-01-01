@@ -1,0 +1,12 @@
+---
+'@boldare/askdare': patch
+---
+
+**Nobody without a credential can lock your team out of the admin console.** Every sign-in request counted toward 20 an hour for the whole app, so an outsider could use them up and keep colleagues out, and with live chat in the console, visitors without an answer. Only wrong credentials count now, and a right one always gets in. The limit of 5 a minute per IP address stays.
+
+Also fixed:
+
+- A visitor's delete that runs while `importOnReturn()` or `migrate conversations` copies the conversation holds when the store fails for a moment: deleting the copy is tried again, and a copy that stays is named in the log.
+- The words shown while nobody is available (`handoff.unavailable`) count toward the conversation's size, as the model reads them.
+- The console says "Someone from the team" for a live chat answered by someone without a name, not "Nobody yet".
+- `askdare doctor` accepts a route that exports the handlers of another module, such as `lib/chat.ts`, and takes `ANTHROPIC_API_KEY` in place of `OPENAI_API_KEY` with a warning, as it does `OPENROUTER_API_KEY`.

@@ -229,10 +229,10 @@ Bot "support"
   ✓ The key can create responses with <model>.
   ✓ Knowledge database: The database answers.
   ✓ pgvector: pgvector 0.8.7
-  ✓ Knowledge schema: Schema version 1.
+  ✓ Knowledge schema: Schema version 2.
   ✓ Knowledge index: 2 documents, 3 chunks
   ✓ Knowledge embedder: openai:<embedding model>:1536
-  ✓ Postgres conversation store: schema version 1.
+  ✓ Postgres conversation store: schema version 3.
 ```
 
 A schema that is behind fails with "Run `npx askdare-postgres migrate`"; an index synced with another embedder, or not at all, fails with the `kb sync` command to run. With your own store, `doctor` no longer creates a test conversation at OpenAI. Nothing of yours uses the Conversations API then, except `importOnReturn` while it is on, which reads and deletes the conversations left there.
@@ -358,6 +358,7 @@ On Vercel, a cron route that Vercel calls with the `CRON_SECRET` you set in the 
 ```ts
 // app/api/cron/sweep/route.ts
 import { chat } from '../../../../lib/chat';
+import { db } from '../../../../lib/db';
 
 const RETENTION_DAYS = 30;
 
@@ -381,7 +382,7 @@ export async function GET(request: Request): Promise<Response> {
 { "crons": [{ "path": "/api/cron/sweep", "schedule": "0 3 * * *" }] }
 ```
 
-That goes in `vercel.json`. Leave the route out of your `proxy.ts` matcher, and if you skipped step 7 or keep transcripts in an admin store (`admin.transcripts`), drop the transcript lines. On Heroku, call `chat.sweep()` from a script with [Heroku Scheduler](https://devcenter.heroku.com/articles/scheduler).
+That goes in `vercel.json`. Leave the route out of your `proxy.ts` matcher, and if you skipped step 7 or keep transcripts in an admin store (`admin.transcripts`), drop the transcript lines and the import of `db`. On Heroku, call `chat.sweep()` from a script with [Heroku Scheduler](https://devcenter.heroku.com/articles/scheduler).
 
 To try it locally, set `RETENTION_DAYS` to `0` for one run, start the app with `CRON_SECRET` in `.env.local`, and call the route:
 

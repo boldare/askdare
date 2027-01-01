@@ -1238,6 +1238,31 @@ describe('while nobody is available (ADR-0056)', () => {
       });
     });
 
+    it('counts the noted words toward the conversation’s size, and a press without words doesn’t', async () => {
+      const sizes: number[] = [];
+      const limits = createLimits({ store: memoryStore() });
+      const counting = {
+        ...limits,
+        countLiveText: async (id: string, chars: number) => {
+          sizes.push(chars);
+          await limits.countLiveText(id, chars);
+        },
+      };
+      const handler = makeHandler([unavailableBot({ form: false, ...WORDS })], {
+        limits: counting,
+      });
+      const visitor = await converse(handler);
+      await ask(handler, visitor);
+      await ask(handler, visitor);
+      const size = WORDS.message.length + JSON.stringify(WORDS.link).length;
+      expect(sizes).toEqual([size, size]);
+      const plain = makeHandler([define({ handoff: { available: () => false } })], {
+        limits: counting,
+      });
+      await ask(plain, await converse(plain));
+      expect(sizes).toHaveLength(2);
+    });
+
     it('resolves a message per language with the locale of POST /handoff, and keeps it after a switch', async () => {
       const handler = makeHandler([
         unavailableBot({
