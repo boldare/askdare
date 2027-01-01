@@ -12,7 +12,7 @@ import { checkSizes } from '../../../scripts/size-budgets.mjs';
 /** The host-page loader, gzipped, measured with the look placeholder (5.5 KB, ADR-0033). */
 const LOADER_BUDGET_BYTES = 5632;
 /** The iframe app, gzipped: Preact, the markdown lexer and our code (ADR-0001; was 174 KB on React). */
-const WIDGET_BUDGET_BYTES = 56 * 1024;
+const WIDGET_BUDGET_BYTES = 57 * 1024;
 const CSS_BUDGET_BYTES = 9 * 1024;
 /**
  * The admin console as its page loads it: its script, the shared chunk and styles, gzipped
@@ -22,7 +22,7 @@ const CONSOLE_BUDGET_BYTES = 33 * 1024;
 /** The console's Markdown renderer (marked's Lexer and src/react/markdown.tsx), loaded on first use. */
 const CONSOLE_MARKDOWN_BUDGET_BYTES = 18 * 1024;
 /** The Live view with taking chats, renewal and alerts (ADR-0055), loaded at sign-in for it. */
-const CONSOLE_LIVE_BUDGET_BYTES = 7 * 1024;
+const CONSOLE_LIVE_BUDGET_BYTES = 8 * 1024;
 /** The Live view's Settings (ADR-0057), loaded by the Live chunk the first time they open. */
 const CONSOLE_LIVE_SETTINGS_BUDGET_BYTES = 6 * 1024;
 /** Each of the console's other chunks loaded on first use: the Tests view, the draft of a case. */

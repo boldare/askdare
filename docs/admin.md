@@ -240,7 +240,7 @@ Everyone who signs in has one of four roles, each including the one before ([ADR
 | --- | --- | --- | --- |
 | `viewer` | The dashboard's daily totals: cost, turns, ratings counted, unanswered questions, leads, handoffs and the resolution rate, and the comparison of [prompt versions](prompt-versions.md). Nothing about one conversation or one visitor | No | No |
 | `reviewer` | Also the conversations and their reviews, the dashboard's lists, the 👎 answers with their comments and stored transcripts, the **Bots** view, and drafting a test case from a 👎 answer, which the page builds and nothing stores. With `admin.console.live` and its default `role`, also the **Live** view and answering live chats | No | No, except replies in live chats with `admin.console.live` |
-| `developer` | Also **Doctor**, the **Playground** and the **Tests** view, as everyone could before roles | Yes, within each bot's limits and budgets | Only its own playground conversations |
+| `developer` | Also **Doctor**, the **Playground** and the **Tests** view, as everyone could before roles | Yes, within each bot's limits and budgets | Only its own playground conversations, and replies in live chats with `admin.console.live` |
 | `owner` | Also deleting a conversation with its records and files ([Deletion requests](#deletion-requests)), and any later action that erases or changes stored data | Yes | Yes |
 
 Give each user a role, and optionally limit them to some bots, with a map in `allow`:
