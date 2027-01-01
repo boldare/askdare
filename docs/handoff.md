@@ -815,7 +815,7 @@ A colleague's name comes from the `name` claim of the identity token your app si
 
 #### When something fails
 
-- **A notice that throws or times out** reaches `onError`. The chat still opens if someone takes chats. Otherwise the request ends as `saved` (with `onLead` and a form) or `failed`.
+- **A notice that throws or times out** reaches `onError`. Where a channel answers the bot too, the chat opens whenever the channel opens it, whatever the notice did. Without one, the chat opens if someone takes chats. Otherwise the request ends as `saved` (with `onLead` and a form) or `failed`.
 - **When the channel can't open a thread,** the chat opens for the console alone if someone takes chats. Otherwise it fails as before.
 - **An admin store that fails,** or takes over two seconds to say who takes chats, counts as nobody, also with `offer: 'always'`. `onError` hears the error's class name.
 - **At 200 open chats** a bot counts as nobody, and `onError` hears the bot's ID.
