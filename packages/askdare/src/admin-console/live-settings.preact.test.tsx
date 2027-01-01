@@ -454,6 +454,21 @@ describe('Settings: a conflict', () => {
     expect(saves()[1]).toEqual({ bot: 'support', version: 1, changes: { idleMinutes: 45 } });
   });
 
+  it('on Use the code’s value: another field’s edit stays, and the next Save sends only the edit', async () => {
+    store('support', { waitMinutes: 5 }, 'Anna');
+    await open();
+    await type(control('Minutes before a quiet chat ends'), '45');
+    store('support', { names: false }, 'Anna');
+    await click(button('Use the code’s value', rowOf('waitMinutes')));
+    expect(saves()).toEqual([{ bot: 'support', version: 1, changes: { waitMinutes: null } }]);
+    expect(control('Minutes before a quiet chat ends').value).toBe('45');
+    expect(control('Minutes a visitor waits').value).toBe('5');
+    expect(control('Show colleagues’ names to visitors').checked).toBe(false);
+
+    await save();
+    expect(saves()[1]).toEqual({ bot: 'support', version: 2, changes: { idleMinutes: 45 } });
+  });
+
   it('lists a reset by someone else as the code’s value', async () => {
     store('support', { waitMinutes: 5 }, 'Anna');
     await open();
@@ -493,6 +508,18 @@ describe('Settings: what the server decides', () => {
       /^In use: 5In code: 10Saved in the console: 5\. Changed by Anna, Dec 31, 2026, \d{1,2}:\d\d\s[AP]M\.$/,
     );
     expect(values[5]).toBe('In use: the chat’s usual wordsIn code: the chat’s usual words');
+  });
+
+  it('shows the code’s value as in use in the read-only view for a field outside fields, whatever is stored', async () => {
+    canEdit = false;
+    fields = ['waitMinutes'];
+    store('support', { enabled: false, idleMinutes: 99 }, 'Anna');
+    await open();
+    const values = [...root.querySelectorAll('dd')].map((value) => text(value));
+    expect(values[0]).toMatch(/^In use: onIn code: on/);
+    expect(values[3]).toMatch(/^In use: 30In code: 30/);
+    expect(text()).not.toContain('While live chat is off');
+    expect(text()).not.toContain('99');
   });
 
   it('shows a field outside fields as set in code, with the code’s value, whatever is stored', async () => {

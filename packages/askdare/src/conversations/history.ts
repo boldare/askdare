@@ -236,7 +236,7 @@ interface TurnLive {
   readonly state: LiveState;
   /**
    * A `live` note that a person's note of the same time follows: a person's first message, which
-   * opens a chat when none is open (ADR-0055, decision 8). A long chat's copy never has it.
+   * opens a chat when none is open (ADR-0055, decision 8). A long chat's copy comes while one is.
    */
   joins: boolean;
 }
@@ -313,8 +313,6 @@ function readTurns(
   let afterSentNote = false;
   // The state note right before this item, while it is a `live` one, with its time.
   let opening: { readonly entry: TurnLive; readonly at: number } | undefined;
-  // The newest state note so far: a note with its state and time is a long chat's copy.
-  let lastState: { readonly state: LiveState; readonly at: number } | undefined;
   let turn = newTurn();
   const hidden = new Set<number>();
   // The turn's answers since its last note, and whether the next answer is a replacement.
@@ -372,9 +370,7 @@ function readTurns(
       if (live.kind === 'state') {
         const entry: TurnLive = { state: live.state, joins: false };
         turn.live.push(entry);
-        const copy = lastState?.state === live.state && lastState.at === live.at;
-        if (live.state === 'live' && !copy) opening = { entry, at: live.at };
-        lastState = { state: live.state, at: live.at };
+        if (live.state === 'live') opening = { entry, at: live.at };
       } else if (live.kind === 'person') {
         person = live;
         if (before?.at === live.at) before.entry.joins = true;

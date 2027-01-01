@@ -64,8 +64,8 @@ const noticed = (
  *
  * `watching` is for a read while the chat knows of no live chat, for a bot whose conversations a
  * person may join though nobody asked (ADR-0055, decision 8). Then `live` goes on the latest
- * answer or reply the chat knew, never on the visitor's own message, with a line after it for the
- * person joining. `waiting` goes there with no line, and a chat that is over changes no state.
+ * answer of the bot the chat knew, as in the history, never on the visitor's own message. The line
+ * for the person joining follows the latest answer or reply. `waiting` goes there with no line, and a chat that is over changes no state.
  */
 export function applyLive(
   messages: readonly ChatMessage[],
@@ -80,8 +80,17 @@ export function applyLive(
   if (options.watching) {
     if (state !== 'waiting' && state !== 'live') return all;
     const latest = messages.findLastIndex((message) => message.role === 'assistant');
+    // Past a person's replies in an earlier chat, unless one carries that chat's state: the newest
+    // state is the one that counts.
+    const answered = messages.findLastIndex(
+      (message) => message.role === 'assistant' && (!message.author || message.handoff),
+    );
     const target =
-      latest === -1 ? all.findLastIndex((message) => message.role === 'assistant') : latest;
+      answered !== -1
+        ? answered
+        : latest !== -1
+          ? latest
+          : all.findLastIndex((message) => message.role === 'assistant');
     const marked = all.map((message, index) =>
       index === target ? { ...message, handoff: state } : message,
     );

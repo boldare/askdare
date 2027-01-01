@@ -12,6 +12,7 @@ import {
 } from '../conversations/port';
 import { AskdareError } from '../errors';
 import type { ModelGateway, TurnRequest } from '../gateway';
+import type { LiveChannel } from '../handoff/live';
 import type { HandoffTransport } from '../handoff/report';
 import { createLimits, type Limits } from '../limits/limits';
 import { memoryStore, type RateLimitStore } from '../limits/store';
@@ -151,6 +152,8 @@ interface Setup {
   readonly onHandoff?: HandoffTransport | undefined;
   readonly conversations?: ConversationStore | undefined;
   readonly limits?: Limits | undefined;
+  /** A live channel beside the console. */
+  readonly liveChannel?: LiveChannel | undefined;
 }
 
 const writer = () => adminWriter(store, { transcripts: false, retentionDays: 30, onError });
@@ -158,7 +161,7 @@ const writer = () => adminWriter(store, { transcripts: false, retentionDays: 30,
 const optionsOf = (setup: Setup) => {
   const options = resolveConsoleLive(setup.live ?? { offer: 'always' }, {
     onHandoff: setup.onHandoff,
-    liveChannel: false,
+    liveChannel: setup.liveChannel !== undefined,
   });
   if (!options) throw new Error('no console');
   return options;
@@ -177,6 +180,7 @@ function makeHandler(bots: readonly Bot[], setup: Setup = {}): RequestHandler {
     clientIp: (request) => request.headers.get('x-test-ip') ?? 'test',
     onError,
     onHandoff: setup.onHandoff,
+    liveChannel: setup.liveChannel,
     consoleLive: optionsOf(setup),
     waitUntil: (work) => pending.push(work),
     admin: { retentionDays: 30, writer: writer() },
@@ -502,6 +506,33 @@ describe('join', () => {
     const theirs = await conversations.create({ botId: 'sales', owner: 'visitor:v1' });
     expect(await side.join(bot, theirs, joinOf())).toEqual({ kind: 'deleted' });
     expect(await notes(theirs)).toEqual([]);
+  });
+
+  it('counts the text toward the conversation’s next turn', async () => {
+    const bot = define();
+    const visitor = await converse(makeHandler([bot]));
+    const counted = async () =>
+      (await limitsStore.hit(`ask:ci:${visitor.conversationId}`, 60_000, 0)).count;
+    const before = await counted();
+    expect((await consoleSide([bot]).join(bot, visitor.conversationId, joinOf())).kind).toBe(
+      'stored',
+    );
+    expect(await counted()).toBeGreaterThan(before);
+  });
+
+  it('frees the ID of a message it didn’t store, so the same one can be sent again', async () => {
+    const bot = define();
+    const handler = makeHandler([bot]);
+    const side = consoleSide([bot]);
+    const visitor = await converse(handler);
+    await press(handler, visitor);
+    const message = joinOf();
+    expect(await side.join(bot, visitor.conversationId, message)).toEqual({ kind: 'open' });
+    const target = await targetOf(visitor.conversationId);
+    await side.reply(bot, visitor.conversationId, { ...joinOf(), target, text: 'Hi.' });
+    expect(await side.endChat(bot, visitor.conversationId, { target })).toBe('ended');
+    expect((await side.join(bot, visitor.conversationId, message)).kind).toBe('stored');
+    expect((await notes(visitor.conversationId)).slice(-2)).toEqual(['live', 'person']);
   });
 
   it('stores after an ended chat and after a missed one', async () => {
@@ -848,6 +879,27 @@ describe('doctor', () => {
       { status: 'ok', title: expect.stringMatching(/never looks.*checkSeconds: false/) },
     ]);
     expect(titled(await doctor(makeHandler([define({ join: undefined })])), 'join')).toEqual([]);
+  });
+
+  it('warns while the console’s settings turn live chat off, or leave the console out', async () => {
+    const at = clock;
+    for (const [version, fields] of [
+      { enabled: { value: false, at } },
+      { answerIn: { value: 'channel', at } },
+    ].entries()) {
+      await store.liveSettings?.put('support', fields, version);
+      const handler = makeHandler([define()], {
+        live: { offer: 'always', settings: true },
+        liveChannel: memoryLiveChannel(),
+      });
+      expect(titled(await doctor(handler), 'handoff.live.join')).toEqual([
+        {
+          status: 'warn',
+          title: expect.stringContaining('its review offers no Join chat'),
+          fix: expect.stringContaining("console's live chat settings"),
+        },
+      ]);
+    }
   });
 
   it('warns about notice: false, and about a notice with no place to show', async () => {

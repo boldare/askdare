@@ -2196,15 +2196,21 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   const joinChecks = (bot: Bot, offered: boolean): DoctorCheck[] => {
     const join = bot.handoff?.live?.join;
     if (!join) return [];
-    const where = offered
-      ? "Colleagues who may answer the bot's live chats can join its conversations from the admin console's review (handoff.live.join)."
-      : "handoff.live.join is on, but the admin console doesn't answer the bot's live chats now, or they are off, so its review offers no Join chat.";
+    const where =
+      "Colleagues who may answer the bot's live chats can join its conversations from the admin console's review (handoff.live.join).";
     const looks =
       join.checkSeconds === false
         ? " The visitor's chat never looks for a person who joined (checkSeconds: false): it learns of them with the visitor's next message or a reload."
         : ` The visitor's chat looks for a person who joined every ${join.checkSeconds} seconds, for 10 minutes after the last message.`;
     return [
-      { status: 'ok', title: `${where}${looks}` },
+      offered
+        ? { status: 'ok', title: `${where}${looks}` }
+        : {
+            status: 'warn',
+            title:
+              "handoff.live.join is on, but the admin console doesn't answer the bot's live chats now, or they are off, so its review offers no Join chat.",
+            fix: "In the admin console's live chat settings, turn live chat on for the bot and let the console answer it. Or remove handoff.live.join.",
+          },
       ...(join.notice
         ? []
         : [
