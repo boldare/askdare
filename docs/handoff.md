@@ -1,17 +1,17 @@
 # Handoff to a person
 
-A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare has no inbox: it hands each request to your `onHandoff` function, which sends it where your team works, by email, to a webhook, to HubSpot or as a Zendesk ticket, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). From 0.9, a bot can also hand the chat itself to a person, who writes to the visitor in the same window from your team's tool: see [Live chat](#live-chat).
+A visitor can ask for a person, and the bot can decide on its own that a person should take over. askdare hands each request to your `onHandoff` function, which sends it where your team works, by email, to a webhook, to HubSpot or as a Zendesk ticket, and the person answers the visitor outside the chat, usually by email ([ADR-0030](adr/0030-handoff.md)). From 0.9, a bot can also hand the chat itself to a person, who writes to the visitor in the same window from your team's tool, such as Slack: see [Live chat](#live-chat). From 0.10, your team can answer those live chats in the admin console, with nothing else installed: see [In the admin console](#in-the-admin-console).
 
 | | |
 | --- | --- |
 | Who can ask | The visitor, with "Talk to a person" in the chat's header, and the model, through a built-in `handoff` tool. Each can be turned off. |
-| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot`, `zendeskHandoff()` from `@boldare/askdare-zendesk` or a function of your own; with live chat, a live channel such as `slackLiveChannel()` from `@boldare/askdare-slack` |
+| Where requests go | Your `onHandoff`: `webhookHandoff()`, `emailHandoff()`, `hubspotHandoff()` from `@boldare/askdare-hubspot`, `zendeskHandoff()` from `@boldare/askdare-zendesk` or a function of your own; with live chat, a live channel such as `slackLiveChannel()` from `@boldare/askdare-slack`, the admin console (`admin.console.live`), or both |
 | What a request carries | The reason, the bot, the language, the visitor's contact details from a form, and, only if you turn it on, a summary or the conversation's messages |
-| What askdare keeps | Nothing of the request. The conversation gets a short note with the outcome and no content of the visitor's. While nobody is available, it also holds your own `message` and `link` |
+| What askdare keeps | Nothing of the request. The conversation gets a short note with the outcome and no content of the visitor's. While nobody is available, it also holds your own `message` and `link`. With `admin.console.live`, the admin store keeps an entry per live chat for the console's list, with no text |
 
 ## Turn it on
 
-A bot turns handoff on in `defineBot`, and the route says where requests go. Both are needed: a bot with `handoff` and a handler with neither `onHandoff` nor `liveChannel` ([Live chat](#live-chat)) stops the route from loading, since the visitor would be told a request was sent that nobody receives.
+A bot turns handoff on in `defineBot`, and the route says where requests go. Both are needed: a bot with `handoff` and a handler with neither `onHandoff` nor `liveChannel` ([Live chat](#live-chat)) stops the route from loading, since the visitor would be told a request was sent that nobody receives. A bot with `handoff.live` may have `admin.console.live` in place of both ([In the admin console](#in-the-admin-console)).
 
 This setup asks for an email address before the request goes out, and posts each request to a webhook of yours:
 
@@ -123,6 +123,7 @@ The bot keeps answering after a handoff: in a one-way handoff the person answers
 | `available` | `(context) => boolean \| Promise<boolean>` | always available | Whether someone can take a request now. See [Office hours](#office-hours). |
 | `content` | `'none' \| 'summary' \| 'transcript'` | `'none'` | What of the conversation a request carries. See [What `onHandoff` receives](#what-onhandoff-receives). |
 | `limits` | `HandoffLimits` | see [Limits](#limits) | How many requests are accepted. |
+| `live` | `boolean \| LiveChatConfig` | off | A live chat with a person in the same window after the request. See [Live chat](#live-chat). |
 | `unavailable` | `HandoffUnavailable` | none | What happens while `available` says nobody is there: whether a person is still offered, the form for a message, your words and a link. Needs `available`. See [While nobody is available](#while-nobody-is-available). |
 
 ## Contact details
@@ -349,7 +350,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 - **`replyTo`** is the visitor's email, from the form or the signed-in identity, so the person answers the visitor by replying. Without one, the email says the visitor left no address.
 - **The subject** is fixed text with the bot and the reason, such as "Handoff request from support: a complaint". Nothing the visitor typed goes into a header, and line breaks are removed from every header as a second guard.
-- **The body** lists the reason, who asked, the language and time, the handoff, conversation and visitor IDs (the visitor's is the pseudonym), the signed-in user, the contact details, and the summary and messages when `content` adds them. Your support inbox keeps it all. A message left [after a live chat nobody joined](#after-a-live-chat-nobody-joined) starts with "A visitor left a message after a live chat nobody joined." and names the missed chat's handoff ID on the line after its own.
+- **The body** lists the reason, who asked, the language and time, the handoff, conversation and visitor IDs (the visitor's is the pseudonym), the signed-in user, the contact details, and the summary and messages when `content` adds them. Your support inbox keeps it all. A message left [after a live chat nobody joined](#after-a-live-chat-nobody-joined) starts with "A visitor left a message after a live chat nobody joined." and names the missed chat's handoff ID on the line after its own. A report that opens a live chat the admin console answers starts with "A visitor is waiting in a live chat now.", then "Answer in the admin console: <url>" when `admin.console.live.url` is set ([In the admin console](#in-the-admin-console)).
 - **What askdare didn't write is marked.** Every line of the summary and of a message starts with `>`, and so does every line of a form field with more than one, so a visitor who types "Bot:" and an answer can't pass it off as the bot's. The contact details say that the visitor typed them and nobody verified them, unless they are only the signed-in user's own address.
 - **Plain text only.** askdare writes no HTML email, so nothing from the conversation can carry a hidden link or a tracking image.
 - **`send` must throw when the email wasn't sent,** or the visitor is told it was.
@@ -459,6 +460,7 @@ If either throws, the visitor sees the request as failed (or saved), though the 
 | `contact` | `Record<string, string \| boolean>` | The form's values by field name, or `{ email }` from a signed-in identity. Absent without either. |
 | `summary` | `string` | The model's note for the person, with `content: 'summary'` or `'transcript'`. Absent for the button, and when the model wrote none. |
 | `transcript` | `{ role, text }[]` | The visible messages of the conversation's latest history page, oldest first, with `content: 'transcript'` only: at most 50 messages and 64 KB, the oldest cut first. The same text the chat shows, after output checks. |
+| `live` | `{ url?: string }` | Set only in an app with `admin.console.live`, for a bot the console answers, when the request opens a live chat. The chat may still fail to open. `url` is `admin.console.live.url`. A bot with `answerIn: 'channel'` gets no `live`. See [In the admin console](#in-the-admin-console). |
 | `missedId` | `string` | Only on a message left [after a live chat nobody joined](#after-a-live-chat-nobody-joined): the `id` of that chat's request, so the team can put the two together. The message's own `id` differs. |
 
 What `content` adds:
@@ -501,6 +503,7 @@ What askdare keeps:
 - **With `afterMissed`, a live chat's `waiting` note** also holds its request's facts: its handoff ID, language, reason and trigger, and whether it carried an email. Never the email itself, an identity, a summary or anything the visitor wrote. The offer after a missed chat names that handoff ID again. The model reads both lines where notes reach it as stored, as in OpenAI's conversations. A provider that checks that a conversation is append-only gets fixed sentences instead.
 - **Counters** for the limits, with visitor IDs and IP addresses in their names, as for every [rate limit](privacy.md#ip-addresses).
 - **With an [admin store](admin.md),** a daily count per bot of handoffs by state. No conversation, visitor, reason or contact details.
+- **With `admin.console.live`,** an entry per live chat on the console's list, in the admin store: the bot, the conversation's ID, the target, the state, two times and the name of the colleague who answers. No text and no visitor's name ([Privacy](privacy.md#admin-store)).
 
 See [Privacy](privacy.md#handoffs-and-leads) for the list to put in your notice.
 
@@ -512,7 +515,7 @@ See [Privacy](privacy.md#handoffs-and-leads) for the list to put in your notice.
 
 ## Live chat
 
-With `handoff.live`, the request opens a live chat in your team's tool, such as a Slack thread, and a person can answer the visitor in the same window ([ADR-0044](adr/0044-live-chat.md)). The bot is silent from the moment the request reaches the team until the chat ends: two voices in one chat confuse visitors.
+With `handoff.live`, the request opens a live chat in your team's tool, such as a Slack thread, or in the admin console, and a person can answer the visitor in the same window ([ADR-0044](adr/0044-live-chat.md)). The bot is silent from the moment the request reaches the team until the chat ends: two voices in one chat confuse visitors.
 
 ```ts
 // askdare.config.ts
@@ -542,7 +545,21 @@ export const { GET, POST, DELETE } = createChatHandler({
 });
 ```
 
-`live: true` takes the defaults. A bot with `live` and a handler without `liveChannel` stops the route from loading, as a bot with handoff and no `onHandoff` does. One live channel serves every bot of the handler; a bot without `live` keeps using `onHandoff` when it is set, and the live channel's one-way post otherwise, so `liveChannel` alone covers one-way bots too.
+`live: true` takes the defaults. A bot with `live` needs a `liveChannel` or `admin.console.live` ([In the admin console](#in-the-admin-console)). With neither, the route doesn't load, as for a bot with handoff and no `onHandoff`. One live channel serves every bot of the handler; a bot without `live` keeps using `onHandoff` when it is set, and the live channel's one-way post otherwise, so `liveChannel` alone covers one-way bots too.
+
+`handoff.live` is `true` or an object. Its type is `LiveChatConfig`, from `@boldare/askdare`:
+
+| Option | Default | Range | What it decides |
+| --- | --- | --- | --- |
+| `waitMinutes` | 10 | 1 to 120 | How long a request waits for a person before it is `missed` |
+| `idleMinutes` | 30 | 1 to 240 | How long a chat may go without a message before it is `ended` |
+| `names` | `false` | `true` or `false` | Whether the visitor sees the person's name, else "Team" (`handoff.person`) |
+| `limits` | `{ perMinute: 10, perConversation: 200 }` | `perMinute` 1 to 60, `perConversation` 1 to 10,000 | The visitor's live messages ([While a person is asked or writing](#while-a-person-is-asked-or-writing)) |
+| `wholeConversation` | `false` | `true` or `{ maxMessages, maxCharacters }` | The earlier messages in the channel's thread ([The whole conversation](#the-whole-conversation)) |
+| `answerIn` | `'both'` | `'both'`, `'channel'` or `'console'` | Where a new chat opens ([Slack, the console or both](#slack-the-console-or-both)) |
+| `join` | `false` | `true` or `{ checkSeconds, notice }`. `checkSeconds` 5 to 60 or `false`, default 15. `notice` default `true` | Whether colleagues may join from the console though nobody asked ([Joining a chat nobody asked for](#joining-a-chat-nobody-asked-for)) |
+
+`join.checkSeconds` is how often the visitor's page looks for a colleague who joined. It isn't `admin.console.live.checkSeconds`, which is how often the console looks for chats and messages (3 to 15, default 5).
 
 ### The states
 
@@ -555,7 +572,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 Each change is a line in the conversation, where it happened: a small, muted line across the chat with its time (`notice`), after the message it followed. A person joining comes before their first reply, the end after the last message of the chat. The lines are kept in the conversation's history (`notices` on the message before them), so a reload shows the same lines in the same places, once each. Screen readers hear each new line once, in order with the replies it came with, and focus never moves. The name in a line is the person who wrote first (joined) or last (left), only for a bot with `names`; an idle timeout reads as the person leaving too. A one-way request's outcome still shows under the answer that asked (`HandoffStatus`), which shows nothing for these four states.
 
-If the channel can't open the chat, the request ends as `saved` (with `onLead` and a form) or `failed`, as a one-way handoff does. The timeouts need no scheduler: the server checks them whenever it reads the state, on `POST /live`, `POST /messages`, `POST /history` and every inbound event, and then tells the channel why the chat ended. A visitor ends a chat by starting a new conversation; the old one ends at its idle timeout.
+If the channel can't open the chat, the request ends as `saved` (with `onLead` and a form) or `failed`, as a one-way handoff does. A bot the admin console answers too opens for the console alone while someone takes chats ([When something fails](#when-something-fails)). The timeouts need no scheduler: the server checks them whenever it reads the state, on `POST /live`, `POST /messages`, `POST /history` and every inbound event, and then tells the channel why the chat ended. A visitor ends a chat by starting a new conversation; the old one ends at its idle timeout.
 
 ### While a person is asked or writing
 
@@ -647,6 +664,199 @@ export const { GET, POST, DELETE } = createChatHandler({
 - **Verified:** Slack's signature (HMAC-SHA256 over the raw body, constant-time) and a five-minute window on every request; a reply counts only in a thread whose request this app posted. The add-on logs only a setup mistake, once per Slack error code and with no message text: one that makes replies do nothing, such as a missing scope, and one that keeps `slackAvailability` from reading Slack, with no token or member ID.
 - **The whole conversation:** for a bot with `handoff.live.wholeConversation`, the earlier messages follow in the request's thread after the instructions, at about one post a second. Each post opens with a line of its own, and every message in it is escaped and quoted under Visitor, Bot or Team, as in the request ([The whole conversation](#the-whole-conversation)). No new Slack scope is needed.
 - **Within Slack's limits:** one `conversations.history` read per thread and instance to find a reply's chat, and one retry of a `429` within the ten seconds. See the README for [timing and limits](../packages/askdare-slack/README.md#limits-and-timing).
+- **Replies from the admin console:** for a bot answered in both places ([In the admin console](#in-the-admin-console)), a reply written in the console shows in the thread under "From the admin console", with the colleague's name only for a bot with `handoff.live.names`. Slack's event for that post is dropped, so the reply never reaches the visitor twice.
+
+### In the admin console
+
+With `admin.console.live`, your team answers live chats in the [admin console](admin.md), with nothing else installed ([ADR-0055](adr/0055-live-chat-from-the-console.md)). The chat happens in the conversation, as with Slack: the console is another way into it. Nothing changes for the visitor.
+
+#### Ten minutes, locally
+
+Start from the console's [Try it locally](admin.md#try-it-locally): `ADMIN_SECRET` in `.env.local` and the memory admin store. Give a bot live chat:
+
+```ts
+// askdare.config.ts
+defineBot({
+  id: 'support',
+  // …
+  handoff: { live: true },
+});
+```
+
+Then turn live chat on in the console:
+
+```ts
+// app/api/chat/[...path]/route.ts
+import { memoryAdminStore } from '@boldare/askdare';
+import { createChatHandler } from '@boldare/askdare/next';
+import { bots } from '../../../../askdare.config';
+
+export const maxDuration = 300;
+
+export const { GET, POST, DELETE } = createChatHandler({
+  bots,
+  admin: { store: memoryAdminStore(), console: { live: true } },
+});
+```
+
+1. Restart `npm run dev`, open http://localhost:3000/api/chat/admin and sign in with the secret. **Live** is the first view.
+2. Turn **Taking chats** on. With no notice and no channel, `offer` is `'open'`. A person is offered only while someone takes chats. Otherwise the visitor reads that nobody is available.
+3. In another window, open http://localhost:3000 and ask the bot something. Once it has answered, press **Talk to a person**. The button shows only after the first answer.
+4. The chat shows in the Live view. Open it and answer. Your reply shows in the visitor's window.
+5. Press **End chat**. The bot answers again.
+
+#### For production
+
+- **A shared admin store,** Postgres or Upstash ([Choose an admin store](admin.md#1-choose-an-admin-store)). The memory store keeps the list and who takes chats per instance, so `doctor` fails it outside development.
+- **A notice,** so that the team hears of a chat while nobody has the console open, and `url`, the page where they open it.
+- **`allow`** with each colleague's role and bots, and their names in the sign-in token ([Sign in](admin.md#3-sign-in)).
+
+```ts
+// lib/chat.ts
+import { createChatHandler, emailHandoff } from '@boldare/askdare/next';
+import { postgresAdminStore } from '@boldare/askdare-postgres';
+import nodemailer from 'nodemailer';
+import { bots } from '../askdare.config';
+
+const transport = nodemailer.createTransport(process.env.SMTP_URL);
+
+export const chat = createChatHandler({
+  bots,
+  // With no liveChannel, the notice: it tells the team that a visitor waits.
+  onHandoff: emailHandoff({
+    to: 'support@example.com',
+    from: 'chat@example.com',
+    send: async ({ to, from, replyTo, subject, text }) => {
+      await transport.sendMail({ to: [to].flat(), from, replyTo, subject, text });
+    },
+  }),
+  admin: {
+    store: postgresAdminStore(),
+    console: {
+      allow: {
+        user_anna: 'owner',
+        user_tom: { role: 'reviewer', bots: ['support'] },
+      },
+      live: { url: 'https://example.com/internal/askdare' },
+    },
+  },
+});
+```
+
+#### The console's options
+
+`admin.console.live` is `true`, `false` or an object. Its type is `ChatHandlerAdminConsoleLiveOptions`, from `@boldare/askdare/next`.
+
+| Option | Default | Range | What it decides |
+| --- | --- | --- | --- |
+| `role` | `'reviewer'` | `'reviewer'`, `'developer'` or `'owner'` | The least role that may answer |
+| `notify` | `onHandoff` for a bot the `liveChannel` doesn't answer, else nothing | a function such as `emailHandoff()`, or `false` | Who hears that a visitor waits |
+| `url` | none | `https:` with a host, at most 2,048 characters, no whitespace, no user name or password | The link in the notice |
+| `offer` | `'always'` for a bot the channel answers or that has a notice, else `'open'` | `'always'` or `'open'` | Whether a person is offered only while someone takes chats |
+| `checkSeconds` | 5 | whole, 3 to 15 | How often the Live view polls while a chat is open |
+| `sessionHours` | 8 | whole, 1 to 24, or `false` | How long someone who may answer stays signed in while the console is open |
+| `onAction` | none | a function | Who joined, replied, ended, marked done or saved settings, never the text |
+| `settings` | off | `true` or `{ role, fields }` | Each bot's live chat settings in the console ([Turn on the console](admin.md#2-turn-on-the-console)) |
+
+`true` takes every default, and `false` turns it off. An unknown key or a value out of range stops the route with a `TypeError` that names the option.
+
+**`notify`** gets the same report as `onHandoff`, contact details included, with the same 10 seconds. Without a channel that answers the bot, it runs before the chat opens. Where the channel answers too, it runs beside the channel's `open()`, so it also hears of a chat the channel fails to open. An explicit `notify` or `offer` applies to every bot. `notify` also gets a message left while nobody is available when nothing else takes it: no `onLead`, no `onHandoff`, and no channel that answers the bot.
+
+**`url`** goes into the report as `live.url` ([What `onHandoff` receives](#what-onhandoff-receives)). It is your own setting, never taken from the request's `Host`. Each transport uses it in its own way:
+
+- `emailHandoff()` prints it under "A visitor is waiting in a live chat now." ([Email](#email)).
+- `webhookHandoff()` sends the whole report as JSON, `live` included.
+- `hubspotHandoff()` and `zendeskHandoff()` ignore `live`. As the notice, they open a ticket for every chat, answered or not. Pass another function as `notify`, or `false`, to avoid that.
+
+**`offer: 'open'`** offers a person only while someone who may answer the bot takes chats:
+
+- **Taking chats** starts off in every tab. Turned on, the console marks it at once and then every minute, and the mark lapses after three minutes. So a closed laptop stops counting, and the view says on return how long it was away.
+- Availability is asked again when a handoff form is sent, which can be long after it was shown. If nobody takes chats by then, the form is kept as a message.
+- The bot's `handoff.available` must agree too, so office hours and `slackAvailability` keep working.
+- With either value, a person is offered only while the admin store answers within two seconds and the bot has fewer than 200 open chats.
+- `handoff.unavailable` still needs `handoff.available`: the console doesn't stand in for it ([While nobody is available](#while-nobody-is-available)).
+
+**`checkSeconds`** sets the console's poll while a chat is open in the Live view. Otherwise the poll runs every 15 seconds. A browser may slow the timers of a hidden tab, so a console in the background can notice a chat later. What the polls cost is in [Costs](costs.md#handoff-and-forms).
+
+**`sessionHours`** keeps someone who may answer signed in while the console is open, so that a half-written reply isn't lost. The page renews the 15-minute session token until `sessionHours` after sign-in. `false` keeps 15 minutes and no renewal. See [Sign in](admin.md#3-sign-in).
+
+#### Slack, the console or both
+
+With a `liveChannel` and `admin.console.live`, each bot's `handoff.live.answerIn` says where its new chats open ([ADR-0057](adr/0057-live-chat-settings-in-the-console.md)):
+
+| `answerIn` | The app has a channel only | The app has the console only | The app has both |
+| --- | --- | --- | --- |
+| `'both'` (default) | A thread in the channel. The channel answers | A chat in the console. The console answers | A thread in the channel and an entry in the console. Either answers, also in turns |
+| `'channel'` | A thread in the channel. The channel answers | Refused at startup | A thread in the channel. Only the channel answers |
+| `'console'` | Refused at startup | A chat in the console. The console answers | A chat in the console. Nothing reaches the channel |
+
+- **With both,** a reply from the console is stored first, then posted to the thread through the channel's `post` ([Your own live channel](#your-own-live-channel)), so the team in Slack sees it.
+- **`'console'`** sends nothing to the channel: no request, no visitor's message, no reply. It takes the `notify` and `offer` defaults of an app without a channel.
+- **`'channel'`** keeps the chat off the console's list, and the console's actions refuse it. Its conversation stays in the Conversations review.
+- **An open chat stays where it began.** The value counts when a request is made.
+
+With `settings`, the people who answer can change `answerIn` in the console, among places the code has set up ([Turn on the console](admin.md#2-turn-on-the-console)).
+
+#### Who answers, and their names
+
+Whoever may answer signs in to the console as for the rest of it ([Sign in](admin.md#3-sign-in)), with a role of at least `role` on the bot ([Roles](admin.md#roles)). A `reviewer` answers by default. Set `role: 'developer'` for a team whose reviewers only read.
+
+A colleague's name comes from the `name` claim of the identity token your app signs. The visitor sees it only for a bot with `handoff.live.names`, and otherwise "Team" (`handoff.person`). Colleagues always see in the console who answers. Someone signed in with `ADMIN_SECRET` has no name.
+
+#### Replying
+
+- **The text** is Markdown, rendered through the chat's sanitizer as the bot's answers are.
+- **At most 4,000 UTF-16 code units.** A longer text is refused, never cut.
+- **60 replies a minute** per user.
+- **The answers** are `stored`, `ended` (the chat is over), `deleted` (the visitor deleted the conversation) and `busy`. In every case but `stored`, the text stays in the field.
+- **A resend** with the same ID after a lost connection stores once. A reply cut off by its 10 seconds after it was written may be stored twice.
+- **A second person** is asked to confirm before their first reply to a chat someone else answers, and isn't blocked: a colleague who left must not hold a visitor.
+- **On OpenAI's store,** which keeps no versions, a reply at the very moment a chat ends can land after the end.
+
+#### When something fails
+
+- **A notice that throws or times out** reaches `onError`. The chat still opens if someone takes chats. Otherwise the request ends as `saved` (with `onLead` and a form) or `failed`.
+- **When the channel can't open a thread,** the chat opens for the console alone if someone takes chats. Otherwise it fails as before.
+- **An admin store that fails,** or takes over two seconds to say who takes chats, counts as nobody, also with `offer: 'always'`. `onError` hears the error's class name.
+- **At 200 open chats** a bot counts as nobody, and `onError` hears the bot's ID.
+
+#### Refused at startup
+
+Each message names the options:
+
+- `admin.console.live` without `admin.store`, or with a store without `liveChats`.
+- `settings` with a store without `liveSettings`.
+- A channel named `console`.
+- `answerIn: 'channel'` without a `liveChannel`, and `'console'` without `admin.console.live`.
+- Where only the console answers a bot: `wholeConversation`, a handoff form with no notice, and a form for a message while nobody is available with nothing to receive it.
+- `join` without `admin.console.live`, and `join` with `answerIn: 'channel'`.
+
+**Warned at startup and in `doctor`:** no bot with `handoff.live`, every live bot on `'channel'`, and no user in `allow` with `role` or a higher one on a bot the console answers. **In `doctor` only:** a warning for a channel without `post()` when a bot is answered in both places, and a failure for the memory admin store outside development.
+
+#### It turns the admin store on
+
+`admin.console.live` needs `admin.store`, which then also records turns and ratings ([What the admin store keeps](admin.md#what-the-admin-store-keeps)). The list of live chats holds no text: see [Privacy](privacy.md#admin-store) for what it keeps, and [Costs](costs.md#handoff-and-forms) for what the polls cost on each store.
+
+#### Joining a chat nobody asked for
+
+Watching a conversation and stepping in ([ADR-0055](adr/0055-live-chat-from-the-console.md), decision 8):
+
+```ts
+// askdare.config.ts
+defineBot({
+  id: 'support',
+  // …
+  handoff: { live: { join: true } }, // or { checkSeconds: 30, notice: true }
+});
+```
+
+- **`handoff.live.join`** is `true` or `{ checkSeconds, notice }`, off by default. It needs `admin.console.live` and `handoff.live`.
+- **In the Conversations review,** **Join chat** shows for a user who may answer, while the conversation was active in the last 10 minutes and no chat waits or goes on. The first message joins. The Live view then opens on the chat.
+- **While an answer streams,** the join answers `busy`. The page sends it again every 3 seconds for up to 3 minutes.
+- **It isn't a handoff:** no count, no `onHandoff` or `notify`, and neither `available` nor who takes chats is asked.
+- **The visitor's page** looks for a colleague every `join.checkSeconds` ([While a person is asked or writing](#while-a-person-is-asked-or-writing)). With `notice` on, the AI notice says "People from our team can read this chat and join it." (`handoff.joinNotice`).
+- **On OpenAI's store** without `admin.transcripts`, Join chat shows only in a conversation's first 10 minutes, since that store keeps no message times.
+- **The AI SDK and AG-UI add-ons** carry no live chat, so such a bot leaves `join` off.
 
 ### Your own live channel
 
@@ -672,6 +882,10 @@ const channel: LiveChannel = {
   async earlier(target, { report, messages, omitted, active }, signal) {
     // Post the messages your request didn't show, asking active() before each post.
   },
+  // Optional: shows the admin console's replies in the thread, for a bot answered in both places.
+  async post(target, { text, name, at }, signal) {
+    // Escape as in send, and never present the post as the visitor's.
+  },
   async receive(request) {
     // Verify the vendor's signature and timestamp; throw when they don't match.
     return { response: new Response(null, { status: 200 }), events: [] };
@@ -687,6 +901,8 @@ const channel: LiveChannel = {
   - Escape and mark every text as `send` must, and never start a post with text the visitor could have typed.
   - Call `active()` before each post, and stop quietly when it is false: the chat is over, or the conversation is gone. It throws when the store can't be read.
   - When a post fails, `active()` throws or `signal` aborts, say once in the thread that earlier messages are missing, if the vendor still takes a post, then throw.
+- **`post`** shows a reply written in the [admin console](#in-the-admin-console) in the thread. askdare calls it after the reply is stored, with 10 seconds. `name` is the colleague's, only for a bot with `handoff.live.names`. Escape `text` and `name` as `send` requires, and never present the post as the visitor's. A throw reaches `onError` by its class name, and the reply stays stored. Without `post`, the thread doesn't show the console's replies, and `doctor` warns when a bot is answered in both places.
+- **With `admin.console.live`,** the channel name `console` and targets that start with `console:` are reserved for the console's own chats. The route refuses to load with a channel named `console`, and an `open()` that returns a `console:` target counts as failed.
 - **`receive`** gets every request to `POST <basePath>/handoff/<name>`, which has none of the chat's checks: it is the only thing that authenticates the vendor. The body is at most 64 KB, and requests are limited per IP. Return the vendor's response at once; askdare applies the events after it (`after()` on Next.js), at most 20 a request.
 - **An event** is `{ kind: 'message', ref, id, target, text, name?, avatar? }` or `{ kind: 'end', ref, id, target }`. `ref` is the sealed reference `open()` got, `target` the one `open()` returned, and `id` the vendor's event ID: each is applied once in 10 minutes, so retries are safe. `text` is plain Markdown, cut at 4,000 UTF-16 code units (JavaScript's `length`).
 - **An event for a chat that is over,** or whose conversation was deleted, gets `close(target, 'gone')` once, so the person learns the visitor has gone.
@@ -697,13 +913,14 @@ const channel: LiveChannel = {
 
 ## Texts and styling
 
-- **Texts:** `handoff.button`, `handoff.connecting`, `handoff.sent`, `handoff.sentTo`, `handoff.saved`, `handoff.unavailable`, `handoff.unavailableTitle`, `handoff.failed` and `handoff.limited`, and for live chat `handoff.waiting`, `handoff.asked`, `handoff.joined`, `handoff.joinedName`, `handoff.live`, `handoff.ended`, `handoff.endedName`, `handoff.missed` and `handoff.person`, in every built-in language. Override them with `widget.texts` ([Texts](texts.md)).
+- **Texts:** `handoff.button`, `handoff.connecting`, `handoff.sent`, `handoff.sentTo`, `handoff.saved`, `handoff.unavailable`, `handoff.unavailableTitle`, `handoff.failed` and `handoff.limited`, and for live chat `handoff.waiting`, `handoff.asked`, `handoff.joined`, `handoff.joinedName`, `handoff.live`, `handoff.ended`, `handoff.endedName`, `handoff.missed` and `handoff.person`, and for joining `handoff.joinNotice`, in every built-in language. Override them with `widget.texts` ([Texts](texts.md)).
 - **Parts:** `handoff` (the button), `handoff-status` (with `data-state`) and `handoff-link` (your `unavailable.link`), plus the [form's parts](forms.md#texts-and-styling). A person's message has `data-author="person"` on its `message` part, `author` for the label over it, and an `avatar` with `data-author="person"`. The lines are `notice` (with `data-state`), with their time in `notice-time`; the notice under the field has `data-state="live"` while a person writes ([Styling](styling.md)). By default the live chat's messages show times too, in `message-time`, with `day` separators (`widget.times`, [Message times](styling.md#message-times)). They take the theme's muted text and border colours.
 - **In your own markup:** `HandoffButton`, `HandoffStatus`, `MessageNotices` and `MessageAuthor` from `@boldare/askdare/react`, and `actions.handoff()` ([React](react.md#handoff-and-forms)). `useMessage()` has `author`, `name`, `avatar` and `notices` on a message, and `handoffMessage` and `handoffLink` with your words while nobody is available. `useChat().state.handoffOffered` says whether the server last said a person is offered.
 
 ## Check it
 
-- Run the app and `npx @boldare/askdare doctor`: each bot with handoff lists "Handoff is on, and onHandoff receives the requests.", or, with live chat, "Live chat is on, through the live channel …"
+- Run the app and `npx @boldare/askdare doctor`: each bot with handoff lists "Handoff is on, and onHandoff receives the requests.", or, with live chat, where its chats are answered: "Live chat is on, through the live channel …", "Live chat is on, answered from the admin console.", "Live chat is on, answered through the live channel … and the admin console.", or, with `answerIn`, a line that names the one place and the option.
+- With `admin.console.live`, open the console, turn **Taking chats** on, press **Talk to a person** in the chat and answer from the **Live** view. The reply shows in the chat, and **End chat** brings the bot back.
 - Press the headset button (**Talk to a person**) and send the form. Your receiver or inbox gets the request, and the chat says "Done…".
 - To see the other states, make `available` return `false` (a message to leave), or point `url` at a receiver that answers `500` (`saved` with `onLead`, otherwise `failed`).
 - `onError` receives every failed delivery, by the error's class name.

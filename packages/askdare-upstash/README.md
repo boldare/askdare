@@ -102,6 +102,8 @@ Every dashboard query is answered from counters, sorted sets and summaries kept 
 
 Each bot's live chat settings from the admin console (`admin.console.live.settings`) live in one hash, `<prefix>admin:live:settings`, with a field per bot, no expiry and no visitor's data.
 
+With `admin.console.live`, the list of live chats is the hash `<prefix>admin:live`, with a field per conversation and no message text, and who takes chats is the hash `<prefix>admin:live:attend`. Each mark that keeps a late write out, after a chat leaves the list or its conversation is deleted, is a key of its own under `<prefix>admin:live:m:`, which expires in an hour. No key name holds a conversation ID.
+
 Daily totals are kept per bot, prompt version and model, and the conversation and rating lists have a per-version index beside the per-bot one, so the dashboard filters every view by version.
 
 **Upgrading from 0.3** (askdare 0.7): there is nothing to run. Daily totals recorded before read as the `default` version. The lists filter by version from the upgrade on: conversations and ratings recorded before show without a version filter, and a conversation recorded before joins its version's list at its next record.
