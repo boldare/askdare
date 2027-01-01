@@ -623,6 +623,30 @@ describe('a person who joined though nobody asked (ADR-0055, decision 8)', () =>
     const after = applyLive(over, { state: 'live', messages: [person('p2', 'Eva')] }, watching);
     expect(lines(after)).toEqual(['p1:live:Eva']);
     expect(liveChat(after)).toBe('live');
+    // On the bot's newest answer, where a reload puts it, not on the first chat's reply.
+    expect(after.map(({ id, handoff }) => [id, handoff])).toEqual([
+      ['u1', undefined],
+      ['a1', 'live'],
+      ['p1', undefined],
+      ['p2', undefined],
+    ]);
+  });
+
+  it('takes the reply that carries the first chat’s state, so the newest state is the new chat’s', () => {
+    const over = [
+      message('a1'),
+      message('u1', { role: 'user' }),
+      { ...fromHistory(person('p1', 'Tom')), handoff: 'ended' as const },
+    ];
+    const after = applyLive(over, { state: 'live', messages: [person('p2', 'Eva')] }, watching);
+    expect(after.map(({ handoff }) => handoff)).toEqual([undefined, undefined, 'live', undefined]);
+    expect(liveChat(after)).toBe('live');
+  });
+
+  it('takes a person’s reply when the page shows no answer of the bot', () => {
+    const replies = [fromHistory(person('p1', 'Tom')), message('u1', { role: 'user' })];
+    const after = applyLive(replies, { state: 'live', messages: [person('p2')] }, watching);
+    expect(after.map(({ handoff }) => handoff)).toEqual(['live', undefined, undefined]);
   });
 });
 

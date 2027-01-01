@@ -273,6 +273,34 @@ describe('the reads before a chat', () => {
     expect(reads()).toHaveLength(14);
   });
 
+  it('counts the ten minutes again from a read that brought a message, whatever its time', async () => {
+    const at = Date.now();
+    let brought = false;
+    const { store, reads } = await ready(
+      {
+        history: answered(),
+        // A colleague joined and ended between two reads: the read nine minutes in brings it all.
+        live: () => {
+          const late = Date.now() >= at + 9 * MINUTE && !brought;
+          brought ||= late;
+          return {
+            state: 'ended',
+            messages: late ? [{ ...person('p1', 'Sorry, wrong chat.'), at }] : [],
+            after: 'c1',
+          };
+        },
+      },
+      joining(60),
+    );
+    await vi.advanceTimersByTimeAsync(9 * MINUTE);
+    expect(reads()).toHaveLength(9);
+    expect(store.getSnapshot().messages.at(-1)).toMatchObject({ id: 'p1', at });
+    await vi.advanceTimersByTimeAsync(9 * MINUTE);
+    expect(reads()).toHaveLength(18);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(reads()).toHaveLength(18);
+  });
+
   it('goes to the 3 s reads once a person joined', async () => {
     const { store, reads } = await ready(
       {
@@ -328,6 +356,24 @@ describe('a person who joined though nobody asked', () => {
     await vi.advanceTimersByTimeAsync(3 * SECOND);
     expect(reads()).toHaveLength(4);
     expect(lines(store.getSnapshot().messages)).toHaveLength(3);
+  });
+
+  it('adds no joined line on the read after a load: the chat is on an older page, line included', async () => {
+    const { store, reads } = await ready(
+      {
+        historyPage: (before) => ({
+          messages: before ? [] : answered(),
+          ...(before ? {} : { before: 'older' }),
+        }),
+        live: () => ({ state: 'live', messages: [], after: 'c1' }),
+      },
+      testConfig({ handoff: true, liveJoin: { checkSeconds: 15 } }),
+    );
+    await settle();
+    expect(reads()).toHaveLength(1);
+    const { messages } = store.getSnapshot();
+    expect(messages.at(-1)).toMatchObject({ id: 'h2', handoff: 'live' });
+    expect(lines(messages)).toEqual([]);
   });
 
   it('shows the joined line after a 409 hand-over, also with checkSeconds: false', async () => {

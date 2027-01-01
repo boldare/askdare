@@ -747,6 +747,22 @@ describe('a chat a colleague joined though nobody asked (ADR-0055, decision 8)',
     expect(lines(page)).toEqual(['waiting', 'missed', 'live:Tom']);
   });
 
+  it('keeps the state of a chat that waits on the answer that asked, past a newer answer', () => {
+    const later: StoredItem = { ...answer, id: 'itm_b' };
+    const items = [
+      user,
+      answer,
+      liveStateNote('waiting', AT, CONSOLE),
+      { ...user, id: 'itm_v' },
+      later,
+      ...joined(AT + 60_000, 'Tom here.', 'Tom'),
+    ];
+    const page = historyPageFromItems(items, { names: true });
+    expect(
+      page.messages.flatMap(({ id, handoff }) => (handoff ? [[id, handoff.state]] : [])),
+    ).toEqual([['itm_a', 'live']]);
+  });
+
   it('names the person in the line only with names', () => {
     const named = [user, answer, ...joined(AT, 'Hi.', 'Tom')];
     const page = historyPageFromItems(named, { names: false });

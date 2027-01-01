@@ -592,6 +592,30 @@ describe('the review offers Join chat', () => {
     expect(distant.body).not.toHaveProperty('join');
   });
 
+  it('never when the read of the chat’s state fails, and shows the review all the same', async () => {
+    let down = false;
+    const handler = makeHandler({
+      transcripts: true,
+      conversations: {
+        ...conversations,
+        page: async (...args) => {
+          if (down) throw new Error('down');
+          return conversations.page(...args);
+        },
+      },
+    });
+    const visitor = await converse(handler);
+    const token = await signInAs(handler, 'reviewer');
+    const reference = await referenceOf(token, visitor.conversationId);
+    const review = () => ask(handler, token, 'conversation', { conversation: reference });
+    expect((await review()).body.join).toBe(true);
+    down = true;
+    const failed = await review();
+    expect(failed.status).toBe(200);
+    expect(failed.body.transcript).toHaveLength(1);
+    expect(failed.body).not.toHaveProperty('join');
+  });
+
   it("never for a bot without join, or the playground's or eval's conversations", async () => {
     const handler = makeHandler();
     const token = await signInAs(handler, 'owner');
