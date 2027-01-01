@@ -1513,7 +1513,13 @@ input[aria-invalid="true"] {
 }
 
 .ac-reviewing {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* Beside a review, the row's button stays in view without scrolling the table. */
+.ac-reviewing .ac-table th,
+.ac-reviewing .ac-table td {
+  padding-inline: 8px;
 }
 
 .ac-table-card {

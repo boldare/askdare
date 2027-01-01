@@ -91,7 +91,7 @@ const NOTE: Readonly<Record<string, string>> = {
   max_steps: 'The answer stopped at the step limit.',
   max_output_tokens: 'The answer stopped at the output token limit.',
   timeout: 'The answer timed out.',
-  content_filter: 'OpenAI’s content filter stopped the answer.',
+  content_filter: 'The provider’s content filter stopped the answer.',
   aborted: 'The visitor stopped the answer.',
 };
 

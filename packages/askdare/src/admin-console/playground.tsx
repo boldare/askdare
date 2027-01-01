@@ -13,7 +13,7 @@ const STOPPED: Readonly<Record<string, string>> = {
   max_steps: 'The answer stopped at the bot’s step limit (limits.maxSteps).',
   max_output_tokens: 'The answer stopped at the output token limit (limits.maxOutputTokens).',
   timeout: 'The answer timed out (limits.turnTimeoutMs).',
-  content_filter: 'OpenAI’s content filter stopped the answer.',
+  content_filter: 'The provider’s content filter stopped the answer.',
   aborted: 'The answer was stopped.',
 };
 
