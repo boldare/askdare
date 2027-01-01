@@ -273,6 +273,21 @@ export interface LiveChatConfig {
    * up stops the route from loading. A chat keeps the place it opened in.
    */
   readonly answerIn?: 'both' | 'channel' | 'console';
+  /**
+   * A colleague who may answer the bot's live chats can join a conversation from its review in the
+   * admin console, though the visitor never asked for a person (ADR-0055, decision 8). Needs
+   * `admin.console.live`, and the route refuses to load with `answerIn: 'channel'`. `true` is
+   * `{ checkSeconds: 15, notice: true }`. Default `false`.
+   */
+  readonly join?: boolean | LiveJoin;
+}
+
+/** A person from the team may join a conversation nobody asked for (ADR-0055, decision 8). */
+export interface LiveJoin {
+  /** How often an open chat looks for a person who joined, in seconds: 5 to 60, or `false` for never. Default 15. */
+  readonly checkSeconds?: number | false;
+  /** Adds a sentence to the AI notice saying that the team can read the chat and join it. Default `true`. */
+  readonly notice?: boolean;
 }
 
 /**
@@ -299,6 +314,8 @@ export interface ResolvedLiveChat {
     | undefined;
   /** Absent for `'both'`. */
   readonly answerIn?: 'channel' | 'console' | undefined;
+  /** Off when undefined. */
+  readonly join: { readonly checkSeconds: number | false; readonly notice: boolean } | undefined;
 }
 
 /**
@@ -1012,6 +1029,18 @@ const definitionShape = z.object({
                     .optional(),
                   // Checked in `definitionSchema`: a failed enum inside these unions loses its path.
                   answerIn: z.unknown().optional(),
+                  join: z
+                    .union([
+                      z.boolean(),
+                      z
+                        .object({
+                          // Checked in `definitionSchema`, so a failure keeps the option's path.
+                          checkSeconds: z.unknown().optional(),
+                          notice: z.unknown().optional(),
+                        })
+                        .strict(),
+                    ])
+                    .optional(),
                 })
                 .strict(),
             ])
@@ -1247,6 +1276,9 @@ const ANSWER_IN: readonly NonNullable<LiveChatConfig['answerIn']>[] = [
   'console',
 ];
 
+const wholeFrom = (value: unknown, min: number, max: number): boolean =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+
 const definitionSchema = definitionShape.superRefine((definition, context) => {
   checkVersions(definition, context);
   const { handoff } = definition;
@@ -1275,6 +1307,24 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
       path: ['handoff', 'live', 'answerIn'],
       message: "must be 'both', 'channel' or 'console'",
     });
+  }
+  const join = typeof live === 'object' ? live.join : undefined;
+  if (typeof join === 'object') {
+    const { checkSeconds, notice } = join;
+    if (checkSeconds !== undefined && checkSeconds !== false && !wholeFrom(checkSeconds, 5, 60)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['handoff', 'live', 'join', 'checkSeconds'],
+        message: 'must be a whole number from 5 to 60, or false',
+      });
+    }
+    if (notice !== undefined && typeof notice !== 'boolean') {
+      context.addIssue({
+        code: 'custom',
+        path: ['handoff', 'live', 'join', 'notice'],
+        message: 'must be true or false',
+      });
+    }
   }
   if (typeof handoff === 'object' && handoff.unavailable) {
     for (const issue of unavailableIssues(handoff, definition.forms ?? [])) {
@@ -1453,6 +1503,16 @@ function resolveLive(live: HandoffConfig['live']): ResolvedLiveChat | undefined 
     ...(options.answerIn === 'channel' || options.answerIn === 'console'
       ? { answerIn: options.answerIn }
       : {}),
+    join: resolveJoin(options.join),
+  });
+}
+
+function resolveJoin(join: LiveChatConfig['join']): ResolvedLiveChat['join'] {
+  if (join === undefined || join === false) return undefined;
+  const options: LiveJoin = join === true ? {} : join;
+  return Object.freeze({
+    checkSeconds: options.checkSeconds ?? 15,
+    notice: options.notice ?? true,
   });
 }
 

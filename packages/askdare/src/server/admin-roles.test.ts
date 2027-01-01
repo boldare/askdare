@@ -62,6 +62,7 @@ describe('actionRole (ADR-0055)', () => {
       'live-done',
       'live-attend',
       'renew',
+      'live-join',
     ]);
     for (const action of LIVE_ACTIONS) {
       expect(actionRole(action, undefined)).toBeUndefined();
@@ -71,7 +72,7 @@ describe('actionRole (ADR-0055)', () => {
   });
 
   it('gives no role to an unknown action, or to a name from the prototype', () => {
-    for (const action of ['dashboard', 'live-join', 'toString', '__proto__', '']) {
+    for (const action of ['dashboard', 'live-mirror', 'toString', '__proto__', '']) {
       expect(actionRole(action, 'reviewer')).toBeUndefined();
     }
   });

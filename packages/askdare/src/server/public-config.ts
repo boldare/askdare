@@ -33,8 +33,14 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
   } = bot.widget;
   const resolved = view.theme ?? theme;
   const unavailable = bot.handoff?.unavailable;
+  const join = bot.handoff?.live?.join;
   const locale = view.locale ?? (widget.locale === 'auto' ? 'en' : widget.locale);
-  const texts = textsFor(locale, widgetTexts(bot.widget, locale));
+  const own = textsFor(locale, widgetTexts(bot.widget, locale));
+  // Visitors learn before they write that the team can read the chat and join it (ADR-0054,
+  // decision 1). The server adds it, so it costs the bundles nothing.
+  const texts = join?.notice
+    ? { ...own, 'disclosure.text': `${own['disclosure.text']} ${own['handoff.joinNotice']}` }
+    : own;
   return {
     protocolVersion: PROTOCOL_VERSION,
     basePath,
@@ -79,6 +85,13 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
             hidesButton: unavailable.hide !== false,
             ...(unavailable.afterMissed ? { afterMissed: true as const } : {}),
           },
+        }
+      : {}),
+    // Only how often the chat looks for a person who joined. The rest stays on the server.
+    ...(join
+      ? {
+          liveJoin:
+            typeof join.checkSeconds === 'number' ? { checkSeconds: join.checkSeconds } : {},
         }
       : {}),
     ...(bot.voice ? { voice: { maxSeconds: bot.voice.maxSeconds } } : {}),

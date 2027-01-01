@@ -251,6 +251,13 @@ function Console(props: { readonly session: SessionView; readonly onSignOut: () 
             canDelete={can(role, 'owner')}
             languages={languagesOf(config)}
             times={session.times}
+            onLive={
+              poll &&
+              ((chat) => {
+                go('Live');
+                poll.open(chat?.target, chat);
+              })
+            }
           />
         )}
         {view === 'Dashboard' && dashboardScript && dashboardStyle && (

@@ -26,4 +26,17 @@ describe('the console for the end-to-end tests', () => {
     // Without an API key the handler answers 503, which is its own answer and not the route's.
     expect((await GET(new Request(URL_OF))).status).not.toBe(404);
   });
+
+  it('lets colleagues join the chats of the spec’s bots, never of the visual tests’ bot', async () => {
+    vi.stubEnv('ASKDARE_E2E_CONSOLE', '1');
+    vi.stubEnv('ASKDARE_MODEL', 'test-model');
+    const config = async (bot: string) => {
+      const response = await GET(new Request(`https://example.com/api/e2e-console/config/${bot}`));
+      expect(response.status, bot).toBe(200);
+      return (await response.json()) as { liveJoin?: unknown };
+    };
+    expect((await config('console-desktop')).liveJoin).toEqual({ checkSeconds: 5 });
+    expect((await config('console-phone')).liveJoin).toEqual({ checkSeconds: 5 });
+    expect(await config('console-visual')).not.toHaveProperty('liveJoin');
+  });
 });

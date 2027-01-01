@@ -16,6 +16,8 @@ export const drafts: Map<string, Draft> = new Map();
 export const joined: Set<string> = new Set();
 /** Chats taken off the list here, by target and opening time, as a target may open again. */
 export const dropped: Set<string> = new Set();
+/** What the Live view says once it shows next, such as that a message from a review was sent. */
+export const next: { said?: string | undefined } = {};
 
 export const dropKey = (chat: { readonly target: string; readonly openedAt: number }): string =>
   `${chat.openedAt} ${chat.target}`;
@@ -24,4 +26,5 @@ export function forgetAll(): void {
   drafts.clear();
   joined.clear();
   dropped.clear();
+  next.said = undefined;
 }

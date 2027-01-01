@@ -60,6 +60,7 @@ import { explain } from './explain';
 import type { HandlerConfig } from './handler';
 import type { Handoffs, HandoffVisitor } from './handoff';
 import { assertSameOrigin, bearerToken, errorResponse, jsonResponse, readJson } from './http';
+import { isActive } from './live';
 import {
   allowedPlaces,
   type ConsoleLiveSettings,
@@ -188,6 +189,15 @@ const liveReplyBody = liveChatBody.extend({
   // `reply` in live.ts checks the 4,000 characters after cleaning the text.
   text: z.string().max(16_000),
 });
+/** The first message of a chat joined from a review (ADR-0055, decision 8), as a reply's. */
+const liveJoinBody = z
+  .object({
+    reference: liveReference,
+    id: z.string().min(16).max(64),
+    // `join` in live.ts checks the 4,000 characters after cleaning the text.
+    text: z.string().max(16_000),
+  })
+  .strict();
 const liveAttendBody = z.object({ taking: z.boolean() });
 const renewBody = z.object({});
 const liveSettingsBody = z.object({}).strict();
@@ -221,6 +231,8 @@ const OVERDUE_DEADLINE_MS = 5_000;
 const ATTEND_MS = 180_000;
 /** The live list's entries one read gives at most. */
 const LIVE_LIST_LIMIT = 100;
+/** A review offers Join chat for a conversation active this recently (ADR-0055, decision 8). */
+const JOIN_WITHIN_MS = 10 * 60_000;
 
 /** What the console's doctor streams while it runs: the shared store checks, then each bot's own. */
 export type DoctorProgress =
@@ -1120,9 +1132,9 @@ export function createAdminConsole(
   };
 
   /**
-   * The conversation store's latest history page, the visitor's messages to a person on it, and
-   * whether the playground made the conversation (its owner is an admin). Undefined for an unknown
-   * conversation.
+   * The conversation store's latest history page, the visitor's messages to a person on it,
+   * whether the playground made the conversation (its owner is an admin), and the store's answer
+   * about it. Undefined for an unknown conversation.
    */
   const readHistory = async (
     id: string,
@@ -1134,6 +1146,7 @@ export function createAdminConsole(
         readonly messages: readonly HistoryMessage[];
         readonly toPerson: ReadonlySet<string> | undefined;
         readonly console: boolean;
+        readonly info: ConversationInfo;
       }
     | undefined
   > => {
@@ -1153,8 +1166,42 @@ export function createAdminConsole(
       messages: history.messages,
       toPerson: history.toPerson,
       console: info.owner?.startsWith('admin:') === true,
+      info,
     };
   };
+
+  /**
+   * Whether a review offers Join chat (ADR-0055, decision 8): for one of the session's live bots
+   * that can join, a visitor's conversation whose last activity is less than 10 minutes old, with
+   * no chat that waits, goes on or is out of reach. It reads only for a bot that can join. Best
+   * effort: a read that fails offers nothing.
+   */
+  const joinable = async (
+    session: Session,
+    id: string,
+    botId: string | undefined,
+    known: ConversationInfo | undefined,
+    activity: number,
+    signal: AbortSignal,
+  ): Promise<boolean> => {
+    const bot = config.bots.find((candidate) => candidate.id === botId);
+    if (!live || !bot || !liveBotsOf(session).includes(bot.id) || !live.canJoin(bot)) return false;
+    try {
+      const info = known ?? (await config.conversations.info(id, signal));
+      if (!info || info.botId !== bot.id) return false;
+      if (info.owner.startsWith('admin:') || info.owner.startsWith('eval:')) return false;
+      if (Date.now() - Math.max(info.updatedAt, activity) >= JOIN_WITHIN_MS) return false;
+      const { record, unknown } = await live.status(bot, id, signal);
+      return !unknown && !(record && isActive(record.state));
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return false;
+    }
+  };
+
+  /** The newest time among messages and records, 0 without one. */
+  const newest = (items: readonly { readonly at?: number | undefined }[]): number =>
+    items.reduce((latest, item) => Math.max(latest, item.at ?? 0), 0);
 
   /**
    * One conversation's review (ADR-0032, decision 5): its transcript records, or without them the
@@ -1239,6 +1286,14 @@ export function createAdminConsole(
         firstAt: first?.at ?? 0,
         lastAt: records.at(-1)?.at ?? 0,
       });
+      const join = await joinable(
+        session,
+        id,
+        first?.bot,
+        read.history?.info,
+        Math.max(newest(records), newest(read.history?.messages ?? [])),
+        request.signal,
+      );
       return json({
         // The playground's conversations: their handoffs were previews, never delivered.
         source: first?.source ?? 'chat',
@@ -1253,6 +1308,7 @@ export function createAdminConsole(
             : {}),
         })),
         ...(rated.signedIn ? { signedIn: true } : {}),
+        ...(join ? { join: true } : {}),
       });
     }
     if ('error' in read) throw read.error;
@@ -1264,6 +1320,14 @@ export function createAdminConsole(
       lastAt: info.updatedAt,
       info,
     });
+    const join = await joinable(
+      session,
+      id,
+      info.botId,
+      info,
+      newest(history.messages),
+      request.signal,
+    );
     return json({
       source: history.console ? 'console' : 'chat',
       bot: info.botId,
@@ -1277,6 +1341,7 @@ export function createAdminConsole(
         ...(message.at === undefined ? {} : { at: message.at }),
       })),
       ...(rated.signedIn ? { signedIn: true } : {}),
+      ...(join ? { join: true } : {}),
     });
   };
 
@@ -1573,6 +1638,44 @@ export function createAdminConsole(
       announce('reply', session, bot.id, id);
     }
     return json({ outcome });
+  };
+
+  /**
+   * The first message of a chat nobody asked for, from the conversation's review (ADR-0055,
+   * decision 8). A first `stored` answers the chat as the Live view lists it, a resend `stored`
+   * alone. `onAction` hears `join` and `reply` after every `stored`, a resend's too, as it hears a
+   * resent reply.
+   */
+  const joinLive = async (request: Request, session: Session): Promise<Response> => {
+    const { live, bots } = answering(session);
+    const body = await readJson(request, liveJoinBody);
+    const reads = readSignal(request);
+    const { id, bot } = await liveConversation(session, bots, body.reference, reads);
+    if (!bot) return json({ outcome: 'deleted' });
+    if (!live.canJoin(bot)) throw new AskdareError('not_found');
+    const outcome = await live.join(bot, id, {
+      id: body.id,
+      text: body.text,
+      name: session.name,
+      subject: session.subject,
+    });
+    if (outcome.kind !== 'stored') return json({ outcome: outcome.kind });
+    announce('join', session, bot.id, id);
+    announce('reply', session, bot.id, id);
+    const { chat } = outcome;
+    if (!chat) return json({ outcome: 'stored' });
+    return json({
+      outcome: 'stored',
+      chat: {
+        reference: body.reference,
+        target: chat.target,
+        bot: bot.id,
+        state: 'live',
+        openedAt: chat.at,
+        activityAt: chat.at,
+        ...(session.name ? { by: session.name } : {}),
+      },
+    });
   };
 
   /** Ends a live chat from the console. */
@@ -1933,6 +2036,7 @@ ${built.ADMIN_PRELOAD_FILES.map((file) => `<link rel="modulepreload" href="${bas
     'live-done': doneLive,
     'live-attend': attendLive,
     renew: renewSession,
+    'live-join': joinLive,
     'live-settings': readSettings,
     'live-settings-save': saveSettings,
   };

@@ -473,6 +473,11 @@ export interface ConsoleLive {
   readonly bots: readonly string[];
   readonly reply: LiveChats['reply'];
   readonly end: LiveChats['endChat'];
+  /** A conversation nobody asked about, joined from its review (ADR-0055, decision 8). */
+  readonly join: LiveChats['join'];
+  readonly canJoin: LiveChats['canJoin'];
+  /** The live state of a conversation, timeouts applied, for the review's Join chat. */
+  readonly status: LiveChats['status'];
   /**
    * Reads again at most five of `entries` that are past their timeout, which notes it and tells
    * the channel once, and corrects them in the list: removed when the chat ended, was deleted or

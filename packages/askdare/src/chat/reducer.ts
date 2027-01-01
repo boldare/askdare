@@ -61,16 +61,34 @@ const noticed = (
  * A change from `waiting` or `live` (the states in which the chat reads) is a line in the
  * conversation where it happened: a person joining before their first message, an end after
  * the last one.
+ *
+ * `watching` is for a read while the chat knows of no live chat, for a bot whose conversations a
+ * person may join though nobody asked (ADR-0055, decision 8). Then `live` goes on the latest
+ * answer or reply the chat knew, never on the visitor's own message, with a line after it for the
+ * person joining. `waiting` goes there with no line, and a chat that is over changes no state.
  */
 export function applyLive(
   messages: readonly ChatMessage[],
   { state, messages: replies }: LiveResponse,
+  options: { readonly watching?: boolean | undefined } = {},
 ): readonly ChatMessage[] {
   const added = replies
     .slice(replies.findLastIndex((reply) => messages.some(({ id }) => id === reply.id)) + 1)
     // The page's clock for a reply without the store's time, until the history has one (ADR-0058).
     .map((reply) => ({ ...fromHistory(reply), at: reply.at ?? Date.now() }));
   const all = [...messages, ...added];
+  if (options.watching) {
+    if (state !== 'waiting' && state !== 'live') return all;
+    const latest = messages.findLastIndex((message) => message.role === 'assistant');
+    const target =
+      latest === -1 ? all.findLastIndex((message) => message.role === 'assistant') : latest;
+    const marked = all.map((message, index) =>
+      index === target ? { ...message, handoff: state } : message,
+    );
+    if (state === 'waiting') return marked;
+    // Where the history puts it: after the answer the person joined under, before the replies.
+    return noticed(marked, latest === -1 ? messages.length - 1 : latest, 'live', added[0]?.name);
+  }
   const known = messages.findLast((message) => message.handoff);
   const answer =
     known ??

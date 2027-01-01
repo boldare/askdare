@@ -1,9 +1,9 @@
 /**
  * Live chat on the server (ADR-0044): the live state read from the conversation's notes, its
  * timeouts, the visitor's messages to the person, the live channel's inbound events, and the
- * replies and ends of the admin console (ADR-0055). Nothing here logs a message's text, a person's
- * name or a target: failures are reported by their error's class name only, since a channel's error
- * may quote what it was sending.
+ * replies, ends and joins of the admin console (ADR-0055). Nothing here logs a message's text, a
+ * person's name or a target: failures are reported by their error's class name only, since a
+ * channel's error may quote what it was sending.
  */
 import type { Bot } from '../bot/define-bot';
 import {
@@ -16,6 +16,7 @@ import {
   visitorItems,
 } from '../conversations/handoff-notes';
 import {
+  type ConversationInfo,
   type ConversationStore,
   type PositionedItem,
   type StoredItem,
@@ -39,6 +40,7 @@ import { MAX_LIVE_TEXT } from '../protocol/live';
 import type { TokenService } from '../security/tokens';
 import {
   CONSOLE_TARGET_PREFIX,
+  consoleTarget,
   type LiveConsole,
   type LivePlaces,
   livePlaces,
@@ -261,6 +263,11 @@ export interface LiveChats {
        * after the note left out.
        */
       readonly repair?: boolean | undefined;
+      /**
+       * The conversation as the caller just read it, for the first attempt only (ADR-0054,
+       * decision 5). Every attempt after a conflict reads it again.
+       */
+      readonly info?: ConversationInfo | undefined;
     },
   ): Promise<{ readonly found: LiveScan; readonly status: LiveStatus }>;
   /**
@@ -344,7 +351,46 @@ export interface LiveChats {
     conversationId: string,
     chat: { readonly target: string },
   ): Promise<ConsoleEndOutcome>;
+  /**
+   * Whether a colleague may join the bot's conversations from the console's review (ADR-0055,
+   * decision 8): the bot has `handoff.live.join`, its effective place includes the console and its
+   * live chat is enabled.
+   */
+  canJoin(bot: Bot): boolean;
+  /**
+   * A colleague's first message in a conversation nobody asked about, which opens a live chat
+   * (ADR-0055, decision 8). It runs the steps of `reply` under the conversation's hold, so an answer
+   * that is streaming finishes first: `busy` while a turn holds it. `open` for a chat that waits,
+   * goes on or is out of reach, which it leaves as it is. `deleted` for a conversation the store
+   * no longer has, or another bot's. Throws as `reply` does, and `not_found` while `canJoin` is
+   * false and for the playground's and eval's conversations. A join counts no handoff and tells
+   * neither `onHandoff` nor a notice.
+   */
+  join(
+    bot: Bot,
+    conversationId: string,
+    message: {
+      /** The page's random ID, `^[A-Za-z0-9_-]{16,64}$`, claimed once for 10 minutes. */
+      readonly id: string;
+      readonly text: string;
+      /** The colleague's name. */
+      readonly name?: string | undefined;
+      /** Who joins, for the limit of 60 replies a minute. */
+      readonly subject: string;
+    },
+  ): Promise<ConsoleJoinOutcome>;
 }
+
+/**
+ * What joining a chat from the admin console came to (ADR-0055, decision 8). A first `stored` has
+ * the chat's target and when it opened. A resend of a stored ID has neither.
+ */
+export type ConsoleJoinOutcome =
+  | {
+      readonly kind: 'stored';
+      readonly chat?: { readonly target: string; readonly at: number } | undefined;
+    }
+  | { readonly kind: 'busy' | 'open' | 'deleted' };
 
 /** Runs `work` with a signal that aborts after `ms`; rejects then even if `work` ignores it. */
 async function withDeadline<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -491,6 +537,16 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     if (record) return record.channelOnly !== true;
     return capped ? placeOf(bot)?.console === true : consoleAnswers(bot, target, undefined);
   };
+  const canJoin = (bot: Bot): boolean =>
+    admin !== undefined &&
+    bot.handoff?.live?.join !== undefined &&
+    placeOf(bot)?.console === true &&
+    settingsOf(bot).enabled;
+  /**
+   * The target of a chat a colleague joins from the console. A conversation with a thread of its
+   * own in the channel (ADR-0054's `mirror`) would keep that thread's target here.
+   */
+  const joinTarget = (_bot: Bot, _conversationId: string): string => consoleTarget();
   /** A list write that never delays the visitor: it never rejects. */
   const background = (work: Promise<void> | undefined): void => {
     if (work) config.waitUntil?.(work);
@@ -860,7 +916,10 @@ export function createLiveChats(config: LiveConfig): LiveChats {
 
   const read: LiveChats['read'] = async (bot, conversationId, options = {}) => {
     for (let attempt = 1; ; attempt += 1) {
-      const info = await conversations.info(conversationId, options.signal);
+      const info =
+        attempt === 1 && options.info
+          ? options.info
+          : await conversations.info(conversationId, options.signal);
       const found = await scan(conversationId, options);
       try {
         const status = await settle(bot, conversationId, found, { expect: info?.version });
@@ -1477,6 +1536,135 @@ export function createLiveChats(config: LiveConfig): LiveChats {
         await listOver(bot, conversationId, target, 'ended', 0);
       }
       return result.kind;
+    },
+
+    canJoin,
+
+    async join(bot, conversationId, message) {
+      limits.checkAdmin();
+      const { id } = message;
+      if (!REPLY_ID.test(id)) {
+        throw new AskdareError('invalid_input', { message: 'The message has a malformed ID.' });
+      }
+      // Measured before any cut, as a reply is.
+      const text = typeof message.text === 'string' ? cleanLiveText(message.text) : '';
+      if (text === '' || text.length > MAX_LIVE_TEXT) {
+        throw new AskdareError('invalid_input', {
+          message: `A message must be between 1 and ${MAX_LIVE_TEXT} characters.`,
+        });
+      }
+      if (!canJoin(bot)) throw new AskdareError('not_found');
+      const name = personName(message.name);
+      const tokens = await config.tokens();
+      // The reply's key: the page sends a resend of either under the same ID.
+      const key = await tokens.pseudonym(`console-reply:${conversationId}:${id}`);
+      const claim = await limits.claimConsoleReply(key);
+      if (!claim) return { kind: (await limits.consoleReplyStored(key)) ? 'stored' : 'busy' };
+      try {
+        await limits.takeConsoleReply(await tokens.pseudonym(`console-replier:${message.subject}`));
+      } catch (error) {
+        await claim.release().catch(() => undefined);
+        throw error;
+      }
+      // A turn's hold (ADR-0054, decision 4): an answer that is streaming finishes first, and its
+      // writes never meet the person's note halfway.
+      let release: () => Promise<void>;
+      try {
+        release = await limits.lockConversation(bot, conversationId);
+      } catch (error) {
+        await claim.release().catch(() => undefined);
+        if (error instanceof AskdareError && error.code === 'rate_limited') return { kind: 'busy' };
+        throw error;
+      }
+      const shown = settingsOf(bot).names ? name : undefined;
+      type Attempt =
+        | {
+            readonly kind: 'stored';
+            readonly items: readonly StoredItem[];
+            readonly target: string;
+            readonly at: number;
+          }
+        | { readonly kind: 'open' | 'deleted' }
+        /** The playground's or eval's conversation: nobody there is told or can be helped. */
+        | { readonly kind: 'refused' };
+      const controller = new AbortController();
+      const { signal } = controller;
+      const timer = setTimeout(
+        () => controller.abort(new DOMException('The join took too long.', 'TimeoutError')),
+        HANDOFF_DEADLINE_MS,
+      );
+      let result: Attempt;
+      try {
+        result = await retrying(
+          async (): Promise<Attempt> => {
+            const info = await bounded(signal, conversations.info(conversationId, signal));
+            if (!info || info.botId !== bot.id) return { kind: 'deleted' };
+            if (info.owner.startsWith('admin:') || info.owner.startsWith('eval:')) {
+              return { kind: 'refused' };
+            }
+            const found = await bounded(signal, scan(conversationId, { messages: false, signal }));
+            const { record, unknown } = await bounded(
+              signal,
+              settle(bot, conversationId, found, { expect: info.version }),
+            );
+            if (unknown || (record && isActive(record.state))) return { kind: 'open' };
+            const time = now();
+            const target = joinTarget(bot, conversationId);
+            const items = [liveStateNote('live', time, target), ...personItems(text, time, shown)];
+            await bounded(
+              signal,
+              conversations.append(conversationId, items, { expect: info.version, signal }),
+            );
+            return { kind: 'stored', items, target, at: time };
+          },
+          now() + HANDOFF_DEADLINE_MS,
+          now,
+          sleep,
+        );
+      } catch (error) {
+        await claim.release().catch(() => undefined);
+        if (retryable(error) || signal.aborted) return { kind: 'busy' };
+        config.onError(
+          new AskdareError('internal_error', {
+            message: `A message that joins a chat from the admin console could not be stored: ${hookError(error)}.`,
+          }),
+        );
+        throw new AskdareError('internal_error', { message: 'The message could not be stored.' });
+      } finally {
+        clearTimeout(timer);
+        await release().catch((error: unknown) => {
+          config.onError(
+            new AskdareError('internal_error', {
+              message: `A conversation could not be released after a join: ${hookError(error)}.`,
+            }),
+          );
+        });
+      }
+      if (result.kind !== 'stored') {
+        await claim.release().catch(() => undefined);
+        if (result.kind === 'refused') throw new AskdareError('not_found');
+        return { kind: result.kind };
+      }
+      const { target, at } = result;
+      await limits.markConsoleReply(key).catch((error: unknown) => {
+        config.onError(
+          new AskdareError('internal_error', {
+            message: `A stored message that joins a chat could not be marked: ${hookError(error)}.`,
+          }),
+        );
+      });
+      await count(conversationId, result.items);
+      // `by` keeps the colleague's name for the team, whatever `names` says.
+      await listActive(bot, conversationId, target, undefined, 'live', at, at, name);
+      const to = channelOf(target);
+      const post = to?.post;
+      if (to && post) {
+        const work = withDeadline(POST_DEADLINE_MS, (postSignal) =>
+          post.call(to, target, { text, ...(shown ? { name: shown } : {}), at }, postSignal),
+        ).catch((error: unknown) => report('post a message that joins a chat', error));
+        config.waitUntil?.(work);
+      }
+      return { kind: 'stored', chat: { target, at } };
     },
   };
 }

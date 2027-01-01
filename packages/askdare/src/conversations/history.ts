@@ -218,7 +218,7 @@ interface Turn {
   /** Handoff and form notes in this turn, oldest first (ADR-0030, ADR-0031). */
   readonly notes: HandoffNote[];
   /** Live chat states noted in this turn, oldest first (ADR-0044). */
-  readonly live: LiveState[];
+  readonly live: TurnLive[];
   /**
    * The call its answer asked the visitor to approve (ADR-0038), and how it ended once answered;
    * `null` once its card couldn't be shown, which still takes the turn's one card.
@@ -229,6 +229,16 @@ interface Turn {
    * joined. Its answer is the offer's entry, which is never rated and never has cards or options.
    */
   readonly offer?: MissedRequest | undefined;
+}
+
+/** A live chat's state note in a turn. */
+interface TurnLive {
+  readonly state: LiveState;
+  /**
+   * A `live` note that a person's note of the same time follows: a person's first message, which
+   * opens a chat when none is open (ADR-0055, decision 8). A long chat's copy never has it.
+   */
+  joins: boolean;
 }
 
 interface TurnApproval {
@@ -301,6 +311,10 @@ function readTurns(
     | undefined;
   // A form's values follow its sent note; anywhere else, the same text is a visitor's message.
   let afterSentNote = false;
+  // The state note right before this item, while it is a `live` one, with its time.
+  let opening: { readonly entry: TurnLive; readonly at: number } | undefined;
+  // The newest state note so far: a note with its state and time is a long chat's copy.
+  let lastState: { readonly state: LiveState; readonly at: number } | undefined;
   let turn = newTurn();
   const hidden = new Set<number>();
   // The turn's answers since its last note, and whether the next answer is a replacement.
@@ -344,6 +358,8 @@ function readTurns(
     turns.push(turn);
   };
   for (const item of oldestFirst) {
+    const before = opening;
+    opening = undefined;
     const followsSent = afterSentNote;
     afterSentNote = false;
     if (followsSent && isFormValues(item)) continue;
@@ -353,9 +369,18 @@ function readTurns(
     visitor = false;
     const live = storedLiveNote(item);
     if (live) {
-      if (live.kind === 'state') turn.live.push(live.state);
-      else if (live.kind === 'person') person = live;
-      else visitor = true;
+      if (live.kind === 'state') {
+        const entry: TurnLive = { state: live.state, joins: false };
+        turn.live.push(entry);
+        const copy = lastState?.state === live.state && lastState.at === live.at;
+        if (live.state === 'live' && !copy) opening = { entry, at: live.at };
+        lastState = { state: live.state, at: live.at };
+      } else if (live.kind === 'person') {
+        person = live;
+        if (before?.at === live.at) before.entry.joins = true;
+      } else {
+        visitor = true;
+      }
       continue;
     }
     if (toTeam && item.type === 'message' && item.role === 'user') toPerson.add(item.id);
@@ -581,15 +606,25 @@ function readHandoffs(
     }
   });
   // A live chat's states go to the answer under which it was asked (ADR-0044): the turn whose
-  // handoff is `waiting`, or the turn its first note is in when the visitor's button asked.
+  // handoff is `waiting`, or the turn its first note is in when the visitor's button asked. A
+  // chat a colleague joined though nobody asked (ADR-0055, decision 8) goes to the newest answer
+  // before its first note, as a press of the button would.
   let chat: number | undefined;
+  // Whether a chat is open as the notes go: none before the first, nor once it ended or was missed.
+  let open = false;
   turns.forEach((turn, index) => {
-    for (const state of turn.live) {
+    for (const { state, joins } of turn.live) {
       if (state === 'waiting') {
         // The newest turn up to here whose own handoff waits: the model's call, or the form's note.
         const asked = states.slice(0, index + 1).lastIndexOf('waiting');
         chat = asked === -1 ? index : asked;
+      } else if (state === 'live' && joins && !open) {
+        const answered = turns
+          .slice(0, index + 1)
+          .findLastIndex((each) => each.answer !== undefined);
+        chat = answered === -1 ? index : answered;
       }
+      open = state === 'waiting' || state === 'live';
       if (chat !== undefined) {
         states[chat] = state;
         // A live chat needed someone available: words from before it no longer apply.

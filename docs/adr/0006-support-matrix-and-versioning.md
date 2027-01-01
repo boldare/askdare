@@ -69,6 +69,7 @@ A library runs inside its users' apps, so every supported combination of version
     - in `@boldare/askdare/react`, `MessageAuthor` (with `MessageAuthorProps`; part `author`), `MessageNotices` (with `MessageNoticesProps`; parts `notice` and `notice-time`), `ChatNotice`, and `author`, `name`, `avatar` and `notices` on `ChatMessage`; the attributes `data-author="person"` (parts `message` and `avatar`), `data-state` on `notice` and `data-state="live"` on `disclosure`;
     - in the protocol, the handoff states `waiting`, `live`, `ended` and `missed` (also in `HandoffState`), `author`, `name`, `avatar` and `notices` in history, `POST /live`, `POST <basePath>/handoff/<name>` for the channel's vendor, and the error code `live_chat`; in the browser, `from: 'person'` on `message.received`;
     - **the whole conversation** (0.10): from `.`, `handoff.live.wholeConversation` with `LiveWholeConversation`; from `./next`, the optional `LiveChannel.earlier` with `LiveEarlierConversation` and `LiveEarlierMessage`;
+    - **joining without a request** (ADR-0055, decision 8, 0.10): from `.`, `handoff.live.join` with `LiveJoin`, `ChatConfig.liveJoin` from `./next` and `@boldare/askdare/react`, and the text `handoff.joinNotice`
     - the texts `handoff.waiting`, `handoff.live`, `handoff.asked`, `handoff.joined`, `handoff.joinedName`, `handoff.ended`, `handoff.endedName`, `handoff.missed` and `handoff.person`;
     - from `@boldare/askdare/testing`, `memoryLiveChannel` with `MemoryLiveChannel`, `MemoryLiveChannelOptions`, `MemoryLiveCall` and `MemoryLiveEvent`.
 

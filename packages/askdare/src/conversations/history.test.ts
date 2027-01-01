@@ -658,3 +658,141 @@ describe('message times (ADR-0058)', () => {
     expect(messages[1]).not.toHaveProperty('at');
   });
 });
+
+describe('a chat a colleague joined though nobody asked (ADR-0055, decision 8)', () => {
+  const AT = Date.UTC(2026, 11, 31, 10);
+  const CONSOLE = `console:${'c'.repeat(32)}`;
+  const SLACK = 'C0123:1700000000.000100';
+  const answer: StoredItem = {
+    id: 'itm_a',
+    type: 'message',
+    role: 'assistant',
+    parts: [{ type: 'text', text: 'Here is the answer.' }],
+  };
+  /** What a join appends: the `live` note, then the person's note and message of the same time. */
+  const joined = (at: number, text: string, name?: string): StoredItem[] => [
+    liveStateNote('live', at, CONSOLE),
+    ...personItems(text, at, name),
+  ];
+  const lines = (page: { readonly messages: readonly { notices?: unknown }[] }) =>
+    page.messages.flatMap((message) =>
+      ((message.notices ?? []) as { state: string; name?: string }[]).map(
+        ({ state, name }) => `${state}${name ? `:${name}` : ''}`,
+      ),
+    );
+
+  it('puts live on the newest answer and the joined line once, with no chat before', () => {
+    const items = [user, answer, ...joined(AT, 'Hi, I’m Tom.', 'Tom')];
+    for (const live of [undefined, 'live'] as const) {
+      const page = historyPageFromItems(items, { names: true, live });
+      expect(page.messages.map((message) => message.id)).toEqual([
+        'itm_u',
+        'itm_a',
+        items.at(-1)?.id,
+      ]);
+      expect(page.messages[1]?.handoff).toEqual({ state: 'live' });
+      expect(page.messages[1]?.notices).toEqual([{ state: 'live', at: AT, name: 'Tom' }]);
+      expect(page.messages[2]).toMatchObject({ author: 'person', name: 'Tom' });
+      expect(lines(page)).toEqual(['live:Tom']);
+    }
+  });
+
+  it('starts a chat again after an ended one, on the newest answer before it', () => {
+    const items = [
+      user,
+      answer,
+      liveStateNote('waiting', AT, SLACK),
+      ...visitorItems('Anyone?', AT + 1_000),
+      liveStateNote('live', AT + 2_000, SLACK),
+      ...personItems('Anna here.', AT + 2_000, 'Anna'),
+      liveStateNote('ended', AT + 3_000, SLACK),
+      ...joined(AT + 600_000, 'Tom again.', 'Tom'),
+    ];
+    const page = historyPageFromItems(items, { names: true });
+    expect(page.messages[1]).toMatchObject({ id: 'itm_a', handoff: { state: 'live' } });
+    expect(page.messages.filter((message) => message.handoff)).toHaveLength(1);
+    expect(lines(page)).toEqual(['waiting', 'live:Anna', 'ended:Anna', 'live:Tom']);
+    // The second chat's line follows the first chat's last message, where the join came.
+    expect(page.messages.at(-2)?.notices).toEqual([
+      { state: 'ended', at: AT + 3_000, name: 'Anna' },
+      { state: 'live', at: AT + 600_000, name: 'Tom' },
+    ]);
+  });
+
+  it('starts a chat after a missed one, on the offer entry as for a press', () => {
+    const request = {
+      id: `ho_${'a'.repeat(32)}`,
+      reason: 'cannot_help',
+      trigger: 'model',
+    } as const;
+    const CALL = `hm_${'b'.repeat(32)}`;
+    const offer = handoffNote('requested', CALL, { message: 'Back at 9.' }, request);
+    const items = [
+      user,
+      answer,
+      liveStateNote('waiting', AT, SLACK),
+      liveStateNote('missed', AT + 600_000, SLACK),
+      offer,
+      formShownNote('note', CALL, 'message', 'en'),
+      ...joined(AT + 660_000, 'Tom here.', 'Tom'),
+    ];
+    const page = historyPageFromItems(items, { names: true });
+    expect(page.messages[1]?.handoff).toEqual({ state: 'missed' });
+    const entry = page.messages.find((message) => message.id === offer.id);
+    expect(entry?.handoff).toEqual({ state: 'live' });
+    expect(entry?.forms).toEqual([
+      { callId: CALL, name: 'note', purpose: 'message', state: 'open' },
+    ]);
+    expect(page.messages.findLast((message) => message.handoff)?.id).toBe(offer.id);
+    expect(lines(page)).toEqual(['waiting', 'missed', 'live:Tom']);
+  });
+
+  it('names the person in the line only with names', () => {
+    const named = [user, answer, ...joined(AT, 'Hi.', 'Tom')];
+    const page = historyPageFromItems(named, { names: false });
+    expect(page.messages[1]?.notices).toEqual([{ state: 'live', at: AT }]);
+    expect(page.messages[2]).not.toHaveProperty('name');
+    // A join without `names` stores no name: none to show later either.
+    const unnamed = historyPageFromItems([user, answer, ...joined(AT, 'Hi.')], { names: true });
+    expect(unnamed.messages[1]?.notices).toEqual([{ state: 'live', at: AT }]);
+    expect(unnamed.messages[1]?.handoff).toEqual({ state: 'live' });
+  });
+
+  it('lets a later end replace the state on that answer', () => {
+    const items = [
+      user,
+      answer,
+      ...joined(AT, 'Hi.', 'Tom'),
+      ...visitorItems('Thanks!', AT + 1_000),
+      liveStateNote('ended', AT + 2_000, CONSOLE),
+    ];
+    const page = historyPageFromItems(items, { names: true });
+    expect(page.messages[1]?.handoff).toEqual({ state: 'ended' });
+    expect(lines(page)).toEqual(['live:Tom', 'ended:Tom']);
+    expect(page.messages.at(-1)).toMatchObject({ text: 'Thanks!', notices: [{ state: 'ended' }] });
+  });
+
+  it('starts no chat with a copy of a live note that a long chat writes forward', () => {
+    for (const forward of [
+      [liveStateNote('live', AT, CONSOLE), ...personItems('More.', AT + 5_000, 'Tom')],
+      [liveStateNote('live', AT, CONSOLE), ...visitorItems('Still there?', AT + 6_000)],
+    ]) {
+      const page = historyPageFromItems([user, answer, ...forward], { names: true });
+      expect(page.messages[1]).not.toHaveProperty('handoff');
+      expect(lines(page)).toEqual([]);
+    }
+    // A copy of a joined chat's note after the note itself: still one chat, and one line.
+    const page = historyPageFromItems(
+      [
+        user,
+        answer,
+        ...joined(AT, 'Hi.', 'Tom'),
+        liveStateNote('live', AT, CONSOLE),
+        ...personItems('Again.', AT, 'Tom'),
+      ],
+      { names: true },
+    );
+    expect(page.messages[1]?.handoff).toEqual({ state: 'live' });
+    expect(lines(page)).toEqual(['live:Tom']);
+  });
+});

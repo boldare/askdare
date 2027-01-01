@@ -14,9 +14,10 @@ export const maxDuration = 300;
  * (e2e/console-live.spec.ts and the Live view in e2e/visual.spec.ts): its console at
  * /api/e2e-console/admin has `live`, and its chats happen in no channel. With no `onHandoff` and no
  * notice, a person is offered only while someone takes chats in the console (`offer: 'open'`). One
- * bot and one reviewer per Playwright project, so each sees only its own chats and counts. Off
- * unless ASKDARE_E2E_CONSOLE is set, which only the Playwright config does: everywhere else this
- * route answers 404.
+ * bot and one reviewer per Playwright project, so each sees only its own chats and counts. The bots
+ * of console-live.spec.ts may also be joined from a review (`handoff.live.join`). Off unless
+ * ASKDARE_E2E_CONSOLE is set, which only the Playwright config does: everywhere else this route
+ * answers 404.
  */
 let handlers: ChatHandlers | undefined;
 
@@ -27,7 +28,11 @@ const DESKS = {
   'console-visual': 'e2e-visual',
 } as const;
 
-function bot(model: string, id: string): BotDefinition {
+/**
+ * With `join`, a colleague may join a conversation from its review (ADR-0055, decision 8). The
+ * visual tests' bot never has it, so its pictures stay as they are.
+ */
+function bot(model: string, id: string, join: boolean): BotDefinition {
   return {
     id,
     model,
@@ -36,7 +41,11 @@ function bot(model: string, id: string): BotDefinition {
     // from one address.
     handoff: {
       model: false,
-      live: { names: true, limits: { perMinute: 60 } },
+      live: {
+        names: true,
+        limits: { perMinute: 60 },
+        ...(join ? { join: { checkSeconds: 5 } } : {}),
+      },
       limits: { perConversation: 10, perVisitorPerDay: 100, perBotPerDay: 10_000 },
     },
     // The tests chat from one address, faster than the per-address defaults allow.
@@ -54,7 +63,7 @@ function enabled(): ChatHandlers | undefined {
   if (process.env.ASKDARE_E2E_CONSOLE !== '1' || !model) return undefined;
   handlers ??= createChatHandler({
     basePath: '/api/e2e-console',
-    bots: Object.keys(DESKS).map((id) => defineBot(bot(model, id))),
+    bots: Object.keys(DESKS).map((id) => defineBot(bot(model, id, id !== 'console-visual'))),
     conversations: memoryConversations(),
     admin: {
       store: memoryAdminStore(),

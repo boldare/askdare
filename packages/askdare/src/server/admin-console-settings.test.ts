@@ -329,6 +329,7 @@ describe('who may read and save live chat settings (ADR-0057, decision 4)', () =
       'live-done',
       'live-attend',
       'renew',
+      'live-join',
     ]);
   });
 

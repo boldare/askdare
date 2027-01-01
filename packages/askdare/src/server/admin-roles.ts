@@ -137,6 +137,8 @@ export const LIVE_ACTIONS: readonly string[] = [
   'live-done',
   'live-attend',
   'renew',
+  // Joining a conversation nobody asked about, from its review (ADR-0055, decision 8).
+  'live-join',
 ];
 
 /**

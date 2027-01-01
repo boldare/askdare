@@ -9,6 +9,8 @@ import { AXE_TAGS } from './support/axe';
 // its own bot and reviewer (site/app/api/e2e-console), so it sees only its own chats and count.
 // One test per project, so each signs in once: the route allows 5 sign-ins a minute, and CI
 // retries once. The mobile project runs it on a phone, where the list and the chat take turns.
+// After the chat the visitor asked for, the colleague joins the same conversation from its review,
+// though nobody asked (decision 8).
 const APP = 'http://localhost:3100';
 const ROUTE = `${APP}/api/e2e-console`;
 const PLACEHOLDER = 'Type your message…';
@@ -76,11 +78,11 @@ async function clearList(page: Page): Promise<void> {
   }
 }
 
-test('a colleague answers a visitor from the Live view, across a renewal, and the bot comes back', async ({
+test('a colleague answers a visitor from the Live view, across a renewal, and the bot comes back, then joins from the review', async ({
   browser,
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const desk = DESKS[test.info().project.name];
   if (!desk) throw new Error(`No bot for the project ${test.info().project.name}`);
   // Before the console loads, so that the renewal's 12 minutes can pass in a moment.
@@ -110,6 +112,10 @@ test('a colleague answers a visitor from the Live view, across a renewal, and th
 
   await test.step('the visitor asks for a person, and the chat waits', async () => {
     await visitor.goto(`${ROUTE}/embed/${desk.bot}`);
+    // Told before writing that the team may read along and join (ADR-0054, decision 1).
+    await expect(visitor.locator('[data-ask-part="disclosure"]')).toContainText(
+      'People from our team can read this chat and join it.',
+    );
     await write(visitor, 'Hello');
     await expect(
       visitor.locator('[data-ask-part="message"][data-role="assistant"]').last(),
@@ -210,6 +216,55 @@ test('a colleague answers a visitor from the Live view, across a renewal, and th
     await expect(answers.last()).toHaveAttribute('data-status', 'done');
     await expect(liveTab).toHaveAccessibleName('Live');
     await expect(page).toHaveTitle('askdare console');
+  });
+
+  // Joining a conversation nobody asked about, from its review (ADR-0055, decision 8).
+  const joinField = page.getByRole('textbox', { name: 'Your first message to the visitor' });
+  const joined = visitor.locator('[data-ask-part="notice"][data-state="live"]');
+  const ended = visitor.locator('[data-ask-part="notice"][data-state="ended"]');
+
+  await test.step('the colleague opens the conversation’s review and presses Join chat', async () => {
+    await nav.getByRole('button', { name: /^Conversations/ }).click();
+    await page
+      .getByRole('button', { name: /^Review/ })
+      .first()
+      .click();
+    await page.getByRole('button', { name: 'Join chat', exact: true }).click();
+    await expect(joinField).toBeFocused();
+    await expect(page.getByText('Sending it joins the chat.')).toBeVisible();
+  });
+
+  await test.step('the review with the field open passes axe in light and dark', async () => {
+    expect(await axe(page)).toEqual([]);
+  });
+
+  await test.step('the first message joins, and the console shows the Live view', async () => {
+    await joinField.fill('Hi again, it’s Tom. Anything else I can do?');
+    await joinField.press('Enter');
+    // An answer that is still ending holds it back for a moment: it goes again every 3 s.
+    await expect(liveTab).toHaveAttribute('aria-current', 'page', LIST);
+    await expect(page.getByRole('heading', { name: `Chat on ${desk.bot}` })).toBeVisible();
+    await expect(reply).toBeVisible();
+  });
+
+  await test.step('without writing, the visitor reads that Tom joined, and the message', async () => {
+    await expect(joined).toHaveCount(2, READ);
+    await expect(joined.last()).toHaveText(/Tom joined the chat\./);
+    await expect(fromTeam).toHaveCount(3);
+    await expect(fromTeam.last()).toContainText('Anything else I can do?');
+  });
+
+  await test.step('End chat brings the bot back once more', async () => {
+    await page.getByRole('button', { name: 'End chat', exact: true }).click();
+    await expect(page.getByText('This chat ended. The bot is back.')).toBeVisible();
+    await expect(ended).toHaveCount(2, READ);
+    const answers = visitor.locator(
+      '[data-ask-part="message"][data-role="assistant"]:not([data-author="person"])',
+    );
+    const before = await answers.count();
+    await write(visitor, 'No, thank you.');
+    await expect(answers).toHaveCount(before + 1);
+    await expect(answers.last()).toHaveAttribute('data-status', 'done');
   });
 
   await visitorContext.close();

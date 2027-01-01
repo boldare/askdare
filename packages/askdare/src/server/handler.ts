@@ -554,6 +554,18 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       ? placeProblem(bot, liveChat.answerIn ?? 'both', placeSetup)
       : undefined;
     if (problem) throw new TypeError(problem);
+    // Colleagues join from the console's review (ADR-0055, decision 8). The console's stored
+    // `answerIn` is never refused for it: while it leaves the console out, Join chat isn't offered.
+    if (liveChat?.join && !consoleLive) {
+      throw new TypeError(
+        `[askdare] Bot "${bot.id}" turns handoff.live.join on, which needs admin.console.live: colleagues join from the console. Set admin.console.live, or leave handoff.live.join out.`,
+      );
+    }
+    if (liveChat?.join && liveChat.answerIn === 'channel') {
+      throw new TypeError(
+        `[askdare] Bot "${bot.id}" turns handoff.live.join on, but handoff.live.answerIn is 'channel', so the admin console can't answer its chats. Set handoff.live.answerIn to 'both' or 'console', or leave handoff.live.join out.`,
+      );
+    }
     // A live chat nobody can join would leave the bot silent until it is missed (ADR-0044).
     if (liveChat && !config.liveChannel && !consoleLive) {
       throw new TypeError(
@@ -1909,10 +1921,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         },
       );
     }
+    // A read reuses the conversation read above (ADR-0054, decision 5). A message changed it.
     const { found, status } = await live.read(bot, conversationId, {
       after: body.after,
       signal,
       repair: true,
+      ...(body.text === undefined ? { info } : {}),
     });
     return jsonResponse({
       // Out of reach, the chat is taken as going on: the bot is silent meanwhile.
@@ -2176,6 +2190,45 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   };
 
   /**
+   * Doctor's checks of `handoff.live.join` (ADR-0055, decision 8), by the options' names. `offered`
+   * says whether the console answers the bot's live chats now and they are on.
+   */
+  const joinChecks = (bot: Bot, offered: boolean): DoctorCheck[] => {
+    const join = bot.handoff?.live?.join;
+    if (!join) return [];
+    const where = offered
+      ? "Colleagues who may answer the bot's live chats can join its conversations from the admin console's review (handoff.live.join)."
+      : "handoff.live.join is on, but the admin console doesn't answer the bot's live chats now, or they are off, so its review offers no Join chat.";
+    const looks =
+      join.checkSeconds === false
+        ? " The visitor's chat never looks for a person who joined (checkSeconds: false): it learns of them with the visitor's next message or a reload."
+        : ` The visitor's chat looks for a person who joined every ${join.checkSeconds} seconds, for 10 minutes after the last message.`;
+    return [
+      { status: 'ok', title: `${where}${looks}` },
+      ...(join.notice
+        ? []
+        : [
+            {
+              status: 'warn' as const,
+              title:
+                "handoff.live.join.notice is false, so the AI notice doesn't tell visitors that people from the team can read the chat and join it.",
+              fix: 'Tell visitors in your own words, before they write, that people from your team can read the chat and join it.',
+            },
+          ]),
+      ...(join.notice && bot.widget.disclosure === false
+        ? [
+            {
+              status: 'warn' as const,
+              title:
+                'handoff.live.join.notice is on, but widget.disclosure is false, so the sentence that the team can read the chat and join it has no place to show.',
+              fix: 'Turn widget.disclosure on, or tell visitors in your own words and set handoff.live.join.notice to false.',
+            },
+          ]
+        : []),
+    ];
+  };
+
+  /**
    * The checks behind `askdare doctor` and the console's doctor. `onProgress` hears the store
    * checks, then each bot's own checks as they finish, so the console can show them while it runs.
    * `only` keeps the bots of a console user's scope (ADR-0034, decision 3).
@@ -2343,6 +2396,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           ...(stored && stored.error === undefined
             ? settingsChecks(bot, stored.records.get(bot.id))
             : []),
+          ...joinChecks(bot, placesNow(bot)?.console === true && settingsNow(bot).enabled),
           ...messageFormChecks(bot),
           ...(usesTransport(bot) ? transportChecks : []),
           ...checksOfNotice(bot),
@@ -2410,6 +2464,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           bots: config.bots.filter((bot) => bot.handoff?.live).map((bot) => bot.id),
           reply: live.reply,
           end: live.endChat,
+          join: live.join,
+          canJoin: live.canJoin,
+          status: live.status,
           overdue: overdueChats({
             live,
             conversations: config.conversations,
