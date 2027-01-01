@@ -11,7 +11,7 @@ A change to what a release contains comes as a pull request to this file.
 askdare is the website chatbot a team owns in code: self-hosted in their Next.js app, safe for anonymous visitors, compliant with AI transparency and accessibility rules out of the box, with the features buyers expect from hosted support bots (handoff, leads, analytics) and no fee per resolved conversation.
 
 - **What we don't compete on:** chat UI primitives. AI SDK, AI Elements and assistant-ui own that space; askdare interoperates with them instead (0.9, [ADR-0043](docs/adr/0043-ai-sdk-and-ag-ui-adapters.md)).
-- **How releases are cut:** each minor tells one story. Breaking changes stay allowed in 0.x ([ADR-0006](docs/adr/0006-support-matrix-and-versioning.md)), and 1.0 comes when the API review is done, not on a date (see "1.0: stable").
+- **How releases are cut:** each minor tells one story. Breaking changes stay allowed in 0.x ([ADR-0006](docs/adr/0006-support-matrix-and-versioning.md)), and 1.0 comes after the API review in 0.11 and two minors without a break, not on a date (see "1.0: stable").
 - **The production path:** your own conversation store, with nothing kept at the model provider ([ADR-0024](docs/adr/0024-conversation-store.md)), is the setup we recommend for production before 1.0. The starter, which has no database, stays on OpenAI Conversations (the maintainer, 2026-12-11).
 - **Where it goes after 0.9:** planned with the maintainer on 2026-12-11 from an audit of this roadmap against the market. Open models (0.10), then trust (0.11), knowledge that keeps up (0.12), the quality loop (0.13), procedures (0.14), every surface (0.15) and people in the loop (0.16), then 1.0. The studio runs beside them as its own track.
 - **Optional features are settings:** anything that extends askdare and that one site wants and another doesn't comes as a setting the site turns on, off or changes, never as fixed behavior. It ships with a sensible default, and the docs say what the default is and why. A feature that changes what visitors see or what data leaves the site (consent, analytics, e-mail, stored values) states its default in its ADR (the maintainer, 2026-12-11).
@@ -110,6 +110,7 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - chat events and consent to analytics, as a setting: by default events go out as they do today; a site can hold them until the page reports consent, and choose which events wait. A recipe for common cookie banners;
   - "never trapped": a way to a person always in view, and detection of loops and frustration, with 0.10's answers for when no one is available (ADR-0056);
   - a statement against EN 301 549 v4.1.1.
+- **0.11, the API review before 1.0** (the maintainer, 2027-01-01): what 1.0 will freeze is trimmed here, so every change that asks apps to change their code lands in this release, with its steps in "What's new". The studio's port in core (`p1`, `p2`) goes in with it. See [1.0: stable](#10-stable).
 - **0.11, live chat, the next step** (chosen by the maintainer on 2026-12-30; a track beside trust, each part a setting of its own, with an ADR first where data or the protocol changes):
   - ready-made answers, inserted with one click and edited before they are sent;
   - what the person sees about the visitor: the page they write from and their language. The page's address is personal data, so what is kept and for how long is decided first;
@@ -196,7 +197,7 @@ In this order:
 
   The spike then prototypes only what the audit ranks as risky, on a branch that is never merged. It measures the cache's latency, publishing during a live conversation, a database outage, and access through a function form of `allow`. `FINDINGS.md` gives evidence for each open question and a go or no-go for the port.
 - **x1**, clients in the studio: written on 2026-12-25 as [ADR-0046](docs/adr/0046-studio-clients.md) and accepted the same day. It extends ADR-0040 with the decisions above and says where s12 changed them: bot IDs are `acme--support`, conversations get no `tenant_id`, and core gains five small additions. Clients' own keys and embed origins move from 0.3 to 0.2.
-- **The bot source port in core,** in the first core minor after 0.9, before 1.0 freezes the API: [p1](tasks/studio-p1-bot-source.md), the source, then [p2](tasks/studio-p2-console-access.md), `allow` as a function. Both change hot files, so neither starts before 0.9 is on `main`. 0.10 adds the provider and key per bot.
+- **The bot source port in core,** in 0.11, before 1.0 freezes the API: [p1](tasks/studio-p1-bot-source.md), the source, then [p2](tasks/studio-p2-console-access.md), `allow` as a function. Both change hot files, so neither starts before 0.9 is on `main`. 0.10 adds the provider and key per bot.
 - **studio 0.1.0:** instructions, texts, greeting, model and settings, limits and an off switch per bot; drafts, publish and rollback as prompt versions (ADR-0039); users, invitations and roles (ADR-0034's four); the audit log; memory and Postgres stores. It has one default space, with a data model ready for clients.
 - **studio 0.2, for agencies:**
   - a space per client, with invitations and roles limited to that space;
@@ -212,7 +213,12 @@ In this order:
 
 ## 1.0: stable
 
-An API review like 0.5's, aiming well below the 4,025 lines the API snapshot had at 0.8.0. Then the freeze, a support policy, and codemods with a migration guide from 0.x. We cut 1.0 once the review is done and two minors have shipped without breaking the API. It doesn't wait for teams in production (the maintainer, 2026-12-11).
+After 0.13, in this order (the maintainer, 2027-01-01):
+1. **0.11** has the API review, like 0.5's, aiming well below the 4,025 lines the API snapshot had at 0.8.0. It is the last planned release that may break an app.
+2. **0.12 and 0.13** only add. They show that the trimmed API holds.
+3. **1.0** brings no large feature: the freeze, a support policy, and codemods with a migration guide from 0.x.
+
+If 0.12 or 0.13 has to break the API after all, 1.0 waits until two minors in a row have shipped without a break. What 0.14 to 0.16 and the studio add can come after 1.0, as minors. It doesn't wait for teams in production (the maintainer, 2026-12-11).
 
 ## After 1.0
 
