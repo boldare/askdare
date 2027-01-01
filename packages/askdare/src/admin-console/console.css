@@ -254,7 +254,8 @@ input[aria-invalid="true"] {
   background: var(--card);
 }
 
-.ac-ghost:hover:not(:disabled) {
+.ac-ghost:hover:not(:disabled),
+.ac-ghost[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 50%, var(--line-strong));
   background: var(--accent-soft);
 }
@@ -2393,5 +2394,123 @@ input[aria-invalid="true"] {
 @media (forced-colors: active) {
   .ac-switch[aria-checked="true"] .ac-switch-track::before {
     background: CanvasText;
+  }
+}
+
+/* ---------- Live: Settings, each bot's live chat settings (ADR-0057) ---------- */
+
+.ac-ls,
+.ac-ls-bot,
+.ac-ls-form,
+.ac-ls-row,
+.ac-ls-message,
+.ac-ls-lines {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ac-ls h2 {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+/* Fieldsets too, which would otherwise be as wide as their content. */
+.ac-ls-row,
+.ac-ls-message,
+.ac-ls-lines {
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ac-ls-row {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.ac-ls-name,
+.ac-ls legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+/* Floated, a legend is laid out as the first row instead of sitting on the fieldset's border. */
+.ac-ls legend {
+  float: left;
+}
+
+.ac-ls-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ac-ls-check input {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.ac-ls input[type="number"] {
+  max-width: 10em;
+}
+
+.ac-ls-lang {
+  display: grid;
+  grid-template-columns: minmax(0, 13em) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.ac-ls textarea {
+  resize: vertical;
+}
+
+.ac-ls textarea[aria-invalid="true"] {
+  border-color: var(--fail);
+}
+
+.ac-ls-error {
+  color: var(--fail);
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.ac-ls-saved,
+.ac-ls-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.ac-ls ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.ac-ls .ac-pill {
+  margin-left: 4px;
+}
+
+/* One width for every date, wider than the widest, as for the open chat's times. */
+.ac-ls time {
+  display: inline-block;
+  min-inline-size: 14em;
+}
+
+@media (max-width: 600px) {
+  .ac-ls-lang {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .ac-ls-lang > .ac-field {
+    width: 100%;
   }
 }

@@ -1,6 +1,6 @@
 # ADR-0057: Where a bot's live chats are answered, and its settings in the console
 
-- **Status:** Accepted on 2026-12-30 by the maintainer, as proposed. Task 0.10-r1 built decision 1, with the details below ("As built in 0.10-r1"). Task 0.10-r2 built decisions 2 to 4 without the view: the stores, the server and the console's API ("As built in 0.10-r2"). The Settings view is r3's.
+- **Status:** Accepted on 2026-12-30 by the maintainer, as proposed. Task 0.10-r1 built decision 1, with the details below ("As built in 0.10-r1"). Task 0.10-r2 built decisions 2 to 4 without the view: the stores, the server and the console's API ("As built in 0.10-r2"). Task 0.10-r3 built the view, Settings in the console's Live view ("As built in 0.10-r3").
 - **Date:** 2026-12-30
 - **Amends:** [ADR-0055](0055-live-chat-from-the-console.md) (decision 1: with a channel and the console, a chat always goes to both) and [ADR-0032](0032-admin-store.md) (the admin store also keeps a few settings).
 - **Related:** [ADR-0034](0034-console-roles.md) (roles), [ADR-0040](0040-studio.md) (bots managed in a database), [ADR-0054](0054-slack-thread-per-conversation.md), [ADR-0056](0056-when-nobody-is-available.md).
@@ -130,3 +130,14 @@ Decisions 2 to 4, without the view: `AdminStore.liveSettings` on memory, Postgre
 - **Doctor** reads the store once per run, within its store timeout, for the bots it checks. Each bot with `handoff.live` gets an `ok` that names the fields the console overrides, and a `warn` for each stored field that no longer passes, with a fix. A store that can't be read gets a `warn` with the error's class name. Where each bot is answered, and its notice checks, follow the stored `answerIn`. Field names only, never a value.
 - **`onAction` is a union.** `ChatConsoleAction` keeps its member for `join`, `reply`, `end` and `done`, and gains `{ action: 'settings', subject, bot, fields, at }`, with the fields' names and never their values. It is never awaited, and a refused save sends nothing.
 - **`by` is a name.** It is the colleague's name from the identity token, as the list of live chats keeps it, and absent for a sign-in with `ADMIN_SECRET`. It stays until the field is saved again, also after "Use the code's value", which keeps who and when without a value.
+
+## As built in 0.10-r3
+
+Decision 2's view. Where the view settles what the decisions left open:
+- **A toggle in the Live view.** **Settings** sits beside Taking chats, only with `admin.console.live.settings`. Pressed, it takes the place of the list and the open chat, and pressed again it brings them back as they were, with the chat's draft. The poll, the count on the tab and the alerts go on meanwhile. Unsaved edits are dropped when Settings close.
+- **One form and one Save per bot.** Save sends only the fields that changed, over the version the page read. Each field shows the code's value, the saved one, and who changed it and when.
+- **Use the code's value saves at once.** It sends that one field as `null`, and the form's other edits stay.
+- **A field outside `fields` shows as set in code,** with the code's value and no control, even when a value is stored for it, since the server ignores that value.
+- **The message editor has two shapes.** It has rows of a language and a text. One row without a language is one text for every language, and two or more rows make a map by language, with at most 20.
+- **A conflict keeps the user's edits.** Nothing is saved, and the other change shows first, with who made it and when. The fields the user edited keep the user's values, and the others show what applies now, so the next Save sends only the user's edits over the new version.
+- **A chunk of its own.** The Live chunk loads the view the first time Settings open, never at sign-in. Every value shows as text, the message included.
