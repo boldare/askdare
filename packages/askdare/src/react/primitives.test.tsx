@@ -410,6 +410,24 @@ describe('Root and the default look', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(getItem).not.toHaveBeenCalled();
   });
+
+  it('reads neither the clock nor a random number on the server', () => {
+    // Next.js with `cacheComponents`, the default of a new app, fails the build of a page that does.
+    const now = vi.spyOn(Date, 'now');
+    const random = vi.spyOn(Math, 'random');
+    for (const config of [
+      testConfig(),
+      testConfig({ handoff: true, liveJoin: { checkSeconds: 15 } }),
+    ]) {
+      renderToString(
+        <Root config={config}>
+          <DefaultPanel />
+        </Root>,
+      );
+    }
+    expect(now).not.toHaveBeenCalled();
+    expect(random).not.toHaveBeenCalled();
+  });
 });
 
 function Role() {

@@ -86,15 +86,19 @@ interface Placement {
   readonly byId: ReadonlyMap<string, Place>;
 }
 
+const NO_PLACES: readonly Place[] = [];
+
 /**
  * Where times and day separators go over the messages shown (ADR-0058), now and in the reader's
  * time zone. Placed again only when something it reads changes, or the day does, and a message
  * whose place stays keeps the same object, so a streaming answer doesn't render earlier messages
- * again.
+ * again. With no messages it never reads the clock: a server renders the chat that way, and Next.js
+ * with `cacheComponents` refuses to prerender a page whose Client Component reads it.
  */
 export function usePlaces(messages: readonly ChatMessage[]): readonly Place[] {
   const { times } = useTimes();
   const memo = useRef<Placement>(undefined);
+  if (messages.length === 0) return NO_PLACES;
   const now = Date.now();
   const today = calendarDay(now);
   const last = memo.current;
