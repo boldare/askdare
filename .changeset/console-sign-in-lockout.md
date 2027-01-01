@@ -2,11 +2,11 @@
 '@boldare/askdare': patch
 ---
 
-**Nobody without a credential can lock your team out of the admin console.** Every sign-in request counted toward 20 an hour for the whole app, so an outsider could use them up and keep colleagues out, and with live chat in the console, visitors without an answer. Only wrong credentials count now, and a right one always gets in. The limit of 5 a minute per IP address stays.
+**Strangers can no longer use up your team's sign-ins to the admin console.** Every sign-in request counted toward 20 an hour for the whole app, so an outsider could use them up and keep colleagues out, and with live chat in the console, visitors without an answer. Only wrong credentials count now, and a right one still gets in after them. The limit of 5 a minute per IP address stays, and is shared where the app can't read the client IP, so check `trustProxy` for your host.
 
 Also fixed:
 
-- A visitor's delete that runs while `importOnReturn()` or `migrate conversations` copies the conversation holds when the store fails for a moment: deleting the copy is tried again, and a copy that stays is named in the log.
+- A visitor's delete that runs while `importOnReturn()` or `migrate conversations` copies the conversation holds when your store fails for a moment: deleting the copy is tried again, and a copy that stays is named in the log.
 - The words shown while nobody is available (`handoff.unavailable`) count toward the conversation's size, as the model reads them.
 - The console says "Someone from the team" for a live chat answered by someone without a name, not "Nobody yet".
 - The console's Doctor view and content filter message no longer name OpenAI for a bot on another provider, and the list beside an open conversation keeps its "Review" button in view.

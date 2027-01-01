@@ -483,6 +483,9 @@ describe('the offer after a missed chat (ADR-0056, decision 4)', () => {
         const opened = requestReport();
         expect(opened?.id).toMatch(HANDOFF_ID);
         appends.length = 0;
+        const size = async () =>
+          (await limitsStore.hit(`ask:ci:${visitor.conversationId}`, 60_000, 0)).count;
+        const sizeBefore = await size();
         const version = (await base.info(visitor.conversationId))?.version;
         expect((await read(handler, visitor)).state).toBe('missed');
 
@@ -500,6 +503,9 @@ describe('the offer after a missed chat (ADR-0056, decision 4)', () => {
           state: shown.form ? 'requested' : 'unavailable',
           missed: { id: opened?.id, reason: 'visitor_asked', trigger: 'visitor' },
         });
+
+        // Counted toward the conversation's size, since the next turn's model reads it.
+        expect(await size()).toBeGreaterThan(sizeBefore);
 
         // Told once, and the console's list keeps its `missed` entry.
         await read(handler, visitor);

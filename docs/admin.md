@@ -216,7 +216,7 @@ Either way, the console then holds a session token for 15 minutes, in memory, se
 - The references to conversations of such a session last to its end, not its token's.
 - `sessionHours: false` keeps 15 minutes and no renewal.
 
-Sign-ins are limited to 5 a minute per IP address. Across the app, 20 an hour may have a wrong credential, and a right one always gets in, whoever else is trying. The kill switch (`ASKDARE_DISABLED`) refuses them all. askdare checks every request itself, whatever your own sign-in did.
+Sign-ins are limited to 5 a minute per IP address, which is what slows guessing down, so make the secret with the command above, never by hand. Wrong credentials are also counted across the app: after 20 in an hour, further wrong ones answer `429`, and a right one still gets in, so strangers can't use up your team's sign-ins. People behind one address share its limit, and so does everyone when the app can't read the client IP: set [`trustProxy`](route-handler.md#trustproxy) for your host. The kill switch (`ASKDARE_DISABLED`) refuses them all. askdare checks every request itself, whatever your own sign-in did.
 
 ## What the console shows
 

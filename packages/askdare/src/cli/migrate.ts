@@ -420,10 +420,14 @@ export async function migrateConversations(
     }
   };
 
-  /** Whether the original is gone. Unknown counts as there, so a copy is never removed on a guess. */
+  /**
+   * Whether the original is gone. Unknown counts as there, so a copy is never removed on a guess.
+   * Asked once, right after the import: by a later answer, another run with `--delete-source` may
+   * have deleted the original because this copy is there, and the copy would be the only one.
+   */
   const sourceGone = async (id: string): Promise<boolean> => {
     try {
-      return (await retrying(() => source.info(id, signal))) === undefined;
+      return (await source.info(id, signal)) === undefined;
     } catch {
       return false;
     }
