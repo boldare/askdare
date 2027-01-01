@@ -1919,7 +1919,8 @@ input[aria-invalid="true"] {
 
 @media (forced-colors: active) {
   .ac-tabs button[aria-current="page"],
-  .ac-side button[aria-current] {
+  .ac-side button[aria-current],
+  .ac-ghost[aria-pressed="true"] {
     outline: 2px solid CanvasText;
   }
 }
